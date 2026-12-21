@@ -152,7 +152,7 @@ export interface Session {
 - v1: no MCP editing UI; show what loaded (Claude `system/init`, Codex `mcpServerStatus/list`).
 
 ## Shared context
-Requirement: Claude and Codex see the same instructions, skills, memory and MCP. Default = per-launch injection (design B); terminal bridge (A) opt-in. Research: [shared-context](research/shared-context.md).
+Requirement: Claude and Codex see the same instructions, skills, memory and MCP. Scope: inside the app only (ADR 20), via per-launch injection (design B). Research: [shared-context](research/shared-context.md).
 
 ```mermaid
 flowchart LR
@@ -218,7 +218,7 @@ flowchart LR
 
 ### Outside the app
 - Default (no bridge): terminal Codex gets `~/.agents/skills` + repo AGENTS.md; terminal Claude gets repo AGENTS.md (if no CLAUDE.md) only.
-- Opt-in terminal bridge = design A in [research](research/shared-context.md#designs-considered); lists every file before writing. Memory not bridged (user-level `autoMemoryDirectory` is one path for all repos).
+- Not a goal for now (ADR 20). Terminal bridge (design A in [research](research/shared-context.md#designs-considered)) parked in roadmap Later.
 
 ### Parity gaps (accepted v1)
 - Instructions: Codex never loads AGENTS.md below cwd or above the repo root, caps at 32 KiB, shows `@path` literally; Claude does all three. Keep repo AGENTS.md single-file, import-free, <32 KiB; warn otherwise.

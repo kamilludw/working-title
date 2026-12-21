@@ -34,7 +34,6 @@ Must
 
 Nice
 - Generic ACP driver (OpenCode v2) for other local runtimes.
-- Opt-in terminal bridge (design A): lists files, then writes `~/.claude/CLAUDE.md` import, `~/.codex/AGENTS.md` link, per-skill links, `claude/codex mcp add`.
 - Model picker (`model/list`, `supportedModels()`).
 - Batch line comments on diffs sent back to the agent.
 - Linux / Windows builds.
@@ -43,6 +42,7 @@ Not doing
 - Mobile/web/remote, cloud sandboxes, kanban, issue trackers, editor, own agent loop, accounts, telemetry.
 
 ## Later
+- Terminal bridge (design A), only if needed: shared context in terminal CLIs (writes `~/.claude/CLAUDE.md` import, `~/.codex/AGENTS.md` link, per-skill links, `mcp add`). App-only for now (ADR 20).
 - Steer / queue follow-ups mid-turn.
 - Multiple accounts (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`): conflicts with ADR 7 (second login, `~/.claude` instructions stop loading); rethink.
 - Port allocation per worktree; preview browser.
