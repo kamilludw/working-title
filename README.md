@@ -3,12 +3,13 @@
 Minimal Electron + TypeScript + Effect desktop app for agentic dev. One window, many threads, each driving Claude, Codex or a local model in its own git worktree, with diffs, approvals and per-turn undo. Inspired by [t3code](https://github.com/pingdotgg/t3code), but a fraction of its size, with local models treated as first-class.
 
 ## Goals
-- Claude (Agent SDK), Codex (`codex app-server`), local models (Ollama / LM Studio) behind one adapter contract.
+- Drive the user's installed `claude` (Agent SDK) and `codex` (`codex app-server`) in the background, plus local models (Ollama / LM Studio), behind one adapter contract.
 - Projects → threads sidebar; streaming transcript; inline approvals.
 - Worktree per thread, per-turn diffs, undo via hidden git refs.
 - Local SQLite. No account, no telemetry.
 - Small: measurable cold-start, idle-memory and LOC budgets.
-- Policy-clean auth: never read, store or relay provider tokens.
+- Policy-clean auth: user signs in to each CLI; we never read, store or relay tokens.
+- Shared context: one set of instructions (AGENTS.md), skills, memory and MCP for Claude and Codex.
 
 ## Non-goals
 - Mobile, web or remote clients; relays; cloud sandboxes.
@@ -21,4 +22,4 @@ Minimal Electron + TypeScript + Effect desktop app for agentic dev. One window, 
 - [Decisions](docs/decisions.md)
 - [Roadmap](docs/roadmap.md)
 - [Open questions](docs/open-questions.md)
-- Research (as of 2026-12-21): [t3code](docs/research/t3code.md) · [Claude](docs/research/claude.md) · [Codex](docs/research/codex.md) · [Local models](docs/research/local-models.md) · [Stack](docs/research/stack.md) · [Landscape](docs/research/landscape.md)
+- Research (as of 2026-12-21): [t3code](docs/research/t3code.md) · [Claude](docs/research/claude.md) · [Codex](docs/research/codex.md) · [Local models](docs/research/local-models.md) · [Stack](docs/research/stack.md) · [Landscape](docs/research/landscape.md) · [Shared context](docs/research/shared-context.md)

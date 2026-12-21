@@ -1,14 +1,14 @@
 # Decisions (ADR-lite)
 
-Status: proposed, 2026-12-21.
+Status: proposed, 2026-12-21, unless marked **Accepted** (user decision).
 
 1. **Electron 45 + TypeScript 7.** Why: user choice; latest stable (t3code still on 44). Alt: Tauri, native (OpenCode went Rust).
-2. **Effect 4.2.x, pinned exactly, `@effect/*` in lockstep.** Why: stable LTS line, merged rpc/sql/process modules; many modules tagged unstable. Alt: Effect 3.22 (`prev`, would need migration).
+2. **Effect 4.2.x, pinned exactly, `@effect/*` in lockstep.** **Accepted** 2026-12-21. Why: stable LTS line, merged rpc/sql/process modules; many modules tagged unstable. Alt: Effect 3.22 (`prev`, would need migration).
 3. **Backend in `utilityProcess`.** Why: single writer, crash isolation, `runAsNode` fuse off. Alt: `ELECTRON_RUN_AS_NODE` child (fallback if spike fails), main process.
 4. **Effect RPC over MessagePort (custom Protocol), ≤30 methods.** Why: typed streams, no open port. Alt: loopback WS (t3code), `ipcMain.handle`.
-5. **Codex via `codex app-server` stdio.** Why: only surface with interactive approvals. Alt: Codex SDK / `exec --json` (auto-reject approvals), ACP codex adapter.
-6. **Claude via Agent SDK `query()` streaming input, user's installed `claude`.** Why: permissions, interrupt, resume/fork built in; avoids 337 MB bundle. Alt: raw `claude -p` stream-json, ACP claude adapter, bundled binary.
-7. **Claude auth: API key or user's own unmodified `claude auth login`; never touch tokens.** Why: Anthropic policy carve-out. **Pending open question 1.** Alt: API key only (safest; stack report's position), own OAuth (prohibited).
+5. **Codex via the user's installed `codex app-server` stdio.** **Accepted** 2026-12-21. Why: only surface with interactive approvals; user's own login. Alt: Codex SDK / `exec --json` (auto-reject approvals), ACP codex adapter.
+6. **Claude via Agent SDK `query()` streaming input, `pathToClaudeCodeExecutable` = user's installed `claude`.** **Accepted** 2026-12-21. Why: permissions, interrupt, hooks, resume/fork built in; shared-context levers are typed options; avoids 337 MB bundle (`--omit=optional`). Alt: raw `claude -p` stream-json (same protocol, rebuild control channel), ACP claude adapter, bundled binary.
+7. **Auth owned by each CLI: user signs in to `claude` / `codex` themselves; app stores no keys, never touches tokens.** **Accepted** 2026-12-21. Why: Anthropic carve-out for the unmodified binary with the user's own plan; no secrets in app. Consequence: no `--bare`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` (break or duplicate login). Alt: API keys in `safeStorage`, own OAuth (prohibited).
 8. **Local models via existing harnesses, not our own loop.** Codex `modelProvider: ollama|lmstudio` first, generic ACP (OpenCode v2) next. Why: zero/low code, tool use already solved. Alt: `effect/ai` loop (unstable, months), Claude Code + `ANTHROPIC_BASE_URL` (unsupported by Anthropic).
 9. **Normalised Codex-shaped event model with capability flags.** Why: Codex thread/turn/item is the richest; Claude/ACP map down. Alt: per-provider UI, ACP as the internal model.
 10. **SQLite via `node:sqlite` + `@effect/sql-sqlite-node`, plain tables, blobs on disk.** Why: no native build; t3code's 1.4 GB blob bloat. Alt: better-sqlite3, event sourcing.
@@ -17,4 +17,12 @@ Status: proposed, 2026-12-21.
 13. **Renderer: React 19 + `@effect/atom-react` + Tailwind 4 + `@pierre/diffs` + xterm 6.** Why: one state system, Effect-native. Alt: zustand, Solid, Ghostty terminal.
 14. **Tooling: pnpm + electron-vite 6 + electron-builder 26.** Why: Forge+Vite experimental. Alt: Forge, Vite+ (t3code).
 15. **Codex schema: generate from pinned binary, decode leniently.** Why: ~2 minors/week, closed enums break turns. Alt: hand-written types, t3code's package (private; copy under MIT with credit).
-16. **No bundled agent binaries; detect on PATH, min-version check.** Why: size, update churn. Alt: bundle, managed download (later).
+16. **No bundled agent binaries; detect on login-shell PATH, min-version check.** Claude ≥2.1.285 (`claude --version`, then `initialize`); Codex ≥0.179.0 (`initialize.userAgent`); warn above tested range. Why: size, update churn; AGENTS.md support. Alt: bundle, managed download (later).
+17. **Shared context across Claude and Codex.** **Accepted** (requirement) 2026-12-21. Same instructions, skills, memory, MCP. See [architecture](architecture.md#shared-context).
+18. **Canonical store `~/.agents/` (`AGENTS.md`, `skills/`, `memory/<repo-key>/`, `mcp.json`).** Why: Codex and the Agent Skills guide already use `~/.agents/skills`, so skills work in terminal Codex too. Alt: app-data store (nothing native), sync generators (ruler/rulesync; dirty repos).
+19. **AGENTS.md canonical; never create CLAUDE.md.** Claude: `instructionFiles: claude-md-and-agents-md` via SDK `settings`; Codex: `project_doc_fallback_filenames=["CLAUDE.md"]`. Why: both read it natively; Codex has no `@` imports. Alt: CLAUDE.md + `@AGENTS.md` (Codex can't follow), symlinks (Windows, Edit/Write refuse).
+20. **Per-launch injection by default; terminal bridge opt-in.** Why: no writes to repo or user config without consent. Alt: always write home config (design A), MCP context server (design C, later).
+21. **Memory: Claude auto-memory format, keyed by git common dir.** Claude via `settings.autoMemoryDirectory`; Codex via protocol + `MEMORY.md` in `developerInstructions`, memory dir in `sandbox_workspace_write.writable_roots`; backend rebuilds index at turn end. Codex native memories untouched. Why: only relocatable native memory; Codex's is global, generated, not relocatable. Alt: `server-memory` MCP (graph format), Codex `externalAgentConfig` import (one-shot).
+22. **Skills: Claude via `additionalDirectories` bridge with per-skill symlinks.** Why: documented, live reload, bare names (prefixed only on clash, ≥2.1.309). Alt: generated plugin with symlinked `skills` (works [V], contradicts docs), copying into `~/.claude/skills` (writes user home).
+23. **MCP: one list, injected per thread, not strict.** Claude `mcpServers`; Codex `thread/start.config.mcp_servers.*`. Why: no files touched; native configs keep working. Alt: `claude mcp add` / `codex mcp add` (bridge only), strict mode (later toggle).
+24. **Not shared in v1: hooks, subagents, plugins.** Why: Codex hook trust, untested payload parity; Codex plugins install persistently only.

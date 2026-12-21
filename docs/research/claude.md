@@ -42,7 +42,7 @@ Source: https://code.claude.com/docs/en/legal-and-compliance, https://code.claud
 ## Takeaways
 - One streaming `Query` per thread; wrap as Effect `Stream`; `canUseTool` → `Deferred` awaiting UI, always resolves.
 - Use the user's installed `claude` (`--omit=optional`, no 337 MB bundle); min-version check.
-- Auth: API key in `safeStorage` **or** user's own `claude auth login` in a pty. Never read credential files.
+- Auth: API key in `safeStorage` **or** user's own `claude auth login` in a pty. Never read credential files. Superseded: CLI-owned login only ([ADR 7](../decisions.md)).
 - Default `default` mode; `bypassPermissions` behind explicit setting; workspace-trust gate before first run.
 - Store only thread → `session_id`; history via SDK helpers.
 - Label cost "estimate"; on subscription, "plan usage".

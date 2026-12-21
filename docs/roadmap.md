@@ -9,7 +9,8 @@ Must
 - Add project (folder picker), create thread, SQLite persistence, resume on relaunch.
 - Codex driver: `initialize`, `thread/start|resume`, `turn/start|interrupt`, streaming items, two approval requests.
 - Streaming transcript, collapsed tool calls, inline approval buttons.
-- Detect `codex` on login-shell PATH + version range check.
+- Detect user's `codex` on login-shell PATH; min version 0.179.0 from `initialize.userAgent`.
+- Shared context, Codex side: create `~/.agents/` layout; inject `AGENTS.md` + memory protocol via `developerInstructions`, `mcp.json` via `config.mcp_servers.*`, `project_doc_fallback_filenames`.
 - Agent process-group kill on stop/close; orphan sweep on startup.
 - Driver fixture-replay tests; fake driver for UI.
 
@@ -18,7 +19,10 @@ Not doing
 
 ## v1: usable daily
 Must
-- Claude driver (Agent SDK, user's `claude`, API key or own login, trust gate).
+- Claude driver (Agent SDK → user's `claude` ≥2.1.285, user's own CLI login, trust gate).
+- Shared context, Claude side: SDK `settings` (`autoMemoryDirectory`, `instructionFiles`), `systemPrompt.append`, `additionalDirectories` skills bridge, `mcpServers`.
+- Shared memory: index rebuild at turn end; trust gate (untrusted → no memory/skills).
+- Context panel per thread: loaded instructions/skills/MCP, clash + AGENTS.md/CLAUDE.md divergence warnings.
 - Local models via Codex `modelProvider` (Ollama / LM Studio detection, context warning).
 - Worktree per thread (`.worktreeinclude`, setup script, cleanup on archive).
 - Per-turn checkpoints, diffs (turn + cumulative), undo with provider rollback.
@@ -30,6 +34,7 @@ Must
 
 Nice
 - Generic ACP driver (OpenCode v2) for other local runtimes.
+- Opt-in terminal bridge (design A): lists files, then writes `~/.claude/CLAUDE.md` import, `~/.codex/AGENTS.md` link, per-skill links, `claude/codex mcp add`.
 - Model picker (`model/list`, `supportedModels()`).
 - Batch line comments on diffs sent back to the agent.
 - Linux / Windows builds.
@@ -39,18 +44,22 @@ Not doing
 
 ## Later
 - Steer / queue follow-ups mid-turn.
-- Multiple accounts (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
+- Multiple accounts (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`): conflicts with ADR 7 (second login, `~/.claude` instructions stop loading); rethink.
 - Port allocation per worktree; preview browser.
 - Managed Codex download (sha256-pinned).
 - SIWC for Codex.
 - Own loop on `effect/ai` once stable.
-- MCP config UI; scheduled runs.
+- MCP config UI; strict MCP toggle; scheduled runs.
+- Cross-provider handoff (Codex `thread/inject_items`, Claude `systemPrompt.append`).
+- Context MCP server (`memory.*`, `handoff.*`) if file protocol proves unreliable.
+- Shared hooks once Codex hook trust + payload parity checked.
 
 ## Differentiating ideas
 - **Local-first:** one-click Ollama/LM Studio, RAM-aware model suggestion, $0 cost shown.
 - **Measurably minimal:** published cold-start, idle-memory and LOC budgets, checked in CI.
 - **Review inbox:** keyboard queue of threads needing you, oldest first.
 - **Cross-provider best-of-N:** same prompt, N worktrees, side-by-side diff.
+- **One context, two agents:** same instructions, skills, memory, MCP for Claude and Codex.
 - **Honest cost:** per-thread estimate, plan usage labelled as such.
 - **Plain-file export:** thread as JSONL/markdown.
 - **Policy-clean auth** stated in README.

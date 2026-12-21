@@ -6,7 +6,7 @@ Minimal by construction: one backend writer, small typed wire, thin per-provider
 ```mermaid
 flowchart LR
   R[Renderer<br/>React + atom-react] -- MessagePort<br/>Effect RPC --> B
-  M[Main<br/>windows, menus, updater,<br/>safeStorage, dialogs] -- forks + hands port --> B
+  M[Main<br/>windows, menus, updater,<br/>dialogs] -- forks + hands port --> B
   R -. tiny preload bridge .- M
   subgraph B[Backend utilityProcess]
     S[Thread service] --> DB[(SQLite<br/>node:sqlite)]
@@ -14,8 +14,8 @@ flowchart LR
     S --> P[PTY: node-pty]
     S --> D{ProviderDriver}
   end
-  D -- stdio JSON-RPC --> CX[codex app-server]
-  D -- Agent SDK query --> CL[claude binary]
+  D -- stdio JSON-RPC --> CX[user's codex<br/>app-server]
+  D -- Agent SDK query --> CL[user's claude<br/>binary]
   D -- stdio ACP v1 --> AC[ACP agent<br/>e.g. opencode acp]
   CX -. modelProvider .-> LM[Ollama / LM Studio]
   AC -. local discovery .-> LM
@@ -23,7 +23,7 @@ flowchart LR
 
 | Process | Owns | Why |
 |---|---|---|
-| Main | windows, menus, updater, `safeStorage`, native dialogs | thin; crash-free; no native modules on startup path |
+| Main | windows, menus, updater, native dialogs | thin; crash-free; no native modules on startup path |
 | Renderer | UI only, sandboxed, CSP | standard Electron security baseline |
 | Backend (`utilityProcess`) | threads, SQLite, git, PTYs, driver lifecycles | single writer; crash isolated from UI; no open port; `runAsNode` fuse stays off |
 | Agent processes | `codex app-server`, `claude`, ACP agents | spawned per workspace/thread, owned by an Effect `Scope` |
@@ -104,7 +104,9 @@ export interface Session {
 }
 ```
 - Session lifetime = `Scope`: closing it interrupts, then kills (`forceKillAfter`).
-- Drivers: Codex (app-server, generated + leniently-decoded schemas), Claude (Agent SDK `query()` streaming input, `canUseTool` → `Deferred`), ACP v1 (`@agentclientprotocol/sdk`). Local models ride Codex (`modelProvider`) or ACP.
+- Drivers: Codex (user's `codex app-server`, generated + leniently-decoded schemas), Claude (Agent SDK `query()` streaming input with `pathToClaudeCodeExecutable` = user's `claude`, `canUseTool` → `Deferred`), ACP v1 (`@agentclientprotocol/sdk`). Local models ride Codex (`modelProvider`) or ACP.
+- Why SDK over raw `claude -p` stream-json: same protocol, but SDK already does the control channel (`initialize`, `canUseTool`, `hook_callback`, `interrupt`) and exposes every shared-context lever as a typed option. Install with `--omit=optional` (no 337 MB binary).
+- Version gate before spawn: `claude --version` ≥ **2.1.285** (AGENTS.md plugin ID + Bedrock/telemetry-off fix), confirm via `initialize` `claude_code_version`; Codex `initialize.userAgent` ≥ **0.179.0**, warn above tested range. Too old → `ProviderUnavailable` with upgrade hint.
 - Each driver decodes provider payloads at its edge; core sees only `ProviderEvent`.
 
 ## IPC
@@ -131,7 +133,7 @@ export interface Session {
 - Default **ask** (never full access). Full access behind an explicit per-project setting.
 - Approval flow: driver emits `ApprovalRequested` → thread state `AwaitingApproval` → UI decision → `respond`. Every request resolves (cancel on scope close) so nothing hangs.
 - Workspace trust gate before first run in a folder (Claude project hooks/MCP load without prompt; untrusted → `settingSources: []`).
-- Credentials: API keys in `safeStorage`, passed via child env; subscription logins via the vendor CLI's own flow in a pty. Never read vendor credential files.
+- Credentials: owned by each CLI. User signs in via the CLI's own flow (`claude auth login`, Codex login) run unmodified in a pty; status via `claude auth status` / Codex `account/read`. App stores no keys or tokens, never reads credential files, never sets `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `--bare` (breaks OAuth).
 
 ## Agent lifecycle and cancellation
 - Spawn via Effect `ChildProcess` in the session `Scope`; own process group (`detached`) so close kills the tree (agents spawn shells, MCP servers, dev servers).
@@ -146,8 +148,84 @@ export interface Session {
 - Untrusted repo → trust gate (above); Codex `exec` already disables project config in untrusted dirs, app-server equivalent unverified.
 
 ## MCP
-- v1: no MCP UI. Each harness loads its own MCP config (Claude `settingSources`, Codex `config.toml`, ACP `mcpServers`). Show which servers loaded (Claude `system/init`), nothing more.
-- Later: one app-level MCP list injected per provider.
+- Shared list injected per launch: see [Shared context](#shared-context). Harness-native configs still load (not strict).
+- v1: no MCP editing UI; show what loaded (Claude `system/init`, Codex `mcpServerStatus/list`).
+
+## Shared context
+Requirement: Claude and Codex see the same instructions, skills, memory and MCP. Default = per-launch injection (design B); terminal bridge (A) opt-in. Research: [shared-context](research/shared-context.md).
+
+```mermaid
+flowchart LR
+  subgraph H["~/.agents (canonical)"]
+    I[AGENTS.md]
+    SK[skills/]
+    ME[memory/repo-key/]
+    MC[mcp.json]
+  end
+  R[repo AGENTS.md<br/>.agents/skills]
+  I -- systemPrompt.append --> CL[claude]
+  I -- developerInstructions --> CX[codex]
+  SK -- per-skill symlinks in<br/>bridge/.claude/skills --> CL
+  SK -- native ~/.agents/skills --> CX
+  ME -- settings.autoMemoryDirectory --> CL
+  ME -- path + MEMORY.md in<br/>developerInstructions --> CX
+  MC -- mcpServers --> CL
+  MC -- config.mcp_servers.* --> CX
+  R -- instructionFiles:<br/>claude-md-and-agents-md --> CL
+  R -- bridge symlinks --> CL
+  R -- native --> CX
+```
+
+### Canonical layout
+- `~/.agents/AGENTS.md`: user-global instructions.
+- `~/.agents/skills/<name>/SKILL.md`: user skills; Codex reads natively (works outside the app). Frontmatter: `name` + `description` (required by Codex); Claude-only keys and `$ARGUMENTS` do nothing in Codex, so lint them in the UI.
+- `~/.agents/memory/<repo-key>/`: `MEMORY.md` index + typed topic files (Claude auto-memory format). `<repo-key>` from git common dir, so all thread worktrees share it.
+- `~/.agents/mcp.json`: `{ mcpServers: { <name>: { command, args, env } | { url, headers } } }` (Claude shape); stdio + streamable HTTP only (Codex has no SSE); secrets as env var names, never values; translated for Codex.
+- `<appData>/bridge/<repo-key>/.claude/skills/<name>` → per-skill symlinks (never the whole dir: [#109687](https://github.com/anthropics/claude-code/issues/109687)).
+- Repo: AGENTS.md canonical; app never creates CLAUDE.md or writes into the repo.
+
+### Injected per Claude thread (Agent SDK)
+- `pathToClaudeCodeExecutable`: resolved user `claude`.
+- `settings` (flag layer): `{ autoMemoryDirectory: "~/.agents/memory/<repo-key>", pluginConfigs: { "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } } } }`. Stray CLAUDE.md can't hide AGENTS.md.
+- `systemPrompt: { type: "preset", preset: "claude_code", append: <~/.agents/AGENTS.md + memory protocol> }`.
+- `additionalDirectories: ["<appData>/bridge/<repo-key>"]`: links to `~/.agents/skills/*` and repo `.agents/skills/*` (needs `project` setting source). Dir is watched; call `reloadSkills()` after adding/removing links (watch through symlinks unverified).
+- `mcpServers`: from `mcp.json`. Not strict by default.
+- `env`: allowlist; strip `CLAUDE_CODE_*`, `CLAUDECODE`.
+- External `@path` imports (CLAUDE.md or AGENTS.md): load only if the user already approved them in a terminal session; SDK can't set the approval. Flag in UI.
+
+### Injected per Codex thread (`codex app-server`)
+- Never set `CODEX_HOME`.
+- `thread/start.developerInstructions`: `~/.agents/AGENTS.md` + memory protocol + `MEMORY.md` (first 200 lines / 25 KB, mirroring Claude).
+- `thread/start.config`: `project_doc_fallback_filenames: ["CLAUDE.md"]` (CLAUDE.md-only repos; AGENTS.md still wins per dir); `mcp_servers.<name>.*` from `mcp.json`; `features.omit_skill_descriptions: false` (descriptions listed, as in Claude); `sandbox_workspace_write.writable_roots: [<abs memory dir>]`.
+- Skills: `~/.agents/skills`, repo `.agents/skills` native. Repo `.claude/skills` → `skills/extraRoots/set` (process-wide; fine with one app-server per workspace).
+
+### Memory
+- One store per repo in Claude's format; Claude writes natively, Codex via file tools following the injected protocol (read index, write typed topic files, update index).
+- Concurrency: agents may race on `MEMORY.md`; backend rebuilds the index from topic-file frontmatter at turn end (proposal; see open questions).
+- Memory text is data: injected under a heading saying so.
+
+### Trust
+- Untrusted workspace: inject instructions + MCP only; no shared memory or skills; Claude `settingSources: []`.
+- Codex `thread/start` with `cwd` writes `trusted` to `~/.codex/config.toml` when no trust level is set and the sandbox can write cwd. Untrusted workspace → `sandbox: read-only` (nothing written) until `disableImplicitProjectTrust` ships stable.
+
+### Precedence and conflicts
+- Additive, not overriding: Claude still loads `~/.claude/CLAUDE.md` and repo CLAUDE.md; Codex still loads `~/.codex/AGENTS.md`. Native user files stay per tool.
+- Dir with both AGENTS.md and CLAUDE.md: Claude reads both, Codex only AGENTS.md → lint warning in UI.
+- Skills: Claude ≥2.1.309 runs a bridged skill that clashes with a native one as `<repo-key>:<name>` (bridge folder name); Codex lists both. Show clashes in UI.
+- MCP same name: Codex `thread/start.config` (SessionFlags) beats user/project config; Claude: SDK `mcpServers` wins for `reconnectMcpServer`/`toggleMcpServer` name resolution (≥2.1.257); load-time precedence unverified.
+- Edits to `~/.agents/AGENTS.md`: Claude's system-prompt snapshot → new threads or after compaction; Codex → new threads.
+- UI lists loaded sources per thread: Codex `instructionSources`, `skills/list`, `mcpServerStatus/list`; Claude `system/init`, `getContextUsage()`.
+
+### Outside the app
+- Default (no bridge): terminal Codex gets `~/.agents/skills` + repo AGENTS.md; terminal Claude gets repo AGENTS.md (if no CLAUDE.md) only.
+- Opt-in terminal bridge = design A in [research](research/shared-context.md#designs-considered); lists every file before writing. Memory not bridged (user-level `autoMemoryDirectory` is one path for all repos).
+
+### Parity gaps (accepted v1)
+- Instructions: Codex never loads AGENTS.md below cwd or above the repo root, caps at 32 KiB, shows `@path` literally; Claude does all three. Keep repo AGENTS.md single-file, import-free, <32 KiB; warn otherwise.
+- Native user files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) and native MCP configs still load per tool: "same" means the shared layer only.
+- Skill behaviour: Claude-only frontmatter features, see canonical layout.
+- Windows: bridge symlinks need Developer Mode; junctions untested.
+- Not shared: hooks (Codex hook trust; payload parity untested), subagents, plugins, Codex native memories.
 
 ## Cost and usage
 - Claude: `result.total_cost_usd` / `modelUsage` are client-side estimates and running totals: read latest, don't sum; `maxBudgetUsd` for caps.
@@ -186,3 +264,7 @@ export interface Session {
 | Electron Forge | Vite plugin experimental |
 | zustand alongside atoms | two state systems |
 | Bundling `claude` / `codex` binaries | 170–337 MB per platform; use user's install |
+| Raw `claude -p` stream-json driver | rebuilds SDK control channel; same binary either way |
+| Sync generators (ruler, rulesync) | write files into repo/home; drift |
+| `CLAUDE_CONFIG_DIR` / `CODEX_HOME` for isolation | second sign-in; `~/.claude` instructions stop loading |
+| Context MCP server for memory (now) | model must choose to call it; lifecycle cost; later maybe |
