@@ -35,8 +35,8 @@ const send = async (text: string) => {
 }
 const transcript = () => page.getByRole('log')
 const sidebar = () => page.getByRole('navigation')
-const newThread = async () => {
-  await page.getByRole('button', { name: /^New thread in/ }).click()
+const newThread = async (agent = 'Codex') => {
+  await page.getByRole('button', { name: `New ${agent} thread in` }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'New thread' })).toBeVisible()
 }
 
@@ -54,7 +54,8 @@ test('add a project, chat, and pick up after a restart', async () => {
   await pickFolder(dir, false)
   await expect(page.getByText('Add a project folder to start.')).toBeVisible()
   await pickFolder(dir, true)
-  await newThread()
+  await newThread('Claude')
+  await expect(page.getByPlaceholder('Ask Claude')).toBeVisible()
   await send('hello **there**')
   await expect(transcript()).toContainText('Echo: hello there')
   await expect(sidebar()).toContainText('hello **there**')
@@ -62,6 +63,7 @@ test('add a project, chat, and pick up after a restart', async () => {
   await app.close()
   await launch()
   await sidebar().getByRole('button', { name: 'hello **there**' }).click()
+  await expect(page.getByPlaceholder('Ask Claude')).toBeVisible()
   await expect(transcript()).toContainText('Echo: hello there')
   await send('again')
   await expect(transcript()).toContainText('Resumed echo: again')

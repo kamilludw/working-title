@@ -6,7 +6,9 @@ import { RpcServer } from 'effect/rpc'
 import type { MessagePortMain } from 'electron'
 import { BackendRpc } from '../shared/rpc.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
+import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
+import { Drivers } from './Driver.ts'
 import * as fakeDriver from './fakeDriver.ts'
 import { LoginEnv } from './LoginEnv.ts'
 import { Store } from './Store.ts'
@@ -39,7 +41,7 @@ const handlers = BackendRpc.toLayer(
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),
-      CreateThread: ({ projectId }) => threads.createThread(projectId),
+      CreateThread: ({ projectId, provider }) => threads.createThread(projectId, provider),
       SendTurn: ({ threadId, text }) => threads.sendTurn(threadId, text),
       Interrupt: ({ threadId }) => threads.interrupt(threadId),
       Respond: ({ threadId, approvalId, decision }) => threads.respond(threadId, approvalId, decision),
@@ -53,7 +55,10 @@ if (!dataDir) throw new Error('missing data directory')
 const DriverLive =
   driver === 'fake'
     ? fakeDriver.layer
-    : CodexDriver.layer.pipe(
+    : Layer.effect(
+        Drivers,
+        Effect.all({ codex: CodexDriver.make, claude: ClaudeDriver.make(join(dataDir, 'bridge')) }),
+      ).pipe(
         Layer.provide([LoginEnv.layer, AgentProcesses.layer(join(dataDir, 'agents'))]),
         Layer.provide(NodeServices.layer),
       )

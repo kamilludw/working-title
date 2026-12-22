@@ -1,0 +1,367 @@
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { PermissionUpdate, SDKMessage } from '@anthropic-ai/claude-agent-sdk/core'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { queryOptions, resolveServers } from '../src/backend/claude/config.ts'
+import { linkSkills } from '../src/backend/claude/skills.ts'
+import { makeConversation, translateAsk } from '../src/backend/claude/translate.ts'
+import type { ProviderEvent } from '../src/backend/Driver.ts'
+import { ApprovalId } from '../src/shared/domain.ts'
+
+const message = (value: object) =>
+  ({ parent_tool_use_id: null, session_id: 's', uuid: 'u', ...value }) as unknown as SDKMessage
+const init = message({ type: 'system', subtype: 'init', mcp_servers: [] })
+const result = (value: object = {}) =>
+  message({ type: 'result', subtype: 'success', is_error: false, terminal_reason: 'completed', result: '', ...value })
+const state = (value: string) => message({ type: 'system', subtype: 'session_state_changed', state: value })
+const [running, idle] = [state('running'), state('idle')]
+const toolUse = (id: string, name: string, input: object) =>
+  message({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id, name, input }] } })
+const toolResult = (id: string, content: unknown, extra: object = {}, value?: unknown) =>
+  message({
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, ...extra }] },
+    tool_use_result: value,
+  })
+const feed = (...messages: ReadonlyArray<SDKMessage>) => {
+  const conversation = makeConversation('s', [])
+  return messages.flatMap((m) => conversation.receive(m))
+}
+const tags = (events: ReadonlyArray<ProviderEvent>) => events.map((event) => event._tag)
+const items = (events: ReadonlyArray<ProviderEvent>) =>
+  events.flatMap((e) => (e._tag === 'ItemUpdated' ? [e.item] : []))
+
+describe('Claude turns', () => {
+  it('last until Claude is idle, which is after the follow-up to a background subagent', () => {
+    expect(tags(feed(running, init, result(), running, init, result(), idle, idle))).toEqual([
+      'TurnStarted',
+      'TurnEnded',
+    ])
+  })
+  it('fail on an error even though Claude calls it a success, and show the text once', () => {
+    const events = feed(
+      running,
+      message({ type: 'assistant', error: 'unknown', message: { id: 'm', content: [{ type: 'text', text: 'Boom' }] } }),
+      result({ is_error: true, terminal_reason: 'api_error', result: 'Boom' }),
+      idle,
+    )
+    expect(events).toEqual([{ _tag: 'TurnStarted' }, { _tag: 'TurnEnded', failure: 'Boom' }])
+  })
+  it('do not fail when stopped, nor because the one before failed', () => {
+    const failed = result({ is_error: true, result: 'Boom' })
+    const stopped = result({
+      subtype: 'error_during_execution',
+      is_error: true,
+      errors: ['x'],
+      terminal_reason: 'aborted_tools',
+    })
+    expect(feed(running, failed, idle, running, stopped, idle).at(-1)).toEqual({ _tag: 'TurnEnded', failure: null })
+  })
+  it('follow the conversation id after /clear', () => {
+    const conversation = makeConversation('s', [])
+    conversation.receive(message({ type: 'system', subtype: 'init', mcp_servers: [], session_id: 'next' }))
+    expect(conversation.sessionId()).toBe('next')
+  })
+  it('names only our own MCP servers when they fail, and only once', () => {
+    const conversation = makeConversation('s', ['ours'])
+    const failing = ['ours', 'theirs'].map((name) => ({ name, status: 'failed' }))
+    const start = message({ type: 'system', subtype: 'init', mcp_servers: failing })
+    expect(tags(conversation.receive(start))).toEqual(['Notice'])
+    expect(conversation.receive(start)).toEqual([])
+  })
+})
+
+describe('Claude items', () => {
+  const stream = (event: object) => message({ type: 'stream_event', event })
+  it('streams text into the item that the finished block completes', () => {
+    const [started, delta, done] = feed(
+      stream({ type: 'message_start', message: { id: 'm1' } }),
+      stream({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+      stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Hi' } }),
+      message({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'Hi' }] } }),
+    )
+    expect(started).toMatchObject({ item: { id: 'm1/1', status: 'running' } })
+    expect(delta).toEqual({ _tag: 'ItemDelta', itemId: 'm1/1', text: 'Hi' })
+    expect(done).toMatchObject({ item: { id: 'm1/1', status: 'completed', content: { text: 'Hi' } } })
+  })
+  it('shows what an edit really changed', () => {
+    const patch = [{ oldStart: 3, oldLines: 1, newStart: 3, newLines: 1, lines: ['-a', '+b'] }]
+    const edit = items(
+      feed(
+        toolUse('e', 'Edit', { file_path: '/r/a', old_string: 'a', new_string: 'b' }),
+        toolResult('e', 'ok', {}, { structuredPatch: patch }),
+      ),
+    )
+    expect(edit.map(({ content, status }) => [status, content])).toEqual([
+      ['running', { _tag: 'FileChange', changes: [{ path: '/r/a', kind: 'update', diff: '-a\n+b' }] }],
+      [
+        'completed',
+        { _tag: 'FileChange', changes: [{ path: '/r/a', kind: 'update', diff: '@@ -3,1 +3,1 @@\n-a\n+b' }] },
+      ],
+    ])
+    const write = items(
+      feed(
+        toolUse('w', 'Write', { file_path: '/r/n', content: 'x' }),
+        toolResult('w', 'ok', {}, { type: 'create', structuredPatch: [] }),
+      ),
+    )
+    expect(write.at(-1)?.content).toEqual({
+      _tag: 'FileChange',
+      changes: [{ path: '/r/n', kind: 'add', diff: 'x' }],
+    })
+  })
+  it('tells a declined command from a failed one', () => {
+    const run = (declined: boolean) => {
+      const conversation = makeConversation('s', [])
+      conversation.receive(toolUse('t', 'Bash', { command: 'ls' }))
+      if (declined) conversation.declined(ApprovalId.make('t'))
+      return items(conversation.receive(toolResult('t', 'no', { is_error: true })))[0]
+    }
+    expect(run(true)).toMatchObject({ status: 'declined', content: { output: '' } })
+    expect(run(false)).toMatchObject({ status: 'failed', content: { output: 'no' } })
+  })
+  it('tells a stopped tool from a failed one, and leaves out what Claude tells itself', () => {
+    const [, stopped] = items(
+      feed(
+        toolUse('t', 'Bash', { command: 'ls' }),
+        toolResult('t', 'STOP what you are doing', { is_error: true }, 'User rejected tool use'),
+      ),
+    )
+    expect(stopped).toMatchObject({ status: 'interrupted', content: { output: '' } })
+  })
+  it('keeps a workflow running until its outcome arrives', () => {
+    const about = (subtype: string, value: object) => message({ type: 'system', subtype, tool_use_id: 'w', ...value })
+    const workflow = items(
+      feed(
+        toolUse('w', 'Workflow', {}),
+        about('task_started', { task_type: 'local_workflow' }),
+        toolResult('w', 'internal metadata'),
+        about('task_notification', { status: 'failed', summary: 'It broke' }),
+      ),
+    )
+    expect(workflow.map((i) => i.status)).toEqual(['running', 'failed'])
+    expect(workflow[1]?.content).toMatchObject({ output: 'It broke' })
+  })
+  it('says when Claude switches to another model, unless only a subagent does', () => {
+    const switched = (scope: string) =>
+      feed(message({ type: 'system', subtype: 'model_refusal_fallback', scope, content: 'Switched to X.' }))
+    expect(switched('session')).toEqual([{ _tag: 'Notice', text: 'Switched to X.' }])
+    expect(switched('local')).toEqual([])
+  })
+  it('shows only lines that the edit has', () => {
+    const diff = (old_string: string, new_string: string) => {
+      const [item] = items(feed(toolUse('e', 'Edit', { file_path: '/r/a', old_string, new_string })))
+      return item?.content._tag === 'FileChange' ? item.content.changes[0]?.diff : undefined
+    }
+    expect(diff('', 'x\ny\n')).toBe('+x\n+y')
+    expect(diff('a\n', '')).toBe('-a')
+    expect(diff('a\r\n\r\nb', 'c')).toBe('-a\n-\n-b\n+c')
+  })
+  it('keeps a background subagent running until its report arrives', () => {
+    const agent = items(
+      feed(
+        toolUse('a', 'Agent', { description: 'Look around', prompt: 'p' }),
+        message({
+          type: 'system',
+          subtype: 'task_started',
+          tool_use_id: 'a',
+          task_type: 'local_agent',
+          is_backgrounded: true,
+        }),
+        toolResult('a', 'internal metadata'),
+        message({
+          type: 'system',
+          subtype: 'task_notification',
+          tool_use_id: 'a',
+          status: 'completed',
+          summary: 'Report',
+        }),
+      ),
+    )
+    expect(agent.map((i) => [i.status, i.content])).toEqual([
+      ['running', { _tag: 'Tool', name: 'Agent Look around', input: expect.any(String), output: '' }],
+      ['completed', { _tag: 'Tool', name: 'Agent Look around', input: expect.any(String), output: 'Report' }],
+    ])
+  })
+  it('leaves out what a subagent does itself, and image data', () => {
+    expect(feed({ ...toolUse('t', 'Bash', { command: 'ls' }), parent_tool_use_id: 'a' } as SDKMessage)).toEqual([])
+    const [, read] = items(
+      feed(toolUse('r', 'Read', { file_path: '/a.png' }), toolResult('r', [{ type: 'image', source: 'AAAA' }])),
+    )
+    expect(read?.content).toMatchObject({ name: 'Read /a.png', output: '[image]' })
+  })
+})
+
+describe('Claude requests', () => {
+  const ask = (
+    name: string,
+    input: Record<string, unknown>,
+    options: Omit<Parameters<typeof translateAsk>[2], 'toolUseID'> = {},
+  ) => translateAsk(name, input, { toolUseID: 't', ...options }, '/r')
+  const rule: PermissionUpdate = {
+    type: 'addRules',
+    behavior: 'allow',
+    destination: 'localSettings',
+    rules: [{ toolName: 'Bash', ruleContent: 'npm *' }],
+  }
+  const edits = { type: 'setMode', mode: 'acceptEdits', destination: 'session' } as const
+
+  it('never saves "for this session" to a file, says what it covers, and grants no more than the rule', () => {
+    const { answer, approval } = ask('Bash', { command: 'npm test' }, { suggestions: [rule, edits] })
+    expect(approval.detail).toBe('npm test\n\n“Allow for this session” covers: Bash(npm *)')
+    expect(answer('acceptForSession')).toEqual({
+      behavior: 'allow',
+      updatedPermissions: [{ ...rule, destination: 'session' }],
+    })
+    expect(answer('accept')).toEqual({ behavior: 'allow' })
+    expect(answer('decline')).toMatchObject({ behavior: 'deny' })
+  })
+  it('offers it only when Claude has a rule for it', () => {
+    const options = (extra: object) => ask('Bash', { command: 'x' }, extra).approval.options
+    expect(options({})).toEqual(['accept', 'decline'])
+    expect(options({ suggestions: [rule], suppressAlwaysAllowRule: true })).toEqual(['accept', 'decline'])
+  })
+  it('lets a session of edits edit, not run commands or leave the project', () => {
+    const change = (file_path: string) => ask('Write', { file_path, content: 'x' }, { suggestions: [edits] })
+    expect(change('/r/a').answer('acceptForSession')).toEqual({
+      behavior: 'allow',
+      updatedPermissions: [
+        {
+          type: 'addRules',
+          behavior: 'allow',
+          destination: 'session',
+          rules: [{ toolName: 'Edit', ruleContent: '//r/**' }],
+        },
+      ],
+    })
+    expect(change('/r-other/a').approval.options).toEqual(['accept', 'decline'])
+    expect(change('/r/../a').approval.options).toEqual(['accept', 'decline'])
+    expect(ask('Bash', { command: 'rm a' }, { suggestions: [edits] }).approval.options).toEqual(['accept', 'decline'])
+  })
+  it('keeps that to the project when its path looks like a pattern', () => {
+    const grant = (cwd: string) =>
+      translateAsk('Write', { file_path: `${cwd}/a`, content: 'x' }, { toolUseID: 't', suggestions: [edits] }, cwd)
+    expect(grant('/r/a[bc]*').answer('acceptForSession')).toMatchObject({
+      updatedPermissions: [{ rules: [{ ruleContent: '//r/a\\[bc\\]\\*/**' }] }],
+    })
+    // Claude has no way to write these.
+    for (const cwd of ['/r/q?', '/r/space ', '/r/space /x'])
+      expect(grant(cwd).approval.options).toEqual(['accept', 'decline'])
+  })
+  it('says that a write replaces the file', () => {
+    const { approval } = ask('Write', { file_path: '/r/a', content: '' })
+    expect(approval.title).toBe('Write this file?')
+    expect(approval.detail).toBe('/r/a\n\n(empty)\n\nThis replaces anything already in the file.')
+  })
+  it('says what a skill may do, and when a command leaves the sandbox', () => {
+    const { detail } = ask('Skill', { skill: 'x' }, { description: 'Formats code' }).approval
+    expect(detail).toContain('Formats code')
+    expect(detail).toContain('may run commands and use tools without asking')
+    const command = { command: 'ls', dangerouslyDisableSandbox: true }
+    expect(ask('Bash', command, { decisionReasonType: 'sandboxOverride' }).approval.reason).toBe(
+      'This runs outside the sandbox.',
+    )
+    // Claude can also set the flag when there is no sandbox.
+    const { approval } = ask('Bash', command, { decisionReasonType: 'rule', decisionReason: 'your rule' })
+    expect(approval).toMatchObject({
+      reason: 'your rule',
+      detail: 'ls\n\nClaude asked to run this outside the sandbox, if one is on.',
+    })
+  })
+  it('shows the change and the arguments', () => {
+    const edit = { file_path: '/r/a', old_string: 'a', new_string: 'b', replace_all: true }
+    const { approval } = ask('Edit', edit, { suggestions: [edits], decisionReason: 'why' })
+    expect(approval).toMatchObject({ title: 'Apply this change?', reason: 'why' })
+    expect(approval.detail).toBe(
+      '/r/a (every match)\n\n-a\n+b\n\n“Allow for this session” covers: edits to files in the project, except sensitive ones',
+    )
+    const mcp = ask('mcp__docs__find', { q: 1 })
+    expect(mcp.approval).toMatchObject({ title: 'Allow docs · find?', detail: '{\n  "q": 1\n}' })
+  })
+})
+
+describe('Claude set-up', () => {
+  it('fills in MCP secrets itself, so they never enter the environment of Claude or its commands', () => {
+    const { notices, servers } = resolveServers(
+      {
+        a: { command: 'npx', args: ['--key', '${KEY}'], env: { T: '${KEY}', M: 'plain' } },
+        b: { url: 'https://x', headers: { Authorization: 'Bearer ${KEY}' } },
+        c: { command: 'c', env: { X: '${GONE}' } },
+      },
+      { KEY: 'secret' },
+    )
+    expect(servers).toEqual({
+      a: { command: 'npx', args: ['--key', 'secret'], env: { T: 'secret', M: 'plain' } },
+      b: { type: 'http', url: 'https://x', headers: { Authorization: 'Bearer secret' } },
+    })
+    expect(notices).toEqual(['MCP server "c" skipped: GONE not set in your shell.'])
+  })
+  it('asks the user whatever their own default is, and keeps settings off the command line', () => {
+    const context = {
+      instructions: 'Be brief.',
+      skillsDir: '/home/.agents/skills',
+      memoryDir: '/m',
+      memoryIndex: '',
+      mcpServers: {},
+    }
+    const options = queryOptions({ cwd: '/r', context, bridge: '/b', mcpServers: {} })
+    expect(options).toMatchObject({
+      permissionMode: 'default',
+      settingsDelivery: 'initialize',
+      additionalDirectories: ['/b'],
+      systemPrompt: { preset: 'claude_code', append: 'Be brief.' },
+      settings: {
+        autoMemoryDirectory: '/m',
+        permissions: { allow: ['Read(//home/.agents/skills/**)', 'Read(//b/**)'] },
+      },
+    })
+  })
+})
+
+describe('skills for Claude', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'skills-')))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  const skill = (path: string, text = path) => {
+    mkdirSync(join(dir, path), { recursive: true })
+    writeFileSync(join(dir, path, 'SKILL.md'), text)
+  }
+
+  it('links the skills of the project and the user, nearest first, and drops stale links', async () => {
+    mkdirSync(join(dir, 'repo/.git'), { recursive: true })
+    skill('repo/pkg/.agents/skills/near')
+    skill('repo/.agents/skills/shared')
+    skill('.agents/skills/outside-the-repo')
+    skill('home/.agents/skills/shared')
+    skill('home/.agents/skills/mine')
+    skill('home/.agents/skills/native')
+    mkdirSync(join(dir, 'home/.agents/skills/not-a-skill'))
+    mkdirSync(join(dir, 'home/.claude/skills'), { recursive: true })
+    symlinkSync(join(dir, 'home/.agents/skills/native'), join(dir, 'home/.claude/skills/native'))
+    const link = () => linkSkills({ bridge: join(dir, 'bridge'), cwd: join(dir, 'repo/pkg'), home: join(dir, 'home') })
+    const linked = () => readdirSync(join(dir, 'bridge/.claude/skills')).sort()
+
+    const notices = await link()
+    expect(linked()).toEqual(['mine', 'near', 'shared'])
+    expect(readFileSync(join(dir, 'bridge/.claude/skills/shared/SKILL.md'), 'utf8')).toBe('repo/.agents/skills/shared')
+    expect(notices).toEqual([expect.stringContaining('"shared"')])
+
+    rmSync(join(dir, 'home/.agents/skills/mine'), { recursive: true })
+    rmSync(join(dir, 'repo/.agents/skills/shared'), { recursive: true })
+    await Promise.all([link(), link()])
+    expect(linked()).toEqual(['near', 'shared'])
+    expect(readFileSync(join(dir, 'bridge/.claude/skills/shared/SKILL.md'), 'utf8')).toBe('home/.agents/skills/shared')
+  })
+})

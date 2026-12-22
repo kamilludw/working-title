@@ -12,6 +12,7 @@ import {
   isActive,
   type Project,
   ProjectId,
+  type Provider,
   type Thread,
   type ThreadEvent,
   ThreadId,
@@ -20,7 +21,7 @@ import {
 } from '../shared/domain.ts'
 import { Rejected } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
-import { ProviderDriver, type ProviderEvent, type Session } from './Driver.ts'
+import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { Store, type ThreadRow } from './Store.ts'
 
 const NEW_THREAD = 'New thread'
@@ -43,7 +44,7 @@ export class Threads extends Context.Service<
   {
     readonly workspace: Stream.Stream<Workspace>
     readonly addProject: (path: string) => Effect.Effect<Project, Rejected>
-    readonly createThread: (projectId: ProjectId) => Effect.Effect<Thread, Rejected>
+    readonly createThread: (projectId: ProjectId, provider: Provider) => Effect.Effect<Thread, Rejected>
     readonly watch: (id: ThreadId) => Stream.Stream<ThreadEvent, Rejected>
     readonly sendTurn: (id: ThreadId, text: string) => Effect.Effect<void, Rejected>
     readonly interrupt: (id: ThreadId) => Effect.Effect<void, Rejected>
@@ -54,7 +55,7 @@ export class Threads extends Context.Service<
     Threads,
     Effect.gen(function* () {
       const store = yield* Store
-      const driver = yield* ProviderDriver
+      const drivers = yield* Drivers
       const scope = yield* Effect.scope
       const opening = yield* Semaphore.make(1)
       const live = new Map<ThreadId, Live>()
@@ -69,11 +70,15 @@ export class Threads extends Context.Service<
         ),
       )
 
+      // In parallel, or a quit with many sessions would run out of time before it has stopped them all.
+      const sessions = yield* Scope.fork(scope, 'parallel')
+
       const workspace = yield* SubscriptionRef.make<Workspace>({
         projects: yield* store.projects,
-        threads: (yield* store.threads).map(({ id, projectId, title }) => ({
+        threads: (yield* store.threads).map(({ id, projectId, provider, title }) => ({
           id,
           projectId,
+          provider,
           title,
           state: { _tag: 'Idle' },
         })),
@@ -137,6 +142,13 @@ export class Threads extends Context.Service<
         return store.saveThread(thread.row)
       }
 
+      const saveProviderThread = (thread: Live) => {
+        const providerThreadId = thread.session?.api.providerThreadId
+        return providerThreadId === undefined || providerThreadId === thread.row.providerThreadId
+          ? Effect.void
+          : saveRow(thread, { providerThreadId })
+      }
+
       const endTurn = Effect.fnUntraced(function* (thread: Live, failure: string | null) {
         for (const approval of thread.transcript.approvals)
           yield* emit(thread, { _tag: 'ApprovalRemoved', id: approval.id })
@@ -153,9 +165,11 @@ export class Threads extends Context.Service<
         switch (event._tag) {
           case 'TurnStarted':
             // Not earlier: a conversation without a turn can't be resumed.
-            if (thread.session) yield* saveRow(thread, { providerThreadId: thread.session.api.providerThreadId })
+            yield* saveProviderThread(thread)
             return yield* refreshRunning(thread)
           case 'TurnEnded':
+            // The turn may have replaced the conversation.
+            yield* saveProviderThread(thread)
             return yield* endTurn(thread, event.failure)
           case 'ItemUpdated':
             return yield* putItem(thread, event.item)
@@ -178,11 +192,13 @@ export class Threads extends Context.Service<
         const project = SubscriptionRef.getUnsafe(workspace).projects.find((p) => p.id === thread.row.projectId)
         if (!project) return yield* new Rejected({ message: 'This project no longer exists.' })
 
-        const sessionScope = yield* Scope.fork(scope)
-        const api = yield* driver.start({ cwd: project.path, resume: thread.row.providerThreadId }).pipe(
-          Scope.provide(sessionScope),
-          Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
-        )
+        const sessionScope = yield* Scope.fork(sessions)
+        const api = yield* drivers[thread.row.provider]
+          .start({ cwd: project.path, resume: thread.row.providerThreadId })
+          .pipe(
+            Scope.provide(sessionScope),
+            Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
+          )
         thread.session = { api, scope: sessionScope }
 
         yield* api.events.pipe(
@@ -248,12 +264,12 @@ export class Threads extends Context.Service<
           return project
         }),
 
-        createThread: Effect.fn('Threads.createThread')(function* (projectId) {
+        createThread: Effect.fn('Threads.createThread')(function* (projectId, provider) {
           if (!SubscriptionRef.getUnsafe(workspace).projects.some((project) => project.id === projectId))
             return yield* new Rejected({ message: 'This project no longer exists.' })
           const id = ThreadId.make(randomUUID())
-          yield* store.saveThread({ id, projectId, title: NEW_THREAD, providerThreadId: null })
-          const thread: Thread = { id, projectId, title: NEW_THREAD, state: { _tag: 'Idle' } }
+          yield* store.saveThread({ id, projectId, provider, title: NEW_THREAD, providerThreadId: null })
+          const thread: Thread = { id, projectId, provider, title: NEW_THREAD, state: { _tag: 'Idle' } }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }),

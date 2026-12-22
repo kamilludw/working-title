@@ -22,8 +22,11 @@ const McpFile = Schema.fromJsonString(
 
 /** What every agent gets, whichever provider runs it. */
 export interface SharedContext {
+  /** The user's own `AGENTS.md`. */
   readonly instructions: string
+  readonly skillsDir: string
   readonly memoryDir: string
+  readonly memoryIndex: string
   readonly mcpServers: Readonly<Record<string, McpServer>>
 }
 
@@ -38,9 +41,14 @@ const clipIndex = (index: string) =>
     .toString()
     .replace(/\uFFFD$/, '')
 
-export const instructionsFor = (globalInstructions: string, memoryDir: string, memoryIndex: string) =>
+/** For agents without a memory of their own that can be pointed at ours: explains it and includes its index. */
+export const withMemory = ({
+  instructions,
+  memoryDir,
+  memoryIndex,
+}: Pick<SharedContext, 'instructions' | 'memoryDir' | 'memoryIndex'>) =>
   [
-    globalInstructions.trim(),
+    instructions,
     `# Shared memory
 Persistent memory for this repo lives in ${memoryDir}. Other agents read and write it too.
 - MEMORY.md is the index: one line per memory, \`- [Title](file.md) — hook\`.
@@ -93,6 +101,7 @@ export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {
       await createIfMissing(join(agents, 'mcp.json'), '{ "mcpServers": {} }\n')
       return {
         // The sandbox compares real paths.
+        skillsDir: await realpath(join(agents, 'skills')),
         memoryDir: await realpath(memoryDir),
         global: await readOr(join(agents, 'AGENTS.md'), ''),
         index: await readOr(join(memoryDir, 'MEMORY.md'), ''),
@@ -106,8 +115,10 @@ export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {
     Effect.mapError(() => new ProviderError({ message: '~/.agents/mcp.json is not valid. Fix it, then try again.' })),
   )
   return {
-    instructions: instructionsFor(files.global, files.memoryDir, files.index),
+    instructions: files.global.trim(),
+    skillsDir: files.skillsDir,
     memoryDir: files.memoryDir,
+    memoryIndex: files.index,
     mcpServers: mcp.mcpServers ?? {},
   } satisfies SharedContext
 })

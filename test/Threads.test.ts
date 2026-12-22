@@ -1,9 +1,10 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Effect, Exit, Layer, Queue, Scope, Stream } from 'effect'
-import { ProviderDriver, ProviderError, type ProviderEvent } from '../src/backend/Driver.ts'
+import { Context, Deferred, Duration, Effect, Exit, Layer, Queue, Scope, Stream } from 'effect'
+import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent } from '../src/backend/Driver.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { type Item, ItemId, type ThreadEvent, type ThreadId, type ThreadState } from '../src/shared/domain.ts'
@@ -16,17 +17,24 @@ const setup = Effect.gen(function* () {
     (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
   )
   const calls: Array<string> = []
+  /** What the provider calls the conversation, and how long it takes to close. */
+  const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
   const ready = yield* Deferred.make<void, ProviderError>()
   let events = yield* Queue.make<ProviderEvent, ProviderError>()
-  const driver = Layer.succeed(ProviderDriver, {
+  const driver = (name: string): ProviderDriver => ({
     start: ({ resume }) =>
       Effect.gen(function* () {
-        calls.push(`start ${resume}`)
-        yield* Effect.addFinalizer(() => Effect.sync(() => calls.push('closed')))
+        calls.push(`${name}start ${resume}`)
+        yield* Effect.addFinalizer(() => {
+          const close = Effect.sync(() => calls.push('closed'))
+          return conversation.closing ? Effect.delay(close, conversation.closing) : close
+        })
         yield* Deferred.await(ready)
         events = yield* Queue.make<ProviderEvent, ProviderError>()
         return {
-          providerThreadId: 'provider-1',
+          get providerThreadId() {
+            return conversation.id
+          },
           events: Stream.fromQueue(events),
           sendTurn: (text) => Effect.sync(() => void calls.push(`turn ${text}`)),
           interrupt: Effect.sync(() => void calls.push('interrupt')),
@@ -38,7 +46,12 @@ const setup = Effect.gen(function* () {
   const launch = Effect.gen(function* () {
     const scope = yield* Scope.make()
     const context = yield* Layer.buildWithScope(
-      Layer.fresh(Threads.layer.pipe(Layer.provide(driver), Layer.provide(Store.layer(join(dir, 'data.db'))))),
+      Layer.fresh(
+        Threads.layer.pipe(
+          Layer.provide(Layer.succeed(Drivers, { codex: driver(''), claude: driver('claude ') })),
+          Layer.provide(Store.layer(join(dir, 'data.db'))),
+        ),
+      ),
       scope,
     )
     return { threads: Context.get(context, Threads), quit: Scope.close(scope, Exit.void) }
@@ -46,6 +59,7 @@ const setup = Effect.gen(function* () {
   return {
     dir,
     calls,
+    conversation,
     ready,
     launch,
     emit: (event: ProviderEvent) => Queue.offer(events, event),
@@ -68,7 +82,7 @@ const snapshot = (threads: Service, id: ThreadId) =>
   )
 const newThread = Effect.fnUntraced(function* (threads: Service, dir: string) {
   const project = yield* threads.addProject(dir)
-  return (yield* threads.createThread(project.id)).id
+  return (yield* threads.createThread(project.id, 'codex')).id
 })
 const reply = (status: Item['status'], text: string): Item => ({
   id: ItemId.make('r'),
@@ -100,6 +114,23 @@ describe('Threads', () => {
       assert.strictEqual(results.filter(Exit.isSuccess).length, 1)
       yield* stateIs(threads, id, 'Running')
       assert.deepStrictEqual(calls, ['start null', 'turn a'])
+    }),
+  )
+
+  it.live('closes all sessions at once', () =>
+    Effect.gen(function* () {
+      const { calls, conversation, dir, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      conversation.closing = Duration.millis(300)
+      const { quit, threads } = yield* launch
+      for (let i = 0; i < 5; i++) {
+        const id = yield* newThread(threads, dir)
+        yield* threads.sendTurn(id, 'a')
+        yield* stateIs(threads, id, 'Running')
+      }
+      const [took] = yield* Effect.timed(quit)
+      assert.strictEqual(calls.filter((call) => call === 'closed').length, 5)
+      assert.isBelow(Duration.toMillis(took), 900)
     }),
   )
 
@@ -206,6 +237,51 @@ describe('Threads', () => {
         calls.filter((call) => call !== 'closed'),
         ['start null', 'start null', 'turn b'],
       )
+    }),
+  )
+
+  it.live('keeps the agent of a thread, and treats threads from before there was a choice as Codex', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const old = new DatabaseSync(join(dir, 'data.db'))
+      const first = yield* launch
+      const project = yield* first.threads.addProject(dir)
+      const { id } = yield* first.threads.createThread(project.id, 'claude')
+      const legacy = yield* newThread(first.threads, dir)
+      yield* first.quit
+      old.exec('ALTER TABLE threads DROP COLUMN provider; DELETE FROM effect_sql_migrations WHERE migration_id = 2')
+      const upgraded = yield* launch
+      yield* upgraded.quit
+      old.prepare("UPDATE threads SET provider = 'claude' WHERE id = ?").run(id)
+      old.close()
+
+      const { threads } = yield* launch
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.sendTurn(legacy, 'b')
+      yield* stateIs(threads, legacy, 'Running')
+      assert.deepStrictEqual(calls, ['claude start null', 'turn a', 'start null', 'turn b'])
+    }),
+  )
+
+  it.live('resumes the conversation a turn ended with', () =>
+    Effect.gen(function* () {
+      const { calls, conversation, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.sendTurn(id, '/clear')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(first.threads, id, 'Running')
+      conversation.id = 'provider-2'
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(first.threads, id, 'Idle')
+      yield* first.quit
+      const { threads } = yield* launch
+      yield* threads.sendTurn(id, 'more')
+      yield* stateIs(threads, id, 'Running')
+      assert.include(calls, 'start provider-2')
     }),
   )
 

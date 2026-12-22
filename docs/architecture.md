@@ -118,7 +118,7 @@ export interface Session {
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
 - Tables: `projects`, `threads` (provider thread id), `items` (rendered transcript cache). Later: worktree, `turns`, `settings`.
-- The provider thread id is saved when the first turn starts: Codex can't resume a thread without one.
+- The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
 - Blobs (images, large outputs) as files under app data, referenced by path.
 - Provider remains source of truth for conversation history; we store a resumable id + display cache.
 - Why: plain CRUD is enough for one writer; event sourcing cost t3code a migration that dropped history.
@@ -134,13 +134,15 @@ export interface Session {
 - Default **ask** (never full access). Codex: `workspace-write` + `on-request`, so it asks before leaving the sandbox, not before every command. `approvalsReviewer: user`, or a repo's config could hand approvals to a model. Full access behind an explicit per-project setting.
 - Approval flow: driver emits `ApprovalRequested` → thread state `AwaitingApproval` → UI decision → `respond`. Every request resolves (cancel on scope close) so nothing hangs.
 - Cards show what decides the answer: command and its directory, changed paths, MCP arguments.
+- Claude: "Allow for this session" uses the rule Claude suggests, but never saves it to a settings file (Claude's own default is the repo's). For edits Claude suggests `acceptEdits`, which also lets it run `rm` in the project without asking, so we grant an `Edit(//<project>/**)` rule instead; Claude still asks for `.git`, `.claude`, `.mcp.json` and dotfiles such as `.zshrc`. The card says what is covered.
+- Limit: with Claude's own sandbox on, a command allowed for the session may also run outside it.
 - Codex subagents run in their own threads; `thread/read.parentThreadId` routes their requests to the parent.
 - Workspace trust gate before first run in a folder; v0 only adds trusted folders (Claude project hooks/MCP load without prompt; untrusted → `settingSources: []`).
 - Credentials: owned by each CLI. User signs in via the CLI's own flow (`claude auth login`, Codex login) run unmodified in a pty; status via `claude auth status` / Codex `account/read`. App stores no keys or tokens, never reads credential files, never sets `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `--bare` (breaks OAuth).
 
 ## Agent lifecycle and cancellation
 - Spawn via Effect `ChildProcess` in the session `Scope`; own process group (`detached`) so close kills the tree. Codex gives its commands groups of their own and stops them on SIGTERM; after a crash or SIGKILL they survive.
-- Stop button = `interrupt` (Codex `turn/interrupt`, Claude `interrupt()`, ACP `session/cancel`), then SIGTERM after 5 s without an answer, then SIGKILL 3 s later. Codex rejects an interrupt before `turn/started`, so an earlier Stop waits for it.
+- Stop button = `interrupt` (Codex `turn/interrupt`, Claude `interrupt()`, ACP `session/cancel`), then SIGTERM after 5 s without an answer, then SIGKILL 3 s later. Codex rejects an interrupt before `turn/started`, so an earlier Stop waits for it. Claude accepts an interrupt before `system/init` but runs the turn anyway, so Stop is sent again then.
 - PID file per agent; sweep orphans on startup (backend crash, force quit).
 - Concurrency cap per provider (memory: ~230–260 MB per Claude process).
 
@@ -190,10 +192,11 @@ flowchart LR
 ### Injected per Claude thread (Agent SDK)
 - `pathToClaudeCodeExecutable`: resolved user `claude`. `settingsDelivery: "initialize"`: keeps settings off the command line.
 - `settings` (flag layer): `{ autoMemoryDirectory: "~/.agents/memory/<repo-key>", pluginConfigs: { "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } } } }`. Stray CLAUDE.md can't hide AGENTS.md.
-- `systemPrompt: { type: "preset", preset: "claude_code", append: <~/.agents/AGENTS.md + memory protocol> }`.
-- `additionalDirectories: ["<appData>/bridge/<repo-key>"]`: links to `~/.agents/skills/*` and repo `.agents/skills/*` (needs `project` setting source). Dir is watched; call `reloadSkills()` after adding/removing links (watch through symlinks unverified).
-- `mcpServers`: from `mcp.json`. Not strict by default.
-- `env`: allowlist; strip `CLAUDE_CODE_*`, `CLAUDECODE`.
+- `systemPrompt: { type: "preset", preset: "claude_code", append: <~/.agents/AGENTS.md> }`. No memory protocol: Claude's own memory reads and writes the shared folder.
+- `additionalDirectories: ["<appData>/bridge/<repo-key>"]`: links to `~/.agents/skills/*` and repo `.agents/skills/*` (needs `project` setting source). `permissions.allow` has `Read` rules for the bridge and for `~/.agents/skills`, or Claude asks before it opens a skill's extra files. Links are updated when a session starts.
+- `mcpServers`: from `mcp.json`. Not strict by default. The backend fills in `${NAME}` and sends the values over stdin, so secrets reach neither the command line nor Claude's environment.
+- `env`: allowlist, so no `CLAUDE_CODE_*` or `CLAUDECODE` from outside.
+- `permissionMode: "default"`, or the user's own default could be one that doesn't ask.
 - External `@path` imports (CLAUDE.md or AGENTS.md): load only if the user already approved them in a terminal session; SDK can't set the approval. Flag in UI.
 
 ### Injected per Codex thread (`codex app-server`)

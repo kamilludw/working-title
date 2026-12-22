@@ -25,9 +25,19 @@ Known limits
 - Commands Codex was running survive if Codex crashes or is force-killed.
 
 ## v1: usable daily
-Must
-- Claude driver (Agent SDK → user's `claude` ≥2.1.327, PATH then Claude.app, user's own CLI login, trust gate).
+Done
+- Claude driver (Agent SDK → user's `claude` ≥2.1.327, PATH then Claude.app, user's own CLI login); agent chosen per thread.
 - Shared context, Claude side: SDK `settings` (`autoMemoryDirectory`, `instructionFiles`), `systemPrompt.append`, `additionalDirectories` skills bridge, `mcpServers`.
+
+Known limits of the Claude driver
+- Questions and plan mode are off: Claude asks in plain text.
+- Each open Claude thread keeps a ~250 MB process until you quit.
+- Subagents: their approvals and final report show up, their work doesn't.
+- Claude deletes old conversations (30 days by default); such a thread continues without its earlier messages, with a notice.
+- Commands Claude was running survive if it crashes or is force-killed.
+- When a refused answer is retried on another model, a notice says so but the refused text stays.
+
+Must
 - Shared memory: index rebuild at turn end; trust gate (untrusted → no memory/skills).
 - Context panel per thread: loaded instructions/skills/MCP, clash + AGENTS.md/CLAUDE.md divergence warnings.
 - Local models via Codex `modelProvider` (Ollama / LM Studio detection, context warning).

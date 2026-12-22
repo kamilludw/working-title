@@ -11,7 +11,7 @@
 
 ## To verify (spike)
 - Codex saves memories unprompted (it does when asked: [spike](research/spike.md)); concurrent `MEMORY.md` writes.
-- Agent SDK 0.3.x against older user `claude` (SDK pins `claudeCodeVersion`; skew behaviour unverified).
+- Agent SDK 0.3.354 against a `claude` older or newer than 2.1.354, the only one tested.
 - SDK sessions counted as "background" (memory toggle can't re-enable) (unverified).
 - SDK-injected `mcpServers` vs file-config precedence on same name (unverified).
 

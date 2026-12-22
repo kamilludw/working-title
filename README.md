@@ -4,9 +4,9 @@ Minimal Electron + TypeScript + Effect desktop app for agentic dev. One window, 
 
 ## Run
 
-Status: v0. Codex threads only, macOS, not packaged.
+Status: early v1. Claude and Codex threads, macOS, not packaged.
 
-Needs Node 24, pnpm and a signed-in Codex (CLI or the ChatGPT app).
+Needs Node 24, pnpm and a signed-in Claude or Codex (the CLI, or the Claude / ChatGPT desktop app).
 
 ```sh
 pnpm install
@@ -15,7 +15,7 @@ pnpm dev
 
 Checks: `pnpm check`, then `pnpm test:e2e`. `WORKING_TITLE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
 
-Codex edits files in the project without asking. It asks before it leaves its sandbox.
+Codex edits files in the project without asking, and asks before it leaves its sandbox. Claude has no sandbox: it asks before edits and commands, unless your own Claude settings allow them.
 
 ## Goals
 

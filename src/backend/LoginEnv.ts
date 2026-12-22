@@ -16,7 +16,7 @@ export const parseEnv = (output: string): Env | null => {
 
 /** The variables an agent needs to run as the user. Everything else, such as other tools' keys, stays out. */
 const ALLOWED = new Set(
-  'PATH HOME USER LOGNAME SHELL TMPDIR LANG TERM SSH_AUTH_SOCK CODEX_HOME HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy SSL_CERT_FILE NODE_EXTRA_CA_CERTS'.split(
+  'PATH HOME USER LOGNAME SHELL TMPDIR LANG TERM SSH_AUTH_SOCK CODEX_HOME CLAUDE_CONFIG_DIR HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy SSL_CERT_FILE NODE_EXTRA_CA_CERTS'.split(
     ' ',
   ),
 )

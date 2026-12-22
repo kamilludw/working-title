@@ -1,5 +1,5 @@
 import { Context, type Effect, Schema, type Scope, type Stream } from 'effect'
-import type { Approval, ApprovalId, Decision, Item, ItemId } from '../shared/domain.ts'
+import type { Approval, ApprovalId, Decision, Item, ItemId, Provider } from '../shared/domain.ts'
 
 /** `message` is shown to the user as is. */
 export class ProviderError extends Schema.TaggedError<ProviderError>()('ProviderError', { message: Schema.String }) {}
@@ -14,7 +14,7 @@ export type ProviderEvent =
   | { readonly _tag: 'Notice'; readonly text: string }
 
 export interface Session {
-  /** The provider's own id for the conversation, needed to resume it later. */
+  /** The provider's own id for the conversation, needed to resume it later. Read it when a turn starts: it can change. */
   readonly providerThreadId: string
   /** Fails when the provider goes away; never ends normally. */
   readonly events: Stream.Stream<ProviderEvent, ProviderError>
@@ -30,10 +30,11 @@ export interface SessionConfig {
   readonly resume: string | null
 }
 
-export class ProviderDriver extends Context.Service<
-  ProviderDriver,
-  {
-    /** The session, and any process behind it that nothing else uses, lives as long as the scope. */
-    readonly start: (config: SessionConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
-  }
->()('working-title/backend/ProviderDriver') {}
+export interface ProviderDriver {
+  /** The session, and any process behind it that nothing else uses, lives as long as the scope. */
+  readonly start: (config: SessionConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
+}
+
+export class Drivers extends Context.Service<Drivers, Readonly<Record<Provider, ProviderDriver>>>()(
+  'working-title/backend/Drivers',
+) {}
