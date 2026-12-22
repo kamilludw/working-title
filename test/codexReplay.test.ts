@@ -1,0 +1,394 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Fiber, Queue, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+import * as AppServer from '../src/backend/codex/AppServer.ts'
+import { openSession } from '../src/backend/codex/CodexDriver.ts'
+import { threadParams } from '../src/backend/codex/config.ts'
+import type { ProviderEvent } from '../src/backend/Driver.ts'
+import { ProviderError, type Session } from '../src/backend/Driver.ts'
+import { ApprovalId } from '../src/shared/domain.ts'
+import { runTurn, scenario } from './codexScenario.ts'
+
+const MCP = { docs: { command: 'docs' }, other: { command: 'other' } }
+const PARAMS = threadParams(
+  '/repo',
+  { instructions: '', memoryDir: '/memory', mcpServers: {} },
+  { config: MCP, needs: [] },
+)
+const FIXTURES = join(import.meta.dirname, 'fixtures')
+
+/** Plays the Codex side of a recording, checking that the client sends the same messages in the same order. */
+const replay = (file: string) =>
+  Effect.gen(function* () {
+    const log = readFileSync(join(FIXTURES, file), 'utf8').trimEnd().split('\n')
+    const incoming = yield* Queue.make<string, ProviderError>()
+    let next = 0
+    const play = Effect.suspend(() => {
+      const start = next
+      while (log[next]?.startsWith('< ')) next++
+      return Queue.offerAll(
+        incoming,
+        log.slice(start, next).map((line) => line.slice(2)),
+      )
+    })
+    // The set-up parameters hold paths and instructions from the recording, so only the rest is compared in full.
+    const essence = (line: string) => {
+      const message = JSON.parse(line)
+      const { id, method } = message
+      return method === undefined || method.startsWith('turn/') ? message : { id, method }
+    }
+    return {
+      send: (line) =>
+        Effect.suspend(() => {
+          assert.deepStrictEqual(essence(line), essence((log[next++] ?? '> {}').slice(2)))
+          return Effect.asVoid(play)
+        }),
+      lines: Stream.fromQueue(incoming),
+      kill: Effect.void,
+    } satisfies AppServer.Transport
+  })
+
+const summary = (events: ReadonlyArray<ProviderEvent>) =>
+  events.flatMap((event) => {
+    switch (event._tag) {
+      case 'ItemDelta':
+        return []
+      case 'ItemUpdated': {
+        const { content, status } = event.item
+        const text = 'text' in content ? content.text : content._tag === 'Command' ? content.output : ''
+        return [`${content._tag} ${status} ${text}`.trim()]
+      }
+      case 'TurnEnded':
+        return [`TurnEnded ${event.failure ?? 'ok'}`]
+      default:
+        return [event._tag]
+    }
+  })
+
+const approval = ['Command running', 'ApprovalRequested', 'ApprovalResolved']
+
+for (const file of readdirSync(FIXTURES).filter((name) => name.endsWith('-turns.jsonl'))) {
+  describe(file, () => {
+    it.effect('approve, decline, interrupt and fail', () =>
+      Effect.gen(function* () {
+        const session = yield* openSession(yield* AppServer.make(yield* replay(file)), PARAMS, null, [])
+        const turns = yield* scenario(session)
+        assert.deepStrictEqual(summary(turns.accepted), [
+          'TurnStarted',
+          ...approval,
+          'Command completed from-command',
+          'FileChange running',
+          'FileChange completed',
+          'AgentMessage running',
+          'AgentMessage completed Reply to run and edit',
+          'TurnEnded ok',
+        ])
+        assert.deepStrictEqual(summary(turns.declined), [
+          'TurnStarted',
+          ...approval,
+          'Command declined',
+          'AgentMessage running',
+          'AgentMessage completed Reply to run only',
+          'TurnEnded ok',
+        ])
+        assert.deepStrictEqual(summary(turns.interrupted), ['TurnStarted', 'AgentMessage running', 'TurnEnded ok'])
+        assert.match(summary(turns.failed).at(-1) ?? '', /^TurnEnded .*The model refused/)
+      }),
+    )
+
+    it.effect('resume', () =>
+      Effect.gen(function* () {
+        const server = yield* AppServer.make(yield* replay(file.replace('-turns', '-resume')))
+        const session = yield* openSession(server, PARAMS, 'recorded-thread', [])
+        const events = yield* runTurn(session, 'more', 'decline')
+        assert.include(summary(events), 'AgentMessage completed Reply to more')
+      }),
+    )
+  })
+}
+
+type Json = Record<string, unknown>
+
+/** A Codex whose answers the test decides: a result, or a function of the request that returns one or an `Error`. */
+const scripted = (answers: Record<string, unknown>) =>
+  Effect.gen(function* () {
+    const incoming = yield* Queue.make<string, ProviderError>()
+    const sent: Array<{ id?: number | string; method?: string; params?: Json; result?: unknown; error?: unknown }> = []
+    const push = (message: object) => Queue.offer(incoming, JSON.stringify(message))
+    const crash = Queue.fail(incoming, new ProviderError({ message: 'Codex stopped.' }))
+    const server = yield* AppServer.make({
+      send: (line) =>
+        Effect.suspend(() => {
+          const message = JSON.parse(line)
+          sent.push(message)
+          if (!message.method || message.id === undefined) return Effect.void
+          const answer = answers[message.method]
+          const result = typeof answer === 'function' ? answer(message.params) : (answer ?? {})
+          if (result === SILENCE) return Effect.void
+          return Effect.asVoid(
+            push(
+              result instanceof Error
+                ? { id: message.id, error: { message: result.message } }
+                : { id: message.id, result },
+            ),
+          )
+        }),
+      lines: Stream.fromQueue(incoming),
+      kill: Effect.asVoid(crash),
+    })
+    const requests = (method: string) => sent.filter((message) => message.method === method)
+    const replies = () => sent.filter((message) => message.method === undefined)
+    return { server, sent, push, crash, requests, replies }
+  })
+const SILENCE = Symbol('no answer')
+const started = { method: 'turn/started', params: { threadId: 't', turn: { id: '1' } } }
+const completed = { method: 'turn/completed', params: { threadId: 't', turn: { id: '1', status: 'completed' } } }
+
+/** Collects a session's events as they come. */
+const listen = Effect.fnUntraced(function* (session: Session) {
+  const events: Array<ProviderEvent> = []
+  yield* session.events.pipe(
+    Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+    Effect.ignore,
+    Effect.forkScoped({ startImmediately: true }),
+  )
+  return {
+    events,
+    cards: () => events.flatMap((event) => (event._tag === 'ApprovalRequested' ? [event.approval] : [])),
+  }
+})
+/** Lets every fibre run until it has to wait. */
+const settle = Effect.forEach(Array.from({ length: 100 }), () => Effect.yieldNow, { discard: true })
+
+const signedIn = {
+  'account/read': { account: null, requiresOpenaiAuth: false },
+  'thread/start': { thread: { id: 't' } },
+}
+
+describe('Codex edge cases', () => {
+  it.effect('explains a missing sign-in', () =>
+    Effect.gen(function* () {
+      const { server } = yield* scripted({ 'account/read': { account: null, requiresOpenaiAuth: true } })
+      const error = yield* Effect.flip(openSession(server, PARAMS, null, []))
+      assert.include(error.message, 'not signed in')
+    }),
+  )
+
+  it.effect('answers every request, even ones it does not know, and survives junk', () =>
+    Effect.gen(function* () {
+      const { server, sent, push } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, ['a notice'])
+      yield* push({
+        method: 'item/started',
+        params: { threadId: 't', turnId: '1', item: { type: 'fromTheFuture', id: 'x' } },
+      })
+      yield* push({ id: 90, method: 'something/new', params: { threadId: 't' } })
+      yield* push({ id: 91, method: 'something/new', params: { threadId: 'other' } })
+      yield* push({ id: 92, method: 'item/tool/requestUserInput', params: { threadId: 't' } })
+      yield* push({
+        id: 'url',
+        method: 'mcpServer/elicitation/request',
+        params: { threadId: 't', mode: 'url', serverName: 's', message: 'm' },
+      })
+      yield* push({ method: 'turn/completed', params: { threadId: 't', turn: { id: '1', status: 'completed' } } })
+      const events = yield* session.events.pipe(
+        Stream.takeUntil((e) => e._tag === 'TurnEnded'),
+        Stream.runCollect,
+      )
+      assert.deepStrictEqual(summary(events), ['Notice', 'Notice', 'Notice', 'Notice', 'TurnEnded ok'])
+      yield* settle
+      const replies = sent.filter((message) => !message.method)
+      assert.sameMembers(
+        replies.map((reply) => String(reply.id)),
+        ['90', '91', '92', 'url'],
+      )
+      assert.deepInclude(replies, { id: 92, result: { answers: {} } })
+    }),
+  )
+
+  it.effect('asks before an MCP tool runs', () =>
+    Effect.gen(function* () {
+      const { server, sent, push } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const params = {
+        threadId: 't',
+        mode: 'form',
+        serverName: 'files',
+        message: 'Run delete?',
+        requestedSchema: { type: 'object', properties: {} },
+        _meta: { codex_approval_kind: 'mcp_tool_call', tool_params: { table: 'users' } },
+      }
+      yield* push(started)
+      yield* push({ id: 5, method: 'mcpServer/elicitation/request', params })
+      const [, event] = yield* session.events.pipe(Stream.take(2), Stream.runCollect)
+      if (event?._tag !== 'ApprovalRequested') return assert.fail(`got ${event?._tag}`)
+      assert.deepStrictEqual(event.approval.options, ['accept', 'decline'])
+      assert.include(event.approval.detail, '"table": "users"')
+      yield* session.respond(event.approval.id, 'accept')
+      assert.deepStrictEqual(sent.at(-1), { id: 5, result: { action: 'accept', content: {}, _meta: null } })
+    }),
+  )
+
+  it.effect('fails events and pending requests when Codex dies', () =>
+    Effect.gen(function* () {
+      const { crash, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      yield* crash
+      const error = yield* Effect.flip(Stream.runDrain(session.events))
+      assert.strictEqual(error.message, 'Codex stopped.')
+      assert.strictEqual((yield* Effect.flip(session.sendTurn('hi'))).message, 'Codex stopped.')
+    }),
+  )
+
+  for (const decision of ['accept', 'decline'] as const)
+    it.effect(`sends "${decision}" for every kind of request`, () =>
+      Effect.gen(function* () {
+        const { push, replies, server } = yield* scripted(signedIn)
+        const session = yield* openSession(server, PARAMS, null, [])
+        const { cards } = yield* listen(session)
+        const ids = { threadId: 't', turnId: '1', itemId: 'patch' }
+        const change = { path: '/etc/hosts', kind: { type: 'update' }, diff: '' }
+        yield* push(started)
+        yield* push({
+          method: 'item/started',
+          params: { ...ids, item: { type: 'fileChange', id: 'patch', status: 'inProgress', changes: [change] } },
+        })
+        yield* push({ id: 1, method: 'item/fileChange/requestApproval', params: ids })
+        yield* push({
+          id: 2,
+          method: 'item/commandExecution/requestApproval',
+          params: { ...ids, command: 'rm -rf build', cwd: '/elsewhere' },
+        })
+        yield* push({
+          id: 3,
+          method: 'mcpServer/elicitation/request',
+          params: { threadId: 't', mode: 'form', serverName: 's', message: 'm', _meta: 'odd' },
+        })
+        yield* settle
+        assert.deepStrictEqual(
+          cards().map((card) => card.detail),
+          ['update /etc/hosts', 'rm -rf build\n\nin /elsewhere', 'm'],
+        )
+        for (const { id } of cards()) yield* session.respond(id, decision)
+        assert.deepStrictEqual(replies(), [
+          { id: 1, result: { decision } },
+          { id: 2, result: { decision } },
+          { id: 3, result: { action: decision, content: decision === 'accept' ? {} : null, _meta: null } },
+        ])
+      }),
+    )
+
+  it.effect('holds a Stop back until Codex can take it', () =>
+    Effect.gen(function* () {
+      const { push, requests, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      yield* listen(session)
+      yield* session.sendTurn('hi')
+      yield* session.interrupt
+      assert.lengthOf(requests('turn/interrupt'), 0)
+      yield* push(started)
+      yield* settle
+      assert.deepStrictEqual(
+        requests('turn/interrupt').map((request) => request.params),
+        [{ threadId: 't', turnId: '1' }],
+      )
+      // The next turn must not inherit it.
+      yield* push(completed)
+      yield* settle
+      yield* session.sendTurn('again')
+      yield* push(started)
+      yield* settle
+      assert.lengthOf(requests('turn/interrupt'), 1)
+    }),
+  )
+
+  it.effect('kills a Codex that ignores Stop', () =>
+    Effect.gen(function* () {
+      const { push, server } = yield* scripted({ ...signedIn, 'turn/interrupt': () => SILENCE })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const ended = yield* Effect.forkChild(Effect.flip(Stream.runDrain(session.events)))
+      yield* push(started)
+      yield* settle
+      const stop = yield* Effect.forkChild(session.interrupt)
+      yield* settle
+      yield* TestClock.adjust('6 seconds')
+      yield* Fiber.join(stop)
+      assert.strictEqual((yield* Fiber.join(ended)).message, 'Codex stopped.')
+    }),
+  )
+
+  it.effect('asks for subagents, and declines what is left when the turn ends', () =>
+    Effect.gen(function* () {
+      const parents: Record<string, string> = { grandchild: 'child', child: 't' }
+      const { push, replies, server } = yield* scripted({
+        ...signedIn,
+        'thread/read': ({ threadId }: { threadId: string }) => ({
+          thread: { parentThreadId: parents[threadId] ?? null },
+        }),
+      })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { cards, events } = yield* listen(session)
+      const request = (id: number, threadId: string) =>
+        push({ id, method: 'item/fileChange/requestApproval', params: { threadId, turnId: '9', itemId: 'p' } })
+      const change = { path: '/repo/a', kind: { type: 'add' }, diff: '' }
+      yield* push(started)
+      yield* push({
+        method: 'item/started',
+        params: {
+          threadId: 'grandchild',
+          turnId: '9',
+          item: { type: 'fileChange', id: 'p', status: 'inProgress', changes: [change] },
+        },
+      })
+      yield* request(1, 'grandchild')
+      yield* request(2, 'child')
+      yield* request(3, 'nobody')
+      yield* push({ method: 'turn/completed', params: { threadId: 'child', turn: { id: '9', status: 'completed' } } })
+      yield* settle
+      assert.deepStrictEqual(
+        cards().map((card) => [card.id, card.detail]),
+        [
+          ['1', 'add /repo/a'],
+          ['2', 'add /repo/a'],
+        ],
+      )
+      assert.notInclude(summary(events), 'TurnEnded ok')
+      assert.notInclude(summary(events), 'FileChange running')
+      yield* session.respond(ApprovalId.make('1'), 'accept')
+      yield* push(completed)
+      yield* settle
+      yield* request(4, 'child')
+      yield* settle
+      const [refused, ...rest] = replies()
+      assert.deepInclude(refused, { id: 3 })
+      assert.deepStrictEqual(rest, [
+        { id: 1, result: { decision: 'accept' } },
+        { id: 2, result: { decision: 'decline' } },
+        { id: 4, result: { decision: 'decline' } },
+      ])
+      assert.strictEqual(summary(events).at(-1), 'Notice')
+    }),
+  )
+
+  it.effect('drops an MCP server that clashes with one of Codex’s own', () =>
+    Effect.gen(function* () {
+      const { requests, server } = yield* scripted({
+        ...signedIn,
+        'thread/start': ({ config }: typeof PARAMS) =>
+          'docs' in config.mcp_servers
+            ? new Error('failed to load configuration: url is not supported for stdio in `mcp_servers.docs`')
+            : { thread: { id: 't' } },
+      })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const [notice] = yield* session.events.pipe(Stream.take(1), Stream.runCollect)
+      assert.include(notice?._tag === 'Notice' ? notice.text : '', '"docs" from mcp.json skipped')
+      const configs = requests('thread/start').map((request) => request.params?.config as typeof PARAMS.config)
+      assert.deepStrictEqual(
+        configs.map((config) => config.mcp_servers),
+        [MCP, { other: MCP.other }],
+      )
+    }),
+  )
+})

@@ -2,7 +2,23 @@
 
 Minimal Electron + TypeScript + Effect desktop app for agentic dev. One window, many threads, each driving Claude, Codex or a local model in its own git worktree, with diffs, approvals and per-turn undo. Inspired by [t3code](https://github.com/pingdotgg/t3code), but a fraction of its size, with local models treated as first-class.
 
+## Run
+
+Status: v0. Codex threads only, macOS, not packaged.
+
+Needs Node 24, pnpm and a signed-in Codex (CLI or the ChatGPT app).
+
+```sh
+pnpm install
+pnpm dev
+```
+
+Checks: `pnpm check`, then `pnpm test:e2e`. `WORKING_TITLE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
+
+Codex edits files in the project without asking. It asks before it leaves its sandbox.
+
 ## Goals
+
 - Drive the user's installed `claude` (Agent SDK) and `codex` (`codex app-server`) in the background, plus local models (Ollama / LM Studio), behind one adapter contract.
 - Projects → threads sidebar; streaming transcript; inline approvals.
 - Worktree per thread, per-turn diffs, undo via hidden git refs.
@@ -12,12 +28,14 @@ Minimal Electron + TypeScript + Effect desktop app for agentic dev. One window, 
 - Shared context: one set of instructions (AGENTS.md), skills, memory and MCP for Claude and Codex.
 
 ## Non-goals
+
 - Mobile, web or remote clients; relays; cloud sandboxes.
 - Our own agent loop (v1).
 - Many providers, issue trackers, forges beyond `gh`.
 - Kanban, built-in editor, voice.
 
 ## Docs
+
 - [Architecture](docs/architecture.md)
 - [Decisions](docs/decisions.md)
 - [Roadmap](docs/roadmap.md)

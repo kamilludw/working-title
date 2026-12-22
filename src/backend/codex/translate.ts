@@ -1,0 +1,264 @@
+import { Option, Schema } from 'effect'
+import {
+  type Approval,
+  ApprovalId,
+  type Decision,
+  type ItemContent,
+  ItemId,
+  type ItemStatus,
+} from '../../shared/domain.ts'
+import type { ProviderEvent } from '../Driver.ts'
+import type { Incoming, Reply } from './AppServer.ts'
+
+// Codex adds fields, item types and enum values almost weekly. These schemas name only what we use, and anything that
+// does not match is skipped instead of failing the turn.
+const { String: Str, NullOr, Struct, Literal, optionalKey } = Schema
+const nullable = <S extends Schema.Constraint>(schema: S) => optionalKey(NullOr(schema))
+
+const CodexItem = Schema.Union([
+  Struct({ type: Literal('agentMessage'), id: Str, text: Str }),
+  Struct({ type: Literal('plan'), id: Str, text: Str }),
+  Struct({ type: Literal('reasoning'), id: Str, summary: Schema.Array(Str) }),
+  Struct({ type: Literal('commandExecution'), id: Str, command: Str, status: Str, aggregatedOutput: nullable(Str) }),
+  Struct({
+    type: Literal('fileChange'),
+    id: Str,
+    status: Str,
+    changes: Schema.Array(
+      Struct({ path: Str, kind: Struct({ type: Schema.Literals(['add', 'delete', 'update']) }), diff: Str }),
+    ),
+  }),
+  Struct({
+    type: Literal('mcpToolCall'),
+    id: Str,
+    server: Str,
+    tool: Str,
+    status: Str,
+    arguments: Schema.Unknown,
+    result: nullable(Struct({ content: Schema.Array(Schema.Unknown) })),
+    error: nullable(Struct({ message: Str })),
+  }),
+  Struct({ type: Literal('webSearch'), id: Str, query: Str }),
+])
+type CodexItem = typeof CodexItem.Type
+
+const ItemEvent = Struct({ turnId: Str, item: CodexItem })
+const Delta = Struct({ turnId: Str, itemId: Str, delta: Str })
+const SummaryPart = Struct({ turnId: Str, itemId: Str, summaryIndex: Schema.Number })
+const TurnCompleted = Struct({ turn: Struct({ status: Str, error: nullable(Struct({ message: Str })) }) })
+const Resolved = Struct({ requestId: Schema.Union([Schema.Number, Str]) })
+const McpStatus = Struct({ name: Str, status: Str, error: nullable(Str) })
+
+export const itemId = (turnId: string, id: string) => ItemId.make(`${turnId}/${id}`)
+
+const statusOf = (status: string): ItemStatus => {
+  switch (status) {
+    case 'inProgress':
+      return 'running'
+    case 'failed':
+    case 'declined':
+      return status
+    default:
+      return 'completed'
+  }
+}
+
+const TextBlock = Struct({ type: Literal('text'), text: Str })
+const isText = Schema.is(TextBlock)
+const blocksToText = (blocks: ReadonlyArray<unknown>) =>
+  blocks.map((block) => (isText(block) ? block.text : JSON.stringify(block))).join('\n')
+
+const contentOf = (item: CodexItem): ItemContent => {
+  switch (item.type) {
+    case 'agentMessage':
+    case 'plan':
+      return { _tag: 'AgentMessage', text: item.text }
+    case 'reasoning':
+      return { _tag: 'Reasoning', text: item.summary.join('\n\n') }
+    case 'commandExecution':
+      return { _tag: 'Command', command: item.command, output: item.aggregatedOutput ?? '' }
+    case 'fileChange':
+      return {
+        _tag: 'FileChange',
+        changes: item.changes.map(({ path, kind, diff }) => ({ path, kind: kind.type, diff })),
+      }
+    case 'mcpToolCall':
+      return {
+        _tag: 'Tool',
+        name: `${item.server} · ${item.tool}`,
+        input: JSON.stringify(item.arguments, null, 2) ?? '',
+        output: item.error?.message ?? blocksToText(item.result?.content ?? []),
+      }
+    case 'webSearch':
+      return { _tag: 'Tool', name: 'Web search', input: item.query, output: '' }
+  }
+}
+
+const when = <A>(schema: Schema.Decoder<A>, params: unknown, use: (value: A) => ProviderEvent | null) =>
+  Schema.decodeUnknownOption(schema)(params).pipe(Option.map(use), Option.getOrNull)
+
+/** Null for anything this app has no use for. */
+export const translateNotification = (method: string, params: unknown): ProviderEvent | null => {
+  switch (method) {
+    case 'turn/started':
+      return { _tag: 'TurnStarted' }
+    case 'turn/completed':
+      return when(TurnCompleted, params, ({ turn }) => ({
+        _tag: 'TurnEnded',
+        failure: turn.status === 'failed' ? (turn.error?.message ?? 'The turn failed.') : null,
+      }))
+    case 'item/started':
+    case 'item/completed':
+      return when(ItemEvent, params, ({ item, turnId }) => ({
+        _tag: 'ItemUpdated',
+        item: {
+          id: itemId(turnId, item.id),
+          status: method === 'item/started' ? 'running' : 'status' in item ? statusOf(item.status) : 'completed',
+          content: contentOf(item),
+        },
+      }))
+    case 'item/agentMessage/delta':
+    case 'item/plan/delta':
+    case 'item/reasoning/summaryTextDelta':
+    case 'item/commandExecution/outputDelta':
+      return when(Delta, params, (d) => ({ _tag: 'ItemDelta', itemId: itemId(d.turnId, d.itemId), text: d.delta }))
+    case 'item/reasoning/summaryPartAdded':
+      return when(SummaryPart, params, (part) =>
+        part.summaryIndex === 0 ? null : { _tag: 'ItemDelta', itemId: itemId(part.turnId, part.itemId), text: '\n\n' },
+      )
+    case 'serverRequest/resolved':
+      return when(Resolved, params, ({ requestId }) => ({
+        _tag: 'ApprovalResolved',
+        id: ApprovalId.make(String(requestId)),
+      }))
+    case 'mcpServer/startupStatus/updated':
+      return when(McpStatus, params, ({ error, name, status }) =>
+        status === 'failed'
+          ? { _tag: 'Notice', text: `MCP server "${name}" failed to start. ${error ?? ''}`.trim() }
+          : null,
+      )
+    default:
+      return null
+  }
+}
+
+const CommandApproval = Struct({
+  command: nullable(Str),
+  cwd: nullable(Str),
+  reason: nullable(Str),
+  networkApprovalContext: nullable(Struct({ host: Str })),
+})
+const FileApproval = Struct({ turnId: Str, itemId: Str, reason: nullable(Str), grantRoot: nullable(Str) })
+const Elicitation = Struct({
+  mode: Str,
+  serverName: Str,
+  message: Str,
+  requestedSchema: optionalKey(Struct({ properties: optionalKey(Schema.Record(Str, Schema.Unknown)) })),
+  _meta: optionalKey(Schema.Unknown),
+})
+const ToolCall = Struct({ codex_approval_kind: Literal('mcp_tool_call'), tool_params: Schema.Unknown })
+const isToolCall = Schema.is(ToolCall)
+
+export type FileChanges = Extract<ItemContent, { _tag: 'FileChange' }>['changes']
+
+export interface Ask {
+  readonly _tag: 'Ask'
+  readonly approval: Approval
+  readonly answer: (decision: Decision) => Reply
+}
+/** Codex waits for an answer to every request, so one we can't show gets a safe refusal right away. */
+export interface Refuse {
+  readonly _tag: 'Refuse'
+  readonly reply: Reply
+  readonly notice: string
+}
+
+const refuse = (
+  notice: string,
+  reply: Reply = { error: { code: -32601, message: 'Not supported by this client' } },
+): Refuse => ({
+  _tag: 'Refuse',
+  reply,
+  notice,
+})
+
+const lines = (...parts: ReadonlyArray<string | null | undefined | false>) => parts.filter(Boolean).join('\n\n')
+
+/** `changes` has the file changes seen so far, because the request for one names only its item. */
+export const translateRequest = (
+  { id, method, params }: Extract<Incoming, { _tag: 'Request' }>,
+  changes: ReadonlyMap<ItemId, FileChanges>,
+): Ask | Refuse => {
+  const ask = (
+    approval: Pick<Approval, 'title' | 'detail' | 'reason'>,
+    answer: Ask['answer'],
+    options: Approval['options'] = ['accept', 'acceptForSession', 'decline'],
+  ): Ask => ({ _tag: 'Ask', approval: { id: ApprovalId.make(String(id)), options, ...approval }, answer })
+
+  switch (method) {
+    case 'item/commandExecution/requestApproval':
+      return Schema.decodeUnknownOption(CommandApproval)(params).pipe(
+        Option.map(({ command, cwd, networkApprovalContext, reason }) =>
+          ask(
+            networkApprovalContext
+              ? { title: 'Allow network access?', detail: networkApprovalContext.host, reason: reason ?? null }
+              : { title: 'Run this command?', detail: lines(command, cwd && `in ${cwd}`), reason: reason ?? null },
+            (decision) => ({ result: { decision } }),
+          ),
+        ),
+        Option.getOrElse(() =>
+          refuse('Declined a command request this app could not read.', { result: { decision: 'decline' } }),
+        ),
+      )
+    case 'item/fileChange/requestApproval':
+      return Schema.decodeUnknownOption(FileApproval)(params).pipe(
+        Option.map(({ grantRoot, itemId: item, reason, turnId }) =>
+          ask(
+            {
+              title: 'Apply these file changes?',
+              detail: lines(
+                changes
+                  .get(itemId(turnId, item))
+                  ?.map(({ kind, path }) => `${kind} ${path}`)
+                  .join('\n'),
+                grantRoot && `Allows writing to ${grantRoot}`,
+              ),
+              reason: reason ?? null,
+            },
+            (decision) => ({ result: { decision } }),
+          ),
+        ),
+        Option.getOrElse(() =>
+          refuse('Declined a file change this app could not read.', { result: { decision: 'decline' } }),
+        ),
+      )
+    case 'mcpServer/elicitation/request': {
+      const decline: Reply = { result: { action: 'decline', content: null, _meta: null } }
+      return Schema.decodeUnknownOption(Elicitation)(params).pipe(
+        // Without fields to fill in, this is a yes/no question: how Codex asks before running an MCP tool.
+        Option.filter((e) => e.mode !== 'url' && Object.keys(e.requestedSchema?.properties ?? {}).length === 0),
+        Option.map((e) =>
+          ask(
+            {
+              title: `Allow ${e.serverName}?`,
+              detail: lines(e.message, isToolCall(e._meta) && JSON.stringify(e._meta.tool_params, null, 2)),
+              reason: null,
+            },
+            (decision) =>
+              decision === 'decline' ? decline : { result: { action: 'accept', content: {}, _meta: null } },
+            ['accept', 'decline'],
+          ),
+        ),
+        Option.getOrElse(() => refuse('Declined a form from an MCP server: not supported yet.', decline)),
+      )
+    }
+    case 'item/permissions/requestApproval':
+      return refuse('Declined a request for extra permissions: not supported yet.', {
+        result: { permissions: {}, scope: 'turn' },
+      })
+    case 'item/tool/requestUserInput':
+      return refuse('Skipped a question from the agent: not supported yet.', { result: { answers: {} } })
+    default:
+      return refuse(`Declined an unsupported request (${method}).`)
+  }
+}
