@@ -10,7 +10,7 @@ Must
 - Add project (folder picker), create thread, SQLite persistence, resume on relaunch.
 - Codex driver: `initialize`, `thread/start|resume`, `turn/start|interrupt`, streaming items, two approval requests.
 - Streaming transcript, collapsed tool calls, inline approval buttons.
-- Detect user's `codex` on login-shell PATH; min version 0.179.0 from `initialize.userAgent`.
+- Detect user's `codex` on login-shell PATH, then inside ChatGPT.app; min version 0.171.0-alpha.13 from `initialize.userAgent`.
 - Shared context, Codex side: create `~/.agents/` layout; inject `AGENTS.md` + memory protocol via `developerInstructions`, `mcp.json` via `config.mcp_servers.*`, `project_doc_fallback_filenames`.
 - Agent process-group kill on stop/close; orphan sweep on startup.
 - Driver fixture-replay tests; fake driver for UI.
@@ -20,7 +20,7 @@ Not doing
 
 ## v1: usable daily
 Must
-- Claude driver (Agent SDK → user's `claude` ≥2.1.327, user's own CLI login, trust gate).
+- Claude driver (Agent SDK → user's `claude` ≥2.1.327, PATH then Claude.app, user's own CLI login, trust gate).
 - Shared context, Claude side: SDK `settings` (`autoMemoryDirectory`, `instructionFiles`), `systemPrompt.append`, `additionalDirectories` skills bridge, `mcpServers`.
 - Shared memory: index rebuild at turn end; trust gate (untrusted → no memory/skills).
 - Context panel per thread: loaded instructions/skills/MCP, clash + AGENTS.md/CLAUDE.md divergence warnings.

@@ -106,7 +106,7 @@ export interface Session {
 - Session lifetime = `Scope`: closing it interrupts, then kills (`forceKillAfter`).
 - Drivers: Codex (user's `codex app-server`, generated + leniently-decoded schemas), Claude (Agent SDK `query()` streaming input with `pathToClaudeCodeExecutable` = user's `claude`, `canUseTool` → `Deferred`), ACP v1 (`@agentclientprotocol/sdk`). Local models ride Codex (`modelProvider`) or ACP.
 - Why SDK over raw `claude -p` stream-json: same protocol, but SDK already does the control channel (`initialize`, `canUseTool`, `hook_callback`, `interrupt`) and exposes every shared-context lever as a typed option. Install with `--omit=optional` (no 337 MB binary).
-- Version gate before spawn: `claude --version` ≥ **2.1.327** (`settingsDelivery: "initialize"`; AGENTS.md plugin ID needs 2.1.285), confirm via `initialize` `claude_code_version`; Codex `initialize.userAgent` ≥ **0.179.0**, warn above tested range. Too old → `ProviderUnavailable` with upgrade hint.
+- Version gate before spawn: `claude --version` ≥ **2.1.327** (`settingsDelivery: "initialize"`; AGENTS.md plugin ID needs 2.1.285), confirm via `initialize` `claude_code_version`; Codex `initialize.userAgent` ≥ **0.171.0-alpha.13** (prerelease: compare with semver rules), warn above tested range. Too old → `ProviderUnavailable` with upgrade hint.
 - Each driver decodes provider payloads at its edge; core sees only `ProviderEvent`.
 
 ## IPC
@@ -234,6 +234,9 @@ flowchart LR
 
 ## Cross-platform
 - macOS first. GUI-launched apps don't inherit shell `PATH`: resolve login-shell env once at startup to find `claude`/`codex`/`ollama`.
+- Fallback for `claude`/`codex` (ADR 16), resolved on every launch because the apps update themselves. Paths are undocumented: not found → `ProviderUnavailable` with install hint.
+  - `~/Library/Application Support/Claude/claude-code/<version>/<hash>/claude.app/Contents/MacOS/claude`, highest version
+  - `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`
 - Windows: `.cmd` shims, ConPTY, path quoting, Claude sandbox needs WSL2. Linux: node-pty source build. Both unverified, post-v1.
 
 ## Testing

@@ -8,7 +8,6 @@
 5. **Name and branding.** No "Claude", "Claude Code", "Codex", "T3" marks in product name. Provider picker: "Claude Agent".
 6. **Worktree default** on (proposed) or off (Claude desktop default)?
 7. **Memory concurrency.** Backend rebuilds `MEMORY.md` from topic files at turn end (proposed) vs file lock vs single-writer MCP tool.
-8. **Finding the CLIs.** `PATH` only (ADR 16) misses installs that exist only inside Claude.app / ChatGPT.app, as on the dev Mac ([spike](research/spike.md)). Also look there (works; undocumented paths, version set by those apps), or require a CLI install? Codex minimum 0.179.0 would reject ChatGPT.app's 0.171.0-alpha.13, though it passed every check.
 
 ## To verify (spike)
 - Codex saves memories unprompted (it does when asked: [spike](research/spike.md)); concurrent `MEMORY.md` writes.
@@ -17,6 +16,7 @@
 - SDK-injected `mcpServers` vs file-config precedence on same name (unverified).
 
 ## Risks
+- **Desktop-app CLIs:** undocumented paths can move, and those apps choose the version. Mitigation: `PATH` first, version check, clear error.
 - **Security:** agents run as the user; approvals + vendor sandboxes are not a boundary. Container/VM isolation out of v1.
 - **Protocol churn:** Codex app-server partly experimental (`experimentalApi`-gated methods, WS transport), ~2 minors/week, methods removed (`thread/rollback`). Agent SDK 0.3.x moving fast. Mitigation: pin ranges, version check, fixture replay tests.
 - **`node:sqlite` stability:** Electron 45's Node 24.24 below RC tier; doc-only renames coming.
