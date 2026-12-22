@@ -119,6 +119,7 @@ const record = <A>(name: string, use: (server: AppServer.AppServer) => Effect.Ef
           Effect.sync(() => log.push(`> ${line}`)),
           transport.send(line),
         ),
+      kill: transport.kill,
       lines: transport.lines.pipe(Stream.tap((line) => Effect.sync(() => log.push(`< ${line}`)))),
     })
     const result = yield* use(connected)
@@ -129,7 +130,11 @@ const record = <A>(name: string, use: (server: AppServer.AppServer) => Effect.Ef
     return result
   }).pipe(Effect.scoped)
 
-const params = threadParams(cwd, { instructions: 'Shared instructions', memoryDir, mcpServers: {} }, {})
+const params = threadParams(
+  cwd,
+  { instructions: 'Shared instructions', memoryDir, mcpServers: {} },
+  { config: {}, needs: [] },
+)
 const program = Effect.gen(function* () {
   const { id, events } = yield* record('turns', (connected) =>
     Effect.gen(function* () {

@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, type ElectronApplication, expect, type Page, test } from '@playwright/test'
@@ -7,12 +7,15 @@ let dir: string
 let app: ElectronApplication
 let page: Page
 
-const launch = async () => {
+const start = () => {
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env as Record<string, string>
-  app = await _electron.launch({
+  return _electron.launch({
     args: ['.', `--user-data-dir=${join(dir, 'data')}`],
     env: { ...env, WORKING_TITLE_DRIVER: 'fake' },
   })
+}
+const launch = async () => {
+  app = await start()
   page = await app.firstWindow()
 }
 
@@ -106,6 +109,38 @@ test('recover from an agent crash and a page reload', async () => {
   await page.reload()
   await sidebar().getByRole('button', { name: 'crash now' }).click()
   await expect(transcript()).toContainText('Resumed echo: still there?')
+})
+
+test('keep drafts, the focus and the end of the transcript', async () => {
+  const message = page.getByLabel('Message')
+  await pickFolder(dir, true)
+  await newThread()
+  await expect(message).toBeFocused()
+  await send('approve this')
+  await page.getByRole('button', { name: 'Allow once' }).press('Enter')
+  await expect(message).toBeFocused()
+
+  await message.fill('half a thought')
+  await newThread()
+  await expect(message).toHaveValue('')
+  await send(`long\n${'line\n'.repeat(200)}`)
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  await transcript().evaluate((log) => log.parentElement?.scrollTo({ top: 0 }))
+  await send('the newest message')
+  await expect(page.getByText('Echo: the newest message')).toBeInViewport()
+
+  await sidebar().getByRole('button', { name: 'approve this' }).click()
+  await expect(message).toHaveValue('half a thought')
+})
+
+test('say so when the database is damaged', async () => {
+  await app.close()
+  writeFileSync(join(dir, 'data/data.db'), 'garbage '.repeat(1000))
+  app = await start()
+  await app.evaluate(({ dialog }) => {
+    dialog.showErrorBox = () => {}
+  })
+  await app.waitForEvent('close')
 })
 
 test('the page is locked down', async () => {

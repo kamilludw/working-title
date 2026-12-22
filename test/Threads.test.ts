@@ -170,6 +170,7 @@ describe('Threads', () => {
       const id = yield* newThread(threads, dir)
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
       yield* emit({ _tag: 'ItemUpdated', item: reply('running', 'half') })
       yield* crash()
       yield* stateIs(threads, id, 'Failed')
@@ -184,6 +185,27 @@ describe('Threads', () => {
         ['start null', 'turn a', 'start provider-1', 'turn b'],
       )
       assert.include(calls, 'closed')
+    }),
+  )
+
+  it.live('starts over when the provider never began the first turn', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, ready } = yield* setup
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.sendTurn(id, 'a')
+      yield* first.threads.interrupt(id)
+      yield* Deferred.succeed(ready, undefined)
+      yield* stateIs(first.threads, id, 'Idle')
+      yield* first.quit
+
+      const { threads } = yield* launch
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual(
+        calls.filter((call) => call !== 'closed'),
+        ['start null', 'start null', 'turn b'],
+      )
     }),
   )
 

@@ -21,8 +21,14 @@ const ThreadScoped = Schema.Struct({ threadId: Schema.String })
 const isThreadScoped = Schema.is(ThreadScoped)
 
 export type Incoming =
-  | { readonly _tag: 'Notification'; readonly method: string; readonly params: unknown }
-  | { readonly _tag: 'Request'; readonly id: RequestId; readonly method: string; readonly params: unknown }
+  | { readonly _tag: 'Notification'; readonly method: string; readonly params: unknown; readonly subagent: boolean }
+  | {
+      readonly _tag: 'Request'
+      readonly id: RequestId
+      readonly method: string
+      readonly params: unknown
+      readonly subagent: boolean
+    }
 
 export type Reply =
   { readonly result: unknown } | { readonly error: { readonly code: number; readonly message: string } }
@@ -31,20 +37,31 @@ export type Reply =
 export interface Transport {
   readonly send: (line: string) => Effect.Effect<void>
   readonly lines: Stream.Stream<string, ProviderError>
+  /** Ends a Codex that no longer answers; `lines` then fails. */
+  readonly kill: Effect.Effect<void>
 }
 
-export interface AppServer {
+export interface AppServer extends Pick<Transport, 'kill'> {
   readonly request: <A>(method: string, params: unknown, result: Schema.Decoder<A>) => Effect.Effect<A, ProviderError>
   readonly reply: (id: RequestId, reply: Reply) => Effect.Effect<void>
-  /** Everything Codex sends about one thread, from this call on, until the scope closes. */
+  /** Everything Codex sends about one thread and its subagents, from this call on, until the scope closes. */
   readonly subscribe: (threadId: string) => Effect.Effect<Stream.Stream<Incoming, ProviderError>, never, Scope.Scope>
 }
+
+const ThreadRead = Schema.Struct({
+  thread: Schema.Struct({ parentThreadId: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
+})
+
+/** Subagents run in threads of their own. Of their notifications, only these matter: they go with approvals. */
+const SUBAGENT_NOTIFICATIONS = new Set(['item/started', 'serverRequest/resolved'])
 
 const unsupported: Reply = { error: { code: -32601, message: 'Not supported by this client' } }
 
 export const make = Effect.fnUntraced(function* (transport: Transport) {
   const pending = new Map<RequestId, Deferred.Deferred<unknown, ProviderError>>()
   const subscribers = new Map<string, Queue.Queue<Incoming, ProviderError>>()
+  const strangers = yield* Queue.make<{ readonly threadId: string; readonly message: Incoming }>()
+  const parents = new Map<string, string | null>()
   let nextId = 0
   let gone: ProviderError | null = null
 
@@ -63,16 +80,17 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
         : Deferred.succeed(waiting, message.result)
       return
     }
-    const queue = isThreadScoped(params) ? subscribers.get(params.threadId) : undefined
-    if (queue) {
-      yield* Queue.offer(
-        queue,
-        id === undefined ? { _tag: 'Notification', method, params } : { _tag: 'Request', id, method, params },
-      )
-    } else if (id !== undefined) {
-      // Codex waits for every answer, so nothing may go unanswered.
-      yield* reply(id, unsupported)
-    }
+    const threadId = isThreadScoped(params) ? params.threadId : undefined
+    const queue = threadId === undefined ? undefined : subscribers.get(threadId)
+    const incoming: Incoming =
+      id === undefined
+        ? { _tag: 'Notification', method, params, subagent: !queue }
+        : { _tag: 'Request', id, method, params, subagent: !queue }
+    if (queue) yield* Queue.offer(queue, incoming)
+    else if (threadId !== undefined && (id !== undefined || SUBAGENT_NOTIFICATIONS.has(method)))
+      yield* Queue.offer(strangers, { threadId, message: incoming })
+    // Codex waits for every answer, so nothing may go unanswered.
+    else if (id !== undefined) yield* reply(id, unsupported)
   })
 
   yield* transport.lines.pipe(
@@ -92,6 +110,7 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
 
   const server: AppServer = {
     reply,
+    kill: transport.kill,
     request: (method, params, result) =>
       Effect.gen(function* () {
         if (gone) return yield* gone
@@ -122,6 +141,38 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
       }),
   }
 
+  /** The subscriber of the nearest ancestor thread that has one. */
+  const ownerOf = Effect.fnUntraced(function* (threadId: string) {
+    let id: string | null = threadId
+    while (id !== null) {
+      const queue = subscribers.get(id)
+      if (queue) return queue
+      let parent: string | null | undefined = parents.get(id)
+      if (parent === undefined) {
+        const read: typeof ThreadRead.Type = yield* server.request(
+          'thread/read',
+          { threadId: id, includeTurns: false },
+          ThreadRead,
+        )
+        parent = read.thread.parentThreadId ?? null
+        parents.set(id, parent)
+      }
+      id = parent
+    }
+    return null
+  })
+  // One at a time, so messages keep their order, and apart from `receive`, which has to deliver the `thread/read` answer.
+  yield* Stream.fromQueue(strangers).pipe(
+    Stream.runForEach(({ message, threadId }) =>
+      Effect.gen(function* () {
+        const queue = yield* ownerOf(threadId).pipe(Effect.orElseSucceed(() => null))
+        if (queue) yield* Queue.offer(queue, message)
+        else if (message._tag === 'Request') yield* reply(message.id, unsupported)
+      }),
+    ),
+    Effect.forkScoped,
+  )
+
   yield* server.request(
     'initialize',
     { clientInfo: { name: 'working-title', title: null, version: '0.0.0' }, capabilities: null },
@@ -131,14 +182,19 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
   return server
 })
 
-/** Runs `codex app-server`. Closing the scope kills it and every process it started. */
+const KILL = { killSignal: 'SIGTERM', forceKillAfter: '3 seconds' } as const
+
+/**
+ * Runs `codex app-server`. Closing the scope stops it, and it then stops the commands it runs. Those have process
+ * groups of their own, so they outlive a Codex that crashes or has to be force-killed.
+ */
 export const spawnTransport = Effect.fnUntraced(function* (binary: string, cwd: string, env: Env) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const processes = yield* AgentProcesses
   const failed = (error: { readonly message: string }) => new ProviderError({ message: `Codex: ${error.message}` })
 
   const child = yield* spawner
-    .spawn(ChildProcess.make(binary, ['app-server'], { cwd, env, killSignal: 'SIGTERM', forceKillAfter: '3 seconds' }))
+    .spawn(ChildProcess.make(binary, ['app-server'], { cwd, env, ...KILL }))
     .pipe(Effect.mapError(failed))
   yield* processes.track(child.pid)
 
@@ -170,6 +226,7 @@ export const spawnTransport = Effect.fnUntraced(function* (binary: string, cwd: 
 
   return {
     send: (line) => Effect.asVoid(Queue.offer(outgoing, line)),
+    kill: Effect.ignore(child.kill(KILL)),
     lines: child.stdout.pipe(
       Stream.decodeText(),
       Stream.splitLines,

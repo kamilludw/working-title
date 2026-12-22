@@ -1,64 +1,111 @@
 import { Effect, Layer, RcMap, Schema, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
-import type { ApprovalId } from '../../shared/domain.ts'
+import type { ApprovalId, ItemId } from '../../shared/domain.ts'
 import type { AgentProcesses } from '../AgentProcesses.ts'
 import { ProviderDriver, ProviderError, type ProviderEvent, type Session } from '../Driver.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import * as SharedContext from '../SharedContext.ts'
 import * as AppServer from './AppServer.ts'
-import { threadParams, translateServers } from './config.ts'
+import { type ThreadParams, threadParams, translateServers } from './config.ts'
 import { locate } from './locate.ts'
-import { type Ask, translateNotification, translateRequest } from './translate.ts'
+import { type Ask, type FileChanges, translateNotification, translateRequest } from './translate.ts'
 
 const Account = Schema.Struct({ account: Schema.NullOr(Schema.Unknown), requiresOpenaiAuth: Schema.Boolean })
 const ThreadStarted = Schema.Struct({ thread: Schema.Struct({ id: Schema.String }) })
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String }) })
 const isTurn = Schema.is(Turn)
 
+const CLASH = /mcp_servers\.([\w-]+)/
+
 /** Opens one conversation on a running app-server. */
 export const openSession = Effect.fnUntraced(function* (
   server: AppServer.AppServer,
-  params: object,
+  params: ThreadParams,
   resume: string | null,
   notices: ReadonlyArray<string>,
 ) {
+  const scope = yield* Effect.scope
   const { account, requiresOpenaiAuth } = yield* server.request('account/read', { refreshToken: false }, Account)
   if (account === null && requiresOpenaiAuth)
     return yield* new ProviderError({
       message: 'Codex is not signed in. Sign in with the ChatGPT app or `codex login`.',
     })
 
-  const { thread } = yield* resume === null
-    ? server.request('thread/start', params, ThreadStarted)
-    : server.request('thread/resume', { ...params, threadId: resume, excludeTurns: true }, ThreadStarted)
+  const startThread = (config: ThreadParams['config']) =>
+    resume === null
+      ? server.request('thread/start', { ...params, config }, ThreadStarted)
+      : server.request('thread/resume', { ...params, config, threadId: resume, excludeTurns: true }, ThreadStarted)
+
+  // Codex merges our MCP servers into its own config field by field, and refuses to start when the same name ends up
+  // as both a command and a URL. Its own entry wins then.
+  const clashes: Array<string> = []
+  const openThread = (config: ThreadParams['config']): ReturnType<typeof startThread> =>
+    Effect.catchTag(startThread(config), 'ProviderError', (error) => {
+      const name = CLASH.exec(error.message)?.[1]
+      if (name === undefined || !(name in config.mcp_servers)) return Effect.fail(error)
+      clashes.push(`MCP server "${name}" from mcp.json skipped: Codex has a different one with that name.`)
+      const { [name]: _, ...mcp_servers } = config.mcp_servers
+      return openThread({ ...config, mcp_servers })
+    })
+  const { thread } = yield* openThread(params.config)
 
   const incoming = yield* server.subscribe(thread.id)
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly requestId: number | string }>()
+  const changes = new Map<ItemId, FileChanges>()
   let turnId: string | null = null
+  let stopWanted = false
 
-  const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {
-    if (message._tag === 'Request') {
-      const outcome = translateRequest(message)
-      if (outcome._tag === 'Ask') {
-        asks.set(outcome.approval.id, { ask: outcome, requestId: message.id })
-        return { _tag: 'ApprovalRequested', approval: outcome.approval } satisfies ProviderEvent
-      }
+  const stop = (id: string) =>
+    server.request('turn/interrupt', { threadId: thread.id, turnId: id }, Schema.Unknown).pipe(
+      Effect.asVoid,
+      // A Codex that can't even answer this is stuck, and killing it is the only way to stop the turn.
+      Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => server.kill }),
+    )
+
+  const onRequest = Effect.fnUntraced(function* (message: Extract<AppServer.Incoming, { _tag: 'Request' }>) {
+    const outcome = translateRequest(message, changes)
+    if (outcome._tag === 'Refuse') {
       yield* server.reply(message.id, outcome.reply)
       return { _tag: 'Notice', text: outcome.notice } satisfies ProviderEvent
     }
-    if (isTurn(message.params)) {
-      const { id } = message.params.turn
-      if (message.method === 'turn/started') turnId = id
-      if (message.method === 'turn/completed' && turnId === id) turnId = null
+    if (turnId === null) {
+      yield* server.reply(message.id, outcome.answer('decline'))
+      return {
+        _tag: 'Notice',
+        text: `Declined a request from a subagent that outlived its turn. ${outcome.approval.title}`,
+      } satisfies ProviderEvent
     }
+    asks.set(outcome.approval.id, { ask: outcome, requestId: message.id })
+    return { _tag: 'ApprovalRequested', approval: outcome.approval } satisfies ProviderEvent
+  })
+
+  const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {
+    if (message._tag === 'Request') return yield* onRequest(message)
     const event = translateNotification(message.method, message.params)
+    if (event?._tag === 'ItemUpdated' && event.item.content._tag === 'FileChange')
+      changes.set(event.item.id, event.item.content.changes)
     if (event?._tag === 'ApprovalResolved') asks.delete(event.id)
+    // A subagent's own work is not shown, only what it needs the user for.
+    else if (message.subagent) return null
+
+    if (event?._tag === 'TurnStarted' && isTurn(message.params)) {
+      // Only now: `turn/interrupt` fails between the answer to `turn/start` and this message.
+      turnId = message.params.turn.id
+      if (stopWanted) yield* Effect.forkIn(Effect.ignore(stop(turnId)), scope)
+    }
+    if (event?._tag === 'TurnEnded') {
+      turnId = null
+      changes.clear()
+      // Only subagents can still be waiting here.
+      for (const { ask, requestId } of asks.values()) yield* server.reply(requestId, ask.answer('decline'))
+      asks.clear()
+    }
     return event
   })
 
   return {
     providerThreadId: thread.id,
-    events: Stream.fromIterable(notices.map((text): ProviderEvent => ({ _tag: 'Notice', text }))).pipe(
+    events: Stream.fromIterable([...notices, ...clashes].map((text): ProviderEvent => ({ _tag: 'Notice', text }))).pipe(
       Stream.concat(
         incoming.pipe(
           Stream.mapEffect(translate),
@@ -67,18 +114,16 @@ export const openSession = Effect.fnUntraced(function* (
       ),
     ),
     sendTurn: (text) =>
-      server
-        .request('turn/start', { threadId: thread.id, input: [{ type: 'text', text, text_elements: [] }] }, Turn)
-        .pipe(
-          Effect.map(({ turn }) => {
-            turnId = turn.id
-          }),
-        ),
-    interrupt: Effect.suspend(() =>
-      turnId === null
-        ? Effect.void
-        : Effect.asVoid(server.request('turn/interrupt', { threadId: thread.id, turnId }, Schema.Unknown)),
-    ),
+      Effect.suspend(() => {
+        stopWanted = false
+        const input = [{ type: 'text', text, text_elements: [] }]
+        return Effect.asVoid(server.request('turn/start', { threadId: thread.id, input }, Schema.Unknown))
+      }),
+    interrupt: Effect.suspend(() => {
+      if (turnId !== null) return stop(turnId)
+      stopWanted = true
+      return Effect.void
+    }),
     respond: (id, decision) =>
       Effect.suspend(() => {
         const waiting = asks.get(id)
@@ -112,7 +157,7 @@ export const layer = Layer.effect(
         const mcp = translateServers(context.mcpServers, env)
         const key = JSON.stringify([cwd, [...new Set(mcp.needs)].sort()])
         const server = yield* RcMap.get(servers, key)
-        return yield* openSession(server, threadParams(cwd, context, mcp.config), resume, mcp.notices)
+        return yield* openSession(server, threadParams(cwd, context, mcp), resume, mcp.notices)
       }),
     })
   }),

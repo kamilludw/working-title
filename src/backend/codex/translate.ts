@@ -49,7 +49,7 @@ const TurnCompleted = Struct({ turn: Struct({ status: Str, error: nullable(Struc
 const Resolved = Struct({ requestId: Schema.Union([Schema.Number, Str]) })
 const McpStatus = Struct({ name: Str, status: Str, error: nullable(Str) })
 
-const itemId = (turnId: string, id: string) => ItemId.make(`${turnId}/${id}`)
+export const itemId = (turnId: string, id: string) => ItemId.make(`${turnId}/${id}`)
 
 const statusOf = (status: string): ItemStatus => {
   switch (status) {
@@ -144,16 +144,22 @@ export const translateNotification = (method: string, params: unknown): Provider
 
 const CommandApproval = Struct({
   command: nullable(Str),
+  cwd: nullable(Str),
   reason: nullable(Str),
   networkApprovalContext: nullable(Struct({ host: Str })),
 })
-const FileApproval = Struct({ reason: nullable(Str), grantRoot: nullable(Str) })
+const FileApproval = Struct({ turnId: Str, itemId: Str, reason: nullable(Str), grantRoot: nullable(Str) })
 const Elicitation = Struct({
   mode: Str,
   serverName: Str,
   message: Str,
   requestedSchema: optionalKey(Struct({ properties: optionalKey(Schema.Record(Str, Schema.Unknown)) })),
+  _meta: optionalKey(Schema.Unknown),
 })
+const ToolCall = Struct({ codex_approval_kind: Literal('mcp_tool_call'), tool_params: Schema.Unknown })
+const isToolCall = Schema.is(ToolCall)
+
+export type FileChanges = Extract<ItemContent, { _tag: 'FileChange' }>['changes']
 
 export interface Ask {
   readonly _tag: 'Ask'
@@ -176,7 +182,13 @@ const refuse = (
   notice,
 })
 
-export const translateRequest = ({ id, method, params }: Extract<Incoming, { _tag: 'Request' }>): Ask | Refuse => {
+const lines = (...parts: ReadonlyArray<string | null | undefined | false>) => parts.filter(Boolean).join('\n\n')
+
+/** `changes` has the file changes seen so far, because the request for one names only its item. */
+export const translateRequest = (
+  { id, method, params }: Extract<Incoming, { _tag: 'Request' }>,
+  changes: ReadonlyMap<ItemId, FileChanges>,
+): Ask | Refuse => {
   const ask = (
     approval: Pick<Approval, 'title' | 'detail' | 'reason'>,
     answer: Ask['answer'],
@@ -186,11 +198,11 @@ export const translateRequest = ({ id, method, params }: Extract<Incoming, { _ta
   switch (method) {
     case 'item/commandExecution/requestApproval':
       return Schema.decodeUnknownOption(CommandApproval)(params).pipe(
-        Option.map(({ command, networkApprovalContext, reason }) =>
+        Option.map(({ command, cwd, networkApprovalContext, reason }) =>
           ask(
             networkApprovalContext
               ? { title: 'Allow network access?', detail: networkApprovalContext.host, reason: reason ?? null }
-              : { title: 'Run this command?', detail: command ?? '', reason: reason ?? null },
+              : { title: 'Run this command?', detail: lines(command, cwd && `in ${cwd}`), reason: reason ?? null },
             (decision) => ({ result: { decision } }),
           ),
         ),
@@ -200,11 +212,17 @@ export const translateRequest = ({ id, method, params }: Extract<Incoming, { _ta
       )
     case 'item/fileChange/requestApproval':
       return Schema.decodeUnknownOption(FileApproval)(params).pipe(
-        Option.map(({ grantRoot, reason }) =>
+        Option.map(({ grantRoot, itemId: item, reason, turnId }) =>
           ask(
             {
               title: 'Apply these file changes?',
-              detail: grantRoot ? `Allows writing to ${grantRoot}` : '',
+              detail: lines(
+                changes
+                  .get(itemId(turnId, item))
+                  ?.map(({ kind, path }) => `${kind} ${path}`)
+                  .join('\n'),
+                grantRoot && `Allows writing to ${grantRoot}`,
+              ),
               reason: reason ?? null,
             },
             (decision) => ({ result: { decision } }),
@@ -221,7 +239,11 @@ export const translateRequest = ({ id, method, params }: Extract<Incoming, { _ta
         Option.filter((e) => e.mode !== 'url' && Object.keys(e.requestedSchema?.properties ?? {}).length === 0),
         Option.map((e) =>
           ask(
-            { title: `Allow ${e.serverName}?`, detail: e.message, reason: null },
+            {
+              title: `Allow ${e.serverName}?`,
+              detail: lines(e.message, isToolCall(e._meta) && JSON.stringify(e._meta.tool_params, null, 2)),
+              reason: null,
+            },
             (decision) =>
               decision === 'decline' ? decline : { result: { action: 'accept', content: {}, _meta: null } },
             ['accept', 'decline'],

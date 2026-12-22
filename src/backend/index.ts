@@ -66,6 +66,14 @@ const runtime = ManagedRuntime.make(
   ),
 )
 
+let stopping = false
+// Without this, a service that can't start, say on a damaged database, would leave the window waiting for ever.
+runtime.runPromise(Effect.void).catch((error) => {
+  if (stopping) return
+  console.error(error)
+  process.exit(1)
+})
+
 /** Serves one window until its port closes. */
 const serve = (port: MessagePort) =>
   RpcServer.make(BackendRpc).pipe(
@@ -77,5 +85,8 @@ const serve = (port: MessagePort) =>
 
 process.parentPort.on('message', ({ data, ports: [port] }) => {
   if (data === 'connect' && port) runtime.runFork(serve(toWebPort(port)))
-  if (data === 'shutdown') runtime.dispose().finally(() => process.exit(0))
+  if (data === 'shutdown') {
+    stopping = true
+    runtime.dispose().finally(() => process.exit(0))
+  }
 })

@@ -20,7 +20,7 @@ export interface Session {
   readonly events: Stream.Stream<ProviderEvent, ProviderError>
   /** Completes once the provider accepted the turn. */
   readonly sendTurn: (text: string) => Effect.Effect<void, ProviderError>
-  /** Does nothing when no turn is running. */
+  /** Stops the turn. If the provider accepted a turn but has not started it yet, stops it as soon as it starts. */
   readonly interrupt: Effect.Effect<void, ProviderError>
   readonly respond: (id: ApprovalId, decision: Decision) => Effect.Effect<void, ProviderError>
 }

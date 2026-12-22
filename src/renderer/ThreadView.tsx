@@ -1,7 +1,14 @@
 import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
-import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react'
-import { type Approval, type Decision, isActive, type Thread } from '../shared/domain.ts'
+import { type KeyboardEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type Approval,
+  type ApprovalId,
+  type Decision,
+  isActive,
+  type Thread,
+  type ThreadId,
+} from '../shared/domain.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { ItemView } from './ItemView.tsx'
 
@@ -46,17 +53,24 @@ const ApprovalCard = (props: {
 }
 
 const Composer = (props: {
+  readonly input: RefObject<HTMLTextAreaElement | null>
   readonly active: boolean
+  readonly draft: string
+  readonly onDraft: (text: string) => void
   readonly onSend: (text: string) => Promise<boolean>
   readonly onStop: () => void
 }) => {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(props.draft)
   const [sending, setSending] = useState(false)
   const blocked = props.active || sending || text.trim() === ''
+  const change = (value: string) => {
+    setText(value)
+    props.onDraft(value)
+  }
   const send = async () => {
     if (blocked) return
     setSending(true)
-    if (await props.onSend(text)) setText('')
+    if (await props.onSend(text)) change('')
     setSending(false)
   }
   const onKeyDown = (event: KeyboardEvent) => {
@@ -68,11 +82,12 @@ const Composer = (props: {
   return (
     <div className="mx-auto flex w-full max-w-3xl items-end gap-2 px-5 pb-5">
       <textarea
+        ref={props.input}
         aria-label="Message"
         placeholder="Ask Codex to do something"
         className="field-sizing-content max-h-60 min-h-11 flex-1 resize-none rounded-lg border border-line bg-panel px-3 py-2.5"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => change(event.target.value)}
         onKeyDown={onKeyDown}
       />
       {props.active ? (
@@ -96,12 +111,16 @@ const Composer = (props: {
 export const ThreadView = ({
   thread,
   call,
+  drafts,
 }: {
   readonly thread: Thread
   readonly call: (request: Call) => Promise<boolean>
+  /** Unsent messages, kept while other threads are open. */
+  readonly drafts: Map<ThreadId, string>
 }) => {
   const result = useAtomValue(transcriptAtom(thread.id))
   const scroller = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
   const following = useRef(true)
   const threadId = thread.id
   const transcript = AsyncResult.isSuccess(result) ? result.value : null
@@ -110,6 +129,19 @@ export const ThreadView = ({
   useLayoutEffect(() => {
     if (transcript && following.current) scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
   }, [transcript])
+
+  useEffect(() => input.current?.focus(), [])
+
+  const send = (text: string) => {
+    following.current = true
+    return call((client) => client('SendTurn', { threadId, text }))
+  }
+  const respond = async (approvalId: ApprovalId, decision: Decision) => {
+    const done = await call((client) => client('Respond', { threadId, approvalId, decision }))
+    // The button that had the focus is gone now.
+    if (done) input.current?.focus()
+    return done
+  }
 
   return (
     <>
@@ -132,9 +164,7 @@ export const ThreadView = ({
             <ApprovalCard
               key={approval.id}
               approval={approval}
-              onDecide={(decision) =>
-                call((client) => client('Respond', { threadId, approvalId: approval.id, decision }))
-              }
+              onDecide={(decision) => respond(approval.id, decision)}
             />
           ))}
           {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
@@ -145,8 +175,11 @@ export const ThreadView = ({
         </div>
       </div>
       <Composer
+        input={input}
         active={isActive(thread.state)}
-        onSend={(text) => call((client) => client('SendTurn', { threadId, text }))}
+        draft={drafts.get(threadId) ?? ''}
+        onDraft={(text) => drafts.set(threadId, text)}
+        onSend={send}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
       />
     </>

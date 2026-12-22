@@ -1,3 +1,4 @@
+import { isBasic } from '../LoginEnv.ts'
 import type { McpServer, SharedContext } from '../SharedContext.ts'
 
 const REFERENCE = /^\$\{(\w+)\}$/
@@ -15,6 +16,8 @@ interface Translated {
  */
 export const translateServer = (server: McpServer): Translated | string => {
   const needs: Array<string> = []
+  const plain = 'command' in server ? [server.command, ...(server.args ?? [])] : [server.url]
+  if (plain.some((value) => value.includes('${'))) return '${NAME} only works in env and headers'
   if ('command' in server) {
     const env: Record<string, string> = {}
     for (const [name, value] of Object.entries(server.env ?? {})) {
@@ -62,14 +65,27 @@ export const translateServers = (servers: SharedContext['mcpServers'], env: Read
   return { config, needs, notices }
 }
 
-export const threadParams = (cwd: string, context: SharedContext, mcpServers: Readonly<Record<string, unknown>>) => ({
+/**
+ * Codex needs the MCP secrets in its environment, but the commands it runs don't. This replaces any `exclude` list in
+ * the user's own Codex config.
+ */
+const hideFromShell = (needs: ReadonlyArray<string>) => {
+  const exclude = needs.filter((name) => !isBasic(name))
+  return exclude.length === 0 ? {} : { shell_environment_policy: { exclude } }
+}
+
+export type ThreadParams = ReturnType<typeof threadParams>
+export const threadParams = (cwd: string, context: SharedContext, mcp: Translated) => ({
   cwd,
   sandbox: 'workspace-write',
   approvalPolicy: 'on-request',
+  // A project's own config could otherwise hand approvals to a model.
+  approvalsReviewer: 'user',
   developerInstructions: context.instructions,
   config: {
     project_doc_fallback_filenames: ['CLAUDE.md'],
-    mcp_servers: mcpServers,
+    mcp_servers: mcp.config,
+    ...hideFromShell(mcp.needs),
     // Codex 0.176+ hides skill descriptions, which stops it picking skills by itself.
     features: { omit_skill_descriptions: false },
     sandbox_workspace_write: { writable_roots: [context.memoryDir] },

@@ -124,6 +124,19 @@ describe('finding Codex', () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   )
 
+  it.live('does not wait for a background job that a startup file left behind', () =>
+    Effect.gen(function* () {
+      const shell = process.env.SHELL
+      yield* Effect.addFinalizer(() => Effect.sync(() => (process.env.SHELL = shell)))
+      process.env.SHELL = script('shell', 'export FROM_STARTUP=yes\n(sleep 20 &)\nexec /bin/sh -c "$2"')
+      const env = yield* LoginEnv.pipe(
+        Effect.provide(Layer.fresh(LoginEnv.layer).pipe(Layer.provide(NodeServices.layer))),
+        Effect.timeout('4 seconds'),
+      )
+      assert.strictEqual(env.FROM_STARTUP, 'yes')
+    }),
+  )
+
   it.live(
     'reads PATH from the login shell',
     () =>

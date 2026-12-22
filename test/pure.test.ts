@@ -47,10 +47,28 @@ describe('mcp.json for Codex', () => {
     expect(notices.join()).toContain('MISSING not set')
     expect(notices.join()).not.toContain('secret')
   })
-  it('trusts only the project folder', () => {
-    const params = threadParams('/repo', { instructions: 'i', memoryDir: '/m', mcpServers: {} }, {})
-    expect(params.config.projects).toEqual({ '/repo': { trust_level: 'trusted' } })
-    expect(params.sandbox).toBe('workspace-write')
+  it('refuses references where Codex cannot resolve them', () => {
+    expect(translateServer({ command: 'npx', args: ['--key', '${KEY}'] })).toContain('only works in env and headers')
+    expect(translateServer({ url: 'https://x/${TENANT}' })).toContain('only works in env and headers')
+  })
+  it('asks the user, trusts only the project folder and keeps MCP secrets from commands', () => {
+    const context = { instructions: 'i', memoryDir: '/m', mcpServers: {} }
+    const params = threadParams('/repo', context, { config: {}, needs: ['TOKEN', 'PATH'] })
+    expect(params).toMatchObject({
+      sandbox: 'workspace-write',
+      approvalPolicy: 'on-request',
+      approvalsReviewer: 'user',
+      developerInstructions: 'i',
+    })
+    expect(params.config).toMatchObject({
+      project_doc_fallback_filenames: ['CLAUDE.md'],
+      projects: { '/repo': { trust_level: 'trusted' } },
+      sandbox_workspace_write: { writable_roots: ['/m'] },
+      shell_environment_policy: { exclude: ['TOKEN'] },
+    })
+    expect(threadParams('/repo', context, { config: {}, needs: [] }).config).not.toHaveProperty(
+      'shell_environment_policy',
+    )
   })
 })
 

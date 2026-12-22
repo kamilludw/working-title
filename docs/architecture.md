@@ -106,18 +106,19 @@ export interface Session {
 - Session lifetime = `Scope`: closing it interrupts, then kills (`forceKillAfter`).
 - Drivers: Codex (user's `codex app-server`, generated + leniently-decoded schemas), Claude (Agent SDK `query()` streaming input with `pathToClaudeCodeExecutable` = user's `claude`, `canUseTool` → `Deferred`), ACP v1 (`@agentclientprotocol/sdk`). Local models ride Codex (`modelProvider`) or ACP.
 - Why SDK over raw `claude -p` stream-json: same protocol, but SDK already does the control channel (`initialize`, `canUseTool`, `hook_callback`, `interrupt`) and exposes every shared-context lever as a typed option. Install with `--omit=optional` (no 337 MB binary).
-- Version gate before spawn: `claude --version` ≥ **2.1.327** (`settingsDelivery: "initialize"`; AGENTS.md plugin ID needs 2.1.285), confirm via `initialize` `claude_code_version`; Codex `initialize.userAgent` ≥ **0.171.0-alpha.13** (prerelease: compare with semver rules), warn above tested range. Too old → `ProviderUnavailable` with upgrade hint.
+- Version gate before spawn: `claude --version` ≥ **2.1.327** (`settingsDelivery: "initialize"`; AGENTS.md plugin ID needs 2.1.285), confirm via `initialize` `claude_code_version`; `codex --version` ≥ **0.171.0-alpha.13** (prerelease: compare with semver rules), warn above tested range. Too old → `ProviderUnavailable` with upgrade hint.
 - Each driver decodes provider payloads at its edge; core sees only `ProviderEvent`.
 
 ## IPC
 - Contracts package: one Effect `RpcGroup`, target **≤30 methods** (t3code: 281). Streams for thread events and PTY output.
-- Custom Effect RPC `Protocol` over `MessagePort` (~150 LoC estimate; no built-in).
+- Transport: Effect's own worker protocol over `MessagePort`; the backend only adapts Electron's port.
 - Preload exposes only: port handshake, `pickFolder`, `openExternal`, theme.
 - Why: typed end to end, streaming, no port/token/Origin handling.
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
-- Tables: `projects`, `threads` (provider, provider session/thread id, worktree, status), `turns`, `items` (rendered transcript cache), `settings`.
+- Tables: `projects`, `threads` (provider thread id), `items` (rendered transcript cache). Later: worktree, `turns`, `settings`.
+- The provider thread id is saved when the first turn starts: Codex can't resume a thread without one.
 - Blobs (images, large outputs) as files under app data, referenced by path.
 - Provider remains source of truth for conversation history; we store a resumable id + display cache.
 - Why: plain CRUD is enough for one writer; event sourcing cost t3code a migration that dropped history.
@@ -130,21 +131,23 @@ export interface Session {
 
 ## Permissions and approvals
 - App modes mapped to provider-native modes; expose only what the provider enforces.
-- Default **ask** (never full access). Full access behind an explicit per-project setting.
+- Default **ask** (never full access). Codex: `workspace-write` + `on-request`, so it asks before leaving the sandbox, not before every command. `approvalsReviewer: user`, or a repo's config could hand approvals to a model. Full access behind an explicit per-project setting.
 - Approval flow: driver emits `ApprovalRequested` → thread state `AwaitingApproval` → UI decision → `respond`. Every request resolves (cancel on scope close) so nothing hangs.
-- Workspace trust gate before first run in a folder (Claude project hooks/MCP load without prompt; untrusted → `settingSources: []`).
+- Cards show what decides the answer: command and its directory, changed paths, MCP arguments.
+- Codex subagents run in their own threads; `thread/read.parentThreadId` routes their requests to the parent.
+- Workspace trust gate before first run in a folder; v0 only adds trusted folders (Claude project hooks/MCP load without prompt; untrusted → `settingSources: []`).
 - Credentials: owned by each CLI. User signs in via the CLI's own flow (`claude auth login`, Codex login) run unmodified in a pty; status via `claude auth status` / Codex `account/read`. App stores no keys or tokens, never reads credential files, never sets `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `--bare` (breaks OAuth).
 
 ## Agent lifecycle and cancellation
-- Spawn via Effect `ChildProcess` in the session `Scope`; own process group (`detached`) so close kills the tree (agents spawn shells, MCP servers, dev servers).
-- Stop button = `interrupt` (Codex `turn/interrupt`, Claude `interrupt()`, ACP `session/cancel`), then SIGTERM, then SIGKILL after timeout.
+- Spawn via Effect `ChildProcess` in the session `Scope`; own process group (`detached`) so close kills the tree. Codex gives its commands groups of their own and stops them on SIGTERM; after a crash or SIGKILL they survive.
+- Stop button = `interrupt` (Codex `turn/interrupt`, Claude `interrupt()`, ACP `session/cancel`), then SIGTERM after 5 s without an answer, then SIGKILL 3 s later. Codex rejects an interrupt before `turn/started`, so an earlier Stop waits for it.
 - PID file per agent; sweep orphans on startup (backend crash, force quit).
 - Concurrency cap per provider (memory: ~230–260 MB per Claude process).
 
 ## Security of running agents
 - Agents run as the user: approvals are UX, not a boundary. Claude Bash sandbox (Seatbelt/bubblewrap, opt-in) is "not a security boundary" per Anthropic; Codex `workspace-write` sandbox is OS-enforced but still user-level.
 - Real isolation (container/VM) is a non-goal for v1; say so in README.
-- Child env: allowlist, not `process.env` wholesale; never pass other providers' keys.
+- Child env: allowlist, not `process.env` wholesale; never pass other providers' keys. MCP secrets reach Codex but not its shell (`shell_environment_policy.exclude`, which replaces the user's own list).
 - Untrusted repo → trust gate (above); Codex `exec` already disables project config in untrusted dirs, app-server equivalent unverified.
 
 ## MCP
@@ -212,7 +215,7 @@ flowchart LR
 - Additive, not overriding: Claude still loads `~/.claude/CLAUDE.md` and repo CLAUDE.md; Codex still loads `~/.codex/AGENTS.md`. Native user files stay per tool.
 - Dir with both AGENTS.md and CLAUDE.md: Claude reads both, Codex only AGENTS.md → lint warning in UI.
 - Skills: Claude ≥2.1.309 runs a bridged skill that clashes with a native one as `<repo-key>:<name>` (bridge folder name); Codex lists both. Show clashes in UI.
-- MCP same name: Codex `thread/start.config` (SessionFlags) beats user/project config; Claude: SDK `mcpServers` wins for `reconnectMcpServer`/`toggleMcpServer` name resolution (≥2.1.257); load-time precedence unverified.
+- MCP same name: Codex merges `thread/start.config` into user/project config field by field and fails when command and URL mix, so that server is dropped from ours with a notice; Claude: SDK `mcpServers` wins for `reconnectMcpServer`/`toggleMcpServer` name resolution (≥2.1.257); load-time precedence unverified.
 - Edits to `~/.agents/AGENTS.md`: Claude's system-prompt snapshot → new threads or after compaction; Codex → new threads.
 - UI lists loaded sources per thread: Codex `instructionSources`, `skills/list`, `mcpServerStatus/list`; Claude `system/init`, `getContextUsage()`.
 

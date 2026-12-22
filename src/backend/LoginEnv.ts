@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Stream } from 'effect'
+import { Context, Effect, Layer, Option, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 export type Env = Readonly<Record<string, string>>
@@ -20,10 +20,9 @@ const ALLOWED = new Set(
     ' ',
   ),
 )
+export const isBasic = (name: string) => ALLOWED.has(name) || name.startsWith('LC_')
 export const agentEnv = (env: Env, extra: ReadonlyArray<string>): Env =>
-  Object.fromEntries(
-    Object.entries(env).filter(([name]) => ALLOWED.has(name) || name.startsWith('LC_') || extra.includes(name)),
-  )
+  Object.fromEntries(Object.entries(env).filter(([name]) => isBasic(name) || extra.includes(name)))
 
 /** The environment of the user's login shell. Apps opened from Finder don't inherit it, notably `PATH`. */
 export class LoginEnv extends Context.Service<LoginEnv, Env>()('working-title/backend/LoginEnv') {
@@ -45,7 +44,19 @@ export class LoginEnv extends Context.Service<LoginEnv, Env>()('working-title/ba
           }),
         )
         .pipe(
-          Effect.flatMap((handle) => handle.stdout.pipe(Stream.decodeText(), Stream.mkString)),
+          Effect.flatMap((handle) =>
+            handle.stdout.pipe(
+              Stream.decodeText(),
+              Stream.scan(
+                () => '',
+                (text, chunk) => text + chunk,
+              ),
+              // Not until the output ends: a background job in a startup file can hold it open.
+              Stream.takeUntil((text) => text.split(MARK).length > 2),
+              Stream.runLast,
+            ),
+          ),
+          Effect.map(Option.getOrElse(() => '')),
           Effect.scoped,
           Effect.timeout('8 seconds'),
         )

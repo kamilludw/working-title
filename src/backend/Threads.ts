@@ -152,6 +152,8 @@ export class Threads extends Context.Service<
       const onEvent = Effect.fnUntraced(function* (thread: Live, event: ProviderEvent) {
         switch (event._tag) {
           case 'TurnStarted':
+            // Not earlier: a conversation without a turn can't be resumed.
+            if (thread.session) yield* saveRow(thread, { providerThreadId: thread.session.api.providerThreadId })
             return yield* refreshRunning(thread)
           case 'TurnEnded':
             return yield* endTurn(thread, event.failure)
@@ -182,7 +184,6 @@ export class Threads extends Context.Service<
           Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
         )
         thread.session = { api, scope: sessionScope }
-        yield* saveRow(thread, { providerThreadId: api.providerThreadId })
 
         yield* api.events.pipe(
           Stream.runForEach((event) => onEvent(thread, event)),

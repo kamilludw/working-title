@@ -1,7 +1,7 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Cause, Effect, Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type { ProjectId, ThreadId, Workspace } from '../shared/domain.ts'
 import { type Call, callAtom, workspaceAtom } from './backend.ts'
 import { Sidebar } from './Sidebar.tsx'
@@ -11,6 +11,7 @@ export const App = () => {
   const workspace = useAtomValue(workspaceAtom)
   const runCall = useAtomSet(callAtom, { mode: 'promiseExit' })
   const [selected, setSelected] = useState<ThreadId | null>(null)
+  const drafts = useRef(new Map<ThreadId, string>())
   const [error, setError] = useState<string | null>(null)
 
   /** Resolves to true when the request succeeded; otherwise shows why it didn't. */
@@ -58,7 +59,7 @@ export const App = () => {
           </div>
         )}
         {thread ? (
-          <ThreadView key={thread.id} thread={thread} call={call} />
+          <ThreadView key={thread.id} thread={thread} call={call} drafts={drafts.current} />
         ) : (
           <div className="drag grid flex-1 place-items-center text-muted">
             {projects.length === 0 ? 'Add a project folder to start.' : 'Pick a thread, or start a new one.'}

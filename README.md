@@ -2,6 +2,21 @@
 
 Minimal Electron + TypeScript + Effect desktop app for agentic dev. One window, many threads, each driving Claude, Codex or a local model in its own git worktree, with diffs, approvals and per-turn undo. Inspired by [t3code](https://github.com/pingdotgg/t3code), but a fraction of its size, with local models treated as first-class.
 
+## Run
+
+Status: v0. Codex threads only, macOS, not packaged.
+
+Needs Node 24, pnpm and a signed-in Codex (CLI or the ChatGPT app).
+
+```sh
+pnpm install
+pnpm dev
+```
+
+Checks: `pnpm check`, then `pnpm test:e2e`. `WORKING_TITLE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
+
+Codex edits files in the project without asking. It asks before it leaves its sandbox.
+
 ## Goals
 
 - Drive the user's installed `claude` (Agent SDK) and `codex` (`codex app-server`) in the background, plus local models (Ollama / LM Studio), behind one adapter contract.
