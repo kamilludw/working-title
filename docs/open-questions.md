@@ -7,9 +7,8 @@
 4. **Platforms.** macOS-only v1? Linux needs node-pty source build; Windows signing and WSL unresearched; Windows symlinks (skills bridge) need Admin/Developer Mode.
 5. **Name and branding.** No "Claude", "Claude Code", "Codex", "T3" marks in product name. Provider picker: "Claude Agent".
 6. **Worktree default** on (proposed) or off (Claude desktop default)?
-7. **Canonical store location.** `~/.agents/` (proposed; native Codex skills) vs app data (nothing outside app sees it).
-8. **Memory concurrency.** Backend rebuilds `MEMORY.md` from topic files at turn end (proposed) vs file lock vs single-writer MCP tool.
-9. **Codex implicit trust.** `thread/start` with `cwd` writes `trust_level = "trusted"` into `~/.codex/config.toml` at 0.179.0 (unless `read-only` sandbox or trust already set). Accept, or pre-set deliberately?
+7. **Memory concurrency.** Backend rebuilds `MEMORY.md` from topic files at turn end (proposed) vs file lock vs single-writer MCP tool.
+8. **Codex implicit trust.** `thread/start` with `cwd` writes `trust_level = "trusted"` into `~/.codex/config.toml` at 0.179.0 (unless `read-only` sandbox or trust already set). Accept, or pre-set deliberately?
 
 ## To verify (spike)
 - Claude reads AGENTS.md natively in `-p`/SDK (docs only; one-turn check).
