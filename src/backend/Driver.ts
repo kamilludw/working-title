@@ -1,0 +1,39 @@
+import { Context, type Effect, Schema, type Scope, type Stream } from 'effect'
+import type { Approval, ApprovalId, Decision, Item, ItemId } from '../shared/domain.ts'
+
+/** `message` is shown to the user as is. */
+export class ProviderError extends Schema.TaggedError<ProviderError>()('ProviderError', { message: Schema.String }) {}
+
+export type ProviderEvent =
+  | { readonly _tag: 'TurnStarted' }
+  | { readonly _tag: 'TurnEnded'; readonly failure: string | null }
+  | { readonly _tag: 'ItemUpdated'; readonly item: Item }
+  | { readonly _tag: 'ItemDelta'; readonly itemId: ItemId; readonly text: string }
+  | { readonly _tag: 'ApprovalRequested'; readonly approval: Approval }
+  | { readonly _tag: 'ApprovalResolved'; readonly id: ApprovalId }
+  | { readonly _tag: 'Notice'; readonly text: string }
+
+export interface Session {
+  /** The provider's own id for the conversation, needed to resume it later. */
+  readonly providerThreadId: string
+  /** Fails when the provider goes away; never ends normally. */
+  readonly events: Stream.Stream<ProviderEvent, ProviderError>
+  /** Completes once the provider accepted the turn. */
+  readonly sendTurn: (text: string) => Effect.Effect<void, ProviderError>
+  /** Does nothing when no turn is running. */
+  readonly interrupt: Effect.Effect<void, ProviderError>
+  readonly respond: (id: ApprovalId, decision: Decision) => Effect.Effect<void, ProviderError>
+}
+
+export interface SessionConfig {
+  readonly cwd: string
+  readonly resume: string | null
+}
+
+export class ProviderDriver extends Context.Service<
+  ProviderDriver,
+  {
+    /** The session, and any process behind it that nothing else uses, lives as long as the scope. */
+    readonly start: (config: SessionConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
+  }
+>()('working-title/backend/ProviderDriver') {}

@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #1b1b1d);
+  --panel: light-dark(#f5f5f4, #232326);
+  --line: light-dark(#e3e2e0, #36363a);
+  --text: light-dark(#1f1f1f, #ececec);
+  --muted: light-dark(#6b6a68, #a0a0a5);
+  --accent: light-dark(#1f5fd0, #86b0ff);
+  --warn: light-dark(#8a5300, #f0b45a);
+  --bad: light-dark(#b3261e, #ff8f87);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font:
+    14px / 1.55 system-ui,
+    sans-serif;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.drag {
+  -webkit-app-region: drag;
+}
+
+.prose {
+  overflow-wrap: anywhere;
+
+  > * + * {
+    margin-top: 0.7em;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-weight: 600;
+  }
+  ul,
+  ol {
+    padding-left: 1.4em;
+  }
+  ul {
+    list-style: disc;
+  }
+  ol {
+    list-style: decimal;
+  }
+  a {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  code {
+    font:
+      0.9em ui-monospace,
+      monospace;
+    background: var(--panel);
+    border-radius: 4px;
+    padding: 0.1em 0.3em;
+  }
+  pre {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 10px 12px;
+    overflow-x: auto;
+  }
+  pre code {
+    background: none;
+    padding: 0;
+  }
+  th,
+  td {
+    border: 1px solid var(--line);
+    padding: 4px 8px;
+    text-align: left;
+  }
+}

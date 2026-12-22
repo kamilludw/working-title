@@ -1,0 +1,70 @@
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Cause, Effect, Exit } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { useCallback, useState } from 'react'
+import type { ProjectId, ThreadId, Workspace } from '../shared/domain.ts'
+import { type Call, callAtom, workspaceAtom } from './backend.ts'
+import { Sidebar } from './Sidebar.tsx'
+import { ThreadView } from './ThreadView.tsx'
+
+export const App = () => {
+  const workspace = useAtomValue(workspaceAtom)
+  const runCall = useAtomSet(callAtom, { mode: 'promiseExit' })
+  const [selected, setSelected] = useState<ThreadId | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  /** Resolves to true when the request succeeded; otherwise shows why it didn't. */
+  const call = useCallback(
+    async (request: Call) => {
+      const exit = await runCall(request)
+      setError(Exit.isFailure(exit) ? (Cause.prettyErrors(exit.cause)[0]?.message ?? 'Something went wrong.') : null)
+      return Exit.isSuccess(exit)
+    },
+    [runCall],
+  )
+
+  if (AsyncResult.isFailure(workspace))
+    return <p className="p-10 text-bad">Lost the connection to the background process. Restart the app.</p>
+  if (!AsyncResult.isSuccess(workspace)) return null
+  const { projects, threads }: Workspace = workspace.value
+  const thread = threads.find(({ id }) => id === selected)
+
+  const addProject = async () => {
+    const path = await window.bridge.pickFolder()
+    if (path !== null) await call((client) => client('AddProject', { path }))
+  }
+  const createThread = (projectId: ProjectId) =>
+    call((client) =>
+      client('CreateThread', { projectId }).pipe(Effect.tap((created) => Effect.sync(() => setSelected(created.id)))),
+    )
+
+  return (
+    <div className="flex h-full">
+      <Sidebar
+        projects={projects}
+        threads={threads}
+        selected={selected}
+        onSelect={setSelected}
+        onAddProject={addProject}
+        onCreateThread={createThread}
+      />
+      <main className="flex min-w-0 flex-1 flex-col">
+        {error !== null && (
+          <div role="alert" className="flex items-start gap-3 border-b border-line bg-panel px-5 py-2 text-bad">
+            <span className="flex-1">{error}</span>
+            <button type="button" onClick={() => setError(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
+        {thread ? (
+          <ThreadView key={thread.id} thread={thread} call={call} />
+        ) : (
+          <div className="drag grid flex-1 place-items-center text-muted">
+            {projects.length === 0 ? 'Add a project folder to start.' : 'Pick a thread, or start a new one.'}
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}

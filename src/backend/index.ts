@@ -1,0 +1,81 @@
+import { join } from 'node:path'
+import { BrowserWorkerRunner } from '@effect/platform-browser'
+import { NodeServices } from '@effect/platform-node'
+import { Effect, Layer, ManagedRuntime } from 'effect'
+import { RpcServer } from 'effect/rpc'
+import type { MessagePortMain } from 'electron'
+import { BackendRpc } from '../shared/rpc.ts'
+import { AgentProcesses } from './AgentProcesses.ts'
+import * as CodexDriver from './codex/CodexDriver.ts'
+import * as fakeDriver from './fakeDriver.ts'
+import { LoginEnv } from './LoginEnv.ts'
+import { Store } from './Store.ts'
+import { Threads } from './Threads.ts'
+
+/** Electron's Node-side port has the web `MessagePort`'s behaviour but an EventEmitter's interface. */
+const toWebPort = (port: MessagePortMain) => {
+  const listeners = new Set<(event: { data: unknown }) => void>()
+  const deliver = (data: unknown) => {
+    for (const listener of listeners) listener({ data })
+  }
+  port.on('message', ({ data }) => deliver(data))
+  // `[1]` is what a web worker client sends on close; a closed or reloaded window can't send it.
+  port.on('close', () => deliver([1]))
+  return {
+    addEventListener: (type: string, listener: (event: { data: unknown }) => void) => {
+      if (type === 'message') listeners.add(listener)
+    },
+    removeEventListener: (_: string, listener: (event: { data: unknown }) => void) => listeners.delete(listener),
+    postMessage: (message: unknown) => port.postMessage(message),
+    start: () => port.start(),
+    close: () => port.close(),
+  } as unknown as MessagePort
+}
+
+const handlers = BackendRpc.toLayer(
+  Effect.gen(function* () {
+    const threads = yield* Threads
+    return {
+      WatchWorkspace: () => threads.workspace,
+      WatchThread: ({ threadId }) => threads.watch(threadId),
+      AddProject: ({ path }) => threads.addProject(path),
+      CreateThread: ({ projectId }) => threads.createThread(projectId),
+      SendTurn: ({ threadId, text }) => threads.sendTurn(threadId, text),
+      Interrupt: ({ threadId }) => threads.interrupt(threadId),
+      Respond: ({ threadId, approvalId, decision }) => threads.respond(threadId, approvalId, decision),
+    }
+  }),
+)
+
+const [dataDir, driver] = process.argv.slice(2)
+if (!dataDir) throw new Error('missing data directory')
+
+const DriverLive =
+  driver === 'fake'
+    ? fakeDriver.layer
+    : CodexDriver.layer.pipe(
+        Layer.provide([LoginEnv.layer, AgentProcesses.layer(join(dataDir, 'agents'))]),
+        Layer.provide(NodeServices.layer),
+      )
+
+const runtime = ManagedRuntime.make(
+  handlers.pipe(
+    Layer.provide(Threads.layer),
+    Layer.provide(DriverLive),
+    Layer.provide(Store.layer(join(dataDir, 'data.db'))),
+  ),
+)
+
+/** Serves one window until its port closes. */
+const serve = (port: MessagePort) =>
+  RpcServer.make(BackendRpc).pipe(
+    // Not a layer: layers are shared by reference, and every window needs its own connection.
+    Effect.provideServiceEffect(RpcServer.Protocol, RpcServer.makeProtocolWorkerRunner),
+    Effect.provide(BrowserWorkerRunner.layerMessagePort(port)),
+    Effect.scoped,
+  )
+
+process.parentPort.on('message', ({ data, ports: [port] }) => {
+  if (data === 'connect' && port) runtime.runFork(serve(toWebPort(port)))
+  if (data === 'shutdown') runtime.dispose().finally(() => process.exit(0))
+})

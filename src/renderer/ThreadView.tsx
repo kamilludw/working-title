@@ -1,0 +1,154 @@
+import { useAtomValue } from '@effect/atom-react'
+import { AsyncResult } from 'effect/reactivity'
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react'
+import { type Approval, type Decision, isActive, type Thread } from '../shared/domain.ts'
+import { type Call, transcriptAtom } from './backend.ts'
+import { ItemView } from './ItemView.tsx'
+
+const DECISIONS: Record<Decision, string> = {
+  accept: 'Allow once',
+  acceptForSession: 'Allow for this session',
+  decline: 'Decline',
+}
+
+const ApprovalCard = (props: {
+  readonly approval: Approval
+  readonly onDecide: (decision: Decision) => Promise<boolean>
+}) => {
+  const { approval } = props
+  const [busy, setBusy] = useState(false)
+  const decide = async (decision: Decision) => {
+    setBusy(true)
+    if (!(await props.onDecide(decision))) setBusy(false)
+  }
+  return (
+    <section aria-label={approval.title} className="space-y-2 rounded-lg border border-warn p-3">
+      <h3 className="font-semibold">{approval.title}</h3>
+      {approval.detail && (
+        <pre className="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap">{approval.detail}</pre>
+      )}
+      {approval.reason && <p className="text-muted">{approval.reason}</p>}
+      <div className="flex flex-wrap gap-2">
+        {approval.options.map((option) => (
+          <button
+            key={option}
+            type="button"
+            disabled={busy}
+            className="rounded border border-line px-3 py-1 hover:bg-panel disabled:opacity-50"
+            onClick={() => decide(option)}
+          >
+            {DECISIONS[option]}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+const Composer = (props: {
+  readonly active: boolean
+  readonly onSend: (text: string) => Promise<boolean>
+  readonly onStop: () => void
+}) => {
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const blocked = props.active || sending || text.trim() === ''
+  const send = async () => {
+    if (blocked) return
+    setSending(true)
+    if (await props.onSend(text)) setText('')
+    setSending(false)
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    // `isComposing`: Enter also confirms a word in Japanese, Chinese and Korean input.
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    void send()
+  }
+  return (
+    <div className="mx-auto flex w-full max-w-3xl items-end gap-2 px-5 pb-5">
+      <textarea
+        aria-label="Message"
+        placeholder="Ask Codex to do something"
+        className="field-sizing-content max-h-60 min-h-11 flex-1 resize-none rounded-lg border border-line bg-panel px-3 py-2.5"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      {props.active ? (
+        <button type="button" className="h-11 rounded-lg border border-line px-4 hover:bg-panel" onClick={props.onStop}>
+          Stop
+        </button>
+      ) : (
+        <button
+          type="button"
+          disabled={blocked}
+          className="h-11 rounded-lg bg-accent px-4 text-bg disabled:opacity-40"
+          onClick={send}
+        >
+          Send
+        </button>
+      )}
+    </div>
+  )
+}
+
+export const ThreadView = ({
+  thread,
+  call,
+}: {
+  readonly thread: Thread
+  readonly call: (request: Call) => Promise<boolean>
+}) => {
+  const result = useAtomValue(transcriptAtom(thread.id))
+  const scroller = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  const threadId = thread.id
+  const transcript = AsyncResult.isSuccess(result) ? result.value : null
+
+  // Follow new output, unless the user scrolled up to read.
+  useLayoutEffect(() => {
+    if (transcript && following.current) scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
+  }, [transcript])
+
+  return (
+    <>
+      <header className="drag flex h-11 shrink-0 items-center border-b border-line px-5">
+        <h1 className="truncate font-semibold">{thread.title}</h1>
+      </header>
+      <div
+        ref={scroller}
+        className="flex-1 overflow-y-auto"
+        onScroll={({ currentTarget: el }) => {
+          following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        }}
+      >
+        <div role="log" aria-label="Transcript" className="mx-auto max-w-3xl space-y-4 px-5 py-6">
+          {AsyncResult.isFailure(result) && <p className="text-bad">Could not load this thread. Restart the app.</p>}
+          {transcript?.items.map((item) => (
+            <ItemView key={item.id} item={item} />
+          ))}
+          {transcript?.approvals.map((approval) => (
+            <ApprovalCard
+              key={approval.id}
+              approval={approval}
+              onDecide={(decision) =>
+                call((client) => client('Respond', { threadId, approvalId: approval.id, decision }))
+              }
+            />
+          ))}
+          {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
+            <p role="status" className="text-muted">
+              {thread.state._tag === 'Starting' ? 'Starting Codex…' : 'Working…'}
+            </p>
+          )}
+        </div>
+      </div>
+      <Composer
+        active={isActive(thread.state)}
+        onSend={(text) => call((client) => client('SendTurn', { threadId, text }))}
+        onStop={() => void call((client) => client('Interrupt', { threadId }))}
+      />
+    </>
+  )
+}
