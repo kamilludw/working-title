@@ -1,7 +1,8 @@
 # Roadmap
 
-## Spike (before v0)
-- `utilityProcess` × `node:sqlite` × node-pty × MessagePort RPC on Electron 45 (macOS first). Decides ADR 3.
+## Spike (done 2026-12-22, [results](research/spike.md))
+- `utilityProcess` × `node:sqlite` × node-pty × MessagePort on Electron 45 (macOS): works, ADR 3 stands. Effect RPC over MessagePort moves to v0.
+- Shared context across live Claude and Codex: works.
 
 ## v0: walking skeleton
 Must
@@ -19,7 +20,7 @@ Not doing
 
 ## v1: usable daily
 Must
-- Claude driver (Agent SDK → user's `claude` ≥2.1.285, user's own CLI login, trust gate).
+- Claude driver (Agent SDK → user's `claude` ≥2.1.327, user's own CLI login, trust gate).
 - Shared context, Claude side: SDK `settings` (`autoMemoryDirectory`, `instructionFiles`), `systemPrompt.append`, `additionalDirectories` skills bridge, `mcpServers`.
 - Shared memory: index rebuild at turn end; trust gate (untrusted → no memory/skills).
 - Context panel per thread: loaded instructions/skills/MCP, clash + AGENTS.md/CLAUDE.md divergence warnings.

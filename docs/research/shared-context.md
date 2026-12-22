@@ -37,7 +37,7 @@ Sources: Claude [memory](https://code.claude.com/docs/en/memory) · [skills](htt
 | AGENTS.md mode | `--settings` / SDK `settings`: `pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles` (ignored in project/local settings) | n/a |
 | CLAUDE.md-only repos | n/a | `config.project_doc_fallback_filenames=["CLAUDE.md"]` |
 | Skills | `--add-dir` / `additionalDirectories` with per-skill symlinks in `.claude/skills/` [V] (needs `project` setting source; still loads under `--bare`); `--plugin-dir` [V, symlink out of plugin contradicts docs]; `reloadSkills()` | `skills/extraRoots/set` (abs paths, not experimental, **process-wide**); `config.features.omit_skill_descriptions=false` to list descriptions like Claude (per-thread effect unverified; docs say restart) |
-| Memory | `settings.autoMemoryDirectory` [V per author; output not kept] | `developerInstructions` + `config.sandbox_workspace_write.writable_roots` (abs path) so writes outside cwd don't prompt (unverified at runtime) |
+| Memory | `settings.autoMemoryDirectory` [V, [spike](spike.md)] | `developerInstructions` + `config.sandbox_workspace_write.writable_roots` (abs path) so writes outside cwd don't prompt [V, [spike](spike.md)] |
 | MCP | `--mcp-config` / `mcpServers`, `--strict-mcp-config`, `setMcpServers()` | `config.mcp_servers.*` (SessionFlags layer beats user/project) |
 | Show what loaded | `system/init` (`mcp_server_errors`), `getContextUsage().memoryFiles` | `instructionSources` in `thread/start` response, `mcpServerStatus/list`, `skills/list` |
 

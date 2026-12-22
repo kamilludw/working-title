@@ -22,4 +22,4 @@ Minimal Electron + TypeScript + Effect desktop app for agentic dev. One window, 
 - [Decisions](docs/decisions.md)
 - [Roadmap](docs/roadmap.md)
 - [Open questions](docs/open-questions.md)
-- Research (as of 2026-12-21): [t3code](docs/research/t3code.md) · [Claude](docs/research/claude.md) · [Codex](docs/research/codex.md) · [Local models](docs/research/local-models.md) · [Stack](docs/research/stack.md) · [Landscape](docs/research/landscape.md) · [Shared context](docs/research/shared-context.md)
+- Research (as of 2026-12-21): [t3code](docs/research/t3code.md) · [Claude](docs/research/claude.md) · [Codex](docs/research/codex.md) · [Local models](docs/research/local-models.md) · [Stack](docs/research/stack.md) · [Landscape](docs/research/landscape.md) · [Spike results](docs/research/spike.md) · [Shared context](docs/research/shared-context.md)

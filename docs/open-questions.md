@@ -8,15 +8,11 @@
 5. **Name and branding.** No "Claude", "Claude Code", "Codex", "T3" marks in product name. Provider picker: "Claude Agent".
 6. **Worktree default** on (proposed) or off (Claude desktop default)?
 7. **Memory concurrency.** Backend rebuilds `MEMORY.md` from topic files at turn end (proposed) vs file lock vs single-writer MCP tool.
-8. **Codex implicit trust.** `thread/start` with `cwd` writes `trust_level = "trusted"` into `~/.codex/config.toml` at 0.179.0 (unless `read-only` sandbox or trust already set). Accept, or pre-set deliberately?
+8. **Finding the CLIs.** `PATH` only (ADR 16) misses installs that exist only inside Claude.app / ChatGPT.app, as on the dev Mac ([spike](research/spike.md)). Also look there (works; undocumented paths, version set by those apps), or require a CLI install? Codex minimum 0.179.0 would reject ChatGPT.app's 0.171.0-alpha.13, though it passed every check.
 
 ## To verify (spike)
-- Claude reads AGENTS.md natively in `-p`/SDK (docs only; one-turn check).
-- `settings.autoMemoryDirectory` per launch (probe output not kept).
-- Codex writes to `~/.agents/memory/` via per-thread `sandbox_workspace_write.writable_roots` without prompts (config key exists at 0.179.0; per-thread effect unverified).
-- Per-thread `features.omit_skill_descriptions=false` takes effect (docs say restart Codex).
 - Claude 2.1.285–2.1.308: bridged vs native skill name clash behaviour (prefixing needs 2.1.309).
-- Codex follows a memory protocol given only as instructions (eval).
+- Codex saves memories unprompted (it does when asked: [spike](research/spike.md)); concurrent `MEMORY.md` writes.
 - Agent SDK 0.3.x against older user `claude` (SDK pins `claudeCodeVersion`; skew behaviour unverified).
 - SDK sessions counted as "background" (memory toggle can't re-enable) (unverified).
 - SDK-injected `mcpServers` vs file-config precedence on same name (unverified).
@@ -24,7 +20,6 @@
 ## Risks
 - **Security:** agents run as the user; approvals + vendor sandboxes are not a boundary. Container/VM isolation out of v1.
 - **Protocol churn:** Codex app-server partly experimental (`experimentalApi`-gated methods, WS transport), ~2 minors/week, methods removed (`thread/rollback`). Agent SDK 0.3.x moving fast. Mitigation: pin ranges, version check, fixture replay tests.
-- **Unverified runtime fit:** `node:sqlite` and node-pty in `utilityProcess`. Spike first.
 - **`node:sqlite` stability:** Electron 45's Node 24.24 below RC tier; doc-only renames coming.
 - **Policy enforcement:** Anthropic can act "without prior notice".
 - **Memory:** ~230–260 MB per Claude process; Codex app-server per workspace. Cap concurrency.

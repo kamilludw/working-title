@@ -28,7 +28,7 @@ flowchart LR
 | Backend (`utilityProcess`) | threads, SQLite, git, PTYs, driver lifecycles | single writer; crash isolated from UI; no open port; `runAsNode` fuse stays off |
 | Agent processes | `codex app-server`, `claude`, ACP agents | spawned per workspace/thread, owned by an Effect `Scope` |
 
-Fallback if the spike fails (`node:sqlite`/node-pty in `utilityProcess` is unverified): `ELECTRON_RUN_AS_NODE` child as t3code does, with the same RPC group carried over stdio/IPC instead of MessagePort.
+`node:sqlite` and node-pty work in `utilityProcess` ([spike](research/spike.md)). Fallback if packaging breaks it: `ELECTRON_RUN_AS_NODE` child as t3code does, with the same RPC group carried over stdio/IPC instead of MessagePort.
 
 ## Provider abstraction
 Normalised session/turn/item model (Codex-shaped; Claude and ACP map onto it). Capabilities gate UI. Sketch only: v4 Schema names to verify while building.
@@ -106,7 +106,7 @@ export interface Session {
 - Session lifetime = `Scope`: closing it interrupts, then kills (`forceKillAfter`).
 - Drivers: Codex (user's `codex app-server`, generated + leniently-decoded schemas), Claude (Agent SDK `query()` streaming input with `pathToClaudeCodeExecutable` = user's `claude`, `canUseTool` → `Deferred`), ACP v1 (`@agentclientprotocol/sdk`). Local models ride Codex (`modelProvider`) or ACP.
 - Why SDK over raw `claude -p` stream-json: same protocol, but SDK already does the control channel (`initialize`, `canUseTool`, `hook_callback`, `interrupt`) and exposes every shared-context lever as a typed option. Install with `--omit=optional` (no 337 MB binary).
-- Version gate before spawn: `claude --version` ≥ **2.1.285** (AGENTS.md plugin ID + Bedrock/telemetry-off fix), confirm via `initialize` `claude_code_version`; Codex `initialize.userAgent` ≥ **0.179.0**, warn above tested range. Too old → `ProviderUnavailable` with upgrade hint.
+- Version gate before spawn: `claude --version` ≥ **2.1.327** (`settingsDelivery: "initialize"`; AGENTS.md plugin ID needs 2.1.285), confirm via `initialize` `claude_code_version`; Codex `initialize.userAgent` ≥ **0.179.0**, warn above tested range. Too old → `ProviderUnavailable` with upgrade hint.
 - Each driver decodes provider payloads at its edge; core sees only `ProviderEvent`.
 
 ## IPC
@@ -185,7 +185,7 @@ flowchart LR
 - Repo: AGENTS.md canonical; app never creates CLAUDE.md or writes into the repo.
 
 ### Injected per Claude thread (Agent SDK)
-- `pathToClaudeCodeExecutable`: resolved user `claude`.
+- `pathToClaudeCodeExecutable`: resolved user `claude`. `settingsDelivery: "initialize"`: keeps settings off the command line.
 - `settings` (flag layer): `{ autoMemoryDirectory: "~/.agents/memory/<repo-key>", pluginConfigs: { "cc-plugin-agents-md@builtin": { options: { instructionFiles: "claude-md-and-agents-md" } } } }`. Stray CLAUDE.md can't hide AGENTS.md.
 - `systemPrompt: { type: "preset", preset: "claude_code", append: <~/.agents/AGENTS.md + memory protocol> }`.
 - `additionalDirectories: ["<appData>/bridge/<repo-key>"]`: links to `~/.agents/skills/*` and repo `.agents/skills/*` (needs `project` setting source). Dir is watched; call `reloadSkills()` after adding/removing links (watch through symlinks unverified).
@@ -206,7 +206,7 @@ flowchart LR
 
 ### Trust
 - Untrusted workspace: inject instructions + MCP only; no shared memory or skills; Claude `settingSources: []`.
-- Codex `thread/start` with `cwd` writes `trusted` to `~/.codex/config.toml` when no trust level is set and the sandbox can write cwd. Untrusted workspace → `sandbox: read-only` (nothing written) until `disableImplicitProjectTrust` ships stable.
+- Codex `thread/start` with `cwd` writes `trusted` to `~/.codex/config.toml` when no trust level is set and the sandbox can write cwd. Trusted workspace → pass `projects.<cwd>.trust_level = "trusted"` in `thread/start.config` (nothing written, [spike](research/spike.md)). Untrusted → `sandbox: read-only` (nothing written) until `disableImplicitProjectTrust` ships stable.
 
 ### Precedence and conflicts
 - Additive, not overriding: Claude still loads `~/.claude/CLAUDE.md` and repo CLAUDE.md; Codex still loads `~/.codex/AGENTS.md`. Native user files stay per tool.

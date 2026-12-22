@@ -31,7 +31,7 @@ As of 2026-12-21.
 | B. `utilityProcess` + MessagePort + custom Protocol | no port, no network surface; `runAsNode` fuse can stay off | ~150 LoC protocol (estimate); desktop only |
 | C. `ipcMain.handle` + Schema | simplest | poor for streams; all via main |
 - `utilityProcess.fork`: after `ready`; parent posts `MessagePortMain`; stdin must be `ignore`; `kill()` = SIGTERM.
-- **Unverified:** `node:sqlite` and node-pty inside `utilityProcess`. Spike first; fallback `ELECTRON_RUN_AS_NODE` child (t3code, needs `runAsNode` fuse on).
+- `node:sqlite` and node-pty work inside `utilityProcess` ([spike](spike.md)); node-pty needs `chmod +x` on `spawn-helper`. Fallback `ELECTRON_RUN_AS_NODE` child (t3code, needs `runAsNode` fuse on).
 
 ## Security baseline
 - Defaults: `contextIsolation`, `sandbox`, no `nodeIntegration`. Add CSP, sender validation, `protocol.handle` (no `file://`), fuses.
@@ -56,7 +56,6 @@ As of 2026-12-21.
 
 ## Takeaways
 - Effect 4.2.x pinned exactly, all `@effect/*` in lockstep.
-- Backend in `utilityProcess` if spike passes; otherwise RAN child.
+- Backend in `utilityProcess` (spike passed).
 - pnpm monorepo, electron-vite + electron-builder.
 - `node:sqlite` + WAL + migrator; plain tables.
-- First spike: `utilityProcess` × `node:sqlite` × node-pty × MessagePort RPC.
