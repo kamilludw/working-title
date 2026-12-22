@@ -2,7 +2,7 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Cause, Effect, Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useCallback, useRef, useState } from 'react'
-import type { ProjectId, Provider, ThreadId, Workspace } from '../shared/domain.ts'
+import type { Project, ProjectId, ThreadId, Workspace } from '../shared/domain.ts'
 import { type Call, callAtom, workspaceAtom } from './backend.ts'
 import { Sidebar } from './Sidebar.tsx'
 import { ThreadView } from './ThreadView.tsx'
@@ -34,12 +34,15 @@ export const App = () => {
     const path = await window.bridge.pickFolder()
     if (path !== null) await call((client) => client('AddProject', { path }))
   }
-  const createThread = (projectId: ProjectId, provider: Provider) =>
+  const createThread = (projectId: ProjectId) =>
     call((client) =>
-      client('CreateThread', { projectId, provider }).pipe(
-        Effect.tap((created) => Effect.sync(() => setSelected(created.id))),
-      ),
+      client('CreateThread', { projectId }).pipe(Effect.tap((created) => Effect.sync(() => setSelected(created.id)))),
     )
+  const deleteProject = async ({ id, name, path }: Project) =>
+    (await window.bridge.confirmDelete(name, path)) &&
+    (await call((client) => client('DeleteProject', { projectId: id })))
+
+  const openFolder = async ({ path }: Project) => setError(await window.bridge.openFolder(path))
 
   return (
     <div className="flex h-full">
@@ -50,6 +53,11 @@ export const App = () => {
         onSelect={setSelected}
         onAddProject={addProject}
         onCreateThread={createThread}
+        onOpenFolder={openFolder}
+        onRenameThread={(threadId, title) => void call((client) => client('RenameThread', { threadId, title }))}
+        onRenameProject={(projectId, name) => void call((client) => client('RenameProject', { projectId, name }))}
+        onDeleteThread={(threadId) => void call((client) => client('DeleteThread', { threadId }))}
+        onDeleteProject={deleteProject}
       />
       <main className="flex min-w-0 flex-1 flex-col">
         {error !== null && (

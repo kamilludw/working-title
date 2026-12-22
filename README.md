@@ -17,6 +17,8 @@ Checks: `pnpm check`, then `pnpm test:e2e`. `WORKING_TITLE_DRIVER=fake pnpm dev`
 
 Codex edits files in the project without asking, and asks before it leaves its sandbox. Claude has no sandbox: it asks before edits and commands, unless your own Claude settings allow them.
 
+Agent, model, effort, speed and Ultracode are set per thread, below the message box. A new thread copies the newest one's agent, model and effort. Switching agent mid-thread gives the new one the earlier messages, but not what commands and tools returned. Closing the window moves the app to the menu bar, where agents keep working; ⌘Q quits. Right-click a thread or project, or use its pencil, to rename it; the folder keeps its name. The sidebar fits its longest name; drag its edge to make it wider, until a name gets shorter. Deleting a thread removes it from the app; Claude and Codex keep their own copy. A project is tied to the folder it was added with. Deleting it deletes its threads, never the folder.
+
 ## Goals
 
 - Drive the user's installed `claude` (Agent SDK) and `codex` (`codex app-server`) in the background, plus local models (Ollama / LM Studio), behind one adapter contract.

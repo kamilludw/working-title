@@ -7,11 +7,17 @@ import {
   type Decision,
   isActive,
   PROVIDER_NAMES,
+  type Provider,
+  type Settings,
   type Thread,
   type ThreadId,
 } from '../shared/domain.ts'
+import { AgentPicker } from './AgentPicker.tsx'
 import { type Call, transcriptAtom } from './backend.ts'
+import { IconButton } from './Icon.tsx'
 import { ItemView } from './ItemView.tsx'
+import { ProviderIcon } from './ProviderIcon.tsx'
+import { RenameInput } from './RenameInput.tsx'
 
 const DECISIONS: Record<Decision, string> = {
   accept: 'Allow once',
@@ -79,10 +85,11 @@ const Composer = (props: {
     // `isComposing`: Enter also confirms a word in Japanese, Chinese and Korean input.
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
     event.preventDefault()
-    void send()
+    // An Enter held down from elsewhere, say after renaming the thread, must not send the draft.
+    if (!event.repeat) void send()
   }
   return (
-    <div className="mx-auto flex w-full max-w-3xl items-end gap-2 px-5 pb-5">
+    <div className="mx-auto flex w-full max-w-3xl items-end gap-2 px-5 pb-2">
       <textarea
         ref={props.input}
         aria-label="Message"
@@ -111,7 +118,7 @@ const Composer = (props: {
 }
 
 export const ThreadView = ({
-  thread,
+  thread: saved,
   call,
   drafts,
 }: {
@@ -120,10 +127,15 @@ export const ThreadView = ({
   /** Unsent messages, kept while other threads are open. */
   readonly drafts: Map<ThreadId, string>
 }) => {
-  const result = useAtomValue(transcriptAtom(thread.id))
+  const result = useAtomValue(transcriptAtom(saved.id))
   const scroller = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const following = useRef(true)
+  // Shown at once: this is the only place that changes it.
+  const [chosen, setChosen] = useState<{ readonly provider: Provider; readonly settings: Settings } | null>(null)
+  const [renaming, setRenaming] = useState(false)
+  const saving = useRef(Promise.resolve(true))
+  const thread = { ...saved, ...chosen }
   const threadId = thread.id
   const agent = PROVIDER_NAMES[thread.provider]
   const transcript = AsyncResult.isSuccess(result) ? result.value : null
@@ -135,7 +147,26 @@ export const ThreadView = ({
 
   useEffect(() => input.current?.focus(), [])
 
-  const send = (text: string) => {
+  const configure = (provider: Provider, settings: Settings) => {
+    setChosen({ provider, settings })
+    const save = saving.current
+      .then(() => call((client) => client('ConfigureThread', { threadId, provider, settings })))
+      .then((done) => {
+        if (!done) setChosen(null)
+        return done
+      })
+    saving.current = save
+    // Only a message that was already waiting is held back.
+    void save.then((done) => {
+      if (!done && saving.current === save) saving.current = Promise.resolve(true)
+    })
+  }
+  const rename = (title: string | null) => {
+    setRenaming(false)
+    if (title !== null) void call((client) => client('RenameThread', { threadId, title }))
+  }
+  const send = async (text: string) => {
+    if (!(await saving.current)) return false
     following.current = true
     return call((client) => client('SendTurn', { threadId, text }))
   }
@@ -148,9 +179,16 @@ export const ThreadView = ({
 
   return (
     <>
-      <header className="drag flex h-11 shrink-0 items-center border-b border-line px-5">
-        <h1 className="flex-1 truncate font-semibold">{thread.title}</h1>
-        <span className="shrink-0 text-xs text-muted">{agent}</span>
+      <header className="drag flex h-11 shrink-0 items-center gap-2 border-b border-line px-5">
+        <ProviderIcon provider={thread.provider} />
+        {renaming ? (
+          <RenameInput name={thread.title} focusAfter={input} onDone={rename} />
+        ) : (
+          <>
+            <h1 className="truncate font-semibold">{thread.title}</h1>
+            <IconButton icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
+          </>
+        )}
       </header>
       <div
         ref={scroller}
@@ -187,6 +225,7 @@ export const ThreadView = ({
         onSend={send}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
       />
+      <AgentPicker thread={thread} disabled={isActive(thread.state)} onChange={configure} />
     </>
   )
 }

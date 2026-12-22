@@ -1,12 +1,14 @@
 import { Effect, Layer, Queue, Stream } from 'effect'
-import { ApprovalId, type Item, ItemId } from '../shared/domain.ts'
+import { ApprovalId, type Catalog, type Item, ItemId, type Provider, UNSET } from '../shared/domain.ts'
 import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command, `wait` runs until interrupted, `crash` kills the provider.
+ * `approve` asks before running a command, `wait` runs until interrupted, `crash` kills the provider, `settings` shows
+ * what the message was sent with.
  */
-const driver: ProviderDriver = {
+const driver = (provider: Provider): ProviderDriver => ({
+  models: () => Effect.succeed(CATALOGS[provider]),
   start: ({ resume }) =>
     Effect.gen(function* () {
       const events = yield* Queue.make<ProviderEvent, ProviderError>()
@@ -36,13 +38,16 @@ const driver: ProviderDriver = {
       return {
         providerThreadId: resume ?? 'fake-thread',
         events: Stream.fromQueue(events),
-        sendTurn: (text) =>
+        sendTurn: (message, settings, history) =>
           Effect.gen(function* () {
             turn++
+            const text = history === null ? message : `${history}\n\n${message}`
             yield* emit({ _tag: 'TurnStarted' })
             switch (text.split(' ', 1)[0]) {
               case 'wait':
                 return
+              case 'settings':
+                return yield* finish(JSON.stringify(settings))
               case 'crash':
                 yield* Queue.fail(events, new ProviderError({ message: 'The fake agent crashed.' }))
                 return
@@ -86,5 +91,26 @@ const driver: ProviderDriver = {
           }),
       } satisfies Session
     }),
+})
+
+const plain = { efforts: ['low', 'high'], defaultEffort: 'low', speeds: [], defaultSpeed: 'standard', ultracode: false }
+const speeds = ['Standard', 'Fast', 'Ultrafast'].map((name) => ({ id: name.toLowerCase(), name }))
+const opus = { ...plain, efforts: ['low', 'high', 'max'], ultracode: true }
+const CATALOGS: Record<Provider, Catalog> = {
+  codex: {
+    models: [
+      { ...plain, id: 'sol', name: 'GPT-6-Sol', speeds: speeds.slice(0, 2) },
+      { ...plain, id: 'sol-5', name: 'GPT-5.6-Sol', speeds },
+    ],
+    defaults: { ...UNSET, model: 'sol', effort: 'high' },
+  },
+  claude: {
+    models: [
+      { ...opus, id: 'opus', name: 'Opus 5.6' },
+      { ...opus, id: 'opus-5-5', name: 'Opus 5.5' },
+      { ...plain, id: 'haiku', name: 'Haiku 5.5', efforts: [], defaultEffort: null },
+    ],
+    defaults: { ...UNSET, model: 'opus', effort: 'low' },
+  },
 }
-export const layer = Layer.succeed(Drivers, { codex: driver, claude: driver })
+export const layer = Layer.succeed(Drivers, { codex: driver('codex'), claude: driver('claude') })

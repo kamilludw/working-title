@@ -8,9 +8,11 @@ import { Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { openSession } from '../src/backend/claude/ClaudeDriver.ts'
 import { queryOptions } from '../src/backend/claude/config.ts'
+import { listModels } from '../src/backend/claude/models.ts'
 import type { Launcher } from '../src/backend/claude/process.ts'
 import type { ProviderEvent, Session } from '../src/backend/Driver.ts'
 import type { SharedContext } from '../src/backend/SharedContext.ts'
+import { UNSET } from '../src/shared/domain.ts'
 import { claudeScenario, runTurn } from './scenario.ts'
 
 const FIXTURES = join(import.meta.dirname, 'fixtures')
@@ -167,13 +169,25 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-turns/.tes
 }
 
 /** A Claude that is signed in and answers requests, except where `silent`; the test says the rest. */
-const scripted = (account: object = { apiProvider: 'firstParty' }, silent = '') => {
+const scripted = (
+  account: object = { apiProvider: 'firstParty' },
+  silent = '',
+  answers: Record<string, () => object> = {},
+) => {
   const sent: Array<Line> = []
   const claude = fakeClaude((line, say) => {
     sent.push(line)
     if (line.type !== 'control_request' || line.request?.subtype === silent) return
-    const response = line.request?.subtype === 'initialize' ? { account, settings_applied: true } : {}
-    say({ type: 'control_response', response: { subtype: 'success', request_id: line.request_id, response } })
+    const subtype = line.request?.subtype ?? ''
+    const response = answers[subtype]?.() ?? (subtype === 'initialize' ? { account, settings_applied: true } : {})
+    const { request_id } = line
+    say({
+      type: 'control_response',
+      response:
+        response instanceof Error
+          ? { subtype: 'error', request_id, error: response.message }
+          : { subtype: 'success', request_id, response },
+    })
   })
   const interrupts = () => sent.filter((line) => line.request?.subtype === 'interrupt').length
   return { ...claude, sent, interrupts }
@@ -238,7 +252,7 @@ describe('Claude edge cases', () => {
       const { interrupts, launcher, say } = scripted()
       const session = yield* openSession(OPTIONS, launcher, null, [])
       yield* listen(session)
-      yield* session.sendTurn('hi')
+      yield* session.sendTurn('hi', UNSET, null)
       yield* session.interrupt
       assert.strictEqual(interrupts(), 0)
       say(system('status', { status: null }))
@@ -252,7 +266,7 @@ describe('Claude edge cases', () => {
       // The next turn must not inherit it.
       say(idle)
       yield* settle
-      yield* session.sendTurn('again')
+      yield* session.sendTurn('again', UNSET, null)
       say(running, init)
       yield* settle
       assert.strictEqual(interrupts(), 2)
@@ -264,7 +278,7 @@ describe('Claude edge cases', () => {
       const { interrupts, launcher, say } = scripted()
       const session = yield* openSession(OPTIONS, launcher, null, [])
       yield* listen(session)
-      yield* session.sendTurn('hi')
+      yield* session.sendTurn('hi', UNSET, null)
       say(running, init, idle)
       yield* settle
       yield* session.interrupt
@@ -286,6 +300,116 @@ describe('Claude edge cases', () => {
       yield* TestClock.adjust('6 seconds')
       yield* Fiber.join(stop)
       assert.strictEqual((yield* Fiber.join(ended))._tag, 'Failure')
+    }),
+  )
+
+  it.effect('changes the model and effort only when they are different from the last turn', () =>
+    Effect.gen(function* () {
+      const { launcher, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const flags = () => sent.flatMap((line) => (line.request?.settings ? [line.request.settings] : [])).slice(1)
+      yield* session.sendTurn('one', UNSET, null)
+      yield* settle
+      assert.deepStrictEqual(flags(), [])
+      const settings = { model: 'opus', effort: 'max', speed: null, ultracode: true }
+      yield* session.sendTurn('two', settings, null)
+      yield* settle
+      yield* session.sendTurn('three', settings, null)
+      yield* settle
+      yield* session.sendTurn('four', { ...settings, speed: 'fast', ultracode: false }, null)
+      yield* settle
+      assert.deepStrictEqual(flags(), [
+        { model: 'opus', effortLevel: 'max', ultracode: true },
+        { model: 'opus', effortLevel: 'max', fastMode: true, ultracode: false },
+      ])
+      // The change has to reach Claude before the message it is for.
+      const order = sent.map((line) => (line.type === 'user' ? 'message' : line.request?.subtype))
+      assert.deepStrictEqual(order.slice(-5), [
+        'apply_flag_settings',
+        'message',
+        'message',
+        'apply_flag_settings',
+        'message',
+      ])
+    }),
+  )
+
+  it.effect('lists models with what the account and each model can do', () =>
+    Effect.gen(function* () {
+      const efforts = { supportedEffortLevels: ['low', 'xhigh'] }
+      const row = (value: string, resolvedModel: string, rest: object) => ({
+        value,
+        resolvedModel,
+        displayName: value,
+        ...rest,
+      })
+      const models = [
+        row('default', 'opus-9', efforts),
+        row('opus', 'opus-9', { ...efforts, supportsFastMode: true }),
+        row('tiny', 'tiny-1', {}),
+      ]
+      let current: Json = { model: 'opus-9', effort: 'xhigh', ultracode: true, ultracodeAvailable: true }
+      const { launcher } = scripted(undefined, '', {
+        initialize: () => ({ account: {}, settings_applied: true, models }),
+        get_settings: () => ({ applied: current }),
+        // Only seen when Claude is asked about a model, after its own settings were read.
+        apply_flag_settings: () => {
+          current = { model: 'x', effort: 'low', ultracode: false, ultracodeAvailable: false }
+          return {}
+        },
+      })
+      const catalog = yield* listModels({ cwd: '/', pathToClaudeCodeExecutable: '/claude' }, launcher)
+      assert.deepStrictEqual(catalog.defaults, { model: 'opus', effort: 'xhigh', speed: null, ultracode: true })
+      assert.deepStrictEqual(
+        catalog.models.map((m) => [m.id, m.efforts, m.defaultEffort, m.speeds.map(({ id }) => id), m.ultracode]),
+        [
+          ['opus', ['low', 'xhigh'], 'low', ['standard', 'fast'], false],
+          ['tiny', [], 'low', [], false],
+        ],
+      )
+    }),
+  )
+
+  it.effect('does without what an undocumented request would have told', () =>
+    Effect.gen(function* () {
+      const models = [
+        {
+          value: 'opus',
+          resolvedModel: 'o',
+          displayName: 'Opus',
+          supportedEffortLevels: ['xhigh'],
+          supportsFastMode: true,
+        },
+      ]
+      const { launcher } = scripted(undefined, '', {
+        initialize: () => ({ account: {}, settings_applied: true, models, fast_mode_disabled_reason: 'free' }),
+        get_settings: () => new Error('unknown request'),
+      })
+      const { defaults, models: listed } = yield* listModels(
+        { cwd: '/', pathToClaudeCodeExecutable: '/claude' },
+        launcher,
+      )
+      assert.deepStrictEqual(defaults, UNSET)
+      assert.deepInclude(listed[0], { defaultEffort: null, ultracode: true, speeds: [] })
+    }),
+  )
+
+  it.effect('does not list models without a sign-in', () =>
+    Effect.gen(function* () {
+      const { launcher } = scripted({ tokenSource: 'none' })
+      const error = yield* Effect.flip(listModels({ cwd: '/', pathToClaudeCodeExecutable: '/claude' }, launcher))
+      assert.include(error.message, 'not signed in')
+    }),
+  )
+
+  it.effect('keeps what happened before apart from the message, which may be a /command', () =>
+    Effect.gen(function* () {
+      const { launcher, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      yield* session.sendTurn('/review', UNSET, 'before')
+      yield* settle
+      const content = ['before', '/review'].map((text) => ({ type: 'text', text }))
+      assert.deepStrictEqual(sent.at(-1)?.message, { role: 'user', content })
     }),
   )
 

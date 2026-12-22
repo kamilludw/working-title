@@ -13,6 +13,36 @@ export const Provider = Schema.Literals(['codex', 'claude'])
 export type Provider = typeof Provider.Type
 export const PROVIDER_NAMES: Record<Provider, string> = { codex: 'Codex', claude: 'Claude' }
 
+/** What a thread asks its agent for. `null` leaves it to the user's own settings for that agent. */
+export const Settings = Schema.Struct({
+  model: Schema.NullOr(Schema.String),
+  effort: Schema.NullOr(Schema.String),
+  speed: Schema.NullOr(Schema.String),
+  /** Claude only: it plans and runs many subagents by itself. */
+  ultracode: Schema.NullOr(Schema.Boolean),
+})
+export type Settings = typeof Settings.Type
+export const UNSET: Settings = { model: null, effort: null, speed: null, ultracode: null }
+
+const Choice = Schema.Struct({ id: Schema.String, name: Schema.String })
+export const Model = Schema.Struct({
+  ...Choice.fields,
+  efforts: Schema.Array(Schema.String),
+  defaultEffort: Schema.NullOr(Schema.String),
+  /** Empty when there is no choice. */
+  speeds: Schema.Array(Choice),
+  defaultSpeed: Schema.String,
+  ultracode: Schema.Boolean,
+})
+export type Model = typeof Model.Type
+
+export const Catalog = Schema.Struct({
+  models: Schema.Array(Model),
+  /** What the user's own settings come down to. */
+  defaults: Settings,
+})
+export type Catalog = typeof Catalog.Type
+
 export const Project = Schema.Struct({ id: ProjectId, name: Schema.String, path: Schema.String })
 export type Project = typeof Project.Type
 
@@ -27,10 +57,14 @@ export type ThreadState = typeof ThreadState.Type
 
 export const isActive = (state: ThreadState) => state._tag !== 'Idle' && state._tag !== 'Failed'
 
+/** A thread's title until its first message or the user gives it one. */
+export const NEW_THREAD = 'New thread'
+
 export const Thread = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
   provider: Provider,
+  settings: Settings,
   title: Schema.String,
   state: ThreadState,
 })

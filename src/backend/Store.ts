@@ -1,19 +1,23 @@
 import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { Item, Project, ProjectId, Provider, ThreadId } from '../shared/domain.ts'
+import { Item, Project, ProjectId, Provider, Settings, ThreadId, UNSET } from '../shared/domain.ts'
 
 const ThreadRow = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
   provider: Provider,
   title: Schema.String,
+  settings: Schema.fromJsonString(Settings),
+  /** The agent's own conversation, and which agent that is: not `provider` until the first turn after a switch. */
   providerThreadId: Schema.NullOr(Schema.String),
+  providerThreadOf: Schema.NullOr(Provider),
 })
 export type ThreadRow = typeof ThreadRow.Type
 
 const decodeProjects = Schema.decodeUnknownEffect(Schema.Array(Project))
 const decodeThreads = Schema.decodeUnknownEffect(Schema.Array(ThreadRow))
+const encodeThread = Schema.encodeEffect(ThreadRow)
 const ItemJson = Schema.fromJsonString(Item)
 const encodeItem = Schema.encodeEffect(ItemJson)
 const decodeItem = Schema.decodeUnknownEffect(ItemJson)
@@ -37,6 +41,12 @@ const migrations = SqliteMigrator.fromRecord({
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex'`
   }),
+  '0003_settings': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN settings TEXT NOT NULL DEFAULT ${sql.literal(`'${JSON.stringify(UNSET)}'`)}`
+    yield* sql`ALTER TABLE threads ADD COLUMN providerThreadOf TEXT`
+    yield* sql`UPDATE threads SET providerThreadOf = provider WHERE providerThreadId IS NOT NULL`
+  }),
 })
 
 /** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */
@@ -47,7 +57,11 @@ export class Store extends Context.Service<
     readonly threads: Effect.Effect<ReadonlyArray<ThreadRow>>
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
     readonly addProject: (project: Project) => Effect.Effect<void>
+    readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void>
+    /** With its threads. */
+    readonly deleteProject: (id: ProjectId) => Effect.Effect<void>
     readonly saveThread: (thread: ThreadRow) => Effect.Effect<void>
+    readonly deleteThread: (id: ThreadId) => Effect.Effect<void>
     readonly saveItems: (threadId: ThreadId, items: ReadonlyArray<Item>) => Effect.Effect<void>
   }
 >()('working-title/backend/Store') {
@@ -60,19 +74,36 @@ export class Store extends Context.Service<
           Effect.flatMap(decodeProjects),
           Effect.orDie,
         ),
-        threads: sql`SELECT id, projectId, provider, title, providerThreadId FROM threads ORDER BY rowid DESC`.pipe(
-          Effect.flatMap(decodeThreads),
-          Effect.orDie,
-        ),
+        threads: sql`SELECT * FROM threads ORDER BY rowid DESC`.pipe(Effect.flatMap(decodeThreads), Effect.orDie),
         items: (threadId) =>
           sql<{ json: string }>`SELECT json FROM items WHERE threadId = ${threadId} ORDER BY seq`.pipe(
             Effect.flatMap(Effect.forEach((row) => decodeItem(row.json))),
             Effect.orDie,
           ),
         addProject: (project) => sql`INSERT INTO projects ${sql.insert(project)}`.pipe(Effect.asVoid, Effect.orDie),
+        renameProject: (id, name) =>
+          sql`UPDATE projects SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
+        deleteProject: (id) =>
+          sql`DELETE FROM items WHERE threadId IN (SELECT id FROM threads WHERE projectId = ${id})`.pipe(
+            Effect.andThen(sql`DELETE FROM threads WHERE projectId = ${id}`),
+            Effect.andThen(sql`DELETE FROM projects WHERE id = ${id}`),
+            sql.withTransaction,
+            Effect.asVoid,
+            Effect.orDie,
+          ),
         saveThread: (thread) =>
-          sql`INSERT INTO threads ${sql.insert(thread)}
-            ON CONFLICT (id) DO UPDATE SET title = excluded.title, providerThreadId = excluded.providerThreadId`.pipe(
+          encodeThread(thread).pipe(
+            Effect.flatMap(
+              (row) =>
+                sql`INSERT INTO threads ${sql.insert(row)} ON CONFLICT (id) DO UPDATE SET ${sql.update(row, ['id'])}`,
+            ),
+            Effect.asVoid,
+            Effect.orDie,
+          ),
+        deleteThread: (id) =>
+          sql`DELETE FROM items WHERE threadId = ${id}`.pipe(
+            Effect.andThen(sql`DELETE FROM threads WHERE id = ${id}`),
+            sql.withTransaction,
             Effect.asVoid,
             Effect.orDie,
           ),

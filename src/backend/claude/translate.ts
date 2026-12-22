@@ -19,7 +19,7 @@ import {
   ItemId,
   type ItemStatus,
 } from '../../shared/domain.ts'
-import type { ProviderEvent } from '../Driver.ts'
+import { CLEARED, type ProviderEvent } from '../Driver.ts'
 
 // Tool inputs and results are typed as unknown and change with the user's Claude version. What doesn't match one of
 // these is shown as plain JSON or text instead.
@@ -258,7 +258,7 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
       case 'user':
         return onUser(message)
       case 'conversation_reset':
-        return [notice('Claude no longer sees the messages above.')]
+        return [notice(CLEARED)]
       case 'result':
         failure = failureOf(message) ?? failure
         return []

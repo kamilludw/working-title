@@ -27,6 +27,9 @@ Known limits
 ## v1: usable daily
 Done
 - Claude driver (Agent SDK → user's `claude` ≥2.1.327, PATH then Claude.app, user's own CLI login); agent chosen per thread.
+- Agent, model, effort, speed and Ultracode per thread, from what each CLI reports; switching agent mid-thread hands over the messages.
+- Rename and delete threads and projects, collapse projects, open a project folder; the sidebar fits its names.
+- Closing the window moves the app to the menu bar (macOS).
 - Shared context, Claude side: SDK `settings` (`autoMemoryDirectory`, `instructionFiles`), `systemPrompt.append`, `additionalDirectories` skills bridge, `mcpServers`.
 
 Known limits of the Claude driver
@@ -35,6 +38,7 @@ Known limits of the Claude driver
 - Subagents: their approvals and final report show up, their work doesn't.
 - Claude deletes old conversations (30 days by default); such a thread continues without its earlier messages, with a notice.
 - Commands Claude was running survive if it crashes or is force-killed.
+- Ultracode: a workflow is one item in the transcript, without its progress.
 - When a refused answer is retried on another model, a notice says so but the refused text stays.
 
 Must
@@ -51,7 +55,6 @@ Must
 
 Nice
 - Generic ACP driver (OpenCode v2) for other local runtimes.
-- Model picker (`model/list`, `supportedModels()`).
 - Batch line comments on diffs sent back to the agent.
 - Linux / Windows builds.
 
@@ -67,7 +70,6 @@ Not doing
 - SIWC for Codex.
 - Own loop on `effect/ai` once stable.
 - MCP config UI; strict MCP toggle; scheduled runs.
-- Cross-provider handoff (Codex `thread/inject_items`, Claude `systemPrompt.append`).
 - Context MCP server (`memory.*`, `handoff.*`) if file protocol proves unreliable.
 - Shared hooks once Codex hook trust + payload parity checked.
 

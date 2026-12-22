@@ -1,0 +1,25 @@
+import type { Catalog, Model, Settings } from '../shared/domain.ts'
+
+/** Fills in what the user never chose with what the agent will use then. */
+export const resolve = ({ defaults, models }: Catalog, settings: Settings) => {
+  const id = settings.model ?? defaults.model
+  const model = models.find((m) => m.id === id)
+  const preset = model?.speeds.find((speed) => speed.id === defaults.speed)?.id
+  return {
+    model,
+    shown: {
+      model: id,
+      effort: settings.effort ?? (settings.model === null ? defaults.effort : null) ?? model?.defaultEffort ?? null,
+      speed: settings.speed ?? preset ?? model?.defaultSpeed ?? null,
+      ultracode: settings.ultracode ?? defaults.ultracode ?? false,
+    },
+  }
+}
+
+/** Changes the model and keeps what the new one also has. */
+export const withModel = (shown: Settings, model: Model): Settings => ({
+  model: model.id,
+  effort: shown.effort !== null && model.efforts.includes(shown.effort) ? shown.effort : model.defaultEffort,
+  speed: model.speeds.find(({ id }) => id === shown.speed)?.id ?? model.defaultSpeed,
+  ultracode: shown.ultracode === true && model.ultracode,
+})
