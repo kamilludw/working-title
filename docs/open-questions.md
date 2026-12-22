@@ -11,7 +11,6 @@
 8. **Finding the CLIs.** `PATH` only (ADR 16) misses installs that exist only inside Claude.app / ChatGPT.app, as on the dev Mac ([spike](research/spike.md)). Also look there (works; undocumented paths, version set by those apps), or require a CLI install? Codex minimum 0.179.0 would reject ChatGPT.app's 0.171.0-alpha.13, though it passed every check.
 
 ## To verify (spike)
-- Claude 2.1.285–2.1.308: bridged vs native skill name clash behaviour (prefixing needs 2.1.309).
 - Codex saves memories unprompted (it does when asked: [spike](research/spike.md)); concurrent `MEMORY.md` writes.
 - Agent SDK 0.3.x against older user `claude` (SDK pins `claudeCodeVersion`; skew behaviour unverified).
 - SDK sessions counted as "background" (memory toggle can't re-enable) (unverified).
