@@ -9,12 +9,12 @@ import { threadParams } from '../src/backend/codex/config.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { ProviderError, type Session } from '../src/backend/Driver.ts'
 import { ApprovalId } from '../src/shared/domain.ts'
-import { runTurn, scenario } from './codexScenario.ts'
+import { runTurn, scenario } from './scenario.ts'
 
 const MCP = { docs: { command: 'docs' }, other: { command: 'other' } }
 const PARAMS = threadParams(
   '/repo',
-  { instructions: '', memoryDir: '/memory', mcpServers: {} },
+  { instructions: '', skillsDir: '/skills', memoryDir: '/memory', memoryIndex: '', mcpServers: {} },
   { config: MCP, needs: [] },
 )
 const FIXTURES = join(import.meta.dirname, 'fixtures')
@@ -69,7 +69,7 @@ const summary = (events: ReadonlyArray<ProviderEvent>) =>
 
 const approval = ['Command running', 'ApprovalRequested', 'ApprovalResolved']
 
-for (const file of readdirSync(FIXTURES).filter((name) => name.endsWith('-turns.jsonl'))) {
+for (const file of readdirSync(FIXTURES).filter((name) => /^codex-.*-turns/.test(name))) {
   describe(file, () => {
     it.effect('approve, decline, interrupt and fail', () =>
       Effect.gen(function* () {

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
-import { compareVersions, MINIMUM, parseVersion } from '../src/backend/codex/locate.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
-import { instructionsFor, memoryKey } from '../src/backend/SharedContext.ts'
+import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
+import { memoryKey, withMemory } from '../src/backend/SharedContext.ts'
 import { type Item, ItemId } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 
@@ -12,7 +12,7 @@ describe('versions', () => {
     expect(sorted.toReversed().toSorted(compareVersions)).toEqual(sorted)
   })
   it('accepts the build inside ChatGPT.app', () => {
-    expect(parseVersion('codex-cli 0.171.0-alpha.13\n')).toBe(MINIMUM)
+    expect(parseVersion('codex-cli 0.171.0-alpha.13\n')).toBe(CODEX.minimum)
     expect(parseVersion('command not found')).toBeNull()
   })
 })
@@ -52,13 +52,13 @@ describe('mcp.json for Codex', () => {
     expect(translateServer({ url: 'https://x/${TENANT}' })).toContain('only works in env and headers')
   })
   it('asks the user, trusts only the project folder and keeps MCP secrets from commands', () => {
-    const context = { instructions: 'i', memoryDir: '/m', mcpServers: {} }
+    const context = { instructions: 'i', skillsDir: '/s', memoryDir: '/m', memoryIndex: '- a memory', mcpServers: {} }
     const params = threadParams('/repo', context, { config: {}, needs: ['TOKEN', 'PATH'] })
     expect(params).toMatchObject({
       sandbox: 'workspace-write',
       approvalPolicy: 'on-request',
       approvalsReviewer: 'user',
-      developerInstructions: 'i',
+      developerInstructions: expect.stringMatching(/^i\n[\s\S]*- a memory$/),
     })
     expect(params.config).toMatchObject({
       project_doc_fallback_filenames: ['CLAUDE.md'],
@@ -88,22 +88,21 @@ describe('environment', () => {
 })
 
 describe('shared context', () => {
+  const text = (instructions: string, memoryIndex: string) => withMemory({ instructions, memoryDir: '/m', memoryIndex })
   it('gives different repos with the same name different memory', () => {
     expect(memoryKey('/a/app')).toMatch(/^app-[0-9a-f]{8}$/)
     expect(memoryKey('/a/app')).not.toBe(memoryKey('/b/app'))
   })
   it('limits the memory index without breaking characters', () => {
-    expect(instructionsFor('', '/m', Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n'))).not.toContain(
-      'line 200',
-    )
-    const long = instructionsFor('', '/m', 'é'.repeat(20_000))
+    expect(text('', Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n'))).not.toContain('line 200')
+    const long = text('', 'é'.repeat(20_000))
     expect(long).not.toContain('\uFFFD')
     expect(Buffer.byteLength(long)).toBeLessThan(26_000)
   })
   it('leaves out empty parts', () => {
-    const text = instructionsFor('Be brief.\n', '/m', '')
-    expect(text.startsWith('Be brief.\n\n# Shared memory')).toBe(true)
-    expect(text).not.toContain('Current MEMORY.md')
+    const brief = text('Be brief.', '')
+    expect(brief.startsWith('Be brief.\n\n# Shared memory')).toBe(true)
+    expect(brief).not.toContain('Current MEMORY.md')
   })
 })
 

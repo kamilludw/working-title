@@ -1,13 +1,13 @@
-import { Effect, Layer, RcMap, Schema, Stream } from 'effect'
+import { Effect, RcMap, Schema, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId } from '../../shared/domain.ts'
 import type { AgentProcesses } from '../AgentProcesses.ts'
-import { ProviderDriver, ProviderError, type ProviderEvent, type Session } from '../Driver.ts'
+import { type ProviderDriver, ProviderError, type ProviderEvent, type Session } from '../Driver.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
+import { CODEX, locate } from '../locate.ts'
 import * as SharedContext from '../SharedContext.ts'
 import * as AppServer from './AppServer.ts'
 import { type ThreadParams, threadParams, translateServers } from './config.ts'
-import { locate } from './locate.ts'
 import { type Ask, type FileChanges, translateNotification, translateRequest } from './translate.ts'
 
 const Account = Schema.Struct({ account: Schema.NullOr(Schema.Unknown), requiresOpenaiAuth: Schema.Boolean })
@@ -134,31 +134,28 @@ export const openSession = Effect.fnUntraced(function* (
   } satisfies Session
 })
 
-export const layer = Layer.effect(
-  ProviderDriver,
-  Effect.gen(function* () {
-    const env = yield* LoginEnv
-    const services = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>()
+export const make = Effect.gen(function* () {
+  const env = yield* LoginEnv
+  const services = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>()
 
-    // One process per project. The variables it needs are part of the key, because a running process can't get new ones.
-    const servers = yield* RcMap.make({
-      lookup: (key: string) =>
-        Effect.gen(function* () {
-          const [cwd, needs] = JSON.parse(key) as [string, Array<string>]
-          const binary = yield* locate(env)
-          const transport = yield* AppServer.spawnTransport(binary, cwd, agentEnv(env, needs))
-          return yield* AppServer.make(transport)
-        }).pipe(Effect.provideContext(services)),
-    })
+  // One process per project. The variables it needs are part of the key, because a running process can't get new ones.
+  const servers = yield* RcMap.make({
+    lookup: (key: string) =>
+      Effect.gen(function* () {
+        const [cwd, needs] = JSON.parse(key) as [string, Array<string>]
+        const binary = yield* locate(CODEX, env)
+        const transport = yield* AppServer.spawnTransport(binary, cwd, agentEnv(env, needs))
+        return yield* AppServer.make(transport)
+      }).pipe(Effect.provideContext(services)),
+  })
 
-    return ProviderDriver.of({
-      start: Effect.fn('CodexDriver.start')(function* ({ cwd, resume }) {
-        const context = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
-        const mcp = translateServers(context.mcpServers, env)
-        const key = JSON.stringify([cwd, [...new Set(mcp.needs)].sort()])
-        const server = yield* RcMap.get(servers, key)
-        return yield* openSession(server, threadParams(cwd, context, mcp), resume, mcp.notices)
-      }),
-    })
-  }),
-)
+  return {
+    start: Effect.fn('CodexDriver.start')(function* ({ cwd, resume }) {
+      const context = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
+      const mcp = translateServers(context.mcpServers, env)
+      const key = JSON.stringify([cwd, [...new Set(mcp.needs)].sort()])
+      const server = yield* RcMap.get(servers, key)
+      return yield* openSession(server, threadParams(cwd, context, mcp), resume, mcp.notices)
+    }),
+  } satisfies ProviderDriver
+})

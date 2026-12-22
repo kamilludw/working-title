@@ -1,4 +1,12 @@
-import type { Project, ProjectId, Thread, ThreadId, ThreadState } from '../shared/domain.ts'
+import {
+  PROVIDER_NAMES,
+  type Project,
+  type ProjectId,
+  Provider,
+  type Thread,
+  type ThreadId,
+  type ThreadState,
+} from '../shared/domain.ts'
 
 const STATUS: Record<ThreadState['_tag'], { readonly label: string; readonly className: string } | null> = {
   Idle: null,
@@ -14,7 +22,7 @@ export const Sidebar = (props: {
   readonly selected: ThreadId | null
   readonly onSelect: (id: ThreadId) => void
   readonly onAddProject: () => void
-  readonly onCreateThread: (id: ProjectId) => void
+  readonly onCreateThread: (id: ProjectId, provider: Provider) => void
 }) => (
   <nav aria-label="Threads" className="flex w-60 shrink-0 flex-col border-r border-line bg-panel">
     <div className="drag h-11 shrink-0" />
@@ -25,14 +33,17 @@ export const Sidebar = (props: {
             <h2 className="flex-1 truncate font-semibold" title={project.path}>
               {project.name}
             </h2>
-            <button
-              type="button"
-              className="rounded px-1.5 text-muted hover:text-text"
-              aria-label={`New thread in ${project.name}`}
-              onClick={() => props.onCreateThread(project.id)}
-            >
-              New
-            </button>
+            {Provider.literals.map((provider) => (
+              <button
+                key={provider}
+                type="button"
+                className="rounded px-1 text-xs text-muted hover:text-text"
+                aria-label={`New ${PROVIDER_NAMES[provider]} thread in ${project.name}`}
+                onClick={() => props.onCreateThread(project.id, provider)}
+              >
+                + {PROVIDER_NAMES[provider]}
+              </button>
+            ))}
           </header>
           <ul>
             {props.threads

@@ -1,5 +1,5 @@
 import { isBasic } from '../LoginEnv.ts'
-import type { McpServer, SharedContext } from '../SharedContext.ts'
+import { type McpServer, type SharedContext, withMemory } from '../SharedContext.ts'
 
 const REFERENCE = /^\$\{(\w+)\}$/
 const BEARER = /^Bearer \$\{(\w+)\}$/
@@ -81,7 +81,7 @@ export const threadParams = (cwd: string, context: SharedContext, mcp: Translate
   approvalPolicy: 'on-request',
   // A project's own config could otherwise hand approvals to a model.
   approvalsReviewer: 'user',
-  developerInstructions: context.instructions,
+  developerInstructions: withMemory(context),
   config: {
     project_doc_fallback_filenames: ['CLAUDE.md'],
     mcp_servers: mcp.config,

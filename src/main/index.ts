@@ -32,7 +32,7 @@ const startBackend = () => {
   const fake = !app.isPackaged && process.env.WORKING_TITLE_DRIVER === 'fake'
   const child = utilityProcess.fork(
     join(import.meta.dirname, 'backend.js'),
-    [app.getPath('userData'), fake ? 'fake' : 'codex'],
+    [app.getPath('userData'), ...(fake ? ['fake'] : [])],
     {
       serviceName: 'working-title backend',
       stdio: 'inherit',

@@ -14,8 +14,8 @@ import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
 import { openSession } from '../src/backend/codex/CodexDriver.ts'
 import { threadParams } from '../src/backend/codex/config.ts'
-import { parseVersion } from '../src/backend/codex/locate.ts'
-import { runTurn, scenario } from './codexScenario.ts'
+import { parseVersion } from '../src/backend/locate.ts'
+import { runTurn, scenario } from './scenario.ts'
 
 const binary = process.argv[2]
 if (!binary) throw new Error('usage: node test/record-codex.ts <codex binary>')
@@ -132,7 +132,7 @@ const record = <A>(name: string, use: (server: AppServer.AppServer) => Effect.Ef
 
 const params = threadParams(
   cwd,
-  { instructions: 'Shared instructions', memoryDir, mcpServers: {} },
+  { instructions: 'Shared instructions', skillsDir: join(home, 'skills'), memoryDir, memoryIndex: '', mcpServers: {} },
   { config: {}, needs: [] },
 )
 const program = Effect.gen(function* () {

@@ -1,12 +1,12 @@
 import { Effect, Layer, Queue, Stream } from 'effect'
 import { ApprovalId, type Item, ItemId } from '../shared/domain.ts'
-import { ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
+import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `wait` runs until interrupted, `crash` kills the provider.
  */
-export const layer = Layer.succeed(ProviderDriver, {
+const driver: ProviderDriver = {
   start: ({ resume }) =>
     Effect.gen(function* () {
       const events = yield* Queue.make<ProviderEvent, ProviderError>()
@@ -86,4 +86,5 @@ export const layer = Layer.succeed(ProviderDriver, {
           }),
       } satisfies Session
     }),
-})
+}
+export const layer = Layer.succeed(Drivers, { codex: driver, claude: driver })

@@ -1,0 +1,172 @@
+import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { type Options, type PermissionResult, query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk/core'
+import { Effect, Queue, Stream } from 'effect'
+import type { ChildProcessSpawner } from 'effect/process'
+import type { ApprovalId } from '../../shared/domain.ts'
+import type { AgentProcesses } from '../AgentProcesses.ts'
+import { type ProviderDriver, ProviderError, type ProviderEvent, type Session } from '../Driver.ts'
+import { agentEnv, LoginEnv } from '../LoginEnv.ts'
+import { CLAUDE, locate } from '../locate.ts'
+import * as SharedContext from '../SharedContext.ts'
+import { queryOptions, resolveServers } from './config.ts'
+import { type Launcher, makeLauncher } from './process.ts'
+import { linkSkills } from './skills.ts'
+import { type Ask, makeConversation, translateAsk } from './translate.ts'
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** Opens one conversation, which has a Claude process of its own. */
+export const openSession = Effect.fnUntraced(function* (
+  options: Options & { readonly cwd: string },
+  launcher: Launcher,
+  resume: string | null,
+  notices: ReadonlyArray<string>,
+) {
+  const scope = yield* Effect.scope
+  const sessionId = resume ?? randomUUID()
+  const conversation = makeConversation(sessionId, Object.keys(options.mcpServers ?? {}))
+  const failed = (error: unknown) => {
+    const message = messageOf(error).replace(/^Claude Code returned an error result: /, '')
+    // By itself an exit code says nothing.
+    return new ProviderError({ message: /exited with code/.test(message) ? launcher.lastError() || message : message })
+  }
+  const events = yield* Queue.make<ProviderEvent, ProviderError>()
+  const emit = (all: ReadonlyArray<ProviderEvent>) => void Queue.offerAllUnsafe(events, all)
+  emit(notices.map((text) => ({ _tag: 'Notice', text })))
+
+  const asks = new Map<ApprovalId, { readonly ask: Ask; readonly resolve: (result: PermissionResult) => void }>()
+  const input = yield* Queue.make<SDKUserMessage>()
+  const claude = query({
+    prompt: Stream.toAsyncIterable(Stream.fromQueue(input)),
+    options: {
+      ...options,
+      // Makes Claude say when it is busy and idle.
+      env: { ...options.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
+      ...(resume === null ? { sessionId } : { resume }),
+      spawnClaudeCodeProcess: launcher.spawn,
+      canUseTool: (name, toolInput, details) =>
+        new Promise((resolve) => {
+          const ask = translateAsk(name, toolInput, details, options.cwd)
+          const { id } = ask.approval
+          asks.set(id, { ask, resolve })
+          details.signal.addEventListener('abort', () => {
+            if (!asks.delete(id)) return
+            resolve(ask.answer('decline'))
+            emit([{ _tag: 'ApprovalResolved', id }])
+          })
+          emit([{ _tag: 'ApprovalRequested', approval: ask.approval }])
+        }),
+    },
+  })
+  yield* Effect.addFinalizer(() => Effect.sync(() => claude.close()))
+  yield* launcher.track
+
+  /** From sending a message until its turn ends. */
+  let sent = false
+  let stopWanted = false
+  const stop = Effect.tryPromise(() => claude.interrupt()).pipe(
+    // A Claude that is gone has nothing left to stop, and the event stream reports it.
+    Effect.ignore,
+    // One that can't even answer this is stuck, and killing it is the only way to stop the turn.
+    Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => launcher.kill }),
+  )
+
+  yield* Stream.fromAsyncIterable(claude, failed).pipe(
+    Stream.runForEach((message) =>
+      Effect.gen(function* () {
+        const received = conversation.receive(message)
+        emit(received)
+        if (received.some((event) => event._tag === 'TurnEnded')) sent = stopWanted = false
+        // Again: Claude accepts an interrupt before this message, but then runs the turn anyway.
+        else if (stopWanted && message.type === 'system' && message.subtype === 'init')
+          yield* Effect.forkIn(stop, scope)
+      }),
+    ),
+    Effect.andThen(new ProviderError({ message: 'Claude stopped.' })),
+    Effect.catchTag('ProviderError', (error) => Queue.fail(events, error)),
+    Effect.forkScoped,
+  )
+
+  const { account } = yield* Effect.tryPromise({
+    try: () => claude.initializationResult(),
+    catch: failed,
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: '60 seconds',
+      orElse: () => new ProviderError({ message: 'Claude did not start in time.' }),
+    }),
+  )
+  if (account.tokenSource === 'none' && !account.apiKeySource)
+    return yield* new ProviderError({
+      message: 'Claude is not signed in. Sign in with the Claude desktop app or `claude auth login`.',
+    })
+
+  return {
+    get providerThreadId() {
+      return conversation.sessionId()
+    },
+    events: Stream.fromQueue(events),
+    sendTurn: (text) =>
+      Effect.suspend(() => {
+        sent = true
+        stopWanted = false
+        const message = { role: 'user', content: text } as const
+        return Effect.asVoid(Queue.offer(input, { type: 'user', message, parent_tool_use_id: null }))
+      }),
+    interrupt: Effect.suspend(() => {
+      // The turn can end just before Stop arrives. Kept, it would stop whatever Claude starts next by itself.
+      stopWanted = sent || conversation.isOpen()
+      return conversation.isOpen() ? stop : Effect.void
+    }),
+    respond: (id, decision) =>
+      Effect.sync(() => {
+        const waiting = asks.get(id)
+        if (!waiting) return
+        asks.delete(id)
+        waiting.resolve(waiting.ask.answer(decision))
+        if (decision === 'decline') conversation.declined(id)
+        emit([{ _tag: 'ApprovalResolved', id }])
+      }),
+  } satisfies Session
+})
+
+/** `bridges` is a folder of the app's own, for the links that show Claude the shared skills. */
+export const make = (bridges: string) =>
+  Effect.gen(function* () {
+    const env = yield* LoginEnv
+    const services = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>()
+
+    const start = Effect.fn('ClaudeDriver.start')(function* ({ cwd, resume }: Parameters<ProviderDriver['start']>[0]) {
+      const binary = yield* locate(CLAUDE, env)
+      const context = yield* SharedContext.load(cwd)
+      const mcp = resolveServers(context.mcpServers, env)
+      const bridge = join(bridges, SharedContext.memoryKey(cwd))
+      const skipped = yield* Effect.tryPromise({
+        try: () => linkSkills({ bridge, cwd, home: homedir() }),
+        catch: (error) => new ProviderError({ message: `Could not link the shared skills: ${messageOf(error)}` }),
+      })
+      const options = {
+        ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers }),
+        env: agentEnv(env, []),
+        pathToClaudeCodeExecutable: binary,
+      }
+      const notices = [...mcp.notices, ...skipped]
+      const open = (resume: string | null, notices: ReadonlyArray<string>) =>
+        Effect.flatMap(makeLauncher, (launcher) => openSession(options, launcher, resume, notices))
+      return yield* open(resume, notices).pipe(
+        Effect.catchTag('ProviderError', (error) =>
+          resume !== null && error.message.startsWith('No conversation found')
+            ? open(null, [
+                ...notices,
+                'Claude no longer has this conversation on disk, so it starts without the messages above.',
+              ])
+            : Effect.fail(error),
+        ),
+      )
+    })
+    return {
+      start: (config) => Effect.provideContext(start(config), services),
+    } satisfies ProviderDriver
+  })

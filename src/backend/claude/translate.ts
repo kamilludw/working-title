@@ -1,0 +1,378 @@
+import { isAbsolute, relative } from 'node:path'
+import type {
+  CanUseTool,
+  PermissionResult,
+  PermissionUpdate,
+  SDKAssistantMessage,
+  SDKMessage,
+  SDKPartialAssistantMessage,
+  SDKResultMessage,
+  SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk/core'
+import { Option, Schema } from 'effect'
+import {
+  type Approval,
+  ApprovalId,
+  type Decision,
+  type Item,
+  type ItemContent,
+  ItemId,
+  type ItemStatus,
+} from '../../shared/domain.ts'
+import type { ProviderEvent } from '../Driver.ts'
+
+// Tool inputs and results are typed as unknown and change with the user's Claude version. What doesn't match one of
+// these is shown as plain JSON or text instead.
+const { String: Str, Struct, optionalKey } = Schema
+const decode =
+  <A>(schema: Schema.Decoder<A>) =>
+  (value: unknown) =>
+    Schema.decodeUnknownOption(schema)(value).pipe(Option.getOrNull)
+
+const bashInput = decode(Struct({ command: Str }))
+const editInput = decode(
+  Struct({ file_path: Str, old_string: Str, new_string: Str, replace_all: optionalKey(Schema.Boolean) }),
+)
+const writeInput = decode(Struct({ file_path: Str, content: Str }))
+const Hunk = Struct({
+  oldStart: Schema.Number,
+  oldLines: Schema.Number,
+  newStart: Schema.Number,
+  newLines: Schema.Number,
+  lines: Schema.Array(Str),
+})
+const fileResult = decode(Struct({ type: optionalKey(Str), structuredPatch: Schema.Array(Hunk) }))
+const textBlock = decode(Struct({ type: Schema.Literal('text'), text: Str }))
+const otherBlock = decode(Struct({ type: Str }))
+
+const prefixed = (prefix: string, text: string) =>
+  text === ''
+    ? []
+    : text
+        .replace(/\r?\n$/, '')
+        .split(/\r?\n/)
+        .map((line) => prefix + line)
+const editDiff = (before: string, after: string) => [...prefixed('-', before), ...prefixed('+', after)].join('\n')
+const lines = (...parts: ReadonlyArray<string | null | undefined | false>) => parts.filter(Boolean).join('\n\n')
+
+const toText = (content: unknown): string => {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map((block) => textBlock(block)?.text ?? `[${otherBlock(block)?.type ?? 'unknown'}]`).join('\n')
+}
+
+const MCP_TOOL = /^mcp__(.+?)__(.+)$/
+const toolLabel = (name: string) => name.replace(MCP_TOOL, '$1 · $2')
+/** The inputs that say most about a call, best first. */
+const SUBJECTS = ['file_path', 'pattern', 'query', 'url', 'skill', 'description']
+const toolName = (name: string, input: Readonly<Record<string, unknown>>) => {
+  const subject = MCP_TOOL.test(name) ? undefined : SUBJECTS.map((key) => input[key]).find((v) => typeof v === 'string')
+  return subject ? `${toolLabel(name)} ${subject}` : toolLabel(name)
+}
+
+const contentOf = (name: string, raw: unknown): ItemContent => {
+  const command = name === 'Bash' ? bashInput(raw) : null
+  if (command) return { _tag: 'Command', command: command.command, output: '' }
+  const edit = name === 'Edit' ? editInput(raw) : null
+  const write = name === 'Write' ? writeInput(raw) : null
+  // Whether a write creates the file is only known from its result.
+  if (edit ?? write) {
+    const path = (edit ?? write)?.file_path ?? ''
+    const diff = edit ? editDiff(edit.old_string, edit.new_string) : (write?.content ?? '')
+    return { _tag: 'FileChange', changes: [{ path, kind: 'update', diff }] }
+  }
+  const input = (raw ?? {}) as Readonly<Record<string, unknown>>
+  return { _tag: 'Tool', name: toolName(name, input), input: JSON.stringify(input, null, 2), output: '' }
+}
+
+const withResult = (content: ItemContent, output: string, value: unknown): ItemContent => {
+  switch (content._tag) {
+    case 'Command':
+    case 'Tool':
+      return { ...content, output }
+    case 'FileChange': {
+      const result = fileResult(value)
+      if (!result) return content
+      const patch = result.structuredPatch
+        .map((h) => [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`, ...h.lines].join('\n'))
+        .join('\n')
+      const kind = result.type === 'create' ? 'add' : 'update'
+      return { ...content, changes: content.changes.map((c) => ({ ...c, kind, diff: patch || c.diff })) }
+    }
+    default:
+      return content
+  }
+}
+
+/** What a tool's result holds when a Stop or a "no" ended it. Its text then only tells Claude what to do next. */
+const REJECTED = 'User rejected tool use'
+
+const failureOf = (result: SDKResultMessage) => {
+  if (!result.is_error || result.terminal_reason?.startsWith('aborted')) return null
+  const text = result.subtype === 'success' ? result.result : result.errors.join('\n')
+  return text || 'The turn failed.'
+}
+
+/** Follows one conversation and turns what Claude says into events. */
+export const makeConversation = (initialSessionId: string, ourServers: ReadonlyArray<string>) => {
+  let sessionId = initialSessionId
+  let open = false
+  let failure: string | null = null
+  const declined = new Set<string>()
+  const failedServers = new Set<string>()
+  const tools = new Map<string, ItemContent>()
+  /** Background subagents and workflows that are still working. */
+  const reporting = new Set<string>()
+  /** The text or thinking block that is streaming now. Finished blocks arrive without their index. */
+  let block: { readonly id: ItemId; readonly tag: 'AgentMessage' | 'Reasoning' } | null = null
+  let messageId = ''
+
+  /** Claude is only idle once its background subagents and its own follow-up to them are done. */
+  const onState = (active: boolean): ReadonlyArray<ProviderEvent> => {
+    if (active === open) return []
+    open = active
+    if (active) return [{ _tag: 'TurnStarted' }]
+    const end: ProviderEvent = { _tag: 'TurnEnded', failure }
+    failure = null
+    tools.clear()
+    reporting.clear()
+    declined.clear()
+    return [end]
+  }
+
+  const updated = (id: string, status: ItemStatus, content: ItemContent): ProviderEvent => {
+    const item: Item = { id: ItemId.make(id), status, content }
+    return { _tag: 'ItemUpdated', item }
+  }
+  const notice = (text: string): ProviderEvent => ({ _tag: 'Notice', text })
+
+  const onStream = ({ event }: SDKPartialAssistantMessage): ReadonlyArray<ProviderEvent> => {
+    switch (event.type) {
+      case 'message_start':
+        messageId = event.message.id
+        return []
+      case 'content_block_start': {
+        const { type } = event.content_block
+        const tag = type === 'text' ? 'AgentMessage' : type === 'thinking' ? 'Reasoning' : null
+        block = tag && { id: ItemId.make(`${messageId}/${event.index}`), tag }
+        return block ? [updated(block.id, 'running', { _tag: block.tag, text: '' })] : []
+      }
+      case 'content_block_delta': {
+        const { delta } = event
+        const text = delta.type === 'text_delta' ? delta.text : delta.type === 'thinking_delta' ? delta.thinking : ''
+        return block && text ? [{ _tag: 'ItemDelta', itemId: block.id, text }] : []
+      }
+      default:
+        return []
+    }
+  }
+
+  const finishBlock = (tag: 'AgentMessage' | 'Reasoning', text: string, fallbackId: string) => {
+    const id = block?.tag === tag ? block.id : fallbackId
+    block = null
+    return updated(id, 'completed', { _tag: tag, text })
+  }
+
+  const onAssistant = (message: SDKAssistantMessage): ReadonlyArray<ProviderEvent> => {
+    // The result repeats this text as the reason of the failure.
+    if (message.error) return []
+    return message.message.content.flatMap((part, index): ReadonlyArray<ProviderEvent> => {
+      switch (part.type) {
+        case 'text':
+          return [finishBlock('AgentMessage', part.text, `${message.uuid}/${index}`)]
+        case 'thinking':
+          return [finishBlock('Reasoning', part.thinking, `${message.uuid}/${index}`)]
+        case 'tool_use': {
+          const content = contentOf(part.name, part.input)
+          tools.set(part.id, content)
+          return [updated(part.id, 'running', content)]
+        }
+        default:
+          return []
+      }
+    })
+  }
+
+  const onUser = (message: SDKUserMessage): ReadonlyArray<ProviderEvent> => {
+    const { content } = message.message
+    if (typeof content === 'string') return []
+    return content.flatMap((part) => {
+      const tool = part.type === 'tool_result' ? tools.get(part.tool_use_id) : undefined
+      // For background work this only says that it was started.
+      if (part.type !== 'tool_result' || !tool || reporting.has(part.tool_use_id)) return []
+      if (part.is_error && declined.has(part.tool_use_id)) return [updated(part.tool_use_id, 'declined', tool)]
+      if (part.is_error && message.tool_use_result === REJECTED) return [updated(part.tool_use_id, 'interrupted', tool)]
+      const result = withResult(tool, toText(part.content), message.tool_use_result)
+      return [updated(part.tool_use_id, part.is_error ? 'failed' : 'completed', result)]
+    })
+  }
+
+  const onSystem = (message: Extract<SDKMessage, { type: 'system' }>): ReadonlyArray<ProviderEvent> => {
+    switch (message.subtype) {
+      case 'init': {
+        sessionId = message.session_id
+        const failed = message.mcp_servers.filter(
+          ({ name, status }) => status === 'failed' && ourServers.includes(name) && !failedServers.has(name),
+        )
+        for (const { name } of failed) failedServers.add(name)
+        return failed.map(({ name }) => notice(`MCP server "${name}" failed to start.`))
+      }
+      case 'session_state_changed':
+        return onState(message.state !== 'idle')
+      case 'task_started':
+        // These report back when they are done. A workflow always runs in the background, and doesn't say so.
+        if (
+          message.tool_use_id &&
+          (message.task_type === 'local_workflow' || (message.task_type === 'local_agent' && message.is_backgrounded))
+        )
+          reporting.add(message.tool_use_id)
+        return []
+      case 'task_notification': {
+        const id = message.tool_use_id
+        const tool = id === undefined ? undefined : tools.get(id)
+        if (id === undefined || !tool || !reporting.delete(id)) return []
+        const status = { completed: 'completed', failed: 'failed', stopped: 'interrupted' } as const
+        return [updated(id, status[message.status], withResult(tool, message.summary, undefined))]
+      }
+      case 'compact_boundary':
+        return [notice('Claude summarised the conversation so far to free up space.')]
+      case 'model_refusal_fallback':
+        return message.scope === 'local' ? [] : [notice(message.content)]
+      case 'local_command_output':
+        return [updated(message.uuid, 'completed', { _tag: 'AgentMessage', text: message.content })]
+      default:
+        return []
+    }
+  }
+
+  const receive = (message: SDKMessage): ReadonlyArray<ProviderEvent> => {
+    // A subagent's own work is not shown, only what it needs the user for.
+    if ('parent_tool_use_id' in message && message.parent_tool_use_id !== null) return []
+    switch (message.type) {
+      case 'system':
+        return onSystem(message)
+      case 'stream_event':
+        return onStream(message)
+      case 'assistant':
+        return onAssistant(message)
+      case 'user':
+        return onUser(message)
+      case 'conversation_reset':
+        return [notice('Claude no longer sees the messages above.')]
+      case 'result':
+        failure = failureOf(message) ?? failure
+        return []
+      default:
+        return []
+    }
+  }
+
+  return {
+    /** Changes when the user clears the conversation. */
+    sessionId: () => sessionId,
+    isOpen: () => open,
+    receive,
+    /** So that a declined tool isn't shown as failed. */
+    declined: (id: ApprovalId) => void declined.add(id),
+  }
+}
+
+type AskOptions = Pick<
+  Parameters<CanUseTool>[2],
+  'toolUseID' | 'suggestions' | 'suppressAlwaysAllowRule' | 'decisionReason' | 'description'
+> & {
+  /** Sent by the SDK, but missing from its types. */
+  readonly decisionReasonType?: string
+}
+
+const isInside = (folder: string, path: string) => {
+  const route = relative(folder, path)
+  return route !== '..' && !route.startsWith('../') && !isAbsolute(route)
+}
+
+/**
+ * What "Allow for this session" grants, and how the card puts it. Claude would save rules to the repo's settings file.
+ * For edits it suggests a mode that also lets it delete files without asking, so this allows only the edits.
+ */
+const sessionGrant = (cwd: string, content: ItemContent, options: AskOptions) => {
+  if (options.suppressAlwaysAllowRule) return null
+  const rules = (options.suggestions ?? []).filter((update) => update.type === 'addRules')
+  if (rules.length > 0) {
+    const names = rules.flatMap((update) =>
+      update.rules.map((r) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : toolLabel(r.toolName))),
+    )
+    return {
+      covers: names.join(', '),
+      updates: rules.map((update): PermissionUpdate => ({ ...update, destination: 'session' })),
+    }
+  }
+  if (content._tag !== 'FileChange' || !options.suggestions?.some((update) => update.type === 'setMode')) return null
+  if (!content.changes.every(({ path }) => isInside(cwd, path))) return null
+  // The rule is a pattern, and these can't be escaped in it.
+  if (/\?| (\/|$)/.test(cwd)) return null
+  const folder = cwd.replace(/[\\*[\]]/g, '\\$&')
+  const edits: PermissionUpdate = {
+    type: 'addRules',
+    behavior: 'allow',
+    destination: 'session',
+    // Covers every tool that edits files. A second slash marks an absolute path.
+    rules: [{ toolName: 'Edit', ruleContent: `/${folder}/**` }],
+  }
+  return { covers: 'edits to files in the project, except sensitive ones', updates: [edits] }
+}
+
+export interface Ask {
+  readonly approval: Approval
+  readonly answer: (decision: Decision) => PermissionResult
+}
+
+export const translateAsk = (name: string, input: Record<string, unknown>, options: AskOptions, cwd: string): Ask => {
+  const content = contentOf(name, input)
+  const grant = sessionGrant(cwd, content, options)
+  const ask = (title: string, ...detail: ReadonlyArray<string | undefined | false>): Approval => ({
+    id: ApprovalId.make(options.toolUseID),
+    title,
+    detail: lines(...detail, grant && `“Allow for this session” covers: ${grant.covers}`),
+    reason:
+      options.decisionReasonType === 'sandboxOverride'
+        ? 'This runs outside the sandbox.'
+        : (options.decisionReason ?? null),
+    options: grant ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline'],
+  })
+  const describe = () => {
+    switch (content._tag) {
+      case 'Command':
+        return ask(
+          'Run this command?',
+          content.command,
+          input.dangerouslyDisableSandbox === true &&
+            options.decisionReasonType !== 'sandboxOverride' &&
+            'Claude asked to run this outside the sandbox, if one is on.',
+        )
+      case 'FileChange':
+        return ask(
+          name === 'Write' ? 'Write this file?' : 'Apply this change?',
+          ...content.changes.flatMap(({ diff, path }) => [
+            `${path}${input.replace_all ? ' (every match)' : ''}`,
+            diff || '(empty)',
+          ]),
+          name === 'Write' && 'This replaces anything already in the file.',
+        )
+      default:
+        return ask(
+          `Allow ${toolLabel(name)}?`,
+          JSON.stringify(input, null, 2),
+          // Claude lets a skill bring its own permissions, and embedded commands that run as soon as it loads.
+          name === 'Skill' && options.description,
+          name === 'Skill' && 'A skill may run commands and use tools without asking.',
+        )
+    }
+  }
+  return {
+    approval: describe(),
+    answer: (decision) =>
+      decision === 'decline'
+        ? { behavior: 'deny', message: 'The user declined this.' }
+        : { behavior: 'allow', ...(decision === 'acceptForSession' && grant && { updatedPermissions: grant.updates }) },
+  }
+}

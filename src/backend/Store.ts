@@ -1,11 +1,12 @@
 import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { Item, Project, ProjectId, ThreadId } from '../shared/domain.ts'
+import { Item, Project, ProjectId, Provider, ThreadId } from '../shared/domain.ts'
 
 const ThreadRow = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
+  provider: Provider,
   title: Schema.String,
   providerThreadId: Schema.NullOr(Schema.String),
 })
@@ -32,6 +33,10 @@ const migrations = SqliteMigrator.fromRecord({
       UNIQUE (threadId, id)
     )`
   }),
+  '0002_provider': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex'`
+  }),
 })
 
 /** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */
@@ -55,7 +60,7 @@ export class Store extends Context.Service<
           Effect.flatMap(decodeProjects),
           Effect.orDie,
         ),
-        threads: sql`SELECT id, projectId, title, providerThreadId FROM threads ORDER BY rowid DESC`.pipe(
+        threads: sql`SELECT id, projectId, provider, title, providerThreadId FROM threads ORDER BY rowid DESC`.pipe(
           Effect.flatMap(decodeThreads),
           Effect.orDie,
         ),

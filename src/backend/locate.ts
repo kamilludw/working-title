@@ -1,15 +1,10 @@
 import { constants } from 'node:fs'
-import { access } from 'node:fs/promises'
+import { access, readdir } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { Effect } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
-import { ProviderError } from '../Driver.ts'
-import { agentEnv, type Env } from '../LoginEnv.ts'
-
-/** The build inside ChatGPT.app when v0 was written; every feature we use was checked against it. */
-export const MINIMUM = '0.171.0-alpha.13'
-/** Undocumented path, so it can move. */
-const CHATGPT_APP = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
+import { ProviderError } from './Driver.ts'
+import { agentEnv, type Env } from './LoginEnv.ts'
 
 export const parseVersion = (output: string) => /\d+\.\d+\.\d+(?:-[\w.]+)?/.exec(output)?.[0] ?? null
 
@@ -38,15 +33,52 @@ export const compareVersions = (a: string, b: string): number => {
   return 0
 }
 
-/** First Codex that is new enough: the login shell's `PATH`, then ChatGPT.app. */
-export const locate = Effect.fn('codex.locate')(function* (env: Env) {
+interface Cli {
+  readonly name: string
+  readonly command: string
+  readonly minimum: string
+  /** Copies inside a desktop app, best first. These paths are undocumented, so they can move. */
+  readonly bundled: (env: Env) => Promise<ReadonlyArray<string>>
+  readonly install: string
+}
+
+export const CODEX: Cli = {
+  name: 'Codex',
+  command: 'codex',
+  // The build inside ChatGPT.app when v0 was written; every feature we use was checked against it.
+  minimum: '0.171.0-alpha.13',
+  bundled: async () => ['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'],
+  install: 'Install the Codex CLI or the ChatGPT desktop app',
+}
+
+export const CLAUDE: Cli = {
+  name: 'Claude',
+  command: 'claude',
+  // The first that takes its settings over stdin instead of the command line.
+  minimum: '2.1.327',
+  bundled: async ({ HOME = '' }) => {
+    const root = join(HOME, 'Library/Application Support/Claude/claude-code')
+    const list = (dir: string) => readdir(dir).catch(() => [])
+    const versions = (await list(root)).filter((name) => parseVersion(name) === name)
+    const builds = await Promise.all(
+      versions
+        .toSorted((a, b) => compareVersions(b, a))
+        .map(async (version) => (await list(join(root, version))).map((build) => join(root, version, build))),
+    )
+    return builds.flat().map((build) => join(build, 'claude.app/Contents/MacOS/claude'))
+  },
+  install: 'Install Claude Code or the Claude desktop app',
+}
+
+/** First copy that is new enough: the login shell's `PATH`, then the desktop app. */
+export const locate = Effect.fn('locate')(function* (cli: Cli, env: Env) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const onPath = (env.PATH ?? '')
     .split(delimiter)
     .filter(Boolean)
-    .map((dir) => join(dir, 'codex'))
+    .map((dir) => join(dir, cli.command))
   const tooOld: Array<string> = []
-  for (const candidate of new Set([...onPath, CHATGPT_APP])) {
+  for (const candidate of new Set([...onPath, ...(yield* Effect.promise(() => cli.bundled(env)))])) {
     const executable = yield* Effect.promise(() =>
       access(candidate, constants.X_OK).then(
         () => true,
@@ -68,13 +100,13 @@ export const locate = Effect.fn('codex.locate')(function* (env: Env) {
       )
     const version = parseVersion(output)
     if (version === null) continue
-    if (compareVersions(version, MINIMUM) >= 0) return candidate
+    if (compareVersions(version, cli.minimum) >= 0) return candidate
     tooOld.push(`${candidate} is ${version}`)
   }
   return yield* new ProviderError({
     message:
       tooOld.length > 0
-        ? `Codex is too old: ${tooOld.join(', ')}. Version ${MINIMUM} or newer is needed.`
-        : 'Codex was not found. Install the Codex CLI or the ChatGPT desktop app, then try again.',
+        ? `${cli.name} is too old: ${tooOld.join(', ')}. Version ${cli.minimum} or newer is needed.`
+        : `${cli.name} was not found. ${cli.install}, then try again.`,
   })
 })

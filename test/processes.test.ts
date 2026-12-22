@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -13,11 +14,12 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Schedule } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
+import { makeLauncher } from '../src/backend/claude/process.ts'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
-import { locate } from '../src/backend/codex/locate.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
+import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
 import { load, memoryKey } from '../src/backend/SharedContext.ts'
 
 let dir: string
@@ -64,6 +66,54 @@ describe('agent processes', () => {
         assert.deepStrictEqual(pids.map(alive), [false, false])
         assert.deepStrictEqual(readdirSync(join(dir, 'agents')), [])
       }).pipe(Effect.provide(processes())),
+    10_000,
+  )
+
+  const launch = (binary: string) =>
+    Effect.gen(function* () {
+      const launcher = yield* makeLauncher
+      const env = { PATH: '/usr/bin:/bin' }
+      const child = launcher.spawn({ command: binary, args: [], cwd: dir, env, signal: new AbortController().signal })
+      yield* launcher.track
+      return { child, launcher }
+    })
+  const started = (binary: string) =>
+    Effect.suspend(() => (existsSync(`${binary}.pid`) ? Effect.void : Effect.fail('not yet'))).pipe(
+      Effect.retry({ schedule: Schedule.spaced('20 millis') }),
+      Effect.timeout('3 seconds'),
+    )
+
+  it.live('closing a session lets Claude stop its own commands', () =>
+    Effect.gen(function* () {
+      const binary = script(
+        'claude',
+        `trap 'echo clean > "$0.clean"; exit 0' TERM\necho $$ > "$0.pid"\nwhile :; do sleep 0.1; done`,
+      )
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* launch(binary)
+          yield* started(binary)
+          assert.strictEqual(readdirSync(join(dir, 'agents')).length, 1)
+        }),
+      )
+      assert.isTrue(existsSync(`${binary}.clean`))
+      assert.isFalse(alive(Number(readFileSync(`${binary}.pid`, 'utf8'))))
+      assert.deepStrictEqual(readdirSync(join(dir, 'agents')), [])
+    }).pipe(Effect.provide(processes())),
+  )
+
+  it.live(
+    'kills a Claude that ignores that, and keeps its last words',
+    () =>
+      Effect.gen(function* () {
+        const binary = script('claude', `echo 'first' >&2; echo 'last words' >&2\n${STUBBORN}`)
+        const { launcher } = yield* launch(binary)
+        yield* started(binary)
+        yield* launcher.kill
+        assert.strictEqual(launcher.lastError(), 'last words')
+        const pids = ['pid', 'child'].map((name) => Number(readFileSync(`${binary}.${name}`, 'utf8')))
+        assert.deepStrictEqual(pids.map(alive), [false, false])
+      }).pipe(Effect.scoped, Effect.provide(processes())),
     10_000,
   )
 
@@ -120,7 +170,22 @@ describe('finding Codex', () => {
       script('broken/codex', 'exit 1')
       script('new/codex', 'echo codex-cli 0.200.0')
       const PATH = PATHS.map((name) => join(dir, name)).join(':')
-      assert.strictEqual(yield* locate({ PATH }), join(dir, 'new/codex'))
+      assert.strictEqual(yield* locate(CODEX, { PATH }), join(dir, 'new/codex'))
+    }).pipe(Effect.provide(NodeServices.layer)),
+  )
+
+  it.live('finds the newest Claude inside the desktop app', () =>
+    Effect.gen(function* () {
+      const app = (version: string) =>
+        `Library/Application Support/Claude/claude-code/${version}/hash/claude.app/Contents/MacOS`
+      for (const version of ['2.1.99', '2.1.400', '2.1.1000']) {
+        mkdirSync(join(dir, app(version)), { recursive: true })
+        script(`${app(version)}/claude`, `echo '${version} (Claude Code)'`)
+      }
+      mkdirSync(join(dir, 'Library/Application Support/Claude/claude-code/.download'))
+      assert.strictEqual(yield* locate(CLAUDE, { HOME: dir, PATH: '' }), join(dir, app('2.1.1000'), 'claude'))
+      const error = yield* Effect.flip(locate(CLAUDE, { HOME: join(dir, 'nowhere'), PATH: '' }))
+      assert.include(error.message, 'Claude was not found')
     }).pipe(Effect.provide(NodeServices.layer)),
   )
 
@@ -187,8 +252,8 @@ describe('~/.agents', () => {
       writeFileSync(join(first.memoryDir, 'MEMORY.md'), '- a memory')
       const second = yield* load(tree)
       assert.strictEqual(second.memoryDir, first.memoryDir)
-      assert.include(second.instructions, 'Global rule')
-      assert.include(second.instructions, '- a memory')
+      assert.strictEqual(second.instructions, 'Global rule')
+      assert.strictEqual(second.memoryIndex, '- a memory')
 
       writeFileSync(join(agents, 'mcp.json'), '{ "mcpServers": { "x": { "secret": "hunter2" } } }')
       const error = yield* Effect.flip(load(repo))

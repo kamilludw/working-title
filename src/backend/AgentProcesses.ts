@@ -21,7 +21,8 @@ const startTime = (pid: number) =>
     Effect.orElseSucceed(() => ''),
   )
 
-const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => {
+/** False when the process group is gone. */
+export const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => {
   try {
     process.kill(-pid, signal)
     return true

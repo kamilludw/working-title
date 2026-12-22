@@ -1,6 +1,6 @@
 {
   "files": {
-    "includes": ["**", "!out", "!test/fixtures", "!docs"]
+    "includes": ["**", "!out", "!test-results", "!test/fixtures", "!docs"]
   },
   "formatter": {
     "indentStyle": "space",

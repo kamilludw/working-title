@@ -6,6 +6,7 @@ import {
   type ApprovalId,
   type Decision,
   isActive,
+  PROVIDER_NAMES,
   type Thread,
   type ThreadId,
 } from '../shared/domain.ts'
@@ -54,6 +55,7 @@ const ApprovalCard = (props: {
 
 const Composer = (props: {
   readonly input: RefObject<HTMLTextAreaElement | null>
+  readonly agent: string
   readonly active: boolean
   readonly draft: string
   readonly onDraft: (text: string) => void
@@ -84,7 +86,7 @@ const Composer = (props: {
       <textarea
         ref={props.input}
         aria-label="Message"
-        placeholder="Ask Codex to do something"
+        placeholder={`Ask ${props.agent} to do something`}
         className="field-sizing-content max-h-60 min-h-11 flex-1 resize-none rounded-lg border border-line bg-panel px-3 py-2.5"
         value={text}
         onChange={(event) => change(event.target.value)}
@@ -123,6 +125,7 @@ export const ThreadView = ({
   const input = useRef<HTMLTextAreaElement>(null)
   const following = useRef(true)
   const threadId = thread.id
+  const agent = PROVIDER_NAMES[thread.provider]
   const transcript = AsyncResult.isSuccess(result) ? result.value : null
 
   // Follow new output, unless the user scrolled up to read.
@@ -146,7 +149,8 @@ export const ThreadView = ({
   return (
     <>
       <header className="drag flex h-11 shrink-0 items-center border-b border-line px-5">
-        <h1 className="truncate font-semibold">{thread.title}</h1>
+        <h1 className="flex-1 truncate font-semibold">{thread.title}</h1>
+        <span className="shrink-0 text-xs text-muted">{agent}</span>
       </header>
       <div
         ref={scroller}
@@ -169,13 +173,14 @@ export const ThreadView = ({
           ))}
           {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
             <p role="status" className="text-muted">
-              {thread.state._tag === 'Starting' ? 'Starting Codex…' : 'Working…'}
+              {thread.state._tag === 'Starting' ? `Starting ${agent}…` : 'Working…'}
             </p>
           )}
         </div>
       </div>
       <Composer
         input={input}
+        agent={agent}
         active={isActive(thread.state)}
         draft={drafts.get(threadId) ?? ''}
         onDraft={(text) => drafts.set(threadId, text)}

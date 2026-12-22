@@ -9,6 +9,10 @@ export type ItemId = typeof ItemId.Type
 export const ApprovalId = Schema.String.pipe(Schema.brand('ApprovalId'))
 export type ApprovalId = typeof ApprovalId.Type
 
+export const Provider = Schema.Literals(['codex', 'claude'])
+export type Provider = typeof Provider.Type
+export const PROVIDER_NAMES: Record<Provider, string> = { codex: 'Codex', claude: 'Claude' }
+
 export const Project = Schema.Struct({ id: ProjectId, name: Schema.String, path: Schema.String })
 export type Project = typeof Project.Type
 
@@ -23,7 +27,13 @@ export type ThreadState = typeof ThreadState.Type
 
 export const isActive = (state: ThreadState) => state._tag !== 'Idle' && state._tag !== 'Failed'
 
-export const Thread = Schema.Struct({ id: ThreadId, projectId: ProjectId, title: Schema.String, state: ThreadState })
+export const Thread = Schema.Struct({
+  id: ThreadId,
+  projectId: ProjectId,
+  provider: Provider,
+  title: Schema.String,
+  state: ThreadState,
+})
 export type Thread = typeof Thread.Type
 
 export const Workspace = Schema.Struct({ projects: Schema.Array(Project), threads: Schema.Array(Thread) })
