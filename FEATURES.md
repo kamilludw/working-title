@@ -43,7 +43,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Sidebar that fits | As wide as its longest name, up to 40% | No cut-off names, nothing to drag | |
 | Workbench | Panels next to the chat for changes, files and the pull request, and a terminal below. They can fill the window | Review and fix without leaving the app | One chat, one place: every panel works in the folder of the open chat |
 | Command palette | ⌘K finds commands, chats and projects | Hands stay on the keyboard | One list for everything beats many menus |
-| Notifications | One per chat when it finishes, fails or needs an answer, if you aren't looking at it. A click opens the chat; a question can be allowed or declined right there. Settings → Notifications | Do something else meanwhile | Only what you would otherwise miss. What you stopped yourself is no news |
+| Notifications | One per chat when it finishes, fails or needs an answer, if you aren't looking at it. A click opens the chat; a question that fits can be allowed or declined right there. Settings → Notifications | Do something else meanwhile | Only what you would otherwise miss. What you stopped yourself is no news |
 | Dock and menu bar | The Dock counts chats that need an answer; the menu bar's icon gets a dot, and its menu lists the chats that need you or work | Know without opening the window | |
 | Through chats by keyboard | ⌘⇧A goes to the chat that has waited longest for you, ⌘⌥↓ and ⌘⌥↑ to the next and previous one, ⌘1–9 to one of the first nine | Many agents, no mouse | The longest wait first, so that no agent is forgotten |
 | Filter chats | A field above the list once there are more than 15 chats; Escape clears it | Find a chat by its title | Not there while looking is faster |

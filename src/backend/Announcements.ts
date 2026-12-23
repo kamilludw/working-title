@@ -42,18 +42,18 @@ export const busyChats = (threads: ReadonlyArray<Thread>): ReadonlyArray<BusyCha
   ]
 }
 
-const notification = (thread: Thread, { approvals, items }: Transcript, sound: boolean): ToMain => {
+export const notification = (thread: Thread, { approvals, items }: Transcript, sound: boolean): ToMain => {
   const about = { _tag: 'Notify', threadId: thread.id, title: thread.title, sound } as const
   const { state } = thread
   if (state._tag === 'AwaitingApproval') {
     const approval = approvals.find(({ id }) => id === state.approvalId)
     if (!approval) return { ...about, body: 'Needs an answer.', approvalId: null }
     const { detail, id, options, title } = approval
-    return {
-      ...about,
-      body: [title, detail].filter(Boolean).join('\n').slice(0, LONGEST),
-      approvalId: options.includes('accept') && options.includes('decline') ? id : null,
-    }
+    const question = [title, detail].filter(Boolean).join('\n')
+    // Nobody should allow what they can't see.
+    if (question.length > LONGEST) return { ...about, body: `${question.slice(0, LONGEST)}…`, approvalId: null }
+    const isAnswerable = options.includes('accept') && options.includes('decline')
+    return { ...about, body: question, approvalId: isAnswerable ? id : null }
   }
   const reply = items.findLast(({ content }) => content._tag === 'AgentMessage')?.content
   const said = reply?._tag === 'AgentMessage' ? lastWords(reply.text) : ''
@@ -86,11 +86,11 @@ export const layer = (main: MainPort) =>
 
       const announce = Effect.fnUntraced(function* (thread: Thread) {
         const news = newsIn(thread)
-        if (news === (told.get(thread.id) ?? null)) return
-        if (news === null) {
-          told.delete(thread.id)
-          return main.postMessage({ _tag: 'Withdraw', threadId: thread.id })
-        }
+        const before = told.get(thread.id) ?? null
+        if (news === before) return
+        // It is no longer true, whether or not something replaces it.
+        if (before !== null) main.postMessage({ _tag: 'Withdraw', threadId: thread.id })
+        if (news === null) return void told.delete(thread.id)
         told.set(thread.id, news)
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
         const isWanted = thread.state._tag === 'AwaitingApproval' ? needsYou : finished

@@ -50,9 +50,17 @@ export const App = () => {
   // Whatever section is open already is fine.
   useEffect(() => window.bridge.onOpenSettings(() => setSettings((section) => section ?? 'codex')), [])
 
+  /** One at a time. */
+  const showPalette = (which: 'commands' | 'search') => {
+    setPalette(which === 'commands')
+    setSearching(which === 'search')
+  }
   const openThread = (id: ThreadId | undefined) => {
     if (id === undefined) return
+    // Whatever would cover it.
     setSettings(null)
+    setPalette(false)
+    setSearching(false)
     setOpened(id)
   }
   useEffect(() => window.bridge.onOpenThread(openThread), [])
@@ -86,7 +94,7 @@ export const App = () => {
 
   useShortcuts()
   useAppCommands([
-    { id: 'palette', title: 'Commands and chats', keys: '⌘K', hidden: true, run: () => setPalette(true) },
+    { id: 'palette', title: 'Commands and chats', keys: '⌘K', hidden: true, run: () => showPalette('commands') },
     {
       id: 'sidebar',
       title: sidebar ? 'Hide the sidebar' : 'Show the sidebar',
@@ -98,7 +106,7 @@ export const App = () => {
       ? [{ id: 'new-thread', title: 'New chat', keys: '⌘N', run: () => void createThread(place.projectId) }]
       : []),
     { id: 'add-project', title: 'Add project', keys: '⌘⇧O', run: () => void addProject() },
-    { id: 'search-chats', title: 'Search all chats', keys: '⌘⇧K', run: () => setSearching(true) },
+    { id: 'search-chats', title: 'Search all chats', keys: '⌘⇧K', run: () => showPalette('search') },
     {
       id: 'next-needing',
       title: 'Next chat that needs you',

@@ -760,6 +760,32 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('deletes a thread whose agent is still stopping because it was archived', () =>
+    Effect.gen(function* () {
+      const { conversation, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'ItemUpdated', item: reply('running', 'half') })
+      conversation.closing = Duration.millis(200)
+      const archiving = yield* Effect.forkChild(threads.archive(id, true))
+      yield* threads.workspace.pipe(
+        Stream.takeUntil((all) => all.threads.some((thread) => thread.archived)),
+        Stream.runDrain,
+      )
+      yield* threads.deleteThread(id)
+      yield* Fiber.join(archiving)
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      assert.deepStrictEqual(
+        [db.prepare('SELECT * FROM items').all(), db.prepare('SELECT * FROM threads').all()],
+        [[], []],
+      )
+      db.close()
+    }),
+  )
+
   it.live('deletes a project with its threads, but not its folder', () =>
     Effect.gen(function* () {
       const { calls, conversation, dir, emit, launch, ready } = yield* setup

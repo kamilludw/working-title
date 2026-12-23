@@ -216,7 +216,12 @@ test('go to the chat that has waited longest', async ({ hearthside }) => {
   await expect(row(hearthside, 'slow second')).toBeVisible()
   await hearthside.newThread()
   await expect(row(hearthside, 'slow second')).toContainText('Unread')
+  // Neither list may cover the chat, or the other list.
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.press('Meta+Shift+k')
+  await expect(page.getByRole('dialog')).toHaveCount(1)
   await page.keyboard.press('Meta+Shift+a')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(heading(page, 'approve first')).toBeVisible()
   await page.getByRole('button', { name: 'Allow once' }).click()
   await expect(hearthside.transcript()).toContainText('You chose accept')

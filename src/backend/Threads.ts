@@ -580,8 +580,8 @@ export class Threads extends Context.Service<
             thread.scope = yield* Scope.fork(threadScopes, 'parallel')
             thread.session = null
             yield* Scope.close(running, Exit.void)
-            // Nothing else could start meanwhile, as it still counted as working.
-            if (working) yield* endTurn(thread, null)
+            // Nothing else could start meanwhile, as it still counted as working. It may have been deleted, though.
+            if (working && live.get(id) === thread) yield* endTurn(thread, null)
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
         }),
 

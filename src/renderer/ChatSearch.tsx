@@ -2,6 +2,7 @@ import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useRef, useState } from 'react'
 import type { ItemId, ThreadId } from '../shared/domain.ts'
+import type { Hit } from '../shared/rpc/attention.ts'
 import { searchAtom, workspaceAtom } from './backend.ts'
 import { Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -47,7 +48,10 @@ export const ChatSearch = (props: {
   const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(typing.current), [])
   const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
-  const hits = AsyncResult.isSuccess(result) ? result.value : null
+  /** Of the search before, until the next has found something, or the list would flash with every letter. */
+  const last = useRef<ReadonlyArray<Hit> | null>(null)
+  if (AsyncResult.isSuccess(result) && isLongEnough(query)) last.current = result.value
+  const hits = isLongEnough(query) && !AsyncResult.isFailure(result) ? last.current : null
   const note = !isLongEnough(query)
     ? 'Type at least three letters.'
     : AsyncResult.isFailure(result)

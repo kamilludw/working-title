@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
+import { Context, Effect, Exit, Layer, Option, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
 import { Accounts } from '../src/backend/Accounts.ts'
 import * as Announcements from '../src/backend/Announcements.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
@@ -12,7 +12,7 @@ import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { snippetOf, wordsIn } from '../src/backend/search.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { type Thread, ThreadId } from '../src/shared/domain.ts'
+import { ApprovalId, type Thread, ThreadId, type Workspace } from '../src/shared/domain.ts'
 import type { Answer, ToMain } from '../src/shared/host.ts'
 
 const setup = Effect.gen(function* () {
@@ -181,6 +181,70 @@ describe('what the user hears about', () => {
       })
     }),
   )
+
+  it.live('is no longer a question that ended with the agent, even if they do not hear that it finished', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const { preferences, quit } = yield* launch
+      yield* preferences.set({ notifications: { finished: false, needsYou: true, sound: false } })
+      const threadId = ThreadId.make('t')
+      const thread = (state: Thread['state'], unread: number | null) =>
+        ({ id: threadId, title: 't', archived: false, state, unread }) as Thread
+      const workspace = yield* SubscriptionRef.make<Workspace>({ accounts: [], grants: [], projects: [], threads: [] })
+      const show = (only: Thread) => SubscriptionRef.update(workspace, (all) => ({ ...all, threads: [only] }))
+      const said: Array<ToMain['_tag']> = []
+      const until = (count: number) =>
+        Effect.sync(() => said.length >= count).pipe(
+          Effect.repeat({ until: (done) => done, schedule: Schedule.spaced('5 millis') }),
+          Effect.timeout('2 seconds'),
+        )
+      yield* Layer.build(
+        Announcements.layer({
+          postMessage: ({ _tag }) => said.push(_tag),
+          on: () => {},
+          off: () => {},
+        }).pipe(
+          Layer.provide(
+            Layer.mock(Threads, {
+              workspace: SubscriptionRef.changes(workspace),
+              isLookedAt: () => false,
+              watch: () => Stream.succeed({ _tag: 'Snapshot', items: [], approvals: [] }),
+            }),
+          ),
+          Layer.provide(Layer.succeed(Preferences, preferences)),
+        ),
+      )
+      yield* until(1)
+      yield* show(thread({ _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('a') }, null))
+      yield* until(3)
+      yield* show(thread({ _tag: 'Failed', reason: 'gone' }, 2))
+      yield* until(5)
+      assert.deepStrictEqual(said, ['BusyChats', 'BusyChats', 'Notify', 'BusyChats', 'Withdraw'])
+      yield* quit
+    }),
+  )
+
+  it('can only be answered there when all of the question is', () => {
+    const approvalId = ApprovalId.make('a')
+    const thread = {
+      id: ThreadId.make('t'),
+      title: 't',
+      state: { _tag: 'AwaitingApproval', since: 0, approvalId },
+    } as Thread
+    const ask = (detail: string) =>
+      Announcements.notification(
+        thread,
+        {
+          items: [],
+          approvals: [{ id: approvalId, title: 'Run this?', detail, reason: null, options: ['accept', 'decline'] }],
+        },
+        false,
+      )
+    assert.deepInclude(ask('make test'), { body: 'Run this?\nmake test', approvalId })
+    const long = ask(`echo ${'a'.repeat(200)}; rm -rf ~`)
+    assert.deepInclude(long, { approvalId: null })
+    assert.isTrue(long._tag === 'Notify' && long.body.endsWith('…'))
+  })
 
   it('is the end of a reply, without its markup', () => {
     assert.strictEqual(
