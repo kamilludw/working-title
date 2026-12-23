@@ -24,6 +24,7 @@ import { gitHandlers } from './git/handlers.ts'
 import { gitHubHandlers } from './github/handlers.ts'
 import { Images } from './Images.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
+import { languageHandlers } from './language/handlers.ts'
 import { Memory } from './Memory.ts'
 import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
@@ -108,6 +109,7 @@ const handlers = BackendRpc.toLayer(
       SignIn: ({ accountId }) => threads.signIn(accountId),
       SubmitCode: ({ accountId, code }) => accounts.submitCode(accountId, code),
       ...(yield* filesHandlers),
+      ...(yield* languageHandlers),
       ...(yield* worktreeHandlers),
     }
   }),
