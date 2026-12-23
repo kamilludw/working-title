@@ -6,7 +6,7 @@ import {
   type Account,
   AccountId,
   type AccountStatus,
-  type Provider,
+  type HostedProvider,
   type SignInStep,
   type UsageLimit,
 } from '../shared/domain.ts'
@@ -29,7 +29,7 @@ export class Accounts extends Context.Service<
     readonly find: (id: AccountId) => Effect.Effect<Account, Rejected>
     /** Creates the folder, which has to be there before an agent starts. */
     readonly home: (account: Account) => Effect.Effect<Home>
-    readonly add: (provider: Provider) => Effect.Effect<Account, Rejected>
+    readonly add: (provider: HostedProvider) => Effect.Effect<Account, Rejected>
     readonly rename: (id: AccountId, name: string) => Effect.Effect<void, Rejected>
     readonly status: (id: AccountId) => Effect.Effect<AccountStatus, Rejected>
     readonly usage: (id: AccountId) => Effect.Effect<ReadonlyArray<UsageLimit>, Rejected>

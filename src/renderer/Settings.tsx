@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Cause, Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
-import type { Account, AccountId, Grant, Provider } from '../shared/domain.ts'
+import { type Account, AccountId, type Grant, type HostedProvider, type Provider } from '../shared/domain.ts'
 import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -89,7 +89,7 @@ const SignIn = (props: {
   )
 }
 
-const OWN_SIGN_IN: Record<Provider, string> = {
+const OWN_SIGN_IN: Record<HostedProvider, string> = {
   codex: 'Sign in with the ChatGPT app, or run `codex login` in a terminal.',
   claude: 'Sign in with the Claude app, or run `claude auth login` in a terminal.',
 }
@@ -182,7 +182,7 @@ const AccountRow = (props: {
           </>
         )}
       </div>
-      {account.kind === 'own' && value?._tag === 'SignedOut' && (
+      {account.kind === 'own' && account.provider !== 'local' && value?._tag === 'SignedOut' && (
         <p className="text-muted">{OWN_SIGN_IN[account.provider]}</p>
       )}
       {failure !== null && <p className="text-bad">{failure}</p>}
@@ -203,13 +203,13 @@ const AccountRow = (props: {
 }
 
 /** One of the sections in the sidebar. */
-export type SettingsSection = Provider | 'local' | 'permissions' | 'context'
+export type SettingsSection = Provider | 'permissions' | 'context'
 
 const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
   [
     { section: 'codex', name: 'OpenAI', icon: <ProviderIcon provider="codex" /> },
     { section: 'claude', name: 'Anthropic', icon: <ProviderIcon provider="claude" /> },
-    { section: 'local', name: 'Local models', icon: <Icon name="laptop" /> },
+    { section: 'local', name: 'Local models', icon: <ProviderIcon provider="local" /> },
   ]
 
 const SectionButton = (props: {
@@ -290,8 +290,29 @@ export const SettingsSidebar = (props: {
   )
 }
 
+const LOCAL = AccountId.make('local')
+const LocalModels = () => {
+  const status = useAtomValue(statusAtom(LOCAL))
+  const refresh = useAtomRefresh(statusAtom(LOCAL))
+  return (
+    <div className="space-y-2">
+      {AsyncResult.isFailure(status) ? (
+        <p className="text-bad">{messageOf(status.cause)}</p>
+      ) : (
+        <p>{AsyncResult.isSuccess(status) && status.value._tag === 'SignedIn' ? status.value.as : 'Looking…'}</p>
+      )}
+      <button type="button" className={BUTTON} onClick={refresh}>
+        Look again
+      </button>
+      <p className="text-muted">
+        Models in Ollama or LM Studio, used through Codex. Give the model a context of 64k or more, or it loses track.
+      </p>
+    </div>
+  )
+}
+
 const Accounts = (props: {
-  readonly provider: Provider
+  readonly provider: HostedProvider
   readonly accounts: ReadonlyArray<Account>
   readonly call: (request: Call) => Promise<boolean>
 }) => {
@@ -368,7 +389,7 @@ export const Settings = (props: {
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl px-5 py-4">
           {section === 'local' ? (
-            <p className="text-muted">Coming later.</p>
+            <LocalModels />
           ) : section === 'context' ? (
             <SharedContext />
           ) : section === 'permissions' ? (

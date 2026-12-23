@@ -5,7 +5,9 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
+import { Exec } from '../src/backend/Exec.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Schedules } from '../src/backend/Schedules.ts'
 import { Store } from '../src/backend/Store.ts'
@@ -47,6 +49,7 @@ describe('Schedules', () => {
       Layer.provide(Accounts.layer(join(dir, 'accounts'))),
       Layer.provide(fakeDriver.layer),
       Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+      Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, process.env as Env)))),
       Layer.provide(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,
     )

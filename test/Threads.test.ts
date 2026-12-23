@@ -1,11 +1,23 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from 'effect'
+import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Queue, Schedule, Scope, Stream } from 'effect'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent } from '../src/backend/Driver.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -119,7 +131,9 @@ const setup = Effect.gen(function* () {
       Layer.fresh(
         Threads.layer.pipe(
           Layer.provideMerge(Accounts.layer(join(dir, 'accounts'))),
-          Layer.provide(Layer.succeed(Drivers, { codex: driver(''), claude: driver('claude ') })),
+          Layer.provide(
+            Layer.succeed(Drivers, { codex: driver(''), claude: driver('claude '), local: driver('local ') }),
+          ),
           Layer.provide(
             Layer.succeed(Memory, {
               check: (_, seen) =>
@@ -129,6 +143,7 @@ const setup = Effect.gen(function* () {
                 })),
             }),
           ),
+          Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, process.env as Env)))),
           Layer.provide(Store.layer(join(dir, 'data.db'))),
         ),
       ),
@@ -812,6 +827,60 @@ describe('Threads', () => {
   )
 })
 
+describe('going back', () => {
+  it.live('puts files back, tells the agent, can undo that, and forks before a message', () =>
+    Effect.gen(function* () {
+      const { calls, dir: home, emit, launch, ready } = yield* setup
+      // Apart from the database.
+      const dir = join(home, 'repo')
+      mkdirSync(dir)
+      yield* Deferred.succeed(ready, undefined)
+      const file = join(dir, 'a.txt')
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' })
+      git('init', '-q')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const turn = Effect.fnUntraced(function* (text: string, change: () => void) {
+        yield* threads.sendTurn(id, text)
+        yield* stateIs(threads, id, 'Running')
+        change()
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      })
+      yield* turn('one', () => writeFileSync(file, 'one'))
+      yield* turn('two', () => writeFileSync(file, 'two'))
+      const message = (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')
+      if (!message) return assert.fail('no message')
+      assert.deepStrictEqual(yield* threads.previewRestore(id, message.id), [{ path: 'a.txt', kind: 'update' }])
+      yield* threads.restoreFiles(id, message.id)
+      assert.strictEqual(readFileSync(file, 'utf8'), 'one')
+      const restored = (yield* snapshot(threads, id)).items.at(-1)
+      assert.strictEqual(restored?.content._tag, 'FilesRestored')
+      yield* turn('three', () => {})
+      assert.match(JSON.stringify(calls.findLast((call) => call.startsWith('turn'))), /files_restored.*“two”.*a\.txt/)
+      yield* turn('four', () => {})
+      assert.notInclude(JSON.stringify(calls.findLast((call) => call.startsWith('turn'))), 'files_restored')
+      if (restored) yield* threads.restoreFiles(id, restored.id)
+      assert.strictEqual(readFileSync(file, 'utf8'), 'two')
+
+      const fork = yield* threads.forkThread(id, message.id)
+      const texts = (yield* snapshot(threads, fork.id)).items.map(({ content }) =>
+        'text' in content ? content.text : '',
+      )
+      assert.include(texts, 'one')
+      assert.notInclude(texts, 'two')
+
+      yield* threads.sendTurn(id, 'busy')
+      assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id))).message, 'Wait until')
+      yield* threads.deleteThread(id)
+      yield* Effect.suspend(() =>
+        git('for-each-ref', 'refs/hearthside') === '' ? Effect.void : Effect.fail('kept'),
+      ).pipe(Effect.retry(Schedule.spaced('20 millis')), Effect.timeout('4 seconds'))
+    }),
+  )
+})
+
 describe('Accounts', () => {
   const accountsOf = (threads: Service) =>
     Stream.runHead(threads.workspace).pipe(Effect.map((workspace) => Option.getOrThrow(workspace).accounts))
@@ -846,6 +915,7 @@ describe('Accounts', () => {
         [
           ['codex', 'own', 'Personal'],
           ['claude', 'own', 'Personal'],
+          ['local', 'added', 'This computer'],
           ['claude', 'added', 'Work'],
         ],
       )
@@ -858,7 +928,7 @@ describe('Accounts', () => {
       const { accounts, threads } = yield* launch
       assert.deepStrictEqual(
         (yield* accountsOf(threads)).map(({ name }) => name),
-        ['Personal', 'Work', 'Acme'],
+        ['Personal', 'Work', 'This computer', 'Acme'],
       )
       assert.strictEqual((yield* accounts.add('codex')).name, 'Work')
       assert.isFalse(existsSync(join(dir, 'accounts', CLAUDE)))
@@ -990,7 +1060,7 @@ describe('Accounts', () => {
       yield* threads.removeAccount(work)
       assert.isFalse(existsSync(join(dir, 'accounts', work)))
       assert.deepStrictEqual(calls.slice(-2), [`claude in ${work} sign out`, `claude in ${work} sign out`])
-      assert.lengthOf(yield* accountsOf(threads), 2)
+      assert.lengthOf(yield* accountsOf(threads), 3)
       assert.include(yield* messageOf(threads.sendTurn(id, 'b')), 'removed')
       assert.include(yield* messageOf(threads.configureThread(id, work, UNSET)), 'removed')
       yield* first.quit

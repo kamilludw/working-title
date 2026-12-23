@@ -1,7 +1,8 @@
 import { memo, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { Item, ItemStatus } from '../shared/domain.ts'
+import type { Item, ItemStatus, ThreadId } from '../shared/domain.ts'
+import { MessageActions } from './MessageActions.tsx'
 
 const plugins = [remarkGfm]
 const components: Components = {
@@ -41,52 +42,66 @@ const Output = ({ children }: { readonly children: string }) => (
 )
 
 /** Memoised: while one item streams, the rest of the transcript keeps its identity and skips rendering. */
-export const ItemView = memo(({ item }: { readonly item: Item }) => {
-  const { content, status } = item
-  switch (content._tag) {
-    case 'UserMessage':
-      return (
-        <div className="ml-auto w-fit max-w-[85%] rounded-lg bg-panel px-3 py-2 whitespace-pre-wrap">
-          {content.text}
-        </div>
-      )
-    case 'AgentMessage':
-      return (
-        <div className="prose">
-          <Markdown remarkPlugins={plugins} components={components}>
-            {content.text}
-          </Markdown>
-        </div>
-      )
-    case 'Reasoning':
-      return content.text === '' ? null : <p className="whitespace-pre-wrap text-muted">{content.text}</p>
-    case 'Notice':
-      return <p className={status === 'failed' ? 'text-bad' : 'text-muted'}>{content.text}</p>
-    case 'Command':
-      return (
-        <Details summary={content.command} status={status}>
-          <Output>{`$ ${content.command}\n${content.output}`}</Output>
-        </Details>
-      )
-    case 'FileChange':
-      return (
-        <Details summary={`Changed ${content.changes.map((change) => change.path).join(', ')}`} status={status}>
-          {content.changes.map((change) => (
-            <div key={change.path}>
-              <p className="text-xs text-muted">
-                {change.kind} {change.path}
-              </p>
-              <Output>{change.diff}</Output>
-            </div>
-          ))}
-        </Details>
-      )
-    case 'Tool':
-      return (
-        <Details summary={content.name} status={status}>
-          <Output>{content.input}</Output>
-          {content.output && <Output>{content.output}</Output>}
-        </Details>
-      )
-  }
-})
+export const ItemView = memo(
+  (props: { readonly item: Item; readonly threadId: ThreadId; readonly working: boolean }) => {
+    const { item, threadId, working } = props
+    const { content, status } = item
+    switch (content._tag) {
+      case 'UserMessage':
+        return (
+          <div className="flex flex-row-reverse flex-wrap items-center gap-x-1 gap-y-2">
+            <div className="w-fit max-w-[85%] rounded-lg bg-panel px-3 py-2 whitespace-pre-wrap">{content.text}</div>
+            <MessageActions threadId={threadId} itemId={item.id} text={content.text} working={working} />
+          </div>
+        )
+      case 'AgentMessage':
+        return (
+          <div className="prose">
+            <Markdown remarkPlugins={plugins} components={components}>
+              {content.text}
+            </Markdown>
+          </div>
+        )
+      case 'Reasoning':
+        return content.text === '' ? null : <p className="whitespace-pre-wrap text-muted">{content.text}</p>
+      case 'Notice':
+        return <p className={status === 'failed' ? 'text-bad' : 'text-muted'}>{content.text}</p>
+      case 'FilesRestored':
+        return (
+          <div className="flex flex-wrap items-center gap-1 text-muted">
+            <p title={content.changes.map(({ path }) => path).join('\n')}>
+              Put {content.changes.length === 1 ? '1 file' : `${content.changes.length} files`} back as before “
+              {content.to}”
+            </p>
+            <MessageActions threadId={threadId} itemId={item.id} text={null} working={working} />
+          </div>
+        )
+      case 'Command':
+        return (
+          <Details summary={content.command} status={status}>
+            <Output>{`$ ${content.command}\n${content.output}`}</Output>
+          </Details>
+        )
+      case 'FileChange':
+        return (
+          <Details summary={`Changed ${content.changes.map((change) => change.path).join(', ')}`} status={status}>
+            {content.changes.map((change) => (
+              <div key={change.path}>
+                <p className="text-xs text-muted">
+                  {change.kind} {change.path}
+                </p>
+                <Output>{change.diff}</Output>
+              </div>
+            ))}
+          </Details>
+        )
+      case 'Tool':
+        return (
+          <Details summary={content.name} status={status}>
+            <Output>{content.input}</Output>
+            {content.output && <Output>{content.output}</Output>}
+          </Details>
+        )
+    }
+  },
+)

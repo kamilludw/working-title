@@ -369,7 +369,7 @@ esac; done`,
       )
       const home = join(dir, 'work')
       mkdirSync(home)
-      const codex = yield* CodexDriver.make
+      const codex = yield* CodexDriver.make(null)
       const steps = yield* codex.signIn(home, Stream.never).pipe(Stream.take(1), Stream.runCollect)
       assert.deepStrictEqual(steps, [{ _tag: 'Link', url: 'https://auth.openai.com/x' }])
       assert.isFalse(alive(Number(readFileSync(join(dir, 'codex.pid'), 'utf8'))))
@@ -402,7 +402,11 @@ esac; done; sleep 60`
         const drivers = yield* Layer.build(
           Layer.effect(
             Drivers,
-            Effect.all({ codex: CodexDriver.make, claude: ClaudeDriver.make(join(dir, 'bridges')) }),
+            Effect.all({
+              codex: CodexDriver.make(null),
+              claude: ClaudeDriver.make(join(dir, 'bridges')),
+              local: CodexDriver.make(null),
+            }),
           ),
         ).pipe(Effect.map(Context.get(Drivers)))
         yield* drivers.codex.status(null)
@@ -429,7 +433,7 @@ esac; done; sleep 60`
   *thread/start*) echo '{"id":2,"result":{"thread":{"id":"t"}}}';;
 esac; done`
         cli('codex', '0.171.0-alpha.13', answer)
-        const driver = yield* CodexDriver.make
+        const driver = yield* CodexDriver.make(null)
         const start = driver.start({ cwd: dir, home: null, resume: null, permission: 'full', grants: [] })
         const first = yield* Scope.make()
         yield* Scope.provide(start, first)

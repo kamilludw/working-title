@@ -34,6 +34,11 @@ export const sidebarAtom = saved('sidebar', true)
 
 /** An unsent message, kept while other threads are open. */
 export const draftAtom = Atom.family((threadId: ThreadId) => saved(`draft-${threadId}`, ''))
+/** Sets the draft of any thread. */
+export const draftsAtom = Atom.writable(
+  () => null,
+  (ctx, { id, text }: { readonly id: ThreadId; readonly text: string }) => ctx.set(draftAtom(id), text),
+)
 
 export const openedThreadAtom = Atom.make((get) => {
   const workspace = get(workspaceAtom)

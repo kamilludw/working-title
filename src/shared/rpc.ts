@@ -8,11 +8,11 @@ import {
   Catalog,
   Decision,
   Grant,
+  HostedProvider,
   Permission,
   Project,
   ProjectContext,
   ProjectId,
-  Provider,
   Settings,
   SignInStep,
   Skill,
@@ -29,6 +29,7 @@ import { GitRpc } from './rpc/git.ts'
 import { GitHubRpc } from './rpc/gitHub.ts'
 import { SchedulesRpc } from './rpc/schedules.ts'
 import { TerminalRpc } from './rpc/terminal.ts'
+import { UndoRpc } from './rpc/undo.ts'
 
 /** A name the user typed. */
 export const nameFrom = (text: string) => {
@@ -68,7 +69,7 @@ export const BackendRpc = RpcGroup.make(
     payload: { threadId: ThreadId, approvalId: ApprovalId, decision: Decision },
     error: Rejected,
   }),
-  Rpc.make('AddAccount', { payload: { provider: Provider }, success: Account, error: Rejected }),
+  Rpc.make('AddAccount', { payload: { provider: HostedProvider }, success: Account, error: Rejected }),
   Rpc.make('RenameAccount', { payload: { accountId: AccountId, name: Schema.String }, error: Rejected }),
   Rpc.make('RemoveAccount', { payload: { accountId: AccountId }, error: Rejected }),
   Rpc.make('AccountStatus', { payload: { accountId: AccountId }, success: AccountStatus, error: Rejected }),
@@ -80,4 +81,4 @@ export const BackendRpc = RpcGroup.make(
   /** Ends once signed in. Closing it cancels. */
   Rpc.make('SignIn', { payload: { accountId: AccountId }, success: SignInStep, error: Rejected, stream: true }),
   Rpc.make('SubmitCode', { payload: { accountId: AccountId, code: Schema.String }, error: Rejected }),
-).merge(ContextRpc, GitRpc, FilesRpc, TerminalRpc, GitHubRpc, SchedulesRpc)
+).merge(ContextRpc, GitRpc, FilesRpc, TerminalRpc, GitHubRpc, SchedulesRpc, UndoRpc)

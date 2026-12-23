@@ -8,18 +8,21 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
- * what the message was sent with. Every reply fills a fifth of the context. An added account signs in with the code `ok`.
+ * what the message was sent with, `write name` writes itself to a file. Every reply fills a fifth of the context. An added account signs in with the code `ok`.
  */
 const HOUR = 3_600_000
 /** Each one adds a percent to the usage. */
 let turns = 0
 const loginOf = (home: string) => join(home, 'login')
-const isSignedIn = (home: Home) => home === null || existsSync(loginOf(home))
+const isSignedIn = (home: Home) => home === null || home.endsWith('local') || existsSync(loginOf(home))
 const driver = (provider: Provider): ProviderDriver => ({
   status: (home) =>
     Effect.sync(() =>
       isSignedIn(home)
-        ? { _tag: 'SignedIn', as: home === null ? 'me@home.example' : 'me@work.example' }
+        ? {
+            _tag: 'SignedIn',
+            as: provider === 'local' ? 'Ollama: qwen3.8:27b' : home === null ? 'me@home.example' : 'me@work.example',
+          }
         : { _tag: 'SignedOut' },
     ),
   signIn: (home, codes) =>
@@ -47,6 +50,7 @@ const driver = (provider: Provider): ProviderDriver => ({
         ])
       : new ProviderError({ message: `${PROVIDER_NAMES[provider]} is not signed in. Sign in under Settings.` }),
   usage: (home) => {
+    if (provider === 'local') return Effect.succeed([])
     if (!isSignedIn(home)) return new ProviderError({ message: 'Not signed in.' })
     if (home !== null || provider === 'codex')
       return Effect.succeed([{ period: 'Week', model: null, percent: 12, resetsAt: Date.now() + 26 * HOUR }])
@@ -56,7 +60,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       { period: 'Week', model: 'Fable', percent: 95, resetsAt: null },
     ])
   },
-  start: ({ grants, permission, resume }) =>
+  start: ({ cwd, grants, permission, resume }) =>
     Effect.gen(function* () {
       const scope = yield* Effect.scope
       const events = yield* Queue.make<ProviderEvent, ProviderError>()
@@ -101,6 +105,9 @@ const driver = (provider: Provider): ProviderDriver => ({
                 return
               case 'settings':
                 return yield* finish(JSON.stringify({ ...settings, permission, grants }))
+              case 'write':
+                writeFileSync(join(cwd, message.split(' ')[1] ?? ''), message)
+                return yield* finish(`Wrote it. ${before.join(' ')}`)
               case 'crash':
                 yield* Queue.fail(events, new ProviderError({ message: 'The fake agent crashed.' }))
                 return
@@ -165,5 +172,13 @@ const CATALOGS: Record<Provider, Catalog> = {
     ],
     defaults: { ...UNSET, model: 'opus', effort: 'low' },
   },
+  local: {
+    models: [{ ...plain, id: 'qwen3.8:27b', name: 'qwen3.8:27b', efforts: [], defaultEffort: null }],
+    defaults: { ...UNSET, model: 'qwen3.8:27b' },
+  },
 }
-export const layer = Layer.succeed(Drivers, { codex: driver('codex'), claude: driver('claude') })
+export const layer = Layer.succeed(Drivers, {
+  codex: driver('codex'),
+  claude: driver('claude'),
+  local: driver('local'),
+})

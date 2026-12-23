@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Grant, Permission } from '../../shared/domain.ts'
 import { isBasic } from '../LoginEnv.ts'
 import { type McpServer, type SharedContext, withMemory } from '../SharedContext.ts'
+import { type Runtime, runtimeConfig } from './localModels.ts'
 
 const REFERENCE = /^\$\{(\w+)\}$/
 const BEARER = /^Bearer \$\{(\w+)\}$/
@@ -116,6 +117,7 @@ export const threadParams = (
   mcp: Translated,
   permission: Permission,
   grants: ReadonlyArray<Grant>,
+  runtime: Runtime | null = null,
 ) => {
   const { approvalPolicy, sandbox } = PERMISSIONS[permission]
   const profile = canWriteOnlyMemory(permission, grants) ? memoryOnly(context.memoryDir) : null
@@ -123,6 +125,7 @@ export const threadParams = (
     approvalPolicy,
     ...(profile === null && { sandbox }),
     cwd,
+    ...(runtime && { model: runtime.models[0] }),
     // A project's own config could otherwise hand approvals to a model.
     approvalsReviewer: 'user',
     developerInstructions: withMemory(context),
@@ -133,6 +136,7 @@ export const threadParams = (
       // Codex 0.176+ hides skill descriptions, which stops it picking skills by itself.
       features: { omit_skill_descriptions: false },
       ...profile,
+      ...(runtime && runtimeConfig(runtime)),
       sandbox_workspace_write: { writable_roots: [context.memoryDir] },
       // The user trusted the folder when adding it. Saying so here keeps Codex from writing it to config.toml.
       projects: { [cwd]: { trust_level: 'trusted' } },

@@ -12,6 +12,9 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Approvals | A card with the exact command, folder or change, to allow once, for the session, or to decline | Decide with the facts in front of you | Agents run as you; the default is to ask |
 | Permission per chat | Ask first, Edit files or Full access | Give trust per task | A new chat never starts with full access |
 | Agent, model, effort, speed, Ultracode per chat | Picked below the message box, from what each CLI reports | The right model for the job | Nothing to maintain when models change |
+| Local models | Models in Ollama or LM Studio, picked like any other. They run through Codex | Free, private or offline work | No agent of our own to build. It has its own folder without a login, so it can't use your plan by mistake |
+| Undo per message | An arrow at each message puts the files back as before it, after showing which. It can be undone, and the agent is told | Let an agent try things without fear | Kept as hidden git refs: no commits, and your branch and staged files stay as they are. Works in git projects only |
+| New thread from a message | Copies what came before it, with the message as a draft | Ask differently, or try another agent, without losing the first answer | The files stay as they are now |
 | Switch agent halfway | The new agent gets the earlier messages | Get a second opinion without starting over | Neither CLI can read the other's history |
 | Rename and delete | Pencil, right-click or `/rename`; the bin deletes a chat at once, a project after asking | Keep the list readable | Only the project's deletion is hard to undo. Folders are never touched |
 | `/` menu | The app's commands and the agent's installed skills | See what is installed without remembering it | Asked from the agent itself, so it is what will really run |

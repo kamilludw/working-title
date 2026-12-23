@@ -265,7 +265,11 @@ test('see the details of a project', async () => {
   await expect(details.getByRole('button', { name: 'Open the folder' })).toBeVisible()
   await expect(details).toContainText(dir)
   const agents = details.getByRole('listitem')
-  await expect(agents).toHaveText([/^ClaudeOpus 5.6.*1 thread$/, /^CodexGPT-6-Sol.*0 threads$/])
+  await expect(agents).toHaveText([
+    /^ClaudeOpus 5.6.*1 thread$/,
+    /^CodexGPT-6-Sol.*0 threads$/,
+    /^Localqwen3.8:27b0 threads$/,
+  ])
   await expect(details).toContainText('InstructionsAGENTS.md')
   await expect(details).toContainText('Skillstidy')
   await expect(details).toContainText('MCP serversdocs')
@@ -313,7 +317,7 @@ test('add a second account, use it in a chat, and remove it', async () => {
   await expect(sections.getByRole('button', { name: 'OpenAI' })).toHaveAttribute('aria-current', 'true')
   await expect(page.getByRole('region', { name: 'OpenAI' })).toBeVisible()
   await sections.getByRole('button', { name: 'Local models' }).click()
-  await expect(page.getByRole('region', { name: 'Local models' })).toContainText('Coming later')
+  await expect(page.getByRole('region', { name: 'Local models' })).toContainText('Ollama')
   await sections.getByRole('button', { name: 'Providers' }).click()
   await expect(sections.getByRole('button', { name: 'Anthropic' })).toBeHidden()
   await sections.getByRole('button', { name: 'Providers' }).click()
@@ -383,7 +387,7 @@ test('add a second account, use it in a chat, and remove it', async () => {
   await expect(account('Acme')).toContainText('me@work.example')
   // Even a cancelled sign-in can end the old login.
   const homes = join(dir, 'data/accounts')
-  for (const home of readdirSync(homes)) rmSync(join(homes, home, 'login'))
+  for (const home of readdirSync(homes)) rmSync(join(homes, home, 'login'), { force: true })
   // The finished sign-in is remembered for a moment, and would end this one.
   await page.waitForTimeout(1_500)
   await account('Acme').getByRole('button', { name: 'Sign in again' }).click()
@@ -433,6 +437,7 @@ test('choose a model with the keyboard, and one of three speeds', async () => {
   for (let held = 0; held < 4; held++) await page.keyboard.down('Enter')
   await page.keyboard.up('Enter')
   await expect(page.getByRole('menuitem', { name: 'Opus' })).toBeFocused()
+  await page.keyboard.press('ArrowUp')
   await page.keyboard.press('ArrowUp')
   await expect(page.getByRole('menuitem', { name: 'Sol' })).toBeFocused()
   await page.keyboard.press('ArrowRight')

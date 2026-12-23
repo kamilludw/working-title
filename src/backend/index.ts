@@ -10,6 +10,7 @@ import { Accounts } from './Accounts.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
 import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
+import { findRuntime } from './codex/localModels.ts'
 import { contextHandlers } from './context/handlers.ts'
 import { Drivers } from './Driver.ts'
 import { Exec } from './Exec.ts'
@@ -53,6 +54,9 @@ const handlers = BackendRpc.toLayer(
       SaveSchedule: (schedule) => schedules.save(schedule),
       DeleteSchedule: ({ id }) => schedules.remove(id),
       RunSchedule: ({ id }) => schedules.run(id),
+      PreviewRestore: ({ threadId, itemId }) => threads.previewRestore(threadId, itemId),
+      RestoreFiles: ({ threadId, itemId }) => threads.restoreFiles(threadId, itemId),
+      ForkThread: ({ threadId, itemId }) => threads.forkThread(threadId, itemId),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),
@@ -93,7 +97,11 @@ const DriverLive =
     ? fakeDriver.layer
     : Layer.effect(
         Drivers,
-        Effect.all({ codex: CodexDriver.make, claude: ClaudeDriver.make(join(dataDir, 'bridge')) }),
+        Effect.all({
+          codex: CodexDriver.make(null),
+          claude: ClaudeDriver.make(join(dataDir, 'bridge')),
+          local: CodexDriver.make(findRuntime()),
+        }),
       ).pipe(Layer.provide(AgentProcesses.layer(join(dataDir, 'agents'))))
 /** Tests must not run the startup files of the user's shell. */
 const EnvLive = driver === 'fake' ? Layer.sync(LoginEnv, () => process.env as Env) : LoginEnv.layer

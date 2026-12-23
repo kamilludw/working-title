@@ -13,15 +13,19 @@ export type AccountId = typeof AccountId.Type
 /** Has the conversations of a login that is no longer there. */
 export const NOBODY = AccountId.make('nobody')
 
-export const Provider = Schema.Literals(['codex', 'claude'])
+export const Provider = Schema.Literals(['codex', 'claude', 'local'])
+/** `local` is Codex too, but with a model that runs on this computer. */
 export type Provider = typeof Provider.Type
-export const PROVIDER_NAMES: Record<Provider, string> = { codex: 'Codex', claude: 'Claude' }
+export const PROVIDER_NAMES: Record<Provider, string> = { codex: 'Codex', claude: 'Claude', local: 'Local' }
+/** Those that need a sign-in. */
+export const HostedProvider = Schema.Literals(['codex', 'claude'])
+export type HostedProvider = typeof HostedProvider.Type
 
 /** One sign-in to an agent. */
 export const Account = Schema.Struct({
   id: AccountId,
   provider: Provider,
-  /** `own` is the login the user's own CLI uses; the app never changes it. `added` lives in a folder of the app's. */
+  /** `own` is the login the user's own CLI uses; the app never changes it. `added` lives in a folder of the app's, as does that of `local`. */
   kind: Schema.Literals(['own', 'added']),
   name: Schema.String,
 })
@@ -174,11 +178,12 @@ export type Workspace = typeof Workspace.Type
 export const ItemStatus = Schema.Literals(['running', 'completed', 'failed', 'declined', 'interrupted'])
 export type ItemStatus = typeof ItemStatus.Type
 
-export const FileChange = Schema.Struct({
+export const PathChange = Schema.Struct({
   path: Schema.String,
   kind: Schema.Literals(['add', 'delete', 'update']),
-  diff: Schema.String,
 })
+export type PathChange = typeof PathChange.Type
+export const FileChange = Schema.Struct({ ...PathChange.fields, diff: Schema.String })
 
 export const ItemContent = Schema.Union([
   Schema.TaggedStruct('UserMessage', { text: Schema.String }),
@@ -188,6 +193,11 @@ export const ItemContent = Schema.Union([
   Schema.TaggedStruct('FileChange', { changes: Schema.Array(FileChange) }),
   Schema.TaggedStruct('Tool', { name: Schema.String, input: Schema.String, output: Schema.String }),
   Schema.TaggedStruct('Notice', { text: Schema.String }),
+  /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
+  Schema.TaggedStruct('FilesRestored', {
+    to: Schema.NullOr(Schema.String),
+    changes: Schema.Array(PathChange),
+  }),
 ])
 export type ItemContent = typeof ItemContent.Type
 

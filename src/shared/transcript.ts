@@ -22,6 +22,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Tool':
       return { ...content, output: clip(content.output + delta) }
     case 'FileChange':
+    case 'FilesRestored':
       return content
   }
 }
@@ -63,5 +64,7 @@ export const CLEARED = 'Claude no longer sees the messages above.'
 export const toHandOver = (items: ReadonlyArray<Item>) => {
   const cleared = items.findLastIndex(({ content }) => content._tag === 'Notice' && content.text === CLEARED)
   const earlier = items.slice(cleared + 1)
-  return earlier.every(({ content }) => content._tag === 'UserMessage' || content._tag === 'Notice') ? [] : earlier
+  return earlier.every(({ content }) => ['UserMessage', 'Notice', 'FilesRestored'].includes(content._tag))
+    ? []
+    : earlier
 }

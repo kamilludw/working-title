@@ -1,8 +1,18 @@
-import type { Item } from '../shared/domain.ts'
+import type { Item, ItemContent } from '../shared/domain.ts'
 import { toHandOver } from '../shared/transcript.ts'
 
 /** About 15,000 tokens. */
 const MAX_LENGTH = 60_000
+
+const restoredText = ({ changes, to }: Extract<ItemContent, { _tag: 'FilesRestored' }>) =>
+  `The user put the files back as they were before ${to === null ? 'they last did that' : `the message “${to}”`}. Changed by that: ${changes.map(({ path }) => path).join(', ')}`
+
+/** What an agent has to know about the files before its next message, which is the last item. */
+export const restoredSince = (items: ReadonlyArray<Item>) => {
+  const last = items.slice(0, -1).findLastIndex(({ content }) => content._tag === 'UserMessage')
+  const all = items.slice(last + 1).flatMap(({ content }) => (content._tag === 'FilesRestored' ? [content] : []))
+  return all.length === 0 ? null : `<files_restored>\n${all.map(restoredText).join('\n')}\n</files_restored>`
+}
 
 const lineFor = ({ content, status }: Item): string | null => {
   const outcome = status === 'completed' ? '' : ` (${status})`
@@ -17,6 +27,8 @@ const lineFor = ({ content, status }: Item): string | null => {
       return `Agent changed${outcome}: ${content.changes.map(({ path }) => path).join(', ')}`
     case 'Tool':
       return `Agent used${outcome}: ${content.name}`
+    case 'FilesRestored':
+      return restoredText(content)
     case 'Reasoning':
     case 'Notice':
       return null

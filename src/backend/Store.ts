@@ -107,6 +107,10 @@ const migrations = SqliteMigrator.fromRecord({
       "on" INTEGER NOT NULL, since INTEGER NOT NULL
     )`
   }),
+  '0013_local_models': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`INSERT INTO accounts VALUES ('local', 'local', 'added', 'This computer')`
+  }),
 })
 
 /** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */

@@ -302,7 +302,7 @@ export const ThreadView = ({
         <div role="log" aria-label="Transcript" className="mx-auto max-w-3xl space-y-4 px-5 py-6">
           {AsyncResult.isFailure(result) && <p className="text-bad">Could not load this thread. Restart the app.</p>}
           {transcript?.items.map((item) => (
-            <ItemView key={item.id} item={item} />
+            <ItemView key={item.id} item={item} threadId={thread.id} working={isActive(thread.state)} />
           ))}
           {transcript?.approvals.map((approval) => (
             <ApprovalCard

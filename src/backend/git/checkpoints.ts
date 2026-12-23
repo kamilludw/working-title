@@ -2,7 +2,7 @@ import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
-import type { FileChange, ItemId, ThreadId } from '../../shared/domain.ts'
+import type { ItemId, PathChange, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { git, tryGit } from './git.ts'
 
@@ -79,7 +79,7 @@ const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message
   return { root, commit: stdout.trim() }
 })
 
-const KINDS: Readonly<Record<string, (typeof FileChange.Type)['kind']>> = { A: 'add', D: 'delete' }
+const KINDS: Readonly<Record<string, PathChange['kind']>> = { A: 'add', D: 'delete' }
 const changesBetween = Effect.fnUntraced(function* (root: string, from: string, to: string) {
   const fields = paths(yield* git(['diff', '--no-renames', '--name-status', '-z', from, to], { cwd: root }))
   return fields.flatMap((path, index) =>

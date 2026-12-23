@@ -3,13 +3,14 @@ import { Context, Effect, RcMap, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
-import type { Home, ProviderDriver, ProviderEvent, Session } from '../Driver.ts'
+import type { Home, ProviderDriver, ProviderError, ProviderEvent, Session } from '../Driver.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import * as AppServer from './AppServer.ts'
 import { introFor, type ThreadParams, threadParams, translateServers } from './config.ts'
+import { catalogOf, type Runtime } from './localModels.ts'
 import { listModels, turnSettings } from './models.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
 import { listSkills, messageInput } from './skills.ts'
@@ -32,7 +33,7 @@ export const openSession = Effect.fnUntraced(function* (
   intro: ReadonlyArray<string> = [],
 ) {
   const scope = yield* Effect.scope
-  yield* requireSignIn(server)
+  if (!('model_provider' in params.config)) yield* requireSignIn(server)
 
   const startThread = (config: ThreadParams['config']) =>
     resume === null
@@ -164,7 +165,8 @@ export const openSession = Effect.fnUntraced(function* (
   } satisfies Session
 })
 
-export const make = Effect.gen(function* () {
+/** `findRuntime` is where to find models on this computer. Null: the models are OpenAI's. */
+export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runtime, ProviderError> | null) {
   const env = yield* LoginEnv
   // Not the scope this is made in, or every process would live as long as the app.
   const services = Context.pick(
@@ -202,6 +204,7 @@ export const make = Effect.gen(function* () {
 
   return {
     models: Effect.fn('CodexDriver.models')(function* (cwd, home) {
+      if (findRuntime) return catalogOf(yield* findRuntime)
       return yield* listModels(yield* projectServer(cwd, home), cwd)
     }, Effect.scoped),
     skills: Effect.fn('CodexDriver.skills')(function* (cwd, home) {
@@ -209,18 +212,24 @@ export const make = Effect.gen(function* () {
       return skills.map(({ description, name }) => ({ name, description }))
     }, Effect.scoped),
     start: Effect.fn('CodexDriver.start')(function* ({ cwd, grants, home, permission, resume }) {
+      const runtime = findRuntime && (yield* findRuntime)
       const { context, mcp } = yield* load(cwd)
       // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
       // and what was allowed "for this session" survive a change to a stricter permission.
       const server = yield* startServer(cwd, home, mcp.needs)
-      const params = threadParams(cwd, context, mcp, permission, grants)
+      const params = threadParams(cwd, context, mcp, permission, grants, runtime)
       const intro = introFor(context.memoryDir, permission, grants)
       return yield* openSession(server, params, resume, mcp.notices, intro)
     }),
     status: Effect.fn('CodexDriver.status')(function* (home) {
+      if (findRuntime) {
+        const { models, name } = yield* findRuntime
+        return { _tag: 'SignedIn', as: `${name}: ${models.join(', ')}` } as const
+      }
       return yield* readStatus(yield* RcMap.get(servers, accountKey(home)))
     }, Effect.scoped),
     usage: Effect.fn('CodexDriver.usage')(function* (home) {
+      if (findRuntime) return []
       return yield* readUsage(yield* RcMap.get(servers, accountKey(home)))
     }, Effect.scoped),
     // Not on a running server: that one would keep the login it started with.

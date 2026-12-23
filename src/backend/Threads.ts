@@ -30,6 +30,7 @@ import {
   isActive,
   NEW_THREAD,
   NOBODY,
+  type PathChange,
   type Permission,
   type Place,
   type Project,
@@ -50,7 +51,9 @@ import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
-import { handOver } from './handOver.ts'
+import { Exec } from './Exec.ts'
+import { forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
+import { handOver, restoredSince } from './handOver.ts'
 import { Memory } from './Memory.ts'
 import { Store, type ThreadRow } from './Store.ts'
 
@@ -83,11 +86,16 @@ export class Threads extends Context.Service<
     readonly addProject: (path: string) => Effect.Effect<Project, Rejected>
     /** Only in the app: the folder keeps its own name. */
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void, Rejected>
-    /** With its threads. Never touches the folder. */
+    /** With its threads. Never touches the files in the folder. */
     readonly deleteProject: (id: ProjectId) => Effect.Effect<void, Rejected>
     readonly createThread: (projectId: ProjectId) => Effect.Effect<Thread, Rejected>
     readonly renameThread: (id: ThreadId, title: string) => Effect.Effect<void, Rejected>
     readonly deleteThread: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /** What going back to before a message would do to the files. */
+    readonly previewRestore: (id: ThreadId, message: ItemId) => Effect.Effect<ReadonlyArray<PathChange>, Rejected>
+    readonly restoreFiles: (id: ThreadId, message: ItemId) => Effect.Effect<void, Rejected>
+    /** A new thread with what came before a message. */
+    readonly forkThread: (id: ThreadId, message: ItemId) => Effect.Effect<Thread, Rejected>
     readonly configureThread: (id: ThreadId, account: AccountId, settings: Settings) => Effect.Effect<void, Rejected>
     readonly setPermission: (id: ThreadId, permission: Permission) => Effect.Effect<void, Rejected>
     readonly findProject: (id: ProjectId) => Effect.Effect<Project, Rejected>
@@ -114,6 +122,7 @@ export class Threads extends Context.Service<
       const drivers = yield* Drivers
       const accounts = yield* Accounts
       const memory = yield* Memory
+      const exec = yield* Exec
       const scope = yield* Effect.scope
       const opening = yield* Semaphore.make(1)
       /** So that nothing is added to a project, or its folder again, while it is being deleted. */
@@ -372,7 +381,17 @@ export class Threads extends Context.Service<
               _tag: 'Notice',
               text: `${accountLabel(account, yield* accounts.all)} takes over. It gets the messages above, but not what commands and tools returned.`,
             })
-          const before = [history, isNew ? null : news].filter((text) => text !== null)
+          const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
+          // Undo is not worth holding up the message for.
+          if (message)
+            yield* saveCheckpoint(cwd, row.id, message.id).pipe(
+              Effect.provideService(Exec, exec),
+              Effect.timeout('10 seconds'),
+              Effect.catchCause((cause) => Effect.logWarning('no checkpoint', cause)),
+            )
+          if (thread.stopRequested) return yield* endTurn(thread, null)
+          const restored = history === null ? restoredSince(thread.transcript.items) : null
+          const before = [history, restored, isNew ? null : news].filter((text) => text !== null)
           yield* session.sendTurn(text, settings, before)
           yield* saveRow(thread, { memorySeen: seen })
           if (thread.stopRequested) yield* session.interrupt
@@ -414,6 +433,13 @@ export class Threads extends Context.Service<
           yield* saveRow(thread, {})
           yield* patchThread(old.id, changes)
         })
+
+      /** Nobody waits for it, and git cleans up nothing before that. */
+      const forget = (folder: string, ids: ReadonlyArray<ThreadId>) =>
+        Effect.forEach(ids, (id) => forgetCheckpoints(folder, id)).pipe(
+          Effect.provideService(Exec, exec),
+          Effect.catchCause((cause) => Effect.logWarning('checkpoints stay', cause)),
+        )
 
       const waitUntilFree = Effect.fnUntraced(function* (account: AccountId) {
         for (let over = held.get(account); over; over = held.get(account)) yield* Deferred.await(over)
@@ -503,6 +529,56 @@ export class Threads extends Context.Service<
           return thread
         }, projects.withPermit),
 
+        previewRestore: Effect.fn('Threads.previewRestore')(function* (id, message) {
+          const { row } = yield* open(id)
+          const cwd = yield* folderOf({ projectId: row.projectId, threadId: id })
+          return yield* previewRestore(cwd, id, message).pipe(Effect.provideService(Exec, exec))
+        }),
+
+        restoreFiles: Effect.fn('Threads.restoreFiles')(function* (id, message) {
+          const thread = yield* open(id)
+          const item = thread.transcript.items.find((item) => item.id === message)
+          if (item?.content._tag !== 'UserMessage' && item?.content._tag !== 'FilesRestored') return yield* gone
+          const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: id })
+          for (const other of SubscriptionRef.getUnsafe(workspace).threads)
+            if (isActive(other.state) && (yield* folderOf({ projectId: other.projectId, threadId: other.id })) === cwd)
+              return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
+          const before = stateOf(id)
+          if (!(yield* claim(id))) return yield* new Rejected({ message: 'This thread is still working.' })
+          const undo = ItemId.make(randomUUID())
+          yield* restoreCheckpoint(cwd, id, message, undo).pipe(
+            Effect.provideService(Exec, exec),
+            Effect.flatMap((changes) => {
+              const to = item.content._tag === 'UserMessage' ? titleFrom(item.content.text) : null
+              return putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } })
+            }),
+            Effect.ensuring(setState(id, before)),
+          )
+        }),
+
+        forkThread: Effect.fn('Threads.forkThread')(function* (id, message) {
+          const { row, transcript } = yield* open(id)
+          const index = transcript.items.findIndex((item) => item.id === message)
+          if (index < 0) return yield* gone
+          const fork = {
+            ...row,
+            id: ThreadId.make(randomUUID()),
+            title: `${row.title} · fork`,
+            // The agent's own conversation can't be cut. It gets the messages as if from another agent.
+            providerThreadId: null,
+            providerThreadOf: null,
+            context: null,
+            memorySeen: null,
+            worktree: null,
+          }
+          yield* store.saveThread(fork)
+          yield* store.saveItems(fork.id, transcript.items.slice(0, index).map(interruptIfRunning))
+          const { memorySeen: _, providerThreadId: __, ...shown } = fork
+          const thread: Thread = { ...shown, state: { _tag: 'Idle' } }
+          yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
+          return thread
+        }, projects.withPermit),
+
         renameProject: Effect.fn('Threads.renameProject')(function* (id, input) {
           const name = yield* nameFrom(input)
           yield* findProject(id)
@@ -522,18 +598,21 @@ export class Threads extends Context.Service<
 
         deleteThread: Effect.fn('Threads.deleteThread')(function* (id) {
           const thread = yield* open(id)
+          const { path } = yield* findProject(thread.row.projectId)
           yield* Effect.gen(function* () {
             // First, so that nothing can start or show the thread any more.
             live.delete(id)
             yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: w.threads.filter((t) => t.id !== id) }))
             yield* Scope.close(thread.scope, Exit.void)
             yield* store.deleteThread(id)
+            yield* Effect.forkIn(forget(path, [id]), scope)
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
         }),
 
         deleteProject: Effect.fn('Threads.deleteProject')(
           function* (id) {
-            yield* findProject(id)
+            const { path } = yield* findProject(id)
+            const ids = SubscriptionRef.getUnsafe(workspace).threads.flatMap((t) => (t.projectId === id ? [t.id] : []))
             const deleted = [...live.values()].filter(({ row }) => row.projectId === id)
             for (const thread of deleted) {
               live.delete(thread.row.id)
@@ -546,6 +625,7 @@ export class Threads extends Context.Service<
               threads: w.threads.filter((thread) => thread.projectId !== id),
             }))
             yield* store.deleteProject(id)
+            yield* Effect.forkIn(forget(path, ids), scope)
             // Agents may take seconds to stop. Nobody has to wait for that.
             for (const thread of deleted) yield* Effect.forkIn(Scope.close(thread.scope, Exit.void), scope)
           },
