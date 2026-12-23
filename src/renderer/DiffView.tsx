@@ -1,0 +1,317 @@
+import { standardKeymap } from '@codemirror/commands'
+import { LanguageDescription, type LanguageSupport } from '@codemirror/language'
+import { languages } from '@codemirror/language-data'
+import { getOriginalDoc, originalDocChangeEffect, uncollapseUnchanged, unifiedMergeView } from '@codemirror/merge'
+import { ChangeSet, EditorState, StateEffect, StateField, Text } from '@codemirror/state'
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  keymap,
+  lineNumbers,
+  showTooltip,
+  WidgetType,
+} from '@codemirror/view'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { codeTheme } from './codeTheme.ts'
+import { IconButton } from './Icon.tsx'
+import { findQuote, isWritten, type ReviewComment } from './review.ts'
+
+const toText = (content: string) => Text.of(content.split(/\r\n?|\n/))
+
+/** The smallest single change from one text to the other, so that the rest of the view stays as it is. */
+const changeFrom = (old: Text, now: Text) => {
+  const [a, b] = [old.toString(), now.toString()]
+  const shortest = Math.min(a.length, b.length)
+  let start = 0
+  while (start < shortest && a[start] === b[start]) start++
+  let end = 0
+  while (end < shortest - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+  if (start === a.length && start === b.length) return null
+  return ChangeSet.of({ from: start, to: a.length - end, insert: b.slice(start, b.length - end) }, a.length)
+}
+
+/** Room under a line for what React renders into `element`. */
+class Below extends WidgetType {
+  readonly element: HTMLElement
+  constructor(element: HTMLElement) {
+    super()
+    this.element = element
+  }
+  override eq(other: Below) {
+    return other.element === this.element
+  }
+  toDOM() {
+    return this.element
+  }
+  override ignoreEvent() {
+    return true
+  }
+}
+const setBelow = StateEffect.define<ReadonlyArray<{ readonly line: number; readonly element: HTMLElement }>>()
+const below = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update: (now, { changes, effects, newDoc }) =>
+    effects.reduce(
+      (decorations, effect) =>
+        effect.is(setBelow)
+          ? Decoration.set(
+              effect.value.map(({ element, line }) =>
+                Decoration.widget({ widget: new Below(element), block: true, side: 1 }).range(newDoc.line(line).to),
+              ),
+              true,
+            )
+          : decorations,
+      now.map(changes),
+    ),
+  provide: (field) => EditorView.decorations.from(field),
+})
+
+/** Opens the unchanged lines around `line`, or what is below it would stay hidden. */
+const reveal = (view: EditorView, line: number) => {
+  const at = view.state.doc.line(line).from
+  for (const set of view.state.facet(EditorView.decorations)) {
+    if (typeof set === 'function') continue
+    set.between(at, at, (from, to, { spec }) => {
+      if (spec.block && to > from) view.dispatch({ effects: uncollapseUnchanged.of(from) })
+    })
+  }
+}
+
+const theme = EditorView.theme({
+  '&.cm-merge-b .cm-changedLine, &.only-added .cm-line': {
+    backgroundColor: 'color-mix(in srgb, var(--good) 13%, transparent)',
+  },
+  '.cm-deletedChunk, &.only-removed .cm-line': {
+    backgroundColor: 'color-mix(in srgb, var(--bad) 11%, transparent)',
+  },
+  '.cm-deletedChunk': { paddingLeft: '6px' },
+  '&.cm-merge-b .cm-changedText': { background: 'color-mix(in srgb, var(--good) 28%, transparent)' },
+  '& .cm-deletedChunk .cm-deletedText': { background: 'color-mix(in srgb, var(--bad) 26%, transparent)' },
+  '.cm-insertedLine, .cm-deletedLine, .cm-deletedLine del': { textDecoration: 'none' },
+  '&.cm-merge-b .cm-changedLineGutter': { background: 'var(--good)' },
+  '& .cm-deletedLineGutter': { background: 'var(--bad)' },
+  '& .cm-collapsedLines': {
+    background: 'var(--panel)',
+    color: 'var(--muted)',
+    fontFamily: 'system-ui, sans-serif',
+    fontSize: '11px',
+    padding: '3px 8px 3px 12px',
+  },
+  '&.commentable .cm-lineNumbers .cm-gutterElement': { cursor: 'pointer' },
+  '&.commentable .cm-lineNumbers .cm-gutterElement:hover': { color: 'var(--accent)', textDecoration: 'underline' },
+})
+
+/** Fetches the highlighter that belongs to a file name. Undefined until then, null when there is none. */
+const useLanguage = (path: string) => {
+  const [language, setLanguage] = useState<LanguageSupport | null>()
+  useEffect(() => {
+    let current = true
+    const found = LanguageDescription.matchFilename(languages, path.slice(path.lastIndexOf('/') + 1))
+    const loaded = found ? found.load().catch(() => null) : Promise.resolve(null)
+    void loaded.then((support) => current && setLanguage(support))
+    return () => {
+      current = false
+    }
+  }, [path])
+  return language
+}
+
+export interface Review {
+  readonly comments: ReadonlyArray<ReviewComment>
+  readonly add: (comment: Pick<ReviewComment, 'line' | 'quote'>) => void
+  readonly change: (id: string, change: Partial<Pick<ReviewComment, 'line' | 'text'>>) => void
+  readonly remove: (id: string) => void
+}
+
+const CommentBox = ({
+  comment,
+  review,
+  onDone,
+}: {
+  readonly comment: ReviewComment
+  readonly review: Review
+  readonly onDone: () => void
+}) => (
+  <div className="flex items-start gap-1 border-y border-line bg-panel py-1 pr-1 pl-2 font-sans">
+    <textarea
+      aria-label="Comment"
+      placeholder="Comment for the agent"
+      className="field-sizing-content min-h-7 min-w-0 flex-1 resize-none rounded border border-line bg-bg px-2 py-1 text-xs"
+      value={comment.text}
+      onChange={(event) => review.change(comment.id, { text: event.target.value })}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return
+        if (event.key !== 'Escape' && !(event.key === 'Enter' && (event.metaKey || event.ctrlKey))) return
+        event.preventDefault()
+        onDone()
+      }}
+      onBlur={() => !isWritten(comment) && review.remove(comment.id)}
+    />
+    <IconButton icon="trash" label="Delete comment" onClick={() => review.remove(comment.id)} />
+  </div>
+)
+
+/** What changed in one file, as one text. A side that is null wasn't there. */
+const LoadedDiff = ({
+  after,
+  before,
+  language,
+  path,
+  review,
+  isFile,
+}: {
+  readonly path: string
+  readonly before: string | null
+  readonly after: string | null
+  readonly language: LanguageSupport | null
+  /** Null where there is no chat to comment to. */
+  readonly review: Review | null
+  /** Whether `after` is the file as it is now, so that its line numbers count. */
+  readonly isFile: boolean
+}) => {
+  const parent = useRef<HTMLDivElement>(null)
+  const [view, setView] = useState<EditorView | null>(null)
+  const elements = useRef(new Map<string, HTMLElement>())
+  const latest = useRef(review)
+  latest.current = review
+
+  useLayoutEffect(() => {
+    /** Comments on the selected lines, or on `line` when that is none of them. */
+    const comment = ({ state }: EditorView, line?: number) => {
+      const { from, to } = state.selection.main
+      let [first, last] = [state.doc.lineAt(from).number, state.doc.lineAt(to).number]
+      if (line !== undefined && (from === to || line < first || line > last)) first = last = line
+      // Selecting whole lines ends at the start of the next.
+      else if (last > first && state.doc.line(last).from === to) last--
+      const quote = state.sliceDoc(state.doc.line(first).from, state.doc.line(last).to)
+      latest.current?.add({ line: first, quote })
+      return true
+    }
+    const button = (view: EditorView) => {
+      const dom = document.createElement('button')
+      dom.type = 'button'
+      dom.textContent = 'Comment'
+      dom.className = 'px-2 py-0.5 text-xs'
+      dom.onmousedown = (event) => event.preventDefault()
+      dom.onclick = () => comment(view)
+      return { dom }
+    }
+    const created = new EditorView({
+      parent: parent.current as HTMLElement,
+      state: EditorState.create({
+        doc: toText(after ?? before ?? ''),
+        extensions: [
+          EditorState.readOnly.of(true),
+          EditorView.editable.of(false),
+          EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': `Diff of ${path}` }),
+          EditorView.lineWrapping,
+          lineNumbers(
+            latest.current
+              ? {
+                  domEventHandlers: {
+                    mousedown: (view, { from }, event) =>
+                      (event as MouseEvent).button === 0 && comment(view, view.state.doc.lineAt(from).number),
+                  },
+                }
+              : {},
+          ),
+          latest.current
+            ? [
+                EditorView.editorAttributes.of({ class: 'commentable' }),
+                keymap.of([{ key: 'Enter', run: (view) => comment(view) }, ...standardKeymap]),
+                showTooltip.compute(['selection'], ({ selection: { main } }) =>
+                  main.empty ? null : { pos: main.head, above: main.head < main.anchor, create: button },
+                ),
+              ]
+            : [],
+          before !== null && after !== null
+            ? unifiedMergeView({
+                original: toText(before),
+                mergeControls: false,
+                collapseUnchanged: { margin: 3, minSize: 5 },
+                diffConfig: { scanLimit: 1_000, timeout: 200 },
+              })
+            : EditorView.editorAttributes.of({ class: after === null ? 'only-removed' : 'only-added' }),
+          below,
+          language ?? [],
+          theme,
+          codeTheme,
+        ],
+      }),
+    })
+    setView(created)
+    return () => created.destroy()
+  }, [])
+
+  const text = toText(after ?? before ?? '')
+  const lines = review?.comments.length ? text.toJSON() : []
+  const placed = review?.comments.map((comment) => {
+    const element = elements.current.get(comment.id) ?? document.createElement('div')
+    elements.current.set(comment.id, element)
+    const found = findQuote(lines, comment)
+    return { comment, element, found, line: found ?? Math.min(comment.line, text.lines) }
+  })
+
+  useLayoutEffect(() => {
+    if (!view) return
+    const changes = changeFrom(view.state.doc, text)
+    const original = before !== null && after !== null ? changeFrom(getOriginalDoc(view.state), toText(before)) : null
+    if (changes || original)
+      view.dispatch({
+        ...(changes && { changes }),
+        effects: original ? [originalDocChangeEffect(view.state, original)] : [],
+      })
+  }, [view, before, after])
+
+  const places = placed?.map(({ comment, line }) => `${comment.id} ${line}`).join()
+  useLayoutEffect(() => {
+    if (!view || !placed) return
+    for (const { line } of placed) reveal(view, line)
+    view.dispatch({
+      effects: setBelow.of(
+        placed.map(({ comment, element, line }) => {
+          // A comment is under the last of its lines.
+          const last = Math.min(line + comment.quote.split('\n').length - 1, view.state.doc.lines)
+          return { line: last, element }
+        }),
+      ),
+    })
+    const sizes = new ResizeObserver(() => view.requestMeasure())
+    for (const { element } of placed) sizes.observe(element)
+    placed
+      .find(({ comment }) => comment.text === '')
+      ?.element.querySelector('textarea')
+      ?.focus()
+    return () => sizes.disconnect()
+  }, [view, places])
+
+  // The agent may have moved the lines since.
+  useEffect(() => {
+    if (!isFile) return
+    for (const { comment, found } of placed ?? [])
+      if (found !== null && found !== comment.line) review?.change(comment.id, { line: found })
+  }, [isFile, places])
+
+  return (
+    <div ref={parent}>
+      {review &&
+        placed?.map(({ comment, element }) =>
+          createPortal(
+            <CommentBox comment={comment} review={review} onDone={() => view?.focus()} />,
+            element,
+            comment.id,
+          ),
+        )}
+    </div>
+  )
+}
+
+export const DiffView = (props: Omit<Parameters<typeof LoadedDiff>[0], 'language'>) => {
+  const { after, before, path } = props
+  const language = useLanguage(path)
+  // Waiting is hardly ever noticeable, and highlighting afterwards would leave out the removed lines.
+  if (language === undefined) return null
+  return <LoadedDiff key={`${before === null} ${after === null}`} {...props} language={language} />
+}

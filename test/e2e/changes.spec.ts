@@ -1,0 +1,163 @@
+import { chmodSync, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Page } from '@playwright/test'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const file = (page: Page, name: string) => page.getByRole('button', { name, expanded: false })
+const lines = (count: number, change: (line: number) => string = String) =>
+  `${Array.from({ length: count }, (_, index) => change(index + 1)).join('\n')}\n`
+/** With something of every kind to see. */
+const prepare = (hearthside: Hearthside) => {
+  hearthside.write(
+    'src/cart.ts',
+    lines(60, (n) => `export const price${n} = ${n} // cents`),
+  )
+  hearthside.write('old.txt', 'old\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Second')
+  hearthside.write(
+    'src/cart.ts',
+    lines(60, (n) =>
+      n === 30 ? 'export const total = (all: number[]) => all.length' : `export const price${n} = ${n} // cents`,
+    ),
+  )
+  hearthside.write('src/new/basket.ts', 'export class Basket {\n  items = ["milk"]\n}\n')
+  rmSync(join(hearthside.project, 'old.txt'))
+}
+
+test('review the changes, comment on them and hand that to the chat', async ({ hearthside }) => {
+  const { page } = hearthside
+  prepare(hearthside)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(panel).toContainText('main')
+  await expect(panel.getByRole('listitem')).toHaveCount(3)
+  await expect(panel).toContainText('3 files+4−2')
+  await file(page, 'cart.ts').click()
+  const diff = panel.getByLabel('Diff of src/cart.ts')
+  await expect(diff).toContainText('export const total')
+  await expect(diff).toContainText('26 unchanged lines')
+  await expect(diff.locator('.cm-deletedChunk')).toContainText('price30')
+  await file(page, 'basket.ts').click()
+  await expect(panel.getByLabel('Diff of src/new/basket.ts')).toContainText('milk')
+
+  // On the line whose number is clicked.
+  await panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: /^30$/ }).click()
+  await page.keyboard.type('Add them up')
+  // On the selected lines, with the keyboard.
+  await panel.getByLabel('Diff of src/new/basket.ts').getByText('milk').click()
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Start empty')
+  await expect(panel).toContainText('2 comments')
+
+  // The agent moves the line. What was open stays open, and the comment follows.
+  hearthside.write(
+    'src/cart.ts',
+    `// Prices\n${lines(60, (n) => (n === 30 ? 'export const total = (all: number[]) => all.length' : `export const price${n} = ${n} // cents`))}`,
+  )
+  await expect(diff).toContainText('// Prices')
+  await hearthside.panel('Changes')
+  await expect(panel).toBeHidden()
+  await hearthside.panel('Changes')
+  await expect(panel.getByRole('textbox', { name: 'Comment', exact: true })).toHaveCount(2)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await panel.getByRole('button', { name: 'Send to chat' }).click()
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(
+    [
+      'Review comments:',
+      '- src/cart.ts:31',
+      '  > export const total = (all: number[]) => all.length',
+      '  Add them up',
+      '- src/new/basket.ts:2-3',
+      '  >   items = ["milk"]',
+      '  > }',
+      '  Start empty',
+    ].join('\n'),
+  )
+})
+
+test('stage, unstage, discard and commit', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  prepare(hearthside)
+  await app.evaluate(({ shell }) => {
+    shell.trashItem = async (path) => process.getBuiltinModule('node:fs').rmSync(path)
+  })
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByRole('button', { name: 'Stage src/cart.ts' }).click()
+  await expect(panel.getByRole('region', { name: 'Staged', exact: true }).getByRole('listitem')).toHaveCount(1)
+  await expect(panel.getByRole('region', { name: 'Not staged' }).getByRole('listitem')).toHaveCount(2)
+
+  // Asks first.
+  await hearthside.answer(1)
+  await panel.getByRole('button', { name: 'Move to Trash src/new/basket.ts' }).click()
+  await hearthside.answer(0)
+  expect(existsSync(join(hearthside.project, 'src/new/basket.ts'))).toBe(true)
+  await panel.getByRole('button', { name: 'Move to Trash src/new/basket.ts' }).click()
+  await expect(panel.getByRole('button', { name: 'Stage src/new/basket.ts' })).toBeHidden()
+  expect(existsSync(join(hearthside.project, 'src/new/basket.ts'))).toBe(false)
+  await panel.getByRole('button', { name: 'Discard old.txt' }).click()
+  await expect(panel.getByRole('button', { name: 'Stage old.txt' })).toBeHidden()
+  expect(existsSync(join(hearthside.project, 'old.txt'))).toBe(true)
+
+  // A hook that refuses, after a while.
+  const hook = join(hearthside.project, '.git/hooks/pre-commit')
+  writeFileSync(hook, '#!/bin/sh\necho checking\nsleep 1\necho "too expensive"\nexit 1\n')
+  chmodSync(hook, 0o755)
+  await panel.getByLabel('Commit message').fill('Sum the cart')
+  await panel.getByLabel('Commit message').press('Meta+Enter')
+  await expect(panel.getByRole('region', { name: 'Git' })).toContainText('Committing…')
+  await expect(panel.getByRole('region', { name: 'Git' })).toContainText('checking')
+  await expect(panel.getByRole('region', { name: 'Git' })).toContainText('Git refused')
+  await expect(panel.getByRole('region', { name: 'Git' })).toContainText('too expensive')
+  await expect(panel.getByLabel('Commit message')).toHaveValue('Sum the cart')
+  await panel.getByRole('button', { name: 'Commit 1' }).click()
+  await expect(panel.getByRole('button', { name: 'Unstage src/cart.ts' })).toBeDisabled()
+  await panel.getByRole('button', { name: 'Stop' }).click()
+  await expect(panel.getByRole('region', { name: 'Git' })).toBeHidden()
+  rmSync(hook)
+  await panel.getByRole('button', { name: 'Commit 1' }).click()
+  await expect(panel).toContainText('No changes')
+  await expect(panel.getByLabel('Commit message')).toHaveValue('')
+  expect(hearthside.git('log', '-1', '--format=%s')).toBe('Sum the cart')
+
+  await panel.getByLabel('Amend').check()
+  await expect(panel.getByLabel('Commit message')).toHaveValue('Sum the cart')
+  await panel.getByLabel('Commit message').fill('Total')
+  await panel.getByRole('button', { name: 'Amend' }).click()
+  await expect(panel.getByLabel('Amend')).not.toBeChecked()
+  expect(hearthside.git('log', '--format=%s')).toBe('Total\nSecond\nFirst')
+})
+
+test('push a branch, and see all of it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const server = join(hearthside.home, 'server.git')
+  hearthside.git('init', '-q', '--bare', '-b', 'main', server)
+  hearthside.git('remote', 'add', 'origin', server)
+  hearthside.git('push', '-qu', 'origin', 'main')
+  hearthside.git('checkout', '-qb', 'feature')
+  prepare(hearthside)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByRole('button', { name: 'Push' }).click()
+  await expect(panel.getByRole('img', { name: '0 ahead, 0 behind origin/feature' })).toBeVisible()
+  expect(hearthside.git('rev-parse', 'origin/feature')).toBe(hearthside.git('rev-parse', 'HEAD'))
+  await panel.getByRole('button', { name: 'Whole branch' }).click()
+  await expect(panel.getByRole('img', { name: '1 ahead, 0 behind origin/main' })).toBeVisible()
+  await expect(panel.getByRole('listitem')).toHaveCount(2)
+})
+
+test('stays quick and in place with thousands of files', async ({ hearthside }) => {
+  const { page } = hearthside
+  for (let n = 1; n <= 5_000; n++) hearthside.write(`many/file${String(n).padStart(4, '0')}.ts`, `${n}\n`)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(panel).toContainText('5,000 files')
+  const scroller = panel.locator('[data-scroller]')
+  await scroller.evaluate((element) => element.scrollTo({ top: 70_000 }))
+  await expect(panel.getByRole('button', { name: 'file2505.ts' }).first()).toBeVisible()
+  hearthside.write('README.md', '# Changed\n')
+  await expect(panel).toContainText('5,001 files')
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(70_000)
+})

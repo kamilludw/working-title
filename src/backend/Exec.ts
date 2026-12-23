@@ -14,6 +14,8 @@ export interface ExecOptions {
   readonly env?: Readonly<Record<string, string>>
   /** In milliseconds. 30 seconds unless said otherwise. */
   readonly timeout?: number
+  /** Gets what it prints as it comes, both kinds, for tools that take long. */
+  readonly onOutput?: (text: string) => void
 }
 
 const MAX_OUTPUT = 64 * 1024 * 1024
@@ -35,7 +37,7 @@ export class Exec extends Context.Service<
     Effect.gen(function* () {
       const env = yield* LoginEnv
       return Exec.of({
-        run: (command, args, { cwd, env: extra, input, timeout = 30_000 }) =>
+        run: (command, args, { cwd, env: extra, input, onOutput, timeout = 30_000 }) =>
           Effect.callback<Output, Rejected>((resume) => {
             const child = execFile(
               command,
@@ -53,6 +55,10 @@ export class Exec extends Context.Service<
                 resume(new Rejected({ message: `${command} ${why}` }))
               },
             )
+            if (onOutput) {
+              child.stdout?.on('data', onOutput)
+              child.stderr?.on('data', onOutput)
+            }
             // It may end without reading everything.
             child.stdin?.on('error', () => {})
             child.stdin?.end(input ?? '')

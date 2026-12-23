@@ -1,4 +1,120 @@
-import { RpcGroup } from 'effect/rpc'
+import { Schema } from 'effect'
+import { Rpc, RpcGroup } from 'effect/rpc'
+import { Place } from '../domain.ts'
+import { Rejected } from '../rejected.ts'
+
+/** The full hash of a commit. */
+export const Commit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40,64}$/)).pipe(Schema.brand('Commit'))
+export type Commit = typeof Commit.Type
+
+/** What a change is a change from. */
+export const Comparison = Schema.Union([
+  /** What a commit would take: from the last commit to what is staged. */
+  Schema.TaggedStruct('Staged', {}),
+  /** From what is staged to the files. */
+  Schema.TaggedStruct('Unstaged', {}),
+  /** From where the branch started to the files. */
+  Schema.TaggedStruct('SinceBase', { commit: Commit }),
+])
+export type Comparison = typeof Comparison.Type
+
+/** Paths are relative to the top folder of the repo. */
+export const ChangedFile = Schema.Struct({
+  path: Schema.String,
+  /** What it was called before. */
+  from: Schema.NullOr(Schema.String),
+  status: Schema.Literals(['added', 'modified', 'deleted', 'renamed', 'untracked', 'conflicted']),
+  submodule: Schema.Boolean,
+  /** How many lines. Null when git doesn't count them, as in a binary file. */
+  lines: Schema.NullOr(Schema.Struct({ added: Schema.Number, removed: Schema.Number })),
+})
+export type ChangedFile = typeof ChangedFile.Type
+
+/** How many commits a branch and another one don't share. */
+export const Distance = Schema.Struct({ from: Schema.String, ahead: Schema.Number, behind: Schema.Number })
+export type Distance = typeof Distance.Type
+
+export const Repository = Schema.TaggedStruct('Repository', {
+  /** Null when a commit is checked out instead. */
+  branch: Schema.NullOr(Schema.String),
+  /** Null before the first one. */
+  commit: Schema.NullOr(Commit),
+  /** The message of that commit. */
+  message: Schema.String,
+  /** Null when the branch isn't on a server, or no longer. */
+  upstream: Schema.NullOr(Distance),
+  /** What the branch is meant for, null when there is nothing like it. */
+  base: Schema.NullOr(Distance),
+  /** From the top folder of the repo to the folder of the place: empty, or ends with a slash. */
+  prefix: Schema.String,
+  groups: Schema.Array(
+    Schema.Struct({
+      comparison: Comparison,
+      files: Schema.Array(ChangedFile),
+      /** How many more there are than `files`. */
+      unlisted: Schema.Number,
+    }),
+  ),
+})
+export type Repository = typeof Repository.Type
+export const Changes = Schema.Union([Schema.TaggedStruct('NoRepository', {}), Repository])
+export type Changes = typeof Changes.Type
+
+export const Diff = Schema.Union([
+  /** A side is null when the file wasn't there. */
+  Schema.TaggedStruct('Text', { before: Schema.NullOr(Schema.String), after: Schema.NullOr(Schema.String) }),
+  Schema.TaggedStruct('Binary', {}),
+  Schema.TaggedStruct('TooLarge', {}),
+  /** What git says about the commits in between. */
+  Schema.TaggedStruct('Submodule', { log: Schema.String }),
+])
+export type Diff = typeof Diff.Type
+
+/** Which diff of a changed file. */
+export const DiffOf = Schema.Struct({
+  comparison: Comparison,
+  path: Schema.String,
+  from: Schema.NullOr(Schema.String),
+  submodule: Schema.Boolean,
+})
+export type DiffOf = typeof DiffOf.Type
+
+export const GitAction = Schema.Union([
+  /** Null for all. */
+  Schema.TaggedStruct('Stage', { paths: Schema.NullOr(Schema.Array(Schema.String)) }),
+  Schema.TaggedStruct('Unstage', { paths: Schema.Array(Schema.String) }),
+  /** Loses the changes that aren't staged. */
+  Schema.TaggedStruct('Restore', { path: Schema.String }),
+  /** Moves an untracked file to the Trash. */
+  Schema.TaggedStruct('Trash', { path: Schema.String }),
+  /** `all` stages everything first. */
+  Schema.TaggedStruct('Commit', { message: Schema.String, amend: Schema.Boolean, all: Schema.Boolean }),
+  Schema.TaggedStruct('Push', {}),
+  Schema.TaggedStruct('Pull', {}),
+  Schema.TaggedStruct('Fetch', {}),
+])
+export type GitAction = typeof GitAction.Type
 
 /** Changes, commits, branches and worktrees. */
-export const GitRpc = RpcGroup.make()
+export const GitRpc = RpcGroup.make(
+  /** Emits again whenever they change. */
+  Rpc.make('WatchChanges', {
+    payload: { place: Place, scope: Schema.Literals(['uncommitted', 'branch']) },
+    success: Changes,
+    error: Rejected,
+    stream: true,
+  }),
+  Rpc.make('WatchDiff', {
+    payload: { place: Place, diff: DiffOf },
+    success: Diff,
+    error: Rejected,
+    stream: true,
+  }),
+  /** Emits what git and the repo's hooks print. Closing it stops them. */
+  Rpc.make('RunGit', {
+    payload: { place: Place, action: GitAction },
+    success: Schema.String,
+    error: Rejected,
+    stream: true,
+  }),
+)

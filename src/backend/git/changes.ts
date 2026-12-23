@@ -1,0 +1,196 @@
+import { lstat, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Effect } from 'effect'
+import { Rejected } from '../../shared/rejected.ts'
+import { type ChangedFile, type Changes, Commit, type Comparison, type Distance } from '../../shared/rpc/git.ts'
+import { git, tryGit } from './git.ts'
+
+const SUBMODULE = '160000'
+const STATUSES: Record<string, ChangedFile['status']> = { A: 'added', D: 'deleted', R: 'renamed', U: 'conflicted' }
+/** More than this in one group helps nobody, and slows down the window. */
+const MAX_FILES = 10_000
+/** Git doesn't count the lines of untracked files. We do, when they are few and small. */
+const MAX_COUNTED = 300
+export const MAX_FILE_SIZE = 1024 * 1024
+
+export const isBinary = (content: Buffer) => content.subarray(0, 8_000).includes(0)
+
+/** The files in `git diff --raw --numstat -z`. */
+export const parseDiff = (output: string): ReadonlyArray<ChangedFile> => {
+  const files = new Map<string, ChangedFile>()
+  const parts = output.split('\0').values()
+  const next = () => parts.next().value ?? ''
+  for (let part = next(); part !== ''; part = next()) {
+    if (part.startsWith(':')) {
+      const [before, after, , , status = ''] = part.slice(1).split(' ')
+      const from = status.startsWith('R') ? next() : null
+      const path = next()
+      // A conflicted file comes twice, first as such.
+      if (files.has(path)) continue
+      const submodule = before === SUBMODULE || after === SUBMODULE
+      files.set(path, { path, from, status: STATUSES[status[0] ?? ''] ?? 'modified', submodule, lines: null })
+      continue
+    }
+    const [added, removed, ...name] = part.split('\t')
+    // A renamed file has both names after it.
+    if (name[0] === '') next()
+    const path = name[0] === '' ? next() : name.join('\t')
+    const file = files.get(path)
+    if (file && added !== '-') files.set(path, { ...file, lines: { added: Number(added), removed: Number(removed) } })
+  }
+  return [...files.values()]
+}
+
+/** What `git status --porcelain=v2 --branch -z --no-renames` tells that `git diff` doesn't. */
+export const parseStatus = (output: string) => {
+  const lines = output.split('\0')
+  const header = (name: string) => lines.find((line) => line.startsWith(`# branch.${name} `))?.slice(name.length + 10)
+  const [oid, head, upstream] = [header('oid'), header('head'), header('upstream')]
+  const [, ahead, behind] = /^\+(\d+) -(\d+)$/.exec(header('ab') ?? '') ?? []
+  return {
+    branch: head === '(detached)' ? null : (head ?? null),
+    commit: oid === undefined || oid === '(initial)' ? null : Commit.make(oid),
+    upstream:
+      upstream === undefined || ahead === undefined
+        ? null
+        : { from: upstream, ahead: Number(ahead), behind: Number(behind) },
+    // Git names the folder of a repo inside this one, say another worktree, but none of its files are changes here.
+    untracked: lines.flatMap((line) => (line.startsWith('? ') && !line.endsWith('/') ? [line.slice(2)] : [])),
+    conflicted: lines.flatMap((line) => (line.startsWith('u ') ? [line.split(' ').slice(10).join(' ')] : [])),
+  }
+}
+
+export const readStatus = (root: string) =>
+  git(['status', '--porcelain=v2', '--branch', '-z', '-uall', '--no-renames', '--ignore-submodules=dirty'], {
+    cwd: root,
+  }).pipe(Effect.map(parseStatus))
+
+/** The top folder of the repo that `folder` is in, null when it is in none. */
+export const findRoot = Effect.fnUntraced(function* (folder: string) {
+  const { code, stderr, stdout } = yield* tryGit(['rev-parse', '--show-toplevel', '--show-prefix'], { cwd: folder })
+  const [root = '', prefix = ''] = stdout.split('\n')
+  if (code === 0) return { root, prefix }
+  if (/not a git repository/i.test(stderr)) return null
+  return yield* new Rejected({ message: stderr.trim().replace(/^fatal: /, '') })
+})
+
+const DEFAULTS = ['remotes/origin/HEAD', 'remotes/origin/main', 'remotes/origin/master', 'heads/main', 'heads/master']
+
+/** What the branch is compared with, and the last commit that both have. */
+const findBase = Effect.fnUntraced(function* (root: string, wanted: string | null) {
+  const resolves = (name: string) =>
+    tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`], { cwd: root })
+  const known = wanted !== null && (yield* resolves(wanted)).code === 0
+  const refs = known
+    ? []
+    : (yield* git(['for-each-ref', '--format=%(refname) %(symref)', ...DEFAULTS.map((name) => `refs/${name}`)], {
+        cwd: root,
+      })).split('\n')
+  const found = DEFAULTS.map((name) => refs.find((ref) => ref.startsWith(`refs/${name} `))).find(Boolean)
+  const [name, target] = found?.split(' ') ?? []
+  const base = known ? wanted : target || name
+  if (!base) return null
+  // Also fails when `base` is a remote's default branch that was never fetched.
+  const shared = yield* tryGit(['merge-base', '--end-of-options', base, 'HEAD'], { cwd: root })
+  if (shared.code !== 0) return null
+  const counts = yield* git(['rev-list', '--left-right', '--count', '--end-of-options', `${base}...HEAD`], {
+    cwd: root,
+  })
+  const [behind, ahead] = counts.split('\t').map(Number)
+  const from = /^[0-9a-f]{40,}$/.test(base) ? base.slice(0, 7) : base.replace(/^refs\/(heads|remotes)\//, '')
+  const distance: Distance = { from, ahead: ahead ?? 0, behind: behind ?? 0 }
+  return { commit: Commit.make(shared.stdout.trim()), distance }
+})
+
+const countLines = (root: string, path: string) =>
+  Effect.promise(async () => {
+    const at = join(root, path)
+    try {
+      const { size } = await lstat(at).then((it) => (it.isFile() ? it : { size: Number.POSITIVE_INFINITY }))
+      if (size > MAX_FILE_SIZE) return null
+      const content = await readFile(at)
+      if (isBinary(content)) return null
+      const breaks = content.reduce((count, byte) => count + (byte === 10 ? 1 : 0), 0)
+      return { added: breaks + (content.length > 0 && content.at(-1) !== 10 ? 1 : 0), removed: 0 }
+    } catch {
+      return null
+    }
+  })
+
+/** What `git diff` needs after it for a comparison. */
+export const comparing = (comparison: Comparison) => {
+  switch (comparison._tag) {
+    case 'Staged':
+      return ['--cached']
+    case 'Unstaged':
+      return []
+    case 'SinceBase':
+      return [comparison.commit]
+  }
+}
+
+/** The state of the repo at `folder`. `base` is what the user's branch is meant for, if anybody said. */
+export const readChanges = Effect.fnUntraced(function* (
+  folder: string,
+  base: string | null,
+  scope: 'uncommitted' | 'branch',
+) {
+  const at = yield* findRoot(folder)
+  if (at === null) return { _tag: 'NoRepository' } satisfies Changes
+  const { prefix, root } = at
+  const [status, compared, message] = yield* Effect.all(
+    [
+      readStatus(root),
+      findBase(root, base),
+      // Fails before the first commit.
+      Effect.map(tryGit(['log', '-1', '--format=%B'], { cwd: root }), ({ stdout }) => stdout.trim()),
+    ],
+    { concurrency: 'unbounded' },
+  )
+  const { branch, commit, conflicted, untracked, upstream } = status
+
+  const conflicts = new Set(conflicted)
+  const group = Effect.fnUntraced(function* (comparison: Comparison) {
+    const output = yield* git(
+      [
+        ...['diff', '--raw', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty'],
+        ...comparing(comparison),
+        '--',
+      ],
+      { cwd: root },
+    )
+    const tracked = parseDiff(output)
+      .map((file): ChangedFile => (conflicts.has(file.path) ? { ...file, status: 'conflicted' } : file))
+      .filter(({ status }) => comparison._tag !== 'Staged' || status !== 'conflicted')
+    const added = comparison._tag === 'Staged' ? [] : untracked
+    const files = [
+      ...tracked,
+      ...added.map((path): ChangedFile => ({ path, from: null, status: 'untracked', submodule: false, lines: null })),
+    ].sort((a, b) => (a.path < b.path ? -1 : 1))
+    const listed = files.slice(0, MAX_FILES)
+    const counted =
+      added.length > MAX_COUNTED
+        ? listed
+        : yield* Effect.forEach(
+            listed,
+            (file) =>
+              file.status === 'untracked'
+                ? Effect.map(countLines(root, file.path), (lines) => ({ ...file, lines }))
+                : Effect.succeed(file),
+            { concurrency: 16 },
+          )
+    return { comparison, files: counted, unlisted: files.length - listed.length }
+  })
+  const comparisons: ReadonlyArray<Comparison> =
+    scope === 'uncommitted'
+      ? [{ _tag: 'Staged' }, { _tag: 'Unstaged' }]
+      : compared
+        ? [{ _tag: 'SinceBase', commit: compared.commit }]
+        : []
+  const groups = yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })
+  return {
+    ...{ _tag: 'Repository', branch, commit, message, upstream, prefix },
+    base: compared?.distance ?? null,
+    groups: groups.filter(({ files }) => files.length > 0),
+  } satisfies Changes
+})

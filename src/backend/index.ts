@@ -18,12 +18,14 @@ import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
 import { filesHandlers } from './files/files.ts'
 import { Watcher } from './files/Watcher.ts'
+import { gitHandlers } from './git/handlers.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Memory } from './Memory.ts'
 import { readProjectContext } from './projectContext.ts'
 import { Schedules } from './Schedules.ts'
 import { Store } from './Store.ts'
 import { Threads } from './Threads.ts'
+import { Watch } from './Watch.ts'
 
 /** Electron's Node-side port has the web `MessagePort`'s behaviour but an EventEmitter's interface. */
 const toWebPort = (port: MessagePortMain) => {
@@ -60,6 +62,7 @@ const handlers = BackendRpc.toLayer(
       PreviewRestore: ({ threadId, itemId }) => threads.previewRestore(threadId, itemId),
       RestoreFiles: ({ threadId, itemId }) => threads.restoreFiles(threadId, itemId),
       ForkThread: ({ threadId, itemId }) => threads.forkThread(threadId, itemId),
+      ...(yield* gitHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),
@@ -116,6 +119,7 @@ const runtime = ManagedRuntime.make(
     Layer.provide(Threads.layer),
     Layer.provide(Watcher.layer),
     Layer.provide(Desktop.layer),
+    Layer.provide(Watch.layer),
     Layer.provide(Accounts.layer(join(dataDir, 'accounts'))),
     Layer.provide(DriverLive),
     Layer.provide(Memory.layer),

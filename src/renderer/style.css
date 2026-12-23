@@ -14,6 +14,7 @@
   --code-string: light-dark(#1d7036, #8fd19e);
   --code-value: light-dark(#a04a00, #f0b45a);
   --code-type: light-dark(#0b6e7f, #7fd0dd);
+  --good: light-dark(#1a7f37, #6fcf87);
 }
 
 @theme inline {
@@ -25,6 +26,7 @@
   --color-accent: var(--accent);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
+  --color-good: var(--good);
 }
 
 html,

@@ -35,6 +35,8 @@ Agent, model, effort, speed and Ultracode are set per thread too. A new thread c
 
 Settings (the gear) → Providers: each agent can have a second account, say for work, which you sign in to there. It shares `~/.agents`, including memory, with your own account, but not your `~/.claude` or `~/.codex` settings, plugins and permission rules. Removing it signs it out and deletes its folder; your threads stay.
 
+Changes (⌘⇧G) shows what changed in the chat's folder, uncommitted or on the whole branch. Click a file for its diff. Click a line number, or select lines and press Enter, to comment; "Send to chat" puts all comments in the message box. Commit with ⌘Enter: what is staged, or everything when nothing is.
+
 ## Goals
 
 - Drive the user's installed `claude` (Agent SDK) and `codex` (`codex app-server`) in the background, plus local models (Ollama / LM Studio), behind one adapter contract.

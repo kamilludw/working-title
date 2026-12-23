@@ -1,3 +1,613 @@
-import type { Place } from '../shared/domain.ts'
+import { useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Stream } from 'effect'
+import { AsyncResult, Atom } from 'effect/reactivity'
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { isActive, type Place, type ThreadId } from '../shared/domain.ts'
+import type { ChangedFile, Comparison, Distance, GitAction, Repository } from '../shared/rpc/git.ts'
+import { workspaceAtom } from './backend.ts'
+import { messageOf, useCall } from './call.ts'
+import {
+  amendAtom,
+  type ChangesScope,
+  changesAtoms,
+  diffAtom,
+  diffKey,
+  messageAtom,
+  NO_COMMENTS,
+  openFilesAtom,
+  openKey,
+  reviewAtom,
+  scopeAtom,
+  slowActionAtom,
+} from './changes.ts'
+import { useAppCommands } from './commands.ts'
+import { DiffView, type Review } from './DiffView.tsx'
+import { Icon, IconButton } from './Icon.tsx'
+import { addToDraft, isWritten, type ReviewComment, toMessage } from './review.ts'
+import { draftAtom, panelAtom, wideAtom } from './ui.ts'
 
-export const ChangesPanel = (_: { readonly place: Place }) => <p className="p-5 text-muted">Not there yet.</p>
+type Group = Repository['groups'][number]
+
+const count = (number: number, one: string) => `${number.toLocaleString('en')} ${one}${number === 1 ? '' : 's'}`
+
+/** Reads again when the window gets the focus and when an agent finishes a turn. Watching the files can miss things. */
+const useFresh = (refresh: () => void) => {
+  const latest = useRef(refresh)
+  latest.current = refresh
+  const workspace = useAtomValue(workspaceAtom)
+  const working = AsyncResult.isSuccess(workspace)
+    ? workspace.value.threads.filter(({ state }) => isActive(state)).length
+    : 0
+  const before = useRef(working)
+  useEffect(() => {
+    if (working < before.current) latest.current()
+    before.current = working
+  }, [working])
+  useEffect(() => {
+    const onFocus = () => latest.current()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
+}
+
+/** Runs git for something quick. */
+const useGit = (place: Place) => {
+  const call = useCall()
+  return (action: GitAction) => call((client) => client('RunGit', { place, action }).pipe(Stream.runDrain))
+}
+
+const useSlowAction = (place: Place) => {
+  const [result, run] = useAtom(slowActionAtom(place))
+  return { result, run, busy: result.waiting }
+}
+
+const STATUS: Record<ChangedFile['status'], { readonly letter: string; readonly color: string }> = {
+  added: { letter: 'A', color: 'text-good' },
+  modified: { letter: 'M', color: 'text-warn' },
+  deleted: { letter: 'D', color: 'text-bad' },
+  renamed: { letter: 'R', color: 'text-accent' },
+  untracked: { letter: '?', color: 'text-good' },
+  conflicted: { letter: '!', color: 'text-bad' },
+}
+
+const Lines = ({ added, removed }: NonNullable<ChangedFile['lines']>) => (
+  <span className="mr-1 shrink-0 text-xs tabular-nums">
+    {added > 0 && <span className="text-good">+{added.toLocaleString('en')}</span>}
+    {removed > 0 && <span className="ml-1.5 text-bad">−{removed.toLocaleString('en')}</span>}
+  </span>
+)
+
+const Note = ({ children }: { readonly children: ReactNode }) => (
+  <p className="px-3 py-2 text-xs text-muted">{children}</p>
+)
+
+const useReview = (threadId: ThreadId | null, path: string): Review | null => {
+  const atom = useMemo(() => (threadId === null ? Atom.make(NO_COMMENTS) : reviewAtom(threadId)), [threadId])
+  const [all, setAll] = useAtom(atom as Atom.Writable<ReadonlyArray<ReviewComment>>)
+  if (threadId === null) return null
+  return {
+    comments: all.filter((comment) => comment.path === path),
+    // From what is there by then: several may change before the next render.
+    add: (comment) => setAll((now) => [...now, { ...comment, path, id: crypto.randomUUID(), text: '' }]),
+    change: (id, change) => setAll((now) => now.map((it) => (it.id === id ? { ...it, ...change } : it))),
+    remove: (id) =>
+      setAll((now) => (now.length === 1 && now[0]?.id === id ? NO_COMMENTS : now.filter((it) => it.id !== id))),
+  }
+}
+
+const FileDiff = ({
+  place,
+  comparison,
+  file: { from, path, submodule },
+}: {
+  readonly place: Place
+  readonly comparison: Comparison
+  readonly file: ChangedFile
+}) => {
+  const atom = diffAtom(diffKey(place, { comparison, from, path, submodule }))
+  const result = useAtomValue(atom)
+  useFresh(useAtomRefresh(atom))
+  const review = useReview(place.threadId, path)
+  if (AsyncResult.isFailure(result)) return <Note>{messageOf(result.cause)}</Note>
+  if (!AsyncResult.isSuccess(result)) return null
+  const diff = result.value
+  if (diff._tag === 'Binary') return <Note>Binary file</Note>
+  if (diff._tag === 'TooLarge') return <Note>Larger than 1 MB</Note>
+  if (diff._tag === 'Submodule')
+    return <pre className="overflow-x-auto px-3 py-2 font-mono text-xs">{diff.log.trim() || 'No new commit'}</pre>
+  const { after, before } = diff
+  if (before === null && after === null) return <Note>No longer there</Note>
+  const sameLines = before?.replace(/\r/g, '') === after?.replace(/\r/g, '')
+  if (sameLines && before !== after) return <Note>Only line endings changed</Note>
+  if ((before ?? '') === (after ?? ''))
+    return <Note>{before === null || after === null ? 'Empty file' : 'Same content'}</Note>
+  return <DiffView path={path} before={before} after={after} review={review} isFile={comparison._tag !== 'Staged'} />
+}
+
+const FileRow = memo(
+  ({
+    place,
+    comparison,
+    file,
+    open,
+    busy,
+  }: {
+    readonly place: Place
+    readonly comparison: Comparison
+    readonly file: ChangedFile
+    readonly open: boolean
+    /** While git is at something else, which can take minutes. */
+    readonly busy: boolean
+  }) => {
+    const git = useGit(place)
+    const setOpen = useAtomSet(openFilesAtom(place))
+    const { from, lines, path, status, submodule } = file
+    const { color, letter } = STATUS[status]
+    const slash = path.lastIndexOf('/') + 1
+    const paths = from === null ? [path] : [from, path]
+    const toggle = () =>
+      setOpen((now) => {
+        const next = new Set(now)
+        if (!next.delete(openKey(comparison, path))) next.add(openKey(comparison, path))
+        return next
+      })
+    const untracked = status === 'untracked'
+    const discard = async () => {
+      // Bringing a deleted file back loses nothing.
+      if (status !== 'deleted' && !(await window.bridge.confirmDiscard(path, untracked))) return
+      await git({ _tag: untracked ? 'Trash' : 'Restore', path })
+    }
+    return (
+      <li>
+        <div
+          className={`flex h-7 items-center pr-3 hover:bg-panel ${open ? 'sticky top-0 z-10 border-b border-line bg-bg' : ''}`}
+        >
+          <button
+            type="button"
+            aria-expanded={open}
+            title={`${status[0]?.toUpperCase()}${status.slice(1)}: ${from === null ? '' : `${from} → `}${path}`}
+            className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left"
+            onClick={toggle}
+          >
+            <Icon name="chevron" className={`text-muted ${open ? 'rotate-90' : ''}`} />
+            <span className={`w-3 shrink-0 text-center font-mono text-xs font-semibold ${color}`}>{letter}</span>
+            <span className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span className="max-w-full shrink-0 truncate">{path.slice(slash)}</span>
+              <span className="truncate text-xs text-muted">{path.slice(0, Math.max(0, slash - 1))}</span>
+            </span>
+            {lines && <Lines {...lines} />}
+          </button>
+          {comparison._tag === 'Unstaged' && !submodule && status !== 'conflicted' && (
+            <IconButton
+              icon={untracked ? 'trash' : 'undo'}
+              label={`${untracked ? 'Move to Trash' : 'Discard'} ${path}`}
+              title={untracked ? 'Move to Trash' : 'Discard'}
+              disabled={busy}
+              onClick={discard}
+            />
+          )}
+          {comparison._tag === 'Unstaged' && (
+            <IconButton
+              icon="plus"
+              label={`Stage ${path}`}
+              title={status === 'conflicted' ? 'Solved: stage' : 'Stage'}
+              disabled={busy}
+              onClick={() => void git({ _tag: 'Stage', paths })}
+            />
+          )}
+          {comparison._tag === 'Staged' && (
+            <IconButton
+              icon="minus"
+              label={`Unstage ${path}`}
+              title="Unstage"
+              disabled={busy}
+              onClick={() => void git({ _tag: 'Unstage', paths })}
+            />
+          )}
+        </div>
+        {open && (
+          <div className="border-b border-line">
+            <FileDiff place={place} comparison={comparison} file={file} />
+          </div>
+        )}
+      </li>
+    )
+  },
+  // Every time the list is read, all its files are new objects.
+  (a, b) =>
+    a.place === b.place &&
+    a.open === b.open &&
+    a.busy === b.busy &&
+    JSON.stringify([a.comparison, a.file]) === JSON.stringify([b.comparison, b.file]),
+)
+
+const ROW_HEIGHT = 28
+const ROWS_AT_ONCE = 100
+/** A part of a long list that is only made when it comes near. */
+const Rows = ({
+  files,
+  first,
+  ...of
+}: {
+  readonly files: ReadonlyArray<ChangedFile>
+  readonly first: boolean
+  readonly place: Place
+  readonly comparison: Comparison
+  readonly opened: ReadonlySet<string>
+  readonly busy: boolean
+}) => {
+  const [near, setNear] = useState(first)
+  const placeholder = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    if (near || !placeholder.current) return
+    const observer = new IntersectionObserver(([entry]) => entry?.isIntersecting && setNear(true), {
+      root: placeholder.current.closest('[data-scroller]'),
+      rootMargin: '1000px',
+    })
+    observer.observe(placeholder.current)
+    return () => observer.disconnect()
+  }, [near])
+  const { busy, comparison, opened, place } = of
+  if (!near) return <li ref={placeholder} aria-hidden="true" style={{ height: files.length * ROW_HEIGHT }} />
+  return files.map((file) => (
+    <FileRow
+      key={file.path}
+      place={place}
+      comparison={comparison}
+      file={file}
+      open={opened.has(openKey(comparison, file.path))}
+      busy={busy}
+    />
+  ))
+}
+
+/** How much a group is, and what stages or unstages all of it. */
+const Summary = ({ place, group }: { readonly place: Place; readonly group: Group }) => {
+  const git = useGit(place)
+  const { busy } = useSlowAction(place)
+  const { comparison, files, unlisted } = group
+  const added = files.reduce((sum, { lines }) => sum + (lines?.added ?? 0), 0)
+  const removed = files.reduce((sum, { lines }) => sum + (lines?.removed ?? 0), 0)
+  return (
+    <>
+      <span className="shrink-0 text-xs text-muted">{count(files.length + unlisted, 'file')}</span>
+      <Lines added={added} removed={removed} />
+      {comparison._tag === 'Unstaged' && (
+        <IconButton
+          icon="plus"
+          label="Stage all"
+          title="Stage all"
+          disabled={busy}
+          onClick={() => void git({ _tag: 'Stage', paths: null })}
+        />
+      )}
+      {comparison._tag === 'Staged' && (
+        <IconButton
+          icon="minus"
+          label="Unstage all"
+          title="Unstage all"
+          disabled={busy}
+          onClick={() =>
+            void git({
+              _tag: 'Unstage',
+              paths: files.flatMap(({ from, path }) => (from === null ? [path] : [from, path])),
+            })
+          }
+        />
+      )}
+    </>
+  )
+}
+
+const GROUP_NAMES: Record<Comparison['_tag'], string> = {
+  Staged: 'Staged',
+  Unstaged: 'Not staged',
+  SinceBase: 'Whole branch',
+}
+const Files = ({
+  place,
+  group,
+  heading,
+}: {
+  readonly place: Place
+  readonly group: Group
+  readonly heading: boolean
+}) => {
+  const opened = useAtomValue(openFilesAtom(place))
+  const { busy } = useSlowAction(place)
+  const { comparison, files, unlisted } = group
+  const parts = Array.from({ length: Math.ceil(files.length / ROWS_AT_ONCE) }, (_, part) =>
+    files.slice(part * ROWS_AT_ONCE, (part + 1) * ROWS_AT_ONCE),
+  )
+  const name = GROUP_NAMES[comparison._tag]
+  return (
+    <section aria-label={name}>
+      {heading && (
+        <div className="flex h-8 items-center gap-2 border-t border-line pr-3 pl-3 first:border-t-0">
+          <h3 className="flex-1 text-xs font-semibold">{name}</h3>
+          <Summary place={place} group={group} />
+        </div>
+      )}
+      <ul>
+        {parts.map((part, index) => (
+          <Rows
+            key={index}
+            files={part}
+            first={index === 0}
+            place={place}
+            comparison={comparison}
+            opened={opened}
+            busy={busy}
+          />
+        ))}
+      </ul>
+      {unlisted > 0 && <Note>And {count(unlisted, 'more file')}</Note>}
+    </section>
+  )
+}
+
+const DistanceText = ({ distance: { ahead, behind, from } }: { readonly distance: Distance }) => (
+  <span
+    role="img"
+    aria-label={`${ahead} ahead, ${behind} behind ${from}`}
+    title={`${ahead} ahead, ${behind} behind ${from}`}
+    className="shrink-0 text-xs text-muted tabular-nums"
+  >
+    ↑{ahead} ↓{behind}
+  </span>
+)
+
+const DOING = { Commit: 'Committing', Push: 'Pushing', Pull: 'Pulling', Fetch: 'Fetching' } as const
+
+/** What git says while it works, and why it failed. */
+const Progress = ({ place }: { readonly place: Place }) => {
+  const { busy, result, run } = useSlowAction(place)
+  const output = useRef<HTMLPreElement>(null)
+  const failure =
+    !busy && AsyncResult.isFailure(result) && !AsyncResult.isInterrupted(result) ? messageOf(result.cause) : null
+  const said = failure ?? (AsyncResult.isSuccess(result) ? result.value.said.trim() : '')
+  useEffect(() => {
+    output.current?.scrollTo({ top: output.current.scrollHeight })
+  }, [said])
+  if (!busy && failure === null) return null
+  return (
+    <section aria-label="Git" className="border-t border-line px-3 py-2">
+      <div className="flex items-center gap-2">
+        <p role="status" className={`flex-1 ${failure === null ? 'text-muted' : 'text-bad'}`}>
+          {failure === null
+            ? `${AsyncResult.isSuccess(result) ? DOING[result.value.action] : 'Starting'}…`
+            : 'Git refused'}
+        </p>
+        {busy ? (
+          <button
+            type="button"
+            className="rounded border border-line px-2 text-xs leading-6 hover:bg-panel"
+            onClick={() => run(Atom.Interrupt)}
+          >
+            Stop
+          </button>
+        ) : (
+          <IconButton icon="close" label="Dismiss" onClick={() => run(Atom.Reset)} />
+        )}
+      </div>
+      {said !== '' && (
+        <pre ref={output} className="mt-1 max-h-40 overflow-y-auto font-mono text-xs wrap-anywhere whitespace-pre-wrap">
+          {said}
+        </pre>
+      )}
+    </section>
+  )
+}
+
+const CommitBox = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
+  const [message, setMessage] = useAtom(messageAtom(place))
+  const [amend, setAmend] = useAtom(amendAtom(place))
+  const { busy, run } = useSlowAction(place)
+  const { groups, upstream } = repository
+  const staged = groups.find(({ comparison }) => comparison._tag === 'Staged')
+  const taken = staged ?? groups[0]
+  const files = taken ? taken.files.length + taken.unlisted : 0
+  const conflicts = groups.some((group) => group.files.some(({ status }) => status === 'conflicted'))
+  const blocked = busy || conflicts || message.trim() === '' || (files === 0 && !amend)
+  const commit = () => {
+    if (!blocked) run({ _tag: 'Commit', message, amend, all: staged === undefined && files > 0 })
+  }
+  const toggle = () => {
+    // The old message is there to change, but never in place of a new one.
+    if (!amend && message.trim() === '') setMessage(repository.message)
+    if (amend && message === repository.message) setMessage('')
+    setAmend(!amend)
+  }
+  const pushed = upstream !== null && upstream.ahead === 0
+  return (
+    <form
+      aria-label="Commit"
+      className="border-t border-line p-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        commit()
+      }}
+    >
+      <textarea
+        aria-label="Commit message"
+        placeholder="Commit message"
+        disabled={busy}
+        className="field-sizing-content max-h-40 min-h-9 w-full resize-none rounded-lg border border-line bg-panel px-3 py-1.5 disabled:opacity-60"
+        value={message}
+        onChange={(event) => setMessage(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          if (!event.repeat) commit()
+        }}
+      />
+      <div className="mt-1.5 flex items-center gap-2">
+        <label className={`flex items-center gap-1.5 text-xs ${amend && pushed ? 'text-warn' : 'text-muted'}`}>
+          <input
+            type="checkbox"
+            className="accent-accent"
+            checked={amend}
+            disabled={busy || repository.commit === null}
+            onChange={toggle}
+          />
+          {amend && pushed ? 'Amend a pushed commit' : 'Amend'}
+        </label>
+        <button
+          type="submit"
+          disabled={blocked}
+          title={conflicts ? 'Solve and stage the conflicts first' : 'Commit ⌘↩'}
+          className="ml-auto rounded-lg bg-accent px-3 py-1 text-bg disabled:opacity-40"
+        >
+          {amend ? 'Amend' : 'Commit'}
+          {files > 0 && ` ${staged ? '' : 'all '}${files.toLocaleString('en')}`}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+/** The comments that wait for the agent. */
+const ReviewBar = ({ threadId, prefix }: { readonly threadId: ThreadId; readonly prefix: string }) => {
+  const [all, setAll] = useAtom(reviewAtom(threadId))
+  const setDraft = useAtomSet(draftAtom(threadId))
+  const setPanel = useAtomSet(panelAtom)
+  const setWide = useAtomSet(wideAtom)
+  const written = all.filter(isWritten)
+  if (written.length === 0) return null
+  const send = () => {
+    setDraft((draft) => addToDraft(draft, toMessage(written, prefix)))
+    setAll(NO_COMMENTS)
+    setWide(false)
+    // On a narrow window the panel hides the chat.
+    if (window.matchMedia('(width < 1100px)').matches) setPanel(null)
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
+  }
+  return (
+    <div className="flex items-center gap-2 border-t border-line px-3 py-2">
+      <span className="flex-1 text-xs text-muted">{count(written.length, 'comment')}</span>
+      <button type="button" className="rounded border border-line px-2 py-0.5 text-xs hover:bg-panel" onClick={send}>
+        Send to chat
+      </button>
+    </div>
+  )
+}
+
+const SCOPES: Record<ChangesScope, string> = { uncommitted: 'Uncommitted', branch: 'Whole branch' }
+
+const RepositoryView = ({
+  place,
+  repository,
+  scope,
+  setScope,
+}: {
+  readonly place: Place
+  readonly repository: Repository
+  readonly scope: ChangesScope
+  readonly setScope: (scope: ChangesScope) => void
+}) => {
+  const { base, branch, commit, groups, prefix, upstream } = repository
+  const { busy, run } = useSlowAction(place)
+  const [only] = groups
+  const sync = [
+    { title: 'Fetch', icon: 'refresh', disabled: busy, action: { _tag: 'Fetch' } },
+    { title: 'Pull', icon: 'arrowDown', disabled: busy || upstream === null, action: { _tag: 'Pull' } },
+    {
+      title: 'Push',
+      icon: 'arrowUp',
+      disabled: busy || branch === null || commit === null || upstream?.ahead === 0,
+      action: { _tag: 'Push' },
+    },
+  ] as const
+  useAppCommands(
+    sync.flatMap(({ action, disabled, title }) =>
+      disabled ? [] : [{ id: `git-${title}`, title, run: () => run(action) }],
+    ),
+  )
+  return (
+    <>
+      <div className="flex h-9 shrink-0 items-center gap-2 pr-3 pl-3">
+        <Icon name="branch" className="text-muted" />
+        <span className="truncate" title={branch ?? 'No branch: a loose commit is checked out'}>
+          {branch ?? commit?.slice(0, 7)}
+        </span>
+        {upstream && <DistanceText distance={upstream} />}
+        <div className="ml-auto flex shrink-0">
+          {sync.map(({ action, disabled, icon, title }) => (
+            <IconButton
+              key={title}
+              icon={icon}
+              label={title}
+              title={title}
+              disabled={disabled}
+              onClick={() => run(action)}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line pr-3 pb-1.5 pl-3">
+        <div role="toolbar" aria-label="Show" className="flex shrink-0 rounded-md bg-panel p-0.5 text-xs">
+          {(Object.keys(SCOPES) as ReadonlyArray<ChangesScope>).map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={scope === id}
+              className="rounded px-2 py-0.5 text-muted aria-pressed:bg-line aria-pressed:text-text"
+              onClick={() => setScope(id)}
+            >
+              {SCOPES[id]}
+            </button>
+          ))}
+        </div>
+        {scope === 'branch' && base && (
+          <>
+            <span className="truncate text-xs text-muted">{base.from}</span>
+            <DistanceText distance={base} />
+          </>
+        )}
+        <span className="flex-1" />
+        {only && groups.length === 1 && <Summary place={place} group={only} />}
+      </div>
+      <div data-scroller className="min-h-0 flex-1 overflow-y-auto">
+        {groups.map((group) => (
+          <Files key={group.comparison._tag} place={place} group={group} heading={groups.length > 1} />
+        ))}
+        {groups.length === 0 && (
+          <p className="p-5 text-center text-muted">
+            {scope === 'branch' && base === null ? 'Nothing to compare with' : 'No changes'}
+          </p>
+        )}
+      </div>
+      {place.threadId && <ReviewBar threadId={place.threadId} prefix={prefix} />}
+      <Progress place={place} />
+      {scope === 'uncommitted' && <CommitBox place={place} repository={repository} />}
+    </>
+  )
+}
+
+export const ChangesPanel = ({ place }: { readonly place: Place }) => {
+  const [scope, setScope] = useAtom(scopeAtom)
+  const atom = changesAtoms[scope](place)
+  const result = useAtomValue(atom)
+  const refresh = useAtomRefresh(atom)
+  useFresh(refresh)
+  if (AsyncResult.isFailure(result))
+    return (
+      <div className="space-y-2 p-5">
+        <p className="text-bad">{messageOf(result.cause)}</p>
+        <button type="button" className="rounded border border-line px-3 py-1 hover:bg-panel" onClick={refresh}>
+          Try again
+        </button>
+      </div>
+    )
+  if (!AsyncResult.isSuccess(result)) return null
+  if (result.value._tag === 'NoRepository') return <p className="p-5 text-muted">Not a git repository</p>
+  return (
+    <RepositoryView
+      key={`${place.projectId} ${place.threadId}`}
+      place={place}
+      repository={result.value}
+      scope={scope}
+      setScope={setScope}
+    />
+  )
+}

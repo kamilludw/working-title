@@ -289,6 +289,19 @@ ipcMain.handle('confirm-remove-account', async (event, name: string) => {
   return response === 0
 })
 
+ipcMain.handle('confirm-discard', async (event, path: string, untracked: boolean) => {
+  if (!isOurs(event) || !window) return false
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: untracked ? 'Move this file to the Trash?' : 'Discard the changes to this file?',
+    detail: untracked ? path : `${path}\n\nThey can’t be brought back.`,
+    buttons: [untracked ? 'Move to Trash' : 'Discard', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
 ipcMain.handle('copy', (event, text: string) => {
   if (isOurs(event)) clipboard.writeText(text)
 })
