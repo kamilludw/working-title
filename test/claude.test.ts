@@ -16,7 +16,7 @@ import { queryOptions, resolveServers } from '../src/backend/claude/config.ts'
 import { linkSkills } from '../src/backend/claude/skills.ts'
 import { makeConversation, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
-import { ApprovalId } from '../src/shared/domain.ts'
+import { ApprovalId, type Permission } from '../src/shared/domain.ts'
 
 const message = (value: object) =>
   ({ parent_tool_use_id: null, session_id: 's', uuid: 'u', ...value }) as unknown as SDKMessage
@@ -66,6 +66,23 @@ describe('Claude turns', () => {
       terminal_reason: 'aborted_tools',
     })
     expect(feed(running, failed, idle, running, stopped, idle).at(-1)).toEqual({ _tag: 'TurnEnded', failure: null })
+  })
+  it('measure the context against the model that has it', () => {
+    const turn = (model: string, contextWindow: number, input_tokens: number) => {
+      const event = (event: object) => message({ type: 'stream_event', event })
+      return [
+        message({ type: 'system', subtype: 'init', mcp_servers: [], model }),
+        event({ type: 'message_start', message: { id: 'm', usage: { input_tokens } } }),
+        event({ type: 'message_delta', usage: { output_tokens: 1 } }),
+        result({ modelUsage: { [model]: { contextWindow }, helper: { contextWindow: 7 } } }),
+      ]
+    }
+    const events = feed(...turn('big', 1000, 10), ...turn('big', 1000, 20), ...turn('small', 200, 30))
+    expect(events).toEqual(
+      [{ used: 11, size: 1000 }, { used: 21, size: 1000 }, { used: 21, size: 1000 }, null, { used: 31, size: 200 }].map(
+        (context) => ({ _tag: 'ContextUsed', context }),
+      ),
+    )
   })
   it('follow the conversation id after /clear', () => {
     const conversation = makeConversation('s', [])
@@ -314,7 +331,7 @@ describe('Claude set-up', () => {
       memoryIndex: '',
       mcpServers: {},
     }
-    const options = queryOptions({ cwd: '/r', context, bridge: '/b', mcpServers: {} })
+    const options = queryOptions({ cwd: '/r', context, bridge: '/b', mcpServers: {}, permission: 'ask', grants: [] })
     expect(options).toMatchObject({
       permissionMode: 'default',
       settingsDelivery: 'initialize',
@@ -324,6 +341,30 @@ describe('Claude set-up', () => {
         autoMemoryDirectory: '/m',
         permissions: { allow: ['Read(//home/.agents/skills/**)', 'Read(//b/**)'] },
       },
+    })
+  })
+  it('lets Claude change the shared memory, and nothing else, once the user granted that', () => {
+    const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
+    const { permissionMode, settings } = queryOptions({
+      cwd: '/r',
+      context,
+      bridge: '/b',
+      mcpServers: {},
+      permission: 'ask',
+      grants: ['memory'],
+    })
+    expect(permissionMode).toBe('default')
+    expect(settings.permissions.allow).toEqual(['Read(//s/**)', 'Read(//b/**)', 'Edit(//m/**)'])
+  })
+  it('only lets anything in the project skip questions when the user chose so', () => {
+    const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
+    const options = (permission: Permission) =>
+      queryOptions({ cwd: '/r', context, bridge: '/b', mcpServers: {}, permission, grants: [] })
+    expect(options('edit').permissionMode).toBe('acceptEdits')
+    expect(options('edit')).not.toHaveProperty('allowDangerouslySkipPermissions')
+    expect(options('full')).toMatchObject({
+      permissionMode: 'bypassPermissions',
+      allowDangerouslySkipPermissions: true,
     })
   })
 })

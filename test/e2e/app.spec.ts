@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { _electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
@@ -10,8 +10,9 @@ let page: Page
 const start = () => {
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env as Record<string, string>
   return _electron.launch({
-    args: ['.', `--user-data-dir=${join(dir, 'data')}`],
-    env: { ...env, WORKING_TITLE_DRIVER: 'fake' },
+    args: ['-r', join(import.meta.dirname, 'keepTray.cjs'), '.', `--user-data-dir=${join(dir, 'data')}`],
+    // The home folder has the user's own instructions and skills.
+    env: { ...env, HOME: dir, HEARTHSIDE_DRIVER: 'fake' },
   })
 }
 const launch = async () => {
@@ -43,7 +44,7 @@ const newThread = async () => {
 }
 
 test.beforeEach(async () => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), 'working-title-')))
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'hearthside-')))
   await launch()
 })
 test.afterEach(async () => {
@@ -128,6 +129,7 @@ test('keep drafts, the focus and the end of the transcript', async () => {
   await newThread()
   await expect(message).toHaveValue('')
   await send(`long\n${'line\n'.repeat(200)}`)
+  await expect(transcript()).toContainText('Echo: long')
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
   // Done once the page has noticed, as it always has when a person scrolls.
   await transcript().evaluate(
@@ -166,7 +168,9 @@ test('choose an agent, a model and how it works for each thread', async () => {
   await ultracode.check()
   await pick('Opus', '5.5')
   await send('settings please')
-  await expect(transcript()).toContainText('{"model":"opus-5-5","effort":"max","speed":"standard","ultracode":true}')
+  await expect(transcript()).toContainText(
+    '{"model":"opus-5-5","effort":"max","speed":"standard","ultracode":true,"permission":"ask","grants":[]}',
+  )
 
   await pick('Sol', '6')
   await expect(page.getByPlaceholder('Ask Codex')).toBeVisible()
@@ -186,6 +190,104 @@ test('choose an agent, a model and how it works for each thread', async () => {
   await expect(fast).toBeDisabled()
   await row('settings please').click()
   await expect(fast).toBeChecked()
+})
+
+test('choose what the agent may do without asking', async () => {
+  const permissions = () => page.getByRole('combobox', { name: 'Permissions' })
+  await pickFolder(dir, true)
+  await newThread()
+  await expect(permissions()).toHaveValue('ask')
+  await permissions().selectOption('Full access')
+  await send('settings please')
+  await expect(transcript()).toContainText('"permission":"full"')
+  await newThread()
+  await expect(permissions()).toHaveValue('ask')
+  await permissions().selectOption('Edit files')
+  await send('wait here')
+  await expect(permissions()).toBeDisabled()
+  await app.close()
+  await launch()
+  await row('wait here').click()
+  await expect(permissions()).toHaveValue('edit')
+  await row('settings please').click()
+  await expect(permissions()).toHaveValue('full')
+})
+
+test('show how full the context of a chat is', async () => {
+  const context = page.getByTitle('of 200K tokens of context used')
+  await pickFolder(dir, true)
+  await newThread()
+  await send('one')
+  await expect(context).toHaveText('20%')
+  await expect(context).toHaveAttribute('title', /^40k of/i)
+  await send('two')
+  await expect(context).toHaveText('40%')
+  await page.getByRole('button', { name: 'Model:' }).click()
+  await page.getByRole('menuitem', { name: 'Sol' }).hover()
+  await page.getByRole('menuitemradio', { name: '6', exact: true }).click()
+  // Codex hasn't got the conversation yet.
+  await expect(context).toBeHidden()
+  await send('three')
+  await expect(context).toHaveText('20%')
+})
+
+test('show the usage of each account', async () => {
+  const usage = page.getByRole('list', { name: 'Usage' })
+  // The limit that runs out first, not counting those of a single model.
+  await expect(usage.getByRole('button', { name: 'Usage of Claude' })).toHaveText('80%')
+  await expect(usage.getByRole('button', { name: 'Usage of Codex' })).toHaveText('12%')
+  await usage.getByRole('button', { name: 'Usage of Claude' }).click()
+  await expect(page.getByRole('region', { name: 'Anthropic' })).toBeVisible()
+  const limits = page.getByRole('list', { name: 'Usage of Personal' }).getByRole('listitem')
+  await expect(limits).toHaveText([/^5 hours80%resets /, /^Week27%resets /, /^Week · Fable95%$/])
+  await page.getByRole('button', { name: 'Back' }).click()
+
+  // A turn that ends while Settings is open counts too.
+  await pickFolder(dir, true)
+  await newThread()
+  await send('slow one')
+  await usage.getByRole('button', { name: 'Usage of Claude' }).click()
+  await expect(limits.nth(1)).toHaveText(/^Week27%/)
+  await expect(limits.nth(1)).toHaveText(/^Week28%/)
+})
+
+test('see the details of a project', async () => {
+  writeFileSync(join(dir, 'AGENTS.md'), 'Be brief.')
+  mkdirSync(join(dir, '.agents/skills/tidy'), { recursive: true })
+  writeFileSync(join(dir, '.agents/skills/tidy/SKILL.md'), '---\nname: tidy\n---')
+  writeFileSync(join(dir, '.agents/mcp.json'), '{"mcpServers":{"docs":{"command":"docs"}}}')
+  await pickFolder(dir, true)
+  await newThread()
+  await send('hello')
+  await expect(transcript()).toContainText('Echo: hello')
+  await sidebar().getByRole('heading', { level: 2 }).getByRole('button').click()
+  const details = page.getByRole('main').getByRole('region', { name: basename(dir) })
+  await expect(details.getByRole('button', { name: 'Open the folder' })).toBeVisible()
+  await expect(details).toContainText(dir)
+  const agents = details.getByRole('listitem')
+  await expect(agents).toHaveText([/^ClaudeOpus 5.6.*1 thread$/, /^CodexGPT-6-Sol.*0 threads$/])
+  await expect(details).toContainText('InstructionsAGENTS.md')
+  await expect(details).toContainText('Skillstidy')
+  await expect(details).toContainText('MCP serversdocs')
+  await expect(details).toContainText('MemoryNone')
+
+  // Agents also read what is above the folder, up to the root of the repo.
+  mkdirSync(join(dir, '.git'))
+  mkdirSync(join(dir, 'packages/app'), { recursive: true })
+  await pickFolder(join(dir, 'packages/app'), true)
+  await sidebar().getByRole('button', { name: 'app', exact: true }).click()
+  await expect(page.getByRole('main').getByRole('region', { name: 'app' })).toContainText(
+    `Instructions${dir}/AGENTS.md`,
+  )
+  await sidebar()
+    .getByRole('button', { name: basename(dir), exact: true })
+    .click()
+  await details.getByRole('button', { name: 'Rename' }).click()
+  await page.keyboard.type('Site')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: 'Site' })).toBeVisible()
+  await row('hello').click()
+  await expect(transcript()).toContainText('Echo: hello')
 })
 
 test('add a second account, use it in a chat, and remove it', async () => {
@@ -232,6 +334,8 @@ test('add a second account, use it in a chat, and remove it', async () => {
   const group = page.getByRole('group', { name: 'Claude · Acme' })
   await expect(group).toContainText('Claude is not signed in. Sign in under Settings.')
   await page.keyboard.press('Escape')
+  const usage = page.getByRole('button', { name: 'Usage of Claude · Acme' })
+  await expect(usage).toBeHidden()
 
   await app.evaluate(({ clipboard }) => {
     // The real one belongs to whoever is using this computer.
@@ -263,6 +367,7 @@ test('add a second account, use it in a chat, and remove it', async () => {
 
   await back()
   await expect(model).toHaveText('Opus 5.6 · Personal')
+  await expect(usage).toHaveText('Acme12%')
   await expect(warning).toBeHidden()
   await model.click()
   await group.getByRole('menuitem', { name: 'Haiku' }).click()
@@ -273,6 +378,18 @@ test('add a second account, use it in a chat, and remove it', async () => {
   await expect(transcript()).toContainText('Claude · Acme takes over.')
   await expect(transcript()).toContainText('User: private things')
   await expect(warning).toBeHidden()
+
+  await open()
+  await expect(account('Acme')).toContainText('me@work.example')
+  // Even a cancelled sign-in can end the old login.
+  const homes = join(dir, 'data/accounts')
+  for (const home of readdirSync(homes)) rmSync(join(homes, home, 'login'))
+  // The finished sign-in is remembered for a moment, and would end this one.
+  await page.waitForTimeout(1_500)
+  await account('Acme').getByRole('button', { name: 'Sign in again' }).click()
+  await expect(account('Acme')).toContainText('Waiting for the browser')
+  await back()
+  await expect(usage).toBeHidden()
 
   await open()
   await account('Acme').getByRole('button', { name: 'Remove Acme' }).click()
@@ -345,7 +462,7 @@ test('collapse a project, delete threads and then the project', async () => {
   }
   await page.mouse.move(600, 300)
   await expect(sidebar().getByRole('button', { name: 'Delete third' })).toHaveCSS('opacity', '1')
-  const icons = sidebar().locator('header button[aria-label]')
+  const icons = sidebar().locator('header button[aria-label]:not([aria-expanded])')
   await expect(icons.first()).toHaveAccessibleName(/^New thread in/)
   await expect(icons.nth(1)).toHaveAccessibleName(/^Open the folder/)
   await expect(icons.nth(2)).toHaveAccessibleName(/^Rename/)
@@ -387,7 +504,7 @@ test('collapse a project, delete threads and then the project', async () => {
   await answer(0)
   await remove.click()
   await expect(page.getByText('Add a project folder to start.')).toBeVisible()
-  await expect(sidebar().getByRole('button')).toHaveText(['Add project', ''])
+  await expect(sidebar().getByRole('button')).toHaveText(['80%', '12%', 'Add project', ''])
   await expect(sidebar().getByRole('button', { name: 'Settings' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add project' })).toBeFocused()
   expect(existsSync(dir)).toBe(true)
@@ -421,7 +538,7 @@ test('rename threads and projects', async () => {
   await expect(row('Renamed')).toBeFocused()
   await expect(page.getByRole('heading', { level: 1, name: 'Renamed' })).toBeVisible()
 
-  const project = sidebar().getByRole('button', { expanded: true })
+  const project = sidebar().getByRole('heading', { level: 2 }).getByRole('button')
   await choose(project, 'Rename')
   await page.keyboard.type('Never')
   await page.keyboard.press('Escape')
@@ -479,6 +596,111 @@ test('rename threads and projects', async () => {
   await launch()
   await expect(row('Newest name')).toBeVisible()
   await expect(sidebar()).toContainText('Our project')
+})
+
+test('rename a chat with /rename', async () => {
+  const field = page.getByRole('textbox', { name: 'New name' })
+  const message = page.getByLabel('Message')
+  await pickFolder(dir, true)
+  await newThread()
+  await send('/rename  My chat ')
+  await expect(row('My chat')).toBeVisible()
+  await expect(message).toHaveValue('')
+  await expect(message).toBeFocused()
+  // Also while the agent works, and the first message doesn't take the name away.
+  await send('wait here')
+  await expect(sidebar()).toContainText('Working')
+  await send('/rename Busy chat')
+  await expect(row('Busy chat')).toBeVisible()
+  await send('not now')
+  await expect(message).toHaveValue('not now')
+  await page.getByRole('button', { name: 'Stop' }).click()
+
+  await send('/rename')
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('Busy chat')
+  await page.keyboard.type('Third name')
+  await page.keyboard.press('Enter')
+  await expect(row('Third name')).toBeVisible()
+  await expect(message).toBeFocused()
+  await expect(transcript()).not.toContainText('/rename')
+  await send('/renamed is not a command')
+  await expect(transcript()).toContainText('Echo: /renamed is not a command')
+})
+
+test('see the installed skills after a slash, and choose one', async () => {
+  const message = page.getByLabel('Message')
+  const menu = page.getByRole('listbox', { name: 'Commands' })
+  const options = menu.getByRole('option')
+  await pickFolder(dir, true)
+  await newThread()
+  await message.press('/')
+  await expect(options).toHaveText([/^\/rename/, /^\/find-skills/, /^\/pdf:pdf.*Claude/])
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+  await message.press('ArrowDown')
+  await message.press('Enter')
+  await expect(message).toHaveValue('/find-skills ')
+  await expect(menu).toBeHidden()
+  await message.press('Enter')
+  await expect(transcript()).toContainText('Echo: /find-skills')
+
+  await message.pressSequentially('/pd')
+  await expect(options).toHaveCount(1)
+  await message.press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(message).toHaveValue('/pd')
+  await message.press('f')
+  await options.first().click()
+  await expect(message).toHaveValue('/pdf:pdf ')
+  await expect(message).toBeFocused()
+  // The agent's own commands aren't listed, and only look like a skill here.
+  await message.fill('/skills')
+  await expect(options).toHaveText([/^\/find-skills/])
+  await message.press('Enter')
+  await expect(transcript()).toContainText('Echo: /skills')
+  await message.pressSequentially('/skills')
+  await message.press('ArrowDown')
+  await message.press('Enter')
+  await expect(message).toHaveValue('/find-skills ')
+  // Paths are no commands.
+  await message.fill('/usr/bin')
+  await expect(menu).toBeHidden()
+})
+
+test('tell an open chat what another one changed in the shared memory', async () => {
+  await pickFolder(dir, true)
+  await newThread()
+  await send('one')
+  await expect(transcript()).toContainText('Echo: one')
+  const memories = join(dir, '.agents/memory')
+  const [project = ''] = readdirSync(memories)
+  writeFileSync(join(memories, project, 'MEMORY.md'), '- [Colour](colour.md) — teal')
+  await send('two')
+  await expect(transcript()).toContainText('New or changed: MEMORY.md')
+  await expect(transcript()).toContainText('— teal')
+  await send('three')
+  await expect(transcript()).toContainText('Echo: three')
+})
+
+test('let agents change the shared memory without asking', async () => {
+  const memory = () => page.getByRole('switch', { name: 'Memory' })
+  const open = async () => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('button', { name: 'Permissions' }).click()
+  }
+  await pickFolder(dir, true)
+  await newThread()
+  await open()
+  await expect(memory()).not.toBeChecked()
+  await memory().click()
+  await expect(memory()).toBeChecked()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await send('settings please')
+  await expect(transcript()).toContainText('"permission":"ask","grants":["memory"]')
+  await app.close()
+  await launch()
+  await open()
+  await expect(memory()).toBeChecked()
 })
 
 test('the sidebar has room for the status, and fits a small window', async () => {
@@ -637,25 +859,15 @@ test('move to the menu bar when the window closes, and back', async () => {
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible()
   await page.getByLabel('Message').fill('unsent')
   const state = () =>
-    app.evaluate(({ app, BrowserWindow }) => {
-      const { tray } = globalThis as unknown as { tray?: Electron.Tray }
-      return {
-        window: BrowserWindow.getAllWindows()[0]?.isVisible(),
-        dock: app.dock?.isVisible(),
-        tray: tray !== undefined && !tray.isDestroyed(),
-      }
-    })
-  await app.evaluate(({ BrowserWindow, Tray }) => {
-    const { on } = Tray.prototype
-    Tray.prototype.on = function (this: Electron.Tray, ...args: Parameters<typeof on>) {
-      Object.assign(globalThis, { tray: this })
-      return on.apply(this, args)
-    } as typeof on
-    BrowserWindow.getAllWindows()[0]?.close()
-  })
-  await expect.poll(state).toEqual({ window: false, dock: false, tray: true })
+    app.evaluate(({ app, BrowserWindow }) => ({
+      window: BrowserWindow.getAllWindows()[0]?.isVisible(),
+      dock: app.dock?.isVisible(),
+    }))
+  const closeWindow = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
+  await closeWindow()
+  await expect.poll(state).toEqual({ window: false, dock: false })
   await app.evaluate(() => (globalThis as unknown as { tray: Electron.Tray }).tray.emit('click'))
-  await expect.poll(state).toEqual({ window: true, dock: true, tray: false })
+  await expect.poll(state).toEqual({ window: true, dock: true })
   await expect(page.getByLabel('Message')).toHaveValue('unsent')
   await expect(page.getByLabel('Message')).toBeFocused()
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible()
@@ -672,14 +884,58 @@ test('move to the menu bar when the window closes, and back', async () => {
       }
     BrowserWindow.getAllWindows()[0]?.close()
   })
-  await expect.poll(state).toEqual({ window: false, dock: false, tray: true })
+  await expect.poll(state).toEqual({ window: false, dock: false })
   await app.evaluate(async ({ BrowserWindow }) => {
     ;(globalThis as unknown as { tray: Electron.Tray }).tray.emit('click')
     await new Promise((resolve) => setTimeout(resolve, 100))
     BrowserWindow.getAllWindows()[0]?.close()
   })
   await page.waitForTimeout(1_500)
-  expect(await state()).toEqual({ window: false, dock: false, tray: true })
+  expect(await state()).toEqual({ window: false, dock: false })
+})
+
+test('open Settings, close the window and quit from the menu bar', async () => {
+  test.skip(process.platform !== 'darwin')
+  /** Opens the menu of the icon, and picks something from it. */
+  const pick = (label: string | null) =>
+    app.evaluate((_, label) => {
+      const shared = globalThis as unknown as { tray: Electron.Tray; trayMenu: Electron.Menu }
+      shared.tray.emit('right-click')
+      const { items } = shared.trayMenu
+      items.find((item) => item.label === label)?.click()
+      return items.filter(({ type }) => type !== 'separator').map((i) => `${i.label} ${i.accelerator} ${i.enabled}`)
+    }, label)
+  const visible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())
+  await expect(page.getByText('Add a project folder to start.')).toBeVisible()
+  expect(await pick('Close Window')).toEqual([
+    'Open null true',
+    'Settings… CmdOrCtrl+, true',
+    'Close Window Cmd+W true',
+    'Quit Cmd+Q true',
+  ])
+  await expect.poll(visible).toBe(false)
+  expect(await pick('Settings…')).toContain('Close Window Cmd+W false')
+  await expect.poll(visible).toBe(true)
+  await expect(page.getByRole('navigation', { name: 'Settings' })).toBeVisible()
+  // Stays where the user is.
+  await page.getByRole('button', { name: 'Permissions' }).click()
+  await pick('Settings…')
+  await expect(page.getByRole('region', { name: 'Permissions' })).toBeVisible()
+  // From a page that has to load again first.
+  await page.getByRole('button', { name: 'Back' }).click()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer())
+  const text = () =>
+    app.evaluate(async ({ BrowserWindow }) => {
+      const page = BrowserWindow.getAllWindows()[0]?.webContents
+      if (!page || page.isCrashed()) return 'crashed'
+      return page.executeJavaScript('document.body.innerText').catch(() => 'crashing')
+    })
+  await expect.poll(text).toBe('crashed')
+  await pick('Settings…')
+  await expect.poll(text).toContain('Permissions')
+  const closed = app.waitForEvent('close')
+  await pick('Quit').catch(() => {})
+  await closed
 })
 
 test('bring back a crashed page when the window is opened again', async () => {

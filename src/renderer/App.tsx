@@ -1,17 +1,19 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Cause, Effect, Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useCallback, useRef, useState } from 'react'
-import type { Project, ProjectId, ThreadId, Workspace } from '../shared/domain.ts'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { isActive, type Project, type ProjectId, type ThreadId, type Workspace } from '../shared/domain.ts'
 import { type Call, callAtom, workspaceAtom } from './backend.ts'
+import { ProjectView } from './ProjectView.tsx'
 import { Settings, type SettingsSection, SettingsSidebar } from './Settings.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { ThreadView } from './ThreadView.tsx'
+import { UsageRefresh } from './Usage.tsx'
 
 export const App = () => {
   const workspace = useAtomValue(workspaceAtom)
   const runCall = useAtomSet(callAtom, { mode: 'promiseExit' })
-  const [opened, setOpened] = useState<ThreadId | null>(null)
+  const [opened, setOpened] = useState<ThreadId | ProjectId | null>(null)
   /** Shown instead of the threads, unless null. */
   const [settings, setSettings] = useState<SettingsSection | null>(null)
   const drafts = useRef(new Map<ThreadId, string>())
@@ -27,11 +29,15 @@ export const App = () => {
     [runCall],
   )
 
+  // Whatever section is open already is fine.
+  useEffect(() => window.bridge.onOpenSettings(() => setSettings((section) => section ?? 'codex')), [])
+
   if (AsyncResult.isFailure(workspace))
     return <p className="p-10 text-bad">Lost the connection to the background process. Restart the app.</p>
   if (!AsyncResult.isSuccess(workspace)) return null
-  const { accounts, projects, threads }: Workspace = workspace.value
+  const { accounts, grants, projects, threads }: Workspace = workspace.value
   const thread = threads.find(({ id }) => id === opened)
+  const project = projects.find(({ id }) => id === opened)
 
   const addProject = async () => {
     const path = await window.bridge.pickFolder()
@@ -45,24 +51,36 @@ export const App = () => {
     (await window.bridge.confirmDelete(name, path)) &&
     (await call((client) => client('DeleteProject', { projectId: id })))
 
+  const renameProject = (projectId: ProjectId, name: string) =>
+    void call((client) => client('RenameProject', { projectId, name }))
+
   const openFolder = async ({ path }: Project) => setError(await window.bridge.openFolder(path))
 
   return (
     <div className="flex h-full">
+      {accounts.map((account) => (
+        <UsageRefresh
+          key={account.id}
+          account={account}
+          working={threads.some((thread) => thread.account === account.id && isActive(thread.state))}
+        />
+      ))}
       {settings !== null ? (
         <SettingsSidebar section={settings} onSelect={setSettings} onBack={() => setSettings(null)} />
       ) : (
         <Sidebar
+          accounts={accounts}
           projects={projects}
           threads={threads}
-          selected={thread?.id ?? null}
+          selected={opened}
           onSelect={setOpened}
-          onOpenSettings={() => setSettings('codex')}
+          onSelectProject={setOpened}
+          onOpenSettings={(account) => setSettings(account?.provider ?? 'codex')}
           onAddProject={addProject}
           onCreateThread={createThread}
           onOpenFolder={openFolder}
           onRenameThread={(threadId, title) => void call((client) => client('RenameThread', { threadId, title }))}
-          onRenameProject={(projectId, name) => void call((client) => client('RenameProject', { projectId, name }))}
+          onRenameProject={renameProject}
           onDeleteThread={(threadId) => void call((client) => client('DeleteThread', { threadId }))}
           onDeleteProject={deleteProject}
         />
@@ -77,9 +95,18 @@ export const App = () => {
           </div>
         )}
         {settings !== null ? (
-          <Settings section={settings} accounts={accounts} call={call} />
+          <Settings section={settings} accounts={accounts} grants={grants} call={call} />
         ) : thread ? (
           <ThreadView key={thread.id} thread={thread} accounts={accounts} call={call} drafts={drafts.current} />
+        ) : project ? (
+          <ProjectView
+            key={project.id}
+            project={project}
+            accounts={accounts}
+            threads={threads.filter(({ projectId }) => projectId === project.id)}
+            onRename={(name) => renameProject(project.id, name)}
+            onOpenFolder={() => openFolder(project)}
+          />
         ) : (
           <div className="drag grid flex-1 place-items-center text-muted">
             {projects.length === 0 ? 'Add a project folder to start.' : 'Pick a thread, or start a new one.'}

@@ -3,7 +3,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 export type Env = Readonly<Record<string, string>>
 
-const MARK = '__working_title_env__'
+const MARK = '__hearthside_env__'
 
 export const parseEnv = (output: string): Env | null => {
   const [, block] = output.split(MARK)
@@ -25,7 +25,7 @@ export const agentEnv = (env: Env, extra: ReadonlyArray<string>): Env =>
   Object.fromEntries(Object.entries(env).filter(([name]) => isBasic(name) || extra.includes(name)))
 
 /** The environment of the user's login shell. Apps opened from Finder don't inherit it, notably `PATH`. */
-export class LoginEnv extends Context.Service<LoginEnv, Env>()('working-title/backend/LoginEnv') {
+export class LoginEnv extends Context.Service<LoginEnv, Env>()('hearthside/backend/LoginEnv') {
   static readonly layer = Layer.effect(
     LoginEnv,
     Effect.gen(function* () {

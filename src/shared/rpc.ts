@@ -7,14 +7,19 @@ import {
   ApprovalId,
   Catalog,
   Decision,
+  Grant,
+  Permission,
   Project,
+  ProjectContext,
   ProjectId,
   Provider,
   Settings,
   SignInStep,
+  Skill,
   Thread,
   ThreadEvent,
   ThreadId,
+  UsageLimit,
   Workspace,
 } from './domain.ts'
 
@@ -40,11 +45,19 @@ export const BackendRpc = RpcGroup.make(
     payload: { threadId: ThreadId, accountId: AccountId, settings: Settings },
     error: Rejected,
   }),
+  Rpc.make('SetPermission', { payload: { threadId: ThreadId, permission: Permission }, error: Rejected }),
+  Rpc.make('ReadProjectContext', { payload: { projectId: ProjectId }, success: ProjectContext, error: Rejected }),
   Rpc.make('ListModels', {
     payload: { projectId: ProjectId, accountId: AccountId },
     success: Catalog,
     error: Rejected,
   }),
+  Rpc.make('ListSkills', {
+    payload: { projectId: ProjectId, accountId: AccountId },
+    success: Schema.Array(Skill),
+    error: Rejected,
+  }),
+  Rpc.make('SetGrant', { payload: { grant: Grant, on: Schema.Boolean } }),
   Rpc.make('SendTurn', { payload: { threadId: ThreadId, text: Schema.String }, error: Rejected }),
   Rpc.make('Interrupt', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('Respond', {
@@ -55,6 +68,11 @@ export const BackendRpc = RpcGroup.make(
   Rpc.make('RenameAccount', { payload: { accountId: AccountId, name: Schema.String }, error: Rejected }),
   Rpc.make('RemoveAccount', { payload: { accountId: AccountId }, error: Rejected }),
   Rpc.make('AccountStatus', { payload: { accountId: AccountId }, success: AccountStatus, error: Rejected }),
+  Rpc.make('AccountUsage', {
+    payload: { accountId: AccountId },
+    success: Schema.Array(UsageLimit),
+    error: Rejected,
+  }),
   /** Ends once signed in. Closing it cancels. */
   Rpc.make('SignIn', { payload: { accountId: AccountId }, success: SignInStep, error: Rejected, stream: true }),
   Rpc.make('SubmitCode', { payload: { accountId: AccountId, code: Schema.String }, error: Rejected }),

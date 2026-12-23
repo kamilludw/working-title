@@ -9,10 +9,12 @@ import { CODEX, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import * as AppServer from './AppServer.ts'
-import { type ThreadParams, threadParams, translateServers } from './config.ts'
+import { introFor, type ThreadParams, threadParams, translateServers } from './config.ts'
 import { listModels, turnSettings } from './models.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
+import { listSkills, messageInput } from './skills.ts'
 import { type Ask, type FileChanges, translateNotification, translateRequest } from './translate.ts'
+import { readUsage } from './usage.ts'
 
 const ThreadStarted = Schema.Struct({ thread: Schema.Struct({ id: Schema.String }) })
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String }) })
@@ -26,6 +28,8 @@ export const openSession = Effect.fnUntraced(function* (
   params: ThreadParams,
   resume: string | null,
   notices: ReadonlyArray<string>,
+  /** Goes before the first message. */
+  intro: ReadonlyArray<string> = [],
 ) {
   const scope = yield* Effect.scope
   yield* requireSignIn(server)
@@ -53,6 +57,7 @@ export const openSession = Effect.fnUntraced(function* (
   const changes = new Map<ItemId, FileChanges>()
   let turnId: string | null = null
   let stopWanted = false
+  let introduced = false
   /** From sending a message until its turn ends. */
   let open = false
 
@@ -105,7 +110,7 @@ export const openSession = Effect.fnUntraced(function* (
     return event
   })
 
-  // The process may go on serving other threads, and would finish this turn unseen.
+  // Lets Codex note in the conversation that the turn was stopped, before the process ends.
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
       for (const { ask, requestId } of asks.values()) yield* server.reply(requestId, ask.answer('decline'))
@@ -131,17 +136,18 @@ export const openSession = Effect.fnUntraced(function* (
         ),
       ),
     ),
-    sendTurn: (text, settings, history) =>
-      Effect.suspend(() => {
+    sendTurn: (text, settings, before) =>
+      Effect.gen(function* () {
         stopWanted = false
+        const input = [
+          ...[...(introduced ? [] : intro), ...before].map((text) => ({ type: 'text', text, text_elements: [] })),
+          ...(yield* messageInput(server, params.cwd, text)),
+        ]
         open = true
-        const texts = history === null ? [text] : [history, text]
-        const input = texts.map((part) => ({ type: 'text', text: part, text_elements: [] }))
-        return Effect.asVoid(
-          server
-            .request('turn/start', { threadId: thread.id, input, ...turnSettings(settings) }, Schema.Unknown)
-            .pipe(Effect.tapError(() => Effect.sync(() => (open = false)))),
-        )
+        yield* server
+          .request('turn/start', { threadId: thread.id, input, ...turnSettings(settings) }, Schema.Unknown)
+          .pipe(Effect.tapError(() => Effect.sync(() => (open = false))))
+        introduced = true
       }),
     interrupt: Effect.suspend(() => {
       if (turnId !== null) return stop(turnId)
@@ -171,38 +177,51 @@ export const make = Effect.gen(function* () {
     ...(home !== null && { CODEX_HOME: home }),
   })
 
-  // One process per project and account. The variables it needs are part of the key, because a running process can't get new ones.
+  const startServer = Effect.fnUntraced(function* (cwd: string, home: Home, needs: ReadonlyArray<string>) {
+    const binary = yield* locate(CODEX, env)
+    return yield* AppServer.make(yield* AppServer.spawnTransport(binary, cwd, envOf(home, needs)))
+  }, Effect.provideContext(services))
+
+  // For questions only. The variables it needs are part of the key, because a running process can't get new ones.
   const servers = yield* RcMap.make({
-    lookup: (key: string) =>
-      Effect.gen(function* () {
-        const [cwd, home, needs] = JSON.parse(key) as [string, Home, Array<string>]
-        const binary = yield* locate(CODEX, env)
-        const transport = yield* AppServer.spawnTransport(binary, cwd, envOf(home, needs))
-        return yield* AppServer.make(transport)
-      }).pipe(Effect.provideContext(services)),
+    lookup: (key: string) => startServer(...(JSON.parse(key) as [string, Home, Array<string>])),
   })
 
   /** Of a process that is not for a project. */
   const accountKey = (home: Home) => JSON.stringify([home ?? homedir(), home, []])
 
-  const connect = Effect.fnUntraced(function* (cwd: string, home: Home) {
+  const load = Effect.fnUntraced(function* (cwd: string) {
     const context = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
-    const mcp = translateServers(context.mcpServers, env)
-    const key = JSON.stringify([cwd, home, [...new Set(mcp.needs)].sort()])
-    return { context, mcp, server: yield* RcMap.get(servers, key) }
+    return { context, mcp: translateServers(context.mcpServers, env) }
+  })
+
+  const projectServer = Effect.fnUntraced(function* (cwd: string, home: Home) {
+    const { mcp } = yield* load(cwd)
+    return yield* RcMap.get(servers, JSON.stringify([cwd, home, [...new Set(mcp.needs)].sort()]))
   })
 
   return {
     models: Effect.fn('CodexDriver.models')(function* (cwd, home) {
-      const { server } = yield* connect(cwd, home)
-      return yield* listModels(server, cwd)
+      return yield* listModels(yield* projectServer(cwd, home), cwd)
     }, Effect.scoped),
-    start: Effect.fn('CodexDriver.start')(function* ({ cwd, home, resume }) {
-      const { context, mcp, server } = yield* connect(cwd, home)
-      return yield* openSession(server, threadParams(cwd, context, mcp), resume, mcp.notices)
+    skills: Effect.fn('CodexDriver.skills')(function* (cwd, home) {
+      const skills = yield* listSkills(yield* projectServer(cwd, home), cwd)
+      return skills.map(({ description, name }) => ({ name, description }))
+    }, Effect.scoped),
+    start: Effect.fn('CodexDriver.start')(function* ({ cwd, grants, home, permission, resume }) {
+      const { context, mcp } = yield* load(cwd)
+      // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
+      // and what was allowed "for this session" survive a change to a stricter permission.
+      const server = yield* startServer(cwd, home, mcp.needs)
+      const params = threadParams(cwd, context, mcp, permission, grants)
+      const intro = introFor(context.memoryDir, permission, grants)
+      return yield* openSession(server, params, resume, mcp.notices, intro)
     }),
     status: Effect.fn('CodexDriver.status')(function* (home) {
       return yield* readStatus(yield* RcMap.get(servers, accountKey(home)))
+    }, Effect.scoped),
+    usage: Effect.fn('CodexDriver.usage')(function* (home) {
+      return yield* readUsage(yield* RcMap.get(servers, accountKey(home)))
     }, Effect.scoped),
     // Not on a running server: that one would keep the login it started with.
     signIn: (home, codes) =>

@@ -7,6 +7,7 @@ import * as AppServer from '../src/backend/codex/AppServer.ts'
 import { openSession } from '../src/backend/codex/CodexDriver.ts'
 import { threadParams } from '../src/backend/codex/config.ts'
 import { listModels } from '../src/backend/codex/models.ts'
+import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { ProviderError, type Session } from '../src/backend/Driver.ts'
 import { ApprovalId, UNSET } from '../src/shared/domain.ts'
@@ -17,6 +18,8 @@ const PARAMS = threadParams(
   '/repo',
   { instructions: '', skillsDir: '/skills', memoryDir: '/memory', memoryIndex: '', mcpServers: {} },
   { config: MCP, needs: [] },
+  'edit',
+  [],
 )
 const FIXTURES = join(import.meta.dirname, 'fixtures')
 
@@ -55,6 +58,7 @@ const summary = (events: ReadonlyArray<ProviderEvent>) =>
   events.flatMap((event) => {
     switch (event._tag) {
       case 'ItemDelta':
+      case 'ContextUsed':
         return []
       case 'ItemUpdated': {
         const { content, status } = event.item
@@ -95,6 +99,8 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^codex-.*-turns/.test
           'TurnEnded ok',
         ])
         assert.deepStrictEqual(summary(turns.interrupted), ['TurnStarted', 'AgentMessage running', 'TurnEnded ok'])
+        const [context] = turns.declined.filter((event) => event._tag === 'ContextUsed')
+        assert.deepStrictEqual(context?.context, { used: 2, size: 258_400 })
         assert.match(summary(turns.failed).at(-1) ?? '', /^TurnEnded .*The model refused/)
       }),
     )
@@ -239,7 +245,7 @@ describe('Codex edge cases', () => {
       yield* crash
       const error = yield* Effect.flip(Stream.runDrain(session.events))
       assert.strictEqual(error.message, 'Codex stopped.')
-      assert.strictEqual((yield* Effect.flip(session.sendTurn('hi', UNSET, null))).message, 'Codex stopped.')
+      assert.strictEqual((yield* Effect.flip(session.sendTurn('hi', UNSET, []))).message, 'Codex stopped.')
     }),
   )
 
@@ -286,7 +292,7 @@ describe('Codex edge cases', () => {
       const { push, requests, server } = yield* scripted(signedIn)
       const session = yield* openSession(server, PARAMS, null, [])
       yield* listen(session)
-      yield* session.sendTurn('hi', UNSET, null)
+      yield* session.sendTurn('hi', UNSET, [])
       yield* session.interrupt
       assert.lengthOf(requests('turn/interrupt'), 0)
       yield* push(started)
@@ -298,7 +304,7 @@ describe('Codex edge cases', () => {
       // The next turn must not inherit it.
       yield* push(completed)
       yield* settle
-      yield* session.sendTurn('again', UNSET, null)
+      yield* session.sendTurn('again', UNSET, [])
       yield* push(started)
       yield* settle
       assert.lengthOf(requests('turn/interrupt'), 1)
@@ -377,8 +383,8 @@ describe('Codex edge cases', () => {
     Effect.gen(function* () {
       const { crash, requests, server } = yield* scripted(signedIn)
       const session = yield* openSession(server, PARAMS, null, [])
-      yield* session.sendTurn('one', UNSET, null)
-      yield* session.sendTurn('two', { model: 'sol', effort: 'ultra', speed: 'priority', ultracode: null }, 'before')
+      yield* session.sendTurn('one', UNSET, [])
+      yield* session.sendTurn('two', { model: 'sol', effort: 'ultra', speed: 'priority', ultracode: null }, ['before'])
       const [one, two] = requests('turn/start').map(({ params }) => params)
       assert.hasAllKeys(one, ['threadId', 'input'])
       assert.deepStrictEqual(
@@ -390,6 +396,61 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('introduces a session once, before its first message', () =>
+    Effect.gen(function* () {
+      const { crash, requests, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [], ['intro'])
+      yield* session.sendTurn('one', UNSET, ['before'])
+      yield* session.sendTurn('two', UNSET, [])
+      assert.deepStrictEqual(
+        requests('turn/start').map(({ params }) =>
+          ((params?.input ?? []) as ReadonlyArray<Json>).map(({ text }) => text),
+        ),
+        [['intro', 'before', 'one'], ['two']],
+      )
+      yield* crash
+    }),
+  )
+
+  it.effect('takes a skill out of /skill, but leaves anything else that starts with a slash', () =>
+    Effect.gen(function* () {
+      const pdf = { name: 'pdf:pdf', description: 'Reads PDFs', path: '/skills/pdf/SKILL.md', enabled: true }
+      const skills = [pdf, { ...pdf, name: 'off', enabled: false }]
+      const { crash, requests, server } = yield* scripted({ ...signedIn, 'skills/list': { data: [{ skills }] } })
+      const session = yield* openSession(server, PARAMS, null, [])
+      yield* session.sendTurn('/pdf:pdf read a.pdf', UNSET, ['before'])
+      yield* session.sendTurn('/off now', UNSET, [])
+      yield* session.sendTurn('what is /pdf:pdf', UNSET, [])
+      const text = (text: string) => ({ type: 'text', text, text_elements: [] })
+      assert.deepStrictEqual(
+        requests('turn/start').map(({ params }) => params?.input),
+        [
+          [text('before'), { type: 'skill', name: 'pdf:pdf', path: pdf.path }, text('$pdf:pdf read a.pdf')],
+          [text('/off now')],
+          [text('what is /pdf:pdf')],
+        ],
+      )
+      assert.strictEqual(requests('skills/list').length, 2)
+      yield* crash
+    }),
+  )
+
+  it.effect('tells the limits of the plan, and of single models', () =>
+    Effect.gen(function* () {
+      const window = (usedPercent: number, windowDurationMins: number) => ({ usedPercent, windowDurationMins })
+      const own = { limitName: null, primary: window(26, 300), secondary: { ...window(40, 10_080), resetsAt: 9 } }
+      const spark = { limitName: 'Spark', primary: window(5, 1440), secondary: null }
+      const { server } = yield* scripted({
+        'account/rateLimits/read': { rateLimits: own, rateLimitsByLimitId: { codex: own, spark } },
+      })
+      assert.deepStrictEqual(yield* readUsage(server), [
+        { period: '5 hours', model: null, percent: 26, resetsAt: null },
+        { period: 'Week', model: null, percent: 40, resetsAt: 9000 },
+        { period: '1 day', model: 'Spark', percent: 5, resetsAt: null },
+      ])
+    }),
+  )
+
   it.effect('stops the turn of a closed session, as the process may live on for others', () =>
     Effect.gen(function* () {
       for (const stage of ['accepted', 'running', 'asking'] as const) {
@@ -397,7 +458,7 @@ describe('Codex edge cases', () => {
         const scope = yield* Scope.make()
         const session = yield* Scope.provide(openSession(server, PARAMS, null, []), scope)
         const events = yield* Scope.provide(listen(session), scope)
-        yield* session.sendTurn('hi', UNSET, null)
+        yield* session.sendTurn('hi', UNSET, [])
         const params = { threadId: 't', turnId: '1', itemId: 'c', command: 'ls', cwd: '/' }
         if (stage !== 'accepted') yield* push(started)
         if (stage === 'asking') yield* push({ id: 7, method: 'item/commandExecution/requestApproval', params })
@@ -410,6 +471,21 @@ describe('Codex edge cases', () => {
         assert.strictEqual(requests('turn/interrupt').length, 1, stage)
         assert.strictEqual(replies().length, stage === 'asking' ? 1 : 0)
       }
+    }),
+  )
+
+  it.effect('does not wait for a turn that was never sent', () =>
+    Effect.gen(function* () {
+      const { requests, server } = yield* scripted({ ...signedIn, 'skills/list': SILENCE })
+      const scope = yield* Scope.make()
+      const session = yield* Scope.provide(openSession(server, PARAMS, null, []), scope)
+      const sending = yield* Effect.forkChild(session.sendTurn('/pdf', UNSET, []))
+      yield* settle
+      assert.strictEqual(requests('skills/list').length, 1)
+      yield* Fiber.interrupt(sending)
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+      yield* settle
+      assert.isDefined(closing.pollUnsafe())
     }),
   )
 

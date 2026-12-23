@@ -10,6 +10,7 @@ import { openSession } from '../src/backend/claude/ClaudeDriver.ts'
 import { queryOptions } from '../src/backend/claude/config.ts'
 import { listModels } from '../src/backend/claude/models.ts'
 import type { Launcher } from '../src/backend/claude/process.ts'
+import { readUsage } from '../src/backend/claude/usage.ts'
 import type { ProviderEvent, Session } from '../src/backend/Driver.ts'
 import type { SharedContext } from '../src/backend/SharedContext.ts'
 import { UNSET } from '../src/shared/domain.ts'
@@ -24,7 +25,14 @@ const CONTEXT: SharedContext = {
   mcpServers: {},
 }
 const OPTIONS = {
-  ...queryOptions({ cwd: '/', context: CONTEXT, bridge: '/fixture/bridge', mcpServers: {} }),
+  ...queryOptions({
+    cwd: '/',
+    context: CONTEXT,
+    bridge: '/fixture/bridge',
+    mcpServers: {},
+    permission: 'ask',
+    grants: [],
+  }),
   pathToClaudeCodeExecutable: '/claude',
 }
 
@@ -100,6 +108,7 @@ const summary = (events: ReadonlyArray<ProviderEvent>) =>
     if (isApproval(event)) return []
     switch (event._tag) {
       case 'ItemDelta':
+      case 'ContextUsed':
         return []
       case 'ItemUpdated': {
         const { content, status } = event.item
@@ -134,6 +143,8 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-turns/.tes
           ...said('Reply to run and edit'),
           'TurnEnded ok',
         ])
+        const contexts = turns.accepted.flatMap((event) => (event._tag === 'ContextUsed' ? [event.context] : []))
+        assert.deepStrictEqual(contexts, [{ used: 2, size: 1_000_000 }])
         assert.deepStrictEqual(summary(turns.declined), [
           'TurnStarted',
           'Command running',
@@ -252,7 +263,7 @@ describe('Claude edge cases', () => {
       const { interrupts, launcher, say } = scripted()
       const session = yield* openSession(OPTIONS, launcher, null, [])
       yield* listen(session)
-      yield* session.sendTurn('hi', UNSET, null)
+      yield* session.sendTurn('hi', UNSET, [])
       yield* session.interrupt
       assert.strictEqual(interrupts(), 0)
       say(system('status', { status: null }))
@@ -266,7 +277,7 @@ describe('Claude edge cases', () => {
       // The next turn must not inherit it.
       say(idle)
       yield* settle
-      yield* session.sendTurn('again', UNSET, null)
+      yield* session.sendTurn('again', UNSET, [])
       say(running, init)
       yield* settle
       assert.strictEqual(interrupts(), 2)
@@ -278,7 +289,7 @@ describe('Claude edge cases', () => {
       const { interrupts, launcher, say } = scripted()
       const session = yield* openSession(OPTIONS, launcher, null, [])
       yield* listen(session)
-      yield* session.sendTurn('hi', UNSET, null)
+      yield* session.sendTurn('hi', UNSET, [])
       say(running, init, idle)
       yield* settle
       yield* session.interrupt
@@ -308,15 +319,15 @@ describe('Claude edge cases', () => {
       const { launcher, sent } = scripted()
       const session = yield* openSession(OPTIONS, launcher, null, [])
       const flags = () => sent.flatMap((line) => (line.request?.settings ? [line.request.settings] : [])).slice(1)
-      yield* session.sendTurn('one', UNSET, null)
+      yield* session.sendTurn('one', UNSET, [])
       yield* settle
       assert.deepStrictEqual(flags(), [])
       const settings = { model: 'opus', effort: 'max', speed: null, ultracode: true }
-      yield* session.sendTurn('two', settings, null)
+      yield* session.sendTurn('two', settings, [])
       yield* settle
-      yield* session.sendTurn('three', settings, null)
+      yield* session.sendTurn('three', settings, [])
       yield* settle
-      yield* session.sendTurn('four', { ...settings, speed: 'fast', ultracode: false }, null)
+      yield* session.sendTurn('four', { ...settings, speed: 'fast', ultracode: false }, [])
       yield* settle
       assert.deepStrictEqual(flags(), [
         { model: 'opus', effortLevel: 'max', ultracode: true },
@@ -370,6 +381,27 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('tells the limits of the plan, and of single models', () =>
+    Effect.gen(function* () {
+      const options = { cwd: '/', pathToClaudeCodeExecutable: '/claude' }
+      const limits = {
+        five_hour: null,
+        seven_day: { utilization: 27, resets_at: '2026-12-28T12:00:00+00:00' },
+        model_scoped: [{ display_name: 'Fable', utilization: 3, resets_at: null }],
+      }
+      const { launcher, sent } = scripted(undefined, '', { get_usage: () => ({ rate_limits: limits }) })
+      assert.deepStrictEqual(yield* readUsage(options, launcher), [
+        { period: 'Week', model: null, percent: 27, resetsAt: Date.UTC(2026, 11, 28, 12) },
+        { period: 'Week', model: 'Fable', percent: 3, resetsAt: null },
+      ])
+      assert.isEmpty(sent.filter(({ type }) => type === 'user'))
+      const withKey = scripted(undefined, '', { get_usage: () => ({ rate_limits: null }) })
+      assert.deepStrictEqual(yield* readUsage(options, withKey.launcher), [])
+      const down = scripted(undefined, '', { get_usage: () => ({ rate_limits_available: true, rate_limits: null }) })
+      assert.include((yield* Effect.flip(readUsage(options, down.launcher))).message, 'did not tell its usage')
+    }),
+  )
+
   it.effect('does without what an undocumented request would have told', () =>
     Effect.gen(function* () {
       const models = [
@@ -406,7 +438,7 @@ describe('Claude edge cases', () => {
     Effect.gen(function* () {
       const { launcher, sent } = scripted()
       const session = yield* openSession(OPTIONS, launcher, null, [])
-      yield* session.sendTurn('/review', UNSET, 'before')
+      yield* session.sendTurn('/review', UNSET, ['before'])
       yield* settle
       const content = ['before', '/review'].map((text) => ({ type: 'text', text }))
       assert.deepStrictEqual(sent.at(-1)?.message, { role: 'user', content })

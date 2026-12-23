@@ -2,12 +2,14 @@ import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Cause, Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
-import type { Account, AccountId, Provider } from '../shared/domain.ts'
-import { type Call, signInAtom, statusAtom } from './backend.ts'
+import type { Account, AccountId, Grant, Provider } from '../shared/domain.ts'
+import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
+import { Switch } from './Switch.tsx'
+import { UsageDetails } from './Usage.tsx'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 hover:bg-panel'
 const messageOf = (cause: Cause.Cause<unknown>) => Cause.prettyErrors(cause)[0]?.message ?? 'Something went wrong.'
@@ -23,6 +25,9 @@ const SignIn = (props: {
   const code = useRef<HTMLInputElement>(null)
   const done = AsyncResult.isSuccess(result) && !result.waiting
   const { onClose } = props
+  // However it ends, even by leaving Settings: the old login may be gone.
+  const refreshUsage = useAtomRefresh(usageAtom(accountId))
+  useEffect(() => refreshUsage, [refreshUsage])
   useEffect(() => {
     if (done) onClose()
   }, [done, onClose])
@@ -180,6 +185,7 @@ const AccountRow = (props: {
         <p className="text-muted">{OWN_SIGN_IN[account.provider]}</p>
       )}
       {failure !== null && <p className="text-bad">{failure}</p>}
+      {login && !signingIn && !removing && <UsageDetails account={account} />}
       {same && <p className="text-warn">Both accounts use the same login. Sign in again to change this one.</p>}
       {signingIn && (
         <SignIn
@@ -196,14 +202,31 @@ const AccountRow = (props: {
 }
 
 /** One of the sections in the sidebar. */
-export type SettingsSection = Provider | 'local'
+export type SettingsSection = Provider | 'local' | 'permissions'
 
-const SECTIONS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
+const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
   [
     { section: 'codex', name: 'OpenAI', icon: <ProviderIcon provider="codex" /> },
     { section: 'claude', name: 'Anthropic', icon: <ProviderIcon provider="claude" /> },
     { section: 'local', name: 'Local models', icon: <Icon name="laptop" /> },
   ]
+
+const SectionButton = (props: {
+  readonly icon: ReactNode
+  readonly name: string
+  readonly current: boolean
+  readonly onSelect: () => void
+}) => (
+  <button
+    type="button"
+    aria-current={props.current}
+    className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-line/60 aria-[current=true]:bg-line"
+    onClick={props.onSelect}
+  >
+    {props.icon}
+    {props.name}
+  </button>
+)
 
 export const SettingsSidebar = (props: {
   readonly section: SettingsSection
@@ -235,21 +258,26 @@ export const SettingsSidebar = (props: {
         </h2>
         {open && (
           <ul>
-            {SECTIONS.map(({ icon, name, section }) => (
+            {PROVIDERS.map(({ icon, name, section }) => (
               <li key={section}>
-                <button
-                  type="button"
-                  aria-current={section === props.section}
-                  className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-line/60 aria-[current=true]:bg-line"
-                  onClick={() => props.onSelect(section)}
-                >
-                  {icon}
-                  {name}
-                </button>
+                <SectionButton
+                  icon={icon}
+                  name={name}
+                  current={section === props.section}
+                  onSelect={() => props.onSelect(section)}
+                />
               </li>
             ))}
           </ul>
         )}
+        <div className="mt-3">
+          <SectionButton
+            icon={<Icon name="shield" />}
+            name="Permissions"
+            current={props.section === 'permissions'}
+            onSelect={() => props.onSelect('permissions')}
+          />
+        </div>
       </div>
     </SidebarFrame>
   )
@@ -296,13 +324,33 @@ const Accounts = (props: {
   )
 }
 
+const Permissions = (props: {
+  readonly grants: ReadonlyArray<Grant>
+  readonly call: (request: Call) => Promise<boolean>
+}) => {
+  const [saving, setSaving] = useState(false)
+  const set = async (on: boolean) => {
+    setSaving(true)
+    await props.call((client) => client('SetGrant', { grant: 'memory', on }))
+    setSaving(false)
+  }
+  return (
+    <>
+      <p className="pb-2 text-muted">What agents may do without asking, in every chat. Counts from the next message.</p>
+      <Switch label="Memory" checked={props.grants.includes('memory')} disabled={saving} onChange={set} />
+      <p className="text-muted">Change the shared memory of the chat’s project.</p>
+    </>
+  )
+}
+
 export const Settings = (props: {
   readonly section: SettingsSection
   readonly accounts: ReadonlyArray<Account>
+  readonly grants: ReadonlyArray<Grant>
   readonly call: (request: Call) => Promise<boolean>
 }) => {
   const { section } = props
-  const name = SECTIONS.find((other) => other.section === section)?.name
+  const name = PROVIDERS.find((other) => other.section === section)?.name ?? 'Permissions'
   return (
     <section aria-label={name} className="flex min-h-0 flex-1 flex-col">
       <header className="drag flex h-11 shrink-0 items-center border-b border-line px-5">
@@ -312,6 +360,8 @@ export const Settings = (props: {
         <div className="mx-auto max-w-3xl px-5 py-4">
           {section === 'local' ? (
             <p className="text-muted">Coming later.</p>
+          ) : section === 'permissions' ? (
+            <Permissions grants={props.grants} call={props.call} />
           ) : (
             <Accounts key={section} provider={section} accounts={props.accounts} call={props.call} />
           )}

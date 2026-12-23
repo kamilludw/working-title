@@ -1,6 +1,23 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
+let openSettings: (() => void) | null = null
+/** Asked for before the page was ready. */
+let settingsWanted = false
+ipcRenderer.on('open-settings', () => {
+  if (openSettings) openSettings()
+  else settingsWanted = true
+})
+
 const bridge = {
+  /** `open` runs when the user picks Settings in a menu. Returns what stops that. */
+  onOpenSettings: (open: () => void) => {
+    openSettings = open
+    if (settingsWanted) open()
+    settingsWanted = false
+    return () => {
+      openSettings = null
+    }
+  },
   /** Asks for a folder and for trust in it. Null when the user cancels either. */
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-folder'),
   confirmDelete: (name: string, path: string): Promise<boolean> => ipcRenderer.invoke('confirm-delete', name, path),

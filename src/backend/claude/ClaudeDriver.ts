@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { type Options, type PermissionResult, query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk/core'
 import { Context, Effect, Queue, Stream } from 'effect'
@@ -11,12 +11,14 @@ import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
+import { askClaude } from './ask.ts'
 import { queryOptions, resolveServers } from './config.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
 import { linkSkills } from './skills.ts'
 import { type Ask, makeConversation, translateAsk } from './translate.ts'
+import { readUsage } from './usage.ts'
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -109,7 +111,7 @@ export const openSession = Effect.fnUntraced(function* (
       return conversation.sessionId()
     },
     events: Stream.fromQueue(events),
-    sendTurn: (text, settings, history) =>
+    sendTurn: (text, settings, before) =>
       Effect.gen(function* () {
         const flags = flagSettings(settings)
         if (JSON.stringify(flags) !== applied) {
@@ -121,10 +123,13 @@ export const openSession = Effect.fnUntraced(function* (
           )
           applied = JSON.stringify(flags)
         }
+        // The user may have installed the skill after this session started.
+        if (text.startsWith('/'))
+          yield* Effect.tryPromise(() => claude.reloadSkills()).pipe(Effect.timeout('5 seconds'), Effect.ignore)
         sent = true
         stopWanted = false
         // Apart, because Claude only runs a `/command` at the start of a block.
-        const content = history === null ? text : [history, text].map((part) => ({ type: 'text' as const, text: part }))
+        const content = before.length === 0 ? text : [...before, text].map((text) => ({ type: 'text' as const, text }))
         const message = { role: 'user', content } as const
         yield* Queue.offer(input, { type: 'user', message, parent_tool_use_id: null })
       }),
@@ -162,22 +167,30 @@ export const make = (bridges: string) =>
       ...(home !== null && { CLAUDE_CONFIG_DIR: home, ANTHROPIC_CONFIG_DIR: join(home, 'anthropic') }),
     })
 
-    const start = Effect.fn('ClaudeDriver.start')(function* ({
-      cwd,
-      home,
-      resume,
-    }: Parameters<ProviderDriver['start']>[0]) {
-      const binary = yield* locate(CLAUDE, env)
-      const context = yield* SharedContext.load(cwd)
-      const mcp = resolveServers(context.mcpServers, env)
+    /** Where this Claude finds the shared skills, and what the user should know about them. */
+    const shareSkills = Effect.fnUntraced(function* (cwd: string, home: Home) {
       const bridge = join(bridges, SharedContext.memoryKey(cwd) + (home === null ? '' : `-${basename(home)}`))
       const claudeHome = home ?? env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')
       const skipped = yield* Effect.tryPromise({
         try: () => linkSkills({ bridge, cwd, home: homedir(), claudeHome }),
         catch: (error) => new ProviderError({ message: `Could not link the shared skills: ${messageOf(error)}` }),
       })
+      return { bridge, skipped }
+    })
+
+    const start = Effect.fn('ClaudeDriver.start')(function* ({
+      cwd,
+      grants,
+      home,
+      permission,
+      resume,
+    }: Parameters<ProviderDriver['start']>[0]) {
+      const binary = yield* locate(CLAUDE, env)
+      const context = yield* SharedContext.load(cwd)
+      const mcp = resolveServers(context.mcpServers, env)
+      const { bridge, skipped } = yield* shareSkills(cwd, home)
       const options = {
-        ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers }),
+        ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers, permission, grants }),
         env: envOf(home),
         pathToClaudeCodeExecutable: binary,
       }
@@ -200,9 +213,25 @@ export const make = (bridges: string) =>
       const launcher = yield* makeLauncher
       return yield* listModels({ cwd, env: envOf(home), pathToClaudeCodeExecutable: binary }, launcher)
     }, Effect.scoped)
+    const skills = Effect.fn('ClaudeDriver.skills')(function* (cwd: string, home: Home) {
+      const pathToClaudeCodeExecutable = yield* locate(CLAUDE, env)
+      const { bridge } = yield* shareSkills(cwd, home)
+      const options = { cwd, additionalDirectories: [bridge], env: envOf(home), pathToClaudeCodeExecutable }
+      const commands = yield* askClaude(options, yield* makeLauncher, 'list its skills', (claude) =>
+        claude.supportedCommands(),
+      )
+      return commands.filter(({ builtin }) => !builtin).map(({ description, name }) => ({ name, description }))
+    }, Effect.scoped)
+    const usage = Effect.fn('ClaudeDriver.usage')(function* (home: Home) {
+      const binary = yield* locate(CLAUDE, env)
+      const launcher = yield* makeLauncher
+      return yield* readUsage({ cwd: tmpdir(), env: envOf(home), pathToClaudeCodeExecutable: binary }, launcher)
+    }, Effect.scoped)
     return {
       start: (config) => Effect.provideContext(start(config), services),
       models: (cwd, home) => Effect.provideContext(models(cwd, home), services),
+      skills: (cwd, home) => Effect.provideContext(skills(cwd, home), services),
+      usage: (home) => Effect.provideContext(usage(home), services),
       status: (home) =>
         locate(CLAUDE, env).pipe(
           Effect.flatMap((binary) => readStatus(binary, envOf(home))),

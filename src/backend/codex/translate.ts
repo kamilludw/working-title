@@ -47,6 +47,9 @@ const Delta = Struct({ turnId: Str, itemId: Str, delta: Str })
 const SummaryPart = Struct({ turnId: Str, itemId: Str, summaryIndex: Schema.Number })
 const TurnCompleted = Struct({ turn: Struct({ status: Str, error: nullable(Struct({ message: Str })) }) })
 const Resolved = Struct({ requestId: Schema.Union([Schema.Number, Str]) })
+const TokenUsage = Struct({
+  tokenUsage: Struct({ last: Struct({ totalTokens: Schema.Number }), modelContextWindow: nullable(Schema.Number) }),
+})
 const McpStatus = Struct({ name: Str, status: Str, error: nullable(Str) })
 
 export const itemId = (turnId: string, id: string) => ItemId.make(`${turnId}/${id}`)
@@ -131,6 +134,11 @@ export const translateNotification = (method: string, params: unknown): Provider
         _tag: 'ApprovalResolved',
         id: ApprovalId.make(String(requestId)),
       }))
+    case 'thread/tokenUsage/updated':
+      return when(TokenUsage, params, ({ tokenUsage: { last, modelContextWindow: size } }) =>
+        // `last` is the newest request, which had the whole conversation in it.
+        size ? { _tag: 'ContextUsed', context: { used: last.totalTokens, size } } : null,
+      )
     case 'mcpServer/startupStatus/updated':
       return when(McpStatus, params, ({ error, name, status }) =>
         status === 'failed'

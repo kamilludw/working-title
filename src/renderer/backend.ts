@@ -24,7 +24,7 @@ const connect = Effect.callback<MessagePort>((resume) => {
   window.bridge.connect()
 })
 
-export class Backend extends AtomRpc.Service<Backend>()('working-title/renderer/Backend', {
+export class Backend extends AtomRpc.Service<Backend>()('hearthside/renderer/Backend', {
   group: BackendRpc,
   protocol: Layer.unwrap(
     Effect.map(connect, (port) =>
@@ -53,6 +53,10 @@ export const transcriptAtom = Atom.family((threadId: ThreadId) =>
 export const modelsAtom = Atom.family((of: { readonly projectId: ProjectId; readonly accountId: AccountId }) =>
   Backend.runtime.atom(Backend.use((client) => client('ListModels', of))),
 )
+/** Kept, so that the menu opens at once the next time. */
+export const skillsAtom = Atom.family((of: { readonly projectId: ProjectId; readonly accountId: AccountId }) =>
+  Backend.runtime.atom(Backend.use((client) => client('ListSkills', of))).pipe(Atom.keepAlive),
+)
 /** The models of every account in a project. */
 export const catalogsAtom = Atom.family((projectId: ProjectId) =>
   Atom.make((get) => {
@@ -64,6 +68,13 @@ export const catalogsAtom = Atom.family((projectId: ProjectId) =>
 
 export const statusAtom = Atom.family((accountId: AccountId) =>
   Backend.runtime.atom(Backend.use((client) => client('AccountStatus', { accountId }))),
+)
+/** Kept, so that opening and closing Settings doesn't ask the agents again. */
+export const usageAtom = Atom.family((accountId: AccountId) =>
+  Backend.runtime.atom(Backend.use((client) => client('AccountUsage', { accountId }))).pipe(Atom.keepAlive),
+)
+export const projectContextAtom = Atom.family((projectId: ProjectId) =>
+  Backend.runtime.atom(Backend.use((client) => client('ReadProjectContext', { projectId }))),
 )
 /** Signs in for as long as something shows it, and no longer waits once done. */
 export const signInAtom = Atom.family((accountId: AccountId) =>

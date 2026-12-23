@@ -1,9 +1,8 @@
-import { type ModelInfo, type Options, type Query, query } from '@anthropic-ai/claude-agent-sdk/core'
-import { Effect, Schema } from 'effect'
+import type { ModelInfo, Options, Query } from '@anthropic-ai/claude-agent-sdk/core'
+import { Schema } from 'effect'
 import { type Catalog, type Model, type Settings, UNSET } from '../../shared/domain.ts'
-import { ProviderError } from '../Driver.ts'
+import { askClaude } from './ask.ts'
 import type { Launcher } from './process.ts'
-import { requireSignIn } from './signIn.ts'
 
 const STANDARD = 'standard'
 const SPEEDS = [
@@ -33,38 +32,8 @@ const Applied = Schema.Struct({
 })
 const decodeApplied = Schema.decodeUnknownPromise(Applied)
 
-/** Asks a Claude that is started just for this. It never gets a message, so it costs nothing. */
-export const listModels = Effect.fnUntraced(function* (options: Options, launcher: Launcher) {
-  const claude = query({
-    // Never says anything, and ends with the process.
-    prompt: (async function* () {
-      await new Promise(() => {})
-    })(),
-    options: {
-      ...options,
-      persistSession: false,
-      mcpServers: {},
-      strictMcpConfig: true,
-      settingsDelivery: 'initialize',
-      settings: { disableAllHooks: true },
-      spawnClaudeCodeProcess: launcher.spawn,
-    },
-  })
-  yield* Effect.addFinalizer(() => Effect.sync(() => claude.close()))
-  yield* launcher.track
-  const failed = (error: unknown) =>
-    new ProviderError({
-      message: `Claude did not list its models. ${launcher.lastError() || (error instanceof Error ? error.message : error)}`,
-    })
-  return yield* Effect.tryPromise({ try: () => claude.initializationResult(), catch: failed }).pipe(
-    Effect.tap(({ account }) => requireSignIn(account)),
-    Effect.andThen(({ models }) => Effect.tryPromise({ try: () => readCatalog(claude, models), catch: failed })),
-    Effect.timeoutOrElse({
-      duration: '30 seconds',
-      orElse: () => new ProviderError({ message: 'Claude did not list its models in time.' }),
-    }),
-  )
-})
+export const listModels = (options: Options, launcher: Launcher) =>
+  askClaude(options, launcher, 'list its models', readCatalog)
 
 const readCatalog = async (claude: Query, listed: ReadonlyArray<ModelInfo>): Promise<Catalog> => {
   // Missing from the SDK's types and docs, so do without it when it changes.

@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { BrowserWorkerRunner } from '@effect/platform-browser'
 import { NodeServices } from '@effect/platform-node'
 import { Effect, Layer, ManagedRuntime } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
 import { RpcServer } from 'effect/rpc'
 import type { MessagePortMain } from 'electron'
 import { BackendRpc } from '../shared/rpc.ts'
@@ -12,6 +13,8 @@ import * as CodexDriver from './codex/CodexDriver.ts'
 import { Drivers } from './Driver.ts'
 import * as fakeDriver from './fakeDriver.ts'
 import { LoginEnv } from './LoginEnv.ts'
+import { Memory } from './Memory.ts'
+import { readProjectContext } from './projectContext.ts'
 import { Store } from './Store.ts'
 import { Threads } from './Threads.ts'
 
@@ -39,6 +42,7 @@ const handlers = BackendRpc.toLayer(
   Effect.gen(function* () {
     const threads = yield* Threads
     const accounts = yield* Accounts
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     return {
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
@@ -49,7 +53,15 @@ const handlers = BackendRpc.toLayer(
       RenameThread: ({ threadId, title }) => threads.renameThread(threadId, title),
       DeleteThread: ({ threadId }) => threads.deleteThread(threadId),
       ConfigureThread: ({ threadId, accountId, settings }) => threads.configureThread(threadId, accountId, settings),
+      SetPermission: ({ threadId, permission }) => threads.setPermission(threadId, permission),
+      ReadProjectContext: ({ projectId }) =>
+        threads.findProject(projectId).pipe(
+          Effect.flatMap(({ path }) => readProjectContext(path)),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
       ListModels: ({ projectId, accountId }) => threads.listModels(projectId, accountId),
+      ListSkills: ({ projectId, accountId }) => threads.listSkills(projectId, accountId),
+      SetGrant: ({ grant, on }) => threads.setGrant(grant, on),
       SendTurn: ({ threadId, text }) => threads.sendTurn(threadId, text),
       Interrupt: ({ threadId }) => threads.interrupt(threadId),
       Respond: ({ threadId, approvalId, decision }) => threads.respond(threadId, approvalId, decision),
@@ -57,6 +69,7 @@ const handlers = BackendRpc.toLayer(
       RenameAccount: ({ accountId, name }) => accounts.rename(accountId, name),
       RemoveAccount: ({ accountId }) => threads.removeAccount(accountId),
       AccountStatus: ({ accountId }) => accounts.status(accountId),
+      AccountUsage: ({ accountId }) => threads.usage(accountId),
       SignIn: ({ accountId }) => threads.signIn(accountId),
       SubmitCode: ({ accountId, code }) => accounts.submitCode(accountId, code),
     }
@@ -82,6 +95,8 @@ const runtime = ManagedRuntime.make(
     Layer.provide(Threads.layer),
     Layer.provide(Accounts.layer(join(dataDir, 'accounts'))),
     Layer.provide(DriverLive),
+    Layer.provide(Memory.layer),
+    Layer.provide(NodeServices.layer),
     Layer.provide(Store.layer(join(dataDir, 'data.db'))),
   ),
 )

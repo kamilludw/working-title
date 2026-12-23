@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
+import { introFor, threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
 import { handOver } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
 import { memoryKey, withMemory } from '../src/backend/SharedContext.ts'
 import { families } from '../src/renderer/families.ts'
+import { markedIn, matching } from '../src/renderer/matching.ts'
 import { resolve, withModel } from '../src/renderer/settings.ts'
 import {
   type Catalog,
@@ -65,7 +66,7 @@ describe('mcp.json for Codex', () => {
   })
   it('asks the user, trusts only the project folder and keeps MCP secrets from commands', () => {
     const context = { instructions: 'i', skillsDir: '/s', memoryDir: '/m', memoryIndex: '- a memory', mcpServers: {} }
-    const params = threadParams('/repo', context, { config: {}, needs: ['TOKEN', 'PATH'] })
+    const params = threadParams('/repo', context, { config: {}, needs: ['TOKEN', 'PATH'] }, 'edit', [])
     expect(params).toMatchObject({
       sandbox: 'workspace-write',
       approvalPolicy: 'on-request',
@@ -78,15 +79,29 @@ describe('mcp.json for Codex', () => {
       sandbox_workspace_write: { writable_roots: ['/m'] },
       shell_environment_policy: { exclude: ['TOKEN'] },
     })
-    expect(threadParams('/repo', context, { config: {}, needs: [] }).config).not.toHaveProperty(
-      'shell_environment_policy',
-    )
+    expect(params).toMatchObject({ sandbox: 'workspace-write', approvalPolicy: 'on-request' })
+    const none = { config: {}, needs: [] }
+    expect(threadParams('/repo', context, none, 'ask', []).sandbox).toBe('read-only')
+    const granted = threadParams('/repo', context, none, 'ask', ['memory'])
+    expect(granted).not.toHaveProperty('sandbox')
+    expect(granted.approvalPolicy).toBe('on-request')
+    const profile = String(granted.config.default_permissions)
+    expect(granted.config.permissions).toEqual({
+      [profile]: { extends: ':read-only', filesystem: { '/m': 'write' } },
+    })
+    // A project that could guess the name could add to it.
+    expect(threadParams('/repo', context, none, 'ask', ['memory']).config.default_permissions).not.toBe(profile)
+    expect(introFor('/m', 'ask', ['memory']).join()).toContain('Only the shared memory in /m')
+    expect([...introFor('/m', 'edit', ['memory']), ...introFor('/m', 'ask', [])]).toEqual([])
+    expect(threadParams('/repo', context, none, 'edit', ['memory']).config).not.toHaveProperty('permissions')
+    expect(threadParams('/repo', context, none, 'full', []).approvalPolicy).toBe('never')
+    expect(threadParams('/repo', context, none, 'edit', []).config).not.toHaveProperty('shell_environment_policy')
   })
 })
 
 describe('environment', () => {
   it('survives noisy shell startup files and multi-line values', () => {
-    const mark = '__working_title_env__'
+    const mark = '__hearthside_env__'
     expect(parseEnv(`welcome!\n${mark}PATH=/a:/b\0MULTI=one\ntwo=2\0${mark}bye`)).toEqual({
       PATH: '/a:/b',
       MULTI: 'one\ntwo=2',
@@ -270,5 +285,29 @@ describe('handing a thread over', () => {
   it('never cuts a character in half', () => {
     const text = handOver(items(user('😀'.repeat(50_000)), agent('.'), user('b')))
     expect(text?.isWellFormed()).toBe(true)
+  })
+})
+
+describe('/ menu', () => {
+  const skill = (name: string) => ({ name, description: '' })
+  const names = (query: string) =>
+    matching([skill('tidy-names'), skill('pdf:pdf'), skill('rename'), skill('Names'), skill('pdf:pdf')], query).map(
+      ({ name }) => name,
+    )
+  it('lists the app’s own commands first, and everything once', () => {
+    expect(names('')).toEqual(['rename', 'Names', 'pdf:pdf', 'tidy-names'])
+  })
+  it('puts what starts with the text before what only contains it', () => {
+    expect(names('name')).toEqual(['Names', 'rename', 'tidy-names'])
+    expect(names('zzz')).toEqual([])
+  })
+  it('marks what the user moved to, or else the first that starts with the text', () => {
+    const list = [skill('Review-pr'), skill('code-review')]
+    expect(markedIn(list, 'review', null)).toBe(0)
+    expect(markedIn(list, 'review', 'code-review')).toBe(1)
+    expect(markedIn(list, 'review', 'gone')).toBe(0)
+    // An unlisted command of the agent's own, such as /review, must stay what it is.
+    expect(markedIn(list.slice(1), 'review', null)).toBe(-1)
+    expect(markedIn([], '', null)).toBe(-1)
   })
 })

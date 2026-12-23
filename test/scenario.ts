@@ -28,7 +28,7 @@ export const runTurn = Effect.fnUntraced(function* (
     Stream.runDrain,
     Effect.forkChild({ startImmediately: true }),
   )
-  yield* session.sendTurn(text, UNSET, null)
+  yield* session.sendTurn(text, UNSET, [])
   yield* Fiber.join(turn)
   return events
 })
@@ -51,7 +51,7 @@ export const claudeScenario = Effect.fnUntraced(function* (session: Session) {
     stoppedRunning: yield* runTurn(session, 'run slowly', 'accept, then stop'),
     delegated: yield* runTurn(session, 'delegate', 'accept'),
     stoppedEarly: yield* runTurn(
-      { ...session, sendTurn: (text) => Effect.andThen(session.sendTurn(text, UNSET, null), session.interrupt) },
+      { ...session, sendTurn: (text) => Effect.andThen(session.sendTurn(text, UNSET, []), session.interrupt) },
       'hang',
       'decline',
     ),

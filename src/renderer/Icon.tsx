@@ -9,6 +9,7 @@ const PATHS = {
   laptop: 'M3.5 3.5h9V10h-9zM1.8 12.5h12.4',
   pencil: 'M10.8 2.7l2.5 2.5-7.8 7.8-3.2.7.7-3.2zM9.2 4.3l2.5 2.5',
   plus: 'M8 3v10M3 8h10',
+  shield: 'M8 1.8l5 1.9v3.8c0 3.2-2 5.5-5 6.7-3-1.2-5-3.5-5-6.7V3.7zM5.8 7.9l1.6 1.6 2.9-3.1',
   trash: 'M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.8v4M9.4 6.8v4',
 }
 type Name = keyof typeof PATHS
