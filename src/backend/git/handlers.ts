@@ -1,0 +1,70 @@
+import { Effect, Option, Semaphore, Stream } from 'effect'
+import type { Place } from '../../shared/domain.ts'
+import { Rejected } from '../../shared/rejected.ts'
+import type { ChangedFile, Comparison, GitAction } from '../../shared/rpc/git.ts'
+import type { Exec } from '../Exec.ts'
+import { Threads } from '../Threads.ts'
+import type { Trash } from '../Trash.ts'
+import { Watch } from '../Watch.ts'
+import { runAction } from './actions.ts'
+import { findRoot, readChanges } from './changes.ts'
+import { makeDiffReader } from './diff.ts'
+
+/** What answers `GitRpc`. */
+export const gitHandlers = Effect.gen(function* () {
+  const threads = yield* Threads
+  const watch = yield* Watch
+  const services = yield* Effect.context<Exec | Trash>()
+  /** Git refuses to work twice at a time in one repo. */
+  const turns = new Map<string, Semaphore.Semaphore>()
+  const turnOf = (root: string) => {
+    const turn = turns.get(root) ?? Semaphore.makeUnsafe(1)
+    turns.set(root, turn)
+    return turn
+  }
+  const rootOf = Effect.fnUntraced(function* (place: Place) {
+    const at = yield* findRoot(yield* threads.folderOf(place))
+    return at?.root ?? (yield* new Rejected({ message: 'This folder is not in a git repository.' }))
+  })
+  const baseOf = ({ threadId }: Place) =>
+    Effect.map(
+      Stream.runHead(threads.workspace),
+      Option.match({
+        onNone: () => null,
+        onSome: (workspace) => workspace.threads.find(({ id }) => id === threadId)?.worktree?.base ?? null,
+      }),
+    )
+
+  return {
+    WatchChanges: ({ place, scope }: { readonly place: Place; readonly scope: 'uncommitted' | 'branch' }) =>
+      Effect.all([threads.folderOf(place), baseOf(place)]).pipe(
+        Effect.flatMap(([folder, base]) =>
+          Effect.map(findRoot(folder), (at) => [folder, base, at?.root ?? folder] as const),
+        ),
+        Effect.map(([folder, base, root]) =>
+          watch.changes(root).pipe(
+            Stream.mapEffect(() => readChanges(folder, base, scope)),
+            // Most of what an agent touches is ignored by git or already in the list.
+            Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+          ),
+        ),
+        Stream.unwrap,
+        Stream.provideContext(services),
+      ),
+    WatchDiff: (of: { readonly place: Place; readonly comparison: Comparison; readonly file: ChangedFile }) =>
+      Effect.gen(function* () {
+        const root = yield* rootOf(of.place)
+        const read = makeDiffReader(root, of.comparison, of.file)
+        return watch.changes(root).pipe(
+          Stream.mapEffect(() => read),
+          Stream.filter((diff) => diff !== null),
+        )
+      }).pipe(Stream.unwrap, Stream.provideContext(services)),
+    RunGit: ({ place, action }: { readonly place: Place; readonly action: GitAction }) =>
+      Effect.gen(function* () {
+        const root = yield* rootOf(place)
+        yield* Semaphore.takeScoped(turnOf(root), 1)
+        return runAction(root, action)
+      }).pipe(Stream.unwrap, Stream.provideContext(services)),
+  }
+})

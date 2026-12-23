@@ -13,11 +13,14 @@ import * as CodexDriver from './codex/CodexDriver.ts'
 import { Drivers } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
+import { gitHandlers } from './git/handlers.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Memory } from './Memory.ts'
 import { readProjectContext } from './projectContext.ts'
 import { Store } from './Store.ts'
 import { Threads } from './Threads.ts'
+import { Trash } from './Trash.ts'
+import { Watch } from './Watch.ts'
 
 /** Electron's Node-side port has the web `MessagePort`'s behaviour but an EventEmitter's interface. */
 const toWebPort = (port: MessagePortMain) => {
@@ -45,6 +48,7 @@ const handlers = BackendRpc.toLayer(
     const accounts = yield* Accounts
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     return {
+      ...(yield* gitHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),
@@ -93,6 +97,8 @@ const EnvLive = driver === 'fake' ? Layer.sync(LoginEnv, () => process.env as En
 const runtime = ManagedRuntime.make(
   handlers.pipe(
     Layer.provide(Threads.layer),
+    Layer.provide(Watch.layer),
+    Layer.provide(Trash.layer),
     Layer.provide(Accounts.layer(join(dataDir, 'accounts'))),
     Layer.provide(DriverLive),
     Layer.provide(Memory.layer),

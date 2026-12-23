@@ -49,6 +49,14 @@ const startBackend = () => {
     },
   )
   backend = child
+  child.on('message', async ({ id, trash }: { readonly id: number; readonly trash?: string }) => {
+    if (trash === undefined) return
+    const problem = await shell.trashItem(trash).then(
+      () => null,
+      (error: Error) => `${trash} could not be moved to the Trash: ${error.message}`,
+    )
+    child.postMessage({ trashed: id, problem })
+  })
   child.on('exit', (code) => {
     backend = null
     if (quitting) return

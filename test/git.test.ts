@@ -1,0 +1,311 @@
+import { execFileSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assert, describe, it } from '@effect/vitest'
+import { Cause, Effect, Exit, Layer, Stream } from 'effect'
+import { Exec } from '../src/backend/Exec.ts'
+import { runAction } from '../src/backend/git/actions.ts'
+import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
+import { fileIn, makeDiffReader } from '../src/backend/git/diff.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Trash } from '../src/backend/Trash.ts'
+import type { ChangedFile, Comparison, GitAction, Repository } from '../src/shared/rpc/git.ts'
+
+const trashed: Array<string> = []
+const Tools = Layer.mergeAll(
+  Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => process.env as Env))),
+  Layer.succeed(Trash, { put: (path) => Effect.sync(() => void trashed.push(path)) }),
+)
+
+/** A repo with one commit on `main`, and what a test does to it. */
+const setup = Effect.gen(function* () {
+  const folder = yield* Effect.acquireRelease(
+    Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'git-')))),
+    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+  )
+  const root = join(folder, 'shop')
+  mkdirSync(root)
+  const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+  const write = (path: string, content: string) => {
+    mkdirSync(join(root, path, '..'), { recursive: true })
+    writeFileSync(join(root, path), content)
+  }
+  git('init', '-qb', 'main')
+  git('config', 'user.name', 'T')
+  git('config', 'user.email', 't@e')
+  write('a.txt', 'one\ntwo\n')
+  write('long.txt', '1\n2\n3\n4\n5\n6\n7\n8\n')
+  write('gone.txt', 'x\n')
+  write('picture.bin', 'a\0b')
+  git('add', '.')
+  git('commit', '-qm', 'First')
+  const read = Effect.fnUntraced(function* (
+    scope: 'uncommitted' | 'branch' = 'uncommitted',
+    base: string | null = null,
+  ) {
+    const changes = yield* readChanges(root, base, scope)
+    assert(changes._tag === 'Repository')
+    return changes as Repository
+  })
+  const run = (action: GitAction) => Stream.runCollect(runAction(root, action)).pipe(Effect.map((it) => it.join('')))
+  /** Why git refuses to. */
+  const refusal = (action: GitAction) =>
+    Effect.map(Effect.exit(run(action)), (exit) => {
+      assert(Exit.isFailure(exit))
+      return Cause.prettyErrors(exit.cause)[0]?.message ?? ''
+    })
+  const diff = (comparison: Comparison, path: string, from: string | null = null) =>
+    makeDiffReader(root, comparison, { path, from, status: 'modified', submodule: false, lines: null })
+  return { folder, root, git, write, read, run, refusal, diff }
+})
+const test = (name: string, body: (repo: Effect.Success<typeof setup>) => Effect.Effect<void, unknown, Exec | Trash>) =>
+  it.live(name, () => setup.pipe(Effect.flatMap(body), Effect.scoped, Effect.provide(Tools)), 30_000)
+
+const [STAGED, UNSTAGED] = [{ _tag: 'Staged' }, { _tag: 'Unstaged' }] as const
+const short = ({ from, lines, path, status }: ChangedFile) =>
+  `${status} ${from === null ? '' : `${from} → `}${path}${lines ? ` +${lines.added} -${lines.removed}` : ''}`
+const listed = ({ groups }: Repository) =>
+  Object.fromEntries(groups.map(({ comparison, files }) => [comparison._tag, files.map(short)]))
+
+describe('changes', () => {
+  it('are read from git, whatever the names', () => {
+    const output =
+      ':100644 100644 a b R90\0:old\0a\tb\0:100644 000000 a 0 D\0-\0' + '1\t2\t\0:old\0a\tb\0' + '0\t3\t-\0'
+    assert.deepStrictEqual(parseDiff(output).map(short), ['renamed :old → a\tb +1 -2', 'deleted - +0 -3'])
+    assert.deepStrictEqual(parseDiff(''), [])
+  })
+
+  test('tell staged from unstaged, and every kind of file', ({ git, read, root, write }) =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(listed(yield* read()), {})
+      write('a.txt', 'one\nTWO\n')
+      git('add', 'a.txt')
+      write('a.txt', 'one\nTWO\nthree\n')
+      git('mv', 'long.txt', 'with space ü.txt')
+      rmSync(join(root, 'gone.txt'))
+      writeFileSync(join(root, 'picture.bin'), 'a\0c')
+      write('new/deep/file.ts', 'a\nb')
+      symlinkSync('a.txt', join(root, 'link'))
+      const nested = join(root, 'nested')
+      mkdirSync(nested)
+      execFileSync('git', ['init', '-q'], { cwd: nested })
+      const changes = yield* read()
+      assert.deepStrictEqual(listed(changes), {
+        Staged: ['modified a.txt +1 -1', 'renamed long.txt → with space ü.txt +0 -0'],
+        Unstaged: [
+          'modified a.txt +1 -0',
+          'deleted gone.txt +0 -1',
+          'untracked link',
+          'untracked new/deep/file.ts +2 -0',
+          'modified picture.bin',
+        ],
+      })
+      assert.strictEqual(changes.branch, 'main')
+      assert.strictEqual(changes.message, 'First')
+      assert.strictEqual(((yield* readChanges(join(root, 'new'), null, 'uncommitted')) as Repository).prefix, 'new/')
+    }))
+
+  test('work outside a repo, before the first commit and on a loose commit', ({
+    folder,
+    git,
+    read,
+    root,
+    run,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* readChanges(folder, null, 'uncommitted'), { _tag: 'NoRepository' })
+      git('checkout', '-q', '--detach')
+      assert.strictEqual((yield* read()).branch, null)
+      git('checkout', '-q', '--orphan', 'fresh')
+      write('b.txt', 'b\n')
+      const changes = yield* read()
+      assert.deepStrictEqual([changes.branch, changes.commit, changes.base], ['fresh', null, null])
+      assert.include(listed(changes).Staged ?? [], 'added a.txt +2 -0')
+      yield* run({ _tag: 'Unstage', paths: ['a.txt'] })
+      assert.include(listed(yield* read()).Unstaged ?? [], 'untracked a.txt +2 -0')
+      assert.isTrue(existsSync(join(root, 'a.txt')))
+    }))
+
+  test('of a whole branch start where it left its base', ({ git, read, write }) =>
+    Effect.gen(function* () {
+      git('checkout', '-qb', 'feature')
+      write('b.txt', 'b\n')
+      git('add', '.')
+      git('commit', '-qm', 'Second')
+      write('a.txt', 'one\n')
+      git('checkout', '-q', 'main')
+      write('elsewhere.txt', '')
+      git('add', 'elsewhere.txt')
+      git('commit', '-qm', 'Elsewhere')
+      git('checkout', '-q', 'feature')
+      const changes = yield* read('branch')
+      assert.deepStrictEqual(listed(changes), { SinceBase: ['modified a.txt +0 -1', 'added b.txt +1 -0'] })
+      assert.deepStrictEqual(changes.base, { from: 'main', ahead: 1, behind: 1 })
+      // What the thread says goes first, unless it is gone.
+      assert.strictEqual((yield* read('branch', 'feature')).base?.from, 'feature')
+      assert.strictEqual((yield* read('branch', '--all')).base?.from, 'main')
+    }))
+})
+
+describe('diffs', () => {
+  test('have the right two sides', ({ diff, git, root, write }) =>
+    Effect.gen(function* () {
+      write('a.txt', 'staged\n')
+      git('add', '.')
+      write('a.txt', 'file\n')
+      assert.deepStrictEqual(yield* diff(STAGED, 'a.txt'), { _tag: 'Text', before: 'one\ntwo\n', after: 'staged\n' })
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'a.txt'), { _tag: 'Text', before: 'staged\n', after: 'file\n' })
+      renameSync(join(root, 'long.txt'), join(root, '-odd [name]*.txt'))
+      git('add', '-A')
+      const renamed = yield* diff(STAGED, '-odd [name]*.txt', 'long.txt')
+      assert(renamed?._tag === 'Text')
+      assert.strictEqual(renamed.before, renamed.after)
+      rmSync(join(root, 'gone.txt'))
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'gone.txt'), { _tag: 'Text', before: 'x\n', after: null })
+      write('new.txt', '')
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'new.txt'), { _tag: 'Text', before: null, after: '' })
+      symlinkSync('/etc/passwd', join(root, 'link'))
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'link'), { _tag: 'Text', before: null, after: '/etc/passwd' })
+    }))
+
+  test('are only read again when something changed', ({ diff, write }) =>
+    Effect.gen(function* () {
+      write('a.txt', 'one\n')
+      const read = diff(UNSTAGED, 'a.txt')
+      assert.isNotNull(yield* read)
+      assert.isNull(yield* read)
+      write('a.txt', 'other\n')
+      assert.deepStrictEqual(yield* read, { _tag: 'Text', before: 'one\ntwo\n', after: 'other\n' })
+    }))
+
+  test('leave out what is no text or too long', ({ diff, write }) =>
+    Effect.gen(function* () {
+      write('picture.bin', 'a\0c')
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'picture.bin'), { _tag: 'Binary' })
+      write('a.txt', 'x'.repeat(1024 * 1024 + 1))
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'a.txt'), { _tag: 'TooLarge' })
+    }))
+
+  test('never leave the repo or show git’s own files', ({ folder, root }) =>
+    Effect.gen(function* () {
+      symlinkSync(folder, join(root, 'out'))
+      for (const path of ['../x', '/etc/passwd', '.git/config', 'sub/.GIT/config', 'out/x', ''])
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(fileIn(root, path))), path)
+      assert.strictEqual(yield* fileIn(root, 'no/such/file'), join(root, 'no/such/file'))
+    }))
+})
+
+describe('git actions', () => {
+  test('stage, unstage, restore and trash exactly the file they get', ({ git, read, refusal, root, run, write }) =>
+    Effect.gen(function* () {
+      for (const name of ['*', 'b.txt', '-f']) write(name, 'x\n')
+      yield* run({ _tag: 'Stage', paths: ['*', '-f'] })
+      assert.deepStrictEqual(listed(yield* read()), {
+        Staged: ['added * +1 -0', 'added -f +1 -0'],
+        Unstaged: ['untracked b.txt +1 -0'],
+      })
+      yield* run({ _tag: 'Unstage', paths: ['*'] })
+      assert.deepStrictEqual(listed(yield* read()).Staged, ['added -f +1 -0'])
+      write('a.txt', 'oops\n')
+      yield* run({ _tag: 'Restore', path: 'a.txt' })
+      assert.notInclude(git('status', '--short'), 'a.txt')
+      yield* run({ _tag: 'Trash', path: 'b.txt' })
+      assert.deepStrictEqual(trashed, [join(root, 'b.txt')])
+      assert.include(yield* refusal({ _tag: 'Trash', path: 'a.txt' }), 'no longer untracked')
+      yield* refusal({ _tag: 'Trash', path: '../shop/b.txt' })
+      assert.strictEqual(trashed.length, 1)
+    }))
+
+  test('commit what is staged, or everything but repos inside, and amend', ({ git, read, root, run, write }) =>
+    Effect.gen(function* () {
+      write('b.txt', 'b\n')
+      write('c.txt', 'c\n')
+      git('add', 'b.txt')
+      yield* run({ _tag: 'Commit', message: '# Not a comment\n\nBody', amend: false, all: false })
+      assert.strictEqual(git('show', '--format=%B', '--name-only'), '# Not a comment\n\nBody\n\n\nb.txt')
+      git('worktree', 'add', '-q', 'trees/one')
+      rmSync(join(root, 'gone.txt'))
+      yield* run({ _tag: 'Commit', message: 'Better', amend: true, all: true })
+      assert.strictEqual(git('show', '--format=%s', '--name-only'), 'Better\n\nb.txt\nc.txt\ngone.txt')
+      assert.strictEqual(git('rev-list', '--count', 'HEAD'), '2')
+      assert.deepStrictEqual(listed(yield* read()), {})
+    }))
+
+  test('tell what a hook says, and leave nothing staged after it refused', ({ read, refusal, root, write }) =>
+    Effect.gen(function* () {
+      const hook = join(root, '.git/hooks/pre-commit')
+      writeFileSync(hook, '#!/bin/sh\necho checking\nprintf "\\033[31mno good\\033[0m\\n" >&2\nexit 1\n')
+      chmodSync(hook, 0o755)
+      write('a.txt', 'x\n')
+      const reason = yield* refusal({ _tag: 'Commit', message: 'x', amend: false, all: true })
+      assert.strictEqual(reason, 'checking\nno good')
+      assert.deepStrictEqual(Object.keys(listed(yield* read())), ['Unstaged'])
+    }))
+
+  test('don’t commit conflicts', ({ diff, git, read, refusal, run, write }) =>
+    Effect.gen(function* () {
+      git('checkout', '-qb', 'other')
+      write('a.txt', 'theirs\n')
+      git('commit', '-qam', 'Theirs')
+      git('checkout', '-q', 'main')
+      write('a.txt', 'ours\n')
+      git('commit', '-qam', 'Ours')
+      try {
+        git('merge', '-q', 'other')
+      } catch {}
+      assert.deepStrictEqual(listed(yield* read()), { Unstaged: ['conflicted a.txt +4 -0'] })
+      const conflict = yield* diff(UNSTAGED, 'a.txt')
+      assert(conflict?._tag === 'Text')
+      assert.strictEqual(conflict.before, 'ours\n')
+      assert.include(yield* refusal({ _tag: 'Commit', message: 'x', amend: false, all: true }), 'a.txt')
+      assert.deepStrictEqual(listed(yield* read()), { Unstaged: ['conflicted a.txt +4 -0'] })
+      write('a.txt', 'both\n')
+      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+      yield* run({ _tag: 'Commit', message: 'Merge', amend: false, all: false })
+      assert.strictEqual(git('rev-list', '--count', '--merges', 'HEAD'), '1')
+    }))
+
+  test('push a branch to its own name, pull and fetch', ({ folder, git, read, refusal, run, write }) =>
+    Effect.gen(function* () {
+      assert.include(yield* refusal({ _tag: 'Push' }), 'no remote')
+      const [server, colleague] = [join(folder, 'server.git'), join(folder, 'colleague')]
+      execFileSync('git', ['init', '-q', '--bare', '-b', 'main', server])
+      git('remote', 'add', 'origin', server)
+      yield* run({ _tag: 'Push' })
+      assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/main', ahead: 0, behind: 0 })
+      // Follows `origin/main`, as every branch that is made from it.
+      git('checkout', '-qb', 'feature', 'origin/main')
+      git('commit', '-q', '--allow-empty', '-m', 'Second')
+      yield* run({ _tag: 'Push' })
+      assert.strictEqual((yield* read()).upstream?.from, 'origin/feature')
+      assert.strictEqual(git('rev-parse', 'origin/main'), git('rev-parse', 'main'))
+
+      execFileSync('git', ['clone', '-q', '-b', 'feature', server, colleague])
+      const theirs = (...args: ReadonlyArray<string>) =>
+        execFileSync('git', ['-c', 'user.name=C', '-c', 'user.email=c@e', ...args], { cwd: colleague })
+      theirs('commit', '-q', '--allow-empty', '-m', 'Third')
+      theirs('push', '-q')
+      yield* run({ _tag: 'Fetch' })
+      assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/feature', ahead: 0, behind: 1 })
+      yield* run({ _tag: 'Pull' })
+      assert.strictEqual((yield* read()).upstream?.behind, 0)
+      git('commit', '-q', '--amend', '--allow-empty', '-m', 'Mine')
+      assert.include(yield* refusal({ _tag: 'Push' }), 'rejected')
+      assert.include(yield* refusal({ _tag: 'Pull' }), 'fast-forward')
+      git('checkout', '-q', '--detach')
+      assert.include(yield* refusal({ _tag: 'Push' }), 'Check out a branch')
+      write('a.txt', '')
+    }))
+})
