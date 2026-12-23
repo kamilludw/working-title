@@ -1,0 +1,54 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test } from './harness.ts'
+
+test('edit what both agents know: instructions, MCP servers, skills and memory', async ({ hearthside }) => {
+  const { home, page } = hearthside
+  const agents = join(home, '.agents')
+  mkdirSync(join(agents, 'skills/pdf'), { recursive: true })
+  writeFileSync(join(agents, 'skills/pdf/SKILL.md'), 'Read PDFs')
+
+  await page.keyboard.press('Meta+,')
+  await page.getByRole('button', { name: 'Shared context' }).click()
+  const instructions = page.getByLabel('Instructions', { exact: true }).getByRole('textbox')
+  await instructions.fill('Be brief.')
+  await instructions.press('Meta+s')
+  await expect(page.getByRole('button', { name: 'Save' })).toBeHidden()
+  expect(readFileSync(join(agents, 'AGENTS.md'), 'utf8')).toBe('Be brief.')
+
+  // An agent writes it while the user does.
+  await instructions.fill('Be very brief.')
+  writeFileSync(join(agents, 'AGENTS.md'), 'Agent was here.')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('alert')).toContainText('changed this meanwhile')
+  await expect(instructions).toHaveValue('Be very brief.')
+  await page.getByRole('button', { name: 'Reload' }).click()
+  await expect(instructions).toHaveValue('Agent was here.')
+
+  await page.getByRole('button', { name: 'Add server' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('github')
+  await page.getByLabel('Command or address').fill('npx -y some-server')
+  await page.getByLabel('Variables').fill('NOT_SET_HERE')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  const servers = page.getByRole('region', { name: 'MCP servers' })
+  await expect(servers).toContainText('NOT_SET_HERE is not set')
+  await servers.getByRole('button', { name: 'Remove github' }).click()
+  await expect(servers).not.toContainText('github')
+
+  await page.getByRole('button', { name: 'pdf' }).click()
+  await expect(page.getByLabel('SKILL.md of pdf')).toHaveValue('Read PDFs')
+
+  await page.getByRole('button', { name: 'Back' }).click()
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const [project = ''] = readdirSync(join(agents, 'memory'))
+  const note = join(agents, 'memory', project, 'tea.md')
+  writeFileSync(note, '---\nname: tea\ndescription: How to make it\n---\nBoil water.\n')
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await page.getByRole('button', { name: 'tea How to make it' }).click()
+  await page.getByLabel('tea.md').press('End')
+  await page.getByLabel('tea.md').fill('No tea.')
+  await page.getByLabel('tea.md').press('Meta+s')
+  await expect.poll(() => readFileSync(note, 'utf8')).toBe('No tea.')
+  expect(existsSync(join(agents, 'memory', project, 'MEMORY.md'))).toBe(false)
+})

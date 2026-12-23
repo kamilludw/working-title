@@ -1,0 +1,115 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { Effect, Semaphore } from 'effect'
+import { Rejected } from '../../shared/rejected.ts'
+import type { MemoryNote, SharedDoc } from '../../shared/rpc/context.ts'
+
+export const agentsDir = () => join(homedir(), '.agents')
+const versionOf = (text: string) => createHash('sha256').update(text).digest('hex')
+const missing = (error: NodeJS.ErrnoException) => {
+  if (error.code === 'ENOENT') return null
+  throw error
+}
+const attempt = <A>(what: string, run: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: run,
+    catch: (error) => (error instanceof Rejected ? error : new Rejected({ message: `Could not ${what}: ${error}` })),
+  })
+
+/** Whole or not at all: an agent may read it at any moment. A link stays a link. */
+export const replaceFile = async (path: string, text: string) => {
+  await mkdir(dirname(path), { recursive: true })
+  const target = await realpath(path).catch(() => path)
+  const next = join(dirname(target), `.${basename(target)}.${randomUUID()}`)
+  const mode = (await stat(target).catch(missing))?.mode
+  await writeFile(next, text, mode === undefined ? {} : { mode })
+  await rename(next, target)
+}
+
+const plainName = (name: string): Effect.Effect<string, Rejected> =>
+  /^[\w][\w.\- ]*$/.test(name) ? Effect.succeed(name) : new Rejected({ message: `“${name}” can’t be a file name.` })
+
+/** `memoryOf` gives the folder with the memory of a project. */
+const pathOf = <R>(
+  doc: SharedDoc,
+  memoryOf: Effect.Effect<string, Rejected, R>,
+): Effect.Effect<string, Rejected, R> => {
+  switch (doc._tag) {
+    case 'Instructions':
+      return Effect.succeed(join(agentsDir(), 'AGENTS.md'))
+    case 'Skill':
+      return Effect.map(plainName(doc.name), (name) => join(agentsDir(), 'skills', name, 'SKILL.md'))
+    case 'Memory':
+      return plainName(doc.file).pipe(
+        Effect.filterOrFail(
+          (file) => file.endsWith('.md'),
+          () => new Rejected({ message: 'Notes end in .md.' }),
+        ),
+        Effect.flatMap((file) => Effect.map(memoryOf, (dir) => join(dir, file))),
+      )
+  }
+}
+
+const saving = Semaphore.makeUnsafe(1)
+
+export const readDoc = Effect.fn('readDoc')(function* <R>(
+  doc: SharedDoc,
+  memoryOf: Effect.Effect<string, Rejected, R>,
+) {
+  const path = yield* pathOf(doc, memoryOf)
+  const text = yield* attempt('read it', () => readFile(path, 'utf8').catch(missing))
+  return text === null ? { text: '', version: null } : { text, version: versionOf(text) }
+})
+
+export const saveDoc = <R>(
+  doc: SharedDoc,
+  { text, version }: { readonly text: string; readonly version: string | null },
+  memoryOf: Effect.Effect<string, Rejected, R>,
+) =>
+  Effect.gen(function* () {
+    const path = yield* pathOf(doc, memoryOf)
+    if ((yield* readDoc(doc, memoryOf)).version !== version)
+      return yield* new Rejected({ message: 'An agent or another app changed this meanwhile. Reload it first.' })
+    yield* attempt('save it', () => replaceFile(path, text))
+    return { text, version: versionOf(text) }
+  }).pipe(saving.withPermit)
+
+/** One line of a note's frontmatter. */
+const field = (text: string, name: string) =>
+  new RegExp(`^${name}:\\s*(.+)$`, 'm')
+    .exec(/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? '')?.[1]
+    ?.replace(/^(["'])(.*)\1$/, '$2') ?? ''
+
+/** The notes of a project, the newest first. */
+export const listMemory = (dir: string) =>
+  attempt('read the memory', async (): Promise<ReadonlyArray<MemoryNote>> => {
+    const files = (await readdir(dir)).filter((file) => file.endsWith('.md') && file !== 'MEMORY.md')
+    const notes = await Promise.all(
+      files.map(async (file) => {
+        const path = join(dir, file)
+        const [text, info] = await Promise.all([readFile(path, 'utf8').catch(missing), stat(path).catch(missing)])
+        // An agent may just have deleted it.
+        if (text === null || info === null) return []
+        return [
+          {
+            file,
+            name: field(text, 'name') || file.replace(/\.md$/, ''),
+            description: field(text, 'description'),
+            changedAt: info.mtimeMs,
+          },
+        ]
+      }),
+    )
+    return notes.flat().sort((a, b) => b.changedAt - a.changedAt)
+  })
+
+export const listSharedSkills = attempt('read the skills', async () => {
+  const dir = join(agentsDir(), 'skills')
+  const names = (await readdir(dir).catch(missing)) ?? []
+  const found = await Promise.all(
+    names.map(async (name) => ((await stat(join(dir, name, 'SKILL.md')).catch(() => null)) ? [name] : [])),
+  )
+  return found.flat().sort()
+})

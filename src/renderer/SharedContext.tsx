@@ -1,0 +1,193 @@
+import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { AsyncResult } from 'effect/reactivity'
+import { type FormEvent, type ReactNode, useState } from 'react'
+import type { ProjectId } from '../shared/domain.ts'
+import type { SharedDoc } from '../shared/rpc/context.ts'
+import { mcpServersAtom, memoryAtom, sharedSkillsAtom } from './backend.ts'
+import { messageOf, useCall } from './call.ts'
+import { DocEditor } from './DocEditor.tsx'
+import { Icon, IconButton } from './Icon.tsx'
+
+const INSTRUCTIONS: SharedDoc = { _tag: 'Instructions' }
+const FIELD = 'min-w-0 rounded border border-line bg-panel px-2 py-1'
+
+/** One line that opens an editor below it. */
+const Foldable = (props: {
+  readonly title: string
+  readonly detail?: string
+  readonly at?: string
+  readonly children: () => ReactNode
+}) => {
+  const [open, setOpen] = useState(false)
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 rounded py-1 text-left hover:text-text"
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="chevron" className={`text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
+        <span className="shrink-0">{props.title}</span>
+        <span className="min-w-0 flex-1 truncate text-muted">{props.detail}</span>
+        <span className="shrink-0 text-muted">{props.at}</span>
+      </button>
+      {open && <div className="py-1 pl-5.5">{props.children()}</div>}
+    </li>
+  )
+}
+
+/** Equal documents are the same object, so that an atom can be looked up by one. */
+const docs = new Map<string, SharedDoc>()
+const same = (doc: SharedDoc) => {
+  const key = JSON.stringify(doc)
+  const known = docs.get(key) ?? doc
+  docs.set(key, known)
+  return known
+}
+
+const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+
+/** What the agents remember about a project. */
+export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) => {
+  const atom = memoryAtom(projectId)
+  const notes = useAtomValue(atom)
+  const refresh = useAtomRefresh(atom)
+  if (AsyncResult.isFailure(notes)) return <p className="text-bad">{messageOf(notes.cause)}</p>
+  if (!AsyncResult.isSuccess(notes)) return 'Loading…'
+  if (notes.value.length === 0) return 'None'
+  const edit = (file: string) => (
+    <DocEditor doc={same({ _tag: 'Memory', projectId, file })} label={file} onSaved={refresh} />
+  )
+  return (
+    <ul>
+      {notes.value.map(({ changedAt, description, file, name }) => (
+        <Foldable key={file} title={name} detail={description} at={day.format(changedAt)}>
+          {() => edit(file)}
+        </Foldable>
+      ))}
+      <Foldable title="Index" detail="What agents see first">
+        {() => edit('MEMORY.md')}
+      </Foldable>
+    </ul>
+  )
+}
+
+const McpServers = () => {
+  const result = useAtomValue(mcpServersAtom)
+  const refresh = useAtomRefresh(mcpServersAtom)
+  const call = useCall()
+  const [adding, setAdding] = useState(false)
+  if (AsyncResult.isFailure(result)) return <p className="text-bad">{messageOf(result.cause)}</p>
+  const servers = AsyncResult.getOrElse(result, () => [])
+  const add = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const of = (field: string) => String(form.get(field)).trim()
+    const needs = of('needs')
+      .split(/[\s,]+/)
+      .filter(Boolean)
+    const added = await call((client) => client('AddMcpServer', { name: of('name'), runs: of('runs'), needs }))
+    if (added) setAdding(false)
+    refresh()
+  }
+  const remove = async (name: string) => {
+    await call((client) => client('RemoveMcpServer', { name }))
+    refresh()
+  }
+  return (
+    <>
+      <ul>
+        {servers.map(({ name, needs, runs }) => (
+          <li key={name} className="flex items-center gap-2 py-0.5">
+            <span className="shrink-0">{name}</span>
+            <code className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={runs}>
+              {runs}
+            </code>
+            {needs
+              .filter(({ isSet }) => !isSet)
+              .map((need) => (
+                <span key={need.name} className="shrink-0 text-xs text-warn">
+                  {need.name} is not set
+                </span>
+              ))}
+            <IconButton icon="trash" label={`Remove ${name}`} onClick={() => remove(name)} />
+          </li>
+        ))}
+      </ul>
+      {adding ? (
+        <form className="flex flex-wrap gap-2 pt-1" onSubmit={add}>
+          {/* biome-ignore lint/a11y/noAutofocus: the user just asked for this form. */}
+          <input autoFocus required name="name" aria-label="Name" placeholder="Name" className={`${FIELD} w-32`} />
+          <input
+            required
+            name="runs"
+            aria-label="Command or address"
+            placeholder="npx -y some-server, or https://…"
+            className={`${FIELD} flex-1 basis-60`}
+          />
+          <input
+            name="needs"
+            aria-label="Variables"
+            title="Names of variables your shell sets, such as GITHUB_TOKEN. Never the secret itself."
+            placeholder="Variables it needs"
+            className={`${FIELD} w-44`}
+          />
+          <button type="submit" className="rounded border border-line px-2 hover:bg-panel">
+            Add
+          </button>
+          <button type="button" className="px-1 text-muted hover:text-text" onClick={() => setAdding(false)}>
+            Cancel
+          </button>
+        </form>
+      ) : (
+        <button
+          type="button"
+          className="mt-1 rounded border border-line px-2 py-0.5 hover:bg-panel"
+          onClick={() => setAdding(true)}
+        >
+          Add server
+        </button>
+      )}
+    </>
+  )
+}
+
+const Skills = () => {
+  const skills = useAtomValue(sharedSkillsAtom)
+  if (AsyncResult.isFailure(skills)) return <p className="text-bad">{messageOf(skills.cause)}</p>
+  const names = AsyncResult.getOrElse(skills, () => [])
+  if (names.length === 0) return <p className="text-muted">None in ~/.agents/skills.</p>
+  return (
+    <ul>
+      {names.map((name) => (
+        <Foldable key={name} title={name}>
+          {() => <DocEditor doc={same({ _tag: 'Skill', name })} label={`SKILL.md of ${name}`} />}
+        </Foldable>
+      ))}
+    </ul>
+  )
+}
+
+const Block = (props: { readonly title: string; readonly children: ReactNode }) => (
+  <section aria-label={props.title} className="border-t border-line py-4 first:border-t-0 first:pt-0">
+    <h2 className="pb-2 font-semibold">{props.title}</h2>
+    {props.children}
+  </section>
+)
+
+/** Everything in `~/.agents`. Memory belongs to a project, so it is on the project's page. */
+export const SharedContext = () => (
+  <>
+    <Block title="Instructions">
+      <DocEditor doc={INSTRUCTIONS} label="Instructions" placeholder="For every agent, in every project" />
+    </Block>
+    <Block title="MCP servers">
+      <McpServers />
+    </Block>
+    <Block title="Skills">
+      <Skills />
+    </Block>
+    <p className="text-muted">Chats that are open get this when the app starts again.</p>
+  </>
+)

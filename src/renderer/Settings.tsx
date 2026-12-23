@@ -7,6 +7,7 @@ import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
+import { SharedContext } from './SharedContext.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
 import { Switch } from './Switch.tsx'
 import { UsageDetails } from './Usage.tsx'
@@ -202,7 +203,7 @@ const AccountRow = (props: {
 }
 
 /** One of the sections in the sidebar. */
-export type SettingsSection = Provider | 'local' | 'permissions'
+export type SettingsSection = Provider | 'local' | 'permissions' | 'context'
 
 const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
   [
@@ -277,6 +278,12 @@ export const SettingsSidebar = (props: {
             current={props.section === 'permissions'}
             onSelect={() => props.onSelect('permissions')}
           />
+          <SectionButton
+            icon={<Icon name="files" />}
+            name="Shared context"
+            current={props.section === 'context'}
+            onSelect={() => props.onSelect('context')}
+          />
         </div>
       </div>
     </SidebarFrame>
@@ -350,7 +357,9 @@ export const Settings = (props: {
   readonly call: (request: Call) => Promise<boolean>
 }) => {
   const { section } = props
-  const name = PROVIDERS.find((other) => other.section === section)?.name ?? 'Permissions'
+  const name =
+    PROVIDERS.find((other) => other.section === section)?.name ??
+    (section === 'context' ? 'Shared context' : 'Permissions')
   return (
     <section aria-label={name} className="flex min-h-0 flex-1 flex-col">
       <header className="drag flex h-11 shrink-0 items-center border-b border-line px-5">
@@ -360,6 +369,8 @@ export const Settings = (props: {
         <div className="mx-auto max-w-3xl px-5 py-4">
           {section === 'local' ? (
             <p className="text-muted">Coming later.</p>
+          ) : section === 'context' ? (
+            <SharedContext />
           ) : section === 'permissions' ? (
             <Permissions grants={props.grants} call={props.call} />
           ) : (

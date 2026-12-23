@@ -23,6 +23,7 @@ import {
   Workspace,
 } from './domain.ts'
 import { Rejected } from './rejected.ts'
+import { ContextRpc } from './rpc/context.ts'
 import { FilesRpc } from './rpc/files.ts'
 import { GitRpc } from './rpc/git.ts'
 import { GitHubRpc } from './rpc/gitHub.ts'
@@ -78,4 +79,4 @@ export const BackendRpc = RpcGroup.make(
   /** Ends once signed in. Closing it cancels. */
   Rpc.make('SignIn', { payload: { accountId: AccountId }, success: SignInStep, error: Rejected, stream: true }),
   Rpc.make('SubmitCode', { payload: { accountId: AccountId, code: Schema.String }, error: Rejected }),
-).merge(GitRpc, FilesRpc, TerminalRpc, GitHubRpc)
+).merge(ContextRpc, GitRpc, FilesRpc, TerminalRpc, GitHubRpc)

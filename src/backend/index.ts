@@ -10,6 +10,7 @@ import { Accounts } from './Accounts.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
 import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
+import { contextHandlers } from './context/handlers.ts'
 import { Drivers } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
@@ -45,6 +46,7 @@ const handlers = BackendRpc.toLayer(
     const accounts = yield* Accounts
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     return {
+      ...(yield* contextHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),

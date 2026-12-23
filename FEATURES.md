@@ -23,6 +23,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 |---|---|---|---|
 | One context | `~/.agents` holds instructions, skills, memory and MCP servers for both agents | Teach once | Your repos and your own CLI settings stay untouched |
 | Memory news | Open chats are told what other chats changed in the memory | No reloading by hand | Agents only read memory when they start |
+| Edit the shared context | Settings → Shared context: instructions, MCP servers and skills. A project's page has its memory notes | Teach and correct agents without hunting for files | A save never overwrites what an agent wrote meanwhile. MCP servers take the names of secrets, never the secrets |
 | Memory permission | A tick in Settings lets agents write memory without asking | Fewer interruptions | Enforced by the agents' own rules, and only for that folder |
 
 ## Accounts

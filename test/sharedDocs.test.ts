@@ -1,0 +1,111 @@
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect } from 'effect'
+import { addMcpServer, listMcpServers, removeMcpServer, words } from '../src/backend/context/mcpServers.ts'
+import { listMemory, listSharedSkills, readDoc, saveDoc } from '../src/backend/context/sharedDocs.ts'
+import { ProjectId } from '../src/shared/domain.ts'
+import { Rejected } from '../src/shared/rejected.ts'
+
+/** A home folder of its own, as `os.homedir` reads `HOME`. */
+const home = Effect.acquireRelease(
+  Effect.sync(() => {
+    const before = process.env.HOME
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'home-')))
+    process.env.HOME = dir
+    return { dir, before }
+  }),
+  ({ before, dir }) =>
+    Effect.sync(() => {
+      process.env.HOME = before
+      rmSync(dir, { recursive: true, force: true })
+    }),
+).pipe(
+  Effect.map(({ dir }) => ({
+    dir,
+    write: (path: string, text: string) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      writeFileSync(join(dir, path), text)
+    },
+    read: (path: string) => readFileSync(join(dir, path), 'utf8'),
+  })),
+)
+const none = new Rejected({ message: 'none' })
+const projectId = ProjectId.make('p')
+
+describe('shared docs', () => {
+  it.effect('save what the user wrote, but not over what an agent wrote meanwhile', () =>
+    Effect.gen(function* () {
+      const { read, write } = yield* home
+      const doc = { _tag: 'Instructions' } as const
+      const empty = yield* readDoc(doc, none)
+      assert.deepStrictEqual(empty, { text: '', version: null })
+      const saved = yield* saveDoc(doc, { ...empty, text: 'Be brief.\n' }, none)
+      assert.strictEqual(read('.agents/AGENTS.md'), 'Be brief.\n')
+      write('.agents/AGENTS.md', 'Agent was here.\n')
+      const error = yield* Effect.flip(saveDoc(doc, { ...saved, text: 'Mine' }, none))
+      assert.match(error.message, /Reload/)
+      assert.strictEqual(read('.agents/AGENTS.md'), 'Agent was here.\n')
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('list notes and skills, and stay inside their folders', () =>
+    Effect.gen(function* () {
+      const { dir, write } = yield* home
+      write('memory/MEMORY.md', '- index')
+      write('memory/a.md', '---\nname: tea\ndescription: "How to make it"\nmetadata:\n  type: user\n---\nname: no\n')
+      write('.agents/skills/pdf/SKILL.md', '')
+      write('.agents/skills/empty/README.md', '')
+      const notes = yield* listMemory(join(dir, 'memory'))
+      assert.deepStrictEqual(
+        notes.map(({ changedAt: _, ...note }) => note),
+        [{ file: 'a.md', name: 'tea', description: 'How to make it' }],
+      )
+      assert.deepStrictEqual(yield* listSharedSkills, ['pdf'])
+      const memory = Effect.succeed(join(dir, 'memory'))
+      for (const file of ['../.agents/mcp.json', '../x.md', '.hidden.md', 'notes.txt'])
+        yield* Effect.flip(readDoc({ _tag: 'Memory', projectId, file }, memory))
+      yield* Effect.flip(readDoc({ _tag: 'Skill', name: '..' }, none))
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('add and remove MCP servers, with names of secrets only, and keep the rest of the file', () =>
+    Effect.gen(function* () {
+      const { read, write } = yield* home
+      write(
+        '.agents/mcp.json',
+        JSON.stringify({ note: 'mine', mcpServers: { old: { command: 'x', env: { A: 'secret' } } } }),
+      )
+      yield* addMcpServer({ name: 'files', runs: `npx -y "@org/files server" 'it'"'"'s'`, needs: ['TOKEN'] })
+      yield* addMcpServer({ name: 'web', runs: 'https://mcp.example.com/v1', needs: ['KEY'] })
+      const file = JSON.parse(read('.agents/mcp.json'))
+      assert.strictEqual(file.note, 'mine')
+      assert.deepStrictEqual(file.mcpServers.files, {
+        command: 'npx',
+        args: ['-y', '@org/files server', "it's"],
+        env: { TOKEN: `\${TOKEN}` },
+      })
+      assert.strictEqual(file.mcpServers.web.headers.Authorization, `Bearer \${KEY}`)
+      const listed = yield* listMcpServers({ KEY: 'k' })
+      assert.notInclude(JSON.stringify(listed), 'secret')
+      assert.deepStrictEqual(listed[2]?.needs, [{ name: 'KEY', isSet: true }])
+      assert.deepStrictEqual(listed[1]?.needs, [{ name: 'TOKEN', isSet: false }])
+      assert.match(
+        (yield* Effect.flip(addMcpServer({ name: 'x', runs: 'y', needs: ['ghp_a-b'] }))).message,
+        /not the secret/,
+      )
+      yield* removeMcpServer('files')
+      assert.deepStrictEqual(
+        (yield* listMcpServers({})).map(({ name }) => name),
+        ['old', 'web'],
+      )
+      write('.agents/mcp.json', '{ "token": "secret", ')
+      assert.notInclude((yield* Effect.flip(listMcpServers({}))).message, 'secret')
+    }).pipe(Effect.scoped),
+  )
+
+  it('splits a command line', () => {
+    assert.deepStrictEqual(words(`a "b c"d 'e  f' g\\ h`), { done: ['a', 'b cd', 'e  f'], open: 'g h' })
+  })
+})

@@ -115,7 +115,6 @@ export const ProjectContext = Schema.Struct({
   instructions: Schema.Array(Schema.String),
   skills: Schema.Array(Schema.String),
   mcpServers: Schema.Array(Schema.String),
-  memories: Schema.Number,
 })
 export type ProjectContext = typeof ProjectContext.Type
 

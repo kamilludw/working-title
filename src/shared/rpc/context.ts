@@ -1,0 +1,49 @@
+import { Schema } from 'effect'
+import { Rpc, RpcGroup } from 'effect/rpc'
+import { ProjectId } from '../domain.ts'
+import { Rejected } from '../rejected.ts'
+
+/** A text that both agents read. */
+export const SharedDoc = Schema.Union([
+  /** The user's own `AGENTS.md`. */
+  Schema.TaggedStruct('Instructions', {}),
+  Schema.TaggedStruct('Memory', { projectId: ProjectId, file: Schema.String }),
+  Schema.TaggedStruct('Skill', { name: Schema.String }),
+])
+export type SharedDoc = typeof SharedDoc.Type
+
+/** `version` says what the text was, so that saving can't undo what an agent wrote meanwhile. Null: no file yet. */
+const DocText = Schema.Struct({ text: Schema.String, version: Schema.NullOr(Schema.String) })
+
+export const MemoryNote = Schema.Struct({
+  file: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  /** In milliseconds, as `Date.now()`. */
+  changedAt: Schema.Number,
+})
+export type MemoryNote = typeof MemoryNote.Type
+
+export const McpServerInfo = Schema.Struct({
+  name: Schema.String,
+  /** The command line or address. */
+  runs: Schema.String,
+  /** Environment variables it takes from the user's shell, and whether they are set there. Never their values. */
+  needs: Schema.Array(Schema.Struct({ name: Schema.String, isSet: Schema.Boolean })),
+})
+export type McpServerInfo = typeof McpServerInfo.Type
+
+/** What is in `~/.agents`. */
+export const ContextRpc = RpcGroup.make(
+  Rpc.make('ReadDoc', { payload: { doc: SharedDoc }, success: DocText, error: Rejected }),
+  /** `version` is what `ReadDoc` or the last save returned. */
+  Rpc.make('SaveDoc', { payload: { doc: SharedDoc, ...DocText.fields }, success: DocText, error: Rejected }),
+  Rpc.make('ListMemory', { payload: { projectId: ProjectId }, success: Schema.Array(MemoryNote), error: Rejected }),
+  Rpc.make('ListSharedSkills', { success: Schema.Array(Schema.String), error: Rejected }),
+  Rpc.make('ListMcpServers', { success: Schema.Array(McpServerInfo), error: Rejected }),
+  Rpc.make('AddMcpServer', {
+    payload: { name: Schema.String, runs: Schema.String, needs: Schema.Array(Schema.String) },
+    error: Rejected,
+  }),
+  Rpc.make('RemoveMcpServer', { payload: { name: Schema.String }, error: Rejected }),
+)

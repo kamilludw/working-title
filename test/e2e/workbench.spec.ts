@@ -11,14 +11,12 @@ test('open panels, the palette and chats with the keyboard, and find them back a
 
   await page.keyboard.press('Meta+Shift+e')
   await expect(page.getByRole('complementary', { name: 'Files' })).toBeVisible()
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/shell.png` })
   await page.keyboard.press('Meta+Shift+e')
   await expect(page.getByRole('complementary')).toBeHidden()
 
   await page.keyboard.press('Meta+k')
   await page.keyboard.type('bmil')
   await expect(page.getByRole('dialog').getByRole('option', { selected: true })).toContainText('buy milk')
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/palette.png` })
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { level: 1, name: 'buy milk' })).toBeVisible()
 

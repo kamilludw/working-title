@@ -4,6 +4,7 @@ import { AsyncResult, Atom, AtomRpc } from 'effect/reactivity'
 import { RpcClient } from 'effect/rpc'
 import type { Bridge } from '../preload/index.ts'
 import type { AccountId, ProjectId, ThreadId } from '../shared/domain.ts'
+import type { SharedDoc } from '../shared/rpc/context.ts'
 import { BackendRpc } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 
@@ -76,6 +77,15 @@ export const usageAtom = Atom.family((accountId: AccountId) =>
 export const projectContextAtom = Atom.family((projectId: ProjectId) =>
   Backend.runtime.atom(Backend.use((client) => client('ReadProjectContext', { projectId }))),
 )
+/** Look it up by the same object each time. */
+export const docAtom = Atom.family((doc: SharedDoc) =>
+  Backend.runtime.atom(Backend.use((client) => client('ReadDoc', { doc }))),
+)
+export const memoryAtom = Atom.family((projectId: ProjectId) =>
+  Backend.runtime.atom(Backend.use((client) => client('ListMemory', { projectId }))),
+)
+export const mcpServersAtom = Backend.runtime.atom(Backend.use((client) => client('ListMcpServers', undefined)))
+export const sharedSkillsAtom = Backend.runtime.atom(Backend.use((client) => client('ListSharedSkills', undefined)))
 /** Signs in for as long as something shows it, and no longer waits once done. */
 export const signInAtom = Atom.family((accountId: AccountId) =>
   Backend.runtime.atom(

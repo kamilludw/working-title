@@ -8,6 +8,7 @@ import { IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { RenameInput } from './RenameInput.tsx'
+import { MemoryNotes } from './SharedContext.tsx'
 import { resolve } from './settings.ts'
 
 const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
@@ -93,9 +94,11 @@ export const ProjectView = (props: {
               <Row name="Instructions">{list(context.value.instructions.map(short))}</Row>
               <Row name="Skills">{list(context.value.skills)}</Row>
               <Row name="MCP servers">{list(context.value.mcpServers)}</Row>
-              <Row name="Memory">{context.value.memories === 0 ? 'None' : count(context.value.memories, 'note')}</Row>
             </>
           )}
+          <Row name="Memory">
+            <MemoryNotes projectId={project.id} />
+          </Row>
           {AsyncResult.isFailure(context) && (
             <p className="py-3 text-bad">{Cause.prettyErrors(context.cause)[0]?.message}</p>
           )}
