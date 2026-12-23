@@ -1,0 +1,162 @@
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useId, useRef } from 'react'
+import { type Model, PROVIDER_NAMES, type Provider } from '../shared/domain.ts'
+import { type Family, families } from './families.ts'
+import { Icon } from './Icon.tsx'
+import { ProviderIcon } from './ProviderIcon.tsx'
+
+const ITEM = 'flex w-full items-center gap-4 rounded px-2 py-1 text-left whitespace-nowrap outline-none! focus:bg-line'
+
+/** Long enough to cross other families on the way to a version. */
+const HOVER_DELAY = 150
+/** The focus follows the pointer, and the focused family is the open one. */
+const focusIt = ({ currentTarget }: PointerEvent<HTMLElement>) => currentTarget.focus({ preventScroll: true })
+/** A key held down too long must not choose anything. */
+const ignoreHeldEnter = (event: KeyboardEvent) => event.repeat && event.key === 'Enter' && event.preventDefault()
+const openVersions = (family: Element) =>
+  family.parentElement?.querySelector<HTMLElement>(':scope > [role=menu] button')?.focus()
+
+const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+  ignoreHeldEnter(event)
+  const item = event.target as HTMLElement
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
+  if (step) {
+    const all = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-family]')]
+    const items = all.includes(item) ? all : [...(item.parentElement?.querySelectorAll('button') ?? [])]
+    items.at((items.indexOf(item) + step) % items.length)?.focus()
+  } else if (event.key === 'ArrowRight') openVersions(item)
+  else if (event.key === 'ArrowLeft') item.closest('.anchor')?.querySelector<HTMLElement>('[data-family]')?.focus()
+  else if (event.key === 'Tab') return event.currentTarget.hidePopover()
+  else return
+  event.preventDefault()
+}
+
+const FamilyItem = ({
+  family: { name, versions },
+  current,
+  onPick,
+}: {
+  readonly family: Family
+  readonly current: string | null
+  readonly onPick: (model: Model) => void
+}) => {
+  const hover = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const chosen = versions.find(({ model }) => model.id === current)
+  const [first] = versions
+  // Nothing to choose from.
+  const only = versions.length === 1 && first?.version === null ? first.model : null
+  return (
+    <div className="group anchor">
+      <button
+        type="button"
+        role="menuitem"
+        tabIndex={-1}
+        data-family
+        data-current={chosen !== undefined}
+        aria-haspopup={only ? undefined : 'menu'}
+        className={`${ITEM} group-focus-within:bg-line`}
+        onPointerEnter={({ currentTarget }) => {
+          hover.current = setTimeout(() => currentTarget.focus({ preventScroll: true }), HOVER_DELAY)
+        }}
+        onPointerLeave={() => clearTimeout(hover.current)}
+        onClick={({ currentTarget }: MouseEvent) => (only ? onPick(only) : openVersions(currentTarget))}
+      >
+        <span className={`flex-1 ${chosen ? 'text-accent' : ''}`}>{name}</span>
+        <span className="flex items-center gap-1 text-muted">
+          {chosen?.version} {!only && <Icon name="chevron" />}
+        </span>
+      </button>
+      {!only && (
+        <div role="menu" aria-label={name} className="menu flyout hidden group-focus-within:block">
+          {versions.map(({ model, version }) => (
+            <button
+              key={model.id}
+              type="button"
+              role="menuitemradio"
+              tabIndex={-1}
+              aria-checked={model.id === current}
+              className={`${ITEM} aria-checked:text-accent`}
+              onPointerEnter={focusIt}
+              onClick={() => onPick(model)}
+            >
+              {version ?? model.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Family first, then its versions to the side. */
+export const ModelMenu = (props: {
+  readonly provider: Provider
+  readonly current: string | null
+  readonly label: string
+  readonly disabled: boolean
+  /** `note` says why there are no models. */
+  readonly lists: Record<Provider, { readonly models: ReadonlyArray<Model>; readonly note: string | null }>
+  readonly onPick: (provider: Provider, model: Model) => void
+}) => {
+  const id = useId()
+  const menu = useRef<HTMLDivElement>(null)
+  const focusCurrent = () => {
+    const find = (selector: string) => menu.current?.querySelector<HTMLElement>(selector)
+    ;(find('[data-current=true]') ?? find('[data-family]'))?.focus()
+  }
+  // The lists may arrive while the menu is already open.
+  useEffect(() => {
+    if (menu.current?.matches(':popover-open') && !menu.current.contains(document.activeElement)) focusCurrent()
+  })
+  return (
+    <>
+      <button
+        type="button"
+        popoverTarget={id}
+        aria-haspopup="menu"
+        aria-label={`Model: ${props.label}`}
+        disabled={props.disabled}
+        className="flex items-center gap-2 rounded py-1 enabled:hover:text-text"
+        onKeyDown={ignoreHeldEnter}
+      >
+        <ProviderIcon provider={props.provider} />
+        <span className="max-w-60 truncate">{props.label}</span>
+        <Icon name="chevron" className="rotate-90" />
+      </button>
+      <div
+        ref={menu}
+        id={id}
+        popover="auto"
+        role="menu"
+        aria-label="Model"
+        className="menu dropdown"
+        onKeyDown={onKeyDown}
+        onToggle={({ newState }) => newState === 'open' && focusCurrent()}
+      >
+        {(['claude', 'codex'] as const).map((provider) => {
+          const { models, note } = props.lists[provider]
+          return (
+            // biome-ignore lint/a11y/useSemanticElements: a fieldset is for forms.
+            <div key={provider} role="group" aria-label={PROVIDER_NAMES[provider]} className="not-first:mt-2">
+              <div className="flex items-center gap-2 px-2 py-1 text-muted">
+                <ProviderIcon provider={provider} />
+                <span aria-hidden>{PROVIDER_NAMES[provider]}</span>
+              </div>
+              {families(models).map((family) => (
+                <FamilyItem
+                  key={family.name}
+                  family={family}
+                  current={provider === props.provider ? props.current : null}
+                  onPick={(model) => {
+                    menu.current?.hidePopover()
+                    props.onPick(provider, model)
+                  }}
+                />
+              ))}
+              {note !== null && <p className="max-w-60 px-2 py-1 text-muted">{note}</p>}
+            </div>
+          )
+        })}
+      </div>
+    </>
+  )
+}

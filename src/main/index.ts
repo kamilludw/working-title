@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { extname, join, normalize, sep } from 'node:path'
 import {
   app,
@@ -7,13 +8,17 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
+  Menu,
   MessageChannelMain,
+  nativeImage,
   protocol,
   session,
   shell,
+  Tray,
   type UtilityProcess,
   utilityProcess,
 } from 'electron'
+import trayIcon from './trayIcon.png?asset'
 
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
 const ORIGIN = 'app://ui'
@@ -24,6 +29,8 @@ const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
 
 let window: BrowserWindow | null = null
+/** In the menu bar while the window is closed, instead of the Dock icon. */
+let tray: Tray | null = null
 let backend: UtilityProcess | null = null
 let quitting = false
 const crashes: Array<number> = []
@@ -83,8 +90,48 @@ const serveRenderer = async (request: Request) => {
     : new Response(body, { headers: { 'content-type': type, 'content-security-policy': CSP } })
 }
 
+const moveToTray = (closing: BrowserWindow) => {
+  closing.hide()
+  if (tray) return
+  const icon = nativeImage.createFromBuffer(readFileSync(trayIcon), { scaleFactor: 2 })
+  // Black or white, as the menu bar needs.
+  icon.setTemplateImage(true)
+  tray = new Tray(icon)
+  tray.setToolTip('working-title')
+  const menu = Menu.buildFromTemplate([
+    { label: 'Open', click: showWindow },
+    { label: 'Quit', click: () => app.quit() },
+  ])
+  tray.on('click', showWindow)
+  tray.on('right-click', () => tray?.popUpContextMenu(menu))
+  app.dock?.hide()
+  // Electron ignores that within a second of showing the icon.
+  setTimeout(() => tray && app.dock?.hide(), 1_100)
+}
+
+const showWindow = () => {
+  if (window?.isMinimized()) window.restore()
+  if (window) {
+    if (window.webContents.isCrashed()) window.webContents.reload()
+    // Without this, macOS moves the focus from where it was to the first button.
+    window.webContents.focus()
+    window.show()
+  } else openWindow()
+  const old = tray
+  if (!old) return
+  tray = null
+  // Not while it is still handling the click.
+  setImmediate(() => old.destroy())
+  void app.dock?.show().then(() => {
+    // Closed again before the icon was there: focusing would bring the window back.
+    if (tray) return
+    app.focus({ steal: true })
+    window?.focus()
+  })
+}
+
 const openWindow = () => {
-  window = new BrowserWindow({
+  const opened = new BrowserWindow({
     width: 1100,
     height: 760,
     minWidth: 640,
@@ -96,18 +143,28 @@ const openWindow = () => {
       contextIsolation: true,
     },
   })
-  window.on('closed', () => {
+  window = opened
+  opened.on('close', (event) => {
+    if (quitting || process.platform !== 'darwin') return
+    // Only hidden, so that unsent messages stay.
+    event.preventDefault()
+    if (!opened.isFullScreen()) return moveToTray(opened)
+    // Hiding a full screen window leaves a black screen behind.
+    opened.once('leave-full-screen', () => moveToTray(opened))
+    opened.setFullScreen(false)
+  })
+  opened.on('closed', () => {
     window = null
   })
   // Agent output can contain any link: web links open in the browser, everything else is blocked.
-  window.webContents.setWindowOpenHandler(({ url }) => {
+  opened.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
-  window.webContents.on('will-navigate', (event) => {
+  opened.webContents.on('will-navigate', (event) => {
     if (!event.url.startsWith(PAGE)) event.preventDefault()
   })
-  void window.loadURL(PAGE)
+  void opened.loadURL(PAGE)
 }
 
 ipcMain.on('connect', (event) => {
@@ -133,20 +190,56 @@ ipcMain.handle('pick-folder', async (event) => {
   return response === 0 ? folder : null
 })
 
+ipcMain.handle('confirm-delete', async (event, name: string, path: string) => {
+  if (!isOurs(event) || !window) return false
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: `Delete the project “${name}”?`,
+    detail: `This deletes all its threads and stops any that are working. The folder stays as it is:\n${path}`,
+    buttons: ['Delete', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
+ipcMain.handle('open-folder', async (event, path: string) => {
+  if (!isOurs(event)) return null
+  const folder = await realpath(path).catch(() => null)
+  if (folder === null || !(await stat(folder)).isDirectory()) return `${path} is not there any more.`
+  // An app is a folder too, and opening it would run it.
+  if (extname(folder).toLowerCase() === '.app') {
+    shell.showItemInFolder(folder)
+    return null
+  }
+  return (await shell.openPath(folder)) || null
+})
+
+ipcMain.handle('item-menu', (event) => {
+  const parent = window
+  if (!isOurs(event) || !parent) return null
+  return new Promise<'rename' | null>((resolve) => {
+    Menu.buildFromTemplate([{ label: 'Rename', click: () => resolve('rename') }]).popup({
+      window: parent,
+      // Not at once: where the menu closes before the click is reported, that would lose the choice.
+      callback: () => setTimeout(resolve, 100, null),
+    })
+  })
+})
+
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }])
 
 // A second instance would sweep the first one's agents and write to the same database.
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {
-    if (window?.isMinimized()) window.restore()
-    window?.focus()
+    if (app.isReady()) showWindow()
   })
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
   })
   app.on('activate', () => {
-    if (!window && app.isReady()) openWindow()
+    if (app.isReady()) showWindow()
   })
   app.on('before-quit', (event) => {
     if (quitting) return

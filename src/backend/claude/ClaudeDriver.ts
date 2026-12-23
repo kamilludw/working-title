@@ -4,14 +4,16 @@ import { join } from 'node:path'
 import { type Options, type PermissionResult, query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk/core'
 import { Effect, Queue, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
-import type { ApprovalId } from '../../shared/domain.ts'
+import { type ApprovalId, UNSET } from '../../shared/domain.ts'
 import type { AgentProcesses } from '../AgentProcesses.ts'
 import { type ProviderDriver, ProviderError, type ProviderEvent, type Session } from '../Driver.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
 import * as SharedContext from '../SharedContext.ts'
 import { queryOptions, resolveServers } from './config.ts'
+import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
+import { requireSignIn } from './signIn.ts'
 import { linkSkills } from './skills.ts'
 import { type Ask, makeConversation, translateAsk } from './translate.ts'
 
@@ -66,6 +68,7 @@ export const openSession = Effect.fnUntraced(function* (
   /** From sending a message until its turn ends. */
   let sent = false
   let stopWanted = false
+  let applied = JSON.stringify(flagSettings(UNSET))
   const stop = Effect.tryPromise(() => claude.interrupt()).pipe(
     // A Claude that is gone has nothing left to stop, and the event stream reports it.
     Effect.ignore,
@@ -98,22 +101,31 @@ export const openSession = Effect.fnUntraced(function* (
       orElse: () => new ProviderError({ message: 'Claude did not start in time.' }),
     }),
   )
-  if (account.tokenSource === 'none' && !account.apiKeySource)
-    return yield* new ProviderError({
-      message: 'Claude is not signed in. Sign in with the Claude desktop app or `claude auth login`.',
-    })
+  yield* requireSignIn(account)
 
   return {
     get providerThreadId() {
       return conversation.sessionId()
     },
     events: Stream.fromQueue(events),
-    sendTurn: (text) =>
-      Effect.suspend(() => {
+    sendTurn: (text, settings, history) =>
+      Effect.gen(function* () {
+        const flags = flagSettings(settings)
+        if (JSON.stringify(flags) !== applied) {
+          yield* Effect.tryPromise({ try: () => claude.applyFlagSettings(flags), catch: failed }).pipe(
+            Effect.timeoutOrElse({
+              duration: '10 seconds',
+              orElse: () => new ProviderError({ message: 'Claude did not accept the model settings in time.' }),
+            }),
+          )
+          applied = JSON.stringify(flags)
+        }
         sent = true
         stopWanted = false
-        const message = { role: 'user', content: text } as const
-        return Effect.asVoid(Queue.offer(input, { type: 'user', message, parent_tool_use_id: null }))
+        // Apart, because Claude only runs a `/command` at the start of a block.
+        const content = history === null ? text : [history, text].map((part) => ({ type: 'text' as const, text: part }))
+        const message = { role: 'user', content } as const
+        yield* Queue.offer(input, { type: 'user', message, parent_tool_use_id: null })
       }),
     interrupt: Effect.suspend(() => {
       // The turn can end just before Stop arrives. Kept, it would stop whatever Claude starts next by itself.
@@ -166,7 +178,13 @@ export const make = (bridges: string) =>
         ),
       )
     })
+    const models = Effect.fn('ClaudeDriver.models')(function* (cwd: string) {
+      const binary = yield* locate(CLAUDE, env)
+      const launcher = yield* makeLauncher
+      return yield* listModels({ cwd, env: agentEnv(env, []), pathToClaudeCodeExecutable: binary }, launcher)
+    }, Effect.scoped)
     return {
       start: (config) => Effect.provideContext(start(config), services),
+      models: (cwd) => Effect.provideContext(models(cwd), services),
     } satisfies ProviderDriver
   })

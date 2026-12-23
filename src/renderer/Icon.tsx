@@ -1,0 +1,42 @@
+import type { ComponentProps } from 'react'
+
+/** Every icon in the app, except the agents' logos in `ProviderIcon`. Lines on a 16 × 16 grid. */
+const PATHS = {
+  /** Points right. Turn it with `rotate-90` for down. */
+  chevron: 'M6 3.5L10.5 8 6 12.5',
+  folder: 'M2 12.5v-9h4.2l1.6 1.8H14v7.2z',
+  pencil: 'M10.8 2.7l2.5 2.5-7.8 7.8-3.2.7.7-3.2zM9.2 4.3l2.5 2.5',
+  plus: 'M8 3v10M3 8h10',
+  trash: 'M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.8v4M9.4 6.8v4',
+}
+type Name = keyof typeof PATHS
+
+export const Icon = ({ className = '', name }: { readonly name: Name; readonly className?: string }) => (
+  <svg
+    aria-hidden="true"
+    viewBox="0 0 16 16"
+    className={`size-3.5 shrink-0 ${className}`}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.3"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d={PATHS[name]} />
+  </svg>
+)
+
+export const IconButton = ({
+  icon,
+  label,
+  ...button
+}: { readonly icon: Name; readonly label: string } & Omit<ComponentProps<'button'>, 'children' | 'className'>) => (
+  <button
+    type="button"
+    aria-label={label}
+    className={`shrink-0 rounded p-1.5 text-muted ${icon === 'trash' ? 'hover:text-bad' : 'hover:text-text'}`}
+    {...button}
+  >
+    <Icon name={icon} />
+  </button>
+)

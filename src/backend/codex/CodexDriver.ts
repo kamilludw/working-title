@@ -2,15 +2,16 @@ import { Effect, RcMap, Schema, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId } from '../../shared/domain.ts'
 import type { AgentProcesses } from '../AgentProcesses.ts'
-import { type ProviderDriver, ProviderError, type ProviderEvent, type Session } from '../Driver.ts'
+import type { ProviderDriver, ProviderEvent, Session } from '../Driver.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
 import * as SharedContext from '../SharedContext.ts'
 import * as AppServer from './AppServer.ts'
 import { type ThreadParams, threadParams, translateServers } from './config.ts'
+import { listModels, turnSettings } from './models.ts'
+import { requireSignIn } from './signIn.ts'
 import { type Ask, type FileChanges, translateNotification, translateRequest } from './translate.ts'
 
-const Account = Schema.Struct({ account: Schema.NullOr(Schema.Unknown), requiresOpenaiAuth: Schema.Boolean })
 const ThreadStarted = Schema.Struct({ thread: Schema.Struct({ id: Schema.String }) })
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String }) })
 const isTurn = Schema.is(Turn)
@@ -25,11 +26,7 @@ export const openSession = Effect.fnUntraced(function* (
   notices: ReadonlyArray<string>,
 ) {
   const scope = yield* Effect.scope
-  const { account, requiresOpenaiAuth } = yield* server.request('account/read', { refreshToken: false }, Account)
-  if (account === null && requiresOpenaiAuth)
-    return yield* new ProviderError({
-      message: 'Codex is not signed in. Sign in with the ChatGPT app or `codex login`.',
-    })
+  yield* requireSignIn(server)
 
   const startThread = (config: ThreadParams['config']) =>
     resume === null
@@ -54,6 +51,8 @@ export const openSession = Effect.fnUntraced(function* (
   const changes = new Map<ItemId, FileChanges>()
   let turnId: string | null = null
   let stopWanted = false
+  /** From sending a message until its turn ends. */
+  let open = false
 
   const stop = (id: string) =>
     server.request('turn/interrupt', { threadId: thread.id, turnId: id }, Schema.Unknown).pipe(
@@ -95,6 +94,7 @@ export const openSession = Effect.fnUntraced(function* (
     }
     if (event?._tag === 'TurnEnded') {
       turnId = null
+      open = false
       changes.clear()
       // Only subagents can still be waiting here.
       for (const { ask, requestId } of asks.values()) yield* server.reply(requestId, ask.answer('decline'))
@@ -102,6 +102,22 @@ export const openSession = Effect.fnUntraced(function* (
     }
     return event
   })
+
+  // The process may go on serving other threads, and would finish this turn unseen.
+  yield* Effect.addFinalizer(() =>
+    Effect.gen(function* () {
+      for (const { ask, requestId } of asks.values()) yield* server.reply(requestId, ask.answer('decline'))
+      asks.clear()
+      if (open && turnId === null)
+        yield* incoming.pipe(
+          Stream.mapEffect(translate),
+          Stream.takeUntil(() => turnId !== null || !open),
+          Stream.runDrain,
+          Effect.timeout('5 seconds'),
+        )
+      if (turnId !== null) yield* stop(turnId)
+    }).pipe(Effect.ignore),
+  )
 
   return {
     providerThreadId: thread.id,
@@ -113,11 +129,17 @@ export const openSession = Effect.fnUntraced(function* (
         ),
       ),
     ),
-    sendTurn: (text) =>
+    sendTurn: (text, settings, history) =>
       Effect.suspend(() => {
         stopWanted = false
-        const input = [{ type: 'text', text, text_elements: [] }]
-        return Effect.asVoid(server.request('turn/start', { threadId: thread.id, input }, Schema.Unknown))
+        open = true
+        const texts = history === null ? [text] : [history, text]
+        const input = texts.map((part) => ({ type: 'text', text: part, text_elements: [] }))
+        return Effect.asVoid(
+          server
+            .request('turn/start', { threadId: thread.id, input, ...turnSettings(settings) }, Schema.Unknown)
+            .pipe(Effect.tapError(() => Effect.sync(() => (open = false)))),
+        )
       }),
     interrupt: Effect.suspend(() => {
       if (turnId !== null) return stop(turnId)
@@ -149,12 +171,20 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.provideContext(services)),
   })
 
+  const connect = Effect.fnUntraced(function* (cwd: string) {
+    const context = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
+    const mcp = translateServers(context.mcpServers, env)
+    const key = JSON.stringify([cwd, [...new Set(mcp.needs)].sort()])
+    return { context, mcp, server: yield* RcMap.get(servers, key) }
+  })
+
   return {
+    models: Effect.fn('CodexDriver.models')(function* (cwd) {
+      const { server } = yield* connect(cwd)
+      return yield* listModels(server, cwd)
+    }, Effect.scoped),
     start: Effect.fn('CodexDriver.start')(function* ({ cwd, resume }) {
-      const context = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
-      const mcp = translateServers(context.mcpServers, env)
-      const key = JSON.stringify([cwd, [...new Set(mcp.needs)].sort()])
-      const server = yield* RcMap.get(servers, key)
+      const { context, mcp, server } = yield* connect(cwd)
       return yield* openSession(server, threadParams(cwd, context, mcp), resume, mcp.notices)
     }),
   } satisfies ProviderDriver

@@ -1,14 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Fiber, Queue, Stream } from 'effect'
+import { Effect, Exit, Fiber, Queue, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
 import { openSession } from '../src/backend/codex/CodexDriver.ts'
 import { threadParams } from '../src/backend/codex/config.ts'
+import { listModels } from '../src/backend/codex/models.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { ProviderError, type Session } from '../src/backend/Driver.ts'
-import { ApprovalId } from '../src/shared/domain.ts'
+import { ApprovalId, UNSET } from '../src/shared/domain.ts'
 import { runTurn, scenario } from './scenario.ts'
 
 const MCP = { docs: { command: 'docs' }, other: { command: 'other' } }
@@ -238,7 +239,7 @@ describe('Codex edge cases', () => {
       yield* crash
       const error = yield* Effect.flip(Stream.runDrain(session.events))
       assert.strictEqual(error.message, 'Codex stopped.')
-      assert.strictEqual((yield* Effect.flip(session.sendTurn('hi'))).message, 'Codex stopped.')
+      assert.strictEqual((yield* Effect.flip(session.sendTurn('hi', UNSET, null))).message, 'Codex stopped.')
     }),
   )
 
@@ -285,7 +286,7 @@ describe('Codex edge cases', () => {
       const { push, requests, server } = yield* scripted(signedIn)
       const session = yield* openSession(server, PARAMS, null, [])
       yield* listen(session)
-      yield* session.sendTurn('hi')
+      yield* session.sendTurn('hi', UNSET, null)
       yield* session.interrupt
       assert.lengthOf(requests('turn/interrupt'), 0)
       yield* push(started)
@@ -297,7 +298,7 @@ describe('Codex edge cases', () => {
       // The next turn must not inherit it.
       yield* push(completed)
       yield* settle
-      yield* session.sendTurn('again')
+      yield* session.sendTurn('again', UNSET, null)
       yield* push(started)
       yield* settle
       assert.lengthOf(requests('turn/interrupt'), 1)
@@ -369,6 +370,87 @@ describe('Codex edge cases', () => {
         { id: 4, result: { decision: 'decline' } },
       ])
       assert.strictEqual(summary(events).at(-1), 'Notice')
+    }),
+  )
+
+  it.effect('sends the chosen model with the turn, and nothing the user did not choose', () =>
+    Effect.gen(function* () {
+      const { crash, requests, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      yield* session.sendTurn('one', UNSET, null)
+      yield* session.sendTurn('two', { model: 'sol', effort: 'ultra', speed: 'priority', ultracode: null }, 'before')
+      const [one, two] = requests('turn/start').map(({ params }) => params)
+      assert.hasAllKeys(one, ['threadId', 'input'])
+      assert.deepStrictEqual(
+        ((two?.input ?? []) as ReadonlyArray<Json>).map(({ text }) => text),
+        ['before', 'two'],
+      )
+      assert.deepInclude(two, { model: 'sol', effort: 'ultra', serviceTier: 'priority' })
+      yield* crash
+    }),
+  )
+
+  it.effect('stops the turn of a closed session, as the process may live on for others', () =>
+    Effect.gen(function* () {
+      for (const stage of ['accepted', 'running', 'asking'] as const) {
+        const { push, replies, requests, server } = yield* scripted(signedIn)
+        const scope = yield* Scope.make()
+        const session = yield* Scope.provide(openSession(server, PARAMS, null, []), scope)
+        const events = yield* Scope.provide(listen(session), scope)
+        yield* session.sendTurn('hi', UNSET, null)
+        const params = { threadId: 't', turnId: '1', itemId: 'c', command: 'ls', cwd: '/' }
+        if (stage !== 'accepted') yield* push(started)
+        if (stage === 'asking') yield* push({ id: 7, method: 'item/commandExecution/requestApproval', params })
+        yield* settle
+        assert.strictEqual(events.cards().length, stage === 'asking' ? 1 : 0)
+        const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
+        yield* settle
+        if (stage === 'accepted') yield* push(started)
+        yield* Fiber.join(closing)
+        assert.strictEqual(requests('turn/interrupt').length, 1, stage)
+        assert.strictEqual(replies().length, stage === 'asking' ? 1 : 0)
+      }
+    }),
+  )
+
+  it.effect('does not list models without a sign-in', () =>
+    Effect.gen(function* () {
+      const { server } = yield* scripted({ 'account/read': { account: null, requiresOpenaiAuth: true } })
+      assert.include((yield* Effect.flip(listModels(server, '/'))).message, 'not signed in')
+    }),
+  )
+
+  it.effect('lists all pages of models, and the ones the user has configured', () =>
+    Effect.gen(function* () {
+      const model = (name: string, isDefault: boolean, serviceTiers: ReadonlyArray<object>) => ({
+        model: name,
+        displayName: name,
+        supportedReasoningEfforts: [{ reasoningEffort: 'low' }],
+        defaultReasoningEffort: 'low',
+        serviceTiers,
+        isDefault,
+      })
+      const config: Json = {}
+      const { server } = yield* scripted({
+        ...signedIn,
+        'model/list': ({ cursor }: Json) =>
+          cursor === null
+            ? { data: [model('sol', true, [{ id: 'priority', name: 'Fast' }])], nextCursor: 'more' }
+            : { data: [model('luna', false, [])], nextCursor: null },
+        'config/read': () => ({ config }),
+      })
+      const { defaults, models } = yield* listModels(server, '/')
+      assert.deepStrictEqual(defaults, { ...UNSET, model: 'sol', effort: 'low' })
+      assert.deepStrictEqual(
+        models.map(({ id, speeds }) => [id, speeds.map((speed) => speed.id)]),
+        [
+          ['sol', ['default', 'priority']],
+          ['luna', []],
+        ],
+      )
+      Object.assign(config, { model: 'mine', model_reasoning_effort: 'high', service_tier: 'fast' })
+      const mine = { model: 'mine', effort: 'high', speed: 'priority', ultracode: null }
+      assert.deepStrictEqual((yield* listModels(server, '/')).defaults, mine)
     }),
   )
 

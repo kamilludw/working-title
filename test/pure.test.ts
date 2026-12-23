@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
+import { CLEARED } from '../src/backend/Driver.ts'
+import { handOver } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
 import { memoryKey, withMemory } from '../src/backend/SharedContext.ts'
-import { type Item, ItemId } from '../src/shared/domain.ts'
+import { families } from '../src/renderer/families.ts'
+import { resolve, withModel } from '../src/renderer/settings.ts'
+import {
+  type Catalog,
+  type Item,
+  type ItemContent,
+  ItemId,
+  type Model,
+  type Settings,
+  UNSET,
+} from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 
 describe('versions', () => {
@@ -129,5 +141,134 @@ describe('transcript', () => {
     if (item?.content._tag !== 'Command') throw new Error('expected a command')
     expect(item.content.output.length).toBeLessThan(100_100)
     expect(item.content.output.endsWith('END')).toBe(true)
+  })
+})
+
+describe('settings', () => {
+  const speeds = ['standard', 'fast'].map((id) => ({ id, name: id }))
+  const base = { name: 'Big', efforts: ['low', 'max'], defaultEffort: 'low', defaultSpeed: 'standard' }
+  const model = { ...base, id: 'big', speeds, ultracode: true }
+  const none = { ...base, id: 'none', efforts: [], defaultEffort: null, speeds: [], ultracode: false }
+  const catalog: Catalog = { models: [model, none], defaults: { ...UNSET, model: 'big', effort: 'max' } }
+  const shown = (settings: Partial<Settings>, defaults: Partial<Settings> = {}) =>
+    resolve({ ...catalog, defaults: { ...catalog.defaults, ...defaults } }, { ...UNSET, ...settings }).shown
+
+  it('show what the agent will use when the user chose nothing', () => {
+    expect(shown({})).toEqual({ model: 'big', effort: 'max', speed: 'standard', ultracode: false })
+    expect(shown({ model: 'big' })).toMatchObject({ effort: 'low', speed: 'standard' })
+    expect(shown({ model: 'retired' })).toMatchObject({ model: 'retired', effort: null, speed: null })
+  })
+  it('show a speed from the user’s own config also for a chosen model, if it has it', () => {
+    expect(shown({ model: 'big' }, { speed: 'fast', ultracode: true })).toMatchObject({
+      speed: 'fast',
+      ultracode: true,
+    })
+    expect(shown({ model: 'none' }, { speed: 'fast' }).speed).toBe('standard')
+    expect(
+      shown({ model: 'big', speed: 'standard', ultracode: false }, { speed: 'fast', ultracode: true }),
+    ).toMatchObject({
+      speed: 'standard',
+      ultracode: false,
+    })
+  })
+  it('survive a change of model as far as the new one allows', () => {
+    const all = { model: 'big', effort: 'max', speed: 'fast', ultracode: true }
+    expect(withModel(all, model)).toEqual(all)
+    // Not `null`: the agent would keep the last speed it was given.
+    expect(withModel(all, none)).toEqual({ model: 'none', effort: null, speed: 'standard', ultracode: false })
+  })
+})
+
+describe('model families', () => {
+  const model = (name: string): Model => ({
+    id: name,
+    name,
+    efforts: [],
+    defaultEffort: null,
+    speeds: [],
+    defaultSpeed: 'standard',
+    ultracode: false,
+  })
+  it('come from the names the agents use', () => {
+    const names = [
+      'Opus 5.6',
+      'Fable 5',
+      'Opus 5.5 (1M context)',
+      'GPT-6.3-Astra',
+      'GPT-6.1 Terra',
+      'GPT-5.6',
+      'qwen',
+      '4o',
+    ]
+    const found = families(names.map(model)).map(({ name, versions }) => [name, versions.map((v) => v.version)])
+    expect(found).toEqual([
+      ['Fable', ['5']],
+      ['Opus', ['5.6', '5.5 (1M context)']],
+      ['Astra', ['6.3']],
+      ['Terra', ['6.1']],
+      ['GPT', ['5.6']],
+      ['qwen', [null]],
+      ['o', ['4']],
+    ])
+  })
+  it('go from the most capable down, with unknown ones last', () => {
+    const order = (...names: ReadonlyArray<string>) => families(names.map(model)).map(({ name }) => name)
+    expect(order('Haiku 5.5', 'New 1', 'Opus 5.6', 'Sonnet 5.6', 'Other 1', 'Fable 5.2')).toEqual([
+      'Fable',
+      'Opus',
+      'Sonnet',
+      'Haiku',
+      'New',
+      'Other',
+    ])
+    expect(order('GPT-6-Luna', 'GPT-6.1 Terra', 'GPT-6.2-Sol', 'GPT-6.3-Astra')).toEqual([
+      'Astra',
+      'Sol',
+      'Terra',
+      'Luna',
+    ])
+  })
+})
+
+describe('handing a thread over', () => {
+  const items = (...contents: ReadonlyArray<ItemContent>) =>
+    contents.map((content, i): Item => ({ id: ItemId.make(`${i}`), status: 'completed', content }))
+  const user = (text: string): ItemContent => ({ _tag: 'UserMessage', text })
+  const agent = (text: string): ItemContent => ({ _tag: 'AgentMessage', text })
+
+  it('tells what was said and done, without the new message', () => {
+    const text = handOver(
+      items(
+        user('fix it'),
+        { _tag: 'Reasoning', text: 'secret thoughts' },
+        { _tag: 'Command', command: 'make', output: 'long output' },
+        { _tag: 'FileChange', changes: [{ path: 'a.ts', kind: 'update', diff: '-x' }] },
+        agent('done'),
+        user('new message'),
+      ),
+    )
+    expect(text).toContain('User: fix it\n\nAgent ran: make\n\nAgent changed: a.ts\n\nAgent: done')
+    expect(text).not.toMatch(/new message|secret|long output/)
+  })
+  it('says nothing when no agent answered, and keeps the end when there is too much', () => {
+    expect(handOver(items(user('a'), user('b')))).toBeNull()
+    const text = handOver(items(user('x'.repeat(100_000)), agent('the end'), user('b')))
+    expect(text?.length).toBeLessThan(61_000)
+    expect(text).toContain('the end')
+  })
+  it('hands over work without words, says how it went, and respects /clear', () => {
+    const run: ItemContent = { _tag: 'Command', command: 'rm x', output: '' }
+    const [task, command, next] = items(user('task'), run, user('go on'))
+    if (!task || !command || !next) throw new Error('unreachable')
+    expect(handOver([task, { ...command, status: 'declined' }, next])).toContain(
+      'User: task\n\nAgent ran (declined): rm x',
+    )
+    const notice: ItemContent = { _tag: 'Notice', text: CLEARED }
+    expect(handOver(items(user('old'), agent('old'), notice, user('b')))).toBeNull()
+    expect(handOver(items(user('old'), agent('old'), notice, user('a'), agent('new'), user('b')))).not.toContain('old')
+  })
+  it('never cuts a character in half', () => {
+    const text = handOver(items(user('😀'.repeat(50_000)), agent('.'), user('b')))
+    expect(text?.isWellFormed()).toBe(true)
   })
 })

@@ -3,7 +3,7 @@ import { Effect, Layer, Stream } from 'effect'
 import { Atom, AtomRpc } from 'effect/reactivity'
 import { RpcClient } from 'effect/rpc'
 import type { Bridge } from '../preload/index.ts'
-import type { ThreadId } from '../shared/domain.ts'
+import type { ProjectId, Provider, ThreadId } from '../shared/domain.ts'
 import { BackendRpc } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 
@@ -49,6 +49,12 @@ export const transcriptAtom = Atom.family((threadId: ThreadId) =>
     ),
   ),
 )
+
+const modelsOf = (provider: Provider) =>
+  Atom.family((projectId: ProjectId) =>
+    Backend.runtime.atom(Backend.use((client) => client('ListModels', { projectId, provider }))),
+  )
+export const modelsAtom = { codex: modelsOf('codex'), claude: modelsOf('claude') }
 
 export type Call = (client: Backend['Service']) => Effect.Effect<unknown, { readonly message: string }>
 

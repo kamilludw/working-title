@@ -46,6 +46,40 @@ body {
   -webkit-app-region: drag;
 }
 
+/* Inside `.drag`, clicks would move the window. */
+.drag :is(button, input) {
+  -webkit-app-region: no-drag;
+}
+
+.menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.2);
+}
+.dropdown {
+  position-area: top span-right;
+}
+.anchor {
+  anchor-name: --family;
+  anchor-scope: --family;
+}
+.flyout {
+  position-anchor: --family;
+  position-area: right span-bottom;
+  position-try-fallbacks: flip-block;
+  /* Not 100%, which is the room on this side: it would shrink instead of flipping. */
+  max-height: 100vh;
+}
+
 .prose {
   overflow-wrap: anywhere;
 
