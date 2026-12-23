@@ -1,0 +1,93 @@
+import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Option } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { useEffect, useState } from 'react'
+import type { Place } from '../shared/domain.ts'
+import type { PullRequestInbox as Inbox, PullRequestSummary } from '../shared/pullRequest.ts'
+import { messageOf } from './call.ts'
+import { useAppCommands } from './commands.ts'
+import { best } from './fuzzy.ts'
+import { Icon } from './Icon.tsx'
+import { type Choice, Palette } from './Palette.tsx'
+import { chosenPullRequestAtom, pullRequestInboxAtom } from './pullRequestAtoms.ts'
+import { panelAtom } from './ui.ts'
+
+const GROUPS: ReadonlyArray<readonly [keyof Inbox, string]> = [
+  ['toReview', 'Waiting for your review'],
+  ['mine', 'Yours'],
+  ['assigned', 'Assigned to you'],
+]
+const CHECKS = {
+  failing: { icon: 'close', className: 'text-bad', name: 'checks fail' },
+  running: { icon: 'dot', className: 'text-warn', name: 'checks run' },
+  passed: { icon: 'check', className: 'text-muted', name: 'checks passed' },
+} as const
+
+const InboxPalette = (props: {
+  readonly place: Place
+  readonly onChoose: (number: number) => void
+  readonly onClose: () => void
+}) => {
+  const atom = pullRequestInboxAtom(props.place)
+  const result = useAtomValue(atom)
+  const refresh = useAtomRefresh(atom)
+  // What was there the last time is shown until then.
+  useEffect(() => {
+    if (!result.waiting && !AsyncResult.isInitial(result)) refresh()
+  }, [atom])
+  const inbox = Option.getOrNull(AsyncResult.value(result))
+  const choiceOf = ({ author, checks, draft, number, title }: PullRequestSummary, group: string): Choice => {
+    const state = checks && CHECKS[checks]
+    return {
+      id: `${number}`,
+      title,
+      group,
+      detail: [`#${number}`, author, draft && 'draft', state?.name].filter(Boolean).join(' · '),
+      icon: state ? <Icon name={state.icon} className={state.className} /> : <Icon name="pullRequest" />,
+      run: () => props.onChoose(number),
+    }
+  }
+  return (
+    <Palette
+      label="Pull requests"
+      placeholder="Find a pull request"
+      choicesFor={(query) =>
+        inbox === null
+          ? []
+          : GROUPS.flatMap(([list, name]) =>
+              best(inbox[list], query, ({ author, number, title }) => `#${number} ${title} ${author}`, 50).map((one) =>
+                choiceOf(one, name),
+              ),
+            )
+      }
+      note={
+        AsyncResult.isFailure(result) && !result.waiting
+          ? messageOf(result.cause)
+          : inbox === null
+            ? 'Asking GitHub…'
+            : null
+      }
+      onClose={props.onClose}
+    />
+  )
+}
+
+/** The open pull requests of the project's repo that concern the user, to open in the panel. */
+export const PullRequestInbox = (props: { readonly place: Place; readonly onChoose: () => void }) => {
+  const [open, setOpen] = useState(false)
+  const setChosen = useAtomSet(chosenPullRequestAtom(props.place))
+  const setPanel = useAtomSet(panelAtom)
+  useAppCommands([{ id: 'pull-requests', title: 'Pull requests', keys: '⌘⇧P', run: () => setOpen(true) }])
+  if (!open) return null
+  return (
+    <InboxPalette
+      place={props.place}
+      onChoose={(number) => {
+        setChosen(number)
+        setPanel('pullRequest')
+        props.onChoose()
+      }}
+      onClose={() => setOpen(false)}
+    />
+  )
+}

@@ -1,0 +1,230 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
+
+/** A pull request as GitHub's GraphQL API has it. */
+export const rawPullRequest = (changes: Record<string, unknown> = {}) => ({
+  id: 'PR_1',
+  number: 12,
+  url: 'https://github.com/acme/shop/pull/12',
+  title: 'Add a basket',
+  body: 'Adds a **basket**.',
+  state: 'OPEN',
+  isDraft: false,
+  author: { login: 'ana' },
+  baseRefName: 'main',
+  headRefName: 'basket',
+  headRefOid: 'a'.repeat(40),
+  headRepository: { nameWithOwner: 'acme/shop' },
+  mergeable: 'MERGEABLE',
+  mergeStateStatus: 'CLEAN',
+  isInMergeQueue: false,
+  viewerCanUpdate: true,
+  viewerCanEnableAutoMerge: false,
+  autoMergeRequest: null,
+  reviewDecision: null,
+  reviewRequests: { nodes: [] },
+  latestOpinionatedReviews: { nodes: [] },
+  reviews: { nodes: [] },
+  labels: { nodes: [] },
+  comments: { totalCount: 0, nodes: [] },
+  reviewThreads: { nodes: [] },
+  commits: checksOf([]),
+  ...changes,
+})
+
+export const checksOf = (contexts: ReadonlyArray<unknown>, endCursor: string | null = null) => ({
+  nodes: [
+    {
+      commit: {
+        statusCheckRollup:
+          contexts.length === 0
+            ? null
+            : { contexts: { pageInfo: { hasNextPage: endCursor !== null, endCursor }, nodes: contexts } },
+      },
+    },
+  ],
+})
+
+export const checkRun = (name: string, conclusion: string | null, changes: Record<string, unknown> = {}) => ({
+  __typename: 'CheckRun',
+  databaseId: 90_000_000_000 + name.length,
+  name,
+  status: conclusion === null ? 'IN_PROGRESS' : 'COMPLETED',
+  conclusion,
+  startedAt: '2026-12-23T15:00:00Z',
+  completedAt: conclusion === null ? null : '2026-12-23T15:01:12Z',
+  detailsUrl: 'https://github.com/acme/shop/actions/runs/50000000000/job/1',
+  checkSuite: {
+    app: { slug: 'github-actions' },
+    workflowRun: { databaseId: 50_000_000_000, event: 'pull_request', workflow: { name: 'CI' } },
+  },
+  ...changes,
+})
+
+export const reviewThread = (changes: Record<string, unknown> = {}) => ({
+  id: 'PRRT_1',
+  isResolved: false,
+  isOutdated: false,
+  path: 'src/basket.ts',
+  line: 3,
+  originalLine: 3,
+  viewerCanReply: true,
+  viewerCanResolve: true,
+  comments: {
+    nodes: [
+      {
+        id: 'PRRC_1',
+        author: { login: 'ben' },
+        body: 'This loses the last item.',
+        createdAt: '2026-12-23T14:00:00Z',
+        diffHunk: '@@ -1,2 +1,3 @@\n const items = []\n-return items\n+return items.slice(0, -1)',
+      },
+    ],
+  },
+  ...changes,
+})
+
+export interface GitHubState {
+  /** What gh says instead of doing anything. */
+  readonly fail?: { readonly code: number; readonly stderr: string } | null
+  readonly url: string
+  readonly template?: string | null
+  readonly permission?: string
+  readonly pullRequests: ReadonlyArray<ReturnType<typeof rawPullRequest>>
+  readonly moreChecks?: ReturnType<typeof checksOf>
+  readonly inbox?: Record<'toReview' | 'mine' | 'assigned', ReadonlyArray<unknown>>
+  /** For `gh run view --log-failed`. Null while the run goes on. */
+  readonly failedLog?: string | null
+  readonly jobLog?: string
+}
+
+/** Runs inside the fake `gh`: a small GitHub that remembers what was done to it. */
+const main = (dir: string, fs: typeof import('node:fs')) => {
+  const args = process.argv.slice(2)
+  const file = `${dir}/state.json`
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const reads = args.includes('--input') || args.includes('--body-file=-')
+  const input = reads ? fs.readFileSync(0, 'utf8') : ''
+  fs.appendFileSync(`${dir}/calls.jsonl`, `${JSON.stringify({ args, input })}\n`)
+  const say = (value: unknown) => process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value))
+  const refuse = (stderr: string, code = 1) => {
+    process.stderr.write(`${stderr}\n`)
+    process.exitCode = code
+  }
+  const save = () => fs.writeFileSync(file, JSON.stringify(state))
+  const flag = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
+  if (state.fail) return refuse(state.fail.stderr, state.fail.code)
+  const command = args.slice(0, 2).join(' ')
+  const pullRequest = state.pullRequests.find(({ number }: { number: number }) => `${number}` === args[2])
+  if (command === 'repo view') return say({ url: state.url })
+  if (command === 'pr create') {
+    const [head = '', owner] = (flag('head') ?? '').split(':').reverse()
+    const repo = new URL(state.url).pathname.slice(1)
+    state.pullRequests.push({
+      ...state.blank,
+      number: 13,
+      title: flag('title'),
+      body: input,
+      baseRefName: flag('base'),
+      headRefName: head,
+      headRepository: { nameWithOwner: owner ? `${owner}/${repo.split('/')[1]}` : repo },
+      isDraft: args.includes('--draft'),
+    })
+    save()
+    return say(`${state.url}/pull/13\n`)
+  }
+  if (command === 'pr ready') pullRequest.isDraft = args.includes('--undo')
+  else if (command === 'pr merge') {
+    if (args.includes('--disable-auto')) pullRequest.autoMergeRequest = null
+    else if (args.includes('--auto')) pullRequest.autoMergeRequest = { mergeMethod: 'SQUASH' }
+    else pullRequest.state = 'MERGED'
+  } else if (command === 'run rerun') {
+    for (const { commits } of state.pullRequests)
+      for (const check of commits.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [])
+        if (check.conclusion === 'FAILURE') Object.assign(check, { status: 'QUEUED', conclusion: null })
+  } else if (command === 'run view')
+    return state.failedLog === null
+      ? refuse('run 1 is still in progress; logs will be available when it is complete')
+      : say(state.failedLog)
+  else if (command !== 'api graphql') return say(state.jobLog)
+  else {
+    const { query, variables } = JSON.parse(input)
+    const repository = {
+      defaultBranchRef: { name: 'main' },
+      pullRequestTemplates: state.template ? [{ body: state.template }] : [],
+      viewerPermission: state.permission ?? 'WRITE',
+      mergeCommitAllowed: true,
+      squashMergeAllowed: true,
+      rebaseMergeAllowed: false,
+      viewerDefaultMergeMethod: 'SQUASH',
+    }
+    const threads = state.pullRequests.flatMap((one: { reviewThreads: { nodes: unknown } }) => one.reviewThreads.nodes)
+    const thread = threads.find(({ id }: { id: string }) => id === variables.thread)
+    if (query.includes('addPullRequestReviewThreadReply')) {
+      thread.comments.nodes.push({
+        id: `reply-${thread.comments.nodes.length}`,
+        author: { login: 'ana' },
+        body: variables.body,
+        createdAt: '2026-12-23T16:00:00Z',
+        diffHunk: '',
+      })
+      save()
+      return say({ data: { addPullRequestReviewThreadReply: { comment: { id: 'x' } } } })
+    }
+    if (query.includes('resolveReviewThread')) {
+      thread.isResolved = true
+      save()
+      return say({ data: { resolveReviewThread: { thread: { id: variables.thread } } } })
+    }
+    if (query.includes('toReview: search')) {
+      const lists = Object.entries(state.inbox).map(([name, nodes]) => [name, { nodes }])
+      return say({ data: Object.fromEntries(lists) })
+    }
+    if (query.includes('node(id:')) return say({ data: { node: { commits: state.moreChecks } } })
+    const found = state.pullRequests.filter((one: { headRefName: string }) => one.headRefName === variables.branch)
+    const asked = state.pullRequests.find((one: { number: number }) => one.number === variables.number) ?? null
+    const answer = query.includes('pullRequests(') ? { pullRequests: { nodes: found } } : { pullRequest: asked }
+    return say({ data: { repository: { ...repository, ...answer } } })
+  }
+  save()
+}
+
+export class FakeGh {
+  readonly dir: string
+  constructor(dir: string, state: Partial<GitHubState> = {}) {
+    this.dir = dir
+    mkdirSync(dir, { recursive: true })
+    const script = `#!${process.execPath}\n(${main})(${JSON.stringify(dir)}, require('node:fs'))\n`
+    writeFileSync(join(dir, 'gh'), script)
+    chmodSync(join(dir, 'gh'), 0o755)
+    writeFileSync(join(dir, 'package.json'), '{"type":"commonjs"}')
+    this.set({ url: 'https://github.com/acme/shop', pullRequests: [], ...state })
+  }
+  /** `PATH` with this `gh` first. */
+  get path() {
+    return `${this.dir}${delimiter}${process.env.PATH}`
+  }
+  get state(): GitHubState {
+    return JSON.parse(readFileSync(join(this.dir, 'state.json'), 'utf8'))
+  }
+  set(changes: Partial<GitHubState>) {
+    const file = join(this.dir, 'state.json')
+    const now = existsSync(file) ? this.state : { blank: rawPullRequest() }
+    writeFileSync(file, JSON.stringify({ ...now, ...changes }))
+  }
+  /** What it was started with, but for the questions that change nothing. */
+  changes() {
+    const file = join(this.dir, 'calls.jsonl')
+    const calls: ReadonlyArray<{ args: ReadonlyArray<string>; input: string }> = existsSync(file)
+      ? readFileSync(file, 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line))
+      : []
+    return calls.filter(({ args, input }) =>
+      args.includes('graphql')
+        ? input.includes('mutation')
+        : !['repo', 'api'].includes(args[0] ?? '') && args[1] !== 'view',
+    )
+  }
+}

@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from 'react'
-import Markdown, { type Components } from 'react-markdown'
+import Markdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Item, ItemStatus } from '../shared/domain.ts'
 
@@ -14,6 +14,21 @@ const components: Components = {
   // Loading a remote image would tell its server that, and when, the user read this.
   img: ({ alt }) => <span>[image: {alt}]</span>,
 }
+
+/** What somebody else wrote, as Markdown. */
+export const Prose = ({
+  children,
+  plugins: extra = [],
+}: {
+  readonly children: string
+  readonly plugins?: NonNullable<Options['remarkPlugins']>
+}) => (
+  <div className="prose">
+    <Markdown remarkPlugins={[...plugins, ...extra]} components={components}>
+      {children}
+    </Markdown>
+  </div>
+)
 
 const STATUS: Record<ItemStatus, string | null> = {
   running: 'running',
@@ -51,13 +66,7 @@ export const ItemView = memo(({ item }: { readonly item: Item }) => {
         </div>
       )
     case 'AgentMessage':
-      return (
-        <div className="prose">
-          <Markdown remarkPlugins={plugins} components={components}>
-            {content.text}
-          </Markdown>
-        </div>
-      )
+      return <Prose>{content.text}</Prose>
     case 'Reasoning':
       return content.text === '' ? null : <p className="whitespace-pre-wrap text-muted">{content.text}</p>
     case 'Notice':

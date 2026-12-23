@@ -42,3 +42,14 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Workbench | Panels next to the chat for changes, files and the pull request, and a terminal below. They can fill the window | Review and fix without leaving the app | One chat, one place: every panel works in the folder of the open chat |
 | Command palette | ⌘K finds commands, chats and projects | Hands stay on the keyboard | One list for everything beats many menus |
 | Picks up where you were | The open chat, its panels and unsent messages are back after a restart | No lost thoughts | |
+
+## GitHub
+
+| Feature | What it is | Purpose | Rationale |
+|---|---|---|---|
+| Pull request panel | The pull request of the open chat's branch: state, reviews, checks, open review comments, description and conversation | See what holds it up without a browser | On your own `gh`, so your login, single sign-on and Enterprise host apply |
+| New pull request | A form filled in from the commits, the branch's ticket and the repo's template. It pushes first when needed | From commit to review in one step | Never forces a push. Starts as a draft until you say otherwise, per project |
+| Merge, draft and checks | Merge the way the repo allows, mark ready or back to draft, run failed checks again, reply to and resolve comments | Finish where you started | Merging asks first, and stops if there are newer commits than you saw. Auto-merge only when GitHub offers it |
+| Fix and Address | Put a failing check with the end of its log, or review comments with their place in the code, in the message box | The agent gets the facts, not your summary | You read it and send it; the text of others is marked as data |
+| Pull requests (⌘⇧P) | Those that wait for your review, yours, and those assigned to you, with their checks | Start the day's reviews from the keyboard | Only what concerns you, only this repo |
+| Keeps itself up to date | Asks GitHub every 30 seconds while checks run, else every 2 minutes, and when you come back to the window | No reload button to hammer | Only while you look at it, and less often when GitHub fails |

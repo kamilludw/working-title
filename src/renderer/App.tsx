@@ -8,6 +8,7 @@ import { CommandPalette } from './CommandPalette.tsx'
 import { errorAtom, useCall } from './call.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { ProjectView } from './ProjectView.tsx'
+import { PullRequestInbox } from './PullRequestInbox.tsx'
 import { Panel } from './panels.tsx'
 import { Settings, type SettingsSection, SettingsSidebar } from './Settings.tsx'
 import { Sidebar } from './Sidebar.tsx'
@@ -148,6 +149,7 @@ export const App = () => {
         </div>
         {settings === null && place && terminal && <TerminalPanel place={place} />}
       </div>
+      {place && <PullRequestInbox place={place} onChoose={() => setSettings(null)} />}
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
     </div>
   )

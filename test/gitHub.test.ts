@@ -1,0 +1,416 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
+import { Effect, Layer } from 'effect'
+import { Exec } from '../src/backend/Exec.ts'
+import { describe as describeCommits, repoIn, titleFrom } from '../src/backend/github/branch.ts'
+import { endOfFailure } from '../src/backend/github/failedLog.ts'
+import { problemOf } from '../src/backend/github/gh.ts'
+import { makeGitHub } from '../src/backend/github/handlers.ts'
+import { type RawCheck, toChecks } from '../src/backend/github/queries.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
+
+let dir: string
+let folder: string
+let gh: FakeGh
+const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: folder, encoding: 'utf8' }).trim()
+const commit = (path: string, message: string) => {
+  mkdirSync(dirname(join(folder, path)), { recursive: true })
+  writeFileSync(join(folder, path), message)
+  git('add', '.')
+  git('commit', '-qm', message)
+}
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'github-')))
+  folder = join(dir, 'shop')
+  mkdirSync(folder)
+  gh = new FakeGh(join(dir, 'bin'))
+  git('init', '-qb', 'main')
+  git('config', 'user.name', 'T')
+  git('config', 'user.email', 't@example.com')
+  git('config', 'commit.gpgsign', 'false')
+  commit('README.md', 'First')
+  execFileSync('git', ['init', '-q', '--bare', join(dir, 'acme', 'shop.git')])
+  // Ends like GitHub's addresses do, so it is the repo that the fake gh knows.
+  git('remote', 'add', 'origin', join(dir, 'acme', 'shop.git'))
+  git('push', '-q', 'origin', 'main')
+})
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+const run = <A, E>(effect: Effect.Effect<A, E, Exec>) =>
+  Effect.provide(
+    effect,
+    Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => ({ ...process.env, PATH: gh.path }) as Env))),
+  )
+
+describe('gh', () => {
+  it('tells apart why GitHub has no answer', () => {
+    const reason = (stderr: string, code = 1) => problemOf({ code, stderr }).reason
+    assert.strictEqual(reason('To get started with GitHub CLI, please run:  gh auth login', 4), 'signedOut')
+    assert.strictEqual(reason('gh: Bad credentials (HTTP 401)'), 'signedOut')
+    assert.strictEqual(
+      reason(
+        'none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`',
+      ),
+      'noRepo',
+    )
+    assert.strictEqual(
+      reason('Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host'),
+      'offline',
+    )
+    assert.strictEqual(reason('gh: API rate limit exceeded for user ID 1. (HTTP 403)'), 'limited')
+    const sso = problemOf({
+      code: 1,
+      stderr:
+        'gh: Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.\nAuthorize in your web browser: https://github.com/orgs/acme/sso?authorization_request=A1',
+    })
+    assert.deepStrictEqual([sso.reason, sso.link], ['sso', 'https://github.com/orgs/acme/sso?authorization_request=A1'])
+    assert.strictEqual(
+      problemOf({
+        code: 1,
+        stderr: 'pull request create failed: GraphQL: No commits between main and x (createPullRequest)\n',
+      }).message,
+      'pull request create failed: No commits between main and x',
+    )
+  })
+
+  it('ends the log of a job where it failed, not where it was cleaned up', () => {
+    const at = '2026-12-23T15:29:15.0328933Z'
+    const log = [
+      ...Array.from({ length: 200 }, (_, line) => `test\tUNKNOWN STEP\t${at} line ${line}`),
+      `test\tUNKNOWN STEP\t${at} \u001B[31mexpected 2\u001B[0m`,
+      `test\tUNKNOWN STEP\t${at} ##[error]Process completed with exit code 1.`,
+      `test\tUNKNOWN STEP\t${at} Cleaning up orphan processes`,
+    ].join('\n')
+    const lines = endOfFailure(log).split('\n')
+    assert.strictEqual(lines.length, 100)
+    assert.deepStrictEqual(lines.slice(-2), ['expected 2', '##[error]Process completed with exit code 1.'])
+    assert.strictEqual(endOfFailure(`${at} only\n${at} this`), 'only\nthis')
+    assert.isBelow(endOfFailure('x'.repeat(5000)).length, 500)
+  })
+})
+
+describe('checks', () => {
+  it('keeps the newest of each, and knows their state', () => {
+    const checks = toChecks([
+      checkRun('unit', 'FAILURE'),
+      checkRun('unit', 'SUCCESS', { startedAt: '2026-12-23T16:00:00Z' }),
+      checkRun('lint', 'SUCCESS'),
+      checkRun('lint', null, { status: 'QUEUED', startedAt: null }),
+      checkRun('docs', 'SKIPPED'),
+      checkRun('build', 'CANCELLED'),
+      { __typename: 'StatusContext', context: 'deploy', state: 'PENDING', targetUrl: 'javascript:1', createdAt: '' },
+    ] as unknown as ReadonlyArray<RawCheck>)
+    assert.deepStrictEqual(
+      checks.map(({ name, state }) => [name, state]),
+      [
+        ['CI / build', 'failing'],
+        ['CI / docs', 'skipped'],
+        ['CI / lint', 'running'],
+        ['CI / unit', 'passed'],
+        ['deploy', 'running'],
+      ],
+    )
+    assert.isNull(checks.at(-1)?.url)
+  })
+})
+
+describe('a new pull request', () => {
+  it('is named after its only commit, or its branch', () => {
+    const one = { subject: 'Fix login', body: 'It broke.' }
+    assert.deepStrictEqual(describeCommits('x', [one], null), { title: 'Fix login', body: 'It broke.' })
+    assert.deepStrictEqual(describeCommits('fix-it', [one, { subject: 'Test it', body: '' }], null), {
+      title: 'Fix it',
+      body: '- Fix login\n- Test it',
+    })
+    assert.strictEqual(describeCommits('x', [one], '## Why').body, '## Why')
+    assert.strictEqual(titleFrom('kamil/adplat-1234-fix-login'), 'ADPLAT-1234: fix login')
+    assert.strictEqual(titleFrom('feature.ADPLAT-1234.fix-login'), 'ADPLAT-1234: fix login')
+    assert.strictEqual(titleFrom('ADPLAT-1234'), 'ADPLAT-1234')
+    assert.strictEqual(titleFrom('try/fix-login-2'), 'Fix login 2')
+  })
+
+  it('knows the repo in any address', () => {
+    for (const url of [
+      'git@github.com:Acme/shop.git',
+      'https://u:p@ghe.acme.io/acme/shop',
+      'ssh://git@h:22/acme/shop/',
+    ])
+      assert.strictEqual(repoIn(url), 'acme/shop')
+    assert.isNull(repoIn('shop'))
+  })
+
+  it.live('is proposed from the branch, and pushed when it is made', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        assert.deepStrictEqual(yield* gitHub.read(folder, null), { _tag: 'NoBranch', branch: 'main' })
+        git('checkout', '-qb', 'basket')
+        commit('basket.ts', 'Add a basket')
+        writeFileSync(join(folder, 'more.ts'), '')
+        gh.set({ template: '## Why' })
+        const proposed = yield* gitHub.read(folder, null)
+        assert.deepStrictEqual(proposed, {
+          _tag: 'None',
+          proposal: {
+            branch: 'basket',
+            title: 'Add a basket',
+            body: '## Why',
+            base: 'main',
+            bases: ['main'],
+            hasCommits: true,
+            uncommitted: 1,
+            pushed: false,
+          },
+        })
+        const wanted = { branch: 'basket', base: 'main', title: '--web', body: 'Why not?', draft: true }
+        yield* gitHub.create(folder, wanted)
+        assert.strictEqual(git('rev-parse', 'origin/basket'), git('rev-parse', 'HEAD'))
+        const made = yield* gitHub.read(folder, null)
+        assert(made._tag === 'Found')
+        const { base, body, isHere, state, title } = made.pullRequest
+        assert.deepStrictEqual(
+          { base, body, isHere, state, title },
+          { base: 'main', body: 'Why not?', isHere: true, state: 'draft', title: '--web' },
+        )
+      }),
+    ),
+  )
+
+  it.live('is refused from another branch than the user saw, and never forced', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        git('checkout', '-qb', 'basket')
+        commit('basket.ts', 'Add a basket')
+        const wanted = { branch: 'basket', base: 'main', title: 'Basket', body: '', draft: false }
+        const other = yield* Effect.flip(gitHub.create(folder, { ...wanted, branch: 'other' }))
+        assert.include(other.message, 'no longer checked out')
+        git('push', '-q', 'origin', 'basket')
+        git('commit', '--amend', '-qm', 'Changed')
+        assert.include((yield* Effect.flip(gitHub.create(folder, wanted))).message, 'Not pushed.')
+        assert.deepStrictEqual(gh.changes(), [])
+      }),
+    ),
+  )
+})
+
+describe('the pull request of a branch', () => {
+  it.live('is the open one from this repo, not a namesake from a fork', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        git('checkout', '-qb', 'basket')
+        const fork = rawPullRequest({ number: 20, headRepository: { nameWithOwner: 'mallory/shop' } })
+        gh.set({ pullRequests: [fork] })
+        assert.strictEqual((yield* gitHub.read(folder, null))._tag, 'None')
+        gh.set({ pullRequests: [fork, rawPullRequest({ number: 14, state: 'CLOSED' }), rawPullRequest()] })
+        const found = yield* gitHub.read(folder, null)
+        assert(found._tag === 'Found')
+        assert.strictEqual(found.pullRequest.number, 12)
+        const asked = yield* gitHub.read(folder, 20)
+        assert(asked._tag === 'Found')
+        assert.isFalse(asked.pullRequest.isHere)
+      }),
+    ),
+  )
+
+  it.live('makes place for a new one when the branch went on after it was merged', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        git('checkout', '-qb', 'basket')
+        commit('basket.ts', 'Add a basket')
+        gh.set({ pullRequests: [rawPullRequest({ state: 'MERGED', headRefOid: git('rev-parse', 'HEAD') })] })
+        assert.strictEqual((yield* gitHub.read(folder, null))._tag, 'Found')
+        commit('basket.ts', 'Fix the basket')
+        assert.strictEqual((yield* gitHub.read(folder, null))._tag, 'None')
+      }),
+    ),
+  )
+
+  it.live('has all checks, open threads and people', () =>
+    run(
+      Effect.gen(function* () {
+        git('checkout', '-qb', 'basket')
+        const comment = { author: { login: 'ben' }, createdAt: '2026-12-23T14:00:00Z' }
+        gh.set({
+          moreChecks: checksOf([checkRun('lint', null)]),
+          pullRequests: [
+            rawPullRequest({
+              commits: checksOf([checkRun('unit', 'FAILURE')], 'next'),
+              reviewThreads: { nodes: [reviewThread(), reviewThread({ id: 'PRRT_2', isResolved: true })] },
+              reviewRequests: { nodes: [{ requestedReviewer: { name: 'Platform' } }, { requestedReviewer: null }] },
+              latestOpinionatedReviews: { nodes: [{ author: { login: 'ben' }, state: 'CHANGES_REQUESTED' }] },
+              reviews: {
+                nodes: [
+                  { id: 'R', author: null, body: 'Nearly.', state: 'COMMENTED', submittedAt: '2026-12-23T13:00:00Z' },
+                ],
+              },
+              comments: {
+                totalCount: 60,
+                nodes: [
+                  { ...comment, id: 'C1', body: 'Nice.', isMinimized: false },
+                  { ...comment, id: 'C2', body: 'Spam', isMinimized: true },
+                ],
+              },
+              mergeStateStatus: 'BLOCKED',
+              viewerCanEnableAutoMerge: true,
+            }),
+          ],
+        })
+        const found = yield* makeGitHub().read(folder, null)
+        assert(found._tag === 'Found')
+        const it = found.pullRequest
+        assert.deepStrictEqual(
+          it.checks.map(({ name, state }) => [name, state]),
+          [
+            ['CI / lint', 'running'],
+            ['CI / unit', 'failing'],
+          ],
+        )
+        assert.deepStrictEqual(
+          it.threads.map(({ code, id, line, path }) => [id, path, line, code]),
+          [['PRRT_1', 'src/basket.ts', 3, ' const items = []\n-return items\n+return items.slice(0, -1)']],
+        )
+        assert.deepStrictEqual(it.reviewers, [
+          { name: 'ghost', state: 'commented' },
+          { name: 'ben', state: 'changesRequested' },
+          { name: 'Platform', state: 'requested' },
+        ])
+        assert.deepStrictEqual(
+          it.comments.map(({ author, body, verdict }) => [author, body, verdict]),
+          [
+            ['ghost', 'Nearly.', 'commented'],
+            ['ben', 'Nice.', null],
+          ],
+        )
+        assert.deepStrictEqual(
+          [it.olderComments, it.mergeability, it.autoMerge, it.methods],
+          [58, 'blocked', 'possible', ['squash', 'merge']],
+        )
+      }),
+    ),
+  )
+
+  it.live('changes with gh, and only when the user saw its newest commit', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        gh.set({
+          pullRequests: [
+            rawPullRequest({
+              reviewThreads: { nodes: [reviewThread()] },
+              commits: checksOf([checkRun('unit', 'FAILURE')]),
+            }),
+          ],
+        })
+        yield* gitHub.change(folder, 12, { _tag: 'SetDraft', draft: true })
+        yield* gitHub.change(folder, 12, { _tag: 'RunAgain', runs: [5, 5, 6] })
+        yield* gitHub.change(folder, 12, { _tag: 'Reply', reviewThread: 'PRRT_1', body: '@done "it"' })
+        yield* gitHub.change(folder, 12, { _tag: 'Merge', method: 'squash', headSha: 'abc', auto: true })
+        yield* gitHub.change(folder, 12, { _tag: 'CancelAutoMerge' })
+        const repo = '--repo=github.com/acme/shop'
+        assert.deepStrictEqual(
+          gh.changes().flatMap(({ args }) => (args[0] === 'api' ? [] : [args])),
+          [
+            ['pr', 'ready', '12', repo, '--undo'],
+            ['run', 'rerun', '5', '--failed', repo],
+            ['run', 'rerun', '6', '--failed', repo],
+            ['pr', 'merge', '12', repo, '--squash', '--match-head-commit=abc', '--auto'],
+            ['pr', 'merge', '12', repo, '--disable-auto'],
+          ],
+        )
+        const now = yield* gitHub.read(folder, 12)
+        assert(now._tag === 'Found')
+        assert.strictEqual(now.pullRequest.threads[0]?.comments[1]?.body, '@done "it"')
+        yield* gitHub.change(folder, 12, { _tag: 'Resolve', reviewThread: 'PRRT_1' })
+        const then = yield* gitHub.read(folder, 12)
+        assert(then._tag === 'Found')
+        assert.deepStrictEqual(then.pullRequest.threads, [])
+      }),
+    ),
+  )
+
+  it.live('has the log of a failed job while the others still run', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        gh.set({ failedLog: 'unit\tTest\t2026-12-23T15:29:15.03Z ##[error]Broken', jobLog: 'x' })
+        assert.strictEqual(yield* gitHub.failedLog(folder, 1), '##[error]Broken')
+        gh.set({ failedLog: null, jobLog: '2026-12-23T15:29:15.03Z ##[error]Also broken' })
+        assert.strictEqual(yield* gitHub.failedLog(folder, 1), '##[error]Also broken')
+      }),
+    ),
+  )
+})
+
+describe('without GitHub', () => {
+  it.live('says what is wrong', () =>
+    run(
+      Effect.gen(function* () {
+        const reason = (cwd: string) =>
+          makeGitHub()
+            .read(cwd, null)
+            .pipe(
+              Effect.flip,
+              Effect.map((error) => (error._tag === 'GitHubError' ? error.reason : error.message)),
+            )
+        gh.set({ fail: { code: 4, stderr: 'To get started with GitHub CLI, please run:  gh auth login' } })
+        assert.strictEqual(yield* reason(folder), 'signedOut')
+        assert.strictEqual(yield* reason(dir), 'noRepo')
+        git('remote', 'remove', 'origin')
+        assert.strictEqual(yield* reason(folder), 'noRepo')
+      }),
+    ),
+  )
+
+  it.live('says when gh is missing', () =>
+    Effect.gen(function* () {
+      const bin = join(dir, 'only-git')
+      mkdirSync(bin)
+      execFileSync('ln', ['-s', execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git')])
+      const error = yield* makeGitHub()
+        .read(folder, null)
+        .pipe(
+          Effect.flip,
+          Effect.provide(Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => ({ PATH: bin }) as Env)))),
+        )
+      assert.strictEqual(error._tag === 'GitHubError' && error.reason, 'noGh')
+    }),
+  )
+})
+
+describe('the inbox', () => {
+  it.live('lists each pull request once', () =>
+    run(
+      Effect.gen(function* () {
+        const summary = (number: number, state: string | null) => ({
+          number,
+          title: `Number ${number}`,
+          isDraft: false,
+          author: { login: 'ana' },
+          commits: { nodes: [{ commit: { statusCheckRollup: state && { state } } }] },
+        })
+        gh.set({
+          inbox: {
+            toReview: [summary(1, 'FAILURE')],
+            mine: [summary(2, 'PENDING'), summary(3, null)],
+            assigned: [summary(1, 'FAILURE'), summary(4, 'SUCCESS')],
+          },
+        })
+        const inbox = yield* makeGitHub().inbox(folder)
+        const short = (list: typeof inbox.mine) => list.map(({ checks, number }) => [number, checks])
+        assert.deepStrictEqual(short(inbox.toReview), [[1, 'failing']])
+        assert.deepStrictEqual(short(inbox.mine), [
+          [2, 'running'],
+          [3, null],
+        ])
+        assert.deepStrictEqual(short(inbox.assigned), [[4, 'passed']])
+      }),
+    ),
+  )
+})

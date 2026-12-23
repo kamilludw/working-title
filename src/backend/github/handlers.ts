@@ -1,0 +1,209 @@
+import { Effect, Schema } from 'effect'
+import type { Place } from '../../shared/domain.ts'
+import { GitHubError, type PullRequestAction, type PullRequestAnswer } from '../../shared/pullRequest.ts'
+import { Rejected } from '../../shared/rejected.ts'
+import type { Exec } from '../Exec.ts'
+import { Threads } from '../Threads.ts'
+import { type Branch, propose, push, type RemoteConfig, readBranch, readRemotes, wentOnAfter } from './branch.ts'
+import { endOfFailure } from './failedLog.ts'
+import { gh, graphql, problemOf, type Repo, repoArg, tryGh } from './gh.ts'
+import * as Q from './queries.ts'
+
+const RepoAddress = Schema.fromJsonString(Schema.Struct({ url: Schema.String }))
+
+/** Enough for a thousand checks. */
+const MAX_PAGES = 10
+
+/** As git's configuration has it, in small letters. */
+const fullName = ({ name, owner }: Repo) => `${owner}/${name}`.toLowerCase()
+
+export const makeGitHub = () => {
+  /** gh needs to ask GitHub which repo a folder belongs to. Until its remotes change, once is enough. */
+  const repos = new Map<string, Repo>()
+
+  const repoOf = Effect.fnUntraced(function* (cwd: string, config: RemoteConfig) {
+    const remotes = [...config].filter(([key]) => key.startsWith('remote.'))
+    if (remotes.length === 0)
+      return yield* new GitHubError({ reason: 'noRepo', message: 'This folder has no GitHub remote.', link: null })
+    const key = JSON.stringify(remotes)
+    const known = repos.get(key)
+    if (known) return known
+    const { url } = yield* gh(['repo', 'view', '--json=url'], { cwd }).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(RepoAddress)),
+      Effect.catchTag('SchemaError', () => problemOf({ code: 1, stderr: 'gh didn’t say which repository this is.' })),
+    )
+    const { host, pathname } = new URL(url)
+    const [, owner = '', name = ''] = pathname.split('/')
+    const repo = { host, owner, name }
+    repos.set(key, repo)
+    return repo
+  })
+
+  const allChecks = Effect.fnUntraced(function* (repo: Repo, { commits, id }: Q.RawPullRequest, cwd: string) {
+    const first = Q.checksIn(commits)
+    const checks = [...first.checks]
+    let next = first.next
+    for (let page = 1; next !== null && page < MAX_PAGES; page++) {
+      const { node } = yield* graphql(Q.MoreChecks)(repo, Q.MORE_CHECKS, { id, after: next }, { cwd })
+      const more = Q.checksIn(node.commits)
+      checks.push(...more.checks)
+      next = more.next
+    }
+    return checks
+  })
+
+  /** Whether a pull request comes from the branch, and not from one with the same name in another fork. */
+  const isFrom = (branch: Branch | null, { headRefName, headRepository, number }: Q.RawPullRequest) =>
+    branch !== null &&
+    (branch.pullRequest === number ||
+      (headRefName === branch.name && headRepository?.nameWithOwner.toLowerCase() === branch.repo))
+
+  const read = Effect.fnUntraced(function* (
+    cwd: string,
+    asked: number | null,
+  ): Effect.fn.Return<PullRequestAnswer, Rejected | GitHubError, Exec> {
+    const config = yield* readRemotes(cwd)
+    const repo = yield* repoOf(cwd, config)
+    const baseRepo = fullName(repo)
+    const branch = yield* readBranch(cwd, config, baseRepo)
+    const { name, owner } = repo
+    const number = asked ?? branch?.pullRequest ?? null
+    if (number !== null) {
+      const { repository } = yield* graphql(Q.ByNumber)(repo, Q.BY_NUMBER, { owner, name, number }, { cwd })
+      const raw = repository.pullRequest
+      if (!raw) return yield* new Rejected({ message: `There is no pull request #${number}.` })
+      const checks = yield* allChecks(repo, raw, cwd)
+      return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, isFrom(branch, raw)) }
+    }
+    if (branch === null) return { _tag: 'NoBranch', branch: null }
+
+    const answer = yield* graphql(Q.ByBranch)(repo, Q.BY_BRANCH, { owner, name, branch: branch.name }, { cwd })
+    const { repository } = answer
+    const own = repository.pullRequests.nodes.filter((raw) => raw !== null && isFrom(branch, raw))
+    // The branch can have had others before.
+    const raw = own.find((one) => one?.state === 'OPEN') ?? own[0]
+    if (raw && (raw.state === 'OPEN' || !(yield* wentOnAfter(raw.headRefOid, branch, cwd)))) {
+      const checks = yield* allChecks(repo, raw, cwd)
+      return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, true) }
+    }
+    const main = repository.defaultBranchRef?.name
+    if (main === undefined || (main === branch.name && branch.repo === baseRepo))
+      return { _tag: 'NoBranch', branch: branch.name }
+    const proposal = yield* propose(
+      branch,
+      {
+        base: config.get(`branch.${branch.name}.gh-merge-base`) ?? main,
+        baseRepo,
+        config,
+        template: repository.pullRequestTemplates?.[0]?.body ?? null,
+      },
+      cwd,
+    )
+    return { _tag: 'None', proposal }
+  })
+
+  const create = Effect.fnUntraced(function* (
+    cwd: string,
+    wanted: {
+      readonly branch: string
+      readonly base: string
+      readonly title: string
+      readonly body: string
+      readonly draft: boolean
+    },
+  ) {
+    const title = wanted.title.trim()
+    const base = wanted.base.trim()
+    if (title === '') return yield* new Rejected({ message: 'A pull request needs a title.' })
+    if (base === '') return yield* new Rejected({ message: 'Choose the branch it goes to.' })
+    const config = yield* readRemotes(cwd)
+    const repo = yield* repoOf(cwd, config)
+    const branch = yield* readBranch(cwd, config, fullName(repo))
+    if (branch?.name !== wanted.branch)
+      return yield* new Rejected({ message: `${wanted.branch} is no longer checked out here. Nothing was created.` })
+    const isFork = branch.repo !== fullName(repo)
+    if (branch.name === base && !isFork)
+      return yield* new Rejected({ message: 'A branch can’t have a pull request to itself.' })
+    yield* push(branch, cwd)
+    const head = isFork && branch.repo !== null ? `${branch.repo.split('/')[0]}:${branch.name}` : branch.name
+    const options = [`--title=${title}`, `--base=${base}`, `--head=${head}`, '--body-file=-']
+    yield* gh(['pr', 'create', repoArg(repo), ...options, ...(wanted.draft ? ['--draft'] : [])], {
+      cwd,
+      input: wanted.body,
+      timeout: 60_000,
+    })
+  })
+
+  const change = Effect.fnUntraced(function* (cwd: string, number: number, action: PullRequestAction) {
+    const repo = yield* repoOf(cwd, yield* readRemotes(cwd))
+    const pr = (command: string, ...options: ReadonlyArray<string>) =>
+      gh(['pr', command, `${number}`, repoArg(repo), ...options], { cwd, timeout: 60_000 })
+    switch (action._tag) {
+      case 'SetDraft':
+        return yield* pr('ready', ...(action.draft ? ['--undo'] : []))
+      case 'Merge': {
+        const auto = action.auto ? ['--auto'] : []
+        return yield* pr('merge', `--${action.method}`, `--match-head-commit=${action.headSha}`, ...auto)
+      }
+      case 'CancelAutoMerge':
+        return yield* pr('merge', '--disable-auto')
+      case 'Reply': {
+        const { body, reviewThread: thread } = action
+        if (body.trim() === '') return yield* new Rejected({ message: 'A reply can’t be empty.' })
+        return yield* graphql(Q.Replied)(repo, Q.REPLY, { thread, body }, { cwd })
+      }
+      case 'Resolve':
+        return yield* graphql(Q.Resolved)(repo, Q.RESOLVE, { thread: action.reviewThread }, { cwd })
+      case 'RunAgain':
+        return yield* Effect.forEach(new Set(action.runs), (run) =>
+          gh(['run', 'rerun', `${run}`, '--failed', repoArg(repo)], { cwd }),
+        )
+    }
+  })
+
+  const failedLog = Effect.fnUntraced(function* (cwd: string, jobId: number) {
+    const repo = yield* repoOf(cwd, yield* readRemotes(cwd))
+    const timeout = 60_000
+    const failed = yield* tryGh(['run', 'view', `--job=${jobId}`, '--log-failed', repoArg(repo)], { cwd, timeout })
+    if (failed.code === 0 && failed.stdout.trim() !== '') return endOfFailure(failed.stdout)
+    // That needs the whole run to be over, but this job is.
+    const whole = ['api', `--hostname=${repo.host}`, `repos/${repo.owner}/${repo.name}/actions/jobs/${jobId}/logs`]
+    const log = yield* tryGh([...whole, '--allow-escape-sequences'], { cwd, timeout })
+    // An older gh has no such option, and doesn't need it.
+    if (log.code !== 0 && log.stderr.includes('unknown flag')) return endOfFailure(yield* gh(whole, { cwd, timeout }))
+    return log.code === 0 ? endOfFailure(log.stdout) : yield* problemOf(log)
+  })
+
+  const inbox = Effect.fnUntraced(function* (cwd: string) {
+    const repo = yield* repoOf(cwd, yield* readRemotes(cwd))
+    const all = `repo:${repo.owner}/${repo.name} is:pr is:open sort:updated-desc`
+    const lists = {
+      toReview: `${all} review-requested:@me`,
+      mine: `${all} author:@me`,
+      assigned: `${all} assignee:@me`,
+    }
+    return Q.toInbox(yield* graphql(Q.Inbox)(repo, Q.INBOX, lists, { cwd }))
+  })
+
+  return { read, create, change, failedLog, inbox }
+}
+
+export type GitHub = ReturnType<typeof makeGitHub>
+
+/** Answers the requests of `GitHubRpc`. */
+export const gitHubHandlers = Effect.gen(function* () {
+  const { folderOf } = yield* Threads
+  const gitHub = makeGitHub()
+  return {
+    ReadPullRequest: ({ number, place }: { readonly place: Place; readonly number: number | null }) =>
+      Effect.flatMap(folderOf(place), (cwd) => gitHub.read(cwd, number)),
+    CreatePullRequest: ({ place, ...wanted }: { readonly place: Place } & Parameters<GitHub['create']>[1]) =>
+      Effect.flatMap(folderOf(place), (cwd) => Effect.asVoid(gitHub.create(cwd, wanted))),
+    ChangePullRequest: (of: { readonly place: Place; readonly number: number; readonly action: PullRequestAction }) =>
+      Effect.flatMap(folderOf(of.place), (cwd) => Effect.asVoid(gitHub.change(cwd, of.number, of.action))),
+    ReadFailedLog: ({ jobId, place }: { readonly place: Place; readonly jobId: number }) =>
+      Effect.flatMap(folderOf(place), (cwd) => gitHub.failedLog(cwd, jobId)),
+    ListPullRequests: ({ place }: { readonly place: Place }) =>
+      Effect.flatMap(folderOf(place), (cwd) => gitHub.inbox(cwd)),
+  }
+})

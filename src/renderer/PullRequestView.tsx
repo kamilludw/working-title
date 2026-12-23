@@ -1,0 +1,491 @@
+import { Effect } from 'effect'
+import { type KeyboardEvent, type ReactNode, useState } from 'react'
+import type { Place } from '../shared/domain.ts'
+import type {
+  Check,
+  Comment,
+  MergeMethod,
+  PullRequest,
+  PullRequestAction,
+  ReviewThread,
+} from '../shared/pullRequest.ts'
+import { useCall } from './call.ts'
+import { Icon, IconButton, type IconName } from './Icon.tsx'
+import { Prose } from './ItemView.tsx'
+import { ago, askToAddress, askToFix, duration, textOfHtml } from './pullRequests.ts'
+
+const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-50'
+const HTML = [textOfHtml]
+
+const STATE: Readonly<Record<PullRequest['state'], { readonly name: string; readonly className: string }>> = {
+  draft: { name: 'Draft', className: 'text-muted' },
+  open: { name: 'Open', className: 'text-accent' },
+  merged: { name: 'Merged', className: 'text-text' },
+  closed: { name: 'Closed', className: 'text-bad' },
+}
+const REVIEW = { approved: 'Approved', changesRequested: 'Changes requested', required: 'Needs a review' }
+const REVIEWER = { requested: 'asked', approved: 'approved', changesRequested: 'wants changes', commented: 'commented' }
+const METHODS: Readonly<Record<MergeMethod, string>> = { squash: 'Squash', merge: 'Merge commit', rebase: 'Rebase' }
+const CHECK: Readonly<Record<Check['state'], { readonly icon: IconName; readonly className: string }>> = {
+  failing: { icon: 'close', className: 'text-bad' },
+  running: { icon: 'dot', className: 'text-warn' },
+  passed: { icon: 'check', className: 'text-muted' },
+  skipped: { icon: 'dot', className: 'text-muted' },
+}
+
+/** Why it can't be merged now, or what to know before. */
+const mergeNote = ({ autoMerge, base, mergeability }: PullRequest) => {
+  if (autoMerge === 'on') return 'Merges by itself when ready'
+  switch (mergeability) {
+    case 'ready':
+      return null
+    case 'unstable':
+      return 'Not all checks have passed'
+    case 'checking':
+      return 'GitHub is checking for conflicts'
+    case 'conflicts':
+      return `Conflicts with ${base}`
+    case 'behind':
+      return `Behind ${base}`
+    case 'blocked':
+      return 'Waits for checks or reviews'
+    case 'queued':
+      return 'In the merge queue'
+  }
+}
+
+const Section = (props: {
+  readonly name: string
+  readonly count?: number
+  readonly action?: ReactNode
+  readonly children: ReactNode
+}) => (
+  <section aria-label={props.name} className="space-y-2 border-t border-line px-5 py-3">
+    <div className="flex min-h-6 items-center gap-2">
+      <h4 className="font-semibold">{props.name}</h4>
+      <span className="flex-1 text-xs text-muted">{props.count}</span>
+      {props.action}
+    </div>
+    {props.children}
+  </section>
+)
+
+/** Puts something in the chat's message box, and says so: the box may be out of sight. */
+const AskButton = (props: { readonly label: string; readonly name: string; readonly ask: () => Promise<boolean> }) => {
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
+  const onClick = async () => {
+    setState('busy')
+    const done = await props.ask()
+    setState(done ? 'done' : 'idle')
+    if (done) setTimeout(setState, 2_500, 'idle')
+  }
+  return (
+    <button
+      type="button"
+      className={BUTTON}
+      aria-label={state === 'idle' ? props.name : undefined}
+      title="Puts it in your message"
+      disabled={state !== 'idle'}
+      onClick={onClick}
+    >
+      {{ idle: props.label, busy: 'Reading…', done: 'In your message' }[state]}
+    </button>
+  )
+}
+
+const CheckRow = (props: { readonly check: Check; readonly fix: (() => Promise<boolean>) | null }) => {
+  const { completedAt, name, startedAt, state, url } = props.check
+  const { className, icon } = CHECK[state]
+  const took = startedAt === null ? null : completedAt === null ? null : completedAt - startedAt
+  return (
+    <li className="flex min-h-7 items-center gap-2">
+      <Icon name={icon} className={className} />
+      {url === null ? (
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+      ) : (
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="min-w-0 flex-1 truncate hover:underline"
+          title={`${name}, on the web`}
+        >
+          {name}
+        </a>
+      )}
+      <span className="shrink-0 text-xs text-muted">
+        {state === 'skipped'
+          ? 'skipped'
+          : state === 'running'
+            ? startedAt === null
+              ? 'waiting'
+              : `for ${duration(Date.now() - startedAt)}`
+            : took !== null && duration(took)}
+      </span>
+      {props.fix && <AskButton label="Fix" name={`Fix ${name}`} ask={props.fix} />}
+    </li>
+  )
+}
+
+const CommentView = ({
+  comment: { at, author, body },
+  verdict,
+}: {
+  readonly comment: Comment
+  readonly verdict?: string | undefined
+}) => (
+  <article aria-label={`${author}, ${ago(at)}`} className="space-y-1">
+    <p className="text-xs text-muted">
+      <span className="font-semibold text-text">{author}</span> {verdict && `${verdict} `}
+      {ago(at)}
+    </p>
+    <Prose plugins={HTML}>{body}</Prose>
+  </article>
+)
+
+const Thread = (props: {
+  readonly thread: ReviewThread
+  readonly address: (() => Promise<boolean>) | null
+  readonly act: (action: PullRequestAction) => Promise<boolean>
+}) => {
+  const { thread } = props
+  const where = thread.line === null ? thread.path : `${thread.path}:${thread.line}`
+  /** Null while the user isn't writing one. */
+  const [reply, setReply] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const act = async (action: PullRequestAction) => {
+    setBusy(true)
+    const done = await props.act(action)
+    setBusy(false)
+    return done
+  }
+  const send = async () => {
+    if (busy || !reply?.trim()) return
+    if (await act({ _tag: 'Reply', reviewThread: thread.id, body: reply })) setReply(null)
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Enter' && event.metaKey) void send()
+    else if (event.key === 'Escape') setReply(null)
+    else return
+    event.preventDefault()
+  }
+  return (
+    <li aria-label={where} className="rounded-lg border border-line">
+      <div className="flex min-h-9 items-center gap-2 border-b border-line px-3 text-xs">
+        <code className="min-w-0 truncate font-mono" title={where}>
+          {where}
+        </code>
+        <span className="flex-1 text-muted">{thread.outdated && 'outdated'}</span>
+        {props.address && <AskButton label="Address" name={`Address ${where}`} ask={props.address} />}
+      </div>
+      {thread.code !== '' && (
+        <pre className="overflow-x-auto border-b border-line bg-panel px-3 py-1.5 font-mono text-xs">{thread.code}</pre>
+      )}
+      <div className="space-y-3 px-3 py-2">
+        {thread.comments.map((comment) => (
+          <CommentView key={comment.id} comment={comment} />
+        ))}
+        {reply !== null && (
+          <textarea
+            // biome-ignore lint/a11y/noAutofocus: the user has just asked for it.
+            autoFocus
+            aria-label="Your reply"
+            className="field-sizing-content max-h-60 min-h-16 w-full resize-none rounded-lg border border-line bg-panel px-3 py-2"
+            value={reply}
+            onChange={({ target }) => setReply(target.value)}
+            onKeyDown={onKeyDown}
+          />
+        )}
+        <div className="flex gap-2">
+          {reply !== null ? (
+            <>
+              <button type="button" className={BUTTON} disabled={busy || reply.trim() === ''} title="⌘↵" onClick={send}>
+                Send
+              </button>
+              <button type="button" className={BUTTON} disabled={busy} onClick={() => setReply(null)}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <>
+              {thread.canReply && (
+                <button type="button" className={BUTTON} disabled={busy} onClick={() => setReply('')}>
+                  Reply
+                </button>
+              )}
+              {thread.canResolve && (
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={() => act({ _tag: 'Resolve', reviewThread: thread.id })}
+                >
+                  Resolve
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </li>
+  )
+}
+
+const Checks = (props: {
+  readonly checks: ReadonlyArray<Check>
+  readonly fix: ((check: Check) => Promise<boolean>) | null
+  /** Null when the user may not. */
+  readonly runAgain: ((runs: ReadonlyArray<number>) => Promise<boolean>) | null
+}) => {
+  const { checks, fix, runAgain } = props
+  const [busy, setBusy] = useState(false)
+  const inState = (...states: ReadonlyArray<Check['state']>) => checks.filter(({ state }) => states.includes(state))
+  const [failing, running, passed] = [inState('failing'), inState('running'), inState('passed', 'skipped')]
+  const runs = [...new Set(failing.flatMap(({ action }) => (action ? [action.runId] : [])))]
+  if (checks.length === 0) return null
+  const rows = (some: ReadonlyArray<Check>) => (
+    <ul className="text-[13px]">
+      {some.map((check) => (
+        <CheckRow key={check.id} check={check} fix={fix && check.state === 'failing' ? () => fix(check) : null} />
+      ))}
+    </ul>
+  )
+  const group = (name: string, some: ReadonlyArray<Check>) =>
+    some.length > 0 && (
+      <section aria-label={name}>
+        <p className="text-xs text-muted">
+          {name} {some.length}
+        </p>
+        {rows(some)}
+      </section>
+    )
+  return (
+    <Section
+      name="Checks"
+      action={
+        runAgain &&
+        runs.length > 0 && (
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              await runAgain(runs)
+              setBusy(false)
+            }}
+          >
+            Run failed again
+          </button>
+        )
+      }
+    >
+      {group('Failing', failing)}
+      {group('Running', running)}
+      {passed.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-xs text-muted">Passed {passed.length}</summary>
+          {rows(passed)}
+        </details>
+      )}
+    </Section>
+  )
+}
+
+export const PullRequestView = (props: {
+  readonly place: Place
+  readonly pullRequest: PullRequest
+  readonly refreshing: boolean
+  /** Puts text in the message box of a chat that works on this branch. Null when there is none. */
+  readonly askAgent: ((text: string) => void) | null
+  readonly onRefresh: () => void
+}) => {
+  const { askAgent, place, pullRequest } = props
+  const { autoMerge, canUpdate, mergeability, methods, number, state, threads } = pullRequest
+  const call = useCall()
+  const [busy, setBusy] = useState(false)
+  const [picked, setPicked] = useState<MergeMethod | null>(null)
+  const method = methods.find((one) => one === picked) ?? methods[0]
+  const isOpen = state === 'open' || state === 'draft'
+
+  const act = async (action: PullRequestAction) => {
+    setBusy(true)
+    const done = await call((client) => client('ChangePullRequest', { place, number, action }))
+    setBusy(false)
+    // Also after a failure: it may be that things had changed.
+    props.onRefresh()
+    return done
+  }
+  const merge = async (method: MergeMethod, auto: boolean) => {
+    const { base: into, headSha, title } = pullRequest
+    if (await window.bridge.confirmMerge({ title, number, into, auto }))
+      await act({ _tag: 'Merge', method, headSha, auto })
+  }
+  const fix = async (check: Check) => {
+    if (!askAgent) return false
+    const { action } = check
+    if (action === null) {
+      askAgent(askToFix(pullRequest, check, null))
+      return true
+    }
+    return call((client) =>
+      client('ReadFailedLog', { place, jobId: action.jobId }).pipe(
+        Effect.tap((log) => Effect.sync(() => askAgent(askToFix(pullRequest, check, log)))),
+      ),
+    )
+  }
+  const address = (some: ReadonlyArray<ReviewThread>) =>
+    askAgent &&
+    (async () => {
+      askAgent(askToAddress(pullRequest, some))
+      return true
+    })
+  const addressAll = address(threads)
+  const note = mergeNote(pullRequest)
+  const canMerge = mergeability === 'ready' || mergeability === 'unstable'
+  return (
+    <article aria-label={`Pull request #${number}`}>
+      <div className="space-y-2 px-5 py-3">
+        <div className="flex items-start gap-1">
+          <h3 className="min-w-0 flex-1 text-base font-semibold wrap-anywhere">
+            {pullRequest.title} <span className="font-normal text-muted">#{number}</span>
+          </h3>
+          <IconButton icon="refresh" label="Refresh" disabled={props.refreshing} onClick={props.onRefresh} />
+          <IconButton icon="external" label="Open in the browser" onClick={() => window.open(pullRequest.url)} />
+        </div>
+        <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+          <span className={`font-semibold ${STATE[state].className}`}>{STATE[state].name}</span>
+          <span className="font-mono wrap-anywhere">
+            {pullRequest.base} ← {pullRequest.head}
+          </span>
+          <span>by {pullRequest.author}</span>
+        </p>
+        {(pullRequest.review !== null || pullRequest.reviewers.length > 0) && (
+          <p className="flex flex-wrap gap-x-3 text-xs text-muted">
+            {pullRequest.review !== null && (
+              <span className={pullRequest.review === 'changesRequested' ? 'text-bad' : 'text-text'}>
+                {REVIEW[pullRequest.review]}
+              </span>
+            )}
+            {pullRequest.reviewers.map(({ name, state }) => (
+              <span key={name}>
+                {name} {REVIEWER[state]}
+              </span>
+            ))}
+          </p>
+        )}
+        {pullRequest.labels.length > 0 && (
+          <ul aria-label="Labels" className="flex flex-wrap gap-1 text-xs text-muted">
+            {pullRequest.labels.map((label) => (
+              <li key={label} className="rounded-full border border-line px-2">
+                {label}
+              </li>
+            ))}
+          </ul>
+        )}
+        {isOpen && (
+          <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+            {state === 'draft' && canUpdate && (
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={() => act({ _tag: 'SetDraft', draft: false })}
+              >
+                Mark ready
+              </button>
+            )}
+            {state === 'open' && method && autoMerge !== 'on' && mergeability !== 'queued' && (
+              <>
+                {canMerge && (
+                  <button type="button" className={BUTTON} disabled={busy} onClick={() => merge(method, false)}>
+                    Merge…
+                  </button>
+                )}
+                {autoMerge === 'possible' && !canMerge && (
+                  <button type="button" className={BUTTON} disabled={busy} onClick={() => merge(method, true)}>
+                    Merge when ready…
+                  </button>
+                )}
+                {(canMerge || autoMerge === 'possible') && methods.length > 1 && (
+                  <select
+                    aria-label="How to merge"
+                    className="rounded border border-line bg-bg px-1 py-0.5"
+                    value={method}
+                    onChange={({ target }) => setPicked(methods.find((one) => one === target.value) ?? null)}
+                  >
+                    {methods.map((one) => (
+                      <option key={one} value={one}>
+                        {METHODS[one]}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </>
+            )}
+            {autoMerge === 'on' && canUpdate && (
+              <button type="button" className={BUTTON} disabled={busy} onClick={() => act({ _tag: 'CancelAutoMerge' })}>
+                Don’t merge by itself
+              </button>
+            )}
+            {state === 'open' && canUpdate && (
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={() => act({ _tag: 'SetDraft', draft: true })}
+              >
+                Back to draft
+              </button>
+            )}
+            {note !== null && <span className={mergeability === 'conflicts' ? 'text-bad' : 'text-muted'}>{note}</span>}
+          </div>
+        )}
+      </div>
+      <Checks
+        checks={pullRequest.checks}
+        fix={askAgent && isOpen ? fix : null}
+        runAgain={canUpdate && isOpen ? (runs) => act({ _tag: 'RunAgain', runs }) : null}
+      />
+      {threads.length > 0 && (
+        <Section
+          name="Review comments"
+          count={threads.length}
+          action={
+            addressAll && threads.length > 1 && <AskButton label="Address all" name="Address all" ask={addressAll} />
+          }
+        >
+          <ul className="space-y-3">
+            {threads.map((thread) => (
+              <Thread key={thread.id} thread={thread} address={address([thread])} act={act} />
+            ))}
+          </ul>
+        </Section>
+      )}
+      {pullRequest.body.trim() !== '' && (
+        <Section name="Description">
+          <Prose plugins={HTML}>{pullRequest.body}</Prose>
+        </Section>
+      )}
+      {pullRequest.comments.length > 0 && (
+        <Section name="Conversation">
+          {pullRequest.olderComments > 0 && (
+            <a className="text-xs text-accent" href={pullRequest.url} target="_blank" rel="noreferrer">
+              {pullRequest.olderComments} older on GitHub
+            </a>
+          )}
+          <div className="space-y-4">
+            {pullRequest.comments.map((comment) => (
+              <CommentView
+                key={comment.id}
+                comment={comment}
+                verdict={comment.verdict === null ? undefined : REVIEWER[comment.verdict]}
+              />
+            ))}
+          </div>
+        </Section>
+      )}
+    </article>
+  )
+}

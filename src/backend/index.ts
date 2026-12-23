@@ -13,6 +13,7 @@ import * as CodexDriver from './codex/CodexDriver.ts'
 import { Drivers } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
+import { gitHubHandlers } from './github/handlers.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Memory } from './Memory.ts'
 import { readProjectContext } from './projectContext.ts'
@@ -45,6 +46,7 @@ const handlers = BackendRpc.toLayer(
     const accounts = yield* Accounts
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     return {
+      ...(yield* gitHubHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),

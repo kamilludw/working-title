@@ -20,6 +20,7 @@ import {
   type UtilityProcess,
   utilityProcess,
 } from 'electron'
+import type { Bridge } from '../preload/index.ts'
 import icon from './icon.png?asset'
 import trayIcon from './trayIcon.png?asset'
 
@@ -272,6 +273,20 @@ ipcMain.handle('confirm-remove-account', async (event, name: string) => {
     message: `Remove the account “${name}”?`,
     detail: 'This signs it out here and deletes its settings and conversations. Your threads stay.',
     buttons: ['Remove', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
+ipcMain.handle('confirm-merge', async (event, merge: Parameters<Bridge['confirmMerge']>[0]) => {
+  if (!isOurs(event) || !window) return false
+  const { auto, into, number, title } = merge
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'question',
+    message: `Merge #${number} into ${into}?`,
+    detail: auto ? `${title}\n\nGitHub merges it by itself once checks and reviews allow it.` : title,
+    buttons: ['Merge', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
   })
