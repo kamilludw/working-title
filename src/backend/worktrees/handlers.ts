@@ -158,7 +158,9 @@ export const worktreeHandlers = Effect.gen(function* () {
         ])
       const make = Effect.gen(function* () {
         yield* step('Fetching')
-        const { notices, worktree } = yield* adding.withPermit(Repo.addWorktree(cwd, branch, step('Checking out'), start))
+        const { notices, worktree } = yield* adding.withPermit(
+          Repo.addWorktree(cwd, branch, step('Checking out'), start),
+        )
         yield* step('Copying files')
         const copied = yield* copyIncluded(cwd, worktree.path).pipe(
           Effect.as(null),

@@ -12,9 +12,10 @@ export const readIssue = Effect.fnUntraced(
   function* (cwd: string, url: string) {
     const { issue } = ticketFrom(url)
     if (issue === null) return null
-    const { body, title } = yield* gh(['issue', 'view', '--json=title,body', '--', issue], { cwd, timeout: 15_000 }).pipe(
-      Effect.flatMap(decode),
-    )
+    const { body, title } = yield* gh(['issue', 'view', '--json=title,body', '--', issue], {
+      cwd,
+      timeout: 15_000,
+    }).pipe(Effect.flatMap(decode))
     return { title, body: body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}\n…` : body }
   },
   Effect.orElseSucceed(() => null),

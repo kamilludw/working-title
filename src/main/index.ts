@@ -398,6 +398,8 @@ ipcMain.handle('copy', (event, text: string) => {
   if (isOurs(event)) clipboard.writeText(text)
 })
 
+ipcMain.handle('read-clipboard', (event) => (isOurs(event) ? clipboard.readText() : ''))
+
 ipcMain.handle('open-folder', async (event, path: string) => {
   if (!isOurs(event)) return null
   const folder = await realpath(path).catch(() => null)

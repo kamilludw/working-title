@@ -11,7 +11,8 @@ import { RenameInput } from './RenameInput.tsx'
 import { Schedules } from './Schedules.tsx'
 import { MemoryNotes } from './SharedContext.tsx'
 import { resolve } from './settings.ts'
-import { SetupCommand, WorktreeList } from './WorktreeList.tsx'
+import { Templates } from './Templates.tsx'
+import { BranchPattern, SetupCommand, WorktreeList } from './WorktreeList.tsx'
 import { headAtom } from './worktrees.ts'
 
 const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
@@ -106,8 +107,14 @@ export const ProjectView = (props: {
           <Row name="Schedules">
             <Schedules projectId={project.id} accounts={accounts} />
           </Row>
+          <Row name="Templates">
+            <Templates projectId={project.id} />
+          </Row>
           {(head?._tag === 'Branch' || head?._tag === 'Detached') && (
             <>
+              <Row name="Branches">
+                <BranchPattern projectId={project.id} />
+              </Row>
               <Row name="Setup">
                 <SetupCommand projectId={project.id} />
               </Row>

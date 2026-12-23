@@ -1,4 +1,5 @@
 import type { Skill } from '../shared/domain.ts'
+import type { Template } from '../shared/rpc/start.ts'
 
 /** The app's own commands. They win from a skill with the same name. */
 const OWN: ReadonlyArray<Skill> = [{ name: 'rename', description: 'Rename this chat' }]
@@ -15,11 +16,43 @@ export const matching = (skills: ReadonlyArray<Skill>, query: string) => {
   return [...found.filter(starts), ...found.filter((skill) => !starts(skill))]
 }
 
+/** Something that the menu offers. The id of a skill is its name. */
+export interface Command {
+  readonly id: string
+  readonly name: string
+  readonly detail: string
+  readonly template: Template | null
+}
+/** What is typed after `/` ends at a space, so in a name they count as `-`. */
+const asTyped = (name: string) => name.trim().toLowerCase().replace(/\s+/g, '-')
+
+/** Puts the user's templates that contain `query` with the skills that do: before them when they start with it. */
+export const withTemplates = (
+  skills: ReadonlyArray<Skill>,
+  templates: ReadonlyArray<Template>,
+  query: string,
+): ReadonlyArray<Command> => {
+  const wanted = query.toLowerCase()
+  const found = templates.filter(({ name }) => asTyped(name).includes(wanted))
+  const starts = ({ name }: Template) => asTyped(name).startsWith(wanted)
+  const commands = (some: ReadonlyArray<Template>) =>
+    some.map((template) => ({ ...template, detail: template.text.replace(/\s+/g, ' ').trim(), template }))
+  return [
+    ...commands(found.filter(starts)),
+    ...skills.map(({ description, name }) => ({ id: name, name, detail: description, template: null })),
+    ...commands(found.filter((template) => !starts(template))),
+  ]
+}
+
 /**
  * Where the mark is: on `moved`, the command the user moved it to, or else on the first one if it starts with `query`.
  * Not if that only contains it: `query` may be one of the agent's own commands, which aren't listed.
  */
-export const markedIn = (commands: ReadonlyArray<Skill>, query: string, moved: string | null) => {
-  const index = commands.findIndex(({ name }) => name === moved)
-  return index === -1 && commands[0]?.name.toLowerCase().startsWith(query.toLowerCase()) ? 0 : index
+export const markedIn = (
+  commands: ReadonlyArray<Pick<Command, 'id' | 'name'>>,
+  query: string,
+  moved: string | null,
+) => {
+  const index = commands.findIndex(({ id }) => id === moved)
+  return index === -1 && commands[0] && asTyped(commands[0].name).startsWith(query.toLowerCase()) ? 0 : index
 }

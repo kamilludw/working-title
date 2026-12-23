@@ -4,6 +4,7 @@ import type { ComponentProps } from 'react'
 const PATHS = {
   arrowDown: 'M8 3v10M4 9l4 4 4-4',
   arrowUp: 'M8 13V3M4 7l4-4 4 4',
+  bookmark: 'M4.5 2.5h7v11L8 10.6l-3.5 2.9z',
   branch:
     'M5 5.7v4.6M5 2.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM5 10.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM11 3.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM11 6.7c0 2.4-2 2.7-3.6 3-1 .2-1.6.4-2 .9',
   /** Aa */
@@ -15,6 +16,8 @@ const PATHS = {
   chevron: 'M6 3.5L10.5 8 6 12.5',
   circle: 'M8 4.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
   close: 'M4 4l8 8M12 4l-8 8',
+  /** Side by side. */
+  columns: 'M2 3h12v10H2zM8 3v10',
   copy: 'M6 5.5h7.5v8H6zM10 5.5v-3H2.5v8H6',
   diff: 'M8 2v8M4 6h8M4 13.5h8',
   dot: 'M8 5a3 3 0 100 6 3 3 0 000-6z',

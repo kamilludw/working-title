@@ -1,0 +1,250 @@
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Effect } from 'effect'
+import { AsyncResult, Atom } from 'effect/reactivity'
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
+import {
+  type Account,
+  AccountId,
+  accountLabel,
+  type Project,
+  type ProjectId,
+  type Settings,
+  type Thread,
+  type ThreadId,
+  UNSET,
+} from '../shared/domain.ts'
+import { KNOWN, namesIn } from '../shared/placeholders.ts'
+import type { Template } from '../shared/rpc/start.ts'
+import { BRANCH_PATTERN, branchFor, type Ticket, ticketFrom } from '../shared/ticket.ts'
+import { catalogsAtom } from './backend.ts'
+import { useCall } from './call.ts'
+import { ModelMenu } from './ModelMenu.tsx'
+import { modelLists } from './modelLists.ts'
+import { lastSelection } from './selection.ts'
+import { resolve, withModel } from './settings.ts'
+import { branchPatternAtom, templatesAtom } from './startAtoms.ts'
+import { messageFor, titleFor } from './tickets.ts'
+import { draftsAtom, saved } from './ui.ts'
+import { headAtom } from './worktrees.ts'
+
+/** Kept when the window for it is closed halfway. */
+const linesAtom = Atom.make('').pipe(Atom.keepAlive)
+/** The one used last. */
+const templateAtom = saved<Template['id'] | null>('ticket-template', null)
+
+const FIELD = 'min-w-0 rounded border border-line bg-bg px-2 py-1'
+
+const ticketsIn = (text: string) =>
+  [
+    ...new Set(
+      text
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean),
+    ),
+  ].map((line) => ({ line, ticket: ticketFrom(line) }))
+
+/** Makes a chat for each ticket, with a worktree and a first message of its own. */
+export const StartTickets = (props: {
+  readonly projects: ReadonlyArray<Project>
+  readonly project: Project
+  readonly accounts: ReadonlyArray<Account>
+  /** Newest first. */
+  readonly threads: ReadonlyArray<Thread>
+  readonly onOpen: (id: ThreadId) => void
+  readonly onClose: () => void
+}) => {
+  const { accounts, projects, threads } = props
+  const dialog = useRef<HTMLDialogElement>(null)
+  const call = useCall()
+  const setDraft = useAtomSet(draftsAtom)
+  const [lines, setLines] = useAtom(linesAtom)
+  const [projectId, setProjectId] = useState<ProjectId>(props.project.id)
+  const [chosen, setChosen] = useState<{ readonly account: Account; readonly settings: Settings } | null>(null)
+  const [templateId, setTemplateId] = useAtom(templateAtom)
+  const [busy, setBusy] = useState(false)
+  const [problems, setProblems] = useState<ReadonlyArray<string>>([])
+  useEffect(() => dialog.current?.showModal(), [])
+
+  const project = projects.find(({ id }) => id === projectId) ?? props.project
+  const inGit = useAtomValue(headAtom(project.path))?._tag !== 'NoRepo'
+  const pattern = AsyncResult.getOrElse(useAtomValue(branchPatternAtom(project.id)), () => null) ?? BRANCH_PATTERN
+  const catalogs = useAtomValue(catalogsAtom(project.id))
+  const templates = useAtomValue(templatesAtom).filter((it) => it.projectId === null || it.projectId === project.id)
+  const template = templates.find(({ id }) => id === templateId)?.text ?? null
+  const hasBlanks = namesIn(template ?? '').some((name) => !KNOWN.some((known) => known === name))
+
+  // As the newest chat has it, here or else anywhere.
+  const latest = [...threads.filter((thread) => thread.projectId === project.id), ...threads]
+    .map(({ account: id, settings }) => ({ account: accounts.find((it) => it.id === id), settings }))
+    .find(({ account }) => account !== undefined)
+  const account = chosen?.account ?? latest?.account ?? accounts.find(({ id }) => id === AccountId.make('claude'))
+  const settings = chosen?.settings ?? { ...(latest?.settings ?? UNSET), speed: null, ultracode: null }
+  const catalog = account && catalogs.get(account.id)
+  const now = catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, settings) : null
+
+  const tickets = ticketsIn(lines)
+  const branchOf = (ticket: Ticket) => (inGit ? branchFor(pattern, ticket) : '')
+
+  const start = async (send: boolean) => {
+    if (busy || !account || tickets.length === 0 || (send && hasBlanks)) return
+    setBusy(true)
+    const made: Array<ThreadId> = []
+    const failed: Array<{ readonly line: string; readonly why: string }> = []
+    await call((client) =>
+      Effect.gen(function* () {
+        const clipboard = yield* Effect.promise(() => window.bridge.readClipboard())
+        for (const { line, ticket: written } of tickets) {
+          const issue =
+            written.issue === null ? null : yield* client('ReadIssue', { projectId: project.id, url: written.issue })
+          const ticket = { ...written, words: written.words || (issue?.title ?? '') }
+          const branch = branchOf(ticket)
+          const text = messageFor(ticket, issue, template, { branch, clipboard, selection: lastSelection() })
+          yield* client('StartThread', {
+            projectId: project.id,
+            accountId: account.id,
+            settings,
+            title: titleFor(ticket),
+            branch,
+            text: send ? text : null,
+          }).pipe(
+            Effect.match({
+              onSuccess: (id) => {
+                made.push(id)
+                if (!send) setDraft({ id, message: { text, images: [] } })
+              },
+              onFailure: ({ message }) => failed.push({ line, why: message }),
+            }),
+          )
+        }
+      }),
+    )
+    setBusy(false)
+    // Only what is left to do.
+    const left = tickets.slice(made.length + failed.length)
+    setLines([...failed, ...left].map(({ line }) => line).join('\n'))
+    setProblems(failed.map(({ line, why }) => (tickets.length === 1 ? why : `${line}: ${why}`)))
+    const [first] = made
+    if (failed.length + left.length > 0) return
+    dialog.current?.close()
+    if (first) props.onOpen(first)
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.repeat) return
+    event.preventDefault()
+    void start(true)
+  }
+  const many = tickets.length > 1
+  const BUTTON = 'rounded-lg px-4 py-1.5 disabled:opacity-40'
+  return (
+    <dialog
+      ref={dialog}
+      aria-label="Start from a ticket"
+      className="mx-auto mt-[12vh] w-[min(40rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
+      onClose={props.onClose}
+      // A click beside it.
+      onPointerDown={(event) => event.target === event.currentTarget && dialog.current?.close()}
+    >
+      <form
+        className="space-y-3 p-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void start(true)
+        }}
+      >
+        <textarea
+          autoFocus
+          aria-label="Tickets"
+          placeholder="Ticket key, issue address or a few words. One per line."
+          spellCheck={false}
+          disabled={busy}
+          className="field-sizing-content max-h-[30vh] min-h-16 w-full resize-none rounded border border-line bg-bg px-3 py-2"
+          value={lines}
+          onChange={({ target }) => setLines(target.value)}
+          onKeyDown={onKeyDown}
+        />
+        {inGit && tickets.length > 0 && (
+          <ul aria-label="Branches" className="max-h-24 overflow-y-auto px-1 font-mono text-xs text-muted">
+            {tickets.map(({ line, ticket }) => (
+              <li key={line} className="truncate">
+                {branchOf(ticket)}
+                {ticket.issue !== null && ticket.words === '' && '-…'}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <select
+            aria-label="Project"
+            className={`${FIELD} max-w-48`}
+            disabled={busy}
+            value={project.id}
+            onChange={({ target }) =>
+              setProjectId(projects.find(({ id }) => id === target.value)?.id ?? props.project.id)
+            }
+          >
+            {projects.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Template"
+            className={`${FIELD} max-w-48`}
+            disabled={busy}
+            value={template === null ? '' : (templateId ?? '')}
+            onChange={({ target }) => setTemplateId(templates.find(({ id }) => id === target.value)?.id ?? null)}
+          >
+            <option value="">No template</option>
+            {templates.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+          {account && (
+            <ModelMenu
+              provider={account.provider}
+              account={account.id}
+              current={now?.shown.model ?? settings.model}
+              label={now?.model?.name ?? settings.model ?? accountLabel(account, accounts)}
+              disabled={busy}
+              lists={modelLists(accounts, catalogs)}
+              onPick={(next, model) => {
+                const base = next.id === account.id ? (now?.shown ?? settings) : UNSET
+                setChosen({ account: next, settings: withModel(base, model) })
+              }}
+            />
+          )}
+        </div>
+        {problems.length > 0 && (
+          <div role="alert" className="text-xs text-bad">
+            {problems.map((problem) => (
+              <p key={problem}>{problem}</p>
+            ))}
+          </div>
+        )}
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            disabled={busy || tickets.length === 0}
+            className={`${BUTTON} border border-line hover:bg-line/60`}
+            title="Without sending the first message"
+            onClick={() => void start(false)}
+          >
+            {many ? `Make ${tickets.length} chats` : 'Make chat'}
+          </button>
+          <button
+            type="submit"
+            disabled={busy || tickets.length === 0 || hasBlanks}
+            className={`${BUTTON} bg-accent text-bg`}
+            title={hasBlanks ? 'The template has blanks to fill in first' : 'Send the first message (⌘↵)'}
+          >
+            {busy ? 'Starting…' : many ? `Start ${tickets.length}` : 'Start'}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  )
+}

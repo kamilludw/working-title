@@ -5,6 +5,8 @@ export interface Completion {
   readonly id: string
   readonly name: string
   readonly detail: string
+  /** At the end: what kind of thing it is, when that isn't clear. */
+  readonly aside?: string | undefined
 }
 
 /** What the text before the caret can become. The message box keeps the focus and has the keys. */
@@ -28,7 +30,7 @@ export const CompletionMenu = (props: {
   return (
     <div className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-72 overflow-y-auto rounded-lg border border-line bg-panel p-1 text-xs shadow-lg">
       <div id={props.id} role="listbox" aria-label={props.label}>
-        {completions.map(({ detail, id, name }, index) => (
+        {completions.map(({ aside, detail, id, name }, index) => (
           // biome-ignore lint/a11y/useKeyWithClickEvents: the message box has the focus and the keys.
           <div
             key={id}
@@ -45,7 +47,8 @@ export const CompletionMenu = (props: {
             onClick={() => props.onChoose(id)}
           >
             <span className="shrink-0">{name}</span>
-            <span className="truncate text-muted">{detail}</span>
+            <span className="min-w-0 flex-1 truncate text-muted">{detail}</span>
+            {aside && <span className="shrink-0 text-muted">{aside}</span>}
           </div>
         ))}
       </div>

@@ -31,9 +31,10 @@ export const ticketFrom = (line: string): Ticket => {
   const rest = others.join(' ')
   if (/^https?:\/\//.test(first)) return fromAddress(ref, first, rest)
   // Alone, it can't be anything else.
-  if (/^[a-z][a-z0-9]+-\d+$/i.test(ref)) return { ref: ref.toUpperCase(), key: ref.toUpperCase(), words: '', issue: null }
-  const key = /^[A-Z][A-Z0-9]+-\d+(?=:?$)/.exec(first)?.[0] ?? null
-  return { ref, key, words: key === null ? ref : rest, issue: null }
+  if (/^[a-z][a-z0-9]+-\d+$/i.test(ref))
+    return { ref: ref.toUpperCase(), key: ref.toUpperCase(), words: '', issue: null }
+  const key = ticketIn(ref)
+  return { ref, key, words: key === null ? ref : ref.replace(key, ''), issue: null }
 }
 
 /** How the branch of a ticket is named. In capitals, `{{TICKET}}` is what the rest of the app knows it by. */
@@ -49,7 +50,10 @@ const slugOf = (words: string) => {
     .replace(/^-|-$/g, '')
   if (slug.length <= MAX_SLUG) return slug
   // Up to the last whole word.
-  return slug.slice(0, MAX_SLUG + 1).replace(/-[^-]*$/, '').slice(0, MAX_SLUG)
+  return slug
+    .slice(0, MAX_SLUG + 1)
+    .replace(/-[^-]*$/, '')
+    .slice(0, MAX_SLUG)
 }
 
 /** `{{TICKET}}`, `{{ticket}}` in small letters, and `{{slug}}`. Separators around what is missing go too. */

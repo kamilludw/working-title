@@ -76,7 +76,7 @@ const setup = Effect.gen(function* () {
         }),
       )
     const pairs = Effect.map(Stream.runHead(start.WatchPairs()), Option.getOrThrow)
-    return { dir, shop, plain, git, fakeGh, threads, start, all, until, answered, said, pairs }
+    return { dir, shop, plain, git, fakeGh, images: yield* Images, threads, start, all, until, answered, said, pairs }
   }).pipe(Effect.provideContext(context))
 })
 const branchOf = (git: (cwd: string, ...args: ReadonlyArray<string>) => string, thread: Thread) =>
@@ -205,7 +205,7 @@ describe('asking both', () => {
   )
   it.live('starts the second where the first one’s own worktree is, and needs no repo', () =>
     Effect.gen(function* () {
-      const { answered, git, pairs, plain, shop, start, threads, until } = yield* setup
+      const { answered, git, images, pairs, plain, shop, start, threads, until } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       const settings = UNSET
       const one = yield* start.StartThread({
@@ -220,8 +220,10 @@ describe('asking both', () => {
 
       const folder = yield* threads.addProject(plain)
       const { id } = yield* threads.createThread(folder.id)
-      yield* start.AskBoth({ threadId: id, message: { text: 'go', images: [] } })
+      const image = yield* images.add(id, Buffer.from('89504e470d0a1a0a00', 'hex').toString('base64'))
+      yield* start.AskBoth({ threadId: id, message: { text: 'go', images: [image] } })
       const partner = (yield* pairs).find((pair) => pair.one === id)?.other ?? id
+      assert.strictEqual(yield* images.read(partner, image), yield* images.read(id, image))
       assert.isNull((yield* answered(partner)).worktree)
       // A deleted one takes its pair along.
       yield* threads.deleteThread(partner)

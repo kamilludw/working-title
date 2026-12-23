@@ -1,4 +1,4 @@
-import { useAtomValue } from '@effect/atom-react'
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -23,6 +23,7 @@ import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { RenameInput } from './RenameInput.tsx'
+import { comparedAtom, pairAtom } from './startAtoms.ts'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
@@ -32,7 +33,7 @@ const DECISIONS: Record<Decision, string> = {
   decline: 'Decline',
 }
 
-const ApprovalCard = (props: {
+export const ApprovalCard = (props: {
   readonly approval: Approval
   readonly onDecide: (decision: Decision) => Promise<boolean>
 }) => {
@@ -96,6 +97,8 @@ export const ThreadView = ({
       ? accounts.find(({ id }) => id === thread.account)
       : undefined
 
+  const pair = useAtomValue(pairAtom(threadId))
+  const compare = useAtomSet(comparedAtom)
   const plan = transcript?.items.findLast(({ content }) => content._tag === 'Plan')
   useEffect(() => input.current?.focus(), [])
 
@@ -136,6 +139,11 @@ export const ThreadView = ({
     controls.current?.follow()
     return call((client) => client('SendTurn', { threadId, message, when: now ? 'now' : 'afterTurn' }))
   }
+  const askBoth = async (message: Message) => {
+    if (!(await saving.current) || !(await call((client) => client('AskBoth', { threadId, message })))) return false
+    compare(threadId)
+    return true
+  }
   const respond = async (approvalId: ApprovalId, decision: Decision) => {
     const done = await call((client) => client('Respond', { threadId, approvalId, decision }))
     // The button that had the focus is gone now.
@@ -156,6 +164,7 @@ export const ThreadView = ({
             {thread.archived && <span className="shrink-0 text-xs text-muted">Archived</span>}
           </>
         )}
+        {pair && <IconButton icon="columns" label="Compare" onClick={() => compare(threadId)} />}
         <PanelButtons />
       </header>
       <Transcript
@@ -193,6 +202,8 @@ export const ThreadView = ({
         latest={transcript?.items.findLast(({ content }) => content._tag === 'UserMessage')}
         call={call}
         onSend={send}
+        // A second agent can't join halfway.
+        onAskBoth={pair || (thread.providerThreadOf === null && !active) ? askBoth : null}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
       />
       <AgentPicker thread={thread} accounts={accounts} disabled={active} onChange={configure} onPermission={permit}>
