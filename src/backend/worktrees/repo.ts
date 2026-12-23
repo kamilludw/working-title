@@ -113,9 +113,17 @@ const addsNothing = Effect.fnUntraced(function* (cwd: string, commit: string, ba
   return merged.stdout.trim() === (yield* git(['rev-parse', `${base}^{tree}`], { cwd })).trim()
 })
 
+export interface PushedBranch {
+  readonly branch: string
+  readonly commit: string
+  /** The default branch, by its name on the remote. */
+  readonly base: string
+}
+type OnGitHub = (branch: PushedBranch) => Effect.Effect<boolean>
+
 /** Whether GitHub merged a pull request with this commit into the default branch. */
-const mergedOnGitHub = Effect.fnUntraced(
-  function* (cwd: string, branch: string, commit: string, base: string) {
+export const mergedOnGitHub = Effect.fnUntraced(
+  function* (cwd: string, { base, branch, commit }: PushedBranch) {
     const exec = yield* Exec
     const { code, stdout } = yield* exec.run(
       'gh',
@@ -154,13 +162,12 @@ const isMerged = Effect.fnUntraced(function* (
   { branch, commit }: ListedWorktree,
   base: string,
   ahead: number,
-  gitHub: Effect.Effect<boolean, never, Exec>,
+  onGitHub: OnGitHub,
 ) {
   if (branch === null || base === branch || base === `origin/${branch}`) return false
   if (ahead === 0) return yield* hasOwnCommits(cwd, branch)
   if (yield* addsNothing(cwd, commit, base)) return true
-  if (!base.startsWith('origin/') || !(yield* gitHub)) return false
-  return yield* mergedOnGitHub(cwd, branch, commit, base.slice('origin/'.length))
+  return base.startsWith('origin/') && (yield* onGitHub({ branch, commit, base: base.slice('origin/'.length) }))
 })
 
 /** `cwd` is another folder of the repo, as this one may be gone. */
@@ -168,13 +175,13 @@ export const inspect = Effect.fnUntraced(function* (
   cwd: string,
   worktree: ListedWorktree,
   base: string | null,
-  gitHub: Effect.Effect<boolean, never, Exec>,
+  onGitHub: OnGitHub,
 ) {
   const { branch, commit, gone, path } = worktree
-  // Said explicitly: a setting can hide new files, and then they would be deleted without a word.
+  // Said explicitly: a setting can hide new files, and by default a new folder counts as one. The user has to know what goes.
   const status = gone
     ? ''
-    : yield* git(['status', '--porcelain', '--untracked-files=normal'], { cwd: path, timeout: STATUS_TIMEOUT })
+    : yield* git(['status', '--porcelain', '--untracked-files=all'], { cwd: path, timeout: STATUS_TIMEOUT })
   const files = status.split('\n').filter((line) => line !== '').length
   const empty = /^0*$/.test(commit)
   const commits =
@@ -187,7 +194,7 @@ export const inspect = Effect.fnUntraced(function* (
   if (base === null) return { loss, ahead: null, behind: null, merged: false, committedAt } satisfies WorktreeState
   const counts = yield* git(['rev-list', '--left-right', '--count', `${base}...${commit}`, '--'], { cwd })
   const [behind = 0, ahead = 0] = counts.trim().split('\t').map(Number)
-  const merged = yield* isMerged(cwd, worktree, base, ahead, gitHub)
+  const merged = yield* isMerged(cwd, worktree, base, ahead, onGitHub)
   return { loss, ahead, behind, merged, committedAt } satisfies WorktreeState
 })
 
@@ -208,10 +215,11 @@ export const slugOf = (branch: string) =>
     .replace(/^-|-$/g, '') ||
     'worktree')
 
-const freeFolder = (main: string, branch: string) => {
+/** `taken`: git also refuses a folder that is gone but still in its list. */
+const freeFolder = (main: string, branch: string, taken: ReadonlyArray<string>) => {
   const wanted = join(dirname(main), `${basename(main)}-${slugOf(branch)}`)
   let path = wanted
-  for (let number = 2; existsSync(path); number++) path = `${wanted}-${number}`
+  for (let number = 2; existsSync(path) || taken.includes(path); number++) path = `${wanted}-${number}`
   return path
 }
 
@@ -225,6 +233,10 @@ export const branchFrom = Effect.fnUntraced(function* (cwd: string, input: strin
   const { code } = yield* tryGit(['check-ref-format', `${LOCAL}${branch}`], { cwd })
   if (code !== 0 || branch.startsWith('-')) return yield* new Rejected({ message: `${branch} can’t be a branch name.` })
   const open = (yield* listWorktrees(cwd, [])).find((worktree) => worktree.branch === branch)
+  if (open?.gone)
+    return yield* new Rejected({
+      message: `${branch} belongs to the worktree ${basename(open.path)}, whose folder is gone. Remove it on the project’s page first.`,
+    })
   if (open) return yield* new Rejected({ message: `${branch} is already open in ${basename(open.path)}.` })
   return branch
 })
@@ -256,19 +268,28 @@ export const addWorktree = Effect.fnUntraced(function* (cwd: string, branch: str
   const base = known ?? (yield* defaultBranch(cwd))
 
   yield* onAdd
-  const main = (yield* listWorktrees(cwd, [])).find(({ fixed }) => fixed === 'main')?.path ?? cwd
-  const path = freeFolder(main, branch)
+  const worktrees = yield* listWorktrees(cwd, [])
+  const main = worktrees.find(({ fixed }) => fixed === 'main')?.path ?? cwd
+  const path = freeFolder(
+    main,
+    branch,
+    worktrees.map((other) => other.path),
+  )
   const isRemote = yield* exists(cwd, `${REMOTE}origin/${branch}`)
   const what = isLocal
     ? ['--', path, branch]
     : isRemote
       ? ['--track', '-b', branch, '--', path, `origin/${branch}`]
       : ['--no-track', '-b', branch, '--', path, base ?? 'HEAD']
-  yield* git(['worktree', 'add', ...what], { cwd, timeout: FOLDER_TIMEOUT })
-  return {
-    worktree: { path: yield* Effect.promise(() => realpath(path)), base },
-    notice: problem === undefined ? null : `Could not fetch, so this starts from what was fetched last. ${problem}`,
-  }
+  const added = yield* tryGit(['worktree', 'add', ...what], { cwd, timeout: FOLDER_TIMEOUT })
+  // Git takes the folder away again when it fails, but not when only the repo's checkout hook does.
+  if (added.code !== 0 && !existsSync(path))
+    return yield* new Rejected({ message: added.stderr.trim() || 'git worktree add failed.' })
+  const notices = [
+    ...(problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]),
+    ...(added.code === 0 ? [] : [`The checkout hook failed.\n${added.stderr.trim()}`]),
+  ]
+  return { worktree: { path: yield* Effect.promise(() => realpath(path)), base }, notices }
 })
 
 export const removeWorktree = (cwd: string, path: string, force: boolean) =>

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -102,6 +102,8 @@ test('find one of many worktrees, and go on when its folder is gone', async ({ h
   await page.keyboard.type('107')
   await page.keyboard.press('Enter')
   await expect(where(hearthside)).toHaveText('feature.ADPLAT-107.thing')
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
+  await expect(menu(hearthside)).toBeHidden()
   await hearthside.send('hello')
   await expect(hearthside.transcript()).toContainText('Echo: hello')
 
@@ -194,14 +196,18 @@ test('ask GitHub what is merged, and stay out of folders without a repo', async 
   hearthside.git('update-ref', 'refs/remotes/origin/main', 'main')
   const head = hearthside.git('rev-parse', 'shipped')
   mkdirSync(join(home, 'bin'))
-  writeFileSync(join(home, 'bin/gh'), `#!/bin/sh\necho ${head}\n`)
+  writeFileSync(join(home, 'bin/gh'), `#!/bin/sh\necho "$*" >> ${join(home, 'asked')}\necho ${head}\n`)
   chmodSync(join(home, 'bin/gh'), 0o755)
   await hearthside.app.close()
   await hearthside.launch({ PATH: `${join(home, 'bin')}:${process.env.PATH}` })
   await openProject(hearthside)
-  await expect(hearthside.page.getByRole('main').getByRole('listitem').filter({ hasText: 'shipped' })).toContainText(
-    'merged',
-  )
+  const shipped = hearthside.page.getByRole('main').getByRole('listitem').filter({ hasText: 'shipped' })
+  await expect(shipped).toContainText('merged')
+  // It is asked once per commit, not at every look.
+  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+  await openProject(hearthside)
+  await expect(shipped).toContainText('merged')
+  expect(readFileSync(join(home, 'asked'), 'utf8').match(/--head=shipped/g)).toHaveLength(1)
 
   rmSync(join(hearthside.project, '.git'), { recursive: true })
   await expect(hearthside.page.getByText('Worktrees')).toBeHidden()

@@ -57,6 +57,7 @@ import { Store, type ThreadRow } from './Store.ts'
 
 const gone = new Rejected({ message: 'This thread no longer exists.' })
 const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
+const beingRemoved = new Rejected({ message: 'This worktree is being removed.' })
 const inSettings = new Rejected({ message: 'This account is being signed in or removed in Settings.' })
 const isFolder = (path: string) =>
   Effect.promise(() =>
@@ -106,8 +107,8 @@ export class Threads extends Context.Service<
       id: ThreadId,
       make: Effect.Effect<{ readonly worktree: Worktree; readonly notices: ReadonlyArray<string> }, Rejected>,
     ) => Effect.Effect<void, Rejected>
-    /** Stops the agents in a worktree that is about to go. Fails when one is working. */
-    readonly vacate: (worktree: string) => Effect.Effect<void, Rejected>
+    /** Stops the agents in a worktree and keeps them out during `remove`. Fails when one is working. */
+    readonly vacate: (worktree: string, remove: Effect.Effect<void, Rejected>) => Effect.Effect<void, Rejected>
     readonly renameThread: (id: ThreadId, title: string) => Effect.Effect<void, Rejected>
     readonly deleteThread: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly configureThread: (id: ThreadId, account: AccountId, settings: Settings) => Effect.Effect<void, Rejected>
@@ -143,6 +144,8 @@ export class Threads extends Context.Service<
       const live = new Map<ThreadId, Live>()
       /** Threads whose worktree is still being made. */
       const preparing = new Map<ThreadId, Deferred.Deferred<void, Rejected>>()
+      /** Worktrees that are being removed. */
+      const leaving = new Set<string>()
       /** Accounts that are being signed in or removed, and what tells when that is over. */
       const held = new Map<AccountId, Deferred.Deferred<void>>()
       /** Every session until its agent has stopped, also of threads that are gone. */
@@ -638,16 +641,21 @@ export class Threads extends Context.Service<
           )
         }),
 
-        vacate: Effect.fn('Threads.vacate')(function* (path) {
+        vacate: Effect.fn('Threads.vacate')(function* (path, remove) {
+          if (leaving.has(path)) return yield* beingRemoved
           const inside = SubscriptionRef.getUnsafe(workspace).threads.filter(({ worktree }) => worktree?.path === path)
           if (inside.some(({ state }) => isActive(state)))
             return yield* new Rejected({ message: 'A chat is still working in this worktree.' })
-          for (const { id } of inside) {
-            const thread = live.get(id)
-            if (thread) yield* drop(thread)
-          }
-          for (const { stopped, thread } of [...sessions])
-            if (inside.some(({ id }) => id === thread)) yield* Deferred.await(stopped)
+          leaving.add(path)
+          yield* Effect.gen(function* () {
+            for (const { id } of inside) {
+              const thread = live.get(id)
+              if (thread) yield* drop(thread)
+            }
+            for (const { stopped, thread } of [...sessions])
+              if (inside.some(({ id }) => id === thread)) yield* Deferred.await(stopped)
+            yield* remove
+          }).pipe(Effect.ensuring(Effect.sync(() => leaving.delete(path))))
         }),
 
         findProject,
@@ -705,6 +713,7 @@ export class Threads extends Context.Service<
           yield* folderOf({ projectId: thread.row.projectId, threadId: id })
           yield* accounts.find(thread.row.account)
           if (held.has(thread.row.account)) return yield* inSettings
+          if (thread.row.worktree && leaving.has(thread.row.worktree.path)) return yield* beingRemoved
           if (!(yield* claim(id))) return yield* new Rejected({ message: 'This thread is still working.' })
           thread.stopRequested = false
           if (thread.row.title === NEW_THREAD) {

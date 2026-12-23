@@ -1,4 +1,4 @@
-import { Effect, Fiber, Option, Schedule, Semaphore, Stream, SubscriptionRef } from 'effect'
+import { Cache, Effect, Exit, Fiber, Option, Schedule, Semaphore, Stream, SubscriptionRef } from 'effect'
 import type { ProjectId, ThreadId, Workspace } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { type Folders, type Head, type Making, WorktreesRpc } from '../../shared/rpc/worktrees.ts'
@@ -68,6 +68,18 @@ export const worktreeHandlers = Effect.gen(function* () {
       : yield* new Rejected({ message: 'This thread no longer exists.' })
   })
 
+  /** Kept, or every look at a project would cost a request per branch, of a quota that the agents need too. */
+  const merges = yield* Cache.makeWith(
+    ({ cwd, ...branch }: Repo.PushedBranch & { readonly cwd: string }) => Repo.mergedOnGitHub(cwd, branch).pipe(run),
+    { capacity: 2_000, timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value ? 'Infinity' : '10 minutes') },
+  )
+  const askGitHub = (cwd: string) =>
+    Effect.map(
+      Effect.cached(Repo.gitHubWorks(cwd).pipe(run)),
+      (works) => (branch: Repo.PushedBranch) =>
+        Effect.flatMap(works, (works) => (works ? Cache.get(merges, { cwd, ...branch }) : Effect.succeed(false))),
+    )
+
   const setUp = Effect.fnUntraced(function* (projectId: ProjectId, cwd: string) {
     const command = yield* store.setup(projectId)
     if (command === null) return null
@@ -111,11 +123,11 @@ export const worktreeHandlers = Effect.gen(function* () {
               : yield* find(projectId, path).pipe(Effect.map(({ cwd, worktree }) => ({ cwd, worktrees: [worktree] })))
           if (worktrees.length === 0) return Stream.empty
           const base = yield* Repo.defaultBranch(cwd).pipe(run)
-          const gitHub = yield* Effect.cached(Repo.gitHubWorks(cwd))
+          const onGitHub = yield* askGitHub(cwd)
           return Stream.fromIterable(worktrees).pipe(
             Stream.mapEffect(
               (worktree) =>
-                Repo.inspect(cwd, worktree, base, gitHub).pipe(
+                Repo.inspect(cwd, worktree, base, onGitHub).pipe(
                   run,
                   Effect.orElseSucceed(() => null),
                   Effect.map((state) => ({ path: worktree.path, state })),
@@ -140,7 +152,7 @@ export const worktreeHandlers = Effect.gen(function* () {
         ])
       const make = Effect.gen(function* () {
         yield* step('Fetching')
-        const { notice, worktree } = yield* adding.withPermit(Repo.addWorktree(cwd, branch, step('Checking out')))
+        const { notices, worktree } = yield* adding.withPermit(Repo.addWorktree(cwd, branch, step('Checking out')))
         yield* step('Copying files')
         const copied = yield* copyIncluded(cwd, worktree.path).pipe(
           Effect.as(null),
@@ -150,7 +162,7 @@ export const worktreeHandlers = Effect.gen(function* () {
         const setup = yield* setUp(projectId, worktree.path).pipe(
           Effect.catch(({ message }) => Effect.succeed(`The setup command failed. ${message}`)),
         )
-        return { worktree, notices: [notice, copied, setup].filter((text) => text !== null) }
+        return { worktree, notices: [...notices, copied, setup].filter((text) => text !== null) }
       })
       yield* threads.prepareWorktree(threadId, make.pipe(run, Effect.ensuring(others)))
     }),
@@ -168,17 +180,19 @@ export const worktreeHandlers = Effect.gen(function* () {
       Effect.gen(function* () {
         const { cwd, worktree } = yield* find(projectId, path)
         if (worktree.fixed !== null) return yield* new Rejected({ message: `${path} has to stay.` })
-        const base = yield* Repo.defaultBranch(cwd)
-        // Only a branch that goes too has to be merged.
-        const gitHub = deleteBranch ? Repo.gitHubWorks(cwd) : Effect.succeed(false)
-        const { loss, merged } = yield* Repo.inspect(cwd, worktree, base, gitHub)
-        if (!same(loss, { files: losing.files, commits: losing.commits }))
-          return yield* new Rejected({ message: `${path} has changed meanwhile. Nothing was removed.` })
-        yield* threads.vacate(path)
-        yield* Repo.removeWorktree(cwd, path, loss.files > 0)
-        if (deleteBranch && merged && worktree.branch !== null) yield* Repo.deleteBranch(cwd, worktree.branch)
+        const remove = Effect.gen(function* () {
+          const base = yield* Repo.defaultBranch(cwd)
+          // Only a branch that goes too has to be merged.
+          const onGitHub = deleteBranch ? yield* askGitHub(cwd) : () => Effect.succeed(false)
+          const { loss, merged } = yield* Repo.inspect(cwd, worktree, base, onGitHub)
+          if (!same(loss, { files: losing.files, commits: losing.commits }))
+            return yield* new Rejected({ message: `${path} has changed meanwhile. Nothing was removed.` })
+          yield* Repo.removeWorktree(cwd, path, loss.files > 0)
+          if (deleteBranch && merged && worktree.branch !== null) yield* Repo.deleteBranch(cwd, worktree.branch)
+        })
+        // First the agents: they could still change something.
+        yield* threads.vacate(path, remove.pipe(run))
       }).pipe(
-        run,
         // Once started it has to end, also when the window goes: half a folder is worse than none.
         Effect.forkIn(scope),
         Effect.flatMap(Fiber.join),

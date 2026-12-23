@@ -4,9 +4,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -63,8 +65,9 @@ const setup = Effect.gen(function* () {
     const worktree = (yield* Repo.listWorktrees(shop, [])).find((other) => other.path === path)
     assert.isDefined(worktree)
     if (!worktree) throw new Error()
-    const gitHub = yield* Effect.cached(Repo.gitHubWorks(shop))
-    return yield* Repo.inspect(shop, worktree, yield* Repo.defaultBranch(shop), gitHub)
+    return yield* Repo.inspect(shop, worktree, yield* Repo.defaultBranch(shop), (branch) =>
+      Repo.mergedOnGitHub(shop, branch).pipe(Effect.provide(tools)),
+    )
   })
   return { dir, shop, git, write, commit, fakeGh, tools, add, stateOf }
 })
@@ -86,6 +89,11 @@ describe('worktree names', () => {
     assert.isTrue(reaches('node_modules', 'apps/web/node_modules/'))
     assert.isTrue(reaches('secret/keys/*.json', 'secret/'))
     assert.isFalse(reaches('/secret', 'apps/secret/'))
+    assert.isTrue(reaches('.env*', 'apps/.env.d/'))
+    assert.isTrue(reaches('**/secret/*.json', 'apps/web/secret/'))
+    assert.isTrue(reaches('apps/**/secret/*.json', 'apps/web/api/secret/'))
+    assert.isTrue(reaches('apps/**', 'apps/web/dist/'))
+    assert.isFalse(reaches('**/.env', 'apps/node_modules/'))
   })
 })
 
@@ -98,9 +106,9 @@ describe('worktrees', () => {
       git(join(dir, 'colleague'), 'push', '-q', 'origin', 'main', 'main:theirs')
       git(shop, 'branch', 'mine')
       yield* Effect.gen(function* () {
-        const { notice, worktree } = yield* Repo.addWorktree(shop, 'feature.ADPLAT-12.x', Effect.void)
+        const { notices, worktree } = yield* Repo.addWorktree(shop, 'feature.ADPLAT-12.x', Effect.void)
         assert.deepStrictEqual(worktree, { path: join(dir, 'shop-adplat12'), base: 'origin/main' })
-        assert.isNull(notice)
+        assert.deepStrictEqual(notices, [])
         assert.isTrue(existsSync(join(worktree.path, 'b.txt')))
         assert.throws(() => git(worktree.path, 'rev-parse', '@{upstream}'))
         assert.strictEqual(yield* add('bugfix.ADPLAT-12.y'), join(dir, 'shop-adplat12-2'))
@@ -122,12 +130,12 @@ describe('worktrees', () => {
       const { dir, git, shop, tools } = yield* setup
       git(shop, 'remote', 'set-url', 'origin', join(dir, 'nowhere'))
       yield* Effect.gen(function* () {
-        const { notice, worktree } = yield* Repo.addWorktree(shop, 'x', Effect.void)
-        assert.include(notice, 'Could not fetch')
+        const { notices, worktree } = yield* Repo.addWorktree(shop, 'x', Effect.void)
+        assert.include(notices[0], 'Could not fetch')
         assert.isTrue(existsSync(worktree.path))
         git(shop, 'remote', 'remove', 'origin')
         assert.deepStrictEqual(yield* Repo.addWorktree(shop, 'y', Effect.void), {
-          notice: null,
+          notices: [],
           worktree: { path: join(dir, 'shop-y'), base: 'main' },
         })
       }).pipe(Effect.provide(tools))
@@ -253,6 +261,70 @@ describe('worktrees', () => {
           nested: null,
         })
         assert.deepStrictEqual(yield* Repo.listWorktrees(dir, []), [])
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('copies from deep folders, skips checkouts inside, and makes no folder outside', () =>
+    Effect.gen(function* () {
+      const { add, dir, git, shop, tools, write } = yield* setup
+      const outside = join(dir, 'outside')
+      mkdirSync(outside)
+      yield* Effect.gen(function* () {
+        const path = yield* add('x')
+        symlinkSync(outside, join(path, 'conf'))
+        write(shop, {
+          '.gitignore': 'node_modules\n.env*\nsecret/\nconf/\n',
+          '.worktreeinclude': '**/secret/*.json\nconf/\n.env\n',
+          'apps/web/secret/key.json': '{}',
+          'conf/deep/x': '',
+          'z/.env': '',
+          'apps/web/index.ts': '',
+        })
+        git(shop, 'clone', '-q', '.', 'conf/clone')
+        yield* copyIncluded(shop, path)
+        assert.isTrue(existsSync(join(path, 'apps/web/secret/key.json')))
+        assert.isTrue(existsSync(join(path, 'z/.env')))
+        assert.deepStrictEqual(readdirSync(outside), [])
+        rmSync(join(path, 'conf'))
+        yield* copyIncluded(shop, path)
+        assert.deepStrictEqual(readdirSync(join(path, 'conf')), ['deep'])
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('makes one where another was deleted by hand', () =>
+    Effect.gen(function* () {
+      const { add, dir, tools } = yield* setup
+      yield* Effect.gen(function* () {
+        rmSync(yield* add('feature.ADPLAT-12.x'), { recursive: true })
+        assert.strictEqual(yield* add('feature.ADPLAT-12.y'), join(dir, 'shop-adplat12-2'))
+        const { message } = yield* Effect.flip(Repo.branchFrom(join(dir, 'shop'), 'feature.ADPLAT-12.x'))
+        assert.include(message, 'folder is gone')
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('keeps a worktree whose checkout hook failed, and says so', () =>
+    Effect.gen(function* () {
+      const { dir, shop, tools, write } = yield* setup
+      write(shop, { '.git/hooks/post-checkout': '#!/bin/sh\necho no lfs >&2\nexit 2\n' })
+      chmodSync(join(shop, '.git/hooks/post-checkout'), 0o755)
+      yield* Effect.gen(function* () {
+        const { notices, worktree } = yield* Repo.addWorktree(shop, 'x', Effect.void)
+        assert.strictEqual(worktree.path, join(dir, 'shop-x'))
+        assert.include(notices[0], 'no lfs')
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('counts every new file in a new folder', () =>
+    Effect.gen(function* () {
+      const { add, stateOf, tools, write } = yield* setup
+      yield* Effect.gen(function* () {
+        const path = yield* add('x')
+        write(path, { 'new/a': '', 'new/b': '', 'new/c': '' })
+        assert.strictEqual((yield* stateOf(path)).loss.files, 3)
       }).pipe(Effect.provide(tools))
     }),
   )

@@ -345,7 +345,15 @@ export const ThreadView = ({
         onChange={configure}
         onPermission={permit}
       >
-        <WherePicker thread={thread} call={call} onChange={(request) => save({}, request)} />
+        <WherePicker
+          thread={thread}
+          call={call}
+          onChange={async (request) => {
+            const done = await save({}, request)
+            if (done) input.current?.focus()
+            return done
+          }}
+        />
       </AgentPicker>
     </>
   )

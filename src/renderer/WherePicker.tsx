@@ -129,10 +129,12 @@ const Choices = (props: {
           value={query}
           className={`mb-1 ${FIELD}`}
           onChange={({ target }) => setQuery(target.value)}
-          onKeyDown={({ key, nativeEvent, repeat }) => {
+          onKeyDown={(event) => {
             const [first] = found
-            if (key === 'Enter' && !repeat && !nativeEvent.isComposing && query !== '' && first)
-              props.onMove(first.path)
+            if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing || query === '' || !first) return
+            // Or it would also press the button that gets the focus when the menu closes, and open it again.
+            event.preventDefault()
+            props.onMove(first.path)
           }}
         />
       )}
@@ -187,7 +189,8 @@ export const WherePicker = ({
   const [open, setOpen] = useState(false)
   const id = useId()
   const menu = useRef<HTMLDivElement>(null)
-  if (!project || path === null || head === null || (head._tag === 'NoRepo' && !thread.worktree)) return null
+  // The one of a worktree is still unknown just after choosing it.
+  if (!project || path === null || (!thread.worktree && (head === null || head._tag === 'NoRepo'))) return null
   if (making)
     return (
       <span role="status" className="flex items-center gap-2 py-1" title={making.branch}>
@@ -250,11 +253,11 @@ export const WherePicker = ({
         aria-label={`Works in: ${folder}, ${labelOf(head)}`}
         title={path}
         disabled={free && isActive(thread.state)}
-        className={`flex min-w-0 items-center gap-2 rounded py-1 enabled:hover:text-text ${head._tag === 'Gone' ? 'text-warn' : ''}`}
+        className={`flex min-w-0 items-center gap-2 rounded py-1 enabled:hover:text-text ${head?._tag === 'Gone' ? 'text-warn' : ''}`}
       >
         <Icon name="branch" />
         {/* A worktree is named after its branch, and there is little room. */}
-        {(!worktree || head._tag !== 'Branch') && <span className="max-w-40 truncate">{folder}</span>}
+        {(!worktree || head?._tag !== 'Branch') && <span className="max-w-40 truncate">{folder}</span>}
         <span className="max-w-40 truncate">{labelOf(head)}</span>
         <Icon name="chevron" className="rotate-90" />
       </button>

@@ -1,6 +1,6 @@
 import { constants, existsSync } from 'node:fs'
 import { cp, mkdir, readFile, realpath } from 'node:fs/promises'
-import { dirname, join, sep } from 'node:path'
+import { dirname, join, matchesGlob, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { git } from '../git/git.ts'
@@ -13,10 +13,15 @@ const split = (output: string) => output.split('\0').filter((path) => path !== '
 
 /** Whether a pattern names this ignored folder, one around it or something inside. Others would make us read all of `node_modules`. */
 export const reaches = (pattern: string, folder: string) => {
-  const wanted = pattern.replace(/^\//, '').replace(/\/$/, '').split('/')
-  const given = folder.replace(/\/$/, '').split('/')
-  if (wanted.length === 1 && !pattern.startsWith('/')) return given.includes(wanted[0] ?? '')
-  return given.slice(0, wanted.length).every((name, at) => /[*?[]/.test(wanted[at] ?? '') || wanted[at] === name)
+  const wanted = pattern.replace(/\/$/, '').split('/')
+  // As in `.gitignore`, a name alone counts at any depth.
+  if (wanted.length === 1) wanted.unshift('**')
+  return meets(wanted[0] === '' ? wanted.slice(1) : wanted, folder.replace(/\/$/, '').split('/'))
+}
+const meets = ([name, ...names]: ReadonlyArray<string>, [folder, ...folders]: ReadonlyArray<string>): boolean => {
+  if (name === undefined || folder === undefined) return true
+  if (name !== '**') return matchesGlob(folder, name) && meets(names, folders)
+  return names.length === 0 || [folder, ...folders].some((_, at, all) => meets(names, all.slice(at)))
 }
 
 /** Copies the files that git ignores and `.worktreeinclude` lists, with the syntax of `.gitignore`. Overwrites nothing. */
@@ -50,10 +55,14 @@ export const copyIncluded = Effect.fnUntraced(function* (from: string, to: strin
     try: async () => {
       const root = await realpath(to)
       for (const file of files) {
+        // Another checkout inside this one. A copy would share its state with the original.
+        if (file.endsWith('/')) continue
         const target = join(root, file)
-        await mkdir(dirname(target), { recursive: true })
+        let parent = dirname(target)
+        while (!existsSync(parent)) parent = dirname(parent)
         // The new branch may have a link where this one has a folder.
-        if (!`${await realpath(dirname(target))}${sep}`.startsWith(root + sep)) continue
+        if (!`${await realpath(parent)}${sep}`.startsWith(root + sep)) continue
+        await mkdir(dirname(target), { recursive: true })
         // A clone takes no time or room where the disk supports it.
         await cp(join(from, file), target, { force: false, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
       }

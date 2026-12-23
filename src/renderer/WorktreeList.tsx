@@ -221,9 +221,12 @@ export const WorktreeList = ({
           const [name, branch, state, kept] = [nameOf(path), branchOf(worktree), states.get(path), keptFor(worktree)]
           const chats = chatsIn(path).length
           return (
-            <li key={path} className="flex items-center gap-3">
+            <li key={path} className={`flex items-center gap-x-3 ${ticked ? '' : 'flex-wrap'}`}>
               {/* biome-ignore lint/a11y/noLabelWithoutControl: it labels the checkbox when there is one. */}
-              <label className="flex min-w-0 flex-1 items-center gap-2" title={path}>
+              <label
+                className={`flex min-w-0 flex-1 items-center gap-2 has-disabled:opacity-50 ${ticked ? '' : 'basis-48'}`}
+                title={ticked ? (kept ?? path) : path}
+              >
                 {ticked ? (
                   <input
                     type="checkbox"
@@ -231,7 +234,6 @@ export const WorktreeList = ({
                     className="size-3.5 shrink-0 accent-accent"
                     checked={ticked.has(path) && kept === null}
                     disabled={kept !== null || removing !== null}
-                    title={kept ?? undefined}
                     onChange={({ target }) => tick(path, target.checked)}
                   />
                 ) : (
@@ -239,32 +241,37 @@ export const WorktreeList = ({
                 )}
                 <span className="truncate">{branch}</span>
               </label>
-              <span className="flex shrink-0 gap-2 text-xs text-muted">
+              <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted">
                 <Facts gone={gone} state={state} />
                 {chats > 0 && <span>{count(chats, 'chat')}</span>}
                 {sizes && !gone && <Size projectId={projectId} path={path} />}
                 <span className="w-9 text-right" title="Since the last commit">
                   {state?.committedAt ? age(state.committedAt) : ''}
                 </span>
+                {!ticked && (
+                  <span className="ml-1 flex">
+                    <IconButton
+                      icon="plus"
+                      label={`New chat in ${name}`}
+                      disabled={gone}
+                      onClick={() => newChat(path)}
+                    />
+                    <IconButton
+                      icon="folder"
+                      label={`Open the folder ${name}`}
+                      disabled={gone}
+                      onClick={async () => setError(await window.bridge.openFolder(path))}
+                    />
+                    <IconButton
+                      icon="trash"
+                      label={`Remove ${name}`}
+                      title={fixed ? FIXED[fixed] : isBusy(path) ? 'A chat is working here' : undefined}
+                      disabled={fixed !== null || isBusy(path) || removing !== null}
+                      onClick={() => removeOne(worktree)}
+                    />
+                  </span>
+                )}
               </span>
-              {!ticked && (
-                <span className="flex shrink-0">
-                  <IconButton icon="plus" label={`New chat in ${name}`} disabled={gone} onClick={() => newChat(path)} />
-                  <IconButton
-                    icon="folder"
-                    label={`Open the folder ${name}`}
-                    disabled={gone}
-                    onClick={async () => setError(await window.bridge.openFolder(path))}
-                  />
-                  <IconButton
-                    icon="trash"
-                    label={`Remove ${name}`}
-                    title={fixed ? FIXED[fixed] : isBusy(path) ? 'A chat is working here' : undefined}
-                    disabled={fixed !== null || isBusy(path) || removing !== null}
-                    onClick={() => removeOne(worktree)}
-                  />
-                </span>
-              )}
             </li>
           )
         })}

@@ -1099,14 +1099,14 @@ describe('Accounts', () => {
       assert.strictEqual(yield* threads.folderOf(place), two.path)
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
-      assert.include((yield* Effect.flip(threads.vacate(two.path))).message, 'still working')
+      assert.include((yield* Effect.flip(threads.vacate(two.path, Effect.void))).message, 'still working')
       yield* emit({ _tag: 'TurnStarted' })
       yield* emit({ _tag: 'ItemUpdated', item: reply('completed', 'done') })
       yield* emit({ _tag: 'TurnEnded', failure: null })
       yield* stateIs(threads, id, 'Idle')
       assert.include((yield* Effect.flip(threads.moveThread(id, one))).message, 'belongs to its folder')
 
-      yield* threads.vacate(two.path)
+      yield* threads.vacate(two.path, Effect.void)
       assert.strictEqual(calls.at(-1), 'closed')
       rmSync(two.path, { recursive: true })
       assert.include((yield* Effect.flip(threads.sendTurn(id, 'b'))).message, `folder is gone: ${two.path}`)
@@ -1118,6 +1118,27 @@ describe('Accounts', () => {
       yield* stateIs(again, id, 'Running')
       assert.include(calls, 'start null')
       assert.include(calls.at(-1), '<earlier_conversation>')
+    }),
+  )
+
+  it.live('lets no agent into a worktree while it is being removed', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const one = { path: join(dir, 'one'), base: null }
+      mkdirSync(one.path)
+      yield* threads.moveThread(id, one)
+      const remove = Effect.gen(function* () {
+        const { message } = yield* Effect.orDie(Effect.flip(threads.sendTurn(id, 'a')))
+        assert.include(message, 'being removed')
+        yield* new Rejected({ message: 'Changed meanwhile.' })
+      })
+      assert.strictEqual((yield* Effect.flip(threads.vacate(one.path, remove))).message, 'Changed meanwhile.')
+      assert.deepStrictEqual(calls, [])
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
     }),
   )
 
