@@ -174,6 +174,8 @@ const LoadedDiff = ({
   const parent = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<EditorView | null>(null)
   const elements = useRef(new Map<string, HTMLElement>())
+  /** Whether the newest comment was made here. The same file can be open twice, staged and not. */
+  const made = useRef(false)
   const latest = useRef(review)
   latest.current = review
 
@@ -186,6 +188,7 @@ const LoadedDiff = ({
       // Selecting whole lines ends at the start of the next.
       else if (last > first && state.doc.line(last).from === to) last--
       const quote = state.sliceDoc(state.doc.line(first).from, state.doc.line(last).to)
+      made.current = true
       latest.current?.add({ line: first, quote })
       return true
     }
@@ -280,10 +283,8 @@ const LoadedDiff = ({
     })
     const sizes = new ResizeObserver(() => view.requestMeasure())
     for (const { element } of placed) sizes.observe(element)
-    placed
-      .find(({ comment }) => comment.text === '')
-      ?.element.querySelector('textarea')
-      ?.focus()
+    if (made.current) placed.at(-1)?.element.querySelector('textarea')?.focus()
+    made.current = false
     return () => sizes.disconnect()
   }, [view, places])
 

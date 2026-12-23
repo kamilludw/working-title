@@ -152,9 +152,12 @@ const FileRow = memo(
         return next
       })
     const untracked = status === 'untracked'
+    // Of a file that `git add --intent-to-add` announced, git has nothing to go back to.
+    const discardable = !submodule && !['conflicted', 'added', 'renamed'].includes(status)
     const discard = async () => {
-      // Bringing a deleted file back loses nothing.
-      if (status !== 'deleted' && !(await window.bridge.confirmDiscard(path, untracked))) return
+      // Loses nothing.
+      if (status === 'deleted') return git({ _tag: 'Undelete', path })
+      if (!(await window.bridge.confirmDiscard(path, untracked))) return
       await git({ _tag: untracked ? 'Trash' : 'Restore', path })
     }
     return (
@@ -177,7 +180,7 @@ const FileRow = memo(
             </span>
             {lines && <Lines {...lines} />}
           </button>
-          {comparison._tag === 'Unstaged' && !submodule && status !== 'conflicted' && (
+          {comparison._tag === 'Unstaged' && discardable && (
             <IconButton
               icon={untracked ? 'trash' : 'undo'}
               label={`${untracked ? 'Move to Trash' : 'Discard'} ${path}`}
@@ -410,13 +413,14 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   const conflicts = groups.some((group) => group.files.some(({ status }) => status === 'conflicted'))
   const blocked = busy || conflicts || message.trim() === '' || (files === 0 && !amend)
   const commit = () => {
-    if (!blocked) run({ _tag: 'Commit', message, amend, all: staged === undefined && files > 0 })
+    if (blocked) return
+    run({ _tag: 'Commit', message, amend: amend?.commit ?? null, all: staged === undefined && files > 0 })
   }
   const toggle = () => {
     // The old message is there to change, but never in place of a new one.
     if (!amend && message.trim() === '') setMessage(repository.message)
-    if (amend && message === repository.message) setMessage('')
-    setAmend(!amend)
+    if (amend && message === amend.message) setMessage('')
+    setAmend(amend ? null : { commit: repository.commit, message: repository.message })
   }
   const pushed = upstream !== null && upstream.ahead === 0
   return (
@@ -446,7 +450,7 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
           <input
             type="checkbox"
             className="accent-accent"
-            checked={amend}
+            checked={amend !== null}
             disabled={busy || repository.commit === null}
             onChange={toggle}
           />

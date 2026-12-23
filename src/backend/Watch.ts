@@ -29,6 +29,13 @@ const outerGitDir = async (folder: string) => {
   }
 }
 
+/** The folder that the state at `gitDir` shares with other worktrees, null when it shares nothing. */
+const sharedGitDir = (gitDir: string) =>
+  readFile(join(gitDir, 'commondir'), 'utf8').then(
+    (path) => resolve(gitDir, path.trim()),
+    () => null,
+  )
+
 /** Tells when something in a folder changed: its files, or its commit, branch or staged files. */
 export class Watch extends Context.Service<
   Watch,
@@ -44,6 +51,7 @@ export class Watch extends Context.Service<
         lookup: Effect.fnUntraced(function* (folder: string) {
           const changed = yield* PubSub.sliding<void>(1)
           const outer = yield* Effect.promise(() => outerGitDir(folder))
+          const shared = outer && (yield* Effect.promise(() => sharedGitDir(outer)))
           yield* Effect.acquireRelease(
             Effect.sync(() => {
               let timer: NodeJS.Timeout | undefined
@@ -52,24 +60,28 @@ export class Watch extends Context.Service<
                 since = null
                 PubSub.publishUnsafe(changed, undefined)
               }
-              const onChange = (at: string, name: string | null) => {
-                if (name !== null && isNoise(at + name)) return
+              const onChange = () => {
                 const now = Date.now()
                 since ??= now
                 clearTimeout(timer)
                 timer = setTimeout(tell, Math.max(0, Math.min(QUIET, since + LONGEST - now)))
               }
               const watchers: Array<FSWatcher> = []
-              const start = (path: string, at: string) => {
+              const start = (path: string, matters: (name: string) => boolean) => {
                 try {
                   // It may be gone, now or later. Then there is nothing more to tell.
-                  const watcher = watch(path, { recursive: true }, (_, name) => onChange(at, name))
+                  const watcher = watch(path, { recursive: true }, (_, name) => {
+                    if (name === null || matters(name)) onChange()
+                  })
                   watcher.on('error', () => watcher.close())
                   watchers.push(watcher)
                 } catch {}
               }
-              start(folder, '')
-              if (outer !== null) start(outer, `.git${sep}`)
+              start(folder, (name) => !isNoise(name))
+              if (outer) start(outer, (name) => !isNoise(join('.git', name)))
+              // What a push or fetch changes. The other branches there are for other worktrees.
+              if (shared)
+                start(join(shared, 'refs'), (name) => name.startsWith(`remotes${sep}`) && !isNoise(join('.git', name)))
               return () => {
                 clearTimeout(timer)
                 for (const watcher of watchers) watcher.close()

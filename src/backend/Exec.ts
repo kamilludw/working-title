@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { Context, Effect, Layer } from 'effect'
 import { Rejected } from '../shared/rejected.ts'
 import { LoginEnv } from './LoginEnv.ts'
@@ -20,7 +20,10 @@ export interface ExecOptions {
 
 const MAX_OUTPUT = 64 * 1024 * 1024
 
-/** Runs the user's own command line tools, as their login shell would find them. Interrupting it stops the tool. */
+/**
+ * Runs the user's own command line tools, as their login shell would find them. Interrupting it stops the tool and
+ * all it started.
+ */
 export class Exec extends Context.Service<
   Exec,
   {
@@ -39,30 +42,53 @@ export class Exec extends Context.Service<
       return Exec.of({
         run: (command, args, { cwd, env: extra, input, onOutput, timeout = 30_000 }) =>
           Effect.callback<Output, Rejected>((resume) => {
-            const child = execFile(
-              command,
-              args,
-              { cwd, env: { ...env, ...extra }, timeout, maxBuffer: MAX_OUTPUT, encoding: 'utf8' },
-              (error, stdout, stderr) => {
-                if (!error) return resume(Effect.succeed({ code: 0, stdout, stderr }))
-                if (typeof error.code === 'number') return resume(Effect.succeed({ code: error.code, stdout, stderr }))
-                const why =
-                  error.code === 'ENOENT'
-                    ? 'could not be started. Is it installed, and is the folder still there?'
-                    : error.killed
-                      ? 'took too long or said too much, and was stopped.'
-                      : `failed: ${error.message}`
-                resume(new Rejected({ message: `${command} ${why}` }))
-              },
-            )
-            if (onOutput) {
-              child.stdout?.on('data', onOutput)
-              child.stderr?.on('data', onOutput)
+            // In a group of its own, so that stopping it also stops what it started, such as a hook's tools.
+            // Without pipes when the system is out of them, which is an error below.
+            const child: ChildProcess = spawn(command, args, { cwd, env: { ...env, ...extra }, detached: true })
+            const output = { stdout: '', stderr: '' }
+            let stopped = false
+            const stop = () => {
+              stopped = true
+              try {
+                if (child.pid !== undefined) process.kill(-child.pid)
+              } catch {
+                // It ended by itself.
+              }
+              // A daemon it left behind may hold on to these.
+              child.stdout?.destroy()
+              child.stderr?.destroy()
             }
+            const timer = setTimeout(stop, timeout)
+            const fail = (why: string) => {
+              clearTimeout(timer)
+              resume(new Rejected({ message: `${command} ${why}` }))
+            }
+            for (const name of ['stdout', 'stderr'] as const)
+              child[name]?.setEncoding('utf8').on('data', (text: string) => {
+                output[name] += text
+                onOutput?.(text)
+                if (output[name].length > MAX_OUTPUT) stop()
+              })
+            child.on('error', (error: NodeJS.ErrnoException) =>
+              fail(
+                error.code === 'ENOENT'
+                  ? 'could not be started. Is it installed, and is the folder still there?'
+                  : `failed: ${error.message}`,
+              ),
+            )
+            child.on('close', (code, signal) => {
+              if (stopped) return fail('took too long or said too much, and was stopped.')
+              if (code === null) return fail(`was ended by ${signal}.`)
+              clearTimeout(timer)
+              resume(Effect.succeed({ code, ...output }))
+            })
             // It may end without reading everything.
             child.stdin?.on('error', () => {})
             child.stdin?.end(input ?? '')
-            return Effect.sync(() => child.kill())
+            return Effect.sync(() => {
+              clearTimeout(timer)
+              stop()
+            })
           }),
       })
     }),

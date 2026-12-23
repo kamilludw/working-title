@@ -62,6 +62,12 @@ describe('Watch', () => {
       git(tree, 'commit', '-q', '--allow-empty', '-m', 'Second')
       yield* Queue.take(inTree)
       assert.isAtMost(yield* Queue.size(inMain), 1)
+
+      // What a push leaves behind is in the main repo too.
+      yield* pause(1_000)
+      yield* Queue.clear(inTree)
+      git(tree, 'update-ref', 'refs/remotes/origin/other', 'HEAD')
+      yield* Queue.take(inTree)
     }).pipe(Effect.scoped, Effect.provide(Watch.layer)),
   )
 

@@ -83,12 +83,14 @@ export const GitAction = Schema.Union([
   /** Null for all. */
   Schema.TaggedStruct('Stage', { paths: Schema.NullOr(Schema.Array(Schema.String)) }),
   Schema.TaggedStruct('Unstage', { paths: Schema.Array(Schema.String) }),
+  /** Brings back a deleted file, unless there is something in its place by now. */
+  Schema.TaggedStruct('Undelete', { path: Schema.String }),
   /** Loses the changes that aren't staged. */
   Schema.TaggedStruct('Restore', { path: Schema.String }),
   /** Moves an untracked file to the Trash. */
   Schema.TaggedStruct('Trash', { path: Schema.String }),
-  /** `all` stages everything first. */
-  Schema.TaggedStruct('Commit', { message: Schema.String, amend: Schema.Boolean, all: Schema.Boolean }),
+  /** `all` stages everything first. `amend` is the commit to replace, if it is still the last one. */
+  Schema.TaggedStruct('Commit', { message: Schema.String, amend: Schema.NullOr(Commit), all: Schema.Boolean }),
   Schema.TaggedStruct('Push', {}),
   Schema.TaggedStruct('Pull', {}),
   Schema.TaggedStruct('Fetch', {}),
