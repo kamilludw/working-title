@@ -241,7 +241,15 @@ export const App = () => {
       {settings === null && place && <QuickOpen place={place} />}
       {place && <PullRequestInbox place={place} onChoose={() => setSettings(null)} />}
       {settings === null && place && <TerminalCommands place={place} />}
-      {palette && <CommandPalette onClose={() => setPalette(false)} />}
+      {palette && (
+        <CommandPalette
+          onOpen={(id) => {
+            setSettings(null)
+            setOpened(id)
+          }}
+          onClose={() => setPalette(false)}
+        />
+      )}
       {searching && (
         <ChatSearch
           onOpen={(threadId: ThreadId, itemId: ItemId) => {

@@ -1,17 +1,20 @@
-import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
+import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
 import { appCommands } from './commands.ts'
 import { best } from './fuzzy.ts'
 import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
-import { openedAtom } from './ui.ts'
 
 /** Every command, thread and project in one list. */
-export const CommandPalette = (props: { readonly onClose: () => void }) => {
+export const CommandPalette = (props: {
+  readonly onOpen: (id: ThreadId | ProjectId) => void
+  readonly onClose: () => void
+}) => {
   const workspace = useAtomValue(workspaceAtom)
-  const open = useAtomSet(openedAtom)
+  const open = props.onOpen
   if (!AsyncResult.isSuccess(workspace)) return null
   const { projects, threads } = workspace.value
   const choices: ReadonlyArray<Choice> = [

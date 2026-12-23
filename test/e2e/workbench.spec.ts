@@ -18,7 +18,16 @@ test('open panels, the palette and chats with the keyboard, and find them back a
   await page.keyboard.type('bmil')
   await expect(page.getByRole('dialog').getByRole('option', { selected: true })).toContainText('buy milk')
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('heading', { level: 1, name: 'buy milk' })).toBeVisible()
+  const heading = page.getByRole('heading', { level: 1, name: 'buy milk' })
+  await expect(heading).toBeVisible()
+
+  // Also from Settings.
+  await page.keyboard.press('Meta+,')
+  await expect(heading).toBeHidden()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('bmil')
+  await page.keyboard.press('Enter')
+  await expect(heading).toBeVisible()
 
   await page.getByLabel('Message', { exact: true }).fill('half a thought')
   await page.keyboard.press('Meta+b')

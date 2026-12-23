@@ -22,6 +22,7 @@ import {
 } from 'electron'
 import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
 import type { Bridge, RemovedWorktree } from '../preload/index.ts'
+import type { Appearance } from '../shared/appearance.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import type { ToMain } from '../shared/host.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
@@ -29,6 +30,7 @@ import { makeAttention } from './attention.ts'
 import icon from './icon.png?asset'
 import trayIcon from './trayIcon.png?asset'
 import trayIconDot from './trayIconDot.png?asset'
+import { makeWindowState } from './windowState.ts'
 
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
 const ORIGIN = 'app://ui'
@@ -38,6 +40,7 @@ const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javasc
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
 
+const windowState = makeWindowState()
 let window: BrowserWindow | null = null
 /** Kept here, or it would disappear from the menu bar. */
 let tray: Tray | null = null
@@ -196,7 +199,9 @@ const addTray = () => {
   )
 }
 
-/** Electron's own menu, with Settings. */
+const zoom = (by: -1 | 0 | 1) => window && windowState.zoom(window, by)
+
+/** Electron's own menu, with Settings, and sizes that are remembered. */
 const addMenu = () =>
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
@@ -227,7 +232,21 @@ const addMenu = () =>
             } satisfies MenuItemConstructorOptions,
           ]),
       { role: 'editMenu' },
-      { role: 'viewMenu' },
+      {
+        label: 'View',
+        submenu: [
+          { role: 'reload' },
+          { role: 'toggleDevTools' },
+          { type: 'separator' },
+          { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => zoom(0) },
+          { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', click: () => zoom(1) },
+          // Without ⇧, which most keyboards need for a plus.
+          { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', visible: false, click: () => zoom(1) },
+          { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => zoom(-1) },
+          { type: 'separator' },
+          { role: 'togglefullscreen' },
+        ],
+      },
       { role: 'windowMenu' },
     ]),
   )
@@ -238,6 +257,7 @@ const openWindow = () => {
     height: 760,
     minWidth: 640,
     minHeight: 400,
+    ...windowState.options(),
     titleBarStyle: 'hiddenInset',
     icon,
     webPreferences: {
@@ -247,6 +267,7 @@ const openWindow = () => {
     },
   })
   window = opened
+  windowState.track(opened)
   opened.on('close', (event) => {
     if (quitting || process.platform !== 'darwin') return
     // Only hidden, so that unsent messages stay.
@@ -392,6 +413,11 @@ ipcMain.handle('confirm-stop', async (event, program: string) => {
     cancelId: 1,
   })
   return response === 0
+})
+
+ipcMain.handle('appearance', (event) => (isOurs(event) ? windowState.appearance() : null))
+ipcMain.handle('set-appearance', (event, appearance: Appearance) => {
+  if (isOurs(event) && window) windowState.setAppearance(window, appearance)
 })
 
 ipcMain.handle('copy', (event, text: string) => {

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { FileAction } from '../main/index.ts'
+import type { Appearance } from '../shared/appearance.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import type { ItemAction } from '../shared/menu.ts'
 
@@ -55,6 +56,8 @@ const bridge = {
   }): Promise<boolean> => ipcRenderer.invoke('confirm-merge', merge),
   /** Asks before a program that still runs in a terminal is stopped. */
   confirmStop: (program: string): Promise<boolean> => ipcRenderer.invoke('confirm-stop', program),
+  appearance: (): Promise<Appearance> => ipcRenderer.invoke('appearance'),
+  setAppearance: (appearance: Appearance): Promise<void> => ipcRenderer.invoke('set-appearance', appearance),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
   /** Shows the right-click menu of a project or thread at the pointer. Null when nothing was chosen. */
   itemMenu: (actions: ReadonlyArray<ItemAction>): Promise<ItemAction | null> =>

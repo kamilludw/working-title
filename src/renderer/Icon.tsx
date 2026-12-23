@@ -15,6 +15,8 @@ const PATHS = {
   chevron: 'M6 3.5L10.5 8 6 12.5',
   circle: 'M8 4.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
   close: 'M4 4l8 8M12 4l-8 8',
+  /** Half filled in. */
+  contrast: 'M8 2a6 6 0 100 12A6 6 0 008 2zM8 2v12M10 2.4v11.2M12 3.5v9',
   copy: 'M6 5.5h7.5v8H6zM10 5.5v-3H2.5v8H6',
   diff: 'M8 2v8M4 6h8M4 13.5h8',
   dot: 'M8 5a3 3 0 100 6 3 3 0 000-6z',

@@ -1,0 +1,90 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { app, type BrowserWindow, nativeTheme, type Rectangle, screen } from 'electron'
+import { type Appearance, THEMES } from '../shared/appearance.ts'
+
+interface State extends Appearance {
+  readonly bounds: Rectangle | null
+  readonly maximised: boolean
+}
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/** Whatever can't be read has its default. */
+const parse = (text: string): State => {
+  let read: unknown = null
+  try {
+    read = JSON.parse(text)
+  } catch {}
+  const { bounds, maximised, theme, zoom } = isRecord(read) ? read : {}
+  const { height, width, x, y } = isRecord(bounds) ? bounds : {}
+  return {
+    theme: THEMES.find((known) => known === theme) ?? 'system',
+    zoom: isNumber(zoom) ? Math.min(3, Math.max(0.5, zoom)) : 1,
+    bounds: isNumber(x) && isNumber(y) && isNumber(width) && isNumber(height) ? { x, y, width, height } : null,
+    maximised: maximised === true,
+  }
+}
+
+/** Whether enough of it is on a screen to grab it. The screen it was on may be gone. */
+const isInSight = ({ width, x, y }: Rectangle) =>
+  screen.getAllDisplays().some(({ workArea: area }) => {
+    const visible = Math.min(x + width, area.x + area.width) - Math.max(x, area.x)
+    return visible >= 100 && y >= area.y && y <= area.y + area.height - 50
+  })
+
+/**
+ * How the window looks and where it is, over restarts. A file of the main process, not a preference in the database:
+ * it has to be known before there is a window, or that would open in the wrong place and colour.
+ */
+export const makeWindowState = () => {
+  const file = join(app.getPath('userData'), 'window.json')
+  let state = parse('')
+  try {
+    state = parse(readFileSync(file, 'utf8'))
+  } catch {}
+  nativeTheme.themeSource = state.theme
+
+  const change = (changes: Partial<State>) => {
+    state = { ...state, ...changes }
+    try {
+      writeFileSync(file, JSON.stringify(state))
+    } catch (error) {
+      console.error('the window is not remembered', error)
+    }
+  }
+  return {
+    options: () => ({
+      ...(state.bounds && isInSight(state.bounds) ? state.bounds : {}),
+      // Until the page has drawn anything.
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#ffffff',
+    }),
+    /** Follows a window that has just been made. */
+    track: (window: BrowserWindow) => {
+      if (state.maximised) window.maximize()
+      window.webContents.on('did-finish-load', () => window.webContents.setZoomFactor(state.zoom))
+      let timer: NodeJS.Timeout | undefined
+      const later = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          if (!window.isDestroyed() && !window.isFullScreen())
+            change({ bounds: window.getNormalBounds(), maximised: window.isMaximized() })
+        }, 300)
+      }
+      window.on('resize', later)
+      window.on('move', later)
+    },
+    appearance: (): Appearance => ({ theme: state.theme, zoom: state.zoom }),
+    setAppearance: (window: BrowserWindow, { theme, zoom }: Appearance) => {
+      nativeTheme.themeSource = theme
+      window.webContents.setZoomFactor(zoom)
+      change({ theme, zoom })
+    },
+    /** `by`: steps up or down, or 0 for the normal size. */
+    zoom: (window: BrowserWindow, by: -1 | 0 | 1) => {
+      const zoom = by === 0 ? 1 : Math.min(3, Math.max(0.5, Math.round((state.zoom + by * 0.1) * 100) / 100))
+      window.webContents.setZoomFactor(zoom)
+      change({ zoom })
+    },
+  }
+}

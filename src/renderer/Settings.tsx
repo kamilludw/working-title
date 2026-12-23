@@ -3,6 +3,7 @@ import { Cause, Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { type Account, AccountId, type Grant, type HostedProvider, type Provider } from '../shared/domain.ts'
+import { AppearanceSettings } from './AppearanceSettings.tsx'
 import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { NotificationSettings } from './NotificationSettings.tsx'
@@ -204,7 +205,7 @@ const AccountRow = (props: {
 }
 
 /** One of the sections in the sidebar. */
-export type SettingsSection = Provider | 'permissions' | 'context' | 'notifications'
+export type SettingsSection = Provider | 'permissions' | 'context' | 'notifications' | 'appearance'
 
 const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
   [
@@ -217,6 +218,7 @@ const OTHERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: 
   { section: 'permissions', name: 'Permissions', icon: 'shield' },
   { section: 'context', name: 'Shared context', icon: 'files' },
   { section: 'notifications', name: 'Notifications', icon: 'bell' },
+  { section: 'appearance', name: 'Appearance', icon: 'contrast' },
 ]
 
 const SectionButton = (props: {
@@ -398,6 +400,8 @@ export const Settings = (props: {
             <Permissions grants={props.grants} call={props.call} />
           ) : section === 'notifications' ? (
             <NotificationSettings call={props.call} />
+          ) : section === 'appearance' ? (
+            <AppearanceSettings />
           ) : (
             <Accounts key={section} provider={section} accounts={props.accounts} call={props.call} />
           )}
