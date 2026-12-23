@@ -113,7 +113,14 @@ const summary = (events: ReadonlyArray<ProviderEvent>) =>
         return []
       case 'ItemUpdated': {
         const { content, status } = event.item
-        const text = 'text' in content ? content.text : 'output' in content ? content.output : ''
+        const text =
+          'text' in content
+            ? content.text
+            : 'output' in content
+              ? content.output
+              : 'result' in content
+                ? content.result
+                : ''
         return [`${content._tag} ${status} ${text}`.trim()]
       }
       case 'TurnEnded':
@@ -163,7 +170,7 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-turns/.tes
             'TurnEnded ok',
           ])
         const delegated = summary(turns.delegated)
-        assert.include(delegated, 'Tool completed Reply to subagent work')
+        assert.include(delegated, 'Subagent completed Reply to subagent work')
         assert.deepStrictEqual(delegated.slice(-3), [...said('Reply to delegate'), 'TurnEnded ok'])
         assert.deepStrictEqual(summary(turns.stoppedEarly), ['TurnStarted', 'TurnEnded ok'])
       }).pipe(Effect.scoped, Effect.timeout('4 seconds')),

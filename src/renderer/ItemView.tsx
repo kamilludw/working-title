@@ -191,6 +191,30 @@ const ItemView = ({
           ))}
         </Details>
       )
+    case 'Subagent': {
+      const { name, prompt, result, steps } = content
+      const now = status === 'running' ? steps.at(-1) : undefined
+      return (
+        <Details
+          {...details}
+          summary={
+            <>
+              <span className="shrink-0 text-muted">Subagent</span>
+              <span className={now ? 'max-w-1/2 shrink-0 truncate' : 'flex-1 truncate'}>{name}</span>
+              {now && (
+                <code data-repeated className="flex-1 truncate font-mono text-muted">
+                  {now}
+                </code>
+              )}
+            </>
+          }
+        >
+          {prompt && <p className="max-h-40 overflow-auto text-xs whitespace-pre-wrap text-muted">{prompt}</p>}
+          {steps.length > 0 && <Output>{steps.join('\n')}</Output>}
+          {result && <Prose text={result} />}
+        </Details>
+      )
+    }
     case 'Tool':
       return (
         <Details {...details} summary={<Code>{content.name}</Code>}>

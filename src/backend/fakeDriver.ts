@@ -18,7 +18,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command, `ask` has questions, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
+ * `approve` asks before running a command, `ask` has questions, `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file, `work` shows a plan and does things until interrupted. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`.
  */
 const HOUR = 3_600_000
@@ -129,6 +129,20 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'crash':
                 yield* Queue.fail(events, new ProviderError({ message: 'The fake agent crashed.' }))
                 return
+              case 'delegate': {
+                const at = (status: Item['status'], steps: ReadonlyArray<string>, result = ''): ProviderEvent => ({
+                  _tag: 'ItemUpdated',
+                  item: {
+                    id: id('subagent'),
+                    status,
+                    content: { _tag: 'Subagent', name: 'Count the files', prompt: 'How many?', steps, result },
+                  },
+                })
+                yield* emit(at('running', []), at('running', ['ls']), at('running', ['ls', 'wc -l files.txt']))
+                const done = emit(at('completed', ['ls', 'wc -l files.txt'], 'There are **3** files.'))
+                yield* Effect.forkIn(Effect.delay(Effect.andThen(done, finish('Three.')), '1 second'), scope)
+                return
+              }
               case 'ask':
                 return yield* emit({
                   _tag: 'ApprovalRequested',

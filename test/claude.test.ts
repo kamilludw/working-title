@@ -206,11 +206,30 @@ describe('Claude items', () => {
       ),
     )
     expect(agent.map((i) => [i.status, i.content])).toEqual([
-      ['running', { _tag: 'Tool', name: 'Agent Look around', input: expect.any(String), output: '' }],
-      ['completed', { _tag: 'Tool', name: 'Agent Look around', input: expect.any(String), output: 'Report' }],
+      ['running', { _tag: 'Subagent', name: 'Look around', prompt: 'p', steps: [], result: '' }],
+      ['completed', { _tag: 'Subagent', name: 'Look around', prompt: 'p', steps: [], result: 'Report' }],
     ])
   })
-  it('leaves out what a subagent does itself, and image data', () => {
+  it('shows what a subagent does as steps, and its report without what is only for Claude', () => {
+    const inside = (part: object) => ({ ...part, parent_tool_use_id: 'a' }) as SDKMessage
+    const agent = items(
+      feed(
+        toolUse('a', 'Agent', { description: 'Look around', prompt: 'p' }),
+        inside(toolUse('t', 'Bash', { command: 'ls\nrm x' })),
+        inside(toolResult('t', 'x')),
+        inside(toolUse('u', 'Read', { file_path: '/a' })),
+        toolResult('a', '[Preamble] Report', {}, { content: [{ type: 'text', text: 'Report' }] }),
+      ),
+    )
+    expect(agent.map(({ content, id }) => [id, content._tag === 'Subagent' && content.steps])).toEqual([
+      ['a', []],
+      ['a', ['ls']],
+      ['a', ['ls', 'Read /a']],
+      ['a', ['ls', 'Read /a']],
+    ])
+    expect(agent.at(-1)).toMatchObject({ status: 'completed', content: { result: 'Report' } })
+  })
+  it('leaves out what an unknown subagent does, and image data', () => {
     expect(feed({ ...toolUse('t', 'Bash', { command: 'ls' }), parent_tool_use_id: 'a' } as SDKMessage)).toEqual([])
     const [, read] = items(
       feed(toolUse('r', 'Read', { file_path: '/a.png' }), toolResult('r', [{ type: 'image', source: 'AAAA' }])),

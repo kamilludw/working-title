@@ -26,6 +26,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'FilesRestored':
     case 'Plan':
     case 'Answers':
+    case 'Subagent':
       return content
   }
 }

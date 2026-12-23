@@ -11,7 +11,7 @@ import { itemId } from '../src/backend/codex/translate.ts'
 import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { ProviderError, type Session } from '../src/backend/Driver.ts'
-import { ApprovalId, UNSET } from '../src/shared/domain.ts'
+import { ApprovalId, ItemId, UNSET } from '../src/shared/domain.ts'
 import { runTurn, scenario } from './scenario.ts'
 
 const MCP = { docs: { command: 'docs' }, other: { command: 'other' } }
@@ -450,6 +450,65 @@ describe('Codex edge cases', () => {
         { id: 1, result: { answers: { year: { answers: ['2026'] }, key: { answers: ['k'] } } } },
         { id: 2, result: { answers: {} } },
       ])
+    }),
+  )
+
+  it.effect('shows what subagents do as one item each, until the turn ends', () =>
+    Effect.gen(function* () {
+      const { push, server } = yield* scripted({ ...signedIn, 'thread/read': { thread: { parentThreadId: 't' } } })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const of = (threadId: string, method: string, rest: object) =>
+        push({ method, params: { threadId, turnId: `${threadId}-1`, ...rest } })
+      const item = (item: object) => ({ item })
+      const command = { type: 'commandExecution', id: 'c', command: 'wc -w a.md', status: 'inProgress' }
+      yield* session.sendTurn('hi', UNSET, [])
+      yield* push(started)
+      yield* of(
+        't',
+        'item/started',
+        item({
+          type: 'subAgentActivity',
+          id: 'x',
+          kind: 'started',
+          agentThreadId: 'one',
+          agentPath: '/root/count_words',
+        }),
+      )
+      yield* of('one', 'turn/started', { turn: { id: 'one-1' } })
+      yield* of('one', 'item/started', item(command))
+      yield* of('one', 'item/completed', item({ ...command, status: 'completed' }))
+      yield* of('one', 'item/completed', item({ type: 'agentMessage', id: 'm', text: '2 words' }))
+      yield* of('one', 'turn/completed', { turn: { id: 'one-1', status: 'completed' } })
+      yield* settle
+      const shown = () => events.flatMap((event) => (event._tag === 'ItemUpdated' ? [event.item] : []))
+      const subagent = {
+        _tag: 'Subagent' as const,
+        name: 'count words',
+        prompt: '',
+        steps: ['wc -w a.md'],
+        result: '2 words',
+      }
+      assert.deepStrictEqual(shown().at(-1), { id: ItemId.make('one'), status: 'completed', content: subagent })
+
+      // The other way to start one.
+      const spawn = {
+        type: 'collabAgentToolCall',
+        id: 'y',
+        tool: 'spawnAgent',
+        receiverThreadIds: ['two'],
+        prompt: 'List',
+      }
+      yield* of('t', 'item/completed', item(spawn))
+      yield* of('two', 'turn/completed', { turn: { id: 'two-1', status: 'interrupted' } })
+      yield* settle
+      assert.deepInclude(shown().at(-1), { id: ItemId.make('two'), status: 'interrupted' })
+      yield* push(completed)
+      yield* settle
+      const before = events.length
+      yield* of('one', 'turn/started', { turn: { id: 'one-2' } })
+      yield* settle
+      assert.lengthOf(events, before)
     }),
   )
 

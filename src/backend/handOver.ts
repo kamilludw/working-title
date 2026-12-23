@@ -27,6 +27,8 @@ const lineFor = ({ content, status }: Item): string | null => {
       return `Agent changed${outcome}: ${content.changes.map(({ path }) => path).join(', ')}`
     case 'Tool':
       return `Agent used${outcome}: ${content.name}`
+    case 'Subagent':
+      return `Agent had a subagent do${outcome}: ${content.name}${content.result && `\nIt said: ${content.result}`}`
     case 'FilesRestored':
       return restoredText(content)
     case 'Plan':

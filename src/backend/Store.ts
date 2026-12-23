@@ -68,6 +68,7 @@ const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'
   WHEN 'UserMessage' THEN ${json} ->> '$.content.text'
   WHEN 'AgentMessage' THEN ${json} ->> '$.content.text'
   WHEN 'Proposal' THEN ${json} ->> '$.content.text'
+  WHEN 'Subagent' THEN ${json} ->> '$.content.name' || char(10) || (${json} ->> '$.content.result')
   WHEN 'Command' THEN ${json} ->> '$.content.command'
   WHEN 'FileChange' THEN
     (SELECT group_concat(value ->> '$.path', char(10)) FROM json_each(${json}, '$.content.changes'))

@@ -21,6 +21,7 @@ import {
 } from '../../shared/domain.ts'
 import { CLEARED } from '../../shared/transcript.ts'
 import type { ProviderEvent } from '../Driver.ts'
+import { withStep } from '../subagents.ts'
 import { isPlanTool, makePlan } from './plan.ts'
 
 // Tool inputs and results are typed as unknown and change with the user's Claude version. What doesn't match one of
@@ -45,6 +46,8 @@ const Hunk = Struct({
 })
 const fileResult = decode(Struct({ type: optionalKey(Str), structuredPatch: Schema.Array(Hunk) }))
 const textBlock = decode(Struct({ type: Schema.Literal('text'), text: Str }))
+const agentInput = decode(Struct({ description: Str, prompt: Str }))
+const agentResult = decode(Struct({ content: Schema.Array(Schema.Unknown) }))
 const otherBlock = decode(Struct({ type: Str }))
 
 const prefixed = (prefix: string, text: string) =>
@@ -87,6 +90,9 @@ const contentOf = (name: string, raw: unknown): ItemContent => {
     const diff = edit ? editDiff(edit.old_string, edit.new_string) : (write?.content ?? '')
     return { _tag: 'FileChange', changes: [{ path, kind: 'update', diff }] }
   }
+  // Older versions call it Task.
+  const agent = name === 'Agent' || name === 'Task' ? agentInput(raw) : null
+  if (agent) return { _tag: 'Subagent', name: agent.description, prompt: agent.prompt, steps: [], result: '' }
   const input = (raw ?? {}) as Readonly<Record<string, unknown>>
   return { _tag: 'Tool', name: toolName(name, input), input: JSON.stringify(input, null, 2), output: '' }
 }
@@ -96,6 +102,9 @@ const withResult = (content: ItemContent, output: string, value: unknown): ItemC
     case 'Command':
     case 'Tool':
       return { ...content, output }
+    case 'Subagent':
+      // The output has a preamble that is meant for Claude.
+      return { ...content, result: toText(agentResult(value)?.content) || output }
     case 'FileChange': {
       const result = fileResult(value)
       if (!result) return content
@@ -236,6 +245,19 @@ export const makeConversation = (
     })
   }
 
+  /** Of a subagent's own work, the user only sees the steps. */
+  const onSubagent = (id: string, message: SDKMessage): ReadonlyArray<ProviderEvent> => {
+    if (message.type !== 'assistant') return []
+    return message.message.content.flatMap((part) => {
+      const subagent = tools.get(id)
+      if (part.type !== 'tool_use' || subagent?._tag !== 'Subagent') return []
+      const next = withStep(subagent, contentOf(part.name, part.input))
+      if (!next) return []
+      tools.set(id, next)
+      return [updated(id, 'running', next)]
+    })
+  }
+
   const onUser = (message: SDKUserMessage): ReadonlyArray<ProviderEvent> => {
     const { content } = message.message
     if (typeof content === 'string') return []
@@ -308,8 +330,8 @@ export const makeConversation = (
   }
 
   const receive = (message: SDKMessage): ReadonlyArray<ProviderEvent> => {
-    // A subagent's own work is not shown, only what it needs the user for.
-    if ('parent_tool_use_id' in message && message.parent_tool_use_id !== null) return []
+    if ('parent_tool_use_id' in message && message.parent_tool_use_id !== null)
+      return onSubagent(message.parent_tool_use_id, message)
     switch (message.type) {
       case 'system':
         return onSystem(message)

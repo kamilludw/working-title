@@ -14,6 +14,7 @@ import { catalogOf, type Runtime } from './localModels.ts'
 import { listModels, turnSettings } from './models.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
 import { listSkills, messageInput } from './skills.ts'
+import { makeSubagents } from './subagents.ts'
 import { type Ask, type FileChanges, translateNotification, translateRequest } from './translate.ts'
 import { readUsage } from './usage.ts'
 
@@ -60,6 +61,7 @@ export const openSession = Effect.fnUntraced(function* (
   const incoming = yield* server.subscribe(thread.id)
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly requestId: number | string }>()
   const changes = new Map<ItemId, FileChanges>()
+  const subagents = makeSubagents()
   let turnId: string | null = null
   let stopWanted = false
   let introduced = false
@@ -98,8 +100,9 @@ export const openSession = Effect.fnUntraced(function* (
     if (event?._tag === 'ItemUpdated' && event.item.content._tag === 'FileChange')
       changes.set(event.item.id, event.item.content.changes)
     if (event?._tag === 'ApprovalResolved') asks.delete(event.id)
-    // A subagent's own work is not shown, only what it needs the user for.
-    else if (message.subagent) return null
+    else if (message.subagent) return open ? subagents.did(message.params, event) : null
+    const named = subagents.named(message.params)
+    if (named) return named
 
     if (event?._tag === 'TurnStarted' && isTurn(message.params)) {
       // Only now: `turn/interrupt` fails between the answer to `turn/start` and this message.

@@ -52,8 +52,14 @@ const ThreadRead = Schema.Struct({
   thread: Schema.Struct({ parentThreadId: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
 })
 
-/** Subagents run in threads of their own. Of their notifications, only these matter: they go with approvals. */
-const SUBAGENT_NOTIFICATIONS = new Set(['item/started', 'serverRequest/resolved'])
+/** Subagents run in threads of their own. Of their notifications, only these matter. */
+const SUBAGENT_NOTIFICATIONS = new Set([
+  'item/started',
+  'item/completed',
+  'turn/started',
+  'turn/completed',
+  'serverRequest/resolved',
+])
 
 const unsupported: Reply = { error: { code: -32601, message: 'Not supported by this client' } }
 

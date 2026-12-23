@@ -227,6 +227,13 @@ export const ItemContent = Schema.Union([
   Schema.TaggedStruct('Tool', { name: Schema.String, input: Schema.String, output: Schema.String }),
   /** Runs for as long as its turn. */
   Schema.TaggedStruct('Plan', { steps: Schema.Array(PlanStep) }),
+  /** An agent that the agent has started. The steps are one line each, the newest last. */
+  Schema.TaggedStruct('Subagent', {
+    name: Schema.String,
+    prompt: Schema.String,
+    steps: Schema.Array(Schema.String),
+    result: Schema.String,
+  }),
   /** What the agent wants to do, in Markdown, for the user to agree with. */
   Schema.TaggedStruct('Proposal', { text: Schema.String }),
   /** To an agent's questions. Null for one that was skipped. */

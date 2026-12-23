@@ -37,6 +37,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Lost folder | A chat whose worktree is gone says so, and can go on in the project folder with a hand-over | No obscure errors | Deleting a chat or project never removes a worktree; other tools may |
 | Questions from the agent | A card with its options, room for your own answer, and Skip. Your answers stay in the chat | Decide between options without typing them out | The same card for Claude and Codex. Secret answers go to the agent only; the chat keeps •••• |
 | Plan first | A switch, or ⇧Tab: the agent looks around and proposes a plan. Then Build it, build it in a new chat, or say what to change | Agree on the way before anything changes | Both agents have a plan mode of their own, so theirs is used. Codex keeps the chat's permission while it plans: with Full access only its instructions stop it |
+| Subagents | One line per subagent with what it is doing now; open it for its task, its steps and its report | See that a long silence is work, and on what | Its steps, not its whole transcript: the report is what the agent goes on with |
 
 ## Shared between agents
 
