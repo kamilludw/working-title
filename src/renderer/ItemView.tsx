@@ -39,7 +39,8 @@ const Details = (props: {
     <details
       className="rounded-lg border border-line"
       open={open}
-      onToggle={(event) => setOpen(event.newState === 'open')}
+      // React also tells it about those inside it.
+      onToggle={(event) => event.target === event.currentTarget && setOpen(event.newState === 'open')}
     >
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs">
         <Icon name="chevron" className={`text-muted ${open ? 'rotate-90' : ''}`} />
@@ -50,8 +51,11 @@ const Details = (props: {
     </details>
   )
 }
-const Code = ({ children }: { readonly children: string }) => (
-  <code className="flex-1 truncate font-mono">{children}</code>
+/** `repeated` when what it opens has the same text. */
+const Code = ({ children, repeated }: { readonly children: string; readonly repeated?: boolean }) => (
+  <code data-repeated={repeated} className="flex-1 truncate font-mono">
+    {children}
+  </code>
 )
 
 const Output = ({ children }: { readonly children: string }) => (
@@ -74,9 +78,9 @@ const Said = (props: { readonly item: Item; readonly text: string; readonly chil
         {timeOf(props.item.at)}
       </time>
     )}
-    {/* In the margin, where it is in nobody's way. */}
+    {/* In the margin, where it is in nobody's way. No further, or a narrow window would scroll sideways. */}
     {props.text !== '' && (
-      <span className="absolute top-0 left-full -mr-6 opacity-60 hover:opacity-100 has-focus-visible:opacity-100">
+      <span className="absolute top-0 -right-5 opacity-60 hover:opacity-100 has-focus-visible:opacity-100">
         <CopyButton label="Copy text" text={props.text} />
       </span>
     )}
@@ -144,13 +148,16 @@ const ItemView = ({
       )
     case 'Command':
       return (
-        <Details {...details} summary={<Code>{content.command}</Code>}>
+        <Details {...details} summary={<Code repeated>{content.command}</Code>}>
           <Output>{`$ ${content.command}\n${content.output}`}</Output>
         </Details>
       )
     case 'FileChange':
       return (
-        <Details {...details} summary={<Code>{`Changed ${content.changes.map(({ path }) => path).join(', ')}`}</Code>}>
+        <Details
+          {...details}
+          summary={<Code repeated>{`Changed ${content.changes.map(({ path }) => path).join(', ')}`}</Code>}
+        >
           {content.changes.map(({ diff, kind, path }) => (
             <div key={path}>
               <p className="text-xs text-muted">

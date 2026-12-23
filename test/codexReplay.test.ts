@@ -496,7 +496,7 @@ describe('Codex edge cases', () => {
       const session = yield* openSession(server, PARAMS, null, [])
       const { events } = yield* listen(session)
       yield* session.sendTurn('look', UNSET, [], ['/a.png'])
-      yield* session.sendTurn('', UNSET, [], ['/b.png'])
+      yield* session.sendTurn(' ', UNSET, [], ['/b.png'])
       assert.deepStrictEqual(
         requests('turn/start').map(({ params }) => params?.input),
         [

@@ -296,7 +296,7 @@ describe('Claude edge cases', () => {
       const { launcher, sent } = scripted()
       const session = yield* openSession(OPTIONS, launcher, null, [])
       yield* session.sendTurn('/look', UNSET, ['news'], [file])
-      yield* session.sendTurn('', UNSET, [], [file])
+      yield* session.sendTurn(' \n', UNSET, [], [file])
       const gone = yield* Effect.flip(session.sendTurn('hi', UNSET, [], [join(dir, 'b.png')]))
       assert.include(gone.message, 'no longer there')
       yield* settle

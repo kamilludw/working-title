@@ -11,7 +11,7 @@ const textOf = ({ content }: Item): string => {
     case 'Tool':
       return `${content.name}\n${content.input}\n${content.output}`
     case 'FileChange':
-      return content.changes.map(({ diff, path }) => `${path}\n${diff}`).join('\n')
+      return content.changes.map(({ diff, kind, path }) => `${kind} ${path}\n${diff}`).join('\n')
     case 'Plan':
       return content.steps.map(({ text }) => text).join('\n')
     case 'FilesRestored':
@@ -45,11 +45,11 @@ export const matchesIn = (items: ReadonlyArray<Item>, query: string): ReadonlyAr
   return items.flatMap((item) => placesIn(searchable(item), wanted).map((_, nth) => ({ item: item.id, nth })))
 }
 
-/** Where a query is on the page. */
+/** Where a query is on the page. As often as `matchesIn` finds it, or the wrong one would be marked. */
 export const rangesIn = (element: Element, query: string): ReadonlyArray<Range> => {
   const wanted = lettersOf(query)
   const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, (node) =>
-    node.parentElement?.closest('time') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    node.parentElement?.closest('time, [data-repeated]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   )
   let text = ''
   const places: Array<readonly [Text, number]> = []

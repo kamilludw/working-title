@@ -436,7 +436,9 @@ export class Threads extends Context.Service<
           // Before the agent can read it: what changes in between is then told next time, rather than never.
           const { news, seen } = yield* memory.check(cwd, row.memorySeen)
           const session = yield* connect(thread)
-          if (thread.stopRequested) return yield* endTurn(thread, null)
+          // Stopped for another message, it still goes: the agent has to know what came before that one.
+          const isCalledOff = () => thread.stopRequested && thread.steering === 0
+          if (isCalledOff()) return yield* endTurn(thread, null)
           const { providerThreadOf, settings } = thread.row
           const account = yield* accounts.find(thread.row.account)
           const history = account.id === providerThreadOf ? null : handOver(thread.transcript.items)
@@ -453,7 +455,7 @@ export class Threads extends Context.Service<
               Effect.timeout('10 seconds'),
               Effect.catchCause((cause) => Effect.logWarning('no checkpoint', cause)),
             )
-          if (thread.stopRequested) return yield* endTurn(thread, null)
+          if (isCalledOff()) return yield* endTurn(thread, null)
           const restored = history === null ? restoredSince(thread.transcript.items) : null
           const before = [history, restored, isNew ? null : news].filter((text) => text !== null)
           const files = added.map((image) => images.pathOf(row.id, image))

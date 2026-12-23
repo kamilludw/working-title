@@ -1257,11 +1257,13 @@ describe('Messages', () => {
     calls.flatMap((call) => (/^turn|^interrupt$/.test(call) ? [call.replace('news 0 ', '')] : []))
 
   /** A turn starts after its checkpoint, for which git runs. */
-  const turnIs = (calls: ReadonlyArray<string>, text: string) =>
-    Effect.suspend(() => (turnsIn(calls).at(-1) === `turn ${text}` ? Effect.void : Effect.fail('not yet'))).pipe(
+  const lastIs = (calls: ReadonlyArray<string>, call: string) =>
+    Effect.suspend(() => (turnsIn(calls).at(-1) === call ? Effect.void : Effect.fail('not yet'))).pipe(
       Effect.retry(Schedule.spaced('5 millis')),
       Effect.timeout('4 seconds'),
     )
+
+  const turnIs = (calls: ReadonlyArray<string>, text: string) => lastIs(calls, `turn ${text}`)
 
   it.live('sends what was queued in order, each after the turn before it, without being idle in between', () =>
     Effect.gen(function* () {
@@ -1344,8 +1346,12 @@ describe('Messages', () => {
       yield* threads.sendTurn(id, 'a')
       yield* threads.queueMessage(id, say('b'), 'now')
       yield* Deferred.succeed(ready, undefined)
+      yield* lastIs(calls, 'interrupt')
+      // The agent still has to know what came before.
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt'])
+      yield* emit(ended)
       yield* stateIs(threads, id, 'Running')
-      assert.deepStrictEqual(turnsIn(calls), ['turn b'])
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt', 'turn b'])
 
       yield* threads.queueMessage(id, say('later'), 'afterTurn')
       yield* threads.queueMessage(id, say('c'), 'now')
@@ -1353,7 +1359,7 @@ describe('Messages', () => {
       assert.deepStrictEqual(yield* queued(threads, id), ['c', 'd', 'later'])
       yield* crash()
       yield* turnIs(calls, 'c')
-      assert.deepStrictEqual(turnsIn(calls), ['turn b', 'interrupt', 'turn c'])
+      assert.deepStrictEqual(turnsIn(calls).slice(2), ['turn b', 'interrupt', 'turn c'])
       yield* emit(ended)
       yield* turnIs(calls, 'd')
       assert.deepStrictEqual(yield* queued(threads, id), ['later'])
