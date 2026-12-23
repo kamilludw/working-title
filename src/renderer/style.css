@@ -56,6 +56,16 @@ body {
   -webkit-app-region: no-drag;
 }
 
+/* As wide as it would be in bold, so that nothing moves when it is. */
+.steady::after {
+  content: attr(data-text);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  font-weight: 600;
+  visibility: hidden;
+}
+
 .meter {
   height: 4px;
   appearance: none;

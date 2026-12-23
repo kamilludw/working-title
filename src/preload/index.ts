@@ -1,30 +1,38 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { ThreadId } from '../shared/domain.ts'
+import type { ItemAction } from '../shared/menu.ts'
 
-let openSettings: (() => void) | null = null
-/** Asked for before the page was ready. */
-let settingsWanted = false
-ipcRenderer.on('open-settings', () => {
-  if (openSettings) openSettings()
-  else settingsWanted = true
-})
+/** Lets the page listen to a channel, also to the last message from before it was ready. */
+const listenTo = <A extends ReadonlyArray<unknown>>(channel: string) => {
+  let listener: ((...args: A) => void) | null = null
+  let missed: A | null = null
+  ipcRenderer.on(channel, (_, ...args) => {
+    if (listener) listener(...(args as unknown as A))
+    else missed = args as unknown as A
+  })
+  return (next: (...args: A) => void) => {
+    listener = next
+    if (missed) next(...missed)
+    missed = null
+    return () => {
+      listener = null
+    }
+  }
+}
 
 const bridge = {
   /** `open` runs when the user picks Settings in a menu. Returns what stops that. */
-  onOpenSettings: (open: () => void) => {
-    openSettings = open
-    if (settingsWanted) open()
-    settingsWanted = false
-    return () => {
-      openSettings = null
-    }
-  },
+  onOpenSettings: listenTo<[]>('open-settings'),
+  /** The same for a chat, in a notification or the menu bar. */
+  onOpenThread: listenTo<[ThreadId]>('open-thread'),
   /** Asks for a folder and for trust in it. Null when the user cancels either. */
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-folder'),
   confirmDelete: (name: string, path: string): Promise<boolean> => ipcRenderer.invoke('confirm-delete', name, path),
   confirmRemoveAccount: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-remove-account', name),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
   /** Shows the right-click menu of a project or thread at the pointer. Null when nothing was chosen. */
-  itemMenu: (): Promise<'rename' | null> => ipcRenderer.invoke('item-menu'),
+  itemMenu: (actions: ReadonlyArray<ItemAction>): Promise<ItemAction | null> =>
+    ipcRenderer.invoke('item-menu', actions),
   /** In Finder, or whatever the system uses. Resolves to what went wrong, or null. */
   openFolder: (path: string): Promise<string | null> => ipcRenderer.invoke('open-folder', path),
   /** The backend connection arrives as a window message, because the bridge can't pass ports. */

@@ -8,6 +8,8 @@ import type { MessagePortMain } from 'electron'
 import { BackendRpc } from '../shared/rpc.ts'
 import { Accounts } from './Accounts.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
+import * as Announcements from './Announcements.ts'
+import { attentionHandlers } from './attentionHandlers.ts'
 import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
 import { Drivers } from './Driver.ts'
@@ -15,6 +17,7 @@ import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Memory } from './Memory.ts'
+import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
 import { Store } from './Store.ts'
 import { Threads } from './Threads.ts'
@@ -45,6 +48,7 @@ const handlers = BackendRpc.toLayer(
     const accounts = yield* Accounts
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     return {
+      ...(yield* attentionHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),
@@ -91,8 +95,9 @@ const DriverLive =
 const EnvLive = driver === 'fake' ? Layer.sync(LoginEnv, () => process.env as Env) : LoginEnv.layer
 
 const runtime = ManagedRuntime.make(
-  handlers.pipe(
+  Layer.merge(handlers, Announcements.layer(process.parentPort)).pipe(
     Layer.provide(Threads.layer),
+    Layer.provide(Preferences.layer),
     Layer.provide(Accounts.layer(join(dataDir, 'accounts'))),
     Layer.provide(DriverLive),
     Layer.provide(Memory.layer),

@@ -21,7 +21,7 @@ export const CommandPalette = (props: { readonly onClose: () => void }) => {
     ...threads.map((thread) => ({
       id: thread.id,
       title: thread.title,
-      detail: projects.find(({ id }) => id === thread.projectId)?.name,
+      detail: `${projects.find(({ id }) => id === thread.projectId)?.name ?? ''}${thread.archived ? ' · Archived' : ''}`,
       icon: <ProviderIcon provider={thread.provider} />,
       run: () => open(thread.id),
     })),

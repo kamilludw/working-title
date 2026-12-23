@@ -1,5 +1,5 @@
 import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node'
-import { Context, Effect, Layer, Schema } from 'effect'
+import { Clock, Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 import {
   Account,
@@ -7,6 +7,7 @@ import {
   ContextUse,
   Grant,
   Item,
+  ItemId,
   NOBODY,
   Permission,
   Project,
@@ -28,6 +29,9 @@ const ThreadRow = Schema.Struct({
   context: Schema.NullOr(Schema.fromJsonString(ContextUse)),
   account: AccountId,
   worktree: Schema.NullOr(Schema.fromJsonString(Worktree)),
+  pinned: Schema.BooleanFromBit,
+  archived: Schema.BooleanFromBit,
+  unread: Schema.NullOr(Schema.Number),
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
   providerThreadOf: Schema.NullOr(AccountId),
@@ -36,6 +40,17 @@ const ThreadRow = Schema.Struct({
 })
 export type ThreadRow = typeof ThreadRow.Type
 
+/** What a search found: the whole text of an item. */
+const Found = Schema.Struct({
+  threadId: ThreadId,
+  itemId: ItemId,
+  at: Schema.NullOr(Schema.Number),
+  text: Schema.String,
+})
+const Setting = Schema.Struct({ key: Schema.String, value: Schema.String })
+
+const decodeFound = Schema.decodeUnknownEffect(Schema.Array(Found))
+const decodeSettings = Schema.decodeUnknownEffect(Schema.Array(Setting))
 const decodeGrants = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ name: Grant })))
 const decodeAccounts = Schema.decodeUnknownEffect(Schema.Array(Account))
 const decodeProjects = Schema.decodeUnknownEffect(Schema.Array(Project))
@@ -44,6 +59,15 @@ const encodeThread = Schema.encodeEffect(ThreadRow)
 const ItemJson = Schema.fromJsonString(Item)
 const encodeItem = Schema.encodeEffect(ItemJson)
 const decodeItem = Schema.decodeUnknownEffect(ItemJson)
+
+/** What can be searched in the item that `json` has: what was said, commands and the paths of changed files. */
+const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'
+  WHEN 'UserMessage' THEN ${json} ->> '$.content.text'
+  WHEN 'AgentMessage' THEN ${json} ->> '$.content.text'
+  WHEN 'Command' THEN ${json} ->> '$.content.command'
+  WHEN 'FileChange' THEN
+    (SELECT group_concat(value ->> '$.path', char(10)) FROM json_each(${json}, '$.content.changes'))
+  END`
 
 const migrations = SqliteMigrator.fromRecord({
   '0001_initial': Effect.gen(function* () {
@@ -98,7 +122,32 @@ const migrations = SqliteMigrator.fromRecord({
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN worktree TEXT`
   }),
+  '0010_settings_and_attention': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`
+    yield* sql`ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`
+    yield* sql`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`
+    yield* sql`ALTER TABLE threads ADD COLUMN unread INTEGER`
+  }),
+  '0011_search': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // Nobody knows when the items from before this were added.
+    yield* sql`ALTER TABLE items ADD COLUMN at INTEGER`
+    yield* sql`CREATE VIEW item_texts AS SELECT seq, ${sql.literal(searchable('items.json'))} AS text FROM items`
+    // Trigrams find any part of a word, such as the number of a ticket. The text itself stays in `items` only.
+    yield* sql`CREATE VIRTUAL TABLE item_search
+      USING fts5(text, content='', contentless_delete=1, tokenize='trigram')`
+    const forget = 'DELETE FROM item_search WHERE rowid = old.seq;'
+    const learn = `INSERT INTO item_search (rowid, text) VALUES (new.seq, ${searchable('new.json')});`
+    yield* sql`CREATE TRIGGER items_added AFTER INSERT ON items BEGIN ${sql.literal(learn)} END`
+    yield* sql`CREATE TRIGGER items_changed AFTER UPDATE ON items BEGIN ${sql.literal(forget + learn)} END`
+    yield* sql`CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN ${sql.literal(forget)} END`
+    yield* sql`INSERT INTO item_search (rowid, text) SELECT seq, text FROM item_texts`
+  }),
 })
+
+/** Whether the index knows it: that is made of runs of three letters. */
+const isLong = (word: string) => [...word].length >= 3
 
 /** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */
 export class Store extends Context.Service<
@@ -122,6 +171,10 @@ export class Store extends Context.Service<
     readonly saveThread: (thread: ThreadRow) => Effect.Effect<void>
     readonly deleteThread: (id: ThreadId) => Effect.Effect<void>
     readonly saveItems: (threadId: ThreadId, items: ReadonlyArray<Item>) => Effect.Effect<void>
+    /** The newest items that contain every one of the words, of which at least one needs three letters. */
+    readonly search: (words: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<typeof Found.Type>>
+    readonly settings: Effect.Effect<ReadonlyArray<typeof Setting.Type>>
+    readonly saveSetting: (key: string, value: string) => Effect.Effect<void>
   }
 >()('hearthside/backend/Store') {
   static readonly layerNoDeps = Layer.effect(
@@ -189,11 +242,28 @@ export class Store extends Context.Service<
             items,
             Effect.fnUntraced(function* (item) {
               const json = yield* encodeItem(item)
-              yield* sql`INSERT INTO items ${sql.insert({ threadId, id: item.id, json })}
+              const at = yield* Clock.currentTimeMillis
+              yield* sql`INSERT INTO items ${sql.insert({ threadId, id: item.id, json, at })}
                 ON CONFLICT (threadId, id) DO UPDATE SET json = excluded.json`
             }),
             { discard: true },
           ).pipe(sql.withTransaction, Effect.orDie),
+        search: (words) => {
+          const [long, short] = [words.filter(isLong), words.filter((word) => !isLong(word))]
+          if (long.length === 0) return Effect.succeed([])
+          const all = long.map((word) => `"${word.replaceAll('"', '""')}"`).join(' ')
+          return sql`SELECT items.threadId, items.id AS itemId, items.at, item_texts.text
+            FROM item_search JOIN items ON items.seq = item_search.rowid JOIN item_texts ON item_texts.seq = items.seq
+            WHERE ${sql.and([
+              sql`item_search MATCH ${all}`,
+              ...short.map((word) => sql`instr(lower(item_texts.text), lower(${word})) > 0`),
+            ])}
+            ORDER BY item_search.rowid DESC LIMIT 50`.pipe(Effect.flatMap(decodeFound), Effect.orDie)
+        },
+        settings: sql`SELECT key, value FROM settings`.pipe(Effect.flatMap(decodeSettings), Effect.orDie),
+        saveSetting: (key, value) =>
+          sql`INSERT INTO settings ${sql.insert({ key, value })}
+            ON CONFLICT (key) DO UPDATE SET value = excluded.value`.pipe(Effect.asVoid, Effect.orDie),
       })
     }),
   )

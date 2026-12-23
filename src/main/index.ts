@@ -20,8 +20,12 @@ import {
   type UtilityProcess,
   utilityProcess,
 } from 'electron'
+import type { ThreadId } from '../shared/domain.ts'
+import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
+import { makeAttention } from './attention.ts'
 import icon from './icon.png?asset'
 import trayIcon from './trayIcon.png?asset'
+import trayIconDot from './trayIconDot.png?asset'
 
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
 const ORIGIN = 'app://ui'
@@ -49,8 +53,10 @@ const startBackend = () => {
     },
   )
   backend = child
+  child.on('message', attention.receive)
   child.on('exit', (code) => {
     backend = null
+    attention.reset()
     if (quitting) return
     const now = Date.now()
     crashes.push(now)
@@ -116,30 +122,51 @@ const showWindow = () => {
     if (isHidden()) return
     // Hiding the Dock icon may have brought Electron's own back.
     app.dock?.setIcon(icon)
+    showWaiting()
     app.focus({ steal: true })
     window?.focus()
   })
 }
 
-const showSettings = () => {
+const showPage = (channel: 'open-settings' | 'open-thread', ...args: ReadonlyArray<string>) => {
   showWindow()
   const page = window?.webContents
   // A page that has yet to load would miss it.
-  if (page?.isLoading() || page?.isCrashed()) page.once('did-finish-load', () => page.send('open-settings'))
-  else page?.send('open-settings')
+  if (page?.isLoading() || page?.isCrashed()) page.once('did-finish-load', () => page.send(channel, ...args))
+  else page?.send(channel, ...args)
 }
+const showSettings = () => showPage('open-settings')
 const SETTINGS = { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: showSettings }
 
-const addTray = () => {
-  const image = nativeImage.createFromBuffer(readFileSync(trayIcon), { scaleFactor: 2 })
+let waiting = 0
+/** On the Dock icon and the one in the menu bar. */
+const showWaiting = () => {
+  app.dock?.setBadge(waiting === 0 ? '' : String(waiting))
+  tray?.setImage(trayImage())
+}
+const attention = makeAttention({
+  openThread: (id: ThreadId) => showPage('open-thread', id),
+  answer: (answer) => backend?.postMessage(answer),
+  onWaiting: (count) => {
+    waiting = count
+    showWaiting()
+  },
+})
+
+const trayImage = () => {
+  const image = nativeImage.createFromBuffer(readFileSync(waiting === 0 ? trayIcon : trayIconDot), { scaleFactor: 2 })
   // Black or white, as the menu bar needs.
   image.setTemplateImage(true)
-  tray = new Tray(image)
+  return image
+}
+const addTray = () => {
+  tray = new Tray(trayImage())
   tray.setToolTip('Hearthside')
   tray.on('click', showWindow)
   tray.on('right-click', () =>
     tray?.popUpContextMenu(
       Menu.buildFromTemplate([
+        ...attention.menu(),
         { label: 'Open', click: showWindow },
         SETTINGS,
         { type: 'separator' },
@@ -294,11 +321,12 @@ ipcMain.handle('open-folder', async (event, path: string) => {
   return (await shell.openPath(folder)) || null
 })
 
-ipcMain.handle('item-menu', (event) => {
+ipcMain.handle('item-menu', (event, actions: ReadonlyArray<ItemAction>) => {
   const parent = window
   if (!isOurs(event) || !parent) return null
-  return new Promise<'rename' | null>((resolve) => {
-    Menu.buildFromTemplate([{ label: 'Rename', click: () => resolve('rename') }]).popup({
+  return new Promise<ItemAction | null>((resolve) => {
+    const items = actions.map((action) => ({ label: ITEM_ACTIONS[action], click: () => resolve(action) }))
+    Menu.buildFromTemplate(items).popup({
       window: parent,
       // Not at once: where the menu closes before the click is reported, that would lose the choice.
       callback: () => setTimeout(resolve, 100, null),
@@ -324,6 +352,7 @@ else {
     if (quitting) return
     event.preventDefault()
     quitting = true
+    attention.reset()
     void stopBackend().then(() => app.quit())
   })
   void app.whenReady().then(() => {

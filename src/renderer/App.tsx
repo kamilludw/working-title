@@ -1,11 +1,13 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useState } from 'react'
-import { isActive, type Project, type ProjectId, type Workspace } from '../shared/domain.ts'
+import { type ItemId, isActive, type Project, type ProjectId, type ThreadId, type Workspace } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
+import { ChatSearch } from './ChatSearch.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
 import { errorAtom, useCall } from './call.ts'
+import { inOrder, neighbour, nextNeeding } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { ProjectView } from './ProjectView.tsx'
 import { Panel } from './panels.tsx'
@@ -14,7 +16,18 @@ import { Sidebar } from './Sidebar.tsx'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
 import { UsageRefresh } from './Usage.tsx'
-import { openedAtom, panelAtom, placeAtom, sidebarAtom, terminalAtom, wideAtom } from './ui.ts'
+import {
+  groupsAtom,
+  openedAtom,
+  openedThreadAtom,
+  panelAtom,
+  placeAtom,
+  sidebarAtom,
+  targetAtom,
+  terminalAtom,
+  wideAtom,
+} from './ui.ts'
+import { useLooking } from './useLooking.ts'
 
 export const App = () => {
   const workspace = useAtomValue(workspaceAtom)
@@ -23,6 +36,10 @@ export const App = () => {
   /** Shown instead of the threads, unless null. */
   const [settings, setSettings] = useState<SettingsSection | null>(null)
   const [palette, setPalette] = useState(false)
+  const [searching, setSearching] = useState(false)
+  const openedThread = useAtomValue(openedThreadAtom)
+  const groups = useAtomValue(groupsAtom)
+  const setTarget = useAtomSet(targetAtom)
   const [error, setError] = useAtom(errorAtom)
   const place = useAtomValue(placeAtom)
   const panel = useAtomValue(panelAtom)
@@ -32,6 +49,24 @@ export const App = () => {
 
   // Whatever section is open already is fine.
   useEffect(() => window.bridge.onOpenSettings(() => setSettings((section) => section ?? 'codex')), [])
+
+  const openThread = (id: ThreadId | undefined) => {
+    if (id === undefined) return
+    setSettings(null)
+    setOpened(id)
+  }
+  useEffect(() => window.bridge.onOpenThread(openThread), [])
+  useLooking(settings === null ? (openedThread?.id ?? null) : null)
+
+  const archiveThread = (threadId: ThreadId, on: boolean) => {
+    if (on && threadId === opened) {
+      const others = inOrder(groups).filter((chat) => !chat.archived || chat.id === threadId)
+      const next = neighbour(others, threadId, 1)
+      setOpened(next && next.id !== threadId ? next.id : (openedThread?.projectId ?? null))
+    }
+    void call((client) => client('ArchiveThread', { threadId, on }))
+  }
+  const pinThread = (threadId: ThreadId, on: boolean) => void call((client) => client('PinThread', { threadId, on }))
 
   const addProject = async () => {
     const path = await window.bridge.pickFolder()
@@ -63,6 +98,46 @@ export const App = () => {
       ? [{ id: 'new-thread', title: 'New chat', keys: '⌘N', run: () => void createThread(place.projectId) }]
       : []),
     { id: 'add-project', title: 'Add project', keys: '⌘⇧O', run: () => void addProject() },
+    { id: 'search-chats', title: 'Search all chats', keys: '⌘⇧K', run: () => setSearching(true) },
+    {
+      id: 'next-needing',
+      title: 'Next chat that needs you',
+      keys: '⌘⇧A',
+      run: () => openThread(nextNeeding(AsyncResult.isSuccess(workspace) ? workspace.value.threads : [], opened)),
+    },
+    {
+      id: 'next-chat',
+      title: 'Next chat',
+      keys: '⌘⌥↓',
+      run: () => openThread(neighbour(inOrder(groups), opened, 1)?.id),
+    },
+    {
+      id: 'previous-chat',
+      title: 'Previous chat',
+      keys: '⌘⌥↑',
+      run: () => openThread(neighbour(inOrder(groups), opened, -1)?.id),
+    },
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((nth) => ({
+      id: `chat-${nth}`,
+      title: `Chat ${nth}`,
+      keys: `⌘${nth}`,
+      hidden: true,
+      run: () => openThread(inOrder(groups)[nth - 1]?.id),
+    })),
+    ...(openedThread
+      ? [
+          {
+            id: 'pin',
+            title: openedThread.pinned ? 'Unpin this chat' : 'Pin this chat',
+            run: () => pinThread(openedThread.id, !openedThread.pinned),
+          },
+          {
+            id: 'archive',
+            title: openedThread.archived ? 'Bring this chat back' : 'Archive this chat',
+            run: () => archiveThread(openedThread.id, !openedThread.archived),
+          },
+        ]
+      : []),
   ])
 
   if (AsyncResult.isFailure(workspace))
@@ -96,7 +171,6 @@ export const App = () => {
         sidebar && (
           <Sidebar
             accounts={accounts}
-            projects={projects}
             threads={threads}
             selected={opened}
             onSelect={setOpened}
@@ -107,6 +181,8 @@ export const App = () => {
             onOpenFolder={openFolder}
             onRenameThread={(threadId, title) => void call((client) => client('RenameThread', { threadId, title }))}
             onRenameProject={renameProject}
+            onPinThread={pinThread}
+            onArchiveThread={archiveThread}
             onDeleteThread={(threadId) => void call((client) => client('DeleteThread', { threadId }))}
             onDeleteProject={deleteProject}
           />
@@ -149,6 +225,15 @@ export const App = () => {
         {settings === null && place && terminal && <TerminalPanel place={place} />}
       </div>
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
+      {searching && (
+        <ChatSearch
+          onOpen={(threadId: ThreadId, itemId: ItemId) => {
+            setTarget({ threadId, itemId })
+            openThread(threadId)
+          }}
+          onClose={() => setSearching(false)}
+        />
+      )}
     </div>
   )
 }

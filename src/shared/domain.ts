@@ -123,7 +123,8 @@ export const ThreadState = Schema.Union([
   Schema.TaggedStruct('Idle', {}),
   Schema.TaggedStruct('Starting', {}),
   Schema.TaggedStruct('Running', {}),
-  Schema.TaggedStruct('AwaitingApproval', {}),
+  /** `since`, in milliseconds, is when it first had a question. `approvalId` is the oldest one still open. */
+  Schema.TaggedStruct('AwaitingApproval', { since: Schema.Number, approvalId: ApprovalId }),
   Schema.TaggedStruct('Failed', { reason: Schema.String }),
 ])
 export type ThreadState = typeof ThreadState.Type
@@ -160,6 +161,12 @@ export const Thread = Schema.Struct({
   /** Null when it works in the project's folder. */
   worktree: Schema.NullOr(Worktree),
   title: Schema.String,
+  /** Kept above the others of its project. */
+  pinned: Schema.Boolean,
+  /** Out of the way, with its agent stopped, until the next message. */
+  archived: Schema.Boolean,
+  /** When it finished, in milliseconds, if the user hasn't looked since. */
+  unread: Schema.NullOr(Schema.Number),
   state: ThreadState,
 })
 export type Thread = typeof Thread.Type

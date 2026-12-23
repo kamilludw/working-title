@@ -1,0 +1,137 @@
+import { Effect, Layer, Option, Stream } from 'effect'
+import type { Thread, ThreadId, Workspace } from '../shared/domain.ts'
+import type { Answer, BusyChat, ToMain } from '../shared/host.ts'
+import type { Transcript } from '../shared/transcript.ts'
+import { Preferences } from './Preferences.ts'
+import { Threads } from './Threads.ts'
+
+const LONGEST = 180
+
+/** The end of a reply as plain text: that is where agents say how it went, or what they want to know. */
+export const lastWords = (markdown: string) => {
+  const paragraphs = markdown.split(/\n\s*\n/).filter((paragraph) => /[\p{L}\p{N}]/u.test(paragraph))
+  const text = (paragraphs.at(-1) ?? '')
+    .replace(/^\s*```.*$/gm, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*(?:#+|>|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (text.length <= LONGEST) return text
+  const end = text.slice(-LONGEST)
+  return `…${end.slice(end.indexOf(' ') + 1)}`
+}
+
+/** What there is to tell about a thread. The same key means the same news. Null when there is nothing. */
+const newsIn = ({ archived, state, unread }: Thread) => {
+  if (archived) return null
+  if (state._tag === 'AwaitingApproval') return `question ${state.approvalId}`
+  return unread === null ? null : `finished ${unread}`
+}
+
+export const busyChats = (threads: ReadonlyArray<Thread>): ReadonlyArray<BusyChat> => {
+  const chat = ({ id, title }: Thread, needsYou: boolean): BusyChat => ({ threadId: id, title, needsYou })
+  const waiting = threads.flatMap((thread) =>
+    thread.state._tag === 'AwaitingApproval' ? [{ thread, ...thread.state }] : [],
+  )
+  return [
+    ...waiting.sort((a, b) => a.since - b.since).map(({ thread }) => chat(thread, true)),
+    ...threads
+      .filter(({ state }) => state._tag === 'Starting' || state._tag === 'Running')
+      .map((thread) => chat(thread, false)),
+  ]
+}
+
+const notification = (thread: Thread, { approvals, items }: Transcript, sound: boolean): ToMain => {
+  const about = { _tag: 'Notify', threadId: thread.id, title: thread.title, sound } as const
+  const { state } = thread
+  if (state._tag === 'AwaitingApproval') {
+    const approval = approvals.find(({ id }) => id === state.approvalId)
+    if (!approval) return { ...about, body: 'Needs an answer.', approvalId: null }
+    const { detail, id, options, title } = approval
+    return {
+      ...about,
+      body: [title, detail].filter(Boolean).join('\n').slice(0, LONGEST),
+      approvalId: options.includes('accept') && options.includes('decline') ? id : null,
+    }
+  }
+  const reply = items.findLast(({ content }) => content._tag === 'AgentMessage')?.content
+  const said = reply?._tag === 'AgentMessage' ? lastWords(reply.text) : ''
+  return { ...about, body: state._tag === 'Failed' ? state.reason : said || 'Finished.', approvalId: null }
+}
+
+/** The side of the main process that the backend talks to. */
+export interface MainPort {
+  readonly postMessage: (message: ToMain) => void
+  readonly on: (event: 'message', listener: (event: { readonly data: unknown }) => void) => unknown
+  readonly off: (event: 'message', listener: (event: { readonly data: unknown }) => void) => unknown
+}
+
+/** Tells the main process which chats are busy, and what the user should hear about. */
+export const layer = (main: MainPort) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const preferences = yield* Preferences
+      /** The news of each thread that has been dealt with. */
+      const told = new Map<ThreadId, string>()
+      let busy = ''
+
+      const tellBusy = (all: ReadonlyArray<Thread>) => {
+        const chats = busyChats(all)
+        const next = JSON.stringify(chats)
+        if (next !== busy) main.postMessage({ _tag: 'BusyChats', chats })
+        busy = next
+      }
+
+      const announce = Effect.fnUntraced(function* (thread: Thread) {
+        const news = newsIn(thread)
+        if (news === (told.get(thread.id) ?? null)) return
+        if (news === null) {
+          told.delete(thread.id)
+          return main.postMessage({ _tag: 'Withdraw', threadId: thread.id })
+        }
+        told.set(thread.id, news)
+        const { finished, needsYou, sound } = (yield* preferences.current).notifications
+        const isWanted = thread.state._tag === 'AwaitingApproval' ? needsYou : finished
+        if (!isWanted || threads.isLookedAt(thread.id)) return
+        // Deleted since, perhaps.
+        const first = yield* Effect.option(Stream.runHead(threads.watch(thread.id)))
+        const snapshot = Option.getOrUndefined(Option.flatten(first))
+        if (snapshot?._tag === 'Snapshot') main.postMessage(notification(thread, snapshot, sound))
+      })
+
+      const onWorkspace = Effect.fnUntraced(function* ({ threads: all }: Workspace, index: number) {
+        tellBusy(all)
+        // What was unread when the app was closed is no news.
+        if (index === 0) {
+          for (const thread of all) {
+            const news = newsIn(thread)
+            if (news !== null) told.set(thread.id, news)
+          }
+          return
+        }
+        const present = new Set(all.map(({ id }) => id))
+        for (const threadId of told.keys())
+          if (!present.has(threadId)) {
+            told.delete(threadId)
+            main.postMessage({ _tag: 'Withdraw', threadId })
+          }
+        yield* Effect.forEach(all, announce, { discard: true })
+      })
+
+      yield* threads.workspace.pipe(Stream.mapEffect(onWorkspace), Stream.runDrain, Effect.forkScoped)
+
+      const run = Effect.runForkWith(yield* Effect.context())
+      const onMessage = ({ data }: { readonly data: unknown }) => {
+        const answer = data as Answer | string
+        if (typeof answer === 'string' || answer._tag !== 'Answer') return
+        // The question may have been answered in the window meanwhile.
+        run(Effect.ignore(threads.respond(answer.threadId, answer.approvalId, answer.decision)))
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => main.on('message', onMessage)),
+        () => Effect.sync(() => main.off('message', onMessage)),
+      )
+    }),
+  )

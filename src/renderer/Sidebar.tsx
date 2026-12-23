@@ -1,27 +1,41 @@
-import { type MouseEvent, useRef, useState } from 'react'
+import { useAtom, useAtomValue } from '@effect/atom-react'
+import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import type { Account, Project, ProjectId, Thread, ThreadId, ThreadState } from '../shared/domain.ts'
+import type { ItemAction } from '../shared/menu.ts'
+import { needsFilter } from './chats.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
 import { UsageList } from './Usage.tsx'
+import { closedProjectsAtom, filterAtom, groupsAtom, openArchivesAtom } from './ui.ts'
 
-const STATUS: Record<ThreadState['_tag'], { readonly label: string; readonly className: string } | null> = {
+interface Status {
+  readonly label: string
+  readonly className: string
+}
+const STATUS: Record<ThreadState['_tag'], Status | null> = {
   Idle: null,
   Starting: { label: 'Starting', className: 'bg-muted' },
   Running: { label: 'Working', className: 'bg-accent' },
   AwaitingApproval: { label: 'Needs you', className: 'bg-warn' },
   Failed: { label: 'Failed', className: 'bg-bad' },
 }
-/** A dot that takes its place even when there is nothing to say, so that the sidebar's width doesn't jump. */
-const Status = ({ state }: { readonly state: ThreadState['_tag'] }) => {
-  const status = STATUS[state]
-  return (
-    <span className={`size-2 shrink-0 rounded-full ${status?.className ?? ''}`} title={status?.label}>
-      <span className="sr-only">{status?.label}</span>
-    </span>
-  )
+const UNREAD: Status = { label: 'Unread', className: 'bg-text' }
+const statusOf = ({ state, unread }: Thread) => STATUS[state._tag] ?? (unread === null ? null : UNREAD)
+
+/** What a closed project tells about its threads. */
+const statusOfAll = (threads: ReadonlyArray<Thread>) => {
+  if (threads.some(({ state }) => state._tag === 'AwaitingApproval')) return STATUS.AwaitingApproval
+  return threads.some(({ unread }) => unread !== null) ? UNREAD : null
 }
+
+/** A dot that takes its place even when there is nothing to say, so that the sidebar's width doesn't jump. */
+const StatusDot = ({ status }: { readonly status: Status | null }) => (
+  <span className={`size-2 shrink-0 rounded-full ${status?.className ?? ''}`} title={status?.label}>
+    <span className="sr-only">{status?.label}</span>
+  </span>
+)
 
 const DeleteButton = (props: { readonly name: string; readonly onClick: (event: MouseEvent<HTMLElement>) => void }) => (
   <IconButton
@@ -43,14 +57,20 @@ const RenameButton = (props: { readonly name: string; readonly onClick: () => vo
 )
 
 /** Whether the name is being edited, which the right-click menu and the rename button start. */
-const useRename = (save: (name: string) => void) => {
+const useRename = (
+  save: (name: string) => void,
+  others: Partial<Record<Exclude<ItemAction, 'rename'>, () => void>> = {},
+) => {
   const [renaming, setRenaming] = useState(false)
   return {
     renaming,
     onStart: () => setRenaming(true),
     onContextMenu: async (event: MouseEvent) => {
       event.preventDefault()
-      if ((await window.bridge.itemMenu()) === 'rename') setRenaming(true)
+      const actions = Object.keys(others) as ReadonlyArray<keyof typeof others>
+      const chosen = await window.bridge.itemMenu(['rename', ...actions])
+      if (chosen === 'rename') setRenaming(true)
+      else if (chosen !== null) others[chosen]?.()
     },
     onDone: (name: string | null) => {
       setRenaming(false)
@@ -64,11 +84,21 @@ const ThreadRow = (props: {
   readonly selected: boolean
   readonly onSelect: () => void
   readonly onRename: (title: string) => void
+  readonly onPin: (on: boolean) => void
+  readonly onArchive: (on: boolean) => void
   readonly onDelete: () => void
 }) => {
-  const { thread } = props
+  const { onArchive, onPin, thread } = props
   const select = useRef<HTMLButtonElement>(null)
-  const { renaming, onContextMenu, onDone, onStart } = useRename(props.onRename)
+  const { renaming, onContextMenu, onDone, onStart } = useRename(
+    props.onRename,
+    thread.archived
+      ? { unarchive: () => onArchive(false) }
+      : {
+          ...(thread.pinned ? { unpin: () => onPin(false) } : { pin: () => onPin(true) }),
+          archive: () => onArchive(true),
+        },
+  )
   return (
     <li
       data-selected={props.selected}
@@ -85,8 +115,13 @@ const ThreadRow = (props: {
           onContextMenu={onContextMenu}
         >
           <ProviderIcon provider={thread.provider} />
-          <span className="flex-1 truncate">{thread.title}</span>
-          <Status state={thread.state._tag} />
+          <span
+            data-text={thread.title}
+            className={`steady flex-1 truncate ${thread.unread === null ? '' : 'font-semibold'}`}
+          >
+            {thread.title}
+          </span>
+          <StatusDot status={statusOf(thread)} />
         </button>
         {renaming && (
           <div className="absolute inset-0 flex items-center gap-2 pl-2">
@@ -95,6 +130,16 @@ const ThreadRow = (props: {
           </div>
         )}
       </div>
+      {thread.archived ? (
+        <IconButton icon="unarchive" label={`Bring back ${thread.title}`} onClick={() => onArchive(false)} />
+      ) : (
+        <IconButton
+          icon="pin"
+          label={thread.pinned ? `Unpin ${thread.title}` : `Pin ${thread.title}`}
+          filled={thread.pinned}
+          onClick={() => onPin(!thread.pinned)}
+        />
+      )}
       <RenameButton name={thread.title} onClick={onStart} />
       <DeleteButton
         name={thread.title}
@@ -111,7 +156,7 @@ const ThreadRow = (props: {
 const ProjectHeader = (props: {
   readonly project: Project
   readonly open: boolean
-  readonly needsYou: boolean
+  readonly status: Status | null
   readonly selected: boolean
   readonly onSelect: () => void
   readonly onToggle: () => void
@@ -147,7 +192,7 @@ const ProjectHeader = (props: {
           onContextMenu={onContextMenu}
         >
           <span className="flex-1 truncate">{project.name}</span>
-          <Status state={props.needsYou ? 'AwaitingApproval' : 'Idle'} />
+          <StatusDot status={props.status} />
         </button>
         {renaming && (
           <div className="absolute inset-0 flex">
@@ -163,12 +208,14 @@ const ProjectHeader = (props: {
   )
 }
 
-const COLLAPSED = 'collapsed-projects'
-const loadCollapsed = (): ReadonlyArray<string> => JSON.parse(localStorage.getItem(COLLAPSED) ?? '[]')
+/** Changes whether `id` is one of them. */
+const withOr = (ids: ReadonlyArray<ProjectId>, id: ProjectId, on: boolean) => [
+  ...ids.filter((other) => other !== id),
+  ...(on ? [id] : []),
+]
 
 export const Sidebar = (props: {
   readonly accounts: ReadonlyArray<Account>
-  readonly projects: ReadonlyArray<Project>
   readonly threads: ReadonlyArray<Thread>
   readonly selected: ThreadId | ProjectId | null
   readonly onSelect: (id: ThreadId) => void
@@ -179,66 +226,109 @@ export const Sidebar = (props: {
   readonly onOpenFolder: (project: Project) => void
   readonly onRenameThread: (id: ThreadId, title: string) => void
   readonly onRenameProject: (id: ProjectId, name: string) => void
+  readonly onPinThread: (id: ThreadId, on: boolean) => void
+  readonly onArchiveThread: (id: ThreadId, on: boolean) => void
   readonly onDeleteThread: (id: ThreadId) => void
   /** Resolves to whether it was deleted. */
   readonly onDeleteProject: (project: Project) => Promise<boolean>
 }) => {
-  const [collapsed, setCollapsed] = useState(loadCollapsed)
+  const groups = useAtomValue(groupsAtom)
+  const [closed, setClosed] = useAtom(closedProjectsAtom)
+  const [openArchives, setOpenArchives] = useAtom(openArchivesAtom)
+  const [filter, setFilter] = useAtom(filterAtom)
   const addProject = useRef<HTMLButtonElement>(null)
-  const collapse = (id: ProjectId, value: boolean) => {
-    const next = [...collapsed.filter((other) => other !== id), ...(value ? [id] : [])]
-    setCollapsed(next)
-    localStorage.setItem(COLLAPSED, JSON.stringify(next))
+  const frame = useRef<HTMLElement>(null)
+  /** While filtering, or it would get narrower with every letter. */
+  const [width, setWidth] = useState<number | null>(null)
+  const changeFilter = (next: string) => {
+    if (next === '') setWidth(null)
+    else if (width === null) setWidth(frame.current?.getBoundingClientRect().width ?? null)
+    setFilter(next)
   }
+  const isFilterable = needsFilter(props.threads)
+  // Unseen, it would still decide what the next chat is.
+  useEffect(() => {
+    if (isFilterable) return () => setFilter('')
+    setWidth(null)
+  }, [isFilterable, setFilter])
+  const collapse = (id: ProjectId, value: boolean) => setClosed(withOr(closed, id, value))
+  const row = (thread: Thread) => (
+    <ThreadRow
+      key={thread.id}
+      thread={thread}
+      selected={thread.id === props.selected}
+      onSelect={() => props.onSelect(thread.id)}
+      onRename={(title) => props.onRenameThread(thread.id, title)}
+      onPin={(on) => props.onPinThread(thread.id, on)}
+      onArchive={(on) => props.onArchiveThread(thread.id, on)}
+      onDelete={() => props.onDeleteThread(thread.id)}
+    />
+  )
   return (
     <SidebarFrame
+      ref={frame}
       aria-label="Threads"
+      style={width === null ? undefined : { minWidth: `min(${width}px, 40vw)` }}
       // Deleting moves the focus, so a key held down too long would press the next button.
       onKeyDown={(event) => event.repeat && event.key === 'Enter' && event.preventDefault()}
     >
+      {isFilterable && (
+        <div className="px-2 pb-2">
+          <input
+            aria-label="Filter chats"
+            placeholder="Filter chats"
+            // Its usual size would widen the sidebar.
+            size={1}
+            className="w-full rounded border border-line bg-bg px-2 py-0.5"
+            value={filter}
+            onChange={({ target }) => changeFilter(target.value)}
+            onKeyDown={({ key, nativeEvent }) => key === 'Escape' && !nativeEvent.isComposing && changeFilter('')}
+          />
+        </div>
+      )}
       <div className="relative flex-1 overflow-y-auto px-2">
-        {props.projects.map((project) => {
-          const threads = props.threads.filter((thread) => thread.projectId === project.id)
-          const open = !collapsed.includes(project.id)
-          return (
-            <section key={project.id} aria-label={project.name}>
-              <ProjectHeader
-                project={project}
-                open={open}
-                needsYou={!open && threads.some((thread) => thread.state._tag === 'AwaitingApproval')}
-                selected={project.id === props.selected}
-                onSelect={() => props.onSelectProject(project.id)}
-                onToggle={() => collapse(project.id, open)}
-                onCreateThread={() => {
-                  collapse(project.id, false)
-                  props.onCreateThread(project.id)
-                }}
-                onOpenFolder={() => props.onOpenFolder(project)}
-                onRename={(name) => props.onRenameProject(project.id, name)}
-                onDelete={async ({ currentTarget }) => {
-                  if (!(await props.onDeleteProject(project))) return
-                  // Unless the user has already moved on.
-                  const { activeElement, body } = document
-                  if (activeElement === body || activeElement === currentTarget) addProject.current?.focus()
-                }}
-              />
-              {open && (
-                <ul>
-                  {threads.map((thread) => (
-                    <ThreadRow
-                      key={thread.id}
-                      thread={thread}
-                      selected={thread.id === props.selected}
-                      onSelect={() => props.onSelect(thread.id)}
-                      onRename={(title) => props.onRenameThread(thread.id, title)}
-                      onDelete={() => props.onDeleteThread(thread.id)}
-                    />
-                  ))}
-                </ul>
-              )}
-            </section>
-          )
-        })}
+        {groups.length === 0 && filter !== '' && <p className="px-2 text-muted">Nothing found.</p>}
+        {groups.map(({ archived, archiveOpen, open, project, threads }) => (
+          <section key={project.id} aria-label={project.name}>
+            <ProjectHeader
+              project={project}
+              open={open}
+              status={open ? null : statusOfAll(threads)}
+              selected={project.id === props.selected}
+              onSelect={() => props.onSelectProject(project.id)}
+              onToggle={() => collapse(project.id, open)}
+              onCreateThread={() => {
+                collapse(project.id, false)
+                // It would hide the new one.
+                changeFilter('')
+                props.onCreateThread(project.id)
+              }}
+              onOpenFolder={() => props.onOpenFolder(project)}
+              onRename={(name) => props.onRenameProject(project.id, name)}
+              onDelete={async ({ currentTarget }) => {
+                if (!(await props.onDeleteProject(project))) return
+                // Unless the user has already moved on.
+                const { activeElement, body } = document
+                if (activeElement === body || activeElement === currentTarget) addProject.current?.focus()
+              }}
+            />
+            {open && <ul>{threads.map(row)}</ul>}
+            {open && archived.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  aria-expanded={archiveOpen}
+                  className="flex w-full items-center gap-2 rounded py-1 pl-2 text-left text-xs text-muted hover:text-text"
+                  onClick={() => setOpenArchives(withOr(openArchives, project.id, !archiveOpen))}
+                >
+                  <Icon name="chevron" className={`transition-transform ${archiveOpen ? 'rotate-90' : ''}`} />
+                  Archived ({archived.length})
+                </button>
+                {archiveOpen && <ul aria-label="Archived">{archived.map(row)}</ul>}
+              </>
+            )}
+          </section>
+        ))}
       </div>
       <UsageList accounts={props.accounts} onOpen={props.onOpenSettings} />
       <div className="flex items-center gap-1 p-2">

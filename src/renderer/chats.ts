@@ -1,0 +1,63 @@
+import type { Project, ProjectId, Thread, ThreadId } from '../shared/domain.ts'
+
+/** A project as the sidebar shows it. */
+export interface Group {
+  readonly project: Project
+  readonly open: boolean
+  /** Pinned ones first; otherwise the newest are first and they never move. */
+  readonly threads: ReadonlyArray<Thread>
+  readonly archived: ReadonlyArray<Thread>
+  readonly archiveOpen: boolean
+}
+
+/** With fewer chats, looking is faster than typing. */
+export const needsFilter = (threads: ReadonlyArray<Thread>) => threads.filter(({ archived }) => !archived).length > 15
+
+/** A filter shows what it finds, also in projects that are closed, and nothing else. */
+export const arrange = (
+  { projects, threads }: { readonly projects: ReadonlyArray<Project>; readonly threads: ReadonlyArray<Thread> },
+  view: {
+    readonly closed: ReadonlyArray<ProjectId>
+    readonly openArchives: ReadonlyArray<ProjectId>
+    readonly filter: string
+  },
+): ReadonlyArray<Group> => {
+  const wanted = view.filter.trim().toLowerCase()
+  const isFiltered = wanted !== '' && needsFilter(threads)
+  const found = isFiltered ? threads.filter(({ title }) => title.toLowerCase().includes(wanted)) : threads
+  const groups = projects.map((project) => {
+    const own = found.filter(({ projectId }) => projectId === project.id)
+    const active = own.filter(({ archived }) => !archived)
+    return {
+      project,
+      open: isFiltered || !view.closed.includes(project.id),
+      threads: [...active.filter(({ pinned }) => pinned), ...active.filter(({ pinned }) => !pinned)],
+      archived: own.filter(({ archived }) => archived),
+      archiveOpen: isFiltered || view.openArchives.includes(project.id),
+    }
+  })
+  return isFiltered ? groups.filter(({ archived, threads }) => archived.length + threads.length > 0) : groups
+}
+
+/** The chats that can be seen in the sidebar, from top to bottom. */
+export const inOrder = (groups: ReadonlyArray<Group>) =>
+  groups.flatMap(({ archived, archiveOpen, open, threads }) =>
+    open ? [...threads, ...(archiveOpen ? archived : [])] : [],
+  )
+
+/** The chat `step` further than the open one, round the ends. */
+export const neighbour = (chats: ReadonlyArray<Thread>, opened: string | null, step: 1 | -1) => {
+  const at = chats.findIndex(({ id }) => id === opened)
+  if (at < 0) return chats.at(step === 1 ? 0 : -1)
+  return chats[(at + step + chats.length) % chats.length]
+}
+
+/** The chat that has waited longest for an answer, or else to be read. Never the open one, so that asking again goes on. */
+export const nextNeeding = (threads: ReadonlyArray<Thread>, opened: string | null): ThreadId | undefined => {
+  const others = threads.filter(({ archived, id }) => !archived && id !== opened)
+  const waiting = others.flatMap(({ id, state }) =>
+    state._tag === 'AwaitingApproval' ? [{ id, since: state.since }] : [],
+  )
+  const unread = others.flatMap(({ id, unread }) => (unread === null ? [] : [{ id, since: unread }]))
+  return (waiting.length > 0 ? waiting : unread).sort((a, b) => a.since - b.since)[0]?.id
+}

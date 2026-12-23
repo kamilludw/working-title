@@ -24,6 +24,7 @@ export const useAppCommands = (commands: ReadonlyArray<AppCommand>) => {
 }
 export const appCommands = () => [...registered].flatMap(({ current }) => current)
 
+const ARROWS: Record<string, string> = { ArrowDown: '↓', ArrowUp: '↑' }
 const isMac = navigator.platform.startsWith('Mac')
 
 /** Whether the pressed keys are `keys`. Elsewhere than on a Mac, Ctrl stands for ⌘. */
@@ -34,7 +35,7 @@ export const isPressed = (
 ) => {
   const key = keys.replace(/[⌘⇧⌥⌃]/g, '')
   // With ⌥ or ⇧ held, `key` is another character.
-  const pressed = /^(?:Key|Digit)(.)$/.exec(event.code)?.[1] ?? event.key
+  const pressed = /^(?:Key|Digit)(.)$/.exec(event.code)?.[1] ?? ARROWS[event.key] ?? event.key
   return (
     (mac ? event.metaKey : event.ctrlKey) === keys.includes('⌘') &&
     (!mac || event.ctrlKey === keys.includes('⌃')) &&

@@ -1,6 +1,7 @@
 import { AsyncResult, Atom } from 'effect/reactivity'
-import type { Place, ProjectId, ThreadId } from '../shared/domain.ts'
+import type { ItemId, Place, ProjectId, ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
+import { arrange } from './chats.ts'
 
 const read = <A>(key: string, otherwise: A): A => {
   try {
@@ -34,6 +35,25 @@ export const sidebarAtom = saved('sidebar', true)
 
 /** An unsent message, kept while other threads are open. */
 export const draftAtom = Atom.family((threadId: ThreadId) => saved(`draft-${threadId}`, ''))
+
+/** The item that the open thread has yet to scroll to. */
+export const targetAtom = Atom.make<{ readonly threadId: ThreadId; readonly itemId: ItemId } | null>(null).pipe(
+  Atom.keepAlive,
+)
+
+const NONE: ReadonlyArray<ProjectId> = []
+/** Projects whose threads the sidebar hides, and those whose archived ones it shows. */
+export const closedProjectsAtom = saved('collapsed-projects', NONE)
+export const openArchivesAtom = saved('open-archives', NONE)
+/** What the user typed to find a thread in the sidebar. */
+export const filterAtom = Atom.make('').pipe(Atom.keepAlive)
+
+/** What is in the sidebar. */
+export const groupsAtom = Atom.make((get) => {
+  const workspace = get(workspaceAtom)
+  const view = { closed: get(closedProjectsAtom), openArchives: get(openArchivesAtom), filter: get(filterAtom) }
+  return AsyncResult.isSuccess(workspace) ? arrange(workspace.value, view) : []
+})
 
 export const openedThreadAtom = Atom.make((get) => {
   const workspace = get(workspaceAtom)

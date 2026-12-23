@@ -1,0 +1,267 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { assert, describe, it } from '@effect/vitest'
+import { Context, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
+import { Accounts } from '../src/backend/Accounts.ts'
+import * as Announcements from '../src/backend/Announcements.ts'
+import * as fakeDriver from '../src/backend/fakeDriver.ts'
+import { Memory } from '../src/backend/Memory.ts'
+import { Preferences } from '../src/backend/Preferences.ts'
+import { Store } from '../src/backend/Store.ts'
+import { snippetOf, wordsIn } from '../src/backend/search.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import { type Thread, ThreadId } from '../src/shared/domain.ts'
+import type { Answer, ToMain } from '../src/shared/host.ts'
+
+const setup = Effect.gen(function* () {
+  const dir = yield* Effect.acquireRelease(
+    Effect.sync(() => mkdtempSync(join(tmpdir(), 'attention-'))),
+    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+  )
+  const launch = Effect.gen(function* () {
+    const said: Array<ToMain> = []
+    const listeners = new Set<(event: { readonly data: unknown }) => void>()
+    const main: Announcements.MainPort = {
+      postMessage: (message) => said.push(message),
+      on: (_, listener) => listeners.add(listener),
+      off: (_, listener) => listeners.delete(listener),
+    }
+    const scope = yield* Scope.make()
+    const context = yield* Layer.buildWithScope(
+      Layer.fresh(
+        Announcements.layer(main).pipe(
+          Layer.provideMerge(Threads.layer),
+          Layer.provideMerge(Preferences.layer),
+          Layer.provide(Accounts.layer(join(dir, 'accounts'))),
+          Layer.provide(fakeDriver.layer),
+          Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+          Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
+        ),
+      ),
+      scope,
+    )
+    const threads = Context.get(context, Threads)
+    const until = (is: () => boolean) =>
+      Effect.sync(is).pipe(
+        Effect.flatMap((done) => (done ? Effect.void : Effect.fail('not yet' as const))),
+        Effect.eventually,
+        Effect.timeout('5 seconds'),
+      )
+    const threadOf = (id: ThreadId) =>
+      Stream.runHead(threads.workspace).pipe(
+        Effect.map((all) => Option.getOrThrow(all).threads.find((thread) => thread.id === id)),
+      )
+    return {
+      threads,
+      preferences: Context.get(context, Preferences),
+      store: Context.get(context, Store),
+      /** Without the lists of busy chats. */
+      news: () => said.filter(({ _tag }) => _tag !== 'BusyChats'),
+      busy: () => said.findLast(({ _tag }) => _tag === 'BusyChats'),
+      answer: (answer: Answer) => {
+        for (const listener of listeners) listener({ data: answer })
+      },
+      until,
+      threadOf,
+      idle: (id: ThreadId) =>
+        threads.workspace.pipe(
+          Stream.takeUntil(({ threads }) => threads.find((thread) => thread.id === id)?.state._tag === 'Idle'),
+          Stream.runDrain,
+        ),
+      newThread: Effect.gen(function* () {
+        const { id } = yield* threads.addProject(dir)
+        return (yield* threads.createThread(id)).id
+      }),
+      quit: Scope.close(scope, Exit.void),
+    }
+  })
+  return { dir, launch }
+})
+
+describe('what the user hears about', () => {
+  it.live('is a chat that finished out of sight, until it is opened', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const first = yield* launch
+      const id = yield* first.newThread
+      yield* first.threads.look(id)
+      yield* first.threads.sendTurn(id, 'seen')
+      yield* first.idle(id)
+      assert.isNull((yield* first.threadOf(id))?.unread)
+
+      yield* first.threads.look(null)
+      yield* first.threads.sendTurn(id, 'unseen')
+      yield* first.until(() => first.news().length > 0)
+      assert.deepStrictEqual(first.news(), [
+        { _tag: 'Notify', threadId: id, title: 'seen', body: 'Echo: unseen', sound: false, approvalId: null },
+      ])
+      assert.isNumber((yield* first.threadOf(id))?.unread)
+      yield* first.quit
+
+      const next = yield* launch
+      assert.isNumber((yield* next.threadOf(id))?.unread)
+      yield* next.threads.look(id)
+      yield* next.until(() => next.news().length > 0)
+      // Nothing about what was unread already.
+      assert.deepStrictEqual(next.news(), [{ _tag: 'Withdraw', threadId: id }])
+      assert.isNull((yield* next.threadOf(id))?.unread)
+    }),
+  )
+
+  it.live('is a question, which the notification can answer', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const { answer, busy, news, newThread, threads, until } = yield* launch
+      const threadId = yield* newThread
+      yield* threads.sendTurn(threadId, 'approve this')
+      yield* until(() => news().length > 0)
+      const [asked] = news()
+      assert.deepInclude(asked, { title: 'approve this', body: 'Run this command?\nmake test' })
+      assert.deepStrictEqual(busy(), {
+        _tag: 'BusyChats',
+        chats: [{ threadId, title: 'approve this', needsYou: true }],
+      })
+      if (asked?._tag !== 'Notify' || asked.approvalId === null) return assert.fail('no answers')
+      answer({ _tag: 'Answer', threadId, approvalId: asked.approvalId, decision: 'decline' })
+      yield* until(() => news().length === 3)
+      assert.deepStrictEqual(news()[1], { _tag: 'Withdraw', threadId })
+      assert.deepInclude(news()[2], { body: 'You chose decline' })
+      assert.deepStrictEqual(busy(), { _tag: 'BusyChats', chats: [] })
+      // Too late.
+      answer({ _tag: 'Answer', threadId, approvalId: asked.approvalId, decision: 'accept' })
+      yield* threads.deleteThread(threadId)
+      yield* until(() => news().length === 4)
+      assert.deepStrictEqual(news()[3], { _tag: 'Withdraw', threadId })
+    }),
+  )
+
+  it.live('is only what they chose, and not a message stopped at once', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const first = yield* launch
+      yield* first.preferences.set({ notifications: { finished: false, needsYou: true, sound: true } })
+      yield* first.quit
+      const { idle, news, newThread, preferences, store, threadOf, threads, until } = yield* launch
+      const [stopped, quiet, crashed] = [yield* newThread, yield* newThread, yield* newThread]
+      yield* threads.sendTurn(stopped, 'wait')
+      yield* threads.workspace.pipe(
+        Stream.takeUntil((all) => all.threads.some(({ state }) => state._tag === 'Running')),
+        Stream.runDrain,
+      )
+      yield* threads.interrupt(stopped)
+      yield* idle(stopped)
+      assert.isNull((yield* threadOf(stopped))?.unread)
+
+      yield* threads.sendTurn(quiet, 'hello')
+      yield* idle(quiet)
+      assert.isNumber((yield* threadOf(quiet))?.unread)
+      // Until that has been passed over.
+      yield* Effect.sleep('100 millis')
+      assert.deepStrictEqual(news(), [])
+      yield* preferences.set({ notifications: { finished: true, needsYou: true, sound: true } })
+      yield* threads.sendTurn(crashed, 'crash')
+      yield* until(() => news().length > 0)
+      assert.deepInclude(news()[0], { threadId: crashed, body: 'The fake agent crashed.', sound: true })
+
+      // From a newer version, or nonsense.
+      yield* store.saveSetting('later', '{"a":1}')
+      yield* store.saveSetting('notifications', '{"sound":true,"finished":"maybe"}')
+      const next = yield* launch
+      assert.deepStrictEqual(yield* next.preferences.current, {
+        notifications: { finished: true, needsYou: true, sound: false },
+      })
+      yield* store.saveSetting('notifications', '{"sound":true}')
+      const last = yield* launch
+      assert.deepStrictEqual((yield* last.preferences.current).notifications, {
+        finished: true,
+        needsYou: true,
+        sound: true,
+      })
+    }),
+  )
+
+  it('is the end of a reply, without its markup', () => {
+    assert.strictEqual(
+      Announcements.lastWords('# Done\n\nLong story.\n\n- **All** `tests` pass, see [the PR](https://x.y/1)\n\n---\n'),
+      'All tests pass, see the PR',
+    )
+    assert.strictEqual(Announcements.lastWords('Run it:\n\n```sh\nmake snake_case\n```'), 'make snake_case')
+    const long = Announcements.lastWords(`${'word '.repeat(100)}end?`)
+    assert.match(long, /^…word .* end\?$/)
+    assert.isAtMost(long.length, 181)
+    assert.strictEqual(Announcements.lastWords(''), '')
+  })
+})
+
+describe('search', () => {
+  it.live('finds parts of words in what is there now, newest first', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { idle, newThread, store, threads } = yield* launch
+      const [a, b] = [yield* newThread, yield* newThread]
+      yield* threads.sendTurn(a, 'Fix ADPLAT-1234 in "useCall"')
+      yield* idle(a)
+      yield* threads.sendTurn(b, 'approve ADPLAT-1235')
+      const find = (query: string) => Effect.map(store.search(wordsIn(query)), (all) => all.map(({ text }) => text))
+      yield* threads.workspace.pipe(
+        Stream.takeUntil((all) => all.threads.some(({ state }) => state._tag === 'AwaitingApproval')),
+        Stream.runDrain,
+      )
+      assert.deepStrictEqual(yield* find('plat-123'), [
+        'approve ADPLAT-1235',
+        'Echo: Fix ADPLAT-1234 in "useCall"',
+        'Fix ADPLAT-1234 in "useCall"',
+      ])
+      assert.lengthOf(yield* find('usecall "'), 2)
+      assert.lengthOf(yield* find('fix 35'), 0)
+      assert.lengthOf(yield* find('NOT fix* OR'), 0)
+      assert.deepStrictEqual(yield* find('make'), ['make test'])
+      assert.deepStrictEqual([yield* find('an'), yield* find('  ')], [[], []])
+      const [hit] = yield* store.search(['approve'])
+      assert.isNumber(hit?.at)
+
+      // The same command again, with its result.
+      const { items } = yield* threads.watch(b).pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.map(([first]) => (first?._tag === 'Snapshot' ? first : { items: [] })),
+      )
+      const command = items.at(-1)
+      if (command?.content._tag !== 'Command') return assert.fail('no command')
+      const change = { path: 'src/kite.ts', kind: 'add', diff: 'balloon' } as const
+      yield* store.saveItems(b, [{ ...command, content: { _tag: 'FileChange', changes: [change] } }])
+      assert.lengthOf(yield* find('make'), 0)
+      assert.lengthOf(yield* find('kite'), 1)
+      assert.lengthOf(yield* find('balloon'), 0)
+      yield* threads.deleteThread(a)
+      assert.lengthOf(yield* find('usecall'), 0)
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      db.exec("INSERT INTO item_search (item_search) VALUES ('integrity-check')")
+      db.close()
+    }),
+  )
+
+  it('shows the words with what is around them', () => {
+    assert.strictEqual(snippetOf('  short\n\ntext ', ['text']), 'short text')
+    const text = `${'before '.repeat(20)}the Needle here${' after'.repeat(50)}`
+    assert.match(snippetOf(text, ['needle']), /^…before before the Needle here after/)
+    assert.strictEqual(snippetOf(`${'x'.repeat(100)}needle`, ['needle']), '…needle')
+  })
+})
+
+it('lists the chats that need the user first, in the order they began to wait', () => {
+  const thread = (id: string, state: Thread['state']) => ({ id: ThreadId.make(id), title: id, state }) as Thread
+  const waiting = (id: string, since: number) =>
+    thread(id, { _tag: 'AwaitingApproval', since, approvalId: 'a' } as Thread['state'])
+  assert.deepStrictEqual(
+    Announcements.busyChats([
+      thread('idle', { _tag: 'Idle' }),
+      thread('busy', { _tag: 'Running' }),
+      waiting('second', 2),
+      waiting('first', 1),
+    ]).map(({ title }) => title),
+    ['first', 'second', 'busy'],
+  )
+})

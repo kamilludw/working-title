@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react'
 
 /** Every icon in the app, except the agents' logos in `ProviderIcon`. Lines on a 16 × 16 grid. */
 const PATHS = {
+  bell: 'M4 11.5V7a4 4 0 018 0v4.5l1 1H3zM6.8 14.3h2.4',
   /** Points right. Turn it with `rotate-90` for down. */
   chevron: 'M6 3.5L10.5 8 6 12.5',
   close: 'M4 4l8 8M12 4l-8 8',
@@ -12,12 +13,15 @@ const PATHS = {
   gear: 'M8 5.8a2.2 2.2 0 100 4.4 2.2 2.2 0 000-4.4zM8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6L5 5M11 11l1.4 1.4M12.4 3.6L11 5M5 11l-1.4 1.4',
   laptop: 'M3.5 3.5h9V10h-9zM1.8 12.5h12.4',
   pencil: 'M10.8 2.7l2.5 2.5-7.8 7.8-3.2.7.7-3.2zM9.2 4.3l2.5 2.5',
+  pin: 'M5 2h6M6.3 2v4.3L4.2 9h7.6L9.7 6.3V2M8 9v5',
   plus: 'M8 3v10M3 8h10',
   pullRequest:
     'M4.5 5.7v4.6M4.5 2.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM4.5 10.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM11.5 10.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM11.5 10.3V6a2 2 0 00-2-2H7.8M9.3 2.3L7.6 4l1.7 1.7',
   shield: 'M8 1.8l5 1.9v3.8c0 3.2-2 5.5-5 6.7-3-1.2-5-3.5-5-6.7V3.7zM5.8 7.9l1.6 1.6 2.9-3.1',
   shrink: 'M13.5 6.5h-4v-4M9.5 6.5L14 2M2.5 9.5h4v4M6.5 9.5L2 14',
   terminal: 'M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10h3',
+  /** Out of a box. */
+  unarchive: 'M5 6.5H2.5v7h11v-7H11M8 10.5v-8M5.5 5L8 2.5 10.5 5',
   trash: 'M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.8v4M9.4 6.8v4',
 }
 export type IconName = keyof typeof PATHS
@@ -40,14 +44,18 @@ export const Icon = ({ className = '', name }: { readonly name: IconName; readon
 export const IconButton = ({
   icon,
   label,
+  filled = false,
   ...button
-}: { readonly icon: IconName; readonly label: string } & Omit<ComponentProps<'button'>, 'children' | 'className'>) => (
+}: { readonly icon: IconName; readonly label: string; readonly filled?: boolean } & Omit<
+  ComponentProps<'button'>,
+  'children' | 'className'
+>) => (
   <button
     type="button"
     aria-label={label}
     className={`shrink-0 rounded p-1.5 text-muted aria-pressed:bg-line aria-pressed:text-text ${icon === 'trash' ? 'hover:text-bad' : 'hover:text-text'}`}
     {...button}
   >
-    <Icon name={icon} />
+    <Icon name={icon} className={filled ? 'fill-current' : ''} />
   </button>
 )

@@ -11,9 +11,9 @@
   },
   "scripts": {
     "postinstall": "chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper",
-    "dev": "electron-vite dev",
+    "dev": "sh scripts/sign-electron.sh && electron-vite dev",
     "build": "electron-vite build",
-    "start": "electron-vite preview",
+    "start": "sh scripts/sign-electron.sh && electron-vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "test": "vitest run",

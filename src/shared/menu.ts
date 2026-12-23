@@ -1,0 +1,9 @@
+/** What the right-click menu of a project or chat can offer. */
+export const ITEM_ACTIONS = {
+  rename: 'Rename',
+  pin: 'Pin',
+  unpin: 'Unpin',
+  archive: 'Archive',
+  unarchive: 'Bring Back',
+}
+export type ItemAction = keyof typeof ITEM_ACTIONS

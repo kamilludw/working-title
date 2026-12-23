@@ -22,7 +22,7 @@ import { markedIn } from './matching.ts'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { RenameInput } from './RenameInput.tsx'
-import { draftAtom } from './ui.ts'
+import { draftAtom, targetAtom } from './ui.ts'
 import { useCommands } from './useCommands.ts'
 
 const DECISIONS: Record<Decision, string> = {
@@ -211,6 +211,7 @@ export const ThreadView = ({
   const scroller = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const following = useRef(true)
+  const [target, setTarget] = useAtom(targetAtom)
   // Shown at once: this is the only place that changes it.
   const [chosen, setChosen] = useState<Partial<
     Pick<Thread, 'provider' | 'account' | 'settings' | 'permission'>
@@ -231,8 +232,22 @@ export const ThreadView = ({
 
   // Follow new output, unless the user scrolled up to read.
   useLayoutEffect(() => {
-    if (transcript && following.current) scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
-  }, [transcript])
+    if (!transcript) return
+    if (target?.threadId === threadId) {
+      following.current = false
+      const item = scroller.current?.querySelector(`[data-item="${CSS.escape(target.itemId)}"]`)
+      item?.scrollIntoView({ block: 'start' })
+      const outlineOffset = '4px'
+      item?.firstElementChild?.animate(
+        [
+          { outline: '2px solid var(--accent)', outlineOffset },
+          { outline: '2px solid transparent', outlineOffset },
+        ],
+        2_000,
+      )
+      setTarget(null)
+    } else if (following.current) scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
+  }, [transcript, target])
 
   useEffect(() => input.current?.focus(), [])
 
@@ -288,6 +303,7 @@ export const ThreadView = ({
           <>
             <h1 className="truncate font-semibold">{thread.title}</h1>
             <IconButton icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
+            {thread.archived && <span className="shrink-0 text-xs text-muted">Archived</span>}
           </>
         )}
         <PanelButtons />
@@ -302,7 +318,9 @@ export const ThreadView = ({
         <div role="log" aria-label="Transcript" className="mx-auto max-w-3xl space-y-4 px-5 py-6">
           {AsyncResult.isFailure(result) && <p className="text-bad">Could not load this thread. Restart the app.</p>}
           {transcript?.items.map((item) => (
-            <ItemView key={item.id} item={item} />
+            <div key={item.id} data-item={item.id} className="scroll-mt-6 empty:hidden">
+              <ItemView item={item} />
+            </div>
           ))}
           {transcript?.approvals.map((approval) => (
             <ApprovalCard

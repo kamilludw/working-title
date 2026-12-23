@@ -88,6 +88,13 @@ export const signInAtom = Atom.family((accountId: AccountId) =>
   ),
 )
 
+export const preferencesAtom = Backend.runtime
+  .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchPreferences', undefined)))))
+  .pipe(Atom.keepAlive)
+export const searchAtom = Atom.family((query: string) =>
+  Backend.runtime.atom(Backend.use((client) => client('SearchChats', { query }))),
+)
+
 export type Call = (client: Backend['Service']) => Effect.Effect<unknown, { readonly message: string }>
 
 /** Runs any request. Concurrent, because by default a second call would cancel the first. */
