@@ -5,11 +5,13 @@ import { AsyncResult } from 'effect/reactivity'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { Backend } from '../backend.ts'
-import { messageOf } from '../call.ts'
+import { errorAtom, messageOf } from '../call.ts'
 import { useAppCommands } from '../commands.ts'
 import { loadLanguage } from '../editor.ts'
+import { blamingAtom, useShowCommit } from '../history.ts'
 import { Prose } from '../Prose.tsx'
-import { withLanguage } from './buffer.ts'
+import { type Blaming, commitAt, withBlame } from './blame.ts'
+import { baseOf, withLanguage } from './buffer.ts'
 import { LinkBase } from './FileLink.tsx'
 import { bufferAtom, folderAtom, goToAtom, isOpenAtom, previewAtom, theirsAtom } from './state.ts'
 import { nameOf, parentOf } from './tabs.ts'
@@ -67,6 +69,55 @@ const CodeEditor = ({ file }: { readonly file: string }) => {
   return <div ref={parent} className="min-h-0 flex-1" />
 }
 
+/** Keeps who changed each line next to an open file, for as long as this is shown. */
+const Blame = ({ file, path, place }: { readonly file: string; readonly path: string; readonly place: Place }) => {
+  const result = useAtomValue(
+    useMemo(
+      () =>
+        Backend.runtime.atom(
+          Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchBlame', { place, path })))),
+        ),
+      [place, path],
+    ),
+  )
+  const buffer = useAtomValue(bufferAtom(file))
+  const setError = useAtomSet(errorAtom)
+  const show = useShowCommit(place)
+  const latest = useRef(show)
+  latest.current = show
+  const blame = AsyncResult.isSuccess(result) ? result.value : null
+  const base = buffer && baseOf(buffer)
+  // It says who wrote what is on disk. Until the editor has that text too, what was there before is less wrong.
+  const text = blame && base?.version === blame.version ? base.text : null
+  const onPick: Blaming['onPick'] = ({ commit, path }) => latest.current(commit, path)
+  useEffect(() => {
+    const view = views.get(file)
+    if (view && blame && text) view.dispatch(withBlame({ blame, text, now: view.state.doc, onPick }))
+  }, [file, blame, text])
+  useEffect(
+    () => () => {
+      views.get(file)?.dispatch(withBlame(null))
+    },
+    [file],
+  )
+  const problem = AsyncResult.isFailure(result) ? messageOf(result.cause) : null
+  useEffect(() => {
+    if (problem !== null) setError(problem)
+  }, [problem, setError])
+  useAppCommands([
+    {
+      id: 'blame-line',
+      title: 'Show the commit of this line',
+      run: () => {
+        const view = views.get(file)
+        const found = view && commitAt(view.state)
+        if (found) onPick(found)
+      },
+    },
+  ])
+  return null
+}
+
 const Preview = ({ file, path }: { readonly file: string; readonly path: string }) => {
   const text = useAtomValue(bufferAtom(file))?.doc.toString() ?? ''
   if (/\.svg$/i.test(path))
@@ -109,6 +160,7 @@ export const FileView = (props: { readonly place: Place; readonly path: string; 
   const isOpen = useAtomValue(isOpenAtom(file))
   const theirs = useAtomValue(theirsAtom(file))
   const preview = useAtomValue(previewAtom(file))
+  const blaming = useAtomValue(blamingAtom)
   useEffect(() => {
     if (content) buffers.read(path, content)
   }, [content, buffers, path])
@@ -130,6 +182,8 @@ export const FileView = (props: { readonly place: Place; readonly path: string; 
           </div>
         )}
         {preview ? <Preview file={file} path={path} /> : <CodeEditor key={file} file={file} />}
+        {/* After the editor, which has to be there first. */}
+        {blaming && !preview && <Blame key={`blame ${file}`} file={file} path={path} place={place} />}
       </>
     )
   if (AsyncResult.isFailure(disk)) return <Note>{messageOf(disk.cause)}</Note>

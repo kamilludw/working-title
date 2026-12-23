@@ -1,0 +1,295 @@
+import { useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Cause, Option } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { type ReactNode, useEffect, useRef } from 'react'
+import type { Place } from '../shared/domain.ts'
+import type { ChangedGroup, Repository } from '../shared/rpc/git.ts'
+import type { LoggedCommit, Ref, Stash } from '../shared/rpc/history.ts'
+import { age, dateOf } from './ages.ts'
+import { CopyButton } from './CopyButton.tsx'
+import { messageOf } from './call.ts'
+import { slowActionAtom } from './changes.ts'
+import {
+  commitAtom,
+  commitsAtom,
+  commitsKey,
+  historyOfAtom,
+  type ShownCommit,
+  shownCommitAtom,
+  stashesAtom,
+  stashesOpenAtom,
+  useShowCommit,
+} from './history.ts'
+import { Icon, IconButton } from './Icon.tsx'
+import { nameOf } from './worktrees.ts'
+
+const Note = ({ children }: { readonly children: ReactNode }) => (
+  <p role="status" className="p-5 text-center text-muted">
+    {children}
+  </p>
+)
+
+const Refs = ({ refs }: { readonly refs: ReadonlyArray<Ref> }) =>
+  refs.map(({ kind, name }) => (
+    <span
+      key={`${kind} ${name}`}
+      title={name}
+      className={`max-w-32 shrink-0 truncate rounded border border-line px-1 text-[11px] leading-4 ${kind === 'tag' ? 'text-warn' : kind === 'branch' ? 'text-accent' : 'text-muted'}`}
+    >
+      {name}
+    </span>
+  ))
+
+const Unpushed = () => (
+  <span role="img" aria-label="Not pushed" title="Not pushed" className="shrink-0 text-warn">
+    <Icon name="arrowUp" />
+  </span>
+)
+
+const CommitRow = ({ commit: it, onShow }: { readonly commit: LoggedCommit; readonly onShow: () => void }) => (
+  <li>
+    <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-panel" onClick={onShow}>
+      <span className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate" title={it.subject}>
+          {it.subject || 'No message'}
+        </span>
+        <Refs refs={it.refs} />
+        {it.unpushed && <Unpushed />}
+      </span>
+      <span className="flex gap-2 text-xs text-muted">
+        <span className="font-mono">{it.commit.slice(0, 7)}</span>
+        <span className="min-w-0 flex-1 truncate">{it.author}</span>
+        <span className="shrink-0" title={dateOf(it.at)}>
+          {age(it.at)}
+        </span>
+      </span>
+    </button>
+  </li>
+)
+
+/** The commits of the branch, or those that changed one file. */
+export const CommitList = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
+  const [path, setPath] = useAtom(historyOfAtom(place))
+  const [result, pull] = useAtom(commitsAtom(commitsKey(place, path, repository)))
+  const show = useShowCommit(place)
+  const end = useRef<HTMLLIElement>(null)
+  // Until the new list is there, the old one stays.
+  const before = useRef<{ readonly path: string | null; readonly items: ReadonlyArray<LoggedCommit> } | null>(null)
+  const value = Option.getOrNull(AsyncResult.value(result))
+  if (value) before.current = { path, items: value.items }
+  const items = value?.items ?? (before.current?.path === path ? before.current.items : null)
+  const failure = AsyncResult.isFailure(result) && !result.waiting ? result.cause : null
+  const hasMore = value !== null && !value.done && failure === null
+
+  useEffect(() => {
+    if (!hasMore || result.waiting || !end.current) return
+    const observer = new IntersectionObserver(([entry]) => entry?.isIntersecting && pull(), {
+      root: end.current.closest('[data-scroller]'),
+      rootMargin: '1000px',
+    })
+    observer.observe(end.current)
+    return () => observer.disconnect()
+  }, [hasMore, result, pull])
+
+  const isEmpty = failure !== null && (Cause.squash(failure) as { _tag?: string })._tag === 'NoSuchElementError'
+  return (
+    <>
+      {path !== null && (
+        <div className="sticky top-0 z-10 flex h-8 items-center gap-2 border-b border-line bg-bg pr-3 pl-3">
+          <Icon name="history" className="text-muted" />
+          <span className="min-w-0 flex-1 truncate text-xs" title={path}>
+            {path}
+          </span>
+          <IconButton icon="close" label="Show all commits" title="Show all commits" onClick={() => setPath(null)} />
+        </div>
+      )}
+      {items && (
+        <ul aria-label="Commits">
+          {items.map((commit) => (
+            <CommitRow key={commit.commit} commit={commit} onShow={() => show(commit.commit, commit.path)} />
+          ))}
+          {hasMore && (
+            <li ref={end} className="h-8">
+              <span className="sr-only">Loading…</span>
+            </li>
+          )}
+        </ul>
+      )}
+      {repository.commit === null || isEmpty ? (
+        <Note>No commits</Note>
+      ) : failure ? (
+        <Note>{messageOf(failure)}</Note>
+      ) : (
+        items === null && <Note>Reading the history…</Note>
+      )}
+    </>
+  )
+}
+
+/** Brings a stash back or drops it. */
+const StashActions = ({ place, stash }: { readonly place: Place; readonly stash: ShownCommit & { name: string } }) => {
+  const [{ waiting }, run] = useAtom(slowActionAtom(place))
+  const setShown = useAtomSet(shownCommitAtom(place))
+  const { commit, name } = stash
+  const unstash = (drop: boolean) => {
+    setShown(null)
+    run({ _tag: 'Unstash', commit, drop })
+  }
+  const drop = async () => {
+    if (!(await window.bridge.confirmDropStash(name))) return
+    setShown(null)
+    run({ _tag: 'DropStash', commit })
+  }
+  return (
+    <span className="flex shrink-0">
+      <IconButton
+        icon="apply"
+        label={`Apply ${name}`}
+        title="Apply, and keep the stash"
+        disabled={waiting}
+        onClick={() => unstash(false)}
+      />
+      <IconButton
+        icon="unarchive"
+        label={`Pop ${name}`}
+        title="Pop: apply, and drop the stash"
+        disabled={waiting}
+        onClick={() => unstash(true)}
+      />
+      <IconButton icon="trash" label={`Drop ${name}`} title="Drop…" disabled={waiting} onClick={drop} />
+    </span>
+  )
+}
+
+const labelOf = ({ branch, name }: Stash) => name ?? `Unnamed, from ${branch}`
+
+/** What was put away, in any worktree of the repo. Nothing when that is nothing. */
+export const Stashes = ({ place }: { readonly place: Place }) => {
+  const atom = stashesAtom(place)
+  const result = useAtomValue(atom)
+  const refresh = useAtomRefresh(atom)
+  const [open, setOpen] = useAtom(stashesOpenAtom)
+  const setShown = useAtomSet(shownCommitAtom(place))
+  const { waiting } = useAtomValue(slowActionAtom(place))
+  // In a worktree, dropping an older one changes no file that is watched.
+  const wasWaiting = useRef(waiting)
+  useEffect(() => {
+    if (wasWaiting.current && !waiting) refresh()
+    wasWaiting.current = waiting
+  }, [waiting, refresh])
+  const stashes = Option.getOrElse(AsyncResult.value(result), (): ReadonlyArray<Stash> => [])
+  if (stashes.length === 0) return null
+  return (
+    <section aria-label="Stashes" className="border-t border-line">
+      <button
+        type="button"
+        aria-expanded={open}
+        className="flex h-8 w-full items-center gap-2 px-3 text-xs hover:bg-panel"
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="chevron" className={`text-muted ${open ? 'rotate-90' : ''}`} />
+        <span className="font-semibold">Stashes</span>
+        <span className="text-muted">{stashes.length}</span>
+      </button>
+      {open && (
+        <ul>
+          {stashes.map((stash) => (
+            <li key={stash.commit} className="flex h-7 items-center pr-3 hover:bg-panel">
+              <button
+                type="button"
+                className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left"
+                title={`${labelOf(stash)}\n${stash.branch}, ${dateOf(stash.at)}`}
+                onClick={() => setShown({ commit: stash.commit, isStash: true })}
+              >
+                <span className={`min-w-0 flex-1 truncate ${stash.name === null ? 'text-muted' : ''}`}>
+                  {labelOf(stash)}
+                </span>
+                <span className="mr-1 shrink-0 text-xs text-muted">{age(stash.at)}</span>
+              </button>
+              <StashActions place={place} stash={{ commit: stash.commit, isStash: true, name: labelOf(stash) }} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/** What a commit or stash says, and its files. */
+export const CommitView = ({
+  place,
+  shown,
+  children,
+}: {
+  readonly place: Place
+  readonly shown: ShownCommit
+  readonly children: (group: ChangedGroup, name: string) => ReactNode
+}) => {
+  const setShown = useAtomSet(shownCommitAtom(place))
+  const path = useAtomValue(historyOfAtom(place))
+  const result = useAtomValue(commitAtom(place, shown))
+  const files = useRef<HTMLDivElement>(null)
+  const details = AsyncResult.isSuccess(result) ? result.value : null
+  // The file it was opened for can be the last of many.
+  useEffect(() => {
+    if (details) files.current?.querySelector('[aria-expanded="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [details])
+  const back = shown.isStash ? 'Changes' : path === null ? 'History' : `History of ${nameOf(path)}`
+  const [subject = '', ...rest] = details?.message.split('\n') ?? []
+  const body = rest.join('\n').trim()
+  const name = subject.replace(/^(WIP on|On) .*?: /, '')
+  return (
+    <>
+      <div className="flex h-8 items-center border-b border-line px-3 text-xs">
+        <button
+          type="button"
+          className="flex min-w-0 items-center gap-1 text-muted hover:text-text"
+          onClick={() => setShown(null)}
+        >
+          <Icon name="chevron" className="rotate-180" />
+          <span className="truncate">{back}</span>
+        </button>
+      </div>
+      {AsyncResult.isFailure(result) && <Note>{messageOf(result.cause)}</Note>}
+      {details && (
+        <article aria-label={shown.isStash ? 'Stash' : 'Commit'}>
+          <div className="space-y-1.5 border-b border-line px-3 py-2.5">
+            <div className="flex items-start gap-1">
+              <h3 className="min-w-0 flex-1 font-semibold wrap-anywhere">
+                {(shown.isStash ? name : subject) || 'No message'}
+              </h3>
+              {shown.isStash && <StashActions place={place} stash={{ ...shown, name }} />}
+            </div>
+            {body !== '' && <p className="text-[13px] wrap-anywhere whitespace-pre-wrap">{body}</p>}
+            <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+              <span title={details.email}>{details.author}</span>
+              <span title={dateOf(details.at)}>{age(details.at)}</span>
+              <span className="flex items-center">
+                <span className="font-mono">{details.commit.slice(0, 7)}</span>
+                <CopyButton label="Copy the hash" text={details.commit} />
+                {details.url !== null && (
+                  <IconButton
+                    icon="external"
+                    label="Open on GitHub"
+                    title="Open on GitHub"
+                    onClick={() => window.open(details.url ?? undefined)}
+                  />
+                )}
+              </span>
+              <Refs refs={details.refs} />
+              {details.unpushed && <Unpushed />}
+            </div>
+          </div>
+          <div ref={files}>
+            {details.groups.map((group) => {
+              const { comparison } = group
+              const isNew = shown.isStash && comparison._tag === 'InCommit' && comparison.parent === null
+              return children(group, isNew ? 'New files' : 'Changes')
+            })}
+            {details.groups.length === 0 && <Note>No changes</Note>}
+          </div>
+        </article>
+      )}
+    </>
+  )
+}

@@ -11,7 +11,7 @@ import { findRoot, readChanges } from './changes.ts'
 import { makeDiffReader } from './diff.ts'
 
 /** Rests twice as long as the last time took. An agent can change files all the time, and a big repo is slow to read. */
-const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>) => {
+export const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>) => {
   let next = 0
   return Effect.gen(function* () {
     yield* Effect.sleep(Math.max(0, next - Date.now()))
@@ -68,7 +68,9 @@ export const gitHandlers = Effect.gen(function* () {
       Effect.gen(function* () {
         const root = yield* rootOf(place)
         const read = unhurried(makeDiffReader(root, diff))
-        return watch.changes(root).pipe(
+        // A commit never changes.
+        const moments = diff.comparison._tag === 'InCommit' ? Stream.succeed<void>(undefined) : watch.changes(root)
+        return moments.pipe(
           Stream.mapEffect(() => read),
           Stream.filter((diff) => diff !== null),
         )

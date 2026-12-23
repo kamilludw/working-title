@@ -46,6 +46,8 @@ const bridge = {
   /** `untracked` files go to the Trash; the changes to others are gone for good. */
   confirmDiscard: (path: string, untracked: boolean): Promise<boolean> =>
     ipcRenderer.invoke('confirm-discard', path, untracked),
+  /** A dropped stash can't be brought back. */
+  confirmDropStash: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-drop-stash', name),
   /** `into` is a branch. `auto`: once GitHub allows it. */
   confirmMerge: (merge: {
     readonly title: string

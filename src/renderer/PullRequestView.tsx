@@ -15,6 +15,7 @@ import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
 import { replyAtom } from './pullRequestAtoms.ts'
 import { ago, askToAddress, askToFix, duration, textOfHtml } from './pullRequests.ts'
+import { useReviewInNewChat } from './reviewInNewChat.ts'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-50'
 const HTML = [textOfHtml]
@@ -306,6 +307,7 @@ export const PullRequestView = (props: {
   const { askAgent, place, pullRequest } = props
   const { autoMerge, canUpdate, mergeability, methods, number, state, threads } = pullRequest
   const call = useCall()
+  const reviewInNewChat = useReviewInNewChat(place.projectId)
   const [busy, setBusy] = useState(false)
   const [picked, setPicked] = useState<MergeMethod | null>(null)
   const method = methods.find((one) => one === picked) ?? methods[0]
@@ -323,6 +325,11 @@ export const PullRequestView = (props: {
     const { base: into, headSha, title } = pullRequest
     if (await window.bridge.confirmMerge({ title, number, into, auto }))
       await act({ _tag: 'Merge', method, headSha, auto })
+  }
+  const review = async () => {
+    setBusy(true)
+    await reviewInNewChat(number)
+    setBusy(false)
   }
   const fix = async (check: Check) => {
     if (!askAgent) return false
@@ -441,6 +448,9 @@ export const PullRequestView = (props: {
                 Back to draft
               </button>
             )}
+            <button type="button" className={BUTTON} disabled={busy} onClick={review}>
+              Review in a new chat
+            </button>
             {note !== null && <span className={mergeability === 'conflicts' ? 'text-bad' : 'text-muted'}>{note}</span>}
           </div>
         )}

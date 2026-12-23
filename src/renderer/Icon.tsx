@@ -2,6 +2,8 @@ import type { ComponentProps } from 'react'
 
 /** Every icon in the app, except the agents' logos in `ProviderIcon`. Lines on a 16 × 16 grid. */
 const PATHS = {
+  /** Down onto something. */
+  apply: 'M8 2v8M5 7l3 3 3-3M3 13.5h10',
   arrowDown: 'M8 3v10M4 9l4 4 4-4',
   arrowUp: 'M8 13V3M4 7l4-4 4 4',
   branch:
@@ -9,6 +11,8 @@ const PATHS = {
   /** Aa */
   case: 'M1.5 12L4.5 4l3 8M2.5 9.5h4M14 7.4V12M14 9.7a2.2 2.2 0 10-4.4 0 2.2 2.2 0 004.4 0z',
   check: 'M3 8.5l3.2 3.2L13 4.8',
+  /** Lines, with who wrote them on the left. */
+  blame: 'M3.5 3.2a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6zM1.5 11.5V10a2 2 0 014 0v1.5M8.5 4.5h6M8.5 8h6M8.5 11.5h6',
   bell: 'M4 11.5V7a4 4 0 018 0v4.5l1 1H3zM6.8 14.3h2.4',
   alert: 'M8 1.8a6.2 6.2 0 100 12.4A6.2 6.2 0 008 1.8zM8 4.8v3.8M8 11v.1',
   /** Points right. Turn it with `rotate-90` for down. */
@@ -24,6 +28,7 @@ const PATHS = {
   files: 'M9 1.8H3.5v12.4h9V5.3zM9 1.8v3.5h3.5',
   folder: 'M2 12.5v-9h4.2l1.6 1.8H14v7.2z',
   gear: 'M8 5.8a2.2 2.2 0 100 4.4 2.2 2.2 0 000-4.4zM8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6L5 5M11 11l1.4 1.4M12.4 3.6L11 5M5 11l-1.4 1.4',
+  history: 'M8 1.8a6.2 6.2 0 100 12.4A6.2 6.2 0 008 1.8zM8 4.5V8l2.5 1.7',
   image: 'M2 3h12v10H2zM2.5 11.5L6 8l2.5 2.5L10.5 8.5l3 3M10.5 6h.01',
   laptop: 'M3.5 3.5h9V10h-9zM1.8 12.5h12.4',
   minus: 'M3 8h10',
@@ -38,6 +43,8 @@ const PATHS = {
   regex: 'M3.5 12h.01M10 3.5v7M7 5.2l6 3.6M13 5.2L7 8.8',
   search: 'M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.3 10.3l3.2 3.2',
   refresh: 'M13 8a5 5 0 11-1.5-3.6M13.2 1.9v2.9h-2.9',
+  /** A bubble with a check in it. */
+  review: 'M2 3h12v8.5H7.5L4.5 14v-2.5H2zM5.5 7.2l1.8 1.8 3.2-3.4',
   retry: 'M13 8a5 5 0 11-1.5-3.6L13.2 6M13.2 2.5V6H9.7',
   shield: 'M8 1.8l5 1.9v3.8c0 3.2-2 5.5-5 6.7-3-1.2-5-3.5-5-6.7V3.7zM5.8 7.9l1.6 1.6 2.9-3.1',
   shrink: 'M13.5 6.5h-4v-4M9.5 6.5L14 2M2.5 9.5h4v4M6.5 9.5L2 14',

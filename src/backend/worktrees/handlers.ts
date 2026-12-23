@@ -1,8 +1,9 @@
 import { Cache, Effect, Exit, Fiber, Option, Schedule, Semaphore, Stream, SubscriptionRef } from 'effect'
-import type { ProjectId, ThreadId, Workspace } from '../../shared/domain.ts'
+import type { Project, ProjectId, ThreadId, Workspace, Worktree } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { type Folders, type Head, type Making, WorktreesRpc } from '../../shared/rpc/worktrees.ts'
 import { Exec } from '../Exec.ts'
+import { makeGitHub } from '../github/handlers.ts'
 import { LoginEnv } from '../LoginEnv.ts'
 import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
@@ -32,6 +33,7 @@ export const worktreeHandlers = Effect.gen(function* () {
   const adding = yield* Semaphore.make(1)
   const measuring = yield* Semaphore.make(2)
   const run = Effect.provideService(Exec, exec)
+  const gitHub = makeGitHub()
 
   const workspace = threads.workspace.pipe(
     Stream.runHead,
@@ -93,6 +95,43 @@ export const worktreeHandlers = Effect.gen(function* () {
       : `The setup command failed (${code}).\n${`${stdout}\n${stderr}`.trim().slice(-MAX_OUTPUT)}`
   })
 
+  /** Gives a thread the folder that `add` makes for `branch`. Only one to `equip` gets the ignored files and the setup. */
+  const prepare = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { id: projectId, path: cwd }: Project,
+    branch: string,
+    add: (
+      onAdd: Effect.Effect<void>,
+    ) => Effect.Effect<
+      { readonly worktree: Worktree; readonly notices: ReadonlyArray<string>; readonly equip: boolean },
+      Rejected,
+      Exec
+    >,
+  ) {
+    const others = SubscriptionRef.update(making, (all) => all.filter((it) => it.threadId !== threadId))
+    const step = (step: string) =>
+      SubscriptionRef.update(making, (all) => [
+        ...all.filter((it) => it.threadId !== threadId),
+        { threadId, branch, step },
+      ])
+    const make = Effect.gen(function* () {
+      yield* step('Fetching')
+      const { equip, notices, worktree } = yield* adding.withPermit(add(step('Checking out')))
+      if (!equip) return { worktree, notices }
+      yield* step('Copying files')
+      const copied = yield* copyIncluded(cwd, worktree.path).pipe(
+        Effect.as(null),
+        Effect.catch(({ message }) => Effect.succeed(`Could not copy what .worktreeinclude lists. ${message}`)),
+      )
+      yield* step('Setting up')
+      const setup = yield* setUp(projectId, worktree.path).pipe(
+        Effect.catch(({ message }) => Effect.succeed(`The setup command failed. ${message}`)),
+      )
+      return { worktree, notices: [...notices, copied, setup].filter((text) => text !== null) }
+    })
+    yield* threads.prepareWorktree(threadId, make.pipe(run, Effect.ensuring(others)))
+  })
+
   const heads = threads.workspace.pipe(
     Stream.map(foldersOf),
     whenDifferent,
@@ -142,29 +181,31 @@ export const worktreeHandlers = Effect.gen(function* () {
       find(projectId, path).pipe(Effect.andThen(measuring.withPermit(Repo.measure(path).pipe(run)))),
 
     CreateWorktree: Effect.fnUntraced(function* ({ threadId, branch: input }) {
-      const { id: projectId, path: cwd } = yield* projectOf(threadId)
-      const branch = yield* Repo.branchFrom(cwd, input).pipe(run)
-      const others = SubscriptionRef.update(making, (all) => all.filter((it) => it.threadId !== threadId))
-      const step = (step: string) =>
-        SubscriptionRef.update(making, (all) => [
-          ...all.filter((it) => it.threadId !== threadId),
-          { threadId, branch, step },
-        ])
-      const make = Effect.gen(function* () {
-        yield* step('Fetching')
-        const { notices, worktree } = yield* adding.withPermit(Repo.addWorktree(cwd, branch, step('Checking out')))
-        yield* step('Copying files')
-        const copied = yield* copyIncluded(cwd, worktree.path).pipe(
-          Effect.as(null),
-          Effect.catch(({ message }) => Effect.succeed(`Could not copy what .worktreeinclude lists. ${message}`)),
-        )
-        yield* step('Setting up')
-        const setup = yield* setUp(projectId, worktree.path).pipe(
-          Effect.catch(({ message }) => Effect.succeed(`The setup command failed. ${message}`)),
-        )
-        return { worktree, notices: [...notices, copied, setup].filter((text) => text !== null) }
-      })
-      yield* threads.prepareWorktree(threadId, make.pipe(run, Effect.ensuring(others)))
+      const project = yield* projectOf(threadId)
+      const branch = yield* Repo.branchFrom(project.path, input).pipe(run)
+      yield* prepare(threadId, project, branch, (onAdd) =>
+        Effect.map(Repo.addWorktree(project.path, branch, onAdd), (made) => ({ ...made, equip: true })),
+      )
+    }),
+
+    ReviewPullRequest: Effect.fnUntraced(function* ({ projectId, number }) {
+      const project = yield* threads.findProject(projectId)
+      const source = yield* gitHub.source(project.path, number).pipe(run)
+      const { author, isFork, title, url } = source
+      const { id } = yield* threads.createThread(projectId)
+      yield* threads.renameThread(id, `#${number} ${title}`)
+      yield* prepare(id, project, source.head, (onAdd) =>
+        Effect.map(Repo.checkOutPullRequest(project.path, source, onAdd), ({ isNew, notices, worktree }) => ({
+          worktree,
+          // A stranger's code must not run, or get at the user's secrets, before anybody has looked at it.
+          equip: isNew && !isFork,
+          notices:
+            isNew && isFork
+              ? [...notices, 'From a fork: no ignored files were copied, and the setup command did not run.']
+              : notices,
+        })),
+      )
+      return { thread: yield* threads.findThread(id), title, author, url, base: `${source.remote}/${source.base}` }
     }),
 
     MoveThread: Effect.fnUntraced(function* ({ threadId, path }) {

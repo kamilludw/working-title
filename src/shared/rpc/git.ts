@@ -15,6 +15,8 @@ export const Comparison = Schema.Union([
   Schema.TaggedStruct('Unstaged', {}),
   /** From where the branch started to the files. */
   Schema.TaggedStruct('SinceBase', { commit: Commit }),
+  /** What one commit did. `parent` is null for the first one of all. */
+  Schema.TaggedStruct('InCommit', { commit: Commit, parent: Schema.NullOr(Commit) }),
 ])
 export type Comparison = typeof Comparison.Type
 
@@ -29,6 +31,14 @@ export const ChangedFile = Schema.Struct({
   lines: Schema.NullOr(Schema.Struct({ added: Schema.Number, removed: Schema.Number })),
 })
 export type ChangedFile = typeof ChangedFile.Type
+
+export const ChangedGroup = Schema.Struct({
+  comparison: Comparison,
+  files: Schema.Array(ChangedFile),
+  /** How many more there are than `files`. */
+  unlisted: Schema.Number,
+})
+export type ChangedGroup = typeof ChangedGroup.Type
 
 /** How many commits a branch and another one don't share. */
 export const Distance = Schema.Struct({ from: Schema.String, ahead: Schema.Number, behind: Schema.Number })
@@ -47,14 +57,7 @@ export const Repository = Schema.TaggedStruct('Repository', {
   base: Schema.NullOr(Distance),
   /** From the top folder of the repo to the folder of the place: empty, or ends with a slash. */
   prefix: Schema.String,
-  groups: Schema.Array(
-    Schema.Struct({
-      comparison: Comparison,
-      files: Schema.Array(ChangedFile),
-      /** How many more there are than `files`. */
-      unlisted: Schema.Number,
-    }),
-  ),
+  groups: Schema.Array(ChangedGroup),
 })
 export type Repository = typeof Repository.Type
 export const Changes = Schema.Union([Schema.TaggedStruct('NoRepository', {}), Repository])
@@ -91,6 +94,12 @@ export const GitAction = Schema.Union([
   Schema.TaggedStruct('Trash', { path: Schema.String }),
   /** `all` stages everything first. `amend` is the commit to replace, if it is still the last one. */
   Schema.TaggedStruct('Commit', { message: Schema.String, amend: Schema.NullOr(Commit), all: Schema.Boolean }),
+  /** Puts all changes away, new files too. The name may be empty. */
+  Schema.TaggedStruct('Stash', { name: Schema.String }),
+  /** Brings the changes of a stash back. `drop` forgets it afterwards, unless there are conflicts. */
+  Schema.TaggedStruct('Unstash', { commit: Commit, drop: Schema.Boolean }),
+  /** Loses it. */
+  Schema.TaggedStruct('DropStash', { commit: Commit }),
   Schema.TaggedStruct('Push', {}),
   Schema.TaggedStruct('Pull', {}),
   Schema.TaggedStruct('Fetch', {}),

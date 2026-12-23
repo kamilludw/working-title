@@ -1,0 +1,69 @@
+import { Effect, Stream } from 'effect'
+import type { Place } from '../../shared/domain.ts'
+import { Rejected } from '../../shared/rejected.ts'
+import type { Commit } from '../../shared/rpc/git.ts'
+import type { Exec } from '../Exec.ts'
+import { Threads } from '../Threads.ts'
+import { Watch } from '../Watch.ts'
+import { makeBlameReader } from './blame.ts'
+import { findRoot } from './changes.ts'
+import { fileIn } from './diff.ts'
+import { unhurried } from './handlers.ts'
+import { listCommits, listStashes, readCommit } from './history.ts'
+
+/** What answers `HistoryRpc`. */
+export const historyHandlers = Effect.gen(function* () {
+  const threads = yield* Threads
+  const watch = yield* Watch
+  const services = yield* Effect.context<Exec>()
+  const find = Effect.fnUntraced(function* (place: Place) {
+    const folder = yield* threads.folderOf(place)
+    const at = yield* findRoot(folder)
+    return at ? { folder, root: at.root } : yield* new Rejected({ message: 'This folder is not in a git repository.' })
+  })
+
+  return {
+    ListCommits: ({
+      place,
+      ...page
+    }: {
+      readonly place: Place
+      readonly tip: Commit
+      readonly path: string | null
+      readonly skip: number
+    }) =>
+      Effect.gen(function* () {
+        const { folder } = yield* find(place)
+        if (page.path !== null) yield* fileIn(folder, page.path)
+        return yield* listCommits(folder, page)
+      }).pipe(Effect.provideContext(services)),
+    ReadCommit: ({
+      commit,
+      isStash,
+      place,
+    }: {
+      readonly place: Place
+      readonly commit: Commit
+      readonly isStash: boolean
+    }) =>
+      Effect.flatMap(find(place), ({ root }) => readCommit(root, commit, isStash)).pipe(
+        Effect.provideContext(services),
+      ),
+    WatchStashes: ({ place }: { readonly place: Place }) =>
+      Effect.map(find(place), ({ root }) => {
+        const read = unhurried(listStashes(root))
+        return watch.changes(root).pipe(
+          Stream.mapEffect(() => read),
+          Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+        )
+      }).pipe(Stream.unwrap, Stream.provideContext(services)),
+    WatchBlame: ({ path, place }: { readonly place: Place; readonly path: string }) =>
+      Effect.map(find(place), ({ folder, root }) => {
+        const read = unhurried(makeBlameReader(folder, path))
+        return watch.changes(root).pipe(
+          Stream.mapEffect(() => read),
+          Stream.filter((blame) => blame !== null),
+        )
+      }).pipe(Stream.unwrap, Stream.provideContext(services)),
+  }
+})

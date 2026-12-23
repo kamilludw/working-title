@@ -6,16 +6,22 @@ import { Backend } from './backend.ts'
 import type { ReviewComment } from './review.ts'
 import { placeOf, saved } from './ui.ts'
 
-export type ChangesScope = 'uncommitted' | 'branch'
+export type ChangesScope = 'uncommitted' | 'branch' | 'history'
 export const scopeAtom = saved<ChangesScope>('changes-scope', 'uncommitted')
 
-const watchChanges = (scope: ChangesScope) =>
+const watchChanges = (scope: 'uncommitted' | 'branch') =>
   Atom.family((place: Place) =>
     Backend.runtime.atom(
       Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchChanges', { place, scope })))),
     ),
   )
-export const changesAtoms = { uncommitted: watchChanges('uncommitted'), branch: watchChanges('branch') }
+const uncommittedAtom = watchChanges('uncommitted')
+export const changesAtoms = {
+  uncommitted: uncommittedAtom,
+  branch: watchChanges('branch'),
+  // For the branch, and to know when there are new commits.
+  history: uncommittedAtom,
+}
 
 /** A key that is the same for the same diff, also after the list was read again. */
 export const diffKey = ({ projectId, threadId }: Place, { comparison, from, path, submodule }: DiffOf) =>
@@ -33,7 +39,8 @@ export const diffAtom = Atom.family((key: string) => {
 const NOTHING_OPEN: ReadonlySet<string> = new Set()
 /** The files whose diff is shown. */
 export const openFilesAtom = Atom.family((_: Place) => Atom.make(NOTHING_OPEN).pipe(Atom.keepAlive))
-export const openKey = (comparison: Comparison, path: string) => `${comparison._tag} ${path}`
+export const openKey = (comparison: Comparison, path: string) =>
+  `${comparison._tag === 'InCommit' ? comparison.commit : comparison._tag} ${path}`
 
 /** The message of the next commit. */
 export const messageAtom = Atom.family(({ projectId, threadId }: Place) => saved(`commit-${projectId}/${threadId}`, ''))
@@ -44,13 +51,16 @@ export const amendAtom = Atom.family((_: Place) =>
 
 /** Not longer than anybody reads. */
 const MAX_SAID = 20_000
-export type SlowAction = Extract<GitAction, { _tag: 'Commit' | 'Push' | 'Pull' | 'Fetch' }>
+export type SlowAction = Extract<
+  GitAction,
+  { _tag: 'Commit' | 'Push' | 'Pull' | 'Fetch' | 'Stash' | 'Unstash' | 'DropStash' }
+>
 /** Runs what can take minutes, also while the panel is closed. Its value is what is running and what that printed. */
 export const slowActionAtom = Atom.family((place: Place) =>
   Backend.runtime
     .fn((action: SlowAction, get: Atom.FnContext) => {
       const forget = Effect.sync(() => {
-        if (action._tag !== 'Commit') return
+        if (action._tag !== 'Commit' && action._tag !== 'Stash') return
         get.set(messageAtom(place), '')
         get.set(amendAtom(place), null)
       })

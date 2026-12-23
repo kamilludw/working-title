@@ -1,0 +1,67 @@
+import { useAtomSet } from '@effect/atom-react'
+import { Effect, Option, Stream } from 'effect'
+import { Atom } from 'effect/reactivity'
+import type { Place } from '../shared/domain.ts'
+import type { Commit, Repository } from '../shared/rpc/git.ts'
+import { Backend } from './backend.ts'
+import { openFilesAtom, openKey, scopeAtom } from './changes.ts'
+import { panelAtom, placeOf, saved } from './ui.ts'
+
+/** What the Changes panel shows instead of a list. */
+export interface ShownCommit {
+  readonly commit: Commit
+  readonly isStash: boolean
+}
+export const shownCommitAtom = Atom.family((_: Place) => Atom.make<ShownCommit | null>(null).pipe(Atom.keepAlive))
+/** The file, from the folder of the place, whose history is shown. Null for that of the whole branch. */
+export const historyOfAtom = Atom.family((_: Place) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
+/** Whether the editor says who changed each line. */
+export const blamingAtom = saved('blame', false)
+export const stashesOpenAtom = saved('stashes-open', false)
+
+/** A new key, and so a new list, whenever there are new commits or other ones were pushed. */
+export const commitsKey = ({ projectId, threadId }: Place, path: string | null, repository: Repository) =>
+  JSON.stringify([projectId, threadId, path, repository.commit, repository.upstream, repository.base])
+/** Commits, newest first. Set it to get the next page. */
+export const commitsAtom = Atom.family((key: string) => {
+  const [projectId, threadId, path, tip] = JSON.parse(key)
+  const place = placeOf(projectId, threadId)
+  return Backend.runtime.pull(
+    Stream.paginate(0, (skip: number) =>
+      Backend.use((client) => client('ListCommits', { place, path, tip, skip })).pipe(
+        Effect.map(
+          ({ commits, more }) => [commits, more ? Option.some(skip + commits.length) : Option.none()] as const,
+        ),
+      ),
+    ),
+  )
+})
+
+const commitOf = Atom.family((place: Place) =>
+  Atom.family((key: string) => {
+    const [commit, isStash] = JSON.parse(key)
+    return Backend.runtime
+      .atom(Backend.use((client) => client('ReadCommit', { place, commit, isStash })))
+      .pipe(Atom.setIdleTTL('1 minute'))
+  }),
+)
+export const commitAtom = (place: Place, { commit, isStash }: ShownCommit) =>
+  commitOf(place)(JSON.stringify([commit, isStash]))
+
+export const stashesAtom = Atom.family((place: Place) =>
+  Backend.runtime.atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchStashes', { place }))))),
+)
+
+/** Shows a commit in the Changes panel, with the diff of the file at `path`, from the top folder of the repo. */
+export const useShowCommit = (place: Place) => {
+  const setShown = useAtomSet(shownCommitAtom(place))
+  const setOpen = useAtomSet(openFilesAtom(place))
+  const setScope = useAtomSet(scopeAtom)
+  const setPanel = useAtomSet(panelAtom)
+  return (commit: Commit, path: string | null) => {
+    if (path !== null) setOpen((now) => new Set(now).add(openKey({ _tag: 'InCommit', commit, parent: null }, path)))
+    setShown({ commit, isStash: false })
+    setScope('history')
+    setPanel('changes')
+  }
+}

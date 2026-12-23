@@ -4,7 +4,16 @@ import { GitHubError, type PullRequestAction, type PullRequestAnswer } from '../
 import { Rejected } from '../../shared/rejected.ts'
 import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
-import { type Branch, propose, push, type RemoteConfig, readBranch, readRemotes, wentOnAfter } from './branch.ts'
+import {
+  type Branch,
+  propose,
+  push,
+  type RemoteConfig,
+  readBranch,
+  readRemotes,
+  remotesIn,
+  wentOnAfter,
+} from './branch.ts'
 import { endOfFailure } from './failedLog.ts'
 import { gh, graphql, problemOf, type Repo, repoArg, tryGh } from './gh.ts'
 import * as Q from './queries.ts'
@@ -104,6 +113,26 @@ export const makeGitHub = () => {
     return raw && !proposal.hasCommits ? yield* found(raw) : { _tag: 'None', proposal }
   })
 
+  /** What it takes to check a pull request out. */
+  const source = Effect.fnUntraced(function* (cwd: string, number: number) {
+    const config = yield* readRemotes(cwd)
+    const repo = yield* repoOf(cwd, config)
+    const { name, owner } = repo
+    const { repository } = yield* graphql(Q.ByNumber)(repo, Q.BY_NUMBER, { owner, name, number }, { cwd })
+    const raw = repository.pullRequest
+    if (!raw) return yield* new Rejected({ message: `There is no pull request #${number}.` })
+    const baseRepo = fullName(repo)
+    const remotes = remotesIn(config)
+    return {
+      ...{ number, title: raw.title, url: raw.url, author: raw.author?.login ?? 'ghost' },
+      base: raw.baseRefName,
+      head: raw.headRefName,
+      isFork: raw.headRepository?.nameWithOwner.toLowerCase() !== baseRepo,
+      // A renamed repo still answers to the old name in the remote's address.
+      remote: remotes.find((remote) => remote.repo === baseRepo)?.name ?? remotes[0]?.name ?? 'origin',
+    }
+  })
+
   const create = Effect.fnUntraced(function* (
     cwd: string,
     wanted: {
@@ -187,7 +216,7 @@ export const makeGitHub = () => {
     return Q.toInbox(yield* graphql(Q.Inbox)(repo, Q.INBOX, lists, { cwd }))
   })
 
-  return { read, create, change, failedLog, inbox }
+  return { read, source, create, change, failedLog, inbox }
 }
 
 export type GitHub = ReturnType<typeof makeGitHub>

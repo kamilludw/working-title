@@ -79,9 +79,12 @@ export class Watch extends Context.Service<
               }
               start(folder, (name) => !isNoise(name))
               if (outer) start(outer, (name) => !isNoise(join('.git', name)))
-              // What a push or fetch changes. The other branches there are for other worktrees.
+              // What a push, fetch or stash changes. The other branches there are for other worktrees.
               if (shared)
-                start(join(shared, 'refs'), (name) => name.startsWith(`remotes${sep}`) && !isNoise(join('.git', name)))
+                start(
+                  join(shared, 'refs'),
+                  (name) => (name.startsWith(`remotes${sep}`) || name === 'stash') && !isNoise(join('.git', name)),
+                )
               return () => {
                 clearTimeout(timer)
                 for (const watcher of watchers) watcher.close()

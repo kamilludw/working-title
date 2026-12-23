@@ -62,6 +62,8 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Stage, discard, commit, amend | A button per file and one for all; ⌘Enter commits, everything when nothing is staged | Finish the work where you read it | Discarding asks first, and new files go to the Trash. Conflicts are never committed by accident, nor are repos inside the repo, such as worktrees |
 | Fetch, pull, push | Your own git, with your hooks and signing. Shows what they print, and can be stopped | No terminal for the daily round | Never forces, only pulls what fast-forwards, and gives a new branch its own name on the server |
 | Review comments | Click a line number, or select lines and press Enter, to write to the agent | Say it at the line it is about | They wait, also after a restart, until "Send to chat" puts them in the message box as one list, for you to send |
+| History | The commits of the chat's branch: subject, branches and tags, author, age, and an arrow on what isn't pushed. Pick one for its message and files, with the same diffs and comments; copy its hash or open it on GitHub | See what the agent committed, and how it got there | Older commits load as you scroll. New ones appear by themselves |
+| Stash | Put all changes away, new files too, with the message as an optional name; see, apply, pop or drop a stash | Make room without losing half-done work | Repos inside the repo, such as worktrees, stay where they are. One that doesn't fit stays in the list; only dropping asks first. All worktrees of a repo share them, as git has it |
 
 ## The app
 
@@ -94,6 +96,8 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Quick open | ⌘P finds files by a few letters, recent ones first. `name:12` goes to line 12 | The fastest way to a file | Instant with 50,000 files |
 | Search in files | ⌘⇧F, with case, whole word and regular expression. Starts with the selected text | Find every use | `git grep`: nothing to index, and it skips what git ignores. Stops at 2,000 matches |
 | Paths are links | File names in an agent's messages and changes open the file, at the line if there is one | From "I changed `a.ts:12`" to line 12 in one click | A name without its folders is looked up; with several candidates, quick open lets you choose |
+| Blame | A toggle that shows commit, author and age next to each line; click for the commit | Find out why a line is there | Read again by itself after a commit or save, and stays at its lines while you type |
+| File history | The commits that changed one file, in the Changes panel | See how a file came to be | Follows renames, and opens each commit at that file |
 
 ## GitHub
 
@@ -105,6 +109,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Fix and Address | Put a failing check with the end of its log, or review comments with their place in the code, in the message box | The agent gets the facts, not your summary | You read it and send it; the text of others is marked as data |
 | Pull requests (⌘⇧P) | Those that wait for your review, yours, and those assigned to you, with their checks | Start the day's reviews from the keyboard | Only what concerns you, only this repo |
 | Keeps itself up to date | Asks GitHub every 30 seconds while checks run, else every 2 minutes, and when you come back to the window | No reload button to hammer | Only while you look at it, and less often when GitHub fails |
+| Review in a new chat | From the list (⌘Enter) or the panel: a chat in a worktree at the pull request's latest commit, with the pull request next to it and a review request in the message box | Start a review with one key | You send it. Works for forks too, but then no ignored files are copied, and neither the setup command nor git hooks run: that code is somebody else's |
 
 ## Terminal
 

@@ -2,7 +2,14 @@ import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import { type ChangedFile, type Changes, Commit, type Comparison, type Distance } from '../../shared/rpc/git.ts'
+import {
+  type ChangedFile,
+  type ChangedGroup,
+  type Changes,
+  Commit,
+  type Comparison,
+  type Distance,
+} from '../../shared/rpc/git.ts'
 import { git, tryGit } from './git.ts'
 
 const SUBMODULE = '160000'
@@ -117,6 +124,12 @@ const countLines = (root: string, path: string) =>
     }
   })
 
+/** What there was before the first commit, by the length of the repo's hashes. Git knows these without storing them. */
+const EMPTY_TREES: Readonly<Record<number, string>> = {
+  40: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+  64: '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321',
+}
+
 /** What `git diff` needs after it for a comparison. */
 export const comparing = (comparison: Comparison) => {
   switch (comparison._tag) {
@@ -126,8 +139,25 @@ export const comparing = (comparison: Comparison) => {
       return []
     case 'SinceBase':
       return [comparison.commit]
+    case 'InCommit':
+      return [comparison.parent ?? EMPTY_TREES[comparison.commit.length] ?? '', comparison.commit]
   }
 }
+
+const readGroup = Effect.fnUntraced(function* (root: string, comparison: Comparison) {
+  const options = ['--raw', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']
+  return parseDiff(yield* git(['diff', ...options, ...comparing(comparison), '--'], { cwd: root }))
+})
+
+/** What a commit changed. */
+export const readCommitted = Effect.fnUntraced(function* (
+  root: string,
+  comparison: Extract<Comparison, { _tag: 'InCommit' }>,
+) {
+  const files = yield* readGroup(root, comparison)
+  const listed = files.slice(0, MAX_FILES)
+  return { comparison, files: listed, unlisted: files.length - listed.length } satisfies ChangedGroup
+})
 
 /** The state of the repo at `folder`. `base` is what the user's branch is meant for, if anybody said. */
 export const readChanges = Effect.fnUntraced(function* (
@@ -151,15 +181,7 @@ export const readChanges = Effect.fnUntraced(function* (
 
   const conflicts = new Set(conflicted)
   const group = Effect.fnUntraced(function* (comparison: Comparison) {
-    const output = yield* git(
-      [
-        ...['diff', '--raw', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty'],
-        ...comparing(comparison),
-        '--',
-      ],
-      { cwd: root },
-    )
-    const tracked = parseDiff(output)
+    const tracked = (yield* readGroup(root, comparison))
       .map((file): ChangedFile => (conflicts.has(file.path) ? { ...file, status: 'conflicted' } : file))
       .filter(({ status }) => comparison._tag !== 'Staged' || status !== 'conflicted')
     const added = comparison._tag === 'Staged' ? [] : untracked

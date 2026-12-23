@@ -22,6 +22,8 @@ import {
 } from './changes.ts'
 import { useAppCommands } from './commands.ts'
 import { DiffView, type Review } from './DiffView.tsx'
+import { CommitList, CommitView, Stashes } from './History.tsx'
+import { shownCommitAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { addToDraft, isWritten, type ReviewComment, toMessage } from './review.ts'
 import { draftAtom, panelAtom, wideAtom } from './ui.ts'
@@ -81,14 +83,19 @@ const Note = ({ children }: { readonly children: ReactNode }) => (
   <p className="px-3 py-2 text-xs text-muted">{children}</p>
 )
 
-const useReview = (threadId: ThreadId | null, path: string): Review | null => {
+/** `commit` is null for the files as they are. */
+const useReview = (threadId: ThreadId | null, path: string, commit: string | null): Review | null => {
   const atom = useMemo(() => (threadId === null ? Atom.make(NO_COMMENTS) : reviewAtom(threadId)), [threadId])
   const [all, setAll] = useAtom(atom as Atom.Writable<ReadonlyArray<ReviewComment>>)
   if (threadId === null) return null
   return {
-    comments: all.filter((comment) => comment.path === path),
+    comments: all.filter((it) => it.path === path && (it.commit ?? null) === commit),
     // From what is there by then: several may change before the next render.
-    add: (comment) => setAll((now) => [...now, { ...comment, path, id: crypto.randomUUID(), text: '' }]),
+    add: (comment) =>
+      setAll((now) => [
+        ...now,
+        { ...comment, path, ...(commit !== null && { commit }), id: crypto.randomUUID(), text: '' },
+      ]),
     change: (id, change) => setAll((now) => now.map((it) => (it.id === id ? { ...it, ...change } : it))),
     remove: (id) =>
       setAll((now) => (now.length === 1 && now[0]?.id === id ? NO_COMMENTS : now.filter((it) => it.id !== id))),
@@ -107,7 +114,7 @@ const FileDiff = ({
   const atom = diffAtom(diffKey(place, { comparison, from, path, submodule }))
   const result = useAtomValue(atom)
   useFresh(useAtomRefresh(atom))
-  const review = useReview(place.threadId, path)
+  const review = useReview(place.threadId, path, comparison._tag === 'InCommit' ? comparison.commit : null)
   if (AsyncResult.isFailure(result)) return <Note>{messageOf(result.cause)}</Note>
   if (!AsyncResult.isSuccess(result)) return null
   const diff = result.value
@@ -121,7 +128,8 @@ const FileDiff = ({
   if (sameLines && before !== after) return <Note>Only line endings changed</Note>
   if ((before ?? '') === (after ?? ''))
     return <Note>{before === null || after === null ? 'Empty file' : 'Same content'}</Note>
-  return <DiffView path={path} before={before} after={after} review={review} isFile={comparison._tag !== 'Staged'} />
+  const isFile = comparison._tag === 'Unstaged' || comparison._tag === 'SinceBase'
+  return <DiffView path={path} before={before} after={after} review={review} isFile={isFile} />
 }
 
 const FileRow = memo(
@@ -306,15 +314,18 @@ const GROUP_NAMES: Record<Comparison['_tag'], string> = {
   Staged: 'Staged',
   Unstaged: 'Not staged',
   SinceBase: 'Whole branch',
+  InCommit: 'Changes',
 }
 const Files = ({
   place,
   group,
   heading,
+  name = GROUP_NAMES[group.comparison._tag],
 }: {
   readonly place: Place
   readonly group: Group
   readonly heading: boolean
+  readonly name?: string
 }) => {
   const opened = useAtomValue(openFilesAtom(place))
   const { busy } = useSlowAction(place)
@@ -322,7 +333,6 @@ const Files = ({
   const parts = Array.from({ length: Math.ceil(files.length / ROWS_AT_ONCE) }, (_, part) =>
     files.slice(part * ROWS_AT_ONCE, (part + 1) * ROWS_AT_ONCE),
   )
-  const name = GROUP_NAMES[comparison._tag]
   return (
     <section aria-label={name}>
       {heading && (
@@ -360,7 +370,15 @@ const DistanceText = ({ distance: { ahead, behind, from } }: { readonly distance
   </span>
 )
 
-const DOING = { Commit: 'Committing', Push: 'Pushing', Pull: 'Pulling', Fetch: 'Fetching' } as const
+const DOING = {
+  Commit: 'Committing',
+  Push: 'Pushing',
+  Pull: 'Pulling',
+  Fetch: 'Fetching',
+  Stash: 'Stashing',
+  Unstash: 'Applying',
+  DropStash: 'Dropping',
+} as const
 
 /** What git says while it works, and why it failed. */
 const Progress = ({ place }: { readonly place: Place }) => {
@@ -457,10 +475,19 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
           {amend && pushed ? 'Amend a pushed commit' : 'Amend'}
         </label>
         <button
+          type="button"
+          disabled={busy || conflicts || files === 0 || amend !== null}
+          title="Stash all changes, with the message as its name"
+          className="ml-auto rounded-lg border border-line px-3 py-1 hover:bg-panel disabled:opacity-40"
+          onClick={() => run({ _tag: 'Stash', name: message })}
+        >
+          Stash
+        </button>
+        <button
           type="submit"
           disabled={blocked}
           title={conflicts ? 'Solve and stage the conflicts first' : 'Commit ⌘↩'}
-          className="ml-auto rounded-lg bg-accent px-3 py-1 text-bg disabled:opacity-40"
+          className="rounded-lg bg-accent px-3 py-1 text-bg disabled:opacity-40"
         >
           {amend ? 'Amend' : 'Commit'}
           {files > 0 && ` ${staged ? '' : 'all '}${files.toLocaleString('en')}`}
@@ -496,7 +523,29 @@ const ReviewBar = ({ threadId, prefix }: { readonly threadId: ThreadId; readonly
   )
 }
 
-const SCOPES: Record<ChangesScope, string> = { uncommitted: 'Uncommitted', branch: 'Whole branch' }
+const SCOPES: Record<ChangesScope, string> = { uncommitted: 'Uncommitted', branch: 'Whole branch', history: 'History' }
+
+const ChangeList = ({
+  place,
+  repository: { base, groups },
+  scope,
+}: {
+  readonly place: Place
+  readonly repository: Repository
+  readonly scope: ChangesScope
+}) => (
+  <>
+    {groups.map((group) => (
+      <Files key={group.comparison._tag} place={place} group={group} heading={groups.length > 1} />
+    ))}
+    {groups.length === 0 && (
+      <p className="p-5 text-center text-muted">
+        {scope === 'branch' && base === null ? 'Nothing to compare with' : 'No changes'}
+      </p>
+    )}
+    {scope === 'uncommitted' && <Stashes place={place} />}
+  </>
+)
 
 const RepositoryView = ({
   place,
@@ -511,6 +560,8 @@ const RepositoryView = ({
 }) => {
   const { base, branch, commit, groups, prefix, upstream } = repository
   const { busy, run } = useSlowAction(place)
+  const picked = useAtomValue(shownCommitAtom(place))
+  const shown = picked && scope === (picked.isStash ? 'uncommitted' : 'history') ? picked : null
   const [only] = groups
   const sync = [
     { title: 'Fetch', icon: 'refresh', disabled: busy, action: { _tag: 'Fetch' } },
@@ -548,7 +599,7 @@ const RepositoryView = ({
           ))}
         </div>
       </div>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line pr-3 pb-1.5 pl-3">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 border-b border-line pr-3 pb-1.5 pl-3">
         <div role="toolbar" aria-label="Show" className="flex shrink-0 rounded-md bg-panel p-0.5 text-xs">
           {(Object.keys(SCOPES) as ReadonlyArray<ChangesScope>).map((id) => (
             <button
@@ -568,22 +619,30 @@ const RepositoryView = ({
             <DistanceText distance={base} />
           </>
         )}
-        <span className="flex-1" />
-        {only && groups.length === 1 && <Summary place={place} group={only} />}
+        {only && groups.length === 1 && scope !== 'history' && !shown && (
+          <span className="ml-auto flex items-center gap-2">
+            <Summary place={place} group={only} />
+          </span>
+        )}
       </div>
-      <div data-scroller className="min-h-0 flex-1 overflow-y-auto">
-        {groups.map((group) => (
-          <Files key={group.comparison._tag} place={place} group={group} heading={groups.length > 1} />
-        ))}
-        {groups.length === 0 && (
-          <p className="p-5 text-center text-muted">
-            {scope === 'branch' && base === null ? 'Nothing to compare with' : 'No changes'}
-          </p>
+      {shown && (
+        <div key={shown.commit} data-scroller className="min-h-0 flex-1 overflow-y-auto">
+          <CommitView place={place} shown={shown}>
+            {(group, name) => <Files key={name} place={place} group={group} heading name={name} />}
+          </CommitView>
+        </div>
+      )}
+      {/* Hidden and not gone, so that it is still where it was scrolled to. */}
+      <div key={scope} data-scroller className={`min-h-0 flex-1 overflow-y-auto ${shown ? 'hidden' : ''}`}>
+        {scope === 'history' ? (
+          <CommitList place={place} repository={repository} />
+        ) : (
+          <ChangeList place={place} repository={repository} scope={scope} />
         )}
       </div>
       {place.threadId && <ReviewBar threadId={place.threadId} prefix={prefix} />}
       <Progress place={place} />
-      {scope === 'uncommitted' && <CommitBox place={place} repository={repository} />}
+      {scope === 'uncommitted' && !shown && <CommitBox place={place} repository={repository} />}
     </>
   )
 }

@@ -14,8 +14,10 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
+import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { runAction } from '../src/backend/git/actions.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { readHead } from '../src/backend/worktrees/head.ts'
 import { copyIncluded, reaches } from '../src/backend/worktrees/include.ts'
@@ -342,6 +344,71 @@ describe('worktrees', () => {
       ])
       git(path, 'checkout', '-q', '--detach')
       assert.deepStrictEqual((yield* heads())[0], { _tag: 'Detached', commit: git(shop, 'rev-parse', 'main') })
+    }),
+  )
+
+  it.live('checks out a pull request at its latest commit, once', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools, write } = yield* setup
+      const colleague = join(dir, 'colleague')
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      git(colleague, 'checkout', '-qb', 'basket')
+      const push = (files: Readonly<Record<string, string>>, to: string) => {
+        commit(colleague, files)
+        git(colleague, 'push', '-q', 'origin', `HEAD:${to}`)
+        return git(colleague, 'rev-parse', 'HEAD')
+      }
+      const source = { number: 7, remote: 'origin', base: 'main', head: 'basket', isFork: false }
+      const checkOut = (changes: Partial<typeof source> = {}) =>
+        Repo.checkOutPullRequest(shop, { ...source, ...changes }, Effect.void)
+      yield* Effect.gen(function* () {
+        push({ 'b.txt': '1\n' }, 'basket')
+        const first = yield* checkOut()
+        const { path } = first.worktree
+        assert.deepStrictEqual(first, {
+          worktree: { path: join(dir, 'shop-basket'), base: 'origin/main' },
+          isNew: true,
+          notices: [],
+        })
+        assert.strictEqual(git(path, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/basket')
+
+        // Again, after more commits: the same folder, moved forward.
+        const second = push({ 'b.txt': '2\n' }, 'basket')
+        assert.deepStrictEqual(yield* checkOut(), { ...first, isNew: false })
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD'), second)
+        // But never over what somebody is doing there.
+        write(path, { 'a.txt': 'mine\n' })
+        push({ 'b.txt': '3\n' }, 'basket')
+        assert.include((yield* checkOut()).notices[0], 'work of its own')
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD'), second)
+        assert.strictEqual(git(path, 'status', '--porcelain'), 'M a.txt')
+
+        // From a fork, whose branch can have any name, and whose hooks are its own.
+        git(shop, 'config', 'core.hooksPath', '.husky')
+        const hook = join(colleague, '.husky/post-checkout')
+        write(colleague, { '.husky/post-checkout': `#!/bin/sh\ntouch ${join(dir, 'ran')}\n` })
+        chmodSync(hook, 0o755)
+        const theirs = push({ 'c.txt': '' }, 'refs/pull/8/head')
+        const fork = yield* checkOut({ number: 8, head: 'main', isFork: true })
+        assert.strictEqual(fork.worktree.path, join(dir, 'shop-pr-8-main'))
+        assert.deepStrictEqual(fork.notices, [])
+        assert.strictEqual(git(fork.worktree.path, 'rev-parse', 'HEAD'), theirs)
+        assert.strictEqual(git(shop, 'config', 'branch.pr-8-main.merge'), 'refs/pull/8/head')
+        const desktop = { trash: () => Effect.void, reveal: () => Effect.void }
+        const push8 = Stream.runDrain(runAction(fork.worktree.path, { _tag: 'Push' })).pipe(
+          Effect.provideService(Desktop, desktop),
+          Effect.flip,
+        )
+        assert.include((yield* push8).message, 'comes from a fork')
+        assert.isTrue(existsSync(join(fork.worktree.path, '.husky/post-checkout')))
+        assert.isFalse(existsSync(join(dir, 'ran')))
+
+        // Merged, and its branch deleted.
+        git(colleague, 'push', '-q', 'origin', 'HEAD:refs/pull/9/head')
+        const gone = yield* checkOut({ number: 9, head: 'long-gone' })
+        assert.strictEqual(gone.worktree.path, join(dir, 'shop-pr-9-long-gone'))
+        assert.isDefined((yield* Effect.flip(checkOut({ number: 10, isFork: true }))).message)
+      }).pipe(Effect.provide(tools))
     }),
   )
 })

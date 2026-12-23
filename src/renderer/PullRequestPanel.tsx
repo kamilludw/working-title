@@ -68,7 +68,6 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
             <Icon name="chevron" className="rotate-180" />
             This branch
           </button>
-          {/* The place for "Check out in a new worktree", unless `shown.isHere`. */}
         </div>
       )}
       {AsyncResult.isInitial(result) && (

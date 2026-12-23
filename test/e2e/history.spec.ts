@@ -1,0 +1,211 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { addCommits } from '../commits.ts'
+import { FakeGh, rawPullRequest } from '../fakeGh.ts'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const changes = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Changes' })
+const files = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Files' })
+const message = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
+const commit = (hearthside: Hearthside, subject: string, written: Readonly<Record<string, string>> = {}) => {
+  for (const [path, text] of Object.entries(written)) hearthside.write(path, text)
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-q', '--allow-empty', '-m', subject)
+  return hearthside.git('rev-parse', 'HEAD')
+}
+const withRemote = (hearthside: Hearthside) => {
+  const remote = join(hearthside.home, 'acme', 'shop.git')
+  execFileSync('git', ['init', '-q', '--bare', remote])
+  hearthside.git('remote', 'add', 'origin', remote)
+  hearthside.git('push', '-qu', 'origin', 'main')
+}
+
+test('look through the commits of the branch, and comment on one', async ({ hearthside }) => {
+  const { page } = hearthside
+  withRemote(hearthside)
+  hearthside.git('tag', 'v1.0')
+  hearthside.git('checkout', '-qb', 'basket')
+  const hash = commit(hearthside, 'Add a basket\n\nPeople want to buy more than one thing.', {
+    'src/basket.ts': 'export const basket = []\n',
+    'README.md': '# Shop\n\nWith a basket.\n',
+  })
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'History' }).click()
+  const commits = panel.getByRole('list', { name: 'Commits' }).getByRole('listitem')
+  await expect(commits).toHaveCount(2)
+  await expect(commits.nth(0)).toContainText(hash.slice(0, 7))
+  await expect(commits.nth(0)).toContainText('basket')
+  await expect(commits.nth(0).getByRole('img', { name: 'Not pushed' })).toBeVisible()
+  await expect(commits.nth(1)).toContainText('v1.0')
+  await expect(commits.nth(1).getByRole('img', { name: 'Not pushed' })).toBeHidden()
+
+  await commits.nth(0).getByRole('button').click()
+  const shown = panel.getByRole('article', { name: 'Commit' })
+  await expect(shown.getByRole('heading', { name: 'Add a basket' })).toBeVisible()
+  await expect(shown).toContainText('People want to buy more than one thing.')
+  await expect(shown.getByRole('button', { name: 'Open on GitHub' })).toBeHidden()
+  await shown.getByRole('button', { name: 'Copy the hash' }).click()
+  expect(await hearthside.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(hash)
+  await shown.getByRole('button', { name: 'basket.ts' }).click()
+  await panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: /^1$/ }).click()
+  await page.keyboard.type('Why not a set?')
+  await panel.getByRole('button', { name: 'Send to chat' }).click()
+  await expect(message(hearthside)).toHaveValue(
+    new RegExp(`src/basket\\.ts:1 \\(in ${hash.slice(0, 7)}\\)[^]*Why not a set\\?`),
+  )
+
+  await panel.getByRole('button', { name: 'History', exact: true }).last().click()
+  // What the agent commits meanwhile is there at once.
+  await expect(commits).toHaveCount(2)
+  commit(hearthside, 'Fill the basket')
+  await expect(commits).toHaveCount(3)
+})
+
+test('load older commits when they are scrolled to', async ({ hearthside }) => {
+  addCommits(hearthside.project, 230)
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'History' }).click()
+  await expect(panel.getByText('230', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('listitem')).toHaveCount(101)
+  await expect(async () => {
+    await panel.getByRole('listitem').last().scrollIntoViewIfNeeded()
+    await expect(panel.getByRole('listitem')).toHaveCount(231, { timeout: 500 })
+  }).toPass()
+  await expect(panel.getByRole('listitem').last()).toContainText('First')
+})
+
+test('see who changed a line, and what else happened to the file', async ({ hearthside }) => {
+  const { page } = hearthside
+  commit(hearthside, 'Add prices', {
+    'prices.ts': 'export const milk = 1\nexport const bread = 2\nexport const eggs = 3\n',
+  })
+  hearthside.git('mv', 'prices.ts', 'shop.ts')
+  const second = commit(hearthside, 'Bread is dearer', {
+    'shop.ts': 'export const milk = 1\nexport const bread = 3\nexport const eggs = 3\n',
+  })
+  commit(hearthside, 'Something else')
+  await hearthside.panel('Files')
+  const panel = files(hearthside)
+  await panel.getByRole('treeitem', { name: 'shop.ts' }).click()
+  const toggle = panel.getByRole('button', { name: 'Blame' })
+  await expect(panel.locator('.cm-blame')).toBeHidden()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  const blamed = panel.locator('.cm-blame [data-commit]')
+  await expect(blamed).toHaveCount(3)
+  await expect(blamed.nth(1)).toContainText(second.slice(0, 7))
+
+  // It goes along with lines that are not saved yet, and then says whose those are.
+  await panel.locator('.cm-content').click()
+  await page.keyboard.press('Meta+ArrowUp')
+  await page.keyboard.type('// Prices\n')
+  await expect(blamed).toHaveCount(3)
+  await page.keyboard.press('Meta+s')
+  await expect(panel.getByText('Not committed', { exact: true })).toHaveCount(1)
+  await expect(blamed).toHaveCount(3)
+
+  await blamed.nth(1).click()
+  const shown = changes(hearthside).getByRole('article', { name: 'Commit' })
+  await expect(shown.getByRole('heading', { name: 'Bread is dearer' })).toBeVisible()
+  await expect(changes(hearthside).getByLabel('Diff of shop.ts')).toContainText('bread = 3')
+
+  await hearthside.panel('Files')
+  await expect(blamed).toHaveCount(3)
+  await panel.getByRole('button', { name: 'History of this file' }).click()
+  const commits = changes(hearthside).getByRole('list', { name: 'Commits' }).getByRole('listitem')
+  await expect(commits).toHaveCount(2)
+  await commits.nth(1).getByRole('button').click()
+  await expect(shown.getByRole('heading', { name: 'Add prices' })).toBeVisible()
+  await expect(changes(hearthside).getByLabel('Diff of prices.ts')).toContainText('bread = 2')
+  await changes(hearthside).getByRole('button', { name: 'History of shop.ts' }).click()
+  await changes(hearthside).getByRole('button', { name: 'Show all commits' }).click()
+  await expect(commits).toHaveCount(4)
+})
+
+test('put changes away and take them back', async ({ hearthside }) => {
+  hearthside.write('README.md', '# Shop\n\nHalf an idea\n')
+  hearthside.write('idea.ts', 'export {}\n')
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  const stashes = panel.getByRole('region', { name: 'Stashes' })
+  await expect(panel.getByRole('listitem')).toHaveCount(2)
+  await expect(stashes).toBeHidden()
+  await panel.getByLabel('Commit message').fill('Half an idea')
+  await panel.getByRole('button', { name: 'Stash', exact: true }).click()
+  await expect(panel.getByText('No changes')).toBeVisible()
+  await expect(panel.getByLabel('Commit message')).toHaveValue('')
+  expect(existsSync(join(hearthside.project, 'idea.ts'))).toBe(false)
+
+  await stashes.getByRole('button', { name: 'Stashes' }).click()
+  await stashes.getByRole('button', { name: /^Half an idea/ }).click()
+  const shown = panel.getByRole('article', { name: 'Stash' })
+  await expect(shown.getByRole('heading', { name: 'Half an idea' })).toBeVisible()
+  await shown.getByRole('button', { name: 'idea.ts' }).click()
+  await expect(panel.getByLabel('Diff of idea.ts')).toContainText('export {}')
+  await shown.getByRole('button', { name: 'Apply Half an idea' }).click()
+  await expect(panel.getByTitle('Untracked: idea.ts')).toBeVisible()
+  await expect(stashes).toContainText('Half an idea')
+
+  // Dropping can't be undone, so it asks.
+  await hearthside.answer(1)
+  await stashes.getByRole('button', { name: 'Drop Half an idea' }).click()
+  await expect(stashes).toContainText('Half an idea')
+  await hearthside.answer(0)
+  await stashes.getByRole('button', { name: 'Drop Half an idea' }).click()
+  await expect(stashes).toBeHidden()
+  expect(readFileSync(join(hearthside.project, 'README.md'), 'utf8')).toContain('Half an idea')
+
+  await panel.getByRole('button', { name: 'Stash', exact: true }).click()
+  await stashes.getByRole('button', { name: 'Pop Unnamed, from main' }).click()
+  await expect(stashes).toBeHidden()
+  await expect(panel.getByTitle('Untracked: idea.ts')).toBeVisible()
+})
+
+test('review a pull request from a fork in a chat and a folder of its own', async ({ hearthside }) => {
+  withRemote(hearthside)
+  hearthside.git('checkout', '-qb', 'theirs')
+  const head = commit(hearthside, 'Show prices with VAT', { 'vat.ts': 'export const vat = 0.21\n' })
+  hearthside.git('push', '-q', 'origin', 'HEAD:refs/pull/20/head')
+  hearthside.git('checkout', '-q', 'main')
+  hearthside.git('branch', '-qD', 'theirs')
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'))
+  const [title, author] = ['Show prices with VAT', { login: 'cat' }]
+  const summary = { number: 20, title, isDraft: false, author, commits: { nodes: [] } }
+  gitHub.set({
+    inbox: { toReview: [summary], mine: [], assigned: [] },
+    pullRequests: [
+      rawPullRequest({
+        ...{ number: 20, title, author, headRefName: 'vat' },
+        headRepository: { nameWithOwner: 'cat/shop' },
+      }),
+    ],
+  })
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  const { page } = hearthside
+  await expect(page.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
+  await page.keyboard.press('Meta+Shift+p')
+  const inbox = page.getByRole('dialog', { name: 'Pull requests' })
+  await expect(inbox.getByRole('option')).toHaveCount(1)
+  await inbox.getByRole('button', { name: 'Review in a new chat' }).click()
+
+  await expect(page.getByRole('heading', { level: 1, name: '#20 Show prices with VAT' })).toBeVisible()
+  await expect(message(hearthside)).toHaveValue(/^Review pull request #20, “Show prices with VAT” by @cat/)
+  const panel = page.getByRole('complementary', { name: 'Pull request' })
+  await expect(panel.getByRole('heading', { name: 'Show prices with VAT #20' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Works in/ })).toContainText('pr-20-vat')
+  const folder = join(dirname(hearthside.project), 'shop-pr-20-vat')
+  await expect.poll(() => existsSync(join(folder, 'vat.ts'))).toBe(true)
+  expect(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: folder, encoding: 'utf8' }).trim()).toBe(head)
+  // Sending is up to the user.
+  await expect(hearthside.transcript()).not.toContainText('Review pull request')
+  await expect(message(hearthside)).toHaveValue(/git diff origin\/main\.\.\.HEAD/)
+
+  // From the panel, in the same folder.
+  await panel.getByRole('button', { name: 'Review in a new chat' }).click()
+  await expect(hearthside.sidebar().getByText('#20 Show prices with VAT')).toHaveCount(2)
+  await expect(page.getByRole('button', { name: /^Works in/ })).toContainText('pr-20-vat')
+})
