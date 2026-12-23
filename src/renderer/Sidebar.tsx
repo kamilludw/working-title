@@ -3,6 +3,7 @@ import type { Project, ProjectId, Thread, ThreadId, ThreadState } from '../share
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
+import { SidebarFrame } from './SidebarFrame.tsx'
 
 const STATUS: Record<ThreadState['_tag'], { readonly label: string; readonly className: string } | null> = {
   Idle: null,
@@ -155,7 +156,6 @@ export const Sidebar = (props: {
   readonly projects: ReadonlyArray<Project>
   readonly threads: ReadonlyArray<Thread>
   readonly selected: ThreadId | null
-  readonly settingsOpen: boolean
   readonly onSelect: (id: ThreadId) => void
   readonly onOpenSettings: () => void
   readonly onAddProject: () => void
@@ -175,14 +175,11 @@ export const Sidebar = (props: {
     localStorage.setItem(COLLAPSED, JSON.stringify(next))
   }
   return (
-    <nav
+    <SidebarFrame
       aria-label="Threads"
-      // As wide as its longest name needs.
-      className="flex w-max min-w-45 max-w-[40vw] shrink-0 flex-col border-r border-line bg-panel"
       // Deleting moves the focus, so a key held down too long would press the next button.
       onKeyDown={(event) => event.repeat && event.key === 'Enter' && event.preventDefault()}
     >
-      <div className="drag h-11 shrink-0" />
       <div className="relative flex-1 overflow-y-auto px-2">
         {props.projects.map((project) => {
           const threads = props.threads.filter((thread) => thread.projectId === project.id)
@@ -234,8 +231,8 @@ export const Sidebar = (props: {
         >
           Add project
         </button>
-        <IconButton icon="gear" label="Settings" aria-current={props.settingsOpen} onClick={props.onOpenSettings} />
+        <IconButton icon="gear" label="Settings" onClick={props.onOpenSettings} />
       </div>
-    </nav>
+    </SidebarFrame>
   )
 }

@@ -7,6 +7,7 @@ import { type Call, signInAtom, statusAtom } from './backend.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
+import { SidebarFrame } from './SidebarFrame.tsx'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 hover:bg-panel'
 const messageOf = (cause: Cause.Cause<unknown>) => Cause.prettyErrors(cause)[0]?.message ?? 'Something went wrong.'
@@ -194,83 +195,128 @@ const AccountRow = (props: {
   )
 }
 
-const Section = ({
-  children,
-  icon,
-  name,
-}: {
-  readonly name: string
-  readonly icon?: ReactNode
-  readonly children: ReactNode
-}) => (
-  <section aria-label={name} className="rounded-lg border border-line p-3">
-    <h3 className="flex items-center gap-2 pb-1 text-muted">
-      {icon}
-      {name}
-    </h3>
-    {children}
-  </section>
-)
+/** One of the sections in the sidebar. */
+export type SettingsSection = Provider | 'local'
 
-const COMPANIES = [
-  { provider: 'codex', name: 'OpenAI' },
-  { provider: 'claude', name: 'Anthropic' },
-] as const
+const SECTIONS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
+  [
+    { section: 'codex', name: 'OpenAI', icon: <ProviderIcon provider="codex" /> },
+    { section: 'claude', name: 'Anthropic', icon: <ProviderIcon provider="claude" /> },
+    { section: 'local', name: 'Local models', icon: <Icon name="laptop" /> },
+  ]
 
-export const Settings = (props: {
+export const SettingsSidebar = (props: {
+  readonly section: SettingsSection
+  readonly onSelect: (section: SettingsSection) => void
+  readonly onBack: () => void
+}) => {
+  const [open, setOpen] = useState(true)
+  return (
+    <SidebarFrame aria-label="Settings">
+      <div className="flex-1 overflow-y-auto px-2">
+        <button
+          type="button"
+          className="mb-2 flex w-full items-center gap-2 rounded px-2 py-1 text-left text-muted hover:text-text"
+          onClick={props.onBack}
+        >
+          <Icon name="chevron" className="rotate-180" />
+          Back
+        </button>
+        <h2 className="flex pb-1 font-semibold">
+          <button
+            type="button"
+            aria-expanded={open}
+            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left"
+            onClick={() => setOpen(!open)}
+          >
+            <Icon name="chevron" className={`text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
+            Providers
+          </button>
+        </h2>
+        {open && (
+          <ul>
+            {SECTIONS.map(({ icon, name, section }) => (
+              <li key={section}>
+                <button
+                  type="button"
+                  aria-current={section === props.section}
+                  className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-line/60 aria-[current=true]:bg-line"
+                  onClick={() => props.onSelect(section)}
+                >
+                  {icon}
+                  {name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </SidebarFrame>
+  )
+}
+
+const Accounts = (props: {
+  readonly provider: Provider
   readonly accounts: ReadonlyArray<Account>
   readonly call: (request: Call) => Promise<boolean>
 }) => {
-  const { call } = props
+  const { call, provider } = props
   const [renaming, setRenaming] = useState<AccountId | null>(null)
-  const add = (provider: Provider) =>
-    void call((client) =>
-      client('AddAccount', { provider }).pipe(Effect.tap(({ id }) => Effect.sync(() => setRenaming(id)))),
-    )
+  const accounts = props.accounts.filter((account) => account.provider === provider)
+  const [own] = accounts
   return (
     <>
+      <ul>
+        {own &&
+          accounts.map((account) => (
+            <AccountRow
+              key={account.id}
+              account={account}
+              own={own}
+              renaming={renaming === account.id}
+              onRenaming={(on) => setRenaming(on ? account.id : null)}
+              call={call}
+            />
+          ))}
+      </ul>
+      {accounts.length < 2 && (
+        <button
+          type="button"
+          className={BUTTON}
+          onClick={() =>
+            void call((client) =>
+              client('AddAccount', { provider }).pipe(Effect.tap(({ id }) => Effect.sync(() => setRenaming(id)))),
+            )
+          }
+        >
+          Add account
+        </button>
+      )}
+    </>
+  )
+}
+
+export const Settings = (props: {
+  readonly section: SettingsSection
+  readonly accounts: ReadonlyArray<Account>
+  readonly call: (request: Call) => Promise<boolean>
+}) => {
+  const { section } = props
+  const name = SECTIONS.find((other) => other.section === section)?.name
+  return (
+    <section aria-label={name} className="flex min-h-0 flex-1 flex-col">
       <header className="drag flex h-11 shrink-0 items-center border-b border-line px-5">
-        <h1 className="font-semibold">Settings</h1>
+        <h1 className="font-semibold">{name}</h1>
       </header>
       <div className="flex-1 overflow-y-auto">
-        <details open className="group mx-auto max-w-3xl px-5 py-4">
-          <summary className="flex cursor-default list-none items-center gap-2 rounded py-1 font-semibold">
-            <Icon name="chevron" className="text-muted transition-transform group-open:rotate-90" />
-            Providers
-          </summary>
-          <div className="space-y-3 pt-2">
-            {COMPANIES.map(({ name, provider }) => {
-              const accounts = props.accounts.filter((account) => account.provider === provider)
-              const [own] = accounts
-              return (
-                <Section key={provider} name={name} icon={<ProviderIcon provider={provider} />}>
-                  <ul>
-                    {own &&
-                      accounts.map((account) => (
-                        <AccountRow
-                          key={account.id}
-                          account={account}
-                          own={own}
-                          renaming={renaming === account.id}
-                          onRenaming={(on) => setRenaming(on ? account.id : null)}
-                          call={call}
-                        />
-                      ))}
-                  </ul>
-                  {accounts.length < 2 && (
-                    <button type="button" className={BUTTON} onClick={() => add(provider)}>
-                      Add account
-                    </button>
-                  )}
-                </Section>
-              )
-            })}
-            <Section name="Local models">
-              <p className="text-muted">Coming later.</p>
-            </Section>
-          </div>
-        </details>
+        <div className="mx-auto max-w-3xl px-5 py-4">
+          {section === 'local' ? (
+            <p className="text-muted">Coming later.</p>
+          ) : (
+            <Accounts key={section} provider={section} accounts={props.accounts} call={props.call} />
+          )}
+        </div>
       </div>
-    </>
+    </section>
   )
 }
