@@ -11,6 +11,7 @@ import { inOrder, neighbour, nextNeeding } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { QuickOpen } from './files/QuickOpen.tsx'
 import { ProjectView } from './ProjectView.tsx'
+import { PullRequestInbox } from './PullRequestInbox.tsx'
 import { Panel } from './panels.tsx'
 import { Settings, type SettingsSection, SettingsSidebar } from './Settings.tsx'
 import { Sidebar } from './Sidebar.tsx'
@@ -235,6 +236,7 @@ export const App = () => {
         {settings === null && place && terminal && <TerminalPanel place={place} />}
       </div>
       {settings === null && place && <QuickOpen place={place} />}
+      {place && <PullRequestInbox place={place} onChoose={() => setSettings(null)} />}
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
       {searching && (
         <ChatSearch

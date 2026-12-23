@@ -1,4 +1,13 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Fragment,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 
 export interface Choice {
   readonly id: string
@@ -11,6 +20,8 @@ export interface Choice {
   readonly below?: ReactNode
   /** At the end, say when it was. */
   readonly aside?: string | undefined
+  /** A heading, shown above the first of those that follow each other with the same one. */
+  readonly group?: string
   readonly run: () => void
 }
 
@@ -82,34 +93,40 @@ export const Palette = (props: {
       />
       <div id={list} role="listbox" aria-label={props.label} className="max-h-[50vh] overflow-y-auto p-1 text-[13px]">
         {choices.map((choice, row) => (
-          // biome-ignore lint/a11y/useKeyWithClickEvents: the search box has the focus and the keys.
-          <div
-            key={choice.id}
-            ref={row === at ? marked : null}
-            id={`${list}-${row}`}
-            role="option"
-            tabIndex={-1}
-            aria-selected={row === at}
-            className="flex cursor-default items-center gap-2 rounded px-3 py-1.5 aria-selected:bg-line"
-            onPointerMove={() => setIndex(row)}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => pick(choice)}
-          >
-            {choice.icon}
-            {choice.below ? (
-              <span className="min-w-0 flex-1">
-                <span className="block truncate">{choice.title}</span>
-                <span className="block truncate text-xs text-muted">{choice.below}</span>
-              </span>
-            ) : (
-              <>
-                <span className="truncate">{choice.title}</span>
-                <span className="min-w-0 flex-1 truncate text-muted">{choice.detail}</span>
-              </>
+          <Fragment key={choice.id}>
+            {choice.group !== undefined && choice.group !== choices[row - 1]?.group && (
+              <div role="presentation" className="px-3 pt-2 pb-1 text-xs text-muted">
+                {choice.group}
+              </div>
             )}
-            {choice.aside && <span className="shrink-0 text-xs text-muted">{choice.aside}</span>}
-            {choice.keys && <kbd className="shrink-0 font-sans text-xs text-muted">{choice.keys}</kbd>}
-          </div>
+            {/* biome-ignore lint/a11y/useKeyWithClickEvents: the search box has the focus and the keys. */}
+            <div
+              ref={row === at ? marked : null}
+              id={`${list}-${row}`}
+              role="option"
+              tabIndex={-1}
+              aria-selected={row === at}
+              className="flex cursor-default items-center gap-2 rounded px-3 py-1.5 aria-selected:bg-line"
+              onPointerMove={() => setIndex(row)}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => pick(choice)}
+            >
+              {choice.icon}
+              {choice.below ? (
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{choice.title}</span>
+                  <span className="block truncate text-xs text-muted">{choice.below}</span>
+                </span>
+              ) : (
+                <>
+                  <span className="truncate">{choice.title}</span>
+                  <span className="min-w-0 flex-1 truncate text-muted">{choice.detail}</span>
+                </>
+              )}
+              {choice.aside && <span className="shrink-0 text-xs text-muted">{choice.aside}</span>}
+              {choice.keys && <kbd className="shrink-0 font-sans text-xs text-muted">{choice.keys}</kbd>}
+            </div>
+          </Fragment>
         ))}
         {(props.note || choices.length === 0) && (
           <p role="status" className="px-3 py-1.5 text-muted">

@@ -46,6 +46,13 @@ const bridge = {
   /** `untracked` files go to the Trash; the changes to others are gone for good. */
   confirmDiscard: (path: string, untracked: boolean): Promise<boolean> =>
     ipcRenderer.invoke('confirm-discard', path, untracked),
+  /** `into` is a branch. `auto`: once GitHub allows it. */
+  confirmMerge: (merge: {
+    readonly title: string
+    readonly number: number
+    readonly into: string
+    readonly auto: boolean
+  }): Promise<boolean> => ipcRenderer.invoke('confirm-merge', merge),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
   /** Shows the right-click menu of a project or thread at the pointer. Null when nothing was chosen. */
   itemMenu: (actions: ReadonlyArray<ItemAction>): Promise<ItemAction | null> =>

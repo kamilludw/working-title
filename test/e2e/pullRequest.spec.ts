@@ -1,0 +1,286 @@
+import { execFileSync } from 'node:child_process'
+import { chmodSync } from 'node:fs'
+import { join } from 'node:path'
+import { checkRun, checksOf, FakeGh, type GitHubState, rawPullRequest, reviewThread } from '../fakeGh.ts'
+import { test as base, expect, type Hearthside } from './harness.ts'
+
+/** The app again, with a GitHub that has the project, and the branch `basket` checked out. */
+const test = base.extend<{ gitHub: FakeGh }>({
+  gitHub: async ({ hearthside }, use) => {
+    const { home } = hearthside
+    const gitHub = new FakeGh(join(home, 'bin'))
+    execFileSync('git', ['init', '-q', '--bare', join(home, 'acme', 'shop.git')])
+    hearthside.git('remote', 'add', 'origin', join(home, 'acme', 'shop.git'))
+    hearthside.git('push', '-q', 'origin', 'main')
+    hearthside.git('checkout', '-qb', 'basket')
+    hearthside.write('basket.ts', 'export {}\n')
+    hearthside.git('add', '.')
+    hearthside.git('-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-qm', 'Add a basket')
+    await hearthside.app.close()
+    await hearthside.launch({ PATH: gitHub.path })
+    // Until then, shortcuts do nothing.
+    await expect(hearthside.page.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
+    await use(gitHub)
+  },
+})
+const panelOf = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Pull request' })
+const message = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
+
+const BUSY: Partial<GitHubState> = {
+  failedLog:
+    'unit\tTest\t2026-12-23T15:29:15.03Z expected 2 items\nunit\tTest\t2026-12-23T15:29:15.03Z ##[error]Exit code 1',
+  pullRequests: [
+    rawPullRequest({
+      body: '<!-- for the author -->\n## Why\n\nPeople want to buy **more than one** thing.',
+      mergeStateStatus: 'BLOCKED',
+      viewerCanEnableAutoMerge: true,
+      reviewDecision: 'CHANGES_REQUESTED',
+      latestOpinionatedReviews: { nodes: [{ author: { login: 'ben' }, state: 'CHANGES_REQUESTED' }] },
+      labels: { nodes: [{ name: 'shop' }, { name: 'needs-docs' }] },
+      commits: checksOf([
+        checkRun('unit', 'FAILURE'),
+        checkRun('end to end', null, { startedAt: new Date(Date.now() - 95_000).toISOString() }),
+        checkRun('lint', 'SUCCESS'),
+        checkRun('deploy', 'SKIPPED'),
+      ]),
+      reviewThreads: {
+        nodes: [reviewThread(), reviewThread({ id: 'PRRT_2', path: 'src/checkout/payment.ts', line: 41 })],
+      },
+      comments: {
+        totalCount: 3,
+        nodes: [
+          {
+            id: 'C1',
+            author: { login: 'cat' },
+            body: 'Can this wait for the `prices` branch?',
+            createdAt: '2026-12-23T13:00:00Z',
+            isMinimized: false,
+          },
+        ],
+      },
+    }),
+  ],
+}
+
+test('create a pull request from the branch, as a draft', async ({ gitHub, hearthside }) => {
+  const { page } = hearthside
+  gitHub.set({ template: '## Why\n' })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByLabel('Title')).toHaveValue('Add a basket')
+  await expect(panel.getByLabel('Into')).toHaveValue('main')
+  await panel.getByLabel('Description').fill('## Why\nTo buy things.')
+  // What was typed is still there later.
+  await hearthside.panel('Pull request')
+  await hearthside.panel('Pull request')
+  await expect(panel.getByLabel('Description')).toHaveValue('## Why\nTo buy things.')
+  await expect(panel.getByRole('switch', { name: 'Draft' })).toBeChecked()
+  await panel.getByRole('button', { name: 'Push and create' }).click()
+
+  await expect(panel.getByRole('heading', { name: 'Add a basket #13' })).toBeVisible()
+  await expect(panel.getByText('Draft', { exact: true })).toBeVisible()
+  await expect(panel.getByText('To buy things.')).toBeVisible()
+  expect(hearthside.git('rev-parse', 'origin/basket')).toBe(hearthside.git('rev-parse', 'HEAD'))
+
+  await panel.getByRole('button', { name: 'Mark ready' }).click()
+  await expect(panel.getByText('Open', { exact: true })).toBeVisible()
+  await hearthside.answer(1)
+  await panel.getByRole('button', { name: 'Merge…' }).click()
+  await expect(panel.getByRole('button', { name: 'Merge…' })).toBeEnabled()
+  expect(gitHub.changes().some(({ args }) => args[1] === 'merge')).toBe(false)
+  await hearthside.answer(0)
+  await panel.getByLabel('How to merge').selectOption('Merge commit')
+  await panel.getByRole('button', { name: 'Merge…' }).click()
+  await expect(panel.getByText('Merged', { exact: true })).toBeVisible()
+  expect(gitHub.changes().at(-1)?.args).toContain('--merge')
+  await expect(page.getByRole('alert')).toBeHidden()
+})
+
+test('hand failing checks and review comments to the agent', async ({ gitHub, hearthside }) => {
+  gitHub.set(BUSY)
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByRole('region', { name: 'Failing' })).toContainText('CI / unit1m 12s')
+  await expect(panel.getByRole('region', { name: 'Running' })).toContainText('CI / end to end')
+  await expect(panel.getByText('CI / lint')).toBeHidden()
+  await expect(panel.getByText('Changes requested', { exact: true })).toBeVisible()
+  await expect(panel.getByText('for the author')).toBeHidden()
+
+  await message(hearthside).fill('Hello')
+  await panel.getByRole('button', { name: 'Fix CI / unit' }).click()
+  await expect(message(hearthside)).toHaveValue(
+    /^Hello\n\nFix the failing check “CI \/ unit”[\s\S]*```text\nexpected 2 items\n##\[error\]Exit code 1\n```\n$/,
+  )
+  await message(hearthside).fill('')
+  await panel.getByRole('button', { name: 'Address src/basket.ts:3' }).click()
+  await expect(message(hearthside)).toHaveValue(/`src\/basket\.ts:3`\n```text\n@ben: This loses the last item\.\n```/)
+  await message(hearthside).fill('')
+  await panel.getByRole('button', { name: 'Address all' }).click()
+  await expect(message(hearthside)).toHaveValue(/these 2 review comments[\s\S]*payment\.ts:41/)
+  await expect(hearthside.transcript()).not.toContainText('review comments')
+
+  const thread = panel.getByRole('listitem', { name: 'src/basket.ts:3' })
+  await thread.getByRole('button', { name: 'Reply' }).click()
+  await thread.getByLabel('Your reply').fill('Fixed.')
+  await thread.getByLabel('Your reply').press('Meta+Enter')
+  await expect(thread.getByText('Fixed.')).toBeVisible()
+  await expect(thread.getByLabel('Your reply')).toBeHidden()
+  await thread.scrollIntoViewIfNeeded()
+  await thread.getByRole('button', { name: 'Resolve' }).click()
+  await expect(thread).toBeHidden()
+
+  await panel.getByRole('button', { name: 'Run failed again' }).click()
+  await expect(panel.getByRole('region', { name: 'Failing' })).toBeHidden()
+  await hearthside.answer(0)
+  await panel.getByRole('button', { name: 'Merge when ready…' }).click()
+  await expect(panel.getByText('Merges by itself when ready')).toBeVisible()
+  await panel.getByRole('button', { name: 'Don’t merge by itself' }).click()
+  await expect(panel.getByRole('button', { name: 'Merge when ready…' })).toBeVisible()
+})
+
+test('find a pull request and look at it from another branch', async ({ gitHub, hearthside }) => {
+  const { page } = hearthside
+  const summary = (number: number, title: string, state: string, login = 'ben') => ({
+    number,
+    title,
+    isDraft: false,
+    author: { login },
+    commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
+  })
+  gitHub.set({
+    inbox: {
+      toReview: [summary(20, 'Show prices with VAT', 'FAILURE'), summary(21, 'Bump the framework', 'SUCCESS')],
+      mine: [summary(12, 'Add a basket', 'PENDING', 'ana')],
+      assigned: [],
+    },
+    pullRequests: [
+      rawPullRequest(),
+      rawPullRequest({
+        number: 20,
+        title: 'Show prices with VAT',
+        headRefName: 'vat',
+        commits: checksOf([checkRun('unit', 'FAILURE')]),
+      }),
+    ],
+  })
+  await page.keyboard.press('Meta+Shift+p')
+  const dialog = page.getByRole('dialog', { name: 'Pull requests' })
+  await expect(dialog.getByRole('option')).toHaveCount(3)
+  await expect(dialog.getByText('Waiting for your review')).toBeVisible()
+  await page.keyboard.type('vat')
+  await expect(dialog.getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+
+  const panel = panelOf(hearthside)
+  await expect(panel.getByRole('heading', { name: 'Show prices with VAT #20' })).toBeVisible()
+  await expect(panel.getByText('CI / unit')).toBeVisible()
+  // The agent has other files in front of it.
+  await expect(panel.getByRole('button', { name: 'Fix CI / unit' })).toBeHidden()
+  await panel.getByRole('button', { name: 'This branch' }).click()
+  await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
+})
+
+test('say why GitHub has no answer, and notice when it has', async ({ gitHub, hearthside }) => {
+  gitHub.set({ fail: { code: 4, stderr: 'To get started with GitHub CLI, please run:  gh auth login' } })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByRole('status')).toContainText('Run gh auth login in the terminal.')
+  await panel.getByRole('button', { name: 'Open the terminal' }).click()
+  await expect(panel.getByRole('button', { name: 'Open the terminal' })).toBeHidden()
+
+  gitHub.set({ fail: null, pullRequests: [rawPullRequest()] })
+  await panel.getByRole('button', { name: 'Try again' }).click()
+  await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
+  // What is known stays while GitHub can't be reached.
+  gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+  await panel.getByRole('button', { name: 'Refresh' }).click()
+  await expect(panel.getByText('GitHub can’t be reached.')).toBeVisible()
+  await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
+})
+
+test('ask again by itself while checks run', async ({ gitHub, hearthside }) => {
+  const { page } = hearthside
+  const withCheck = (conclusion: string | null) =>
+    gitHub.set({ pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', conclusion)]) })] })
+  withCheck(null)
+  await page.clock.install()
+  await page.reload()
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByRole('region', { name: 'Running' })).toBeVisible()
+  withCheck('FAILURE')
+  await page.clock.runFor(31_000)
+  await expect(panel.getByRole('region', { name: 'Failing' })).toBeVisible()
+  // Nothing goes on any more, so it takes longer.
+  withCheck('SUCCESS')
+  await page.clock.runFor(100_000)
+  await expect(panel.getByRole('region', { name: 'Failing' })).toBeVisible()
+  await page.clock.runFor(25_000)
+  await expect(panel.getByRole('region', { name: 'Failing' })).toBeHidden()
+})
+
+test('keep a reply that is not sent yet', async ({ gitHub, hearthside }) => {
+  gitHub.set(BUSY)
+  await hearthside.panel('Pull request')
+  const thread = panelOf(hearthside).getByRole('listitem', { name: 'src/basket.ts:3' })
+  await thread.getByRole('button', { name: 'Reply' }).click()
+  const reply = thread.getByLabel('Your reply')
+  await reply.fill('Because of')
+  await reply.press('Escape')
+  await expect(reply).toHaveValue('Because of')
+  // To look at the code first.
+  await hearthside.panel('Changes')
+  await hearthside.panel('Pull request')
+  await expect(reply).toHaveValue('Because of')
+  await thread.getByRole('button', { name: 'Cancel' }).click()
+  await expect(reply).toBeHidden()
+})
+
+test('go on after the pull request that was chosen is merged', async ({ gitHub, hearthside }) => {
+  const summary = {
+    number: 12,
+    title: 'Add a basket',
+    isDraft: false,
+    author: { login: 'ana' },
+    commits: { nodes: [] },
+  }
+  gitHub.set({ inbox: { toReview: [], mine: [summary], assigned: [] }, pullRequests: [rawPullRequest()] })
+  await hearthside.page.keyboard.press('Meta+Shift+p')
+  await hearthside.page.getByRole('dialog').getByRole('option').click()
+  const panel = panelOf(hearthside)
+  await expect(panel.getByText('Open', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'This branch' })).toBeHidden()
+  gitHub.set({ pullRequests: [rawPullRequest({ state: 'MERGED' })] })
+  await panel.getByRole('button', { name: 'Refresh' }).click()
+  await expect(panel.getByText('Merged', { exact: true })).toBeVisible()
+  await panel.getByRole('button', { name: 'This branch' }).click()
+})
+
+test('push for as long as the hooks of the repo take', async ({ gitHub: _, hearthside }) => {
+  hearthside.write('.git/hooks/pre-push', '#!/bin/sh\nwhile [ ! -e .git/go-on ]; do sleep 0.1; done\n')
+  chmodSync(join(hearthside.project, '.git/hooks/pre-push'), 0o755)
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByLabel('Title').fill('Sell more')
+  await panel.getByRole('button', { name: 'Push and create' }).click()
+  await expect(panel.getByRole('button', { name: 'Creating…' })).toBeDisabled()
+  await expect(panel.getByLabel('Title')).toBeDisabled()
+  await expect(panel.getByLabel('Title')).toHaveValue('Sell more')
+  // Meanwhile, elsewhere.
+  await hearthside.panel('Changes')
+  await hearthside.panel('Pull request')
+  await expect(panel.getByRole('button', { name: 'Creating…' })).toBeDisabled()
+  hearthside.write('.git/go-on', '')
+  await expect(panel.getByRole('heading', { name: 'Sell more #13' })).toBeVisible()
+})
+
+test('see why something failed when the panel fills the window', async ({ gitHub, hearthside }) => {
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByRole('button', { name: 'Fill the window' }).click()
+  await expect(panel.getByRole('button', { name: 'Back to draft' })).toBeVisible()
+  gitHub.set({ fail: { code: 1, stderr: 'Protected by a rule' } })
+  await panel.getByRole('button', { name: 'Back to draft' }).click()
+  await expect(hearthside.page.getByRole('alert')).toContainText('Protected by a rule')
+})

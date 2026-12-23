@@ -1,0 +1,36 @@
+import { Atom } from 'effect/reactivity'
+import type { Place, ProjectId } from '../shared/domain.ts'
+import { Backend } from './backend.ts'
+import { saved } from './ui.ts'
+
+const answerAtom = (place: Place, number: number | null) =>
+  Backend.runtime.atom(Backend.use((client) => client('ReadPullRequest', { place, number }))).pipe(Atom.keepAlive)
+
+/** What GitHub has for the branch of a place. Asked once; whoever shows it decides when to ask again. */
+export const pullRequestAtom = Atom.family((place: Place) => answerAtom(place, null))
+/** Any pull request of the place's repo, by number. */
+export const numberedPullRequestAtom = Atom.family((of: { readonly place: Place; readonly number: number }) =>
+  answerAtom(of.place, of.number),
+)
+/** What the panel shows instead of the pull request of the branch. */
+export const chosenPullRequestAtom = Atom.family((_: Place) => Atom.make<number | null>(null).pipe(Atom.keepAlive))
+export const pullRequestInboxAtom = Atom.family((place: Place) =>
+  Backend.runtime.atom(Backend.use((client) => client('ListPullRequests', { place }))).pipe(Atom.keepAlive),
+)
+
+/** What the user changed in the form for a new pull request. The rest follows the branch. */
+export interface Edits {
+  readonly title?: string
+  readonly body?: string
+  readonly base?: string
+}
+/** Kept while other panels and chats are open. */
+export const editsAtom = Atom.family((_: { readonly place: Place; readonly branch: string }) =>
+  Atom.make<Edits>({}).pipe(Atom.keepAlive),
+)
+/** Whether one is being made. The repo's checks before a push can take minutes, and the panel may close meanwhile. */
+export const creatingAtom = Atom.family((_: Place) => Atom.make(false).pipe(Atom.keepAlive))
+/** An answer to a review thread, by its id, that isn't sent yet. Null while the user isn't writing one. */
+export const replyAtom = Atom.family((_: string) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
+/** Whether new pull requests start as a draft, as the user had it last. */
+export const startAsDraftAtom = Atom.family((projectId: ProjectId) => saved(`pr-draft-${projectId}`, true))

@@ -94,3 +94,14 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Quick open | ⌘P finds files by a few letters, recent ones first. `name:12` goes to line 12 | The fastest way to a file | Instant with 50,000 files |
 | Search in files | ⌘⇧F, with case, whole word and regular expression. Starts with the selected text | Find every use | `git grep`: nothing to index, and it skips what git ignores. Stops at 2,000 matches |
 | Paths are links | File names in an agent's messages and changes open the file, at the line if there is one | From "I changed `a.ts:12`" to line 12 in one click | A name without its folders is looked up; with several candidates, quick open lets you choose |
+
+## GitHub
+
+| Feature | What it is | Purpose | Rationale |
+|---|---|---|---|
+| Pull request panel | The pull request of the open chat's branch: state, reviews, checks, open review comments, description and conversation | See what holds it up without a browser | On your own `gh`, so your login, single sign-on and Enterprise host apply |
+| New pull request | A form filled in from the commits, the branch's ticket and the repo's template. It pushes first when needed. What you typed is kept while you look elsewhere | From commit to review in one step | Never forces a push. Starts as a draft until you say otherwise, per project |
+| Merge, draft and checks | Merge the way the repo allows, mark ready or back to draft, run failed checks again, reply to and resolve comments | Finish where you started | Merging asks first, and stops if there are newer commits than you saw. Auto-merge only when GitHub offers it |
+| Fix and Address | Put a failing check with the end of its log, or review comments with their place in the code, in the message box | The agent gets the facts, not your summary | You read it and send it; the text of others is marked as data |
+| Pull requests (⌘⇧P) | Those that wait for your review, yours, and those assigned to you, with their checks | Start the day's reviews from the keyboard | Only what concerns you, only this repo |
+| Keeps itself up to date | Asks GitHub every 30 seconds while checks run, else every 2 minutes, and when you come back to the window | No reload button to hammer | Only while you look at it, and less often when GitHub fails |

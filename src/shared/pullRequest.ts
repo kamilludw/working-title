@@ -1,0 +1,140 @@
+import { Schema } from 'effect'
+
+/** Why GitHub has no answer. */
+export class GitHubError extends Schema.TaggedError<GitHubError>()('GitHubError', {
+  reason: Schema.Literals(['noGh', 'signedOut', 'noRepo', 'sso', 'offline', 'limited', 'other']),
+  message: Schema.String,
+  /** Where the user can allow it, for `sso`. */
+  link: Schema.NullOr(Schema.String),
+}) {}
+
+export const MergeMethod = Schema.Literals(['squash', 'merge', 'rebase'])
+export type MergeMethod = typeof MergeMethod.Type
+
+/** All times are in milliseconds, as `Date.now()`. */
+const Time = Schema.Number
+
+export const Check = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  state: Schema.Literals(['failing', 'running', 'passed', 'skipped']),
+  startedAt: Schema.NullOr(Time),
+  completedAt: Schema.NullOr(Time),
+  url: Schema.NullOr(Schema.String),
+  /** Null when something else than GitHub Actions ran it: then there is no log, and no running it again. */
+  action: Schema.NullOr(Schema.Struct({ jobId: Schema.Int, runId: Schema.Int })),
+})
+export type Check = typeof Check.Type
+
+export const Comment = Schema.Struct({
+  id: Schema.String,
+  author: Schema.String,
+  body: Schema.String,
+  at: Time,
+})
+export type Comment = typeof Comment.Type
+
+const Verdict = Schema.Literals(['approved', 'changesRequested', 'commented'])
+
+/** An unresolved discussion of a piece of code. */
+export const ReviewThread = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  /** Null when it is about the whole file. */
+  line: Schema.NullOr(Schema.Int),
+  /** Whether the code has changed since. */
+  outdated: Schema.Boolean,
+  /** The end of the diff it is about, one line of it per line. */
+  code: Schema.String,
+  comments: Schema.Array(Comment),
+  canReply: Schema.Boolean,
+  canResolve: Schema.Boolean,
+})
+export type ReviewThread = typeof ReviewThread.Type
+
+export const PullRequest = Schema.Struct({
+  number: Schema.Int,
+  url: Schema.String,
+  title: Schema.String,
+  body: Schema.String,
+  state: Schema.Literals(['draft', 'open', 'merged', 'closed']),
+  author: Schema.String,
+  base: Schema.String,
+  head: Schema.String,
+  headSha: Schema.String,
+  /** Whether its branch is the one in the place it was asked for. */
+  isHere: Schema.Boolean,
+  /** `unstable` can be merged, but not all checks have passed. */
+  mergeability: Schema.Literals(['ready', 'unstable', 'checking', 'conflicts', 'behind', 'blocked', 'queued']),
+  /** Those the user may merge it with, the repo's usual one first. */
+  methods: Schema.Array(MergeMethod),
+  autoMerge: Schema.Literals(['unavailable', 'possible', 'on']),
+  /** Whether the user may change it. */
+  canUpdate: Schema.Boolean,
+  review: Schema.NullOr(Schema.Literals(['approved', 'changesRequested', 'required'])),
+  reviewers: Schema.Array(
+    Schema.Struct({ name: Schema.String, state: Schema.Literals(['requested', ...Verdict.literals]) }),
+  ),
+  labels: Schema.Array(Schema.String),
+  checks: Schema.Array(Check),
+  threads: Schema.Array(ReviewThread),
+  /** Oldest first. A review with a text is one too, with its verdict. */
+  comments: Schema.Array(Schema.Struct({ ...Comment.fields, verdict: Schema.NullOr(Verdict) })),
+  /** How many older comments GitHub has. */
+  olderComments: Schema.Int,
+})
+export type PullRequest = typeof PullRequest.Type
+
+/** What a new pull request could be. */
+export const Proposal = Schema.Struct({
+  branch: Schema.String,
+  title: Schema.String,
+  body: Schema.String,
+  base: Schema.String,
+  /** The branches it could go to. */
+  bases: Schema.Array(Schema.String),
+  /** Whether the branch has commits that `base` lacks. */
+  hasCommits: Schema.Boolean,
+  /** Files with changes that no commit has. */
+  uncommitted: Schema.Int,
+  /** Whether GitHub has the branch as it is here. */
+  pushed: Schema.Boolean,
+})
+export type Proposal = typeof Proposal.Type
+
+export const PullRequestAnswer = Schema.Union([
+  Schema.TaggedStruct('Found', { pullRequest: PullRequest }),
+  Schema.TaggedStruct('None', { proposal: Proposal }),
+  /** The branch can't have one: it is the repo's main branch, or there is none (null). */
+  Schema.TaggedStruct('NoBranch', { branch: Schema.NullOr(Schema.String) }),
+])
+export type PullRequestAnswer = typeof PullRequestAnswer.Type
+
+export const PullRequestAction = Schema.Union([
+  Schema.TaggedStruct('SetDraft', { draft: Schema.Boolean }),
+  /** `headSha`: what the user saw. With newer commits it isn't merged. `auto`: once GitHub allows it. */
+  Schema.TaggedStruct('Merge', { method: MergeMethod, headSha: Schema.String, auto: Schema.Boolean }),
+  Schema.TaggedStruct('CancelAutoMerge', {}),
+  Schema.TaggedStruct('Reply', { reviewThread: Schema.String, body: Schema.String }),
+  Schema.TaggedStruct('Resolve', { reviewThread: Schema.String }),
+  /** The failed jobs of these runs. */
+  Schema.TaggedStruct('RunAgain', { runs: Schema.Array(Schema.Int) }),
+])
+export type PullRequestAction = typeof PullRequestAction.Type
+
+export const PullRequestSummary = Schema.Struct({
+  number: Schema.Int,
+  title: Schema.String,
+  author: Schema.String,
+  draft: Schema.Boolean,
+  checks: Schema.NullOr(Schema.Literals(['failing', 'running', 'passed'])),
+})
+export type PullRequestSummary = typeof PullRequestSummary.Type
+
+/** The open pull requests of a repo that concern the user. Each is in one list only, the first that fits. */
+export const PullRequestInbox = Schema.Struct({
+  toReview: Schema.Array(PullRequestSummary),
+  mine: Schema.Array(PullRequestSummary),
+  assigned: Schema.Array(PullRequestSummary),
+})
+export type PullRequestInbox = typeof PullRequestInbox.Type

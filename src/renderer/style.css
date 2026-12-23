@@ -53,7 +53,7 @@ body {
 }
 
 /* Without the sidebar, the window's own buttons are over whatever is on the left. */
-[data-bare="true"] :is(main > header, main.hidden + aside > header) {
+[data-bare="true"] :is(main > header, main.hidden + aside > header, [role="alert"]) {
   padding-left: 84px;
 }
 

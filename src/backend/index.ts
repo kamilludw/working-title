@@ -21,6 +21,7 @@ import * as fakeDriver from './fakeDriver.ts'
 import { filesHandlers } from './files/files.ts'
 import { Watcher } from './files/Watcher.ts'
 import { gitHandlers } from './git/handlers.ts'
+import { gitHubHandlers } from './github/handlers.ts'
 import { Images } from './Images.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Memory } from './Memory.ts'
@@ -70,6 +71,7 @@ const handlers = BackendRpc.toLayer(
       ForkThread: ({ threadId, itemId }) => threads.forkThread(threadId, itemId),
       ...(yield* gitHandlers),
       ...(yield* attentionHandlers),
+      ...(yield* gitHubHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),

@@ -1,4 +1,4 @@
-import Markdown, { type Components } from 'react-markdown'
+import Markdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { CodeBlock } from './CodeBlock.tsx'
 import { FileLink } from './files/FileLink.tsx'
@@ -43,11 +43,11 @@ const components: Components = {
   },
 }
 
-/** What an agent writes. */
-export const Prose = ({ text }: { readonly text: string }) => (
+/** What somebody else wrote, as Markdown. */
+export const Prose = (props: { readonly text: string; readonly plugins?: NonNullable<Options['remarkPlugins']> }) => (
   <div className="prose">
-    <Markdown remarkPlugins={plugins} components={components}>
-      {text}
+    <Markdown remarkPlugins={[...plugins, ...(props.plugins ?? [])]} components={components}>
+      {props.text}
     </Markdown>
   </div>
 )

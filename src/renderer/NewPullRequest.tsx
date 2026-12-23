@@ -1,0 +1,100 @@
+import { useAtom } from '@effect/atom-react'
+import { useId, useState } from 'react'
+import type { Place } from '../shared/domain.ts'
+import type { Proposal } from '../shared/pullRequest.ts'
+import { useCall } from './call.ts'
+import { creatingAtom, type Edits, editsAtom, startAsDraftAtom } from './pullRequestAtoms.ts'
+import { Switch } from './Switch.tsx'
+
+const FIELD = 'w-full rounded-lg border border-line bg-panel px-3 py-2 disabled:text-muted'
+
+export const NewPullRequest = (props: {
+  readonly place: Place
+  readonly proposal: Proposal
+  readonly refreshing: boolean
+  readonly onCreated: () => void
+}) => {
+  const { place, proposal } = props
+  const { bases, branch, hasCommits, pushed, uncommitted } = proposal
+  const call = useCall()
+  const [edits, setEdits] = useAtom(editsAtom({ place, branch }))
+  const [draft, setDraft] = useAtom(startAsDraftAtom(place.projectId))
+  const [creating, setCreating] = useAtom(creatingAtom(place))
+  /** What was just made, until GitHub's answer has it. */
+  const [made, setMade] = useState<Required<Edits> | null>(null)
+  const isMade = made !== null && props.refreshing
+  const busy = creating || isMade
+  const list = useId()
+  const { base, body, title } = isMade ? made : { ...proposal, ...edits }
+  // For another base, only GitHub knows.
+  const isEmpty = !hasCommits && base === proposal.base
+  const create = async () => {
+    setCreating(true)
+    const created = await call((client) => client('CreatePullRequest', { place, branch, base, title, body, draft }))
+    setCreating(false)
+    if (created) {
+      setMade({ base, body, title })
+      setEdits({})
+    }
+    props.onCreated()
+  }
+  return (
+    <form
+      aria-label="New pull request"
+      className="space-y-3 px-5 py-4"
+      // Enter in a field must not publish anything.
+      onSubmit={(event) => event.preventDefault()}
+    >
+      <div className="flex min-w-0 items-center gap-2 text-xs text-muted">
+        <input
+          aria-label="Into"
+          list={list}
+          disabled={busy}
+          spellCheck={false}
+          className="field-sizing-content max-w-[45%] min-w-16 rounded border border-line bg-panel px-2 py-1 font-mono text-text"
+          value={base}
+          onChange={({ target }) => setEdits({ ...edits, base: target.value })}
+        />
+        <datalist id={list}>
+          {bases.map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
+        <span aria-hidden>←</span>
+        <span className="truncate font-mono">{branch}</span>
+      </div>
+      <input
+        aria-label="Title"
+        placeholder="Title"
+        disabled={busy}
+        className={`${FIELD} font-semibold`}
+        value={title}
+        onChange={({ target }) => setEdits({ ...edits, title: target.value })}
+      />
+      <textarea
+        aria-label="Description"
+        placeholder="Description"
+        disabled={busy}
+        className={`${FIELD} field-sizing-content max-h-[50vh] min-h-32 resize-none`}
+        value={body}
+        onChange={({ target }) => setEdits({ ...edits, body: target.value })}
+      />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
+        <Switch label="Draft" checked={draft} disabled={busy} onChange={setDraft} />
+        <span className="flex-1">
+          {isEmpty
+            ? `Nothing is committed yet that ${base} lacks.`
+            : uncommitted > 0 && `Without ${uncommitted} uncommitted ${uncommitted === 1 ? 'file' : 'files'}.`}
+        </span>
+        <button
+          type="button"
+          onClick={create}
+          disabled={busy || isEmpty || title.trim() === '' || base.trim() === ''}
+          className="rounded-lg bg-accent px-4 py-1.5 text-sm text-bg disabled:opacity-40"
+        >
+          {busy ? 'Creating…' : pushed ? 'Create' : 'Push and create'}
+        </button>
+      </div>
+    </form>
+  )
+}

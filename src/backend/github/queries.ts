@@ -1,0 +1,408 @@
+import { Schema } from 'effect'
+import type { Check, MergeMethod, PullRequest, PullRequestInbox, PullRequestSummary } from '../../shared/pullRequest.ts'
+
+const CONTEXTS = `totalCount pageInfo { hasNextPage endCursor } nodes {
+  __typename
+  ... on CheckRun {
+    databaseId name status conclusion startedAt completedAt detailsUrl
+    checkSuite { app { slug } workflowRun { databaseId event workflow { name } } }
+  }
+  ... on StatusContext { context state targetUrl createdAt }
+}`
+
+const PULL_REQUEST = `fragment All on PullRequest {
+  id number url title body state isDraft author { login }
+  baseRefName headRefName headRefOid headRepository { nameWithOwner }
+  mergeable mergeStateStatus isInMergeQueue viewerCanUpdate viewerCanEnableAutoMerge autoMergeRequest { mergeMethod }
+  reviewDecision
+  reviewRequests(first: 20) { nodes { requestedReviewer {
+    ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name }
+  } } }
+  latestOpinionatedReviews(first: 20) { nodes { author { login } state } }
+  reviews(last: 50) { nodes { id author { login } body state submittedAt } }
+  labels(first: 20) { nodes { name } }
+  comments(last: 50) { totalCount nodes { id author { login } body createdAt isMinimized } }
+  reviewThreads(last: 100) { nodes {
+    id isResolved isOutdated path line originalLine viewerCanReply viewerCanResolve
+    comments(first: 30) { nodes { id author { login } body createdAt diffHunk } }
+  } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { ${CONTEXTS} } } } } }
+}`
+
+const REPO = `defaultBranchRef { name } pullRequestTemplates { body } viewerPermission
+  mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod`
+
+export const BY_NUMBER = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { ${REPO} pullRequest(number: $number) { ...All } }
+}
+${PULL_REQUEST}`
+
+/** Another fork can have a branch of the same name, so this asks for a few. */
+export const BY_BRANCH = `query($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) { ${REPO}
+    pullRequests(headRefName: $branch, first: 5, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { ...All } }
+  }
+}
+${PULL_REQUEST}`
+
+export const MORE_CHECKS = `query($id: ID!, $after: String!) {
+  node(id: $id) { ... on PullRequest {
+    commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) { ${CONTEXTS} } } } } }
+  } }
+}`
+
+const SUMMARY = `nodes { ... on PullRequest {
+  number title isDraft author { login } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+} }`
+
+export const INBOX = `query($toReview: String!, $mine: String!, $assigned: String!) {
+  toReview: search(type: ISSUE, first: 50, query: $toReview) { ${SUMMARY} }
+  mine: search(type: ISSUE, first: 50, query: $mine) { ${SUMMARY} }
+  assigned: search(type: ISSUE, first: 50, query: $assigned) { ${SUMMARY} }
+}`
+
+export const REPLY = `mutation($thread: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } }
+}`
+export const RESOLVE = `mutation($thread: ID!) {
+  resolveReviewThread(input: { threadId: $thread }) { thread { id } }
+}`
+export const Replied = Schema.Struct({ addPullRequestReviewThreadReply: Schema.Struct({}) })
+export const Resolved = Schema.Struct({ resolveReviewThread: Schema.Struct({}) })
+
+const { Array: List, Boolean: Flag, Int, NullOr, String: Text, Struct } = Schema
+
+/** GitHub leaves out what the user may not see. */
+const nodes = <A>(node: Schema.Decoder<A>) => Struct({ nodes: List(NullOr(node)) })
+/** Null for an account that was deleted. */
+const Author = NullOr(Struct({ login: Text }))
+
+const CheckRun = Struct({
+  __typename: Schema.Literal('CheckRun'),
+  databaseId: Int,
+  name: Text,
+  status: Text,
+  conclusion: NullOr(Text),
+  startedAt: NullOr(Text),
+  completedAt: NullOr(Text),
+  detailsUrl: NullOr(Text),
+  checkSuite: NullOr(
+    Struct({
+      app: NullOr(Struct({ slug: Text })),
+      workflowRun: NullOr(Struct({ databaseId: Int, event: Text, workflow: Struct({ name: Text }) })),
+    }),
+  ),
+})
+const StatusContext = Struct({
+  __typename: Schema.Literal('StatusContext'),
+  context: Text,
+  state: Text,
+  targetUrl: NullOr(Text),
+  createdAt: Text,
+})
+const RawCheck = Schema.Union([CheckRun, StatusContext])
+export type RawCheck = typeof RawCheck.Type
+
+const Commits = nodes(
+  Struct({
+    commit: Struct({
+      statusCheckRollup: NullOr(
+        Struct({
+          contexts: Struct({
+            pageInfo: Struct({ hasNextPage: Flag, endCursor: NullOr(Text) }),
+            nodes: List(NullOr(RawCheck)),
+          }),
+        }),
+      ),
+    }),
+  }),
+)
+
+const RawPullRequest = Struct({
+  id: Text,
+  number: Int,
+  url: Text,
+  title: Text,
+  body: Text,
+  state: Schema.Literals(['OPEN', 'MERGED', 'CLOSED']),
+  isDraft: Flag,
+  author: Author,
+  baseRefName: Text,
+  headRefName: Text,
+  headRefOid: Text,
+  headRepository: NullOr(Struct({ nameWithOwner: Text })),
+  mergeable: Text,
+  mergeStateStatus: Text,
+  isInMergeQueue: Flag,
+  viewerCanUpdate: Flag,
+  viewerCanEnableAutoMerge: Flag,
+  autoMergeRequest: NullOr(Struct({})),
+  reviewDecision: NullOr(Text),
+  reviewRequests: NullOr(
+    nodes(
+      Struct({
+        requestedReviewer: NullOr(Struct({ login: Schema.optional(Text), name: Schema.optional(Text) })),
+      }),
+    ),
+  ),
+  latestOpinionatedReviews: NullOr(nodes(Struct({ author: Author, state: Text }))),
+  reviews: NullOr(nodes(Struct({ id: Text, author: Author, body: Text, state: Text, submittedAt: NullOr(Text) }))),
+  labels: NullOr(nodes(Struct({ name: Text }))),
+  comments: Struct({
+    totalCount: Int,
+    nodes: List(NullOr(Struct({ id: Text, author: Author, body: Text, createdAt: Text, isMinimized: Flag }))),
+  }),
+  reviewThreads: nodes(
+    Struct({
+      id: Text,
+      isResolved: Flag,
+      isOutdated: Flag,
+      path: Text,
+      line: NullOr(Int),
+      originalLine: NullOr(Int),
+      viewerCanReply: Flag,
+      viewerCanResolve: Flag,
+      comments: nodes(Struct({ id: Text, author: Author, body: Text, createdAt: Text, diffHunk: Text })),
+    }),
+  ),
+  commits: Commits,
+})
+export type RawPullRequest = typeof RawPullRequest.Type
+
+const RawRepo = Struct({
+  /** Null while the repo is empty. */
+  defaultBranchRef: NullOr(Struct({ name: Text })),
+  pullRequestTemplates: NullOr(List(Struct({ body: NullOr(Text) }))),
+  viewerPermission: NullOr(Text),
+  mergeCommitAllowed: Flag,
+  squashMergeAllowed: Flag,
+  rebaseMergeAllowed: Flag,
+  viewerDefaultMergeMethod: Text,
+})
+export type RawRepo = typeof RawRepo.Type
+
+export const ByNumber = Struct({ repository: Struct({ ...RawRepo.fields, pullRequest: NullOr(RawPullRequest) }) })
+export const ByBranch = Struct({ repository: Struct({ ...RawRepo.fields, pullRequests: nodes(RawPullRequest) }) })
+export const MoreChecks = Struct({ node: Struct({ commits: Commits }) })
+
+const RawSummary = Struct({
+  number: Int,
+  title: Text,
+  isDraft: Flag,
+  author: Author,
+  commits: nodes(Struct({ commit: Struct({ statusCheckRollup: NullOr(Struct({ state: Text })) }) })),
+})
+export const Inbox = Struct({ toReview: nodes(RawSummary), mine: nodes(RawSummary), assigned: nodes(RawSummary) })
+
+const present = <A>(list: { readonly nodes: ReadonlyArray<A | null> } | null) =>
+  (list?.nodes ?? []).filter((node) => node !== null)
+const nameOf = (author: typeof Author.Type) => author?.login ?? 'ghost'
+/** Links are opened in the user's browser. */
+const webLink = (url: string | null) => (url !== null && /^https?:\/\//.test(url) ? url : null)
+
+const PASSED = ['SUCCESS']
+const SKIPPED = ['SKIPPED', 'NEUTRAL']
+const FAILED = ['ERROR', 'FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']
+const checkState = (outcome: string | null): Check['state'] => {
+  if (outcome === null) return 'running'
+  if (PASSED.includes(outcome)) return 'passed'
+  if (SKIPPED.includes(outcome)) return 'skipped'
+  return FAILED.includes(outcome) ? 'failing' : 'running'
+}
+
+/** What GitHub lists of the newest commit, and where it goes on. */
+export const checksIn = (commits: typeof Commits.Type) => {
+  const contexts = present(commits)[0]?.commit.statusCheckRollup?.contexts
+  return {
+    checks: present(contexts ?? null),
+    next: contexts?.pageInfo.hasNextPage ? contexts.pageInfo.endCursor : null,
+  }
+}
+
+const toCheck = (raw: RawCheck): Check => {
+  if (raw.__typename === 'StatusContext')
+    return {
+      id: raw.context,
+      name: raw.context,
+      state: checkState(raw.state),
+      startedAt: Date.parse(raw.createdAt),
+      completedAt: null,
+      url: webLink(raw.targetUrl),
+      action: null,
+    }
+  const run = raw.checkSuite?.workflowRun
+  const isDone = raw.status === 'COMPLETED'
+  return {
+    id: `${raw.databaseId}`,
+    name: run ? `${run.workflow.name} / ${raw.name}` : raw.name,
+    state: isDone ? checkState(raw.conclusion) : 'running',
+    startedAt: raw.startedAt === null ? null : Date.parse(raw.startedAt),
+    completedAt: raw.completedAt === null || !isDone ? null : Date.parse(raw.completedAt),
+    url: webLink(raw.detailsUrl),
+    action:
+      run && raw.checkSuite?.app?.slug === 'github-actions' ? { jobId: raw.databaseId, runId: run.databaseId } : null,
+  }
+}
+
+/** The newest of each, by name. GitHub also lists those that were run again since. */
+export const toChecks = (raw: ReadonlyArray<RawCheck>): ReadonlyArray<Check> => {
+  const newest = new Map<string, Check>()
+  // One that waits for its turn has no start yet.
+  const start = ({ startedAt }: Check) => startedAt ?? Number.POSITIVE_INFINITY
+  for (const one of raw) {
+    const check = toCheck(one)
+    // The same workflow can run for a push and for the pull request.
+    const event = one.__typename === 'CheckRun' ? one.checkSuite?.workflowRun?.event : null
+    const key = `${event}/${check.name}`
+    const known = newest.get(key)
+    if (!known || start(check) >= start(known)) newest.set(key, check)
+  }
+  return [...newest.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+const mergeabilityOf = (raw: RawPullRequest): PullRequest['mergeability'] => {
+  if (raw.isInMergeQueue) return 'queued'
+  if (raw.mergeable === 'CONFLICTING') return 'conflicts'
+  if (raw.mergeable === 'UNKNOWN') return 'checking'
+  switch (raw.mergeStateStatus) {
+    case 'CLEAN':
+    case 'HAS_HOOKS':
+      return 'ready'
+    case 'UNSTABLE':
+      return 'unstable'
+    case 'BEHIND':
+      return 'behind'
+    case 'DIRTY':
+      return 'conflicts'
+    case 'UNKNOWN':
+      return 'checking'
+    default:
+      return 'blocked'
+  }
+}
+
+const methodsOf = (repo: RawRepo): ReadonlyArray<MergeMethod> => {
+  if (!['ADMIN', 'MAINTAIN', 'WRITE'].includes(repo.viewerPermission ?? '')) return []
+  const allowed: ReadonlyArray<MergeMethod> = [
+    ...(repo.squashMergeAllowed ? (['squash'] as const) : []),
+    ...(repo.mergeCommitAllowed ? (['merge'] as const) : []),
+    ...(repo.rebaseMergeAllowed ? (['rebase'] as const) : []),
+  ]
+  const isUsual = (method: MergeMethod) => method.toUpperCase() === repo.viewerDefaultMergeMethod
+  return [...allowed.filter(isUsual), ...allowed.filter((method) => !isUsual(method))]
+}
+
+const REVIEW: Readonly<Record<string, PullRequest['review']>> = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'changesRequested',
+  REVIEW_REQUIRED: 'required',
+}
+const VERDICT: Readonly<Record<string, 'approved' | 'changesRequested'>> = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'changesRequested',
+}
+
+const reviewersOf = (raw: RawPullRequest): PullRequest['reviewers'] => {
+  const reviewers = new Map<string, PullRequest['reviewers'][number]['state']>()
+  // The author's answers are reviews too.
+  for (const { author, state } of present(raw.reviews))
+    if (state === 'COMMENTED' && nameOf(author) !== nameOf(raw.author)) reviewers.set(nameOf(author), 'commented')
+  for (const { author, state } of present(raw.latestOpinionatedReviews))
+    reviewers.set(nameOf(author), VERDICT[state] ?? 'commented')
+  for (const { requestedReviewer } of present(raw.reviewRequests))
+    if (requestedReviewer) reviewers.set(requestedReviewer.login ?? requestedReviewer.name ?? 'a team', 'requested')
+  return [...reviewers].map(([name, state]) => ({ name, state }))
+}
+
+const CODE_LINES = 6
+
+export const toPullRequest = (
+  raw: RawPullRequest,
+  checks: ReadonlyArray<RawCheck>,
+  repo: RawRepo,
+  isHere: boolean,
+): PullRequest => {
+  const comments = present(raw.comments)
+  return {
+    number: raw.number,
+    url: raw.url,
+    title: raw.title,
+    body: raw.body,
+    state: raw.state === 'MERGED' ? 'merged' : raw.state === 'CLOSED' ? 'closed' : raw.isDraft ? 'draft' : 'open',
+    author: nameOf(raw.author),
+    base: raw.baseRefName,
+    head: raw.headRefName,
+    headSha: raw.headRefOid,
+    isHere,
+    mergeability: mergeabilityOf(raw),
+    methods: methodsOf(repo),
+    autoMerge: raw.autoMergeRequest ? 'on' : raw.viewerCanEnableAutoMerge ? 'possible' : 'unavailable',
+    canUpdate: raw.viewerCanUpdate,
+    review: REVIEW[raw.reviewDecision ?? ''] ?? null,
+    reviewers: reviewersOf(raw),
+    labels: present(raw.labels).map(({ name }) => name),
+    checks: toChecks(checks),
+    threads: present(raw.reviewThreads)
+      .filter(({ isResolved }) => !isResolved)
+      .map((thread) => ({
+        id: thread.id,
+        path: thread.path,
+        line: thread.line ?? thread.originalLine,
+        outdated: thread.isOutdated,
+        code: (present(thread.comments)[0]?.diffHunk ?? '')
+          .split('\n')
+          .filter((line) => !line.startsWith('@@'))
+          .slice(-CODE_LINES)
+          .join('\n'),
+        comments: present(thread.comments).map(({ author, body, createdAt, id }) => ({
+          id,
+          author: nameOf(author),
+          body,
+          at: Date.parse(createdAt),
+        })),
+        canReply: thread.viewerCanReply,
+        canResolve: thread.viewerCanResolve,
+      })),
+    comments: [
+      ...comments
+        .filter(({ isMinimized }) => !isMinimized)
+        .map(({ author, body, createdAt, id }) => ({
+          id,
+          author: nameOf(author),
+          body,
+          at: Date.parse(createdAt),
+          verdict: null,
+        })),
+      ...present(raw.reviews).flatMap(({ author, body, id, state, submittedAt }) =>
+        // One without a date is the user's own and not sent yet.
+        body.trim() === '' || submittedAt === null
+          ? []
+          : [
+              {
+                id,
+                author: nameOf(author),
+                body,
+                at: Date.parse(submittedAt),
+                verdict: VERDICT[state] ?? ('commented' as const),
+              },
+            ],
+      ),
+    ].sort((a, b) => a.at - b.at),
+    olderComments: raw.comments.totalCount - comments.length,
+  }
+}
+
+export const toInbox = (raw: typeof Inbox.Type): PullRequestInbox => {
+  const listed = new Set<number>()
+  const summaries = (list: (typeof Inbox.Type)['mine']): ReadonlyArray<PullRequestSummary> =>
+    present(list).flatMap(({ author, commits, isDraft, number, title }) => {
+      if (listed.has(number)) return []
+      listed.add(number)
+      const state = present(commits)[0]?.commit.statusCheckRollup?.state
+      const checks = state === undefined ? null : checkState(state)
+      return [
+        { number, title, author: nameOf(author), draft: isDraft, checks: checks === 'skipped' ? 'passed' : checks },
+      ]
+    })
+  return { toReview: summaries(raw.toReview), mine: summaries(raw.mine), assigned: summaries(raw.assigned) }
+}

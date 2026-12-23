@@ -21,7 +21,7 @@ import {
   utilityProcess,
 } from 'electron'
 import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
-import type { RemovedWorktree } from '../preload/index.ts'
+import type { Bridge, RemovedWorktree } from '../preload/index.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import type { ToMain } from '../shared/host.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
@@ -361,6 +361,20 @@ ipcMain.handle('confirm-discard', async (event, path: string, untracked: boolean
     message: untracked ? 'Move this file to the Trash?' : 'Discard the changes to this file?',
     detail: untracked ? path : `${path}\n\nThey can’t be brought back.`,
     buttons: [untracked ? 'Move to Trash' : 'Discard', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
+ipcMain.handle('confirm-merge', async (event, merge: Parameters<Bridge['confirmMerge']>[0]) => {
+  if (!isOurs(event) || !window) return false
+  const { auto, into, number, title } = merge
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'question',
+    message: `Merge #${number} into ${into}?`,
+    detail: auto ? `${title}\n\nGitHub merges it by itself once checks and reviews allow it.` : title,
+    buttons: ['Merge', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
   })
