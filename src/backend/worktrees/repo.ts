@@ -320,12 +320,20 @@ export interface PullRequestSource {
 const openIn = (cwd: string, branch: string) =>
   Effect.map(listWorktrees(cwd, []), (all) => all.find((worktree) => worktree.branch === branch && !worktree.gone))
 
-/** Moves a checkout forward to `commit`, if that loses nothing and mixes with nothing. Otherwise says why not. */
-const forward = Effect.fnUntraced(function* (path: string, commit: string, safely: ReadonlyArray<string>) {
-  if ((yield* git(['rev-parse', 'HEAD'], { cwd: path })).trim() === commit) return []
+/**
+ * Moves a checkout to `commit`, if that loses nothing and mixes with nothing. Otherwise says why not. `previous` is
+ * what the pull request had before: a checkout still at that has nothing of its own, also when it was rebased since.
+ */
+const update = Effect.fnUntraced(function* (
+  path: string,
+  { commit, previous, safely }: { commit: string; previous: string; safely: ReadonlyArray<string> },
+) {
+  const head = (yield* git(['rev-parse', 'HEAD'], { cwd: path })).trim()
+  if (head === commit) return []
   const isClean = (yield* git(['status', '--porcelain'], { cwd: path, timeout: STATUS_TIMEOUT })) === ''
+  const how = head === previous ? ['reset', '--quiet', '--keep'] : ['merge', '--quiet', '--ff-only']
   const { code } = isClean
-    ? yield* tryGit([...safely, 'merge', '--quiet', '--ff-only', commit], { cwd: path, timeout: FOLDER_TIMEOUT })
+    ? yield* tryGit([...safely, ...how, commit], { cwd: path, timeout: FOLDER_TIMEOUT })
     : { code: 1 }
   if (code === 0) return []
   return [`This folder has work of its own, so it is not at the pull request’s latest commit, ${commit.slice(0, 7)}.`]
@@ -342,14 +350,16 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
 ) {
   const stale = yield* fetchBranch(cwd, base, remote)
   if (!isFork) yield* fetchBranch(cwd, head, remote)
+  // Always this one: once merged, the branch itself may be gone, and what is here of it be old.
   const pull = `refs/pull/${number}/head`
-  // Once merged, the branch itself may be gone.
+  const readPull = Effect.map(tryGit(['rev-parse', '--verify', '--quiet', pull], { cwd }), ({ stdout }) =>
+    stdout.trim(),
+  )
+  const previous = yield* readPull
+  yield* git(['fetch', '--quiet', '--no-tags', '--', remote, `+${pull}:${pull}`], { cwd, timeout: FOLDER_TIMEOUT })
+  const commit = yield* readPull
   const isOurs = !isFork && (yield* exists(cwd, `${REMOTE}${remote}/${head}`))
-  if (!isOurs)
-    yield* git(['fetch', '--quiet', '--no-tags', '--', remote, `+${pull}:${pull}`], { cwd, timeout: STATUS_TIMEOUT })
-  const start = isOurs ? `${REMOTE}${remote}/${head}` : pull
   const branch = isOurs ? head : `pr-${number}-${head}`
-  const commit = (yield* git(['rev-parse', '--verify', `${start}^{commit}`], { cwd })).trim()
   // A repo can bring its own hooks, and this may be a stranger's.
   const safely = isFork ? ['-c', 'core.hooksPath=/dev/null'] : []
 
@@ -364,7 +374,7 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
         isKnown ? null : { options: [isOurs ? '--track' : '--no-track'], start: isOurs ? `${remote}/${head}` : pull },
         safely,
       )
-  if (!isKnown && !isOurs) {
+  if (!isOurs) {
     yield* git(['config', `branch.${branch}.remote`, remote], { cwd })
     yield* git(['config', `branch.${branch}.merge`, pull], { cwd })
   }
@@ -374,7 +384,7 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
     notices: [
       ...(stale === null ? [] : [`Could not fetch ${base}, so it may be older here. ${stale}`]),
       ...notices,
-      ...(yield* forward(path, commit, safely)),
+      ...(yield* update(path, { commit, previous, safely })),
     ],
   }
 })

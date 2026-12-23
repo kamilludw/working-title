@@ -58,9 +58,11 @@ export const historyHandlers = Effect.gen(function* () {
         )
       }).pipe(Stream.unwrap, Stream.provideContext(services)),
     WatchBlame: ({ path, place }: { readonly place: Place; readonly path: string }) =>
-      Effect.map(find(place), ({ folder, root }) => {
+      Effect.gen(function* () {
+        const folder = yield* threads.folderOf(place)
+        const at = yield* findRoot(folder)
         const read = unhurried(makeBlameReader(folder, path))
-        return watch.changes(root).pipe(
+        return watch.changes(at?.root ?? folder).pipe(
           Stream.mapEffect(() => read),
           Stream.filter((blame) => blame !== null),
         )

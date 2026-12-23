@@ -61,7 +61,8 @@ export const Palette = (props: {
     if (event.nativeEvent.isComposing) return
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
     if (step && choices.length > 0) setIndex((at + step + choices.length) % choices.length)
-    else if (event.key === 'Enter') pick(event.metaKey || event.ctrlKey ? choices[at]?.other : choices[at])
+    else if (event.key === 'Enter')
+      pick(event.metaKey || event.ctrlKey ? (choices[at]?.other ?? choices[at]) : choices[at])
     else return
     event.preventDefault()
   }

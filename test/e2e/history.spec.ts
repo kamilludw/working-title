@@ -41,6 +41,13 @@ test('look through the commits of the branch, and comment on one', async ({ hear
   await expect(commits.nth(1)).toContainText('v1.0')
   await expect(commits.nth(1).getByRole('img', { name: 'Not pushed' })).toBeHidden()
 
+  // From the keyboard, there and back.
+  const back = panel.getByRole('button', { name: 'History', exact: true }).last()
+  await commits.nth(0).getByRole('button').press('Enter')
+  await expect(back).toBeFocused()
+  await back.press('Enter')
+  await expect(commits.nth(0).getByRole('button')).toBeFocused()
+
   await commits.nth(0).getByRole('button').click()
   const shown = panel.getByRole('article', { name: 'Commit' })
   await expect(shown.getByRole('heading', { name: 'Add a basket' })).toBeVisible()
@@ -56,7 +63,7 @@ test('look through the commits of the branch, and comment on one', async ({ hear
     new RegExp(`src/basket\\.ts:1 \\(in ${hash.slice(0, 7)}\\)[^]*Why not a set\\?`),
   )
 
-  await panel.getByRole('button', { name: 'History', exact: true }).last().click()
+  await back.click()
   // What the agent commits meanwhile is there at once.
   await expect(commits).toHaveCount(2)
   commit(hearthside, 'Fill the basket')
@@ -75,6 +82,14 @@ test('load older commits when they are scrolled to', async ({ hearthside }) => {
     await expect(panel.getByRole('listitem')).toHaveCount(231, { timeout: 500 })
   }).toPass()
   await expect(panel.getByRole('listitem').last()).toContainText('First')
+
+  // Reading an old one goes on when the agent commits.
+  const old = panel.getByText('60', { exact: true })
+  await old.scrollIntoViewIfNeeded()
+  commit(hearthside, 'Something new')
+  await expect(panel.getByText('Something new')).toBeAttached()
+  await expect(panel.getByRole('listitem').nth(231)).toContainText('First')
+  await expect(old).toBeInViewport()
 })
 
 test('see who changed a line, and what else happened to the file', async ({ hearthside }) => {
@@ -190,7 +205,7 @@ test('review a pull request from a fork in a chat and a folder of its own', asyn
   await page.keyboard.press('Meta+Shift+p')
   const inbox = page.getByRole('dialog', { name: 'Pull requests' })
   await expect(inbox.getByRole('option')).toHaveCount(1)
-  await inbox.getByRole('button', { name: 'Review in a new chat' }).click()
+  await inbox.getByRole('combobox').press('Meta+Enter')
 
   await expect(page.getByRole('heading', { level: 1, name: '#20 Show prices with VAT' })).toBeVisible()
   await expect(message(hearthside)).toHaveValue(/^Review pull request #20, “Show prices with VAT” by @cat/)
@@ -206,6 +221,12 @@ test('review a pull request from a fork in a chat and a folder of its own', asyn
 
   // From the panel, in the same folder.
   await panel.getByRole('button', { name: 'Review in a new chat' }).click()
-  await expect(hearthside.sidebar().getByText('#20 Show prices with VAT')).toHaveCount(2)
+  const chats = hearthside.sidebar().getByText('#20 Show prices with VAT')
+  await expect(chats).toHaveCount(2)
   await expect(page.getByRole('button', { name: /^Works in/ })).toContainText('pr-20-vat')
+
+  // And with the mouse from the list.
+  await page.keyboard.press('Meta+Shift+p')
+  await inbox.getByRole('button', { name: 'Review in a new chat' }).click()
+  await expect(chats).toHaveCount(3)
 })

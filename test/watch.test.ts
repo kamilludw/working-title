@@ -75,6 +75,12 @@ describe('Watch', () => {
       writeFileSync(join(main, 'new'), '')
       git(main, 'stash', 'push', '-qu')
       yield* Queue.take(inTree)
+      writeFileSync(join(main, 'new'), '')
+      git(main, 'stash', 'push', '-qu', '-m', 'Another')
+      yield* pause(1_000)
+      yield* Queue.clear(inTree)
+      git(main, 'stash', 'drop', '-q', 'stash@{1}')
+      yield* Queue.take(inTree)
     }).pipe(Effect.scoped, Effect.provide(Watch.layer)),
   )
 

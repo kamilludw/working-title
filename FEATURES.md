@@ -109,7 +109,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Fix and Address | Put a failing check with the end of its log, or review comments with their place in the code, in the message box | The agent gets the facts, not your summary | You read it and send it; the text of others is marked as data |
 | Pull requests (⌘⇧P) | Those that wait for your review, yours, and those assigned to you, with their checks | Start the day's reviews from the keyboard | Only what concerns you, only this repo |
 | Keeps itself up to date | Asks GitHub every 30 seconds while checks run, else every 2 minutes, and when you come back to the window | No reload button to hammer | Only while you look at it, and less often when GitHub fails |
-| Review in a new chat | From the list (⌘Enter) or the panel: a chat in a worktree at the pull request's latest commit, with the pull request next to it and a review request in the message box | Start a review with one key | You send it. Works for forks too, but then no ignored files are copied, and neither the setup command nor git hooks run: that code is somebody else's |
+| Review in a new chat | From the list (⌘Enter) or the panel: a chat in a worktree at the pull request's latest commit, with the pull request next to it and a review request in the message box | Start a review with one key | You send it. A worktree that has the branch already is used again, and brought up to date unless it has work of its own. Works for forks too, but then no ignored files are copied, and neither the setup command nor git hooks run: that code is somebody else's |
 
 ## Terminal
 

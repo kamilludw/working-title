@@ -117,6 +117,42 @@ describe('commits', () => {
       ])
     }))
 
+  test('of one file come in pages too, whatever else was committed', ({ commit, git, list, root }) =>
+    Effect.gen(function* () {
+      commit('0', { 'old.ts': 'a\nb\nc\n' })
+      git('mv', 'old.ts', 'a.ts')
+      commit('Move')
+      const data = (text: string) => `data ${text.length}\n${text}\n`
+      const commits = Array.from({ length: 2 * PAGE }, (_, index) =>
+        [
+          'commit refs/heads/main',
+          `committer T <t@e> ${1_700_000_000 + index} +0000`,
+          `${data(`${index}`)}${index === 0 ? 'from refs/heads/main^0\n' : ''}M 100644 inline ${index % 2 === 0 ? 'a.ts' : 'b.ts'}`,
+          data(`a\nb\nc\n${index}\n`),
+        ].join('\n'),
+      )
+      execFileSync('git', ['fast-import', '--quiet'], { cwd: root, input: commits.join('\n') })
+      const first = yield* list('a.ts')
+      assert.strictEqual(first.commits.length, PAGE)
+      assert.isTrue(first.more)
+      const { commits: rest, more } = yield* list('a.ts', PAGE)
+      assert.deepStrictEqual([rest.map(short), more], [['Move a.ts', '0 old.ts'], false])
+    }))
+
+  test('can have any character in their subject', ({ commit, list }) =>
+    Effect.gen(function* () {
+      const subject = 'One\u2028two\rthree'
+      commit('First')
+      commit(subject)
+      assert.deepStrictEqual(
+        (yield* list()).commits.map((it) => [it.subject, it.path]),
+        [
+          [subject, null],
+          ['First', null],
+        ],
+      )
+    }))
+
   test('show what they changed', ({ commit, git, root }) =>
     Effect.gen(function* () {
       const first = commit('First', { 'a.ts': 'one\ntwo\nthree\n' })
@@ -211,11 +247,38 @@ describe('stashes', () => {
       yield* run({ _tag: 'DropStash', commit: unnamed.commit })
       assert.deepStrictEqual(yield* listStashes(root), [])
     }))
+
+  test('are only dropped if they are the one', ({ commit, git, root, write }) =>
+    Effect.gen(function* () {
+      commit('First', { 'a.ts': 'one\n' })
+      const stash = (name: string) => {
+        write('a.ts', name)
+        git('stash', 'push', '-qm', name)
+      }
+      stash('old')
+      const [old] = yield* listStashes(root)
+      assert(old)
+      const exec = yield* Exec
+      // Another worktree puts something away between looking for the number and using it.
+      const racing = Exec.of({
+        run: (command, args, options) =>
+          Effect.tap(exec.run(command, args, options), () =>
+            Effect.sync(() => args.includes('list') && stash('Theirs: new')),
+          ),
+      })
+      const drop = Stream.runDrain(runAction(root, { _tag: 'DropStash', commit: old.commit }))
+      yield* Effect.exit(Effect.provideService(drop, Exec, racing))
+      assert.include(
+        (yield* listStashes(root)).map(({ name }) => name),
+        'Theirs: new',
+      )
+    }))
 })
 
 describe('blame', () => {
   test('knows the commit of every line, and reads again only when that can have changed', ({
     commit,
+    folder,
     git,
     root,
     write,
@@ -245,6 +308,10 @@ describe('blame', () => {
       write('src/new.ts', 'x\n')
       assert.deepStrictEqual((yield* makeBlameReader(join(root, 'src'), 'new.ts'))?.lines, [])
       assert.include((yield* Effect.flip(makeBlameReader(join(root, 'src'), '../../x'))).message, 'not a file')
+
+      // Blame stays on for every project, also for one without git.
+      writeFileSync(join(folder, 'note.md'), 'x\n')
+      assert.deepStrictEqual((yield* makeBlameReader(folder, 'note.md'))?.lines, [])
     }))
 
   it('stays at its lines next to unsaved text', () => {

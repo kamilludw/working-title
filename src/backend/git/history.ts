@@ -31,7 +31,7 @@ export const parseLog = (output: string): ReadonlyArray<Omit<LoggedCommit, 'unpu
   const commits: Array<Omit<LoggedCommit, 'unpushed'>> = []
   for (const part of output.split('\0')) {
     const [, hash, author = '', at, refs = '', subject = ''] =
-      /^\n?([0-9a-f]{40,64})\n(.*)\n(\d+)\n(.*)\n(.*)$/.exec(part) ?? []
+      /^\n?([0-9a-f]{40,64})\n([^\n]*)\n(\d+)\n([^\n]*)\n([^\n]*)$/.exec(part) ?? []
     const last = commits.at(-1)
     if (hash !== undefined)
       commits.push({
@@ -73,7 +73,9 @@ export const listCommits = Effect.fnUntraced(function* (
   folder: string,
   { path, skip, tip }: { readonly path: string | null; readonly skip: number; readonly tip: Commit },
 ) {
-  const page = [`--max-count=${PAGE + 1}`, `--skip=${skip}`]
+  // With `--follow`, git also counts the commits it doesn't show as skipped.
+  const [skipped, extra] = path === null ? [skip, 0] : [0, skip]
+  const page = [`--max-count=${extra + PAGE + 1}`, `--skip=${skipped}`]
   const format = ['-z', '--no-show-signature', '--format=%H%n%an%n%at%n%D%n%s', ...REFS]
   const [output, waiting] = yield* Effect.all(
     [
@@ -89,7 +91,7 @@ export const listCommits = Effect.fnUntraced(function* (
     ],
     { concurrency: 2 },
   )
-  const commits = parseLog(output)
+  const commits = parseLog(output).slice(extra)
   return {
     commits: commits.slice(0, PAGE).map((it): LoggedCommit => ({ ...it, unpushed: waiting.has(it.commit) })),
     more: commits.length > PAGE,

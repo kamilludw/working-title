@@ -67,8 +67,8 @@ export const makeBlameReader = (folder: string, path: string) => {
     })
     // Written to meanwhile, so this may be about another text. The next change is on its way.
     if ((yield* readVersion) !== version) return null
-    // Git only knows files that are in the last commit, or staged.
-    if (code !== 0 && !/no such (path|ref)/i.test(stderr))
+    // Git only knows files that are in the last commit, or staged. Without a repo, nothing is committed either.
+    if (code !== 0 && !/no such (path|ref)|not a git repository/i.test(stderr))
       return yield* new Rejected({ message: stderr.trim().replace(/^fatal: /, '') })
     last = key
     return { version, ...parseBlame(stdout) } satisfies Blame

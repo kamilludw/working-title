@@ -96,8 +96,15 @@ const findStash = Effect.fnUntraced(function* (root: string, commit: Commit) {
   const at = (yield* git(['stash', 'list', '--format=%H'], { cwd: root })).split('\n').indexOf(commit)
   return at === -1 ? yield* new Rejected({ message: 'This stash is no longer there.' }) : `stash@{${at}}`
 })
-const dropStash = (root: string, commit: Commit) =>
-  Effect.flatMap(findStash(root, commit), (name) => git(['stash', 'drop', '--quiet', name], { cwd: root }))
+/** Git only drops by number, and an agent can stash something between looking that up and using it. */
+const dropStash = Effect.fnUntraced(function* (root: string, commit: Commit) {
+  const said = yield* git(['stash', 'drop', yield* findStash(root, commit)], { cwd: root })
+  const dropped = /\(([0-9a-f]+)\)\s*$/.exec(said)?.[1]
+  if (dropped === undefined || dropped === commit) return
+  const name = yield* git(['log', '-1', '--no-show-signature', '--format=%s', dropped, '--'], { cwd: root })
+  yield* git(['stash', 'store', `--message=${name.trim()}`, dropped], { cwd: root })
+  return yield* new Rejected({ message: 'The stashes changed meanwhile, so nothing was dropped. Try again.' })
+})
 
 const push = Effect.fnUntraced(function* (root: string) {
   const { stdout } = yield* tryGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: root })

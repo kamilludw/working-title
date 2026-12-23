@@ -1,4 +1,4 @@
-import { useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Cause, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type ReactNode, useEffect, useRef } from 'react'
@@ -73,23 +73,26 @@ export const CommitList = ({ place, repository }: { readonly place: Place; reado
   const [result, pull] = useAtom(commitsAtom(commitsKey(place, path, repository)))
   const show = useShowCommit(place)
   const end = useRef<HTMLLIElement>(null)
-  // Until the new list is there, the old one stays.
-  const before = useRef<{ readonly path: string | null; readonly items: ReadonlyArray<LoggedCommit> } | null>(null)
+  const last = useRef<{ readonly path: string | null; readonly items: ReadonlyArray<LoggedCommit> } | null>(null)
+  if (last.current?.path !== path) last.current = null
   const value = Option.getOrNull(AsyncResult.value(result))
-  if (value) before.current = { path, items: value.items }
-  const items = value?.items ?? (before.current?.path === path ? before.current.items : null)
   const failure = AsyncResult.isFailure(result) && !result.waiting ? result.cause : null
   const hasMore = value !== null && !value.done && failure === null
+  // The old list stays until the new one is as long, so that the user stays where they are in it.
+  const isShorter = hasMore && value.items.length < (last.current?.items.length ?? 0)
+  if (value && !isShorter) last.current = { path, items: value.items }
+  const items = last.current?.items ?? null
 
   useEffect(() => {
     if (!hasMore || result.waiting || !end.current) return
+    if (isShorter) return pull()
     const observer = new IntersectionObserver(([entry]) => entry?.isIntersecting && pull(), {
       root: end.current.closest('[data-scroller]'),
       rootMargin: '1000px',
     })
     observer.observe(end.current)
     return () => observer.disconnect()
-  }, [hasMore, result, pull])
+  }, [hasMore, isShorter, result, pull])
 
   const isEmpty = failure !== null && (Cause.squash(failure) as { _tag?: string })._tag === 'NoSuchElementError'
   return (
@@ -165,18 +168,9 @@ const labelOf = ({ branch, name }: Stash) => name ?? `Unnamed, from ${branch}`
 
 /** What was put away, in any worktree of the repo. Nothing when that is nothing. */
 export const Stashes = ({ place }: { readonly place: Place }) => {
-  const atom = stashesAtom(place)
-  const result = useAtomValue(atom)
-  const refresh = useAtomRefresh(atom)
+  const result = useAtomValue(stashesAtom(place))
   const [open, setOpen] = useAtom(stashesOpenAtom)
   const setShown = useAtomSet(shownCommitAtom(place))
-  const { waiting } = useAtomValue(slowActionAtom(place))
-  // In a worktree, dropping an older one changes no file that is watched.
-  const wasWaiting = useRef(waiting)
-  useEffect(() => {
-    if (wasWaiting.current && !waiting) refresh()
-    wasWaiting.current = waiting
-  }, [waiting, refresh])
   const stashes = Option.getOrElse(AsyncResult.value(result), (): ReadonlyArray<Stash> => [])
   if (stashes.length === 0) return null
   return (
@@ -229,6 +223,15 @@ export const CommitView = ({
   const path = useAtomValue(historyOfAtom(place))
   const result = useAtomValue(commitAtom(place, shown))
   const files = useRef<HTMLDivElement>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
+  // What was picked is hidden meanwhile, and the keyboard has to go on from somewhere.
+  useEffect(() => {
+    const picked = document.activeElement
+    backButton.current?.focus()
+    return () => {
+      if (picked instanceof HTMLElement) picked.focus({ preventScroll: true })
+    }
+  }, [])
   const details = AsyncResult.isSuccess(result) ? result.value : null
   // The file it was opened for can be the last of many.
   useEffect(() => {
@@ -242,6 +245,7 @@ export const CommitView = ({
     <>
       <div className="flex h-8 items-center border-b border-line px-3 text-xs">
         <button
+          ref={backButton}
           type="button"
           className="flex min-w-0 items-center gap-1 text-muted hover:text-text"
           onClick={() => setShown(null)}

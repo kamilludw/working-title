@@ -1,6 +1,6 @@
 import { RegistryContext } from '@effect/atom-react'
 import { Effect } from 'effect'
-import { useContext } from 'react'
+import { useContext, useRef } from 'react'
 import type { ProjectId } from '../shared/domain.ts'
 import { useCall } from './call.ts'
 import { chosenPullRequestAtom } from './pullRequestAtoms.ts'
@@ -11,8 +11,12 @@ import { draftsAtom, openedAtom, panelAtom, placeOf, wideAtom } from './ui.ts'
 export const useReviewInNewChat = (projectId: ProjectId) => {
   const registry = useContext(RegistryContext)
   const call = useCall()
-  return (number: number) =>
-    call((client) =>
+  const isAsking = useRef(false)
+  return async (number: number) => {
+    // GitHub takes a moment, and whoever asks again meanwhile wants one chat.
+    if (isAsking.current) return false
+    isAsking.current = true
+    const done = await call((client) =>
       client('ReviewPullRequest', { projectId, number }).pipe(
         Effect.tap(({ thread: { id }, ...pullRequest }) =>
           Effect.sync(() => {
@@ -26,4 +30,7 @@ export const useReviewInNewChat = (projectId: ProjectId) => {
         ),
       ),
     )
+    isAsking.current = false
+    return done
+  }
 }
