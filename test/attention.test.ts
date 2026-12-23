@@ -91,12 +91,12 @@ describe('what the user hears about', () => {
       const { launch } = yield* setup
       const first = yield* launch
       const id = yield* first.newThread
-      yield* first.threads.look(id)
+      yield* first.threads.look([id])
       yield* first.threads.sendTurn(id, 'seen')
       yield* first.idle(id)
       assert.isNull((yield* first.threadOf(id))?.unread)
 
-      yield* first.threads.look(null)
+      yield* first.threads.look([])
       yield* first.threads.sendTurn(id, 'unseen')
       yield* first.until(() => first.news().length > 0)
       assert.deepStrictEqual(first.news(), [
@@ -107,11 +107,25 @@ describe('what the user hears about', () => {
 
       const next = yield* launch
       assert.isNumber((yield* next.threadOf(id))?.unread)
-      yield* next.threads.look(id)
+      yield* next.threads.look([id])
       yield* next.until(() => next.news().length > 0)
       // Nothing about what was unread already.
       assert.deepStrictEqual(next.news(), [{ _tag: 'Withdraw', threadId: id }])
       assert.isNull((yield* next.threadOf(id))?.unread)
+    }),
+  )
+
+  it.live('is nothing while two chats are compared', () =>
+    Effect.gen(function* () {
+      const first = yield* (yield* setup).launch
+      const [one, other] = [yield* first.newThread, yield* first.newThread]
+      yield* first.threads.look([one, other])
+      for (const id of [one, other]) {
+        yield* first.threads.sendTurn(id, 'seen')
+        yield* first.idle(id)
+        assert.isNull((yield* first.threadOf(id))?.unread)
+      }
+      assert.deepStrictEqual(first.news(), [])
     }),
   )
 

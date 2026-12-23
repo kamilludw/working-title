@@ -45,7 +45,8 @@ export const withTemplates = (
 }
 
 /**
- * Where the mark is: on `moved`, the command the user moved it to, or else on the first one if it starts with `query`.
+ * Where the mark is: on `moved`, the command the user moved it to, or else on the skill that is called `query`, or else
+ * on the first one if it starts with that.
  * Not if that only contains it: `query` may be one of the agent's own commands, which aren't listed.
  */
 export const markedIn = (
@@ -53,6 +54,7 @@ export const markedIn = (
   query: string,
   moved: string | null,
 ) => {
-  const index = commands.findIndex(({ id }) => id === moved)
+  const at = (wanted: string | null) => commands.findIndex(({ id }) => id === wanted)
+  const index = at(moved) === -1 ? at(query) : at(moved)
   return index === -1 && commands[0] && asTyped(commands[0].name).startsWith(query.toLowerCase()) ? 0 : index
 }

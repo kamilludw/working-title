@@ -16,9 +16,8 @@ export interface Range {
   readonly from: number
   readonly to: number
 }
-/** The next blank after a selection, or the one before it, round the ends. Null when there is none. */
+/** The next blank after a selection, or the one before it. Null at the ends, or Tab could never leave the text. */
 export const nextBlank = (text: string, { from, to }: Range, step: 1 | -1 = 1): Range | null => {
   const blanks = [...text.matchAll(PLACEHOLDER)].map(({ 0: all, index }) => ({ from: index, to: index + all.length }))
-  const found = step === 1 ? blanks.find((it) => it.from >= to) : blanks.findLast((it) => it.to <= from)
-  return found ?? blanks.at(step === 1 ? 0 : -1) ?? null
+  return (step === 1 ? blanks.find((it) => it.from >= to) : blanks.findLast((it) => it.to <= from)) ?? null
 }

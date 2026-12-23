@@ -78,6 +78,8 @@ export const Templates = ({ projectId }: { readonly projectId: ProjectId | null 
   const call = useCall()
   const [editing, setEditing] = useState<Template['id'] | 'new' | null>(null)
   const close = () => setEditing(null)
+  const remove = async ({ id, name }: Template) =>
+    (await window.bridge.confirmDeleteTemplate(name)) && (await call((client) => client('DeleteTemplate', { id })))
   return (
     <>
       <ul>
@@ -91,11 +93,7 @@ export const Templates = ({ projectId }: { readonly projectId: ProjectId | null 
               <span className="max-w-[50%] shrink-0 truncate">{template.name}</span>
               <span className="min-w-0 flex-1 truncate px-1 text-muted">{template.text}</span>
               <IconButton icon="pencil" label={`Change ${template.name}`} onClick={() => setEditing(template.id)} />
-              <IconButton
-                icon="trash"
-                label={`Delete ${template.name}`}
-                onClick={() => void call((client) => client('DeleteTemplate', { id: template.id }))}
-              />
+              <IconButton icon="trash" label={`Delete ${template.name}`} onClick={() => void remove(template)} />
             </li>
           ),
         )}

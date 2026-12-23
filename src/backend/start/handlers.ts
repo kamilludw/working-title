@@ -160,8 +160,10 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
         const thread = yield* threads.findThread(threadId)
         const partner = (yield* partnerOf(threadId)) ?? (yield* pairUp(thread, message.text))
         if (message.images.length > 0) yield* images.copyAll(threadId, partner)
-        yield* threads.queueMessage(threadId, message, 'afterTurn')
+        // If one can't have it, nor may the other: the user is going to send it again.
+        yield* threads.folderOf({ projectId: thread.projectId, threadId })
         yield* threads.queueMessage(partner, message, 'afterTurn')
+        yield* threads.queueMessage(threadId, message, 'afterTurn')
       }).pipe(pairing.withPermit, toTheEnd),
     KeepThread: Effect.fnUntraced(function* ({ threadId }) {
       const other = yield* partnerOf(threadId)

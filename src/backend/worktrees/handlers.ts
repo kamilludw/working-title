@@ -31,6 +31,8 @@ export const worktreeHandlers = Effect.gen(function* () {
   const making = yield* SubscriptionRef.make<ReadonlyArray<Making>>([])
   /** So that two new ones never pick the same folder. */
   const adding = yield* Semaphore.make(1)
+  /** Branches of new ones, with the project's folder. Git doesn't know them until they are checked out. */
+  const reserved = new Set<string>()
   const measuring = yield* Semaphore.make(2)
   const run = Effect.provideService(Exec, exec)
 
@@ -172,7 +174,14 @@ export const worktreeHandlers = Effect.gen(function* () {
         )
         return { worktree, notices: [...notices, copied, setup].filter((text) => text !== null) }
       })
-      yield* threads.prepareWorktree(threadId, make.pipe(run, Effect.ensuring(others)))
+      const reservation = `${cwd}\0${branch}`
+      if (reserved.has(reservation))
+        return yield* new Rejected({ message: `${branch} is being made for another chat.` })
+      reserved.add(reservation)
+      const release = Effect.sync(() => reserved.delete(reservation))
+      yield* threads
+        .prepareWorktree(threadId, make.pipe(run, Effect.ensuring(Effect.andThen(others, release))))
+        .pipe(Effect.onError(() => release))
     }),
 
     MoveThread: Effect.fnUntraced(function* ({ threadId, path }) {

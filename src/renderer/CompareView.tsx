@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useState } from 'react'
-import { type Account, isActive, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
+import { isActive, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
 import { catalogsAtom, transcriptAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { changesAtoms, scopeAtom } from './changes.ts'
@@ -44,7 +44,6 @@ const DiffTotals = ({ thread, onOpen }: { readonly thread: Thread; readonly onOp
 
 const Side = (props: {
   readonly thread: Thread
-  readonly accounts: ReadonlyArray<Account>
   readonly busy: boolean
   readonly onOpen: () => void
   readonly onOpenChanges: () => void
@@ -60,7 +59,11 @@ const Side = (props: {
   const transcript = AsyncResult.isSuccess(result) ? result.value : null
   const agent = PROVIDER_NAMES[provider]
   const model = catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, thread.settings).model?.name : null
-  const said = transcript?.items.findLast(({ content }) => content._tag === 'AgentMessage')?.content
+  const items = transcript?.items ?? []
+  const last = items.findLastIndex(({ content }) => content._tag === 'AgentMessage')
+  const said = items[last]?.content
+  /** Why it got no further: its turn failed, or its worktree could not be made. */
+  const failure = items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
   const status = making ? `${making.step}…` : state._tag === 'Starting' || state._tag === 'Running' ? 'Working…' : null
   return (
     <section aria-label={agent} className="flex min-w-0 flex-1 flex-col not-first:border-l not-first:border-line">
@@ -74,7 +77,9 @@ const Side = (props: {
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
         {said?._tag === 'AgentMessage' && <Prose text={said.text} />}
-        {state._tag === 'Failed' && <p className="text-bad">{state.reason}</p>}
+        {!isActive(state) && failure?.content._tag === 'Notice' && items.indexOf(failure) > last && (
+          <p className="whitespace-pre-wrap text-bad">{failure.content.text}</p>
+        )}
         {transcript?.approvals.map((approval) => (
           <ApprovalCard
             key={approval.id}
@@ -110,10 +115,9 @@ const Side = (props: {
 /** What two agents made of the same message, side by side. */
 export const CompareView = (props: {
   readonly sides: readonly [Thread, Thread]
-  readonly accounts: ReadonlyArray<Account>
   readonly threads: ReadonlyArray<Thread>
 }) => {
-  const { accounts, sides, threads } = props
+  const { sides, threads } = props
   const call = useCall()
   const open = useAtomSet(openedAtom)
   const setCompared = useAtomSet(comparedAtom)
@@ -161,7 +165,6 @@ export const CompareView = (props: {
           <Side
             key={thread.id}
             thread={thread}
-            accounts={accounts}
             busy={busy}
             onOpen={() => show(thread)}
             onOpenChanges={() => {

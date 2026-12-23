@@ -14,7 +14,7 @@ describe('placeholders', () => {
     expect(fill('{{constructor}} {{}} { {a}}', {})).toBe('{{constructor}} {{}} { {a}}')
     expect(namesIn(`${text} {{ticket}}`)).toEqual(['ticket', 'branch', 'what to check', 'selection'])
   })
-  it('are gone through in order, round the ends', () => {
+  it('are gone through in order, and let go at the ends', () => {
     const text = 'a {{one}} b {{two}}'
     const [one, two] = [
       { from: 2, to: 9 },
@@ -22,8 +22,8 @@ describe('placeholders', () => {
     ]
     expect(nextBlank(text, { from: 0, to: 0 })).toEqual(one)
     expect(nextBlank(text, one)).toEqual(two)
-    expect(nextBlank(text, two)).toEqual(one)
-    expect(nextBlank(text, one, -1)).toEqual(two)
+    expect(nextBlank(text, two)).toBeNull()
+    expect(nextBlank(text, one, -1)).toBeNull()
     expect(nextBlank(text, two, -1)).toEqual(one)
     expect(nextBlank('none', { from: 0, to: 0 })).toBeNull()
   })
@@ -59,6 +59,8 @@ describe('tickets', () => {
     expect(name('ADPLAT-1234 Fix it', 'feature.{{ticket}}.{{slug}}')).toBe('feature.adplat-1234.fix-it')
     expect(name('Fix it', 'feature.{{TICKET}}.{{slug}}')).toBe('feature.fix-it')
     expect(name('!?')).toBe('work')
+    // Without words, the key has to do.
+    expect(name('ADPLAT-1234', 'feature/{{slug}}')).toBe('feature/adplat-1234')
     expect(name('one two three four five six seven eight nine ten')).toBe('one-two-three-four-five-six-seven-eight')
     expect(name('x'.repeat(100))).toHaveLength(40)
   })
@@ -82,6 +84,11 @@ describe('templates in the / menu', () => {
     expect(found[0]?.detail).toBe('a b')
     expect(markedIn(found, 'rev', null)).toBe(0)
     expect(markedIn(found, 'rev', 'review')).toBe(1)
+  })
+  it('leave a skill alone whose whole name is typed', () => {
+    const found = withTemplates([skill('review')], [template('Review a PR')], 'review')
+    expect(markedIn(found, 'review', null)).toBe(1)
+    expect(markedIn(found, 'review', found[0]?.id ?? '')).toBe(0)
   })
   it('are found by a name with spaces', () => {
     const found = withTemplates([], [template('Review a PR')], 'review-a')

@@ -66,6 +66,7 @@ test('keep prompts as templates, and fill in their blanks', async ({ hearthside 
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await hearthside.restart()
   await openProject(hearthside)
+  await hearthside.answer(0)
   await hearthside.page.getByRole('button', { name: 'Delete Only here' }).click()
   await expect(hearthside.page.getByRole('button', { name: 'Delete Only here' })).toBeHidden()
   await hearthside.page.getByRole('button', { name: 'Change Red' }).click()
@@ -138,6 +139,57 @@ test('start from tickets, each in a worktree of its own', async ({ hearthside })
   await expect(hearthside.transcript()).not.toContainText('Echo')
 })
 
+test('close the window for tickets while the chats are being made', async ({ hearthside }) => {
+  const bin = join(hearthside.home, 'bin')
+  mkdirSync(bin)
+  const go = join(hearthside.home, 'go')
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh\nwhile [ ! -e '${go}' ]; do sleep 0.05; done\necho '{"title":"Fix the price","body":""}'\n`,
+  )
+  chmodSync(join(bin, 'gh'), 0o755)
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
+  const { page } = hearthside
+  await expect(box(hearthside)).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await dialog(hearthside).getByLabel('Tickets').fill('https://github.com/acme/shop/issues/12')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(dialog(hearthside).getByRole('button', { name: 'Starting…' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog(hearthside)).toBeHidden()
+
+  // Opened again, it is still busy with the same ones, so they can't be started twice.
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await expect(dialog(hearthside).getByRole('button', { name: 'Starting…' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  writeFileSync(go, '')
+  await expect(hearthside.sidebar().getByText('#12 Fix the price')).toHaveCount(1)
+  await expect(page.getByRole('heading', { level: 1, name: 'New thread' })).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await expect(dialog(hearthside).getByLabel('Tickets')).toHaveValue('')
+})
+
+test('compare says why an agent can’t start, and ends when one is deleted', async ({ hearthside }) => {
+  const { page } = hearthside
+  await openProject(hearthside)
+  // Git can't have this branch next to `main`.
+  await page.getByLabel('Ticket branches').fill('main/{{slug}}')
+  await page.keyboard.press('Enter')
+  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+  await box(hearthside).fill('Fix it')
+  await page.getByRole('button', { name: 'Ask both' }).click()
+  for (const name of ['Claude', 'Codex'])
+    await expect(page.getByRole('region', { name, exact: true })).toContainText('refs/heads/main')
+
+  await page.getByRole('button', { name: 'Open the chat with Claude' }).click()
+  await expect(page.getByRole('button', { name: 'Compare' })).toBeVisible()
+  const deleting = hearthside.sidebar().getByRole('button', { name: 'Delete New thread' })
+  await deleting.first().press('Enter')
+  await expect(deleting).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Compare' })).toBeHidden()
+})
+
 test('ask both agents the same, and keep one', async ({ hearthside }) => {
   const { page } = hearthside
   await box(hearthside).fill('write ADPLAT-9')
@@ -148,6 +200,8 @@ test('ask both agents the same, and keep one', async ({ hearthside }) => {
     await expect(side).toContainText('Wrote it.')
     await expect(side.getByRole('button', { name: /1 file/ })).toContainText('+1−0')
   }
+  // Both are in front of the user, so neither is news.
+  await expect(hearthside.sidebar()).not.toContainText('Unread')
   await expect(claude).toContainText('ADPLAT-9-write-claude')
   await expect(codex).toContainText('ADPLAT-9-write-codex')
 

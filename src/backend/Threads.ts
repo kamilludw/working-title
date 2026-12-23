@@ -136,8 +136,8 @@ export class Threads extends Context.Service<
     readonly pin: (id: ThreadId, on: boolean) => Effect.Effect<void, Rejected>
     /** Also stops its agent. The next message brings it back. */
     readonly archive: (id: ThreadId, on: boolean) => Effect.Effect<void, Rejected>
-    /** Tells which thread the user has in front of them, null when none. */
-    readonly look: (id: ThreadId | null) => Effect.Effect<void, Rejected>
+    /** Tells which threads the user has in front of them. */
+    readonly look: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void, Rejected>
     readonly isLookedAt: (id: ThreadId) => boolean
     readonly configureThread: (id: ThreadId, account: AccountId, settings: Settings) => Effect.Effect<void, Rejected>
     readonly setPermission: (id: ThreadId, permission: Permission) => Effect.Effect<void, Rejected>
@@ -179,7 +179,7 @@ export class Threads extends Context.Service<
       /** So that nothing is added to a project, or its folder again, while it is being deleted. */
       const projects = yield* Semaphore.make(1)
       const live = new Map<ThreadId, Live>()
-      let lookedAt: ThreadId | null = null
+      let lookedAt: ReadonlyArray<ThreadId> = []
       /** Threads whose worktree is still being made. */
       const preparing = new Map<ThreadId, Deferred.Deferred<void, Rejected>>()
       /** Worktrees that are being removed. */
@@ -342,7 +342,7 @@ export class Threads extends Context.Service<
           return yield* beginQueued(thread, next)
         }
         // Whoever stops a message right after sending it knows.
-        const isNews = !(stopped && Date.now() - startedAt < 5_000) && !thread.row.archived && id !== lookedAt
+        const isNews = !(stopped && Date.now() - startedAt < 5_000) && !thread.row.archived && !lookedAt.includes(id)
         const unread = isNews ? Date.now() : thread.row.unread
         if (isNews) yield* saveRow(thread, { unread })
         yield* patchThread(id, {
@@ -819,14 +819,15 @@ export class Threads extends Context.Service<
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
         }),
 
-        look: Effect.fn('Threads.look')(function* (id) {
-          lookedAt = id
-          const unread = SubscriptionRef.getUnsafe(workspace).threads.find((thread) => thread.id === id)?.unread ?? null
-          if (id === null || unread === null) return
-          yield* saveRow(yield* open(id), { unread: null })
-          yield* patchThread(id, { unread: null })
+        look: Effect.fn('Threads.look')(function* (ids) {
+          lookedAt = ids
+          for (const { id, unread } of SubscriptionRef.getUnsafe(workspace).threads) {
+            if (unread === null || !ids.includes(id)) continue
+            yield* saveRow(yield* open(id), { unread: null })
+            yield* patchThread(id, { unread: null })
+          }
         }),
-        isLookedAt: (id) => id === lookedAt,
+        isLookedAt: (id) => lookedAt.includes(id),
 
         deleteProject: Effect.fn('Threads.deleteProject')(
           function* (id) {
@@ -902,7 +903,10 @@ export class Threads extends Context.Service<
               return Deferred.done(ready, exit)
             }),
             Effect.andThen(
-              Effect.suspend(() => (isThere() && thread.row.queue.length > 0 ? sendFirst(thread) : Effect.void)),
+              // The user may have archived it meanwhile, and a message would bring it back.
+              Effect.suspend(() =>
+                isThere() && !thread.row.archived && thread.row.queue.length > 0 ? sendFirst(thread) : Effect.void,
+              ),
             ),
             Effect.forkIn(scope),
           )

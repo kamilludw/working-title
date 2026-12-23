@@ -29,6 +29,10 @@ import { headAtom } from './worktrees.ts'
 
 /** Kept when the window for it is closed halfway. */
 const linesAtom = Atom.make('').pipe(Atom.keepAlive)
+/** Kept too: the chats are still being made then. */
+const busyAtom = Atom.make(false).pipe(Atom.keepAlive)
+const NO_PROBLEMS: ReadonlyArray<string> = []
+const problemsAtom = Atom.make(NO_PROBLEMS).pipe(Atom.keepAlive)
 /** The one used last. */
 const templateAtom = saved<Template['id'] | null>('ticket-template', null)
 
@@ -62,8 +66,8 @@ export const StartTickets = (props: {
   const [projectId, setProjectId] = useState<ProjectId>(props.project.id)
   const [chosen, setChosen] = useState<{ readonly account: Account; readonly settings: Settings } | null>(null)
   const [templateId, setTemplateId] = useAtom(templateAtom)
-  const [busy, setBusy] = useState(false)
-  const [problems, setProblems] = useState<ReadonlyArray<string>>([])
+  const [busy, setBusy] = useAtom(busyAtom)
+  const [problems, setProblems] = useAtom(problemsAtom)
   useEffect(() => dialog.current?.showModal(), [])
 
   const project = projects.find(({ id }) => id === projectId) ?? props.project
@@ -93,10 +97,17 @@ export const StartTickets = (props: {
     const failed: Array<{ readonly line: string; readonly why: string }> = []
     await call((client) =>
       Effect.gen(function* () {
-        const clipboard = yield* Effect.promise(() => window.bridge.readClipboard())
-        for (const { line, ticket: written } of tickets) {
-          const issue =
-            written.issue === null ? null : yield* client('ReadIssue', { projectId: project.id, url: written.issue })
+        const clipboard = namesIn(template ?? '').includes('clipboard')
+          ? yield* Effect.promise(() => window.bridge.readClipboard())
+          : ''
+        const issues = yield* Effect.forEach(
+          tickets,
+          ({ ticket: { issue: url } }) =>
+            url === null ? Effect.succeed(null) : client('ReadIssue', { projectId: project.id, url }),
+          { concurrency: 4 },
+        )
+        for (const [index, { line, ticket: written }] of tickets.entries()) {
+          const issue = issues[index] ?? null
           const ticket = { ...written, words: written.words || (issue?.title ?? '') }
           const branch = branchOf(ticket)
           const text = messageFor(ticket, issue, template, { branch, clipboard, selection: lastSelection() })
@@ -125,8 +136,9 @@ export const StartTickets = (props: {
     setLines([...failed, ...left].map(({ line }) => line).join('\n'))
     setProblems(failed.map(({ line, why }) => (tickets.length === 1 ? why : `${line}: ${why}`)))
     const [first] = made
-    if (failed.length + left.length > 0) return
-    dialog.current?.close()
+    // Closed meanwhile, the user has moved on.
+    if (failed.length + left.length > 0 || !dialog.current) return
+    dialog.current.close()
     if (first) props.onOpen(first)
   }
   const onKeyDown = (event: KeyboardEvent) => {
@@ -157,7 +169,7 @@ export const StartTickets = (props: {
           aria-label="Tickets"
           placeholder="Ticket key, issue address or a few words. One per line."
           spellCheck={false}
-          disabled={busy}
+          readOnly={busy}
           className="field-sizing-content max-h-[30vh] min-h-16 w-full resize-none rounded border border-line bg-bg px-3 py-2"
           value={lines}
           onChange={({ target }) => setLines(target.value)}

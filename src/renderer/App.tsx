@@ -17,7 +17,7 @@ import { Panel } from './panels.tsx'
 import { Settings, type SettingsSection, SettingsSidebar } from './Settings.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { StartTickets } from './StartTickets.tsx'
-import { comparedAtom, pairAtom } from './startAtoms.ts'
+import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
 import { TerminalCommands } from './terminal/TerminalCommands.tsx'
@@ -48,7 +48,7 @@ export const App = () => {
   const [ticketing, setTicketing] = useState(false)
   const [compared, setCompared] = useAtom(comparedAtom)
   const openedThread = useAtomValue(openedThreadAtom)
-  const pair = useAtomValue(pairAtom(openedThread?.id ?? null))
+  const twin = useAtomValue(twinAtom(openedThread?.id ?? null))
   const groups = useAtomValue(groupsAtom)
   const setTarget = useAtomSet(targetAtom)
   const [error, setError] = useAtom(errorAtom)
@@ -74,10 +74,13 @@ export const App = () => {
     setSettings(null)
     setPalette(false)
     setSearching(false)
+    setTicketing(false)
     setOpened(id)
   }
   useEffect(() => window.bridge.onOpenThread(openThread), [])
-  useLooking(settings === null ? (openedThread?.id ?? null) : null)
+  /** The one beside the opened thread, when they are compared. */
+  const rival = openedThread && compared === openedThread.id ? twin : null
+  useLooking(settings === null ? (openedThread?.id ?? null) : null, settings === null ? (rival?.id ?? null) : null)
 
   const archiveThread = (threadId: ThreadId, on: boolean) => {
     if (on && threadId === opened) {
@@ -172,7 +175,6 @@ export const App = () => {
   if (!AsyncResult.isSuccess(workspace)) return null
   const { accounts, grants, projects, threads }: Workspace = workspace.value
   const thread = threads.find(({ id }) => id === opened)
-  const twin = threads.find(({ id }) => id !== opened && (id === pair?.one || id === pair?.other))
   const project = projects.find(({ id }) => id === opened)
 
   const deleteProject = async ({ id, name, path }: Project) =>
@@ -223,8 +225,8 @@ export const App = () => {
           >
             {settings !== null ? (
               <Settings section={settings} accounts={accounts} grants={grants} call={call} />
-            ) : thread && twin && compared === thread.id ? (
-              <CompareView sides={[thread, twin]} accounts={accounts} threads={threads} />
+            ) : thread && rival ? (
+              <CompareView sides={[thread, rival]} threads={threads} />
             ) : thread ? (
               <ThreadView key={thread.id} thread={thread} accounts={accounts} call={call} />
             ) : project ? (

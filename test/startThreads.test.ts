@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Option, Stream } from 'effect'
+import { Effect, Exit, Layer, Option, Stream } from 'effect'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
@@ -50,7 +50,8 @@ const setup = Effect.gen(function* () {
   )
   return yield* Effect.gen(function* () {
     const threads = yield* Threads
-    const start = yield* startHandlers((yield* worktreeHandlers).CreateWorktree)
+    const worktrees = yield* worktreeHandlers
+    const start = yield* startHandlers(worktrees.CreateWorktree)
     const all = threads.workspace.pipe(
       Stream.runHead,
       Effect.map((workspace) => Option.getOrThrow(workspace).threads),
@@ -76,7 +77,10 @@ const setup = Effect.gen(function* () {
         }),
       )
     const pairs = Effect.map(Stream.runHead(start.WatchPairs()), Option.getOrThrow)
-    return { dir, shop, plain, git, fakeGh, images: yield* Images, threads, start, all, until, answered, said, pairs }
+    return {
+      ...{ dir, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
+      ...{ all, until, answered, said, pairs },
+    }
   }).pipe(Effect.provideContext(context))
 })
 const branchOf = (git: (cwd: string, ...args: ReadonlyArray<string>) => string, thread: Thread) =>
@@ -140,6 +144,18 @@ describe('chats for tickets', () => {
       assert.isNull((yield* answered(inPlain)).worktree)
     }).pipe(Effect.scoped),
   )
+  it.live('never share a branch that is still being made', () =>
+    Effect.gen(function* () {
+      const { all, shop, start, threads } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const work = { projectId, accountId: CODEX, settings: UNSET, title: 'A', branch: 'same', text: null }
+      const ends = yield* Effect.all([start.StartThread(work), start.StartThread(work)].map(Effect.exit), {
+        concurrency: 2,
+      })
+      assert.lengthOf(ends.filter(Exit.isSuccess), 1)
+      assert.lengthOf(yield* all, 1)
+    }).pipe(Effect.scoped),
+  )
   it.live('ask gh about GitHub’s issues only, and never fail for it', () =>
     Effect.gen(function* () {
       const { dir, fakeGh, plain, start, threads } = yield* setup
@@ -201,6 +217,40 @@ describe('asking both', () => {
       yield* threads.configureThread(again, CODEX, UNSET)
       yield* start.AskBoth({ threadId: again, message: { text: 'Fix the price', images: [] } })
       assert.strictEqual(branchOf(git, yield* answered(again)), 'try/fix-the-price-codex-2')
+    }).pipe(Effect.scoped),
+  )
+  it.live('sends to neither when one can’t get it', () =>
+    Effect.gen(function* () {
+      const { answered, pairs, said, shop, start, threads } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const { id: one } = yield* threads.createThread(projectId)
+      const ask = (text: string) => start.AskBoth({ threadId: one, message: { text, images: [] } })
+      yield* ask('go')
+      const other = (yield* pairs)[0]?.other ?? one
+      yield* answered(one)
+      const { worktree } = yield* answered(other)
+      rmSync(worktree?.path ?? '', { recursive: true })
+      assert.include((yield* Effect.flip(ask('again'))).message, 'folder is gone')
+      assert.strictEqual((yield* threads.findThread(one)).state._tag, 'Idle')
+      assert.deepStrictEqual(yield* said(one), ['Echo: go'])
+    }).pipe(Effect.scoped),
+  )
+  it.live('leaves the other one archived when its worktree is only ready later', () =>
+    Effect.gen(function* () {
+      const { dir, pairs, shop, start, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const ready = join(dir, 'ready')
+      yield* worktrees.SetSetup({ projectId, command: `while [ ! -e '${ready}' ]; do sleep 0.05; done` })
+      const { id: one } = yield* threads.createThread(projectId)
+      yield* start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
+      const other = (yield* pairs)[0]?.other ?? one
+      yield* start.KeepThread({ threadId: one })
+      writeFileSync(ready, '')
+      yield* until(other, ({ worktree }) => worktree !== null)
+      // As long as the kept one takes to answer, the other had to start too.
+      yield* until(one, ({ context }) => context !== null)
+      const thread = yield* until(other, ({ state }) => state._tag === 'Idle')
+      assert.deepStrictEqual([thread.archived, thread.queue.length], [true, 1])
     }).pipe(Effect.scoped),
   )
   it.live('starts the second where the first one’s own worktree is, and needs no repo', () =>

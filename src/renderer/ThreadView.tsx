@@ -23,7 +23,7 @@ import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { RenameInput } from './RenameInput.tsx'
-import { comparedAtom, pairAtom } from './startAtoms.ts'
+import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
@@ -97,7 +97,7 @@ export const ThreadView = ({
       ? accounts.find(({ id }) => id === thread.account)
       : undefined
 
-  const pair = useAtomValue(pairAtom(threadId))
+  const twin = useAtomValue(twinAtom(threadId))
   const compare = useAtomSet(comparedAtom)
   const plan = transcript?.items.findLast(({ content }) => content._tag === 'Plan')
   useEffect(() => input.current?.focus(), [])
@@ -140,6 +140,7 @@ export const ThreadView = ({
     return call((client) => client('SendTurn', { threadId, message, when: now ? 'now' : 'afterTurn' }))
   }
   const askBoth = async (message: Message) => {
+    if (renameCommand(message) !== null) return send(message, false)
     if (!(await saving.current) || !(await call((client) => client('AskBoth', { threadId, message })))) return false
     compare(threadId)
     return true
@@ -164,7 +165,7 @@ export const ThreadView = ({
             {thread.archived && <span className="shrink-0 text-xs text-muted">Archived</span>}
           </>
         )}
-        {pair && <IconButton icon="columns" label="Compare" onClick={() => compare(threadId)} />}
+        {twin && <IconButton icon="columns" label="Compare" onClick={() => compare(threadId)} />}
         <PanelButtons />
       </header>
       <Transcript
@@ -203,7 +204,7 @@ export const ThreadView = ({
         call={call}
         onSend={send}
         // A second agent can't join halfway.
-        onAskBoth={pair || (thread.providerThreadOf === null && !active) ? askBoth : null}
+        onAskBoth={twin || (thread.providerThreadOf === null && !active) ? askBoth : null}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
       />
       <AgentPicker thread={thread} accounts={accounts} disabled={active} onChange={configure} onPermission={permit}>

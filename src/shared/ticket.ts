@@ -1,4 +1,4 @@
-import { fill } from './placeholders.ts'
+import { fill, namesIn } from './placeholders.ts'
 
 /** The key of the ticket that a branch is for, as in `feature.ADPLAT-1234.fix-x`. */
 export const ticketIn = (branch: string) =>
@@ -56,8 +56,16 @@ const slugOf = (words: string) => {
     .slice(0, MAX_SLUG)
 }
 
-/** `{{TICKET}}`, `{{ticket}}` in small letters, and `{{slug}}`. Separators around what is missing go too. */
-export const branchFor = (pattern: string, { key, words }: Pick<Ticket, 'key' | 'words'>) =>
-  fill(pattern, { TICKET: key ?? '', ticket: key?.toLowerCase() ?? '', slug: slugOf(words) })
-    .replace(/([-./_])[-./_]+/g, '$1')
-    .replace(/^[-./_]+|[-./_]+$/g, '') || 'work'
+/**
+ * `{{TICKET}}`, `{{ticket}}` in small letters, and `{{slug}}`, which is the key when nothing else tells tickets apart.
+ * Separators around what is missing go too.
+ */
+export const branchFor = (pattern: string, { key, words }: Pick<Ticket, 'key' | 'words'>) => {
+  const ticket = key?.toLowerCase() ?? ''
+  const hasKey = namesIn(pattern).some((name) => name.toLowerCase() === 'ticket')
+  return (
+    fill(pattern, { TICKET: key ?? '', ticket, slug: slugOf(words) || (hasKey ? '' : ticket) })
+      .replace(/([-./_])[-./_]+/g, '$1')
+      .replace(/^[-./_]+|[-./_]+$/g, '') || 'work'
+  )
+}
