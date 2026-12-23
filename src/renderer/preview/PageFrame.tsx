@@ -66,6 +66,8 @@ export const PageFrame = () => {
       for (const name of events) document.removeEventListener(name, schedule, true)
     }
   }, [viewport])
+  // The page may come back while a dialog is open.
+  useEffect(() => () => void window.bridge.preview.cover(), [])
 
   return (
     <div

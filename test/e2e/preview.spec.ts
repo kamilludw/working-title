@@ -135,6 +135,8 @@ test('show a page exactly in the panel, never over anything else', async ({ hear
     .first()
     .click()
   await expect(page.locator(':popover-open')).toBeVisible()
+  // By then it would have been hidden.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
   expect(await isShown(hearthside)).toBe(true)
   await page.keyboard.press('Escape')
 
@@ -150,7 +152,6 @@ test('show a page exactly in the panel, never over anything else', async ({ hear
   // Every chat has its own.
   await page.keyboard.press('Meta+n')
   await expect.poll(() => view(hearthside)).toBeNull()
-  await hearthside.sidebar().isHidden()
   await page.keyboard.press('Meta+b')
   await hearthside.sidebar().getByText('New thread', { exact: true }).last().click()
   await expect.poll(() => isShown(hearthside)).toBe(true)
@@ -208,6 +209,37 @@ test('only pages of this computer load, without any rights', async ({ hearthside
   expect([separate, sandboxed]).toEqual([true, true])
 })
 
+test('say so when an address has no page to show', async ({ hearthside, port }) => {
+  await hearthside.panel('Preview')
+  const field = panel(hearthside).getByLabel('Address')
+  await visit(hearthside, `localhost:${port}/redirect`)
+  await expect(panel(hearthside)).toContainText('opened in the browser')
+  expect(await opened(hearthside)).toEqual(['https://example.com/redirected'])
+  await visit(hearthside, `localhost:${port}`)
+  await expect.poll(() => isShown(hearthside)).toBe(true)
+  // With a page there, that one stays, and so does its address.
+  await visit(hearthside, `localhost:${port}/file`)
+  await expect(panel(hearthside).getByRole('button', { name: 'Console, ' })).toBeVisible()
+  await expect(field).toHaveValue(`localhost:${port}`)
+  expect(await isShown(hearthside)).toBe(true)
+})
+
+test('open the developer tools', async ({ hearthside, port }) => {
+  await hearthside.panel('Preview')
+  await visit(hearthside, `localhost:${port}`)
+  const open = () =>
+    hearthside.app.evaluate(({ webContents }) =>
+      webContents
+        .getAllWebContents()
+        .some((one) => one.isDevToolsOpened() && one.devToolsWebContents?.isLoading() === false),
+    )
+  const button = panel(hearthside).getByRole('button', { name: 'Developer tools' })
+  await button.click()
+  await expect.poll(open).toBe(true)
+  await button.click()
+  await expect.poll(open).toBe(false)
+})
+
 test('go around in it, with the app’s shortcuts, and find it back after a restart', async ({ hearthside, port }) => {
   const { app, page } = hearthside
   await hearthside.panel('Preview')
@@ -222,6 +254,9 @@ test('go around in it, with the app’s shortcuts, and find it back after a rest
   await expect.poll(() => heading(hearthside)).toBe('Next page')
   await inPage(hearthside, "document.querySelector('h1').textContent = 'Old'")
   await send(hearthside, [{ type: 'keyDown', keyCode: 'R', modifiers: ['meta'] }])
+  await expect.poll(() => heading(hearthside)).toBe('Next page')
+  await inPage(hearthside, "document.querySelector('h1').textContent = 'Old'")
+  await page.getByLabel('Message', { exact: true }).press('Meta+r')
   await expect.poll(() => heading(hearthside)).toBe('Next page')
 
   const size = panel(hearthside).getByRole('button', { name: 'Size' })
@@ -256,18 +291,32 @@ test('hand an element, a screenshot and the console to the agent', async ({ hear
   await page.keyboard.press('Escape')
   await expect(pick).toHaveAttribute('aria-pressed', 'false')
 
-  await pick.click()
   const at = (await inPage(
     hearthside,
     "(({ x, y }) => ({ x: Math.round(x + 9), y: Math.round(y + 9) }))(document.querySelector('button').getBoundingClientRect())",
   )) as { x: number; y: number }
-  // The outline has to be on before a click counts.
-  await expect(async () => {
-    await send(hearthside, [
+  const clickIt = () =>
+    send(hearthside, [
       { type: 'mouseMove', ...at },
       { type: 'mouseDown', button: 'left', clickCount: 1, ...at },
       { type: 'mouseUp', button: 'left', clickCount: 1, ...at },
     ])
+  // A page that never answers can't keep the user from stopping.
+  await inPage(hearthside, 'void (window.requestAnimationFrame = () => window.asked = true)')
+  await pick.click()
+  await expect(async () => {
+    await clickIt()
+    expect(await inPage(hearthside, 'window.asked')).toBe(true)
+  }).toPass()
+  await pick.click()
+  await expect(pick).toHaveAttribute('aria-pressed', 'false')
+  await inPage(hearthside, 'location.reload()')
+  await expect.poll(() => inPage(hearthside, 'window.asked === undefined').catch(() => false)).toBe(true)
+
+  await pick.click()
+  // The outline has to be on before a click counts.
+  await expect(async () => {
+    await clickIt()
     await expect(message).not.toHaveValue('', { timeout: 1_000 })
   }).toPass()
   await expect(message).toHaveValue(

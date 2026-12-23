@@ -162,9 +162,10 @@ export const makePreview = (app: {
       event.preventDefault()
       current?.report('warning', `Downloads only work in the browser: ${item.getURL()}`)
     })
-    // The page's own navigations are stopped before this. It is here for whatever they miss.
+    // The page's own navigations are stopped before this. It is here for whatever they miss. The developer tools are a
+    // page of the same session.
     own.webRequest.onBeforeRequest({ urls: ['<all_urls>'], types: ['mainFrame'] }, ({ url }, answer) =>
-      answer({ cancel: !isLocalPage(url) }),
+      answer({ cancel: !isLocalPage(url) && !url.startsWith('devtools://') }),
     )
     own.webRequest.onCompleted(({ method, statusCode, url }) => {
       if (statusCode >= 400) current?.report('request', `${method} ${url} ${statusCode}`)
@@ -250,12 +251,27 @@ export const makePreview = (app: {
     // Or a page could refuse to be left, and nothing would say so.
     contents.on('will-prevent-unload', (event) => event.preventDefault())
     contents.on('before-input-event', onKey)
+    // Electron would send the first one in the user's keychain to whoever asks.
+    contents.on('select-client-certificate', (event, _, __, answer) => {
+      event.preventDefault()
+      ;(answer as () => void)()
+    })
 
     contents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
       if (isMainFrame && !isSameDocument) update(() => ({ problems: [] }))
     })
     contents.on('did-start-loading', () => update(() => ({ loading: true })))
-    contents.on('did-stop-loading', () => update(() => ({ loading: false, ...history() })))
+    contents.on('did-stop-loading', () =>
+      update(() => ({
+        loading: false,
+        ...history(),
+        // It led elsewhere or to a download, so what was there stays.
+        ...(state?.failure === null &&
+          (state.shown
+            ? { url: contents.getURL() }
+            : { failure: { _tag: 'Failed', why: 'No page here. It may have opened in the browser.' } })),
+      })),
+    )
     contents.on('did-navigate', (_, url) => {
       update(() => ({ url, shown: true, failure: null, ...history() }))
       applyScale()
@@ -354,10 +370,8 @@ export const makePreview = (app: {
       const done = (node: number | null) => {
         devTools.off('message', onMessage)
         devTools.off('detach', onDetach)
-        stopPicking = null
         resolve(node)
       }
-      stopPicking = () => done(null)
       devTools.on('message', onMessage)
       devTools.on('detach', onDetach)
     })
@@ -371,6 +385,8 @@ export const makePreview = (app: {
     const { url } = state
     try {
       devTools.attach('1.3')
+      // This also ends every command that waits for an answer: the page may never give one.
+      stopPicking = () => devTools.detach()
       const clicked = nodeUnderClick(devTools)
       await devTools.sendCommand('DOM.enable')
       await devTools.sendCommand('Overlay.enable')
@@ -385,10 +401,9 @@ export const makePreview = (app: {
       })
       contents.focus()
       const backendNodeId = await clicked
-      if (contents.isDestroyed()) return null
+      if (backendNodeId === null) return null
       await devTools.sendCommand('Overlay.setInspectMode', { mode: 'none', highlightConfig: {} })
       await devTools.sendCommand('Overlay.hideHighlight')
-      if (backendNodeId === null) return null
       const { object } = await devTools.sendCommand('DOM.resolveNode', { backendNodeId })
       const { result } = await devTools.sendCommand('Runtime.callFunctionOn', {
         objectId: object.objectId,
@@ -407,8 +422,8 @@ export const makePreview = (app: {
         image: await picture(page, areaOf(page, model.border)),
       }
     } catch (error) {
-      // The page went away, or someone else is debugging it.
-      if (current !== page) return null
+      // The user stopped, or the page went away.
+      if (contents.isDestroyed() || !devTools.isAttached()) return null
       throw error
     } finally {
       stopPicking = null

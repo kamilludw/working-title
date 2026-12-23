@@ -4,7 +4,7 @@ import type { Place, ThreadId } from '../shared/domain.ts'
 import { localAddress, type PreviewState, type Problem, portOf, VIEWPORTS, type Viewport } from '../shared/preview.ts'
 import type { Server } from '../shared/rpc/terminal.ts'
 import { errorAtom } from './call.ts'
-import { appCommands } from './commands.ts'
+import { appCommands, useAppCommands } from './commands.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { PageFrame } from './preview/PageFrame.tsx'
 import {
@@ -250,6 +250,10 @@ const Preview = ({ place }: { readonly place: Place }) => {
   const servers = useServers(place)
   const [console, setConsole] = useAtom(consoleAtom)
   useRestarts(servers, address)
+  // Or the menu's own ⌘R would reload the whole window.
+  useAppCommands([
+    { id: 'reload-preview', title: 'Reload the preview', keys: '⌘R', run: () => void preview.do('reload') },
+  ])
 
   const only = servers?.length === 1 ? servers[0] : undefined
   useEffect(() => {
