@@ -8,6 +8,8 @@ export interface AppCommand {
   readonly keys?: string
   /** Not in the palette: it only makes sense as a shortcut. */
   readonly hidden?: boolean
+  /** Whether the shortcut is for this command now. If not, whatever has the focus gets it. */
+  readonly when?: () => boolean
   readonly run: () => void
 }
 
@@ -49,7 +51,7 @@ export const useShortcuts = () =>
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.defaultPrevented) return
-      const command = appCommands().findLast(({ keys }) => keys && isPressed(event, keys))
+      const command = appCommands().findLast(({ keys, when }) => keys && isPressed(event, keys) && when?.() !== false)
       if (!command) return
       event.preventDefault()
       event.stopPropagation()

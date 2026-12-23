@@ -13,6 +13,8 @@ import * as CodexDriver from './codex/CodexDriver.ts'
 import { Drivers } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
+import { listFiles } from './files/listFiles.ts'
+import { Images } from './Images.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Memory } from './Memory.ts'
 import { readProjectContext } from './projectContext.ts'
@@ -43,6 +45,8 @@ const handlers = BackendRpc.toLayer(
   Effect.gen(function* () {
     const threads = yield* Threads
     const accounts = yield* Accounts
+    const images = yield* Images
+    const exec = yield* Exec
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     return {
       WatchWorkspace: () => threads.workspace,
@@ -63,7 +67,14 @@ const handlers = BackendRpc.toLayer(
       ListModels: ({ projectId, accountId }) => threads.listModels(projectId, accountId),
       ListSkills: ({ projectId, accountId }) => threads.listSkills(projectId, accountId),
       SetGrant: ({ grant, on }) => threads.setGrant(grant, on),
-      SendTurn: ({ threadId, text }) => threads.sendTurn(threadId, text),
+      SendTurn: ({ threadId, message, when }) => threads.queueMessage(threadId, message, when),
+      UnqueueMessage: ({ threadId, id }) => threads.unqueueMessage(threadId, id),
+      SendQueued: ({ threadId }) => threads.sendQueued(threadId),
+      // Finding the thread first keeps anything else out of the paths.
+      AddImage: ({ threadId, base64 }) => Effect.andThen(threads.findThread(threadId), images.add(threadId, base64)),
+      ReadImage: ({ threadId, id }) => Effect.andThen(threads.findThread(threadId), images.read(threadId, id)),
+      ListFiles: ({ place }) =>
+        threads.folderOf(place).pipe(Effect.flatMap(listFiles), Effect.provideService(Exec, exec)),
       Interrupt: ({ threadId }) => threads.interrupt(threadId),
       Respond: ({ threadId, approvalId, decision }) => threads.respond(threadId, approvalId, decision),
       AddAccount: ({ provider }) => accounts.add(provider),
@@ -96,6 +107,7 @@ const runtime = ManagedRuntime.make(
     Layer.provide(Accounts.layer(join(dataDir, 'accounts'))),
     Layer.provide(DriverLive),
     Layer.provide(Memory.layer),
+    Layer.provide(Images.layer(join(dataDir, 'images'))),
     Layer.provide(Exec.layer),
     Layer.provide(EnvLive),
     Layer.provide(NodeServices.layer),

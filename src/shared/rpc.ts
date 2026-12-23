@@ -8,11 +8,14 @@ import {
   Catalog,
   Decision,
   Grant,
+  ImageId,
+  Message,
   Permission,
   Project,
   ProjectContext,
   ProjectId,
   Provider,
+  QueuedId,
   Settings,
   SignInStep,
   Skill,
@@ -60,7 +63,18 @@ export const BackendRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('SetGrant', { payload: { grant: Grant, on: Schema.Boolean } }),
-  Rpc.make('SendTurn', { payload: { threadId: ThreadId, text: Schema.String }, error: Rejected }),
+  /** While the agent works, the message waits for the end of the turn, or with `now` stops it. */
+  Rpc.make('SendTurn', {
+    payload: { threadId: ThreadId, message: Message, when: Schema.Literals(['afterTurn', 'now']) },
+    error: Rejected,
+  }),
+  Rpc.make('UnqueueMessage', { payload: { threadId: ThreadId, id: QueuedId }, error: Rejected }),
+  /** Sends the first one that waits. The others follow when its turn ends. */
+  Rpc.make('SendQueued', { payload: { threadId: ThreadId }, error: Rejected }),
+  /** Keeps an image for as long as the thread exists. */
+  Rpc.make('AddImage', { payload: { threadId: ThreadId, base64: Schema.String }, success: ImageId, error: Rejected }),
+  /** As a `data:` URL, the only kind of image the page may show. */
+  Rpc.make('ReadImage', { payload: { threadId: ThreadId, id: ImageId }, success: Schema.String, error: Rejected }),
   Rpc.make('Interrupt', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('Respond', {
     payload: { threadId: ThreadId, approvalId: ApprovalId, decision: Decision },

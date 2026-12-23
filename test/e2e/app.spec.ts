@@ -613,7 +613,8 @@ test('rename a chat with /rename', async () => {
   await send('/rename Busy chat')
   await expect(row('Busy chat')).toBeVisible()
   await send('not now')
-  await expect(message).toHaveValue('not now')
+  await expect(message).toHaveValue('')
+  await page.getByRole('button', { name: 'Delete queued' }).click()
   await page.getByRole('button', { name: 'Stop' }).click()
 
   await send('/rename')

@@ -2,14 +2,20 @@ import type { ComponentProps } from 'react'
 
 /** Every icon in the app, except the agents' logos in `ProviderIcon`. Lines on a 16 × 16 grid. */
 const PATHS = {
+  arrowDown: 'M8 3v10M4 9l4 4 4-4',
+  arrowUp: 'M8 13V3M4 7l4-4 4 4',
+  check: 'M3 8.5l3.2 3.2L13 4.8',
   /** Points right. Turn it with `rotate-90` for down. */
   chevron: 'M6 3.5L10.5 8 6 12.5',
+  circle: 'M8 4.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
   close: 'M4 4l8 8M12 4l-8 8',
+  copy: 'M6 5.5h7.5v8H6zM10 5.5v-3H2.5v8H6',
   diff: 'M8 2v8M4 6h8M4 13.5h8',
   expand: 'M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9',
   files: 'M9 1.8H3.5v12.4h9V5.3zM9 1.8v3.5h3.5',
   folder: 'M2 12.5v-9h4.2l1.6 1.8H14v7.2z',
   gear: 'M8 5.8a2.2 2.2 0 100 4.4 2.2 2.2 0 000-4.4zM8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6L5 5M11 11l1.4 1.4M12.4 3.6L11 5M5 11l-1.4 1.4',
+  image: 'M2 3h12v10H2zM2.5 11.5L6 8l2.5 2.5L10.5 8.5l3 3M10.5 6h.01',
   laptop: 'M3.5 3.5h9V10h-9zM1.8 12.5h12.4',
   pencil: 'M10.8 2.7l2.5 2.5-7.8 7.8-3.2.7.7-3.2zM9.2 4.3l2.5 2.5',
   plus: 'M8 3v10M3 8h10',

@@ -1,5 +1,5 @@
 import { AsyncResult, Atom } from 'effect/reactivity'
-import type { Place, ProjectId, ThreadId } from '../shared/domain.ts'
+import type { ImageId, Place, ProjectId, ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
 
 const read = <A>(key: string, otherwise: A): A => {
@@ -34,6 +34,9 @@ export const sidebarAtom = saved('sidebar', true)
 
 /** An unsent message, kept while other threads are open. */
 export const draftAtom = Atom.family((threadId: ThreadId) => saved(`draft-${threadId}`, ''))
+const NO_IMAGES: ReadonlyArray<ImageId> = []
+/** The images that go with it. */
+export const draftImagesAtom = Atom.family((threadId: ThreadId) => saved(`draft-images-${threadId}`, NO_IMAGES))
 
 export const openedThreadAtom = Atom.make((get) => {
   const workspace = get(workspaceAtom)

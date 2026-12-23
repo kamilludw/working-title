@@ -12,6 +12,7 @@ import {
   Project,
   ProjectId,
   Provider,
+  QueuedMessage,
   Settings,
   ThreadId,
   UNSET,
@@ -28,6 +29,7 @@ const ThreadRow = Schema.Struct({
   context: Schema.NullOr(Schema.fromJsonString(ContextUse)),
   account: AccountId,
   worktree: Schema.NullOr(Schema.fromJsonString(Worktree)),
+  queue: Schema.fromJsonString(Schema.Array(QueuedMessage)),
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
   providerThreadOf: Schema.NullOr(AccountId),
@@ -97,6 +99,10 @@ const migrations = SqliteMigrator.fromRecord({
   '0007_worktree': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN worktree TEXT`
+  }),
+  '0009_queue': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN queue TEXT NOT NULL DEFAULT '[]'`
   }),
 })
 

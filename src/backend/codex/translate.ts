@@ -50,6 +50,10 @@ const Resolved = Struct({ requestId: Schema.Union([Schema.Number, Str]) })
 const TokenUsage = Struct({
   tokenUsage: Struct({ last: Struct({ totalTokens: Schema.Number }), modelContextWindow: nullable(Schema.Number) }),
 })
+const PlanUpdated = Struct({
+  turnId: Str,
+  plan: Schema.Array(Struct({ step: Str, status: Schema.Literals(['pending', 'inProgress', 'completed']) })),
+})
 const McpStatus = Struct({ name: Str, status: Str, error: nullable(Str) })
 
 export const itemId = (turnId: string, id: string) => ItemId.make(`${turnId}/${id}`)
@@ -129,6 +133,21 @@ export const translateNotification = (method: string, params: unknown): Provider
       return when(SummaryPart, params, (part) =>
         part.summaryIndex === 0 ? null : { _tag: 'ItemDelta', itemId: itemId(part.turnId, part.itemId), text: '\n\n' },
       )
+    case 'turn/plan/updated':
+      return when(PlanUpdated, params, ({ plan, turnId }) => ({
+        _tag: 'ItemUpdated',
+        item: {
+          id: itemId(turnId, 'plan'),
+          status: 'running',
+          content: {
+            _tag: 'Plan',
+            steps: plan.map(({ status, step }) => ({
+              text: step,
+              status: status === 'inProgress' ? 'running' : status,
+            })),
+          },
+        },
+      }))
     case 'serverRequest/resolved':
       return when(Resolved, params, ({ requestId }) => ({
         _tag: 'ApprovalResolved',

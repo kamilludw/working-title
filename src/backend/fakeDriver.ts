@@ -2,13 +2,23 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect, Layer, Queue, Stream } from 'effect'
-import { ApprovalId, type Catalog, type Item, ItemId, PROVIDER_NAMES, type Provider, UNSET } from '../shared/domain.ts'
+import {
+  ApprovalId,
+  type Catalog,
+  type Item,
+  type ItemContent,
+  ItemId,
+  type PlanStep,
+  PROVIDER_NAMES,
+  type Provider,
+  UNSET,
+} from '../shared/domain.ts'
 import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
- * what the message was sent with. Every reply fills a fifth of the context. An added account signs in with the code `ok`.
+ * what the message was sent with, `work` shows a plan and does things until interrupted. Every reply fills a fifth of the context. An added account signs in with the code `ok`.
  */
 const HOUR = 3_600_000
 /** Each one adds a percent to the usage. */
@@ -87,11 +97,11 @@ const driver = (provider: Provider): ProviderDriver => ({
       return {
         providerThreadId: resume ?? 'fake-thread',
         events: Stream.fromQueue(events),
-        sendTurn: (message, settings, before) =>
+        sendTurn: (message, settings, before, images = []) =>
           Effect.gen(function* () {
             turn++
             turns++
-            const text = [...before, message].join('\n\n')
+            const text = [...before, message, ...(images.length > 0 ? [`[images: ${images.length}]`] : [])].join('\n\n')
             yield* emit({ _tag: 'TurnStarted' })
             switch (text.split(' ', 1)[0]) {
               case 'wait':
@@ -99,6 +109,8 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'slow':
                 yield* Effect.forkIn(Effect.delay(finish('Done at last.'), '1 second'), scope)
                 return
+              case 'work':
+                return yield* emit(...work(id))
               case 'settings':
                 return yield* finish(JSON.stringify({ ...settings, permission, grants }))
               case 'crash':
@@ -145,6 +157,46 @@ const driver = (provider: Provider): ProviderDriver => ({
       } satisfies Session
     }),
 })
+
+/** A bit of everything that a transcript can hold. The plan goes on where it was. */
+const work = (id: (name: string) => ItemId) => {
+  const item = (name: string, content: ItemContent, status: Item['status'] = 'completed'): ProviderEvent => ({
+    _tag: 'ItemUpdated',
+    item: { id: id(name), status, content },
+  })
+  const plan = (first: PlanStep['status'], second: PlanStep['status']) =>
+    item(
+      'plan',
+      {
+        _tag: 'Plan',
+        steps: [
+          { text: 'Read the code', status: first },
+          { text: 'Fix the price', status: second },
+          { text: 'Run the tests', status: 'pending' },
+        ],
+      },
+      'running',
+    )
+  const command = (command: string, output: string): ItemContent => ({ _tag: 'Command', command, output })
+  return [
+    plan('running', 'pending'),
+    item('list', command('ls', 'README.md\nsrc')),
+    item('read', { _tag: 'Tool', name: 'Read src/price.ts', input: '{}', output: 'the hidden needle' }),
+    item('broken', command('make lint', 'No rule to make target'), 'failed'),
+    plan('completed', 'running'),
+    item('edit', {
+      _tag: 'FileChange',
+      changes: [
+        {
+          path: 'src/price.ts',
+          kind: 'update',
+          diff: '@@ -1,3 +1,3 @@\n export const price = (cents: number) =>\n-  cents / 10\n+  cents / 100\n ',
+        },
+      ],
+    }),
+    item('test', command('make test', ''), 'running'),
+  ]
+}
 
 const plain = { efforts: ['low', 'high'], defaultEffort: 'low', speeds: [], defaultSpeed: 'standard', ultracode: false }
 const speeds = ['Standard', 'Fast', 'Ultrafast'].map((name) => ({ id: name.toLowerCase(), name }))

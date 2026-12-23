@@ -16,6 +16,15 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Rename and delete | Pencil, right-click or `/rename`; the bin deletes a chat at once, a project after asking | Keep the list readable | Only the project's deletion is hard to undo. Folders are never touched |
 | `/` menu | The app's commands and the agent's installed skills | See what is installed without remembering it | Asked from the agent itself, so it is what will really run |
 | Context bar | How full the agent's context is | Know when to start a new chat | Quality drops before the agent says so |
+| Message queue | Enter while the agent works queues the message; edit or bin it above the box. ⌘Enter stops the agent and sends now | Think ahead without waiting | After Stop, a failure or a restart the queue waits for you: what you wrote for one situation may be wrong in the next |
+| Message box keys | Escape twice stops the agent, ⌘↑ in an empty box brings back the last message | Hands stay on the keyboard | Twice, because one Escape is too easily meant for something else |
+| `@` files | Completes the files of the chat's folder and inserts the path | Point at a file without typing its path | Asked from git, so ignored files stay out; a plain path is what both agents understand |
+| Images | Paste or drop them in the box; click one to enlarge it | Show instead of describe | Kept in the app's folder with the chat, and made smaller only when the agents would refuse them |
+| Readable transcript | Coloured code and diffs, copy buttons, the time on hover | Read and reuse what the agent wrote | The languages come from the editor's own highlighter, loaded when first needed |
+| Folded steps | Commands and tools in a row are one line, like "Ran 6 commands, read 3 files" | See the answer, not the noise | What still runs or failed is never folded away |
+| Find in chat | ⌘F, from the newest match back; opens what it is in | Get back to that one command | Searches folded output too, which the eye can't |
+| Long chats | Only what is near is drawn; "Jump to latest" when you are elsewhere | A chat of 5,000 steps opens and scrolls like a new one | Long tasks are the point of agents |
+| Plan | The agent's own to-do list as one line above the box, like "3 of 7: Fix the price", that opens | Know how far it is | One list that changes in place, instead of a new one at every step |
 
 ## Shared between agents
 

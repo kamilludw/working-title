@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { type Options, type PermissionResult, query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk/core'
@@ -7,6 +8,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { type Home, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from '../Driver.ts'
+import { imageTypeOf } from '../Images.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
@@ -111,7 +113,7 @@ export const openSession = Effect.fnUntraced(function* (
       return conversation.sessionId()
     },
     events: Stream.fromQueue(events),
-    sendTurn: (text, settings, before) =>
+    sendTurn: (text, settings, before, images = []) =>
       Effect.gen(function* () {
         const flags = flagSettings(settings)
         if (JSON.stringify(flags) !== applied) {
@@ -126,10 +128,22 @@ export const openSession = Effect.fnUntraced(function* (
         // The user may have installed the skill after this session started.
         if (text.startsWith('/'))
           yield* Effect.tryPromise(() => claude.reloadSkills()).pipe(Effect.timeout('5 seconds'), Effect.ignore)
+        const pictures = yield* Effect.forEach(images, (path) =>
+          Effect.tryPromise({
+            try: () => readFile(path, 'base64'),
+            catch: () => new ProviderError({ message: 'An image of this message is no longer there.' }),
+          }).pipe(
+            Effect.map((data) => ({
+              type: 'image' as const,
+              source: { type: 'base64' as const, media_type: imageTypeOf(path), data },
+            })),
+          ),
+        )
         sent = true
         stopWanted = false
-        // Apart, because Claude only runs a `/command` at the start of a block.
-        const content = before.length === 0 ? text : [...before, text].map((text) => ({ type: 'text' as const, text }))
+        // Apart, because Claude only runs a `/command` at the start of a block. An empty block is an error.
+        const texts = [...before, text].filter(Boolean).map((text) => ({ type: 'text' as const, text }))
+        const content = before.length + pictures.length === 0 ? text : [...pictures, ...texts]
         const message = { role: 'user', content } as const
         yield* Queue.offer(input, { type: 'user', message, parent_tool_use_id: null })
       }),

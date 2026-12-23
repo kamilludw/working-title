@@ -136,12 +136,14 @@ export const openSession = Effect.fnUntraced(function* (
         ),
       ),
     ),
-    sendTurn: (text, settings, before) =>
+    sendTurn: (text, settings, before, images = []) =>
       Effect.gen(function* () {
         stopWanted = false
         const input = [
           ...[...(introduced ? [] : intro), ...before].map((text) => ({ type: 'text', text, text_elements: [] })),
-          ...(yield* messageInput(server, params.cwd, text)),
+          ...images.map((path) => ({ type: 'localImage', path })),
+          // Codex refuses an empty text.
+          ...(text === '' ? [] : yield* messageInput(server, params.cwd, text)),
         ]
         open = true
         yield* server

@@ -40,6 +40,8 @@ export interface Session {
     text: string,
     settings: Settings,
     before: ReadonlyArray<string>,
+    /** Paths of image files that belong to the message. */
+    images?: ReadonlyArray<string>,
   ) => Effect.Effect<void, ProviderError>
   /** Stops the turn. If the provider accepted a turn but has not started it yet, stops it as soon as it starts. */
   readonly interrupt: Effect.Effect<void, ProviderError>

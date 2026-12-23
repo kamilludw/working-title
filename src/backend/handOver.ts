@@ -8,7 +8,7 @@ const lineFor = ({ content, status }: Item): string | null => {
   const outcome = status === 'completed' ? '' : ` (${status})`
   switch (content._tag) {
     case 'UserMessage':
-      return `User: ${content.text}`
+      return `User: ${[content.text, content.images && `[images: ${content.images.length}, not included]`].filter(Boolean).join('\n')}`
     case 'AgentMessage':
       return content.text && `Agent: ${content.text}`
     case 'Command':
@@ -17,6 +17,8 @@ const lineFor = ({ content, status }: Item): string | null => {
       return `Agent changed${outcome}: ${content.changes.map(({ path }) => path).join(', ')}`
     case 'Tool':
       return `Agent used${outcome}: ${content.name}`
+    case 'Plan':
+      return `Agent’s plan:\n${content.steps.map(({ status, text }) => `- ${text} (${status})`).join('\n')}`
     case 'Reasoning':
     case 'Notice':
       return null

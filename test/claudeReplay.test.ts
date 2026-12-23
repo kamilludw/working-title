@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import type { SpawnedProcess } from '@anthropic-ai/claude-agent-sdk/core'
@@ -281,6 +282,30 @@ describe('Claude edge cases', () => {
       say(running, init)
       yield* settle
       assert.strictEqual(interrupts(), 2)
+    }),
+  )
+
+  it.effect('gets images beside the text, which it need not have', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(join(tmpdir(), 'images-'))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true })),
+      )
+      const file = join(dir, 'a.jpg')
+      writeFileSync(file, 'abc')
+      const { launcher, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      yield* session.sendTurn('/look', UNSET, ['news'], [file])
+      yield* session.sendTurn('', UNSET, [], [file])
+      const gone = yield* Effect.flip(session.sendTurn('hi', UNSET, [], [join(dir, 'b.png')]))
+      assert.include(gone.message, 'no longer there')
+      yield* settle
+      const image = { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'YWJj' } }
+      const text = (text: string) => ({ type: 'text', text })
+      assert.deepStrictEqual(
+        sent.flatMap(({ message, type }) => (type === 'user' ? [(message as Json).content] : [])),
+        [[image, text('news'), text('/look')], [image]],
+      )
     }),
   )
 

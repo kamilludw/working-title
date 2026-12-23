@@ -1,0 +1,37 @@
+import type { QueuedMessage } from '../shared/domain.ts'
+import { Icon, IconButton } from './Icon.tsx'
+
+/** What goes to the agent next. Waits for the user when the agent isn't working. */
+export const QueuedMessages = (props: {
+  readonly queue: ReadonlyArray<QueuedMessage>
+  readonly waiting: boolean
+  readonly onEdit: (message: QueuedMessage) => void
+  readonly onDelete: (message: QueuedMessage) => void
+  readonly onSend: () => void
+}) => (
+  <ul aria-label="Queue" className="mb-2 max-h-40 overflow-y-auto rounded-lg border border-line text-xs">
+    {props.queue.map((message, at) => (
+      <li
+        key={message.id}
+        className="flex items-center gap-1 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line"
+      >
+        <span className="flex-1 truncate" title={message.text}>
+          {message.text}
+        </span>
+        {message.images.length > 0 && (
+          <span className="flex items-center gap-1 text-muted">
+            <Icon name="image" />
+            {message.images.length}
+          </span>
+        )}
+        {props.waiting && at === 0 && (
+          <button type="button" className="rounded px-2 py-1 text-accent hover:bg-panel" onClick={props.onSend}>
+            Send<span className="sr-only"> queued</span>
+          </button>
+        )}
+        <IconButton icon="pencil" label="Edit queued" onClick={() => props.onEdit(message)} />
+        <IconButton icon="trash" label="Delete queued" onClick={() => props.onDelete(message)} />
+      </li>
+    ))}
+  </ul>
+)

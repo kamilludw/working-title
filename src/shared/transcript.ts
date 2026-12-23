@@ -22,6 +22,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Tool':
       return { ...content, output: clip(content.output + delta) }
     case 'FileChange':
+    case 'Plan':
       return content
   }
 }

@@ -1,19 +1,12 @@
-import { memo, type ReactNode } from 'react'
-import Markdown, { type Components } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import type { Item, ItemStatus } from '../shared/domain.ts'
-
-const plugins = [remarkGfm]
-const components: Components = {
-  // Opened by the main process in the user's browser.
-  a: ({ children, href }) => (
-    <a href={href} target="_blank" rel="noreferrer">
-      {children}
-    </a>
-  ),
-  // Loading a remote image would tell its server that, and when, the user read this.
-  img: ({ alt }) => <span>[image: {alt}]</span>,
-}
+import { memo, type ReactNode, useState } from 'react'
+import type { Item, ItemStatus, ThreadId } from '../shared/domain.ts'
+import { CopyButton } from './CopyButton.tsx'
+import { Diff } from './Diff.tsx'
+import { Icon } from './Icon.tsx'
+import { Picture } from './Picture.tsx'
+import { PlanView } from './PlanView.tsx'
+import { Prose } from './Prose.tsx'
+import { type Row, summaryOf } from './rows.ts'
 
 const STATUS: Record<ItemStatus, string | null> = {
   running: 'running',
@@ -23,70 +16,165 @@ const STATUS: Record<ItemStatus, string | null> = {
   interrupted: 'stopped',
 }
 
-const Details = (props: { readonly summary: string; readonly status: ItemStatus; readonly children: ReactNode }) => {
-  const status = STATUS[props.status]
+/** One line that opens. What is in it only exists while it is open: a long chat has megabytes of output. */
+const Details = (props: {
+  readonly summary: ReactNode
+  readonly status?: ItemStatus
+  /** Opens it. The user can still close it. */
+  readonly revealed: boolean
+  readonly className: string
+  readonly children: ReactNode
+}) => {
+  const [open, setOpen] = useState(props.revealed)
+  const [revealed, setRevealed] = useState(props.revealed)
+  // Not in an effect: what is in here has to be there before the transcript looks for the text in it.
+  if (revealed !== props.revealed) {
+    setRevealed(props.revealed)
+    if (props.revealed) setOpen(true)
+  }
+  const status = props.status && STATUS[props.status]
   return (
-    <details className="rounded-lg border border-line">
-      <summary className="flex cursor-pointer items-baseline gap-3 px-3 py-1.5 text-xs">
-        <code className="flex-1 truncate font-mono">{props.summary}</code>
+    <details
+      className="rounded-lg border border-line"
+      open={open}
+      onToggle={(event) => setOpen(event.newState === 'open')}
+    >
+      <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs">
+        <Icon name="chevron" className={`text-muted ${open ? 'rotate-90' : ''}`} />
+        {props.summary}
         {status && <span className={props.status === 'failed' ? 'text-bad' : 'text-muted'}>{status}</span>}
       </summary>
-      <div className="space-y-3 border-t border-line px-3 py-2">{props.children}</div>
+      {open && <div className={`border-t border-line ${props.className}`}>{props.children}</div>}
     </details>
   )
 }
+const Code = ({ children }: { readonly children: string }) => (
+  <code className="flex-1 truncate font-mono">{children}</code>
+)
 
 const Output = ({ children }: { readonly children: string }) => (
   <pre className="max-h-96 overflow-auto font-mono text-xs whitespace-pre-wrap">{children}</pre>
 )
 
-/** Memoised: while one item streams, the rest of the transcript keeps its identity and skips rendering. */
-export const ItemView = memo(({ item }: { readonly item: Item }) => {
+const today = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
+const earlier = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const timeOf = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? today : earlier).format(at)
+
+/** Something that was said, with when that was while the pointer is on it. */
+const Said = (props: { readonly item: Item; readonly text: string; readonly children: ReactNode }) => (
+  <div className="group relative">
+    {props.children}
+    {props.item.at !== undefined && (
+      <time
+        dateTime={new Date(props.item.at).toISOString()}
+        className="pointer-events-none absolute right-0 bottom-full text-[10px] leading-4 text-muted opacity-0 group-hover:opacity-100"
+      >
+        {timeOf(props.item.at)}
+      </time>
+    )}
+    {/* In the margin, where it is in nobody's way. */}
+    {props.text !== '' && (
+      <span className="absolute top-0 left-full -mr-6 opacity-60 hover:opacity-100 has-focus-visible:opacity-100">
+        <CopyButton label="Copy text" text={props.text} />
+      </span>
+    )}
+  </div>
+)
+
+const ItemView = ({
+  item,
+  revealed,
+  threadId,
+}: {
+  readonly item: Item
+  readonly revealed: boolean
+  readonly threadId: ThreadId
+}) => {
   const { content, status } = item
+  const details = { status, revealed, className: 'space-y-3 px-3 py-2' }
   switch (content._tag) {
     case 'UserMessage':
       return (
-        <div className="ml-auto w-fit max-w-[85%] rounded-lg bg-panel px-3 py-2 whitespace-pre-wrap">
-          {content.text}
-        </div>
+        <Said item={item} text={content.text}>
+          <div className="ml-auto w-fit max-w-[85%] space-y-2 rounded-lg bg-panel px-3 py-2">
+            {content.images && (
+              <div className="flex flex-wrap gap-2">
+                {content.images.map((id) => (
+                  <Picture key={id} threadId={threadId} id={id} className="h-32 min-w-16 max-w-60" />
+                ))}
+              </div>
+            )}
+            {content.text !== '' && <p className="wrap-anywhere whitespace-pre-wrap">{content.text}</p>}
+          </div>
+        </Said>
       )
     case 'AgentMessage':
       return (
-        <div className="prose">
-          <Markdown remarkPlugins={plugins} components={components}>
-            {content.text}
-          </Markdown>
-        </div>
+        <Said item={item} text={content.text}>
+          <Prose text={content.text} />
+        </Said>
       )
     case 'Reasoning':
-      return content.text === '' ? null : <p className="whitespace-pre-wrap text-muted">{content.text}</p>
+      return <p className="whitespace-pre-wrap text-muted">{content.text}</p>
+    case 'Plan':
+      return <PlanView steps={content.steps} />
     case 'Notice':
       return <p className={status === 'failed' ? 'text-bad' : 'text-muted'}>{content.text}</p>
     case 'Command':
       return (
-        <Details summary={content.command} status={status}>
+        <Details {...details} summary={<Code>{content.command}</Code>}>
           <Output>{`$ ${content.command}\n${content.output}`}</Output>
         </Details>
       )
     case 'FileChange':
       return (
-        <Details summary={`Changed ${content.changes.map((change) => change.path).join(', ')}`} status={status}>
-          {content.changes.map((change) => (
-            <div key={change.path}>
+        <Details {...details} summary={<Code>{`Changed ${content.changes.map(({ path }) => path).join(', ')}`}</Code>}>
+          {content.changes.map(({ diff, kind, path }) => (
+            <div key={path}>
               <p className="text-xs text-muted">
-                {change.kind} {change.path}
+                {kind} {path}
               </p>
-              <Output>{change.diff}</Output>
+              <Diff kind={kind} diff={diff} />
             </div>
           ))}
         </Details>
       )
     case 'Tool':
       return (
-        <Details summary={content.name} status={status}>
+        <Details {...details} summary={<Code>{content.name}</Code>}>
           <Output>{content.input}</Output>
           {content.output && <Output>{content.output}</Output>}
         </Details>
       )
   }
-})
+}
+
+/** Memoised: while one item streams, the rest of the transcript keeps its identity and skips rendering. */
+export const RowView = memo(
+  ({
+    revealed,
+    row: { items },
+    threadId,
+  }: {
+    readonly row: Row
+    readonly threadId: ThreadId
+    /** The item in it that has to be in sight, also when it is folded away. */
+    readonly revealed: string | null
+  }) => {
+    const views = items.map((item) => (
+      <div key={item.id} data-item={item.id}>
+        <ItemView item={item} threadId={threadId} revealed={revealed === item.id} />
+      </div>
+    ))
+    if (items.length === 1) return views
+    return (
+      <Details summary={summaryOf(items)} revealed={revealed !== null} className="space-y-2 p-2">
+        {views}
+      </Details>
+    )
+  },
+  (before, now) =>
+    before.revealed === now.revealed &&
+    before.row.items.length === now.row.items.length &&
+    before.row.items.every((item, at) => item === now.row.items[at]),
+)
