@@ -1,0 +1,276 @@
+import { execFileSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
+import { Effect, Fiber, Layer, Stream } from 'effect'
+import { Desktop } from '../src/backend/Desktop.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import { create, filesHandlers, move, readContent, saveText } from '../src/backend/files/files.ts'
+import { listFiles, listFolder } from '../src/backend/files/list.ts'
+import { toChange, toRead } from '../src/backend/files/paths.ts'
+import { parseMatch, search } from '../src/backend/files/search.ts'
+import { Watcher } from '../src/backend/files/Watcher.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import { type Place, ProjectId } from '../src/shared/domain.ts'
+
+let home: string
+let root: string
+const write = (path: string, text: string | Uint8Array) => {
+  mkdirSync(dirname(join(root, path)), { recursive: true })
+  writeFileSync(join(root, path), text)
+}
+const read = (path: string) => readFileSync(join(root, path), 'utf8')
+const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: root })
+const commit = () => {
+  git('add', '-A')
+  git('-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-qm', 'x')
+}
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'files-')))
+  root = join(home, 'shop')
+  mkdirSync(root)
+})
+afterEach(() => rmSync(home, { recursive: true, force: true }))
+
+const tools = Exec.layer.pipe(Layer.provideMerge(Layer.sync(LoginEnv, () => process.env as Env)))
+const plain = { matchCase: false, wholeWord: false, regex: false }
+const refused = (work: Promise<unknown>, pattern: RegExp) =>
+  work.then(
+    () => assert.fail('was not refused'),
+    (error) => assert.match(error.message, pattern),
+  )
+const textOf = async (path: string) => {
+  const content = await readContent(root, path)
+  if (content._tag !== 'Text') return assert.fail(`${path} is ${content._tag}`)
+  return content
+}
+
+describe('paths', () => {
+  it('stay in the folder, also through links, and out of git’s own', async () => {
+    write('src/a.ts', '')
+    mkdirSync(join(home, 'secret'))
+    writeFileSync(join(home, 'secret/key'), 'k')
+    symlinkSync('../secret', join(root, 'out'))
+    symlinkSync('src', join(root, 'in'))
+    git('init', '-q')
+    symlinkSync('.git/config', join(root, 'config'))
+
+    for (const path of ['../secret/key', '/etc/hosts', 'src/../../secret/key'])
+      await refused(toRead(root, path), /outside/)
+    for (const path of ['.git/config', '.GIT/config', 'config', 'src/.git/hooks/x'])
+      await refused(path === 'src/.git/hooks/x' ? toChange(root, path) : toRead(root, path), /belongs to git/)
+    await refused(toChange(root, ''), /the folder itself/)
+
+    // Reading follows links, as every tool does. Changing doesn't leave.
+    assert.strictEqual((await textOf('out/key')).text, 'k')
+    const { version } = await textOf('out/key')
+    await refused(saveText(root, 'out/key', 'x', version), /link to somewhere outside/)
+    await refused(create(root, 'out/new/deep', 'file'), /link to somewhere outside/)
+    await refused(move(root, 'src/a.ts', 'out/a.ts'), /link to somewhere outside/)
+    assert.strictEqual(await toChange(root, 'out'), join(root, 'out'))
+    assert.strictEqual(await toChange(root, 'in/a.ts'), join(root, 'src/a.ts'))
+  })
+})
+
+describe('text files', () => {
+  it('keep their mark, line endings, last line and mode', async () => {
+    write('dos.txt', '\uFEFFa\r\nb')
+    chmodSync(join(root, 'dos.txt'), 0o755)
+    const { text, version } = await textOf('dos.txt')
+    assert.strictEqual(text, 'a\nb')
+    const result = await saveText(root, 'dos.txt', 'a\nnew\nb', version)
+    assert.strictEqual(read('dos.txt'), '\uFEFFa\r\nnew\r\nb')
+    assert.strictEqual(statSync(join(root, 'dos.txt')).mode & 0o777, 0o755)
+    assert.deepStrictEqual(result, { _tag: 'Saved', version: (await textOf('dos.txt')).version })
+
+    write('mixed.txt', 'a\r\nb\nc\rd\n')
+    const mixed = await textOf('mixed.txt')
+    assert.strictEqual(mixed.text, 'a\r\nb\nc\rd\n')
+    await saveText(root, 'mixed.txt', `${mixed.text}e`, mixed.version)
+    assert.strictEqual(read('mixed.txt'), 'a\r\nb\nc\rd\ne')
+  })
+
+  it('are never overwritten after somebody else changed them', async () => {
+    write('a.txt', 'one')
+    const { version } = await textOf('a.txt')
+    write('a.txt', 'agent')
+    const result = await saveText(root, 'a.txt', 'mine', version)
+    assert.deepStrictEqual(result, { _tag: 'Changed', now: await textOf('a.txt') })
+    assert.strictEqual(read('a.txt'), 'agent')
+
+    rmSync(join(root, 'a.txt'))
+    assert.deepStrictEqual(await saveText(root, 'a.txt', 'mine', version), {
+      _tag: 'Changed',
+      now: { _tag: 'Missing' },
+    })
+    assert.isFalse(existsSync(join(root, 'a.txt')))
+    assert.strictEqual((await saveText(root, 'a.txt', 'mine', null))._tag, 'Saved')
+    assert.strictEqual((await saveText(root, 'a.txt', 'again', null))._tag, 'Changed')
+    assert.strictEqual(read('a.txt'), 'mine')
+  })
+
+  it('are told from images, other data and files that are too large', async () => {
+    write('dot.PNG', new Uint8Array([1, 2]))
+    write('data', new Uint8Array([65, 0, 66]))
+    write('latin', new Uint8Array([0xe9, 0x74, 0xe9]))
+    write('big.log', 'x'.repeat(2 * 1024 * 1024 + 1))
+    assert.deepStrictEqual(await readContent(root, 'dot.PNG'), { _tag: 'Image', url: 'data:image/png;base64,AQI=' })
+    for (const path of ['data', 'latin'])
+      assert.deepStrictEqual(await readContent(root, path), { _tag: 'Unreadable', why: 'Not a text file.' })
+    assert.deepStrictEqual(await readContent(root, 'big.log'), { _tag: 'Unreadable', why: 'Larger than 2 MB.' })
+    assert.strictEqual((await readContent(root, ''))._tag, 'Unreadable')
+    assert.strictEqual((await readContent(root, 'data/x'))._tag, 'Missing')
+  })
+})
+
+describe('changing files', () => {
+  it('creates and moves, but never over something else', async () => {
+    await create(root, 'src/deep/a.ts', 'file')
+    await create(root, 'docs', 'folder')
+    await refused(create(root, 'src/deep/a.ts', 'file'), /EEXIST/)
+    write('b.ts', 'b')
+    await refused(move(root, 'b.ts', 'src/deep/a.ts'), /there already/)
+    await move(root, 'b.ts', 'B.ts')
+    await move(root, 'B.ts', 'lib/c.ts')
+    assert.strictEqual(read('lib/c.ts'), 'b')
+  })
+})
+
+describe('listing', () => {
+  it.effect('has folders first and marks what git ignores', () =>
+    Effect.gen(function* () {
+      for (const path of ['b10.ts', 'b9.ts', 'src/x', 'dist/y', ':(weird', '.env', '.gitignore']) write(path, '')
+      write('.gitignore', 'dist/\n.env\n')
+      const names = (entries: ReadonlyArray<{ name: string; ignored: boolean }>) =>
+        entries.map(({ ignored, name }) => (ignored ? `(${name})` : name))
+      assert.notInclude(names(yield* listFolder(root, '')).join(), '(d')
+      git('init', '-q')
+      assert.deepStrictEqual(names(yield* listFolder(root, '')).slice(0, 2), ['(dist)', 'src'])
+      assert.deepStrictEqual(
+        new Set(names(yield* listFolder(root, '')).slice(2)),
+        new Set(['(.env)', '.gitignore', ':(weird', 'b9.ts', 'b10.ts']),
+      )
+      assert.deepStrictEqual(names(yield* listFolder(root, 'dist')), ['(y)'])
+    }).pipe(Effect.provide(tools)),
+  )
+
+  it.effect('lists every file for quick open, with and without git', () =>
+    Effect.gen(function* () {
+      for (const path of ['a.ts', 'gone.ts', 'src/é.ts', 'node_modules/x/i.js']) write(path, '')
+      assert.deepStrictEqual((yield* listFiles(root)).sort(), ['a.ts', 'gone.ts', 'src/é.ts'])
+      write('.gitignore', 'node_modules\n')
+      git('init', '-q')
+      commit()
+      write('new.ts', '')
+      rmSync(join(root, 'gone.ts'))
+      assert.deepStrictEqual((yield* listFiles(root)).sort(), ['.gitignore', 'a.ts', 'new.ts', 'src/é.ts'])
+    }).pipe(Effect.provide(tools)),
+  )
+})
+
+describe('search', () => {
+  it('reads what git prints, and cuts long lines around the match', () => {
+    const mark = (text: string) => `a b.ts\x0012\x00${text.replaceAll('<', '\x1b[31m').replaceAll('>', '\x1b[m')}`
+    assert.deepStrictEqual(parseMatch(mark('  let <foo> = <foo>()\r')), {
+      path: 'a b.ts',
+      line: 12,
+      text: 'let foo = foo()',
+      ranges: [
+        [4, 7],
+        [10, 13],
+      ],
+    })
+    const long = parseMatch(mark(`${'x'.repeat(5_000)}<foo>${'y'.repeat(5_000)}`))
+    assert.isAtMost(long?.text.length ?? 0, 301)
+    assert.deepStrictEqual(
+      long?.ranges.map(([a, b]) => long.text.slice(a, b)),
+      ['foo'],
+    )
+    assert.isNull(parseMatch('Binary file x matches'))
+  })
+
+  it.effect('finds text in tracked and new files, not in ignored ones, with every switch', () =>
+    Effect.gen(function* () {
+      write('a.ts', 'const Price = 1\nprices\n')
+      write('.gitignore', 'dist\n')
+      const found = (query: string, options = {}) =>
+        Effect.map(search(root, query, { ...plain, ...options }), ({ matches }) =>
+          matches.map(({ line, path }) => `${path}:${line}`),
+        )
+      git('init', '-q')
+      commit()
+      // Whatever the user's own settings are.
+      git('config', 'grep.column', 'true')
+      git('config', 'color.grep.match', 'green')
+      write('new.ts', 'price\n-e x\n')
+      write('dist/a.js', 'price\n')
+      assert.deepStrictEqual(yield* found('price'), ['a.ts:1', 'a.ts:2', 'new.ts:1'])
+      assert.deepStrictEqual(yield* found('price', { matchCase: true, wholeWord: true }), ['new.ts:1'])
+      assert.deepStrictEqual(yield* found('^p\\w+s$', { regex: true }), ['a.ts:2'])
+      assert.deepStrictEqual(yield* found('p.ice'), [])
+      assert.deepStrictEqual(yield* found('-e x'), ['new.ts:2'])
+      const [first] = (yield* search(root, 'price', plain)).matches
+      assert.deepStrictEqual(first?.ranges, [[6, 11]])
+      assert.match((yield* Effect.flip(found('(', { regex: true }))).message, /parenthesis/)
+    }).pipe(Effect.provide(tools)),
+  )
+
+  it.effect('works outside git and stops when there is too much', () =>
+    Effect.gen(function* () {
+      write('src/a.txt', 'x\n'.repeat(3_000))
+      write('node_modules/x.txt', 'only here\n')
+      const { capped, matches } = yield* search(root, 'x', plain)
+      assert.isTrue(capped)
+      assert.strictEqual(matches.length, 2_000)
+      assert.deepStrictEqual((yield* search(root, 'only here', plain)).matches, [])
+    }).pipe(Effect.provide(tools)),
+  )
+})
+
+describe('watching', () => {
+  it.live('tells what a file and a folder have become', () =>
+    Effect.gen(function* () {
+      write('src/a.ts', 'one')
+      const handlers = yield* filesHandlers
+      const at = (path: string) => ({ place: { projectId: ProjectId.make('p'), threadId: null } satisfies Place, path })
+      const collect = <A, E>(stream: Stream.Stream<A, E>, count: number) =>
+        Effect.forkChild(Stream.runCollect(Stream.take(stream, count)))
+      // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
+      const { WatchFile, WatchFolder } = handlers as any
+      const file = yield* collect(WatchFile(at('src/a.ts')) as Stream.Stream<{ _tag: string; text?: string }>, 3)
+      const folder = yield* collect(WatchFolder(at('src')) as Stream.Stream<ReadonlyArray<{ name: string }>>, 2)
+      yield* Effect.sleep(600)
+      write('src/a.ts', 'two')
+      write('other/b.ts', '')
+      yield* Effect.sleep(600)
+      rmSync(join(root, 'src/a.ts'))
+      assert.deepStrictEqual(
+        [...(yield* Fiber.join(file))].map(({ _tag, text }) => text ?? _tag),
+        ['one', 'two', 'Missing'],
+      )
+      assert.deepStrictEqual(
+        [...(yield* Fiber.join(folder))].map((entries) => entries.map(({ name }) => name)),
+        [['a.ts'], []],
+      )
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Watcher.layer),
+      Effect.provide(tools),
+      Effect.provideService(Threads, { folderOf: () => Effect.succeed(root) } as unknown as Threads['Service']),
+      Effect.provideService(Desktop, { trash: () => Effect.void, reveal: () => Effect.void }),
+    ),
+  )
+})

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { FileAction } from '../main/index.ts'
 
 let openSettings: (() => void) | null = null
 /** Asked for before the page was ready. */
@@ -27,6 +28,11 @@ const bridge = {
   itemMenu: (): Promise<'rename' | null> => ipcRenderer.invoke('item-menu'),
   /** In Finder, or whatever the system uses. Resolves to what went wrong, or null. */
   openFolder: (path: string): Promise<string | null> => ipcRenderer.invoke('open-folder', path),
+  /** Shows the right-click menu of a file or folder at the pointer; `root` for the folder that holds everything. */
+  fileMenu: (root: boolean): Promise<FileAction | null> => ipcRenderer.invoke('file-menu', root),
+  /** What to do with a file's unsaved text before it is closed. */
+  confirmCloseFile: (name: string): Promise<'save' | 'discard' | 'cancel'> =>
+    ipcRenderer.invoke('confirm-close-file', name),
   /** The backend connection arrives as a window message, because the bridge can't pass ports. */
   connect: () => ipcRenderer.send('connect'),
 }

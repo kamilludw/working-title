@@ -1,0 +1,51 @@
+import { realpath } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { Rejected } from '../../shared/rejected.ts'
+
+/** Git's configuration can hold passwords, and its hooks run. */
+const isGits = (path: string) => path.split(sep).some((part) => part.toLowerCase() === '.git')
+const gits = () => new Rejected({ message: 'What belongs to git itself can’t be opened here.' })
+const leaves = (path: string) => path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)
+
+/** Where `path` is, links not followed. Throws `Rejected` when that isn't in `root`. */
+const locate = (root: string, path: string) => {
+  const full = join(root, path)
+  if (isAbsolute(path) || path.includes('\0') || leaves(relative(root, full)))
+    throw new Rejected({ message: `${path} is outside this folder.` })
+  if (isGits(relative(root, full))) throw gits()
+  return full
+}
+
+/** Where to read `path`. A link may lead out of `root`: agents and tools follow it too. */
+export const toRead = async (root: string, path: string) => {
+  const real = await realpath(locate(root, path))
+  if (isGits(relative(root, real))) throw gits()
+  return real
+}
+
+/** The real path of something that may not be there yet, in folders that may not be there yet. */
+const realOf = async (path: string): Promise<string> => {
+  try {
+    return await realpath(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(path) === path) throw error
+    return join(await realOf(dirname(path)), basename(path))
+  }
+}
+
+const inside = async (root: string, path: string, real: string) => {
+  const from = relative(await realpath(root), real)
+  if (leaves(from) || isGits(from))
+    throw new Rejected({ message: `${path} is a link to somewhere outside this folder, so it can’t be changed here.` })
+  return real
+}
+
+/** Where to write the text of `path`. */
+export const toWrite = async (root: string, path: string) => inside(root, path, await realOf(locate(root, path)))
+
+/** Where `path` can be added, moved or removed. When it is a link itself, this is the link. */
+export const toChange = async (root: string, path: string) => {
+  const full = locate(root, path)
+  if (full === join(root, '.')) throw new Rejected({ message: 'This is the folder itself.' })
+  return inside(root, path, join(await realOf(dirname(full)), basename(full)))
+}
