@@ -82,10 +82,11 @@ export const makeGitHub = () => {
     const own = repository.pullRequests.nodes.filter((raw) => raw !== null && isFrom(branch, raw))
     // The branch can have had others before.
     const raw = own.find((one) => one?.state === 'OPEN') ?? own[0]
-    if (raw && (raw.state === 'OPEN' || !(yield* wentOnAfter(raw.headRefOid, branch, cwd)))) {
+    const found = Effect.fnUntraced(function* (raw: Q.RawPullRequest) {
       const checks = yield* allChecks(repo, raw, cwd)
-      return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, true) }
-    }
+      return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, true) } as const
+    })
+    if (raw && (raw.state === 'OPEN' || !(yield* wentOnAfter(raw.headRefOid, branch, cwd)))) return yield* found(raw)
     const main = repository.defaultBranchRef?.name
     if (main === undefined || (main === branch.name && branch.repo === baseRepo))
       return { _tag: 'NoBranch', branch: branch.name }
@@ -99,7 +100,8 @@ export const makeGitHub = () => {
       },
       cwd,
     )
-    return { _tag: 'None', proposal }
+    // Reset to the main branch, say. The old one tells more than an empty form.
+    return raw && !proposal.hasCommits ? yield* found(raw) : { _tag: 'None', proposal }
   })
 
   const create = Effect.fnUntraced(function* (

@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkRun, checksOf, FakeGh, type GitHubState, rawPullRequest, reviewThread } from '../fakeGh.ts'
 import { test as base, expect, type Hearthside } from './harness.ts'
@@ -216,4 +217,70 @@ test('ask again by itself while checks run', async ({ gitHub, hearthside }) => {
   await expect(panel.getByRole('region', { name: 'Failing' })).toBeVisible()
   await page.clock.runFor(25_000)
   await expect(panel.getByRole('region', { name: 'Failing' })).toBeHidden()
+})
+
+test('keep a reply that is not sent yet', async ({ gitHub, hearthside }) => {
+  gitHub.set(BUSY)
+  await hearthside.panel('Pull request')
+  const thread = panelOf(hearthside).getByRole('listitem', { name: 'src/basket.ts:3' })
+  await thread.getByRole('button', { name: 'Reply' }).click()
+  const reply = thread.getByLabel('Your reply')
+  await reply.fill('Because of')
+  await reply.press('Escape')
+  await expect(reply).toHaveValue('Because of')
+  // To look at the code first.
+  await hearthside.panel('Changes')
+  await hearthside.panel('Pull request')
+  await expect(reply).toHaveValue('Because of')
+  await thread.getByRole('button', { name: 'Cancel' }).click()
+  await expect(reply).toBeHidden()
+})
+
+test('go on after the pull request that was chosen is merged', async ({ gitHub, hearthside }) => {
+  const summary = {
+    number: 12,
+    title: 'Add a basket',
+    isDraft: false,
+    author: { login: 'ana' },
+    commits: { nodes: [] },
+  }
+  gitHub.set({ inbox: { toReview: [], mine: [summary], assigned: [] }, pullRequests: [rawPullRequest()] })
+  await hearthside.page.keyboard.press('Meta+Shift+p')
+  await hearthside.page.getByRole('dialog').getByRole('option').click()
+  const panel = panelOf(hearthside)
+  await expect(panel.getByText('Open', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'This branch' })).toBeHidden()
+  gitHub.set({ pullRequests: [rawPullRequest({ state: 'MERGED' })] })
+  await panel.getByRole('button', { name: 'Refresh' }).click()
+  await expect(panel.getByText('Merged', { exact: true })).toBeVisible()
+  await panel.getByRole('button', { name: 'This branch' }).click()
+})
+
+test('push for as long as the hooks of the repo take', async ({ gitHub: _, hearthside }) => {
+  hearthside.write('.git/hooks/pre-push', '#!/bin/sh\nwhile [ ! -e .git/go-on ]; do sleep 0.1; done\n')
+  chmodSync(join(hearthside.project, '.git/hooks/pre-push'), 0o755)
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByLabel('Title').fill('Sell more')
+  await panel.getByRole('button', { name: 'Push and create' }).click()
+  await expect(panel.getByRole('button', { name: 'Creating…' })).toBeDisabled()
+  await expect(panel.getByLabel('Title')).toBeDisabled()
+  await expect(panel.getByLabel('Title')).toHaveValue('Sell more')
+  // Meanwhile, elsewhere.
+  await hearthside.panel('Changes')
+  await hearthside.panel('Pull request')
+  await expect(panel.getByRole('button', { name: 'Creating…' })).toBeDisabled()
+  hearthside.write('.git/go-on', '')
+  await expect(panel.getByRole('heading', { name: 'Sell more #13' })).toBeVisible()
+})
+
+test('see why something failed when the panel fills the window', async ({ gitHub, hearthside }) => {
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByRole('button', { name: 'Fill the window' }).click()
+  await expect(panel.getByRole('button', { name: 'Back to draft' })).toBeVisible()
+  gitHub.set({ fail: { code: 1, stderr: 'Protected by a rule' } })
+  await panel.getByRole('button', { name: 'Back to draft' }).click()
+  await expect(hearthside.page.getByRole('alert')).toContainText('Protected by a rule')
 })

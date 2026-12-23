@@ -114,18 +114,18 @@ export const App = () => {
         )
       )}
       <div className="flex min-w-0 flex-1 flex-col">
+        {error !== null && (
+          <div role="alert" className="flex items-start gap-3 border-b border-line bg-panel px-5 py-2 text-bad">
+            <span className="flex-1">{error}</span>
+            <button type="button" onClick={() => setError(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
         <div className="flex min-h-0 flex-1">
           <main
             className={`flex min-w-0 flex-1 flex-col ${panel !== null && settings === null && place ? (wide ? 'hidden' : 'max-[1100px]:hidden') : ''}`}
           >
-            {error !== null && (
-              <div role="alert" className="flex items-start gap-3 border-b border-line bg-panel px-5 py-2 text-bad">
-                <span className="flex-1">{error}</span>
-                <button type="button" onClick={() => setError(null)}>
-                  Dismiss
-                </button>
-              </div>
-            )}
             {settings !== null ? (
               <Settings section={settings} accounts={accounts} grants={grants} call={call} />
             ) : thread ? (

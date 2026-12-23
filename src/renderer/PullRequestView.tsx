@@ -1,3 +1,4 @@
+import { useAtom } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { type KeyboardEvent, type ReactNode, useState } from 'react'
 import type { Place } from '../shared/domain.ts'
@@ -12,6 +13,7 @@ import type {
 import { useCall } from './call.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './ItemView.tsx'
+import { replyAtom } from './pullRequestAtoms.ts'
 import { ago, askToAddress, askToFix, duration, textOfHtml } from './pullRequests.ts'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-50'
@@ -34,7 +36,7 @@ const CHECK: Readonly<Record<Check['state'], { readonly icon: IconName; readonly
 }
 
 /** Why it can't be merged now, or what to know before. */
-const mergeNote = ({ autoMerge, base, mergeability }: PullRequest) => {
+const mergeNote = ({ autoMerge, base, mergeability, state }: PullRequest) => {
   if (autoMerge === 'on') return 'Merges by itself when ready'
   switch (mergeability) {
     case 'ready':
@@ -48,7 +50,8 @@ const mergeNote = ({ autoMerge, base, mergeability }: PullRequest) => {
     case 'behind':
       return `Behind ${base}`
     case 'blocked':
-      return 'Waits for checks or reviews'
+      // To GitHub, being a draft is a reason too.
+      return state === 'draft' ? null : 'Waits for checks or reviews'
     case 'queued':
       return 'In the merge queue'
   }
@@ -150,8 +153,7 @@ const Thread = (props: {
 }) => {
   const { thread } = props
   const where = thread.line === null ? thread.path : `${thread.path}:${thread.line}`
-  /** Null while the user isn't writing one. */
-  const [reply, setReply] = useState<string | null>(null)
+  const [reply, setReply] = useAtom(replyAtom(thread.id))
   const [busy, setBusy] = useState(false)
   const act = async (action: PullRequestAction) => {
     setBusy(true)
@@ -166,7 +168,7 @@ const Thread = (props: {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === 'Enter' && event.metaKey) void send()
-    else if (event.key === 'Escape') setReply(null)
+    else if (event.key === 'Escape' && reply?.trim() === '') setReply(null)
     else return
     event.preventDefault()
   }

@@ -48,13 +48,17 @@ const Problem = (props: { readonly cause: Cause.Cause<unknown> }) => {
 
 export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
   const [chosen, setChosen] = useAtom(chosenPullRequestAtom(place))
-  const [result, refresh] = useFresh(chosen === null ? pullRequestAtom(place) : numberedPullRequestAtom(place)(chosen))
+  const [result, refresh] = useFresh(
+    chosen === null ? pullRequestAtom(place) : numberedPullRequestAtom({ place, number: chosen }),
+  )
   const askAgent = useAskAgent(place)
   const answer: PullRequestAnswer | null = Option.getOrNull(AsyncResult.value(result))
-  const isElsewhere = chosen !== null && !(answer?._tag === 'Found' && answer.pullRequest.isHere)
+  const shown = answer?._tag === 'Found' ? answer.pullRequest : null
+  // An open one is what the branch has anyway. After a merged one, the branch can get another.
+  const isOfBranch = shown?.isHere && (shown.state === 'open' || shown.state === 'draft')
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      {isElsewhere && (
+      {chosen !== null && !isOfBranch && (
         <div className="flex items-center gap-3 border-b border-line px-5 py-1.5 text-xs">
           <button
             type="button"
@@ -64,7 +68,7 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
             <Icon name="chevron" className="rotate-180" />
             This branch
           </button>
-          {/* The place for "Check out in a new worktree": its branch isn't the one in this folder. */}
+          {/* The place for "Check out in a new worktree", unless `shown.isHere`. */}
         </div>
       )}
       {AsyncResult.isInitial(result) && (
@@ -78,7 +82,10 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
           <div className="min-w-0 flex-1">
             <Problem cause={result.cause} />
           </div>
-          <IconButton icon="refresh" label="Try again" disabled={result.waiting} onClick={refresh} />
+          {/* A pull request has its own button for that. */}
+          {shown === null && (
+            <IconButton icon="refresh" label="Try again" disabled={result.waiting} onClick={refresh} />
+          )}
         </div>
       )}
       {answer?._tag === 'Found' && (
@@ -93,7 +100,13 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
         />
       )}
       {answer?._tag === 'None' && (
-        <NewPullRequest key={answer.proposal.branch} place={place} proposal={answer.proposal} onCreated={refresh} />
+        <NewPullRequest
+          key={answer.proposal.branch}
+          place={place}
+          proposal={answer.proposal}
+          refreshing={result.waiting}
+          onCreated={refresh}
+        />
       )}
       {answer?._tag === 'NoBranch' && (
         <p className="px-5 py-3 text-muted">

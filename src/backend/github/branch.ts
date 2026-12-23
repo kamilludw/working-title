@@ -46,9 +46,10 @@ export const repoIn = (url: string) => {
 
 /** Null when no branch is checked out. `baseRepo` is the repo that pull requests go to. */
 export const readBranch = Effect.fnUntraced(function* (cwd: string, config: RemoteConfig, baseRepo: string) {
-  const { code, stdout } = yield* tryGit(['symbolic-ref', '--short', '-q', 'HEAD'], { cwd })
+  const { code, stdout } = yield* tryGit(['symbolic-ref', '-q', 'HEAD'], { cwd })
   if (code !== 0) return null
-  const name = stdout.trim()
+  // Not `--short`: that says `heads/x` when there is a tag `x` too.
+  const name = stdout.trim().replace(/^refs\/heads\//, '')
   const remotes = remotesIn(config)
   const own = config.get(`branch.${name}.remote`)
   const remote =
@@ -82,12 +83,12 @@ const isPushed = Effect.fnUntraced(function* ({ name, remote }: Branch, cwd: str
   return here !== null && here === there
 })
 
-/** Whether the branch went on after `sha`. */
+/** Whether the branch has commits that `sha` lacks, also when it was rebased since. */
 export const wentOnAfter = Effect.fnUntraced(function* (sha: string, { name }: Branch, cwd: string) {
   const [there, here] = yield* Effect.all([commitOf(sha, cwd), commitOf(`refs/heads/${name}`, cwd)])
-  if (there === null || here === null || there === here) return false
-  const { code } = yield* tryGit(['merge-base', '--is-ancestor', there, here], { cwd })
-  return code === 0
+  if (there === null || here === null) return false
+  const { code } = yield* tryGit(['merge-base', '--is-ancestor', here, there], { cwd })
+  return code === 1
 })
 
 /** `adplat-12-fix-login` becomes `ADPLAT-12: fix login`. */

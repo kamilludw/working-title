@@ -232,6 +232,33 @@ describe('the pull request of a branch', () => {
     ),
   )
 
+  it.live('makes place for a new one when the branch was rebased after it was merged', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        git('checkout', '-qb', 'basket')
+        commit('basket.ts', 'Add a basket')
+        gh.set({ pullRequests: [rawPullRequest({ state: 'MERGED', headRefOid: git('rev-parse', 'HEAD') })] })
+        // Nothing new yet, so the old one still says more than an empty form.
+        git('reset', '-q', '--hard', 'main')
+        assert.strictEqual((yield* gitHub.read(folder, null))._tag, 'Found')
+        commit('basket.ts', 'Fix the basket')
+        assert.strictEqual((yield* gitHub.read(folder, null))._tag, 'None')
+      }),
+    ),
+  )
+
+  it.live('is found when a tag has the name of the branch', () =>
+    run(
+      Effect.gen(function* () {
+        git('checkout', '-qb', 'basket')
+        git('tag', 'basket')
+        gh.set({ pullRequests: [rawPullRequest()] })
+        assert.strictEqual((yield* makeGitHub().read(folder, null))._tag, 'Found')
+      }),
+    ),
+  )
+
   it.live('has all checks, open threads and people', () =>
     run(
       Effect.gen(function* () {

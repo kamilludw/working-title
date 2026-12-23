@@ -9,8 +9,8 @@ const answerAtom = (place: Place, number: number | null) =>
 /** What GitHub has for the branch of a place. Asked once; whoever shows it decides when to ask again. */
 export const pullRequestAtom = Atom.family((place: Place) => answerAtom(place, null))
 /** Any pull request of the place's repo, by number. */
-export const numberedPullRequestAtom = Atom.family((place: Place) =>
-  Atom.family((number: number) => answerAtom(place, number)),
+export const numberedPullRequestAtom = Atom.family((of: { readonly place: Place; readonly number: number }) =>
+  answerAtom(of.place, of.number),
 )
 /** What the panel shows instead of the pull request of the branch. */
 export const chosenPullRequestAtom = Atom.family((_: Place) => Atom.make<number | null>(null).pipe(Atom.keepAlive))
@@ -25,8 +25,12 @@ export interface Edits {
   readonly base?: string
 }
 /** Kept while other panels and chats are open. */
-export const editsAtom = Atom.family((_: Place) =>
-  Atom.family((_branch: string) => Atom.make<Edits>({}).pipe(Atom.keepAlive)),
+export const editsAtom = Atom.family((_: { readonly place: Place; readonly branch: string }) =>
+  Atom.make<Edits>({}).pipe(Atom.keepAlive),
 )
+/** Whether one is being made. The repo's checks before a push can take minutes, and the panel may close meanwhile. */
+export const creatingAtom = Atom.family((_: Place) => Atom.make(false).pipe(Atom.keepAlive))
+/** An answer to a review thread, by its id, that isn't sent yet. Null while the user isn't writing one. */
+export const replyAtom = Atom.family((_: string) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
 /** Whether new pull requests start as a draft, as the user had it last. */
 export const startAsDraftAtom = Atom.family((projectId: ProjectId) => saved(`pr-draft-${projectId}`, true))
