@@ -57,17 +57,35 @@ const stagingAll = Effect.fnUntraced(function* (root: string) {
   })
 })
 
+/** Writes a file as it is staged. Unlike `git restore`, it only takes files, and without `--force` it replaces nothing. */
+const checkOut = (root: string, path: string, force: ReadonlyArray<'--force'>) =>
+  git(['checkout-index', '--index', '-z', '--stdin', ...force], { cwd: root, input: `${path}\0` })
+
+const restore = Effect.fnUntraced(function* (root: string, path: string) {
+  // After `git add --intent-to-add` git has the name of a file, but not what is in it.
+  const intended = yield* git(['diff', '--name-only', '--no-renames', '--diff-filter=A', '--', path], {
+    cwd: root,
+    env: { GIT_LITERAL_PATHSPECS: '1' },
+  })
+  if (intended !== '') return yield* new Rejected({ message: `${path} is new: there is nothing to go back to.` })
+  yield* checkOut(root, path, ['--force'])
+})
+
 const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>, root: string) => {
   if (message.trim() === '') return Stream.fail(new Rejected({ message: 'Write a message first.' }))
   const run = loudGit(['commit', ...(amend ? ['--amend'] : []), '-F', '-'], { cwd: root, input: message })
-  if (!all) return run
+  const ready = Effect.gen(function* () {
+    if (amend === null || (yield* readStatus(root)).commit === amend) return
+    return yield* new Rejected({ message: 'There is another commit by now. Amend that one?' })
+  })
+  if (!all) return Stream.unwrap(Effect.as(ready, run))
   // Nothing was staged before, and nothing should be when a hook refuses. A stopped git takes a moment to let go.
   const unstage = git(['reset', '-q', '--', '.'], { cwd: root }).pipe(
     Effect.retry({ times: 10, schedule: Schedule.spaced('200 millis') }),
     Effect.ignore,
   )
   return Stream.unwrap(
-    Effect.map(stagingAll(root), (stage) =>
+    Effect.map(Effect.andThen(ready, stagingAll(root)), (stage) =>
       Stream.concat(quiet(stage), run).pipe(Stream.onExit((exit) => (exit._tag === 'Failure' ? unstage : Effect.void))),
     ),
   )
@@ -107,7 +125,9 @@ export const runAction = (
     case 'Unstage':
       return quiet(onPaths(root, ['reset', '-q'], action.paths))
     case 'Restore':
-      return quiet(onPaths(root, ['restore', '--worktree'], [action.path]))
+      return quiet(restore(root, action.path))
+    case 'Undelete':
+      return quiet(checkOut(root, action.path, []))
     case 'Trash':
       return quiet(
         Effect.gen(function* () {

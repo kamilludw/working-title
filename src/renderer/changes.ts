@@ -1,7 +1,7 @@
 import { Effect, Stream } from 'effect'
 import { Atom } from 'effect/reactivity'
 import type { Place, ThreadId } from '../shared/domain.ts'
-import type { Comparison, DiffOf, GitAction } from '../shared/rpc/git.ts'
+import type { Comparison, DiffOf, GitAction, Repository } from '../shared/rpc/git.ts'
 import { Backend } from './backend.ts'
 import type { ReviewComment } from './review.ts'
 import { placeOf, saved } from './ui.ts'
@@ -37,7 +37,10 @@ export const openKey = (comparison: Comparison, path: string) => `${comparison._
 
 /** The message of the next commit. */
 export const messageAtom = Atom.family(({ projectId, threadId }: Place) => saved(`commit-${projectId}/${threadId}`, ''))
-export const amendAtom = Atom.family((_: Place) => Atom.make(false).pipe(Atom.keepAlive))
+/** The commit that the next one replaces, as it was when the user chose that: an agent may commit meanwhile. */
+export const amendAtom = Atom.family((_: Place) =>
+  Atom.make<Pick<Repository, 'commit' | 'message'> | null>(null).pipe(Atom.keepAlive),
+)
 
 /** Not longer than anybody reads. */
 const MAX_SAID = 20_000
@@ -49,7 +52,7 @@ export const slowActionAtom = Atom.family((place: Place) =>
       const forget = Effect.sync(() => {
         if (action._tag !== 'Commit') return
         get.set(messageAtom(place), '')
-        get.set(amendAtom(place), false)
+        get.set(amendAtom(place), null)
       })
       return Stream.unwrap(Backend.use((client) => Effect.succeed(client('RunGit', { place, action })))).pipe(
         Stream.scan(

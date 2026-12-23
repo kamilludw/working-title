@@ -163,8 +163,10 @@ export const readChanges = Effect.fnUntraced(function* (
       .map((file): ChangedFile => (conflicts.has(file.path) ? { ...file, status: 'conflicted' } : file))
       .filter(({ status }) => comparison._tag !== 'Staged' || status !== 'conflicted')
     const added = comparison._tag === 'Staged' ? [] : untracked
+    // Git says that a file which it no longer follows was deleted, even when it is still there.
+    const present = new Set(added)
     const files = [
-      ...tracked,
+      ...tracked.filter(({ path }) => !present.has(path)),
       ...added.map((path): ChangedFile => ({ path, from: null, status: 'untracked', submodule: false, lines: null })),
     ].sort((a, b) => (a.path < b.path ? -1 : 1))
     const listed = files.slice(0, MAX_FILES)

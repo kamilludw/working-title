@@ -77,6 +77,27 @@ test('review the changes, comment on them and hand that to the chat', async ({ h
   )
 })
 
+test('comment on a file that is open twice', async ({ hearthside }) => {
+  const { page } = hearthside
+  prepare(hearthside)
+  hearthside.git('add', 'src/cart.ts')
+  hearthside.write('src/cart.ts', 'export const total = 1\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'cart.ts').first().click()
+  await file(page, 'cart.ts').click()
+  await expect(panel.getByLabel('Diff of src/cart.ts')).toHaveCount(2)
+  const staged = panel.getByRole('region', { name: 'Staged', exact: true })
+  const unstaged = panel.getByRole('region', { name: 'Not staged' })
+  await unstaged.locator('.cm-lineNumbers .cm-gutterElement', { hasText: /^1$/ }).click()
+  await page.keyboard.type('Why?')
+  await expect(unstaged.getByLabel('Comment', { exact: true })).toHaveValue('Why?')
+  await expect(panel).toContainText('1 comment')
+  await staged.locator('.cm-lineNumbers .cm-gutterElement', { hasText: /^30$/ }).click()
+  await page.keyboard.type('And this?')
+  await expect(panel).toContainText('2 comments')
+})
+
 test('stage, unstage, discard and commit', async ({ hearthside }) => {
   const { app, page } = hearthside
   prepare(hearthside)
