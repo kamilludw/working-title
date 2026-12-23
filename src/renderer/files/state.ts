@@ -1,0 +1,167 @@
+import type { EditorState } from '@codemirror/state'
+import { Effect, Stream } from 'effect'
+import { AsyncResult, Atom } from 'effect/reactivity'
+import type { Place, Workspace } from '../../shared/domain.ts'
+import type { FileKind, SearchOptions } from '../../shared/rpc/files.ts'
+import { Backend, workspaceAtom } from '../backend.ts'
+import { saved } from '../ui.ts'
+import { baseOf, type Disk, isUnsaved, restored } from './buffer.ts'
+import { NO_TABS, nameOf, type Tabs, within } from './tabs.ts'
+
+const folderIn = ({ projects, threads }: Workspace, { projectId, threadId }: Place) =>
+  threads.find(({ id }) => id === threadId)?.worktree?.path ?? projects.find(({ id }) => id === projectId)?.path
+
+/**
+ * The folder of a place. What is open belongs to this and not to the place: two chats in one folder have the same files,
+ * so they must have the same unsaved text too.
+ */
+export const folderAtom = Atom.family((place: Place) =>
+  Atom.make((get) => {
+    const workspace = get(workspaceAtom)
+    return (AsyncResult.isSuccess(workspace) && folderIn(workspace.value, place)) || ''
+  }),
+)
+
+export const tabsAtom = Atom.family((folder: string) => saved<Tabs>(`files-${folder}`, NO_TABS))
+const NONE: ReadonlyArray<string> = []
+/** The folders that are open in the tree. */
+export const expandedAtom = Atom.family((folder: string) => saved(`folders-${folder}`, NONE))
+/** Whether a narrow panel shows the tree instead of the open file. A wide one has room for both. */
+export const browsingAtom = Atom.make(false).pipe(Atom.keepAlive)
+
+const draftKey = (file: string) => `unsaved-${file}`
+const readDraft = (file: string) => {
+  try {
+    const draft = localStorage.getItem(draftKey(file))
+    return draft === null ? null : restored(nameOf(file), JSON.parse(draft) as Disk)
+  } catch {
+    return null
+  }
+}
+const waiting = new Map<string, ReturnType<typeof setTimeout>>()
+const drafts = new Map<string, EditorState>()
+const writeDraft = (file: string) => {
+  const buffer = drafts.get(file)
+  clearTimeout(waiting.get(file))
+  waiting.delete(file)
+  drafts.delete(file)
+  if (!buffer) return localStorage.removeItem(draftKey(file))
+  try {
+    const draft: Disk = { text: buffer.doc.toString(), version: baseOf(buffer).version }
+    localStorage.setItem(draftKey(file), JSON.stringify(draft))
+  } catch {
+    // Too much for the browser's storage. The text is still here until the app quits.
+  }
+}
+/** Soon, and not for every key: a file can be large. */
+const keepDraft = (file: string, buffer: EditorState | null) => {
+  if (buffer === null || !isUnsaved(buffer)) {
+    drafts.delete(file)
+    return writeDraft(file)
+  }
+  drafts.set(file, buffer)
+  if (!waiting.has(file)) waiting.set(file, setTimeout(writeDraft, 300, file))
+}
+if (typeof window !== 'undefined')
+  window.addEventListener('pagehide', () => {
+    for (const file of [...drafts.keys()]) writeDraft(file)
+  })
+
+/** The editor of a file, by absolute path: its text, history and cursor. Null when it isn't open. */
+export const bufferAtom = Atom.family((file: string) =>
+  Atom.writable<EditorState | null, EditorState | null>(
+    () => readDraft(file),
+    (context, buffer) => {
+      const before = context.get(bufferAtom(file))
+      context.setSelf(buffer)
+      if (buffer === null || before?.doc !== buffer.doc || baseOf(before) !== baseOf(buffer)) keepDraft(file, buffer)
+    },
+  ).pipe(Atom.keepAlive),
+)
+export const unsavedAtom = Atom.family((file: string) =>
+  Atom.make((get) => {
+    const buffer = get(bufferAtom(file))
+    return buffer !== null && isUnsaved(buffer)
+  }),
+)
+/** What to ask the user about: another version that somebody else wrote. */
+export const theirsAtom = Atom.family((file: string) =>
+  Atom.make((get) => {
+    const buffer = get(bufferAtom(file))
+    return buffer && baseOf(buffer).theirs
+  }),
+)
+export const isOpenAtom = Atom.family((file: string) => Atom.make((get) => get(bufferAtom(file)) !== null))
+/** Whether a file is drawn, as Markdown or a picture, instead of edited. */
+export const previewAtom = Atom.family((_file: string) => Atom.make(false).pipe(Atom.keepAlive))
+
+/** Where to go in a file, once that is shown. */
+export const goToAtom = Atom.make<{ readonly file: string; readonly line: number | undefined } | null>(null).pipe(
+  Atom.keepAlive,
+)
+
+export interface Row {
+  readonly path: string
+  readonly name: string
+  readonly kind: FileKind
+  readonly ignored: boolean
+  /** From 1. */
+  readonly level: number
+  readonly expanded: boolean
+}
+const entriesAtom = Atom.family((place: Place) =>
+  Atom.family((path: string) =>
+    Backend.runtime.atom(
+      Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFolder', { place, path })))),
+    ),
+  ),
+)
+/** The tree as lines from top to bottom. Follows the disk for the folders that are open. */
+export const treeAtom = Atom.family((place: Place) =>
+  Atom.make((get): AsyncResult.AsyncResult<ReadonlyArray<Row>, unknown> => {
+    const expanded = new Set(get(expandedAtom(get(folderAtom(place)))))
+    const rowsOf = (folder: string, level: number, ignored: boolean): ReadonlyArray<Row> =>
+      AsyncResult.getOrElse(get(entriesAtom(place)(folder)), () => []).flatMap((entry) => {
+        const path = within(folder, entry.name)
+        const row = {
+          path,
+          name: entry.name,
+          kind: entry.kind,
+          ignored: ignored || entry.ignored,
+          level,
+          expanded: entry.kind === 'folder' && expanded.has(path),
+        }
+        return row.expanded ? [row, ...rowsOf(path, level + 1, row.ignored)] : [row]
+      })
+    return AsyncResult.map(get(entriesAtom(place)('')), () => rowsOf('', 1, false))
+  }),
+)
+
+export const queryAtom = Atom.make('').pipe(Atom.keepAlive)
+export const optionsAtom = saved<SearchOptions>('search-options', { matchCase: false, wholeWord: false, regex: false })
+/** Set to move the focus to the search box, which may have to be shown first. */
+export const searchWantedAtom = Atom.make(false).pipe(Atom.keepAlive)
+/** Searches again when the user changes something, and stops the search before it. */
+export const searchAtom = Atom.family((place: Place) =>
+  Backend.runtime.atom((get) => {
+    const payload = { place, query: get(queryAtom), options: get(optionsAtom) }
+    return Effect.delay(
+      Backend.use((client) => client('SearchFiles', payload)),
+      '150 millis',
+    )
+  }),
+)
+
+/** Kept, so that quick open has something to show at once while it asks again. */
+export const fileListAtom = Atom.family((place: Place) =>
+  Backend.runtime
+    .atom(
+      Effect.map(
+        Backend.use((client) => client('ListFiles', { place })),
+        (files) => files.split('\0').filter(Boolean),
+      ),
+    )
+    .pipe(Atom.keepAlive),
+)
+/** What quick open starts with. Null while it is closed. */
+export const quickOpenAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)

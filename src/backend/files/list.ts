@@ -42,7 +42,11 @@ export const listFolder = Effect.fnUntraced(function* (root: string, path: strin
   return found
     .sort((a, b) => Number(b.isFolder) - Number(a.isFolder) || byName.compare(a.name, b.name))
     .map(
-      ({ isFolder, name }): FolderEntry => ({ name, kind: isFolder ? 'folder' : 'file', ignored: ignored.has(`./${name}`) }),
+      ({ isFolder, name }): FolderEntry => ({
+        name,
+        kind: isFolder ? 'folder' : 'file',
+        ignored: ignored.has(`./${name}`),
+      }),
     )
 })
 

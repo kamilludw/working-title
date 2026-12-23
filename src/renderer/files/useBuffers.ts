@@ -1,0 +1,132 @@
+import type { EditorState, TransactionSpec } from '@codemirror/state'
+import type { EditorView } from '@codemirror/view'
+import { RegistryContext, useAtomSet } from '@effect/atom-react'
+import { Effect } from 'effect'
+import { useContext, useMemo } from 'react'
+import type { Place } from '../../shared/domain.ts'
+import type { FileContent } from '../../shared/rpc/files.ts'
+import { errorAtom, useCall } from '../call.ts'
+import { baseOf, bufferOf, isUnsaved, keepMine, meet, renamed, saved, takeTheirs } from './buffer.ts'
+import { bufferAtom, folderAtom, tabsAtom } from './state.ts'
+import { close, isIn, move, movedPath, nameOf, show } from './tabs.ts'
+
+/** The editor on screen, by the absolute path of its file. It has to make every change of its buffer itself. */
+export const views = new Map<string, EditorView>()
+/** Files that are being saved, with what was read from the disk meanwhile. */
+const saving = new Map<string, FileContent | null>()
+
+/** What can happen to the open files of a place. */
+export const useBuffers = (place: Place) => {
+  const registry = useContext(RegistryContext)
+  const call = useCall()
+  const setError = useAtomSet(errorAtom)
+  return useMemo(() => {
+    const fileOf = (path: string) => `${registry.get(folderAtom(place))}/${path}`
+    const tabs = () => tabsAtom(registry.get(folderAtom(place)))
+    const change = (file: string, make: (buffer: EditorState) => TransactionSpec | null) => {
+      const buffer = registry.get(bufferAtom(file))
+      const spec = buffer && make(buffer)
+      if (!spec) return
+      const view = views.get(file)
+      if (view) view.dispatch(spec)
+      else registry.set(bufferAtom(file), buffer.update(spec).state)
+    }
+
+    /** Takes in what the disk has. */
+    const read = (path: string, content: FileContent) => {
+      const file = fileOf(path)
+      if (saving.has(file)) return void saving.set(file, content)
+      const buffer = registry.get(bufferAtom(file))
+      const lost = content._tag !== 'Text'
+      if (!buffer) {
+        if (!lost) registry.set(bufferAtom(file), bufferOf(nameOf(path), content))
+      } else if (lost && !isUnsaved(buffer)) registry.set(bufferAtom(file), null)
+      else if (content._tag === 'Text') change(file, (buffer) => meet(buffer, content))
+      else if (content._tag === 'Missing') change(file, (buffer) => meet(buffer, { text: '', version: null }))
+    }
+
+    /** Whether everything is on disk now. */
+    const save = async (path: string) => {
+      const file = fileOf(path)
+      const buffer = registry.get(bufferAtom(file))
+      if (saving.has(file)) return false
+      if (!buffer || !isUnsaved(buffer)) return true
+      saving.set(file, null)
+      const refused: Array<FileContent> = []
+      const { version } = baseOf(buffer)
+      const sent = await call((client) =>
+        client('SaveFile', { place, path, text: buffer.doc.toString(), version }).pipe(
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              if (result._tag === 'Saved') change(file, () => saved(buffer.doc, result.version))
+              else refused.push(result.now)
+            }),
+          ),
+        ),
+      )
+      const meanwhile = saving.get(file) ?? null
+      saving.delete(file)
+      for (const content of [...refused, meanwhile]) if (content) read(path, content)
+      // For another text, the file itself asks what to do.
+      if (refused.some(({ _tag }) => _tag !== 'Text' && _tag !== 'Missing'))
+        setError(`${path} is no longer a text file, so it was not saved.`)
+      return sent && refused.length === 0
+    }
+
+    const forget = (path: string) => {
+      registry.update(tabs(), (tabs) => close(tabs, path))
+      registry.set(bufferAtom(fileOf(path)), null)
+    }
+    /** Asks what to do with unsaved text first. */
+    const closeFile = async (path: string) => {
+      const buffer = registry.get(bufferAtom(fileOf(path)))
+      if (buffer && isUnsaved(buffer)) {
+        const answer = await window.bridge.confirmCloseFile(nameOf(path))
+        if (answer === 'cancel') return
+        // Whatever is in the way is told there.
+        if (answer === 'save' && !(await save(path))) return registry.update(tabs(), (tabs) => show(tabs, path))
+      }
+      forget(path)
+    }
+
+    return {
+      read,
+      save,
+      close: closeFile,
+      /** The user's text stays, and replaces the other version when it is saved. */
+      keepMine: (path: string) =>
+        change(fileOf(path), (buffer) => {
+          const { theirs } = baseOf(buffer)
+          return theirs && keepMine(theirs)
+        }),
+      /** Undo brings the user's text back, unless the file is gone. */
+      takeTheirs: (path: string) => {
+        const buffer = registry.get(bufferAtom(fileOf(path)))
+        if (buffer && baseOf(buffer).theirs?.version === null) return forget(path)
+        change(fileOf(path), (buffer) => {
+          const { theirs } = baseOf(buffer)
+          return theirs && takeTheirs(buffer, theirs)
+        })
+      },
+      /** After a file or folder got another path. */
+      moved: (from: string, to: string) => {
+        for (const path of registry.get(tabs()).open.filter((path) => isIn(path, from))) {
+          const [old, now] = [fileOf(path), fileOf(movedPath(path, from, to))]
+          const buffer = registry.get(bufferAtom(old))
+          if (!buffer) continue
+          registry.set(bufferAtom(now), renamed(buffer, nameOf(now)))
+          registry.set(bufferAtom(old), null)
+        }
+        registry.update(tabs(), (tabs) => move(tabs, from, to))
+      },
+      /** After a file or folder was removed. Files with unsaved text stay open: it is nowhere else. */
+      removed: (from: string) => {
+        for (const path of registry.get(tabs()).open.filter((path) => isIn(path, from))) {
+          const buffer = registry.get(bufferAtom(fileOf(path)))
+          if (!buffer || !isUnsaved(buffer)) forget(path)
+        }
+      },
+    }
+  }, [registry, call, setError, place])
+}
+export type Buffers = ReturnType<typeof useBuffers>

@@ -10,6 +10,10 @@
   --accent: light-dark(#1f5fd0, #86b0ff);
   --warn: light-dark(#8a5300, #f0b45a);
   --bad: light-dark(#b3261e, #ff8f87);
+  --code-keyword: light-dark(#8a3ab9, #cf9df5);
+  --code-string: light-dark(#1d7036, #8fd19e);
+  --code-value: light-dark(#a04a00, #f0b45a);
+  --code-type: light-dark(#0b6e7f, #7fd0dd);
 }
 
 @theme inline {

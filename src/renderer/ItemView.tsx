@@ -2,18 +2,44 @@ import { memo, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Item, ItemStatus } from '../shared/domain.ts'
+import { FileLink } from './files/FileLink.tsx'
 
 const plugins = [remarkGfm]
+/** The path in a link, without `#a-heading`. GitHub's `#L12` is a line. */
+const decoded = (href: string) => {
+  const path = href.replace(/#L(\d+).*$/, ':$1').replace(/#.*$/, '')
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    return path
+  }
+}
 const components: Components = {
   // Opened by the main process in the user's browser.
-  a: ({ children, href }) => (
-    <a href={href} target="_blank" rel="noreferrer">
-      {children}
-    </a>
-  ),
+  a: ({ children, href = '' }) =>
+    /^(https?|mailto):/.test(href) ? (
+      <a href={href} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    ) : (
+      <FileLink text={decoded(href)}>{children}</FileLink>
+    ),
+  // A block of code is one too, but always has a line break.
+  code: ({ children, className }) => {
+    const code = <code className={className}>{children}</code>
+    return typeof children === 'string' && !children.includes('\n') ? <FileLink text={children}>{code}</FileLink> : code
+  },
   // Loading a remote image would tell its server that, and when, the user read this.
   img: ({ alt }) => <span>[image: {alt}]</span>,
 }
+
+export const Prose = ({ children }: { readonly children: string }) => (
+  <div className="prose">
+    <Markdown remarkPlugins={plugins} components={components}>
+      {children}
+    </Markdown>
+  </div>
+)
 
 const STATUS: Record<ItemStatus, string | null> = {
   running: 'running',
@@ -51,13 +77,7 @@ export const ItemView = memo(({ item }: { readonly item: Item }) => {
         </div>
       )
     case 'AgentMessage':
-      return (
-        <div className="prose">
-          <Markdown remarkPlugins={plugins} components={components}>
-            {content.text}
-          </Markdown>
-        </div>
-      )
+      return <Prose>{content.text}</Prose>
     case 'Reasoning':
       return content.text === '' ? null : <p className="whitespace-pre-wrap text-muted">{content.text}</p>
     case 'Notice':
@@ -74,7 +94,7 @@ export const ItemView = memo(({ item }: { readonly item: Item }) => {
           {content.changes.map((change) => (
             <div key={change.path}>
               <p className="text-xs text-muted">
-                {change.kind} {change.path}
+                {change.kind} <FileLink text={change.path}>{change.path}</FileLink>
               </p>
               <Output>{change.diff}</Output>
             </div>

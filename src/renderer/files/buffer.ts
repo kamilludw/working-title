@@ -1,0 +1,115 @@
+import { isolateHistory } from '@codemirror/commands'
+import {
+  type ChangeSpec,
+  Compartment,
+  EditorState,
+  type Extension,
+  StateEffect,
+  StateField,
+  Text,
+  Transaction,
+  type TransactionSpec,
+} from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
+import type { FileVersion } from '../../shared/rpc/files.ts'
+import { editorSetup, indentationOf, indentWith } from '../editor.ts'
+
+/** A file as it is on disk. Without a version it isn't there. */
+export interface Disk {
+  readonly text: string
+  readonly version: FileVersion | null
+}
+
+/** What the text in an editor was made from. */
+export interface Base {
+  readonly version: FileVersion | null
+  /** Null for unsaved text of an earlier run, until the file has been read again. */
+  readonly text: Text | null
+  /** What somebody else has made of the file since, while there is unsaved text. The user decides which one stays. */
+  readonly theirs: Disk | null
+}
+
+const setBase = StateEffect.define<Base>()
+const baseField = StateField.define<Base>({
+  create: () => ({ version: null, text: null, theirs: null }),
+  update: (base, { effects }) => effects.findLast((effect) => effect.is(setBase))?.value ?? base,
+})
+const nameSlot = new Compartment()
+const languageSlot = new Compartment()
+
+const textOf = (text: string) => Text.of(text.split('\n'))
+const forName = (name: string): Extension => [
+  EditorView.contentAttributes.of({ 'aria-label': name }),
+  /\.(md|markdown|txt)$/i.test(name) ? EditorView.lineWrapping : [],
+]
+
+const create = (name: string, text: string, base: Base) =>
+  EditorState.create({
+    doc: textOf(text),
+    extensions: [
+      editorSetup,
+      indentWith(indentationOf(text)),
+      nameSlot.of(forName(name)),
+      languageSlot.of([]),
+      baseField.init(() => base),
+    ],
+  })
+
+/** An editor for a file that was just read. Its state holds the text, the history and what is on disk. */
+export const bufferOf = (name: string, { text, version }: Disk) =>
+  create(name, text, { version, text: textOf(text), theirs: null })
+/** With unsaved text of an earlier run. */
+export const restored = (name: string, { text, version }: Disk) =>
+  create(name, text, { version, text: null, theirs: null })
+
+export const baseOf = (buffer: EditorState) => buffer.field(baseField)
+export const isUnsaved = (buffer: EditorState) => {
+  const { text } = baseOf(buffer)
+  return text === null || !buffer.doc.eq(text)
+}
+
+export const withLanguage = (language: Extension): TransactionSpec => ({ effects: languageSlot.reconfigure(language) })
+export const renamed = (buffer: EditorState, name: string) =>
+  buffer.update({ effects: [nameSlot.reconfigure(forName(name)), languageSlot.reconfigure([])] }).state
+
+/** Only what is different, so that the cursor and the rest of the text stay where they are. */
+const changeTo = (doc: Text, text: string): ChangeSpec => {
+  const old = doc.toString()
+  const shortest = Math.min(old.length, text.length)
+  let start = 0
+  while (start < shortest && old[start] === text[start]) start++
+  let end = 0
+  while (end < shortest - start && old[old.length - 1 - end] === text[text.length - 1 - end]) end++
+  return { from: start, to: old.length - end, insert: textOf(text.slice(start, text.length - end)) }
+}
+
+/** What has to happen in an editor when `disk` is what the file has now. Null for nothing. */
+export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null => {
+  const base = baseOf(buffer)
+  const text = textOf(disk.text)
+  const settled = setBase.of({ version: disk.version, text, theirs: null })
+  if (disk.version === base.version) return base.text === null || base.theirs ? { effects: settled } : null
+  if (buffer.doc.eq(text)) return { effects: settled }
+  if (isUnsaved(buffer)) return { effects: setBase.of({ ...base, theirs: disk }) }
+  return {
+    changes: changeTo(buffer.doc, disk.text),
+    effects: settled,
+    // Undo is for what the user did.
+    annotations: Transaction.addToHistory.of(false),
+  }
+}
+
+/** `text` was written, and may have been changed since. */
+export const saved = (text: Text, version: FileVersion): TransactionSpec => ({
+  effects: setBase.of({ version, text, theirs: null }),
+})
+/** The next save replaces what somebody else wrote. */
+export const keepMine = ({ text, version }: Disk): TransactionSpec => ({
+  effects: setBase.of({ version, text: textOf(text), theirs: null }),
+})
+/** Can be undone, which brings the unsaved text back. */
+export const takeTheirs = (buffer: EditorState, { text, version }: Disk): TransactionSpec => ({
+  changes: changeTo(buffer.doc, text),
+  effects: setBase.of({ version, text: textOf(text), theirs: null }),
+  annotations: isolateHistory.of('full'),
+})

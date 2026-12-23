@@ -1,0 +1,46 @@
+import { isCode } from '../editor.ts'
+import { parseLocation } from './find.ts'
+import { nameOf } from './tabs.ts'
+
+export interface Location {
+  /** Relative. */
+  readonly path: string
+  readonly line: number | undefined
+}
+
+/** `path` without `.` and `..`, relative to `folder`. Null when it is somewhere else. */
+export const relativeTo = (folder: string, path: string): string | null => {
+  const inside = path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path
+  if (inside.startsWith('/')) return null
+  const parts: Array<string> = []
+  for (const part of inside.split('/')) {
+    if (part === '..' && parts.pop() === undefined) return null
+    if (part !== '' && part !== '.' && part !== '..') parts.push(part)
+  }
+  return parts.length === 0 ? null : parts.join('/')
+}
+
+/** Whether a word in an agent's text can only mean a file: `src/a.ts`, `a.ts:12` or `/tmp/shop/a.ts`, not `a.map`. */
+export const fileIn = (folder: string, text: string): Location | null => {
+  if (/[\s*?<>|"'`$={},;\\]|:\/\/|\/$/.test(text)) return null
+  const { line, path } = parseLocation(text)
+  const relative = relativeTo(folder, path)
+  if (relative === null) return null
+  const name = nameOf(relative)
+  // A function call, such as `render()`. Folders may have parentheses.
+  if (/[()]/.test(name)) return null
+  // `map` is JSON to the editor, but nearly always a function here.
+  const isFile = isCode(name) && !name.endsWith('.map')
+  const known = path.includes('/') ? line !== undefined || /.\.\w{1,12}$|^\.\w/.test(name) || isFile : isFile
+  return known ? { path: relative, line } : null
+}
+
+/**
+ * The files that `path` can mean: agents often leave out the first folders. Only itself when no file is known by that
+ * name: it may be one that git ignores.
+ */
+export const candidates = (files: ReadonlyArray<string>, path: string): ReadonlyArray<string> => {
+  if (files.includes(path)) return [path]
+  const ends = files.filter((file) => file.endsWith(`/${path}`))
+  return ends.length === 0 ? [path] : ends
+}
