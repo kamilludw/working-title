@@ -94,6 +94,7 @@ it('tabs open, close and follow a rename', () => {
   assert.strictEqual(close(show(three, 'src/a'), 'src/a').shown, 'src/b')
   assert.strictEqual(close(three, 'src/a').shown, 'c')
   assert.deepStrictEqual(move(three, 'src', 'lib').open, ['lib/a', 'lib/b', 'c'])
+  assert.deepStrictEqual(move(three, 'c', 'src/a').open, ['src/a', 'src/b'])
   assert.deepStrictEqual(foldersAbove('a/b/c.ts'), ['a', 'a/b'])
 })
 
@@ -137,6 +138,9 @@ describe('finding files', () => {
   it('reads line numbers', () => {
     assert.deepStrictEqual(parseLocation('a/b.ts:12'), { path: 'a/b.ts', line: 12 })
     assert.deepStrictEqual(parseLocation('a/b.ts:12:3'), { path: 'a/b.ts', line: 12 })
+    assert.deepStrictEqual(parseLocation('a/b.ts:12-20'), { path: 'a/b.ts', line: 12 })
+    // On the way to a number.
+    assert.deepStrictEqual(parseLocation('a/b.ts:'), { path: 'a/b.ts', line: undefined })
     assert.deepStrictEqual(parseLocation('a/b.ts'), { path: 'a/b.ts', line: undefined })
   })
 })

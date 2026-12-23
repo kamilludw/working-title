@@ -15,6 +15,7 @@ import { search } from './search.ts'
 import { concerns, Watcher } from './Watcher.ts'
 
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code
+const isGone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes(codeOf(error) ?? '')
 const REASONS: Readonly<Record<string, string>> = {
   ENOENT: 'is not there any more.',
   EEXIST: 'is there already.',
@@ -42,7 +43,7 @@ export const readContent = async (root: string, path: string): Promise<FileConte
     if (!info.isFile()) return { _tag: 'Unreadable', why: 'Not a text file.' }
     return tooLarge(path, info.size) ?? contentOf(path, await readFile(real))
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR'].includes(codeOf(error) ?? '')) return { _tag: 'Missing' }
+    if (isGone(error)) return { _tag: 'Missing' }
     if (codeOf(error) === 'EACCES') return { _tag: 'Unreadable', why: 'You may not read this file.' }
     throw error
   }
@@ -129,7 +130,13 @@ export const filesHandlers = Effect.gen(function* () {
       watching(
         place,
         (changed) => concerns(changed, path) || parentOf(changed) === path || changed.endsWith('.gitignore'),
-        (root) => Effect.mapError(listFolder(root, path), rejected(path)),
+        (root) =>
+          listFolder(root, path).pipe(
+            // Tools remove a folder and make it again, so keep looking. Without the place's own folder there is nothing.
+            Effect.catch((error) =>
+              path !== '' && isGone(error) ? Effect.succeed([]) : Effect.fail(rejected(path)(error)),
+            ),
+          ),
       ),
     WatchFile: ({ path, place }) =>
       watching(

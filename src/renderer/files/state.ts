@@ -111,9 +111,11 @@ export interface Row {
 }
 const entriesAtom = Atom.family((place: Place) =>
   Atom.family((path: string) =>
-    Backend.runtime.atom(
-      Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFolder', { place, path })))),
-    ),
+    Backend.runtime.atom((get) => {
+      // A chat can move to another folder.
+      get(folderAtom(place))
+      return Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFolder', { place, path }))))
+    }),
   ),
 )
 /** The tree as lines from top to bottom. Follows the disk for the folders that are open. */
@@ -144,6 +146,7 @@ export const searchWantedAtom = Atom.make(false).pipe(Atom.keepAlive)
 /** Searches again when the user changes something, and stops the search before it. */
 export const searchAtom = Atom.family((place: Place) =>
   Backend.runtime.atom((get) => {
+    get(folderAtom(place))
     const payload = { place, query: get(queryAtom), options: get(optionsAtom) }
     return Effect.delay(
       Backend.use((client) => client('SearchFiles', payload)),
@@ -152,7 +155,7 @@ export const searchAtom = Atom.family((place: Place) =>
   }),
 )
 
-/** Kept, so that quick open has something to show at once while it asks again. */
+/** Kept for a while, so that quick open has something to show at once while it asks again. It can be megabytes a chat. */
 export const fileListAtom = Atom.family((place: Place) =>
   Backend.runtime
     .atom(
@@ -161,7 +164,7 @@ export const fileListAtom = Atom.family((place: Place) =>
         (files) => files.split('\0').filter(Boolean),
       ),
     )
-    .pipe(Atom.keepAlive),
+    .pipe(Atom.setIdleTTL('10 minutes')),
 )
 /** What quick open starts with. Null while it is closed. */
 export const quickOpenAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)

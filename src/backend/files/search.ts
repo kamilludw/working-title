@@ -60,8 +60,9 @@ export const search = Effect.fn('files.search')(function* (cwd: string, query: s
     ...['-e', query, '--', '.'],
     ...(inGit ? [] : [':(exclude,glob)**/node_modules/**']),
   ]
+  // In C, git takes a letter such as `ø` for two, and doesn't know its capital.
   return yield* Effect.callback<SearchResult, Rejected>((resume) => {
-    const child = spawn('git', args, { cwd, env: { ...env, LC_ALL: 'C' }, timeout: 60_000 })
+    const child = spawn('git', args, { cwd, env: { ...env, LC_ALL: 'en_US.UTF-8' }, timeout: 60_000 })
     const matches: Array<SearchMatch> = []
     let [rest, said] = ['', '']
     const finish = (result: Effect.Effect<SearchResult, Rejected>) => {
