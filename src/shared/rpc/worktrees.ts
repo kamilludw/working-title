@@ -80,8 +80,14 @@ export const WorktreesRpc = RpcGroup.make(
   }),
   /** The bytes it takes on the disk. */
   Rpc.make('MeasureWorktree', { payload: ofWorktree, success: Schema.Number, error: Rejected }),
-  /** For a thread without a conversation. Goes on in the background; `WatchFolders` tells how far it is. */
-  Rpc.make('CreateWorktree', { payload: { threadId: ThreadId, branch: Schema.String }, error: Rejected }),
+  /**
+   * For a thread without a conversation. Goes on in the background; `WatchFolders` tells how far it is. A new branch
+   * starts at the last commit of the folder that the thread `from` works in, or else at the default branch.
+   */
+  Rpc.make('CreateWorktree', {
+    payload: { threadId: ThreadId, branch: Schema.String, from: Schema.optionalKey(ThreadId) },
+    error: Rejected,
+  }),
   /** Lets a thread work in another folder: a worktree, or the project's when `path` is null. */
   Rpc.make('MoveThread', { payload: { threadId: ThreadId, path: Schema.NullOr(Schema.String) }, error: Rejected }),
   Rpc.make('CreateThreadIn', { payload: ofWorktree, success: Thread, error: Rejected }),

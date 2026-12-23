@@ -3,6 +3,7 @@ import type { ProjectId, ThreadId, Workspace } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { type Folders, type Head, type Making, WorktreesRpc } from '../../shared/rpc/worktrees.ts'
 import { Exec } from '../Exec.ts'
+import { git } from '../git/git.ts'
 import { LoginEnv } from '../LoginEnv.ts'
 import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
@@ -141,9 +142,14 @@ export const worktreeHandlers = Effect.gen(function* () {
     MeasureWorktree: ({ projectId, path }) =>
       find(projectId, path).pipe(Effect.andThen(measuring.withPermit(Repo.measure(path).pipe(run)))),
 
-    CreateWorktree: Effect.fnUntraced(function* ({ threadId, branch: input }) {
+    CreateWorktree: Effect.fnUntraced(function* ({ threadId, branch: input, from }) {
       const { id: projectId, path: cwd } = yield* projectOf(threadId)
       const branch = yield* Repo.branchFrom(cwd, input).pipe(run)
+      const start = from
+        ? (yield* git(['rev-parse', 'HEAD'], {
+            cwd: yield* threads.folderOf({ projectId, threadId: from }),
+          }).pipe(run)).trim()
+        : null
       const others = SubscriptionRef.update(making, (all) => all.filter((it) => it.threadId !== threadId))
       const step = (step: string) =>
         SubscriptionRef.update(making, (all) => [
@@ -152,7 +158,7 @@ export const worktreeHandlers = Effect.gen(function* () {
         ])
       const make = Effect.gen(function* () {
         yield* step('Fetching')
-        const { notices, worktree } = yield* adding.withPermit(Repo.addWorktree(cwd, branch, step('Checking out')))
+        const { notices, worktree } = yield* adding.withPermit(Repo.addWorktree(cwd, branch, step('Checking out'), start))
         yield* step('Copying files')
         const copied = yield* copyIncluded(cwd, worktree.path).pipe(
           Effect.as(null),

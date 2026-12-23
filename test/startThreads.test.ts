@@ -1,0 +1,232 @@
+import { execFileSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Layer, Option, Stream } from 'effect'
+import { Accounts } from '../src/backend/Accounts.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import * as fakeDriver from '../src/backend/fakeDriver.ts'
+import { Images } from '../src/backend/Images.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Memory } from '../src/backend/Memory.ts'
+import { Store } from '../src/backend/Store.ts'
+import { startHandlers } from '../src/backend/start/handlers.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import { worktreeHandlers } from '../src/backend/worktrees/handlers.ts'
+import { AccountId, type Thread, type ThreadId, UNSET } from '../src/shared/domain.ts'
+
+const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
+
+/** The handlers on a database of their own, with a repo `shop` and a folder `plain` that is none. */
+const setup = Effect.gen(function* () {
+  const dir = yield* Effect.acquireRelease(
+    Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'start-')))),
+    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+  )
+  const [shop, plain, bin] = [join(dir, 'shop'), join(dir, 'plain'), join(dir, 'bin')]
+  for (const folder of [shop, plain, bin]) mkdirSync(folder)
+  const env = { ...process.env, HOME: dir, PATH: `${bin}:${process.env.PATH}` } as Env
+  const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+    execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e', ...args], { cwd, encoding: 'utf8' }).trim()
+  git(shop, 'init', '-qb', 'main')
+  git(shop, 'commit', '-q', '--allow-empty', '-m', 'First')
+  /** Says `answer`, and keeps what it was asked. */
+  const fakeGh = (answer: string) => {
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$@" >> ${dir}/asked\ncat <<'END'\n${answer}\nEND\n`)
+    chmodSync(join(bin, 'gh'), 0o755)
+  }
+  const context = yield* Layer.build(
+    Threads.layer.pipe(
+      Layer.provideMerge(Accounts.layer(join(dir, 'accounts'))),
+      Layer.provide(fakeDriver.layer),
+      Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+      Layer.provideMerge(Images.layer(join(dir, 'images'))),
+      Layer.provideMerge(Exec.layer),
+      Layer.provideMerge(Layer.succeed(LoginEnv, env)),
+      Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
+      Layer.fresh,
+    ),
+  )
+  return yield* Effect.gen(function* () {
+    const threads = yield* Threads
+    const start = yield* startHandlers((yield* worktreeHandlers).CreateWorktree)
+    const all = threads.workspace.pipe(
+      Stream.runHead,
+      Effect.map((workspace) => Option.getOrThrow(workspace).threads),
+    )
+    /** Waits until a thread is as wanted. */
+    const until = (id: ThreadId, wanted: (thread: Thread) => boolean) =>
+      threads.workspace.pipe(
+        Stream.map((workspace) => workspace.threads.find((thread) => thread.id === id)),
+        Stream.filter((thread) => thread !== undefined && wanted(thread)),
+        Stream.runHead,
+        Effect.map((thread) => Option.getOrThrow(thread) as Thread),
+        Effect.timeout('20 seconds'),
+      )
+    const answered = (id: ThreadId) => until(id, ({ context, state }) => context !== null && state._tag === 'Idle')
+    const said = (id: ThreadId) =>
+      threads.watch(id).pipe(
+        Stream.runHead,
+        Effect.map((event) => {
+          const first = Option.getOrThrow(event)
+          return first._tag !== 'Snapshot'
+            ? []
+            : first.items.flatMap(({ content }) => (content._tag === 'AgentMessage' ? [content.text] : []))
+        }),
+      )
+    const pairs = Effect.map(Stream.runHead(start.WatchPairs()), Option.getOrThrow)
+    return { dir, shop, plain, git, fakeGh, threads, start, all, until, answered, said, pairs }
+  }).pipe(Effect.provideContext(context))
+})
+const branchOf = (git: (cwd: string, ...args: ReadonlyArray<string>) => string, thread: Thread) =>
+  thread.worktree && git(thread.worktree.path, 'branch', '--show-current')
+
+describe('templates', () => {
+  it.live('are for one project or for all, and go with their project', () =>
+    Effect.gen(function* () {
+      const { plain, start, threads } = yield* setup
+      const { id: projectId } = yield* threads.addProject(plain)
+      const templates = Effect.map(Stream.runHead(start.WatchTemplates()), Option.getOrThrow)
+      yield* start.SaveTemplate({ id: null, projectId: null, name: ' Review ', text: 'Review {{branch}}' })
+      yield* start.SaveTemplate({ id: null, projectId, name: 'fix', text: 'Fix {{ticket}}' })
+      const [fix, review] = yield* templates
+      assert.deepStrictEqual([fix?.name, fix?.projectId, review?.name], ['fix', projectId, 'Review'])
+      if (!fix || !review) return
+      yield* start.SaveTemplate({ ...fix, projectId: null, name: 'zap' })
+      assert.deepStrictEqual(
+        (yield* templates).map(({ name, projectId }) => [name, projectId]),
+        [
+          ['Review', null],
+          ['zap', null],
+        ],
+      )
+      const empty = yield* Effect.flip(start.SaveTemplate({ ...fix, text: ' ' }))
+      assert.strictEqual(empty.message, 'Write a message first.')
+      yield* start.SaveTemplate({ ...fix, projectId })
+      yield* threads.deleteProject(projectId)
+      yield* start.DeleteTemplate({ id: review.id })
+      assert.deepStrictEqual(yield* templates, [])
+    }).pipe(Effect.scoped),
+  )
+})
+
+describe('chats for tickets', () => {
+  it.live('get a worktree and wait for it with their message', () =>
+    Effect.gen(function* () {
+      const { all, answered, git, plain, said, shop, start, threads, until } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const settings = { ...UNSET, model: 'sol-5' }
+      const work = { projectId, accountId: CODEX, settings, title: 'ADPLAT-1 Fix it', branch: 'ADPLAT-1-fix-it' }
+      const id = yield* start.StartThread({ ...work, text: 'Fix ADPLAT-1' })
+      const thread = yield* answered(id)
+      assert.strictEqual(thread.title, 'ADPLAT-1 Fix it')
+      assert.deepStrictEqual([thread.account, thread.settings.model], [CODEX, 'sol-5'])
+      assert.strictEqual(thread.worktree?.path, `${shop}-adplat1`)
+      assert.strictEqual(branchOf(git, thread), 'ADPLAT-1-fix-it')
+      assert.deepStrictEqual(yield* said(id), ['Echo: Fix ADPLAT-1'])
+
+      // Nothing is left of one that can't start.
+      const taken = yield* Effect.flip(start.StartThread({ ...work, text: null }))
+      assert.strictEqual(taken.message, 'ADPLAT-1-fix-it is already open in shop-adplat1.')
+      assert.lengthOf(yield* all, 1)
+
+      const other = yield* start.StartThread({ ...work, branch: 'two', text: null })
+      assert.deepStrictEqual((yield* until(other, ({ worktree }) => worktree !== null)).queue, [])
+      assert.deepStrictEqual(yield* said(other), [])
+
+      const folder = yield* threads.addProject(plain)
+      const inPlain = yield* start.StartThread({ ...work, projectId: folder.id, text: 'hi' })
+      assert.isNull((yield* answered(inPlain)).worktree)
+    }).pipe(Effect.scoped),
+  )
+  it.live('ask gh about GitHub’s issues only, and never fail for it', () =>
+    Effect.gen(function* () {
+      const { dir, fakeGh, plain, start, threads } = yield* setup
+      const { id: projectId } = yield* threads.addProject(plain)
+      const read = (url: string) => start.ReadIssue({ projectId, url })
+      fakeGh('{"title":"Fix the price","body":"It is wrong"}')
+      const url = 'https://github.com/acme/shop/issues/12'
+      assert.deepStrictEqual(yield* read(url), { title: 'Fix the price', body: 'It is wrong' })
+      assert.isNull(yield* read('--web'))
+      assert.isNull(yield* read('https://acme.atlassian.net/browse/ADPLAT-1'))
+      assert.strictEqual(readFileSync(join(dir, 'asked'), 'utf8'), `issue view --json=title,body -- ${url}\n`)
+      fakeGh('not signed in')
+      assert.isNull(yield* read(url))
+    }).pipe(Effect.scoped),
+  )
+})
+
+describe('asking both', () => {
+  it.live('gives each agent a worktree and the same message, until one is kept', () =>
+    Effect.gen(function* () {
+      const { all, answered, git, pairs, said, shop, start, threads, until } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      yield* start.SetBranchPattern({ projectId, pattern: ' try/{{slug}} ' })
+      const { id: one } = yield* threads.createThread(projectId)
+      yield* threads.configureThread(one, CLAUDE, UNSET)
+      yield* threads.setPermission(one, 'edit')
+      const ask = (text: string) => start.AskBoth({ threadId: one, message: { text, images: [] } })
+      yield* ask('Fix the price\nplease')
+      const other = (yield* pairs)[0]?.other
+      assert.isDefined(other)
+      if (!other) return
+      const [first, second] = [yield* answered(one), yield* answered(other)]
+      assert.deepStrictEqual([second.account, second.permission, second.title], [CODEX, 'edit', 'Fix the price'])
+      assert.strictEqual(branchOf(git, first), 'try/fix-the-price-claude')
+      assert.strictEqual(branchOf(git, second), 'try/fix-the-price-codex')
+      for (const id of [one, other]) assert.deepStrictEqual(yield* said(id), ['Echo: Fix the price\nplease'])
+
+      // From then on it is the same two.
+      yield* ask('and tests')
+      assert.lengthOf(yield* all, 2)
+      for (const id of [one, other]) {
+        // The fake agent uses as much for every turn.
+        yield* until(id, ({ context, state }) => context?.used === 80_000 && state._tag === 'Idle')
+        assert.include(yield* said(id), 'Echo: and tests')
+      }
+
+      assert.strictEqual(yield* start.KeepThread({ threadId: other }), one)
+      assert.deepStrictEqual(yield* pairs, [])
+      assert.deepStrictEqual(
+        (yield* all).filter(({ archived }) => archived).map(({ id }) => id),
+        [one],
+      )
+      const late = yield* Effect.flip(ask('again'))
+      assert.strictEqual(late.message, 'Only a new chat can be asked together with another agent.')
+      assert.lengthOf(yield* all, 2)
+
+      // The branches of the first time are left alone.
+      const { id: again } = yield* threads.createThread(projectId)
+      yield* threads.configureThread(again, CODEX, UNSET)
+      yield* start.AskBoth({ threadId: again, message: { text: 'Fix the price', images: [] } })
+      assert.strictEqual(branchOf(git, yield* answered(again)), 'try/fix-the-price-codex-2')
+    }).pipe(Effect.scoped),
+  )
+  it.live('starts the second where the first one’s own worktree is, and needs no repo', () =>
+    Effect.gen(function* () {
+      const { answered, git, pairs, plain, shop, start, threads, until } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const settings = UNSET
+      const one = yield* start.StartThread({
+        ...{ projectId, accountId: CLAUDE, settings, title: 'New thread', branch: 'mine', text: null },
+      })
+      const { worktree } = yield* until(one, ({ worktree }) => worktree !== null)
+      git(worktree?.path ?? '', 'commit', '-q', '--allow-empty', '-m', 'Second')
+      yield* start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
+      const other = yield* answered((yield* pairs)[0]?.other ?? one)
+      assert.strictEqual(git(other.worktree?.path ?? '', 'log', '-1', '--format=%s'), 'Second')
+      assert.strictEqual((yield* answered(one)).worktree?.path, worktree?.path)
+
+      const folder = yield* threads.addProject(plain)
+      const { id } = yield* threads.createThread(folder.id)
+      yield* start.AskBoth({ threadId: id, message: { text: 'go', images: [] } })
+      const partner = (yield* pairs).find((pair) => pair.one === id)?.other ?? id
+      assert.isNull((yield* answered(partner)).worktree)
+      // A deleted one takes its pair along.
+      yield* threads.deleteThread(partner)
+      const gone = yield* Effect.flip(start.KeepThread({ threadId: id }))
+      assert.strictEqual(gone.message, 'This chat is no longer compared with another one.')
+    }).pipe(Effect.scoped),
+  )
+})

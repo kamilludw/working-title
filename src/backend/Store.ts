@@ -166,6 +166,17 @@ const migrations = SqliteMigrator.fromRecord({
     const sql = yield* SqlClient.SqlClient
     yield* sql`INSERT INTO accounts VALUES ('local', 'local', 'added', 'This computer')`
   }),
+  '0015_start': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE templates (
+      id TEXT PRIMARY KEY, projectId TEXT REFERENCES projects(id) ON DELETE CASCADE, name TEXT NOT NULL, text TEXT NOT NULL
+    )`
+    yield* sql`CREATE TABLE pairs (
+      one TEXT NOT NULL UNIQUE REFERENCES threads(id) ON DELETE CASCADE,
+      other TEXT NOT NULL UNIQUE REFERENCES threads(id) ON DELETE CASCADE
+    )`
+    yield* sql`ALTER TABLE projects ADD COLUMN branchPattern TEXT`
+  }),
 })
 
 /** Whether the index knows it: that is made of runs of three letters. */

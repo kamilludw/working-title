@@ -29,6 +29,7 @@ import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
 import { Schedules } from './Schedules.ts'
 import { Store } from './Store.ts'
+import { startHandlers } from './start/handlers.ts'
 import { Threads } from './Threads.ts'
 import { terminalHandlers } from './terminal/terminals.ts'
 import { Watch } from './Watch.ts'
@@ -61,6 +62,7 @@ const handlers = BackendRpc.toLayer(
     const schedules = yield* Schedules
     const images = yield* Images
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    const worktrees = yield* worktreeHandlers
     return {
       ...(yield* contextHandlers),
       WatchSchedules: () => schedules.all,
@@ -108,7 +110,8 @@ const handlers = BackendRpc.toLayer(
       SignIn: ({ accountId }) => threads.signIn(accountId),
       SubmitCode: ({ accountId, code }) => accounts.submitCode(accountId, code),
       ...(yield* filesHandlers),
-      ...(yield* worktreeHandlers),
+      ...worktrees,
+      ...(yield* startHandlers(worktrees.CreateWorktree)),
     }
   }),
 )

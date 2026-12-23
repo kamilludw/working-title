@@ -32,6 +32,7 @@ import { FilesRpc } from './rpc/files.ts'
 import { GitRpc } from './rpc/git.ts'
 import { GitHubRpc } from './rpc/gitHub.ts'
 import { SchedulesRpc } from './rpc/schedules.ts'
+import { StartRpc } from './rpc/start.ts'
 import { TerminalRpc } from './rpc/terminal.ts'
 import { UndoRpc } from './rpc/undo.ts'
 import { WorktreesRpc } from './rpc/worktrees.ts'
@@ -97,4 +98,15 @@ export const BackendRpc = RpcGroup.make(
   /** Ends once signed in. Closing it cancels. */
   Rpc.make('SignIn', { payload: { accountId: AccountId }, success: SignInStep, error: Rejected, stream: true }),
   Rpc.make('SubmitCode', { payload: { accountId: AccountId, code: Schema.String }, error: Rejected }),
-).merge(AttentionRpc, ContextRpc, GitRpc, FilesRpc, TerminalRpc, GitHubRpc, SchedulesRpc, UndoRpc, WorktreesRpc)
+).merge(
+  AttentionRpc,
+  ContextRpc,
+  GitRpc,
+  FilesRpc,
+  TerminalRpc,
+  GitHubRpc,
+  SchedulesRpc,
+  StartRpc,
+  UndoRpc,
+  WorktreesRpc,
+)

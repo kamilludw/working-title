@@ -256,8 +256,16 @@ const fetchBranch = (cwd: string, branch: string) =>
     Effect.catch(({ message }) => Effect.succeed(message)),
   )
 
-/** Makes a folder next to the main one with `branch` in it. A new branch starts at the default one, as it is on the remote now. */
-export const addWorktree = Effect.fnUntraced(function* (cwd: string, branch: string, onAdd: Effect.Effect<void>) {
+/**
+ * Makes a folder next to the main one with `branch` in it. A new branch starts at the commit `start`, or else at the
+ * default one, as it is on the remote now.
+ */
+export const addWorktree = Effect.fnUntraced(function* (
+  cwd: string,
+  branch: string,
+  onAdd: Effect.Effect<void>,
+  start: string | null = null,
+) {
   const isLocal = yield* exists(cwd, `${LOCAL}${branch}`)
   const hasOrigin = (yield* tryGit(['remote', 'get-url', 'origin'], { cwd })).code === 0
   const known = yield* defaultBranch(cwd)
@@ -280,7 +288,7 @@ export const addWorktree = Effect.fnUntraced(function* (cwd: string, branch: str
     ? ['--', path, branch]
     : isRemote
       ? ['--track', '-b', branch, '--', path, `origin/${branch}`]
-      : ['--no-track', '-b', branch, '--', path, base ?? 'HEAD']
+      : ['--no-track', '-b', branch, '--', path, start ?? base ?? 'HEAD']
   const added = yield* tryGit(['worktree', 'add', ...what], { cwd, timeout: FOLDER_TIMEOUT })
   // Git takes the folder away again when it fails, but not when only the repo's checkout hook does.
   if (added.code !== 0 && !existsSync(path))
