@@ -1,0 +1,42 @@
+import { Effect, Stream } from 'effect'
+import { AsyncResult, Atom } from 'effect/reactivity'
+import type { ProjectId, ThreadId } from '../shared/domain.ts'
+import type { Folders, Head, WorktreeState } from '../shared/rpc/worktrees.ts'
+import { Backend } from './backend.ts'
+
+const foldersAtom = Backend.runtime
+  .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFolders', undefined)))))
+  .pipe(Atom.keepAlive)
+const from = <A>(pick: (folders: Folders) => A | undefined) =>
+  Atom.make((get) => {
+    const folders = get(foldersAtom)
+    return AsyncResult.isSuccess(folders) ? (pick(folders.value) ?? null) : null
+  })
+
+/** What the folder of a project or thread has checked out, as it is now. Null when not known yet. */
+export const headAtom = Atom.family((path: string | null) => from<Head>(({ heads }) => heads[path ?? '']))
+/** The worktree that is being made for a thread. */
+export const makingAtom = Atom.family((id: ThreadId) => from(({ making }) => making.find((it) => it.threadId === id)))
+
+export const worktreesAtom = Atom.family((projectId: ProjectId) =>
+  Backend.runtime.atom(Backend.use((client) => client('ListWorktrees', { projectId }))),
+)
+/** By path, null for one that can't be read. Grows until all are known. */
+export const statesAtom = Atom.family((projectId: ProjectId) =>
+  Backend.runtime.atom(
+    Stream.unwrap(Backend.use((client) => Effect.succeed(client('InspectWorktrees', { projectId, path: null })))).pipe(
+      Stream.scan(
+        (): ReadonlyMap<string, WorktreeState | null> => new Map(),
+        (all, { path, state }) => new Map(all).set(path, state),
+      ),
+    ),
+  ),
+)
+export const setupAtom = Atom.family((projectId: ProjectId) =>
+  Backend.runtime.atom(Backend.use((client) => client('ReadSetup', { projectId }))),
+)
+
+/** The last part of a path. */
+export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+export const branchOf = ({ branch, commit }: { readonly branch: string | null; readonly commit: string }) =>
+  branch ?? commit.slice(0, 7)

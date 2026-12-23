@@ -2,6 +2,7 @@ import { useAtom, useAtomValue } from '@effect/atom-react'
 import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import type { Account, Project, ProjectId, Thread, ThreadId, ThreadState } from '../shared/domain.ts'
 import type { ItemAction } from '../shared/menu.ts'
+import { ticketIn } from '../shared/ticket.ts'
 import { needsFilter } from './chats.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -9,6 +10,7 @@ import { RenameInput } from './RenameInput.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
 import { UsageList } from './Usage.tsx'
 import { closedProjectsAtom, filterAtom, groupsAtom, openArchivesAtom } from './ui.ts'
+import { headAtom } from './worktrees.ts'
 
 interface Status {
   readonly label: string
@@ -79,6 +81,33 @@ const useRename = (
   }
 }
 
+/** A thread's title. In a worktree also its ticket or branch, but only where the row has room to spare. */
+const Title = ({ thread: { title, unread, worktree } }: { readonly thread: Thread }) => {
+  const weight = unread === null ? '' : 'font-semibold'
+  const head = useAtomValue(headAtom(worktree?.path ?? null))
+  const branch = head?._tag === 'Branch' ? head.name : null
+  return (
+    <span className="relative min-w-0 flex-1" title={branch ?? undefined}>
+      <span data-text={title} className={`steady block truncate ${weight}`}>
+        {title}
+      </span>
+      {branch !== null && (
+        // Over the title, so that it doesn't count for the sidebar's width. Without room beside the title, whose place
+        // an invisible copy keeps, the label wraps to a second line, and that is cut off.
+        <span
+          aria-hidden
+          data-title={title}
+          className={`${weight} pointer-events-none absolute inset-0 flex flex-wrap items-baseline justify-between gap-x-2 overflow-hidden before:invisible before:max-w-full before:truncate before:content-[attr(data-title)]`}
+        >
+          <span className="text-xs leading-[inherit] font-normal whitespace-nowrap text-muted">
+            {ticketIn(branch) ?? branch}
+          </span>
+        </span>
+      )}
+    </span>
+  )
+}
+
 const ThreadRow = (props: {
   readonly thread: Thread
   readonly selected: boolean
@@ -115,12 +144,7 @@ const ThreadRow = (props: {
           onContextMenu={onContextMenu}
         >
           <ProviderIcon provider={thread.provider} />
-          <span
-            data-text={thread.title}
-            className={`steady flex-1 truncate ${thread.unread === null ? '' : 'font-semibold'}`}
-          >
-            {thread.title}
-          </span>
+          <Title thread={thread} />
           <StatusDot status={statusOf(thread)} />
         </button>
         {renaming && (

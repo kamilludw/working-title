@@ -119,14 +119,17 @@ export interface Session {
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
-- Tables: `accounts`, `grants`, `projects`, `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`). Images of messages are files next to it, in `images/<thread>/`. Later: `turns`.
+- Tables: `accounts`, `grants`, `projects` (setup command for new worktrees), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`). Images of messages are files next to it, in `images/<thread>/`. Later: `turns`.
 - The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
 - Blobs (images, large outputs) as files under app data, referenced by path.
 - Provider remains source of truth for conversation history; we store a resumable id + display cache.
 - Why: plain CRUD is enough for one writer; event sourcing cost t3code a migration that dropped history.
 
 ## Worktrees and checkpoints
-- Worktree per thread, default on: branch from fresh `origin/<base>`, copy `.worktreeinclude` files, optional setup script, remove on archive.
+- Worktree per thread, by choice and only before the agent has a conversation (ADR 34): branch from fresh `origin/<default>`, copy `.worktreeinclude` files, run the user's setup command (`projects.setup`). Never removed with its thread.
+- Made in the backend, so that it goes on without the window. `Threads` holds messages back until it is there.
+- Heads are read from `.git` files every 2 s for all folders in use; asking git would cost a process each.
+- Merged = in the default branch's history, or merging would change nothing (`git merge-tree`), or a merged pull request has the commit (`gh`). A branch without commits of its own is new, not merged.
 - Checkpoint per turn: temp `GIT_INDEX_FILE` → `write-tree` → `commit-tree` → `update-ref refs/<app>/<thread>/<turn>`. Async, bounded timeout, cancellable.
 - Undo = restore files from ref **and** provider rollback; refuse if provider lacks `rollback`.
 - Diffs: per turn (ref↔ref) and cumulative (base↔worktree), `@pierre/diffs`.

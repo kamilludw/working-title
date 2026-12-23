@@ -135,7 +135,11 @@ const ItemView = ({
     case 'Plan':
       return <PlanView steps={content.steps} />
     case 'Notice':
-      return <p className={status === 'failed' ? 'text-bad' : 'text-muted'}>{content.text}</p>
+      return (
+        <p className={`whitespace-pre-wrap wrap-anywhere ${status === 'failed' ? 'text-bad' : 'text-muted'}`}>
+          {content.text}
+        </p>
+      )
     case 'FilesRestored':
       return (
         <div className="flex flex-wrap items-center gap-1 text-muted">

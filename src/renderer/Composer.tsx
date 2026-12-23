@@ -1,4 +1,4 @@
-import { useAtom, useAtomSet } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -21,6 +21,7 @@ import { QueuedMessages } from './QueuedMessages.tsx'
 import { draftAtom, draftImagesAtom, placeOf } from './ui.ts'
 import { useCommands } from './useCommands.ts'
 import { useFiles } from './useFiles.ts'
+import { makingAtom } from './worktrees.ts'
 
 /** The new name in `/rename new name`, empty without one. Null for any other message. */
 export const renameCommand = ({ images, text }: Message) => {
@@ -54,6 +55,7 @@ export const Composer = (props: {
 }) => {
   const { active, call, input, thread } = props
   const { id: threadId, projectId, provider, queue } = thread
+  const making = useAtomValue(makingAtom(threadId)) !== null
   const [text, setText] = useAtom(draftAtom(threadId))
   const [images, setImages] = useAtom(draftImagesAtom(threadId))
   const setError = useAtomSet(errorAtom)
@@ -197,7 +199,7 @@ export const Composer = (props: {
       {queue.length > 0 && (
         <QueuedMessages
           queue={queue}
-          waiting={!active}
+          waiting={!active && !making}
           onEdit={takeBack}
           onDelete={({ id }) => void call((client) => client('UnqueueMessage', { threadId, id }))}
           onSend={() => void call((client) => client('SendQueued', { threadId }))}
@@ -288,7 +290,7 @@ export const Composer = (props: {
             title={active ? 'Send when the agent is done (⌘↵ stops it and sends now)' : undefined}
             onClick={() => void send(false)}
           >
-            {active ? 'Queue' : 'Send'}
+            {active || making ? 'Queue' : 'Send'}
           </button>
         )}
       </div>

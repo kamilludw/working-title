@@ -20,6 +20,15 @@ const listenTo = <A extends ReadonlyArray<unknown>>(channel: string) => {
     }
   }
 }
+export interface RemovedWorktree {
+  readonly name: string
+  /** Null when it isn't merged. */
+  readonly mergedBranch: string | null
+  /** What only exists there. */
+  readonly files: number
+  readonly commits: number
+  readonly chats: number
+}
 
 const bridge = {
   /** `open` runs when the user picks Settings in a menu. Returns what stops that. */
@@ -29,6 +38,10 @@ const bridge = {
   /** Asks for a folder and for trust in it. Null when the user cancels either. */
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-folder'),
   confirmDelete: (name: string, path: string): Promise<boolean> => ipcRenderer.invoke('confirm-delete', name, path),
+  /** Says what goes and what would be lost. Null when the user keeps them. */
+  confirmRemoveWorktrees: (
+    worktrees: ReadonlyArray<RemovedWorktree>,
+  ): Promise<{ readonly deleteBranches: boolean } | null> => ipcRenderer.invoke('confirm-remove-worktrees', worktrees),
   confirmRemoveAccount: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-remove-account', name),
   /** `untracked` files go to the Trash; the changes to others are gone for good. */
   confirmDiscard: (path: string, untracked: boolean): Promise<boolean> =>

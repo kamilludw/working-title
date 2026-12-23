@@ -24,6 +24,7 @@ import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
+import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
 const DECISIONS: Record<Decision, string> = {
   accept: 'Allow once',
@@ -111,6 +112,7 @@ export const ThreadView = ({
     void save.then((done) => {
       if (!done && saving.current === save) saving.current = Promise.resolve(true)
     })
+    return save
   }
   const configure = ({ id: accountId, provider }: Account, settings: Settings) =>
     save({ provider, account: accountId, settings }, (client) =>
@@ -183,6 +185,7 @@ export const ThreadView = ({
           Your next message also sends this chat’s earlier messages to {accountLabel(newcomer, accounts)}.
         </p>
       )}
+      <GoneFolder thread={thread} call={call} />
       <Composer
         input={input}
         thread={thread}
@@ -192,7 +195,17 @@ export const ThreadView = ({
         onSend={send}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
       />
-      <AgentPicker thread={thread} accounts={accounts} disabled={active} onChange={configure} onPermission={permit} />
+      <AgentPicker thread={thread} accounts={accounts} disabled={active} onChange={configure} onPermission={permit}>
+        <WherePicker
+          thread={thread}
+          call={call}
+          onChange={async (request) => {
+            const done = await save({}, request)
+            if (done) input.current?.focus()
+            return done
+          }}
+        />
+      </AgentPicker>
     </>
   )
 }
