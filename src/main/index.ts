@@ -111,8 +111,11 @@ const moveToTray = (closing: BrowserWindow) => {
 
 const showWindow = () => {
   if (window?.isMinimized()) window.restore()
-  if (window) window.show()
-  else openWindow()
+  if (window) {
+    // Without this, macOS moves the focus from where it was to the first button.
+    window.webContents.focus()
+    window.show()
+  } else openWindow()
   const old = tray
   if (!old) return
   tray = null

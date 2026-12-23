@@ -572,6 +572,7 @@ test('move to the menu bar when the window closes, and back', async () => {
   await app.evaluate(() => (globalThis as unknown as { tray: Electron.Tray }).tray.emit('click'))
   await expect.poll(state).toEqual({ window: true, dock: true, tray: false })
   await expect(page.getByLabel('Message')).toHaveValue('unsent')
+  await expect(page.getByLabel('Message')).toBeFocused()
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible()
 
   // Opened and closed again at once, before a slow Dock icon is there.
