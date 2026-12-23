@@ -1,0 +1,54 @@
+import { useEffect, useMemo, useState } from 'react'
+import { CopyButton } from './CopyButton.tsx'
+import { Diff } from './Diff.tsx'
+import type { Highlighter } from './highlight.ts'
+
+/** Parsing more than this at each new word would be felt. */
+const MAX_HIGHLIGHTED = 50_000
+
+/** By language. Those that are here colour a block at once, without a moment of plain text. */
+const highlighters = new Map<string, Highlighter | null>()
+const load = async (language: string) => {
+  // Loaded apart from the page, which starts faster without it.
+  const { highlighterFor } = await import('./highlight.ts')
+  highlighters.set(language, await highlighterFor(language).catch(() => null))
+}
+
+export const CodeBlock = ({ code, language }: { readonly code: string; readonly language: string }) => {
+  const [, setLoaded] = useState(0)
+  const highlight = highlighters.get(language)
+  useEffect(() => {
+    let shown = true
+    if (language !== '' && !highlighters.has(language)) void load(language).then(() => shown && setLoaded(Date.now()))
+    return () => {
+      shown = false
+    }
+  }, [language])
+  const tokens = useMemo(() => (code.length > MAX_HIGHLIGHTED ? null : highlight?.(code)), [code, highlight])
+  return (
+    <div className="relative">
+      {language === 'diff' ? (
+        <Diff kind="update" diff={code} />
+      ) : (
+        <pre>
+          <code>
+            {tokens
+              ? tokens.map(({ classes, text }, at) =>
+                  classes ? (
+                    <span key={at} className={classes}>
+                      {text}
+                    </span>
+                  ) : (
+                    text
+                  ),
+                )
+              : code}
+          </code>
+        </pre>
+      )}
+      <span className="absolute top-1.5 right-1.5 flex rounded bg-panel">
+        <CopyButton label="Copy code" text={code} />
+      </span>
+    </div>
+  )
+}

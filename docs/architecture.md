@@ -117,7 +117,7 @@ export interface Session {
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
-- Tables: `accounts`, `grants`, `projects`, `threads` (account, permission, context use, provider thread id and whose it is, memory last seen), `items` (rendered transcript cache). Later: worktree, `turns`, `settings`.
+- Tables: `accounts`, `grants`, `projects`, `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache). Later: worktree, `turns`, `settings`. Images of messages are files next to it, in `images/<thread>/`.
 - The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
 - Blobs (images, large outputs) as files under app data, referenced by path.
 - Provider remains source of truth for conversation history; we store a resumable id + display cache.

@@ -21,6 +21,7 @@ import {
 } from '../../shared/domain.ts'
 import { CLEARED } from '../../shared/transcript.ts'
 import type { ProviderEvent } from '../Driver.ts'
+import { isPlanTool, makePlan } from './plan.ts'
 
 // Tool inputs and results are typed as unknown and change with the user's Claude version. What doesn't match one of
 // these is shown as plain JSON or text instead.
@@ -122,6 +123,11 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
   const declined = new Set<string>()
   const failedServers = new Set<string>()
   const tools = new Map<string, ItemContent>()
+  const plan = makePlan()
+  /** Calls that change the plan. They are only shown by themselves when they fail. */
+  const planning = new Map<string, { readonly name: string; readonly input: unknown }>()
+  /** The plan as shown for this turn. */
+  let planId: string | null = null
   /** Background subagents and workflows that are still working. */
   const reporting = new Set<string>()
   /** The text or thinking block that is streaming now. Finished blocks arrive without their index. */
@@ -137,10 +143,15 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
   const onState = (active: boolean): ReadonlyArray<ProviderEvent> => {
     if (active === open) return []
     open = active
-    if (active) return [{ _tag: 'TurnStarted' }]
+    if (active) {
+      plan.forgetFinished()
+      planId = null
+      return [{ _tag: 'TurnStarted' }]
+    }
     const end: ProviderEvent = { _tag: 'TurnEnded', failure }
     failure = null
     tools.clear()
+    planning.clear()
     reporting.clear()
     declined.clear()
     return [end]
@@ -202,6 +213,10 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
         case 'tool_use': {
           const content = contentOf(part.name, part.input)
           tools.set(part.id, content)
+          if (isPlanTool(part.name)) {
+            planning.set(part.id, part)
+            return []
+          }
           return [updated(part.id, 'running', content)]
         }
         default:
@@ -217,6 +232,14 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
       const tool = part.type === 'tool_result' ? tools.get(part.tool_use_id) : undefined
       // For background work this only says that it was started.
       if (part.type !== 'tool_result' || !tool || reporting.has(part.tool_use_id)) return []
+      const call = planning.get(part.tool_use_id)
+      if (call && !part.is_error && plan.read(call.name, call.input, message.tool_use_result)) {
+        const steps = plan.steps()
+        // Also when it is empty now: what was shown before must go.
+        if (steps.length === 0 && planId === null) return []
+        planId ??= `${part.tool_use_id}/plan`
+        return [updated(planId, 'running', { _tag: 'Plan', steps })]
+      }
       if (part.is_error && declined.has(part.tool_use_id)) return [updated(part.tool_use_id, 'declined', tool)]
       if (part.is_error && message.tool_use_result === REJECTED) return [updated(part.tool_use_id, 'interrupted', tool)]
       const result = withResult(tool, toText(part.content), message.tool_use_result)

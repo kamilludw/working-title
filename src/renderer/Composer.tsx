@@ -1,0 +1,287 @@
+import { useAtom, useAtomSet } from '@effect/atom-react'
+import { Effect } from 'effect'
+import { type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type ImageId,
+  type Item,
+  type Message,
+  PROVIDER_NAMES,
+  type QueuedMessage,
+  type Thread,
+} from '../shared/domain.ts'
+import type { Call } from './backend.ts'
+import { CompletionMenu } from './CompletionMenu.tsx'
+import { errorAtom } from './call.ts'
+import { IconButton } from './Icon.tsx'
+import { readImage } from './imageFile.ts'
+import { markedIn } from './matching.ts'
+import { mentionAt, mentionFile } from './mentions.ts'
+import { Picture } from './Picture.tsx'
+import { QueuedMessages } from './QueuedMessages.tsx'
+import { draftAtom, draftImagesAtom, placeOf } from './ui.ts'
+import { useCommands } from './useCommands.ts'
+import { useFiles } from './useFiles.ts'
+
+/** The new name in `/rename new name`, empty without one. Null for any other message. */
+export const renameCommand = ({ images, text }: Message) => {
+  const [command, ...rest] = text.trim().split(/\s+/)
+  return command === '/rename' && images.length === 0 ? rest.join(' ') : null
+}
+
+const filesIn = (data: DataTransfer) => [...data.files].filter(({ type }) => type.startsWith('image/'))
+const hasImage = (data: DataTransfer) =>
+  [...data.items].some(({ kind, type }) => kind === 'file' && type.startsWith('image/'))
+
+/** How soon a second Escape has to follow, in milliseconds. */
+const TWICE = 1_000
+
+export const Composer = (props: {
+  readonly input: RefObject<HTMLTextAreaElement | null>
+  readonly thread: Thread
+  readonly active: boolean
+  /** The user's newest message. */
+  readonly latest: Item | undefined
+  readonly call: (request: Call) => Promise<boolean>
+  /** `now` doesn't wait for the turn to end. */
+  readonly onSend: (message: Message, now: boolean) => Promise<boolean>
+  readonly onStop: () => void
+}) => {
+  const { active, call, input, thread } = props
+  const { id: threadId, projectId, provider, queue } = thread
+  const [text, setText] = useAtom(draftAtom(threadId))
+  const [images, setImages] = useAtom(draftImagesAtom(threadId))
+  const setError = useAtomSet(errorAtom)
+  /** Images on their way to the app's folder. */
+  const [adding, setAdding] = useState(0)
+  const [over, setOver] = useState(false)
+  const escaped = useRef(Number.NEGATIVE_INFINITY)
+  const isEmpty = text.trim() === '' && images.length === 0
+  const blocked = adding > 0 || isEmpty
+
+  const menu = useId()
+  const [closed, setClosed] = useState(false)
+  const [moved, setMoved] = useState<string | null>(null)
+  const [caret, setCaret] = useState(text.length)
+  /** Where the caret goes once the text that was put there is shown. */
+  const nextCaret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const at = nextCaret.current
+    nextCaret.current = null
+    if (at !== null) input.current?.setSelectionRange(at, at)
+  }, [text, input])
+
+  const query = closed ? null : (/^\/(\S*)$/.exec(text)?.[1] ?? null)
+  const mention = closed ? null : mentionAt(text, caret)
+  const { commands, note } = useCommands({ projectId, accountId: thread.account }, query)
+  const { files, note: filesNote } = useFiles(placeOf(projectId, threadId), mention?.query ?? null)
+
+  const change = (value: string, at = value.length) => {
+    setClosed(false)
+    setMoved(null)
+    setText(value)
+    setCaret(at)
+  }
+  const put = (value: string, at = value.length) => {
+    change(value, at)
+    nextCaret.current = at
+    input.current?.focus()
+  }
+  const completing = mention
+    ? {
+        label: 'Files',
+        note: filesNote,
+        completions: files.map((path) => {
+          const from = path.lastIndexOf('/') + 1
+          return { id: path, name: path.slice(from), detail: path.slice(0, from) }
+        }),
+        marked: Math.max(0, files.indexOf(moved ?? '')),
+        choose: (path: string) => {
+          const { caret, text: next } = mentionFile(text, mention, path)
+          put(next, caret)
+        },
+      }
+    : {
+        label: 'Commands',
+        note,
+        completions: commands.map(({ description, name }) => ({ id: name, name: `/${name}`, detail: description })),
+        marked: markedIn(commands, query ?? '', moved),
+        choose: (name: string) => put(`/${name} `),
+      }
+  const { choose, completions, marked } = completing
+  const choice = completions[marked]
+
+  const send = async (now: boolean) => {
+    if (blocked) return
+    // At once, or what is typed next would go too.
+    change('')
+    setImages([])
+    if (await props.onSend({ text, images }, now)) return
+    setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
+    setImages((added) => [...images, ...added])
+  }
+  const addImages = async (files: ReadonlyArray<File>) => {
+    setAdding((n) => n + files.length)
+    const added: Array<ImageId> = []
+    for (const file of files) {
+      try {
+        const base64 = await readImage(file)
+        await call((client) =>
+          client('AddImage', { threadId, base64 }).pipe(Effect.tap((id) => Effect.sync(() => added.push(id)))),
+        )
+      } catch (error) {
+        setError(error instanceof Error ? error.message : String(error))
+      }
+    }
+    setImages((before) => [...before, ...added])
+    setAdding((n) => n - files.length)
+  }
+  /** Adds an earlier message to what is in the box, if anything. */
+  const edit = (message: Message) => {
+    put([message.text, text].filter(Boolean).join('\n\n'), message.text.length)
+    setImages([...message.images, ...images])
+  }
+  const takeBack = async (message: QueuedMessage) => {
+    if (await call((client) => client('UnqueueMessage', { threadId, id: message.id }))) edit(message)
+  }
+  const editLatest = () => {
+    const queued = queue.at(-1)
+    if (queued) return void takeBack(queued)
+    const { content } = props.latest ?? {}
+    if (content?._tag === 'UserMessage') edit({ text: content.text, images: content.images ?? [] })
+  }
+
+  /** Whether the menu took the key. */
+  const inMenu = ({ key, nativeEvent, shiftKey }: KeyboardEvent) => {
+    if ((query === null && mention === null) || nativeEvent.isComposing) return false
+    const next = {
+      ArrowDown: completions[marked + 1] ?? completions[0],
+      ArrowUp: completions[marked - 1] ?? completions.at(-1),
+    }[key]
+    // A name that is complete needs no more than Enter.
+    const picked = { Enter: choice?.id === query ? undefined : choice, Tab: choice ?? completions[0] }[key]
+    if (next) setMoved(next.id)
+    else if (key === 'Escape' && (completions.length > 0 || completing.note !== null)) setClosed(true)
+    else if (picked && !shiftKey) choose(picked.id)
+    else return false
+    return true
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    const { key, metaKey } = event
+    if (!metaKey && inMenu(event)) return event.preventDefault()
+    // `isComposing`: Enter also confirms a word in Japanese, Chinese and Korean input.
+    if (event.nativeEvent.isComposing) return
+    if (key === 'Escape' && active && !event.repeat) {
+      if (event.timeStamp - escaped.current < TWICE) props.onStop()
+      escaped.current = event.timeStamp
+    } else if (key === 'ArrowUp' && metaKey && text === '' && images.length === 0) {
+      event.preventDefault()
+      editLatest()
+    } else if (key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      // An Enter held down from elsewhere, say after renaming the thread, must not send the draft.
+      if (!event.repeat) void send(metaKey)
+    }
+  }
+  return (
+    <div className="mx-auto w-full max-w-3xl px-5 pb-2">
+      {queue.length > 0 && (
+        <QueuedMessages
+          queue={queue}
+          waiting={!active}
+          onEdit={takeBack}
+          onDelete={({ id }) => void call((client) => client('UnqueueMessage', { threadId, id }))}
+          onSend={() => void call((client) => client('SendQueued', { threadId }))}
+        />
+      )}
+      <div className="flex items-end gap-2">
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: pasting does the same with the keyboard. */}
+        <div
+          className={`relative flex min-w-0 flex-1 flex-col rounded-lg border bg-panel outline-offset-1 outline-accent has-[textarea:focus-visible]:outline-2 ${over ? 'border-accent' : 'border-line'}`}
+          onDragOver={(event) => {
+            if (!hasImage(event.dataTransfer)) return
+            event.preventDefault()
+            setOver(true)
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(event) => {
+            setOver(false)
+            const files = filesIn(event.dataTransfer)
+            if (files.length === 0) return
+            event.preventDefault()
+            void addImages(files)
+          }}
+        >
+          <CompletionMenu
+            id={menu}
+            label={completing.label}
+            completions={completions}
+            marked={marked}
+            note={completing.note}
+            onMark={setMoved}
+            onChoose={choose}
+          />
+          {(images.length > 0 || adding > 0) && (
+            <ul aria-label="Images" className="flex flex-wrap gap-2 px-3 pt-3">
+              {images.map((id, at) => (
+                <li key={id} className="relative">
+                  <Picture threadId={threadId} id={id} className="size-16" />
+                  <span className="absolute right-0.5 bottom-0.5 flex rounded bg-panel">
+                    <IconButton icon="trash" label="Remove image" onClick={() => setImages(images.toSpliced(at, 1))} />
+                  </span>
+                </li>
+              ))}
+              {adding > 0 && (
+                <li role="status" className="grid size-16 place-items-center text-xs text-muted">
+                  Adding…
+                </li>
+              )}
+            </ul>
+          )}
+          <textarea
+            ref={input}
+            aria-label="Message"
+            aria-autocomplete="list"
+            aria-controls={completions.length > 0 ? menu : undefined}
+            aria-activedescendant={choice && `${menu}-${marked}`}
+            placeholder={`Ask ${PROVIDER_NAMES[provider]} to do something`}
+            className="field-sizing-content max-h-60 min-h-10.5 resize-none rounded-lg bg-transparent px-3 py-2.5"
+            // The whole box shows it.
+            style={{ outline: 'none' }}
+            value={text}
+            onChange={({ target }) => change(target.value, target.selectionStart)}
+            onSelect={({ currentTarget }) => setCaret(currentTarget.selectionStart)}
+            onPaste={(event) => {
+              const files = filesIn(event.clipboardData)
+              if (files.length === 0) return
+              event.preventDefault()
+              void addImages(files)
+            }}
+            onKeyDown={onKeyDown}
+            onBlur={() => setClosed(true)}
+          />
+        </div>
+        {active && (
+          <button
+            type="button"
+            className="h-11 rounded-lg border border-line px-4 hover:bg-panel"
+            title="Stop (Esc twice)"
+            onClick={props.onStop}
+          >
+            Stop
+          </button>
+        )}
+        {(!active || !isEmpty) && (
+          <button
+            type="button"
+            disabled={blocked}
+            className="h-11 rounded-lg bg-accent px-4 text-bg disabled:opacity-40"
+            title={active ? 'Send when the agent is done (⌘↵ stops it and sends now)' : undefined}
+            onClick={() => void send(false)}
+          >
+            {active ? 'Queue' : 'Send'}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}

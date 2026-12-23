@@ -1,0 +1,304 @@
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { Item, ItemContent } from '../../src/shared/domain.ts'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const box = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
+const button = ({ page }: Hearthside, name: string) => page.getByRole('button', { name, exact: true })
+const queue = ({ page }: Hearthside) => page.getByRole('list', { name: 'Queue' }).getByRole('listitem')
+
+test('queue messages while the agent works, and change or drop them', async ({ hearthside }) => {
+  const message = box(hearthside)
+  await hearthside.send('slow start')
+  await expect(button(hearthside, 'Stop')).toBeVisible()
+  await expect(button(hearthside, 'Queue')).toBeHidden()
+  for (const text of ['first', 'second']) await hearthside.send(text)
+  await expect(queue(hearthside)).toHaveText(['first', 'second'])
+  await expect(hearthside.transcript()).toContainText('Echo: second')
+  await expect(hearthside.transcript()).toHaveText(
+    /slow start.*Done at last.*first.*Echo: first.*second.*Echo: second/s,
+  )
+  await expect(queue(hearthside)).toHaveCount(0)
+
+  await hearthside.send('wait for it')
+  for (const text of ['one', 'two', 'three']) await hearthside.send(text)
+  await message.fill('and more')
+  await expect(button(hearthside, 'Stop')).toBeVisible()
+  await expect(button(hearthside, 'Queue')).toBeVisible()
+  await queue(hearthside).nth(1).getByRole('button', { name: 'Edit' }).click()
+  await expect(message).toHaveValue('two\n\nand more')
+  await expect(message).toBeFocused()
+  await queue(hearthside).nth(1).getByRole('button', { name: 'Delete' }).click()
+  await expect(queue(hearthside)).toHaveText(['one'])
+
+  // Once does nothing.
+  await message.press('Escape')
+  await hearthside.page.waitForTimeout(1_100)
+  await message.press('Escape')
+  await expect(button(hearthside, 'Stop')).toBeVisible()
+  await message.press('Escape')
+  await expect(button(hearthside, 'Stop')).toBeHidden()
+  await expect(queue(hearthside)).toHaveText(['oneSend queued'])
+
+  await hearthside.restart()
+  await expect(queue(hearthside)).toHaveText(['oneSend queued'])
+  await expect(hearthside.transcript()).not.toContainText('Echo: one')
+  await button(hearthside, 'Send queued').click()
+  await expect(hearthside.transcript()).toContainText('echo: one')
+  await expect(queue(hearthside)).toHaveCount(0)
+})
+
+test('send at once with ⌘Enter, and bring back the last message with ⌘↑', async ({ hearthside }) => {
+  const message = box(hearthside)
+  await hearthside.send('wait for it')
+  await hearthside.send('later')
+  await message.fill('urgent')
+  await message.press('Meta+Enter')
+  await expect(hearthside.transcript()).toHaveText(/wait for it.*urgent.*Echo: urgent.*later.*Echo: later/s)
+  await expect(message).toHaveValue('')
+  await message.press('Meta+ArrowUp')
+  await expect(message).toHaveValue('later')
+  await message.fill('also when idle')
+  await message.press('Meta+Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: also when idle')
+  await hearthside.send('wait again')
+  await hearthside.send('queued')
+  await expect(queue(hearthside)).toHaveCount(1)
+  await message.press('Meta+ArrowUp')
+  await expect(message).toHaveValue('queued')
+  await expect(queue(hearthside)).toHaveCount(0)
+})
+
+test('name a file with @', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = box(hearthside)
+  const files = page.getByRole('listbox', { name: 'Files' }).getByRole('option')
+  for (const path of ['src/price.ts', 'src/prices/list.ts', 'docs/my notes.md']) hearthside.write(path, '')
+  await message.pressSequentially('see @price')
+  await expect(files).toHaveText(['price.tssrc/', 'list.tssrc/prices/'])
+  await message.press('Enter')
+  await expect(message).toHaveValue('see src/price.ts ')
+  await message.pressSequentially('and @notes')
+  await files.first().click()
+  await expect(message).toHaveValue('see src/price.ts and "docs/my notes.md" ')
+  await expect(message).toBeFocused()
+
+  // Also in the middle, and Escape leaves it alone.
+  await message.fill('now')
+  await message.press('Home')
+  await message.pressSequentially('@READ')
+  await expect(files).toHaveText(['README.md'])
+  await message.press('Escape')
+  await expect(files).toHaveCount(0)
+  await message.press('Backspace')
+  await message.press('Tab')
+  await expect(message).toHaveValue('README.md now')
+  await message.pressSequentially('x')
+  await expect(message).toHaveValue('README.md xnow')
+  await message.fill('me@example.com')
+  await expect(files).toHaveCount(0)
+  await message.press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: me@example.com')
+})
+
+/** Pastes or drops a picture that the page draws. */
+const give = ({ page }: Hearthside, how: 'paste' | 'drop', width: number, type = 'image/png') =>
+  box({ page } as Hearthside).evaluate(
+    async (element, { how, type, width }) => {
+      const canvas = new OffscreenCanvas(width, width / 2)
+      const context = canvas.getContext('2d')
+      if (!context) return
+      context.fillStyle = 'teal'
+      context.fillRect(0, 0, width, width)
+      context.fillStyle = 'gold'
+      context.fillRect(width / 4, width / 8, width / 2, width / 4)
+      const data = new DataTransfer()
+      data.items.add(new File([await canvas.convertToBlob({ type: 'image/png' })], 'a.png', { type }))
+      const options = { bubbles: true, cancelable: true }
+      element.dispatchEvent(
+        how === 'paste'
+          ? new ClipboardEvent('paste', { ...options, clipboardData: data })
+          : new DragEvent('drop', { ...options, dataTransfer: data }),
+      )
+    },
+    { how, type, width },
+  )
+
+test('send images', async ({ hearthside }) => {
+  const images = () => hearthside.page.getByRole('list', { name: 'Images' }).getByRole('listitem')
+  await give(hearthside, 'paste', 400)
+  await expect(images()).toHaveCount(1)
+  await give(hearthside, 'drop', 3_000)
+  await expect(images()).toHaveCount(2)
+  const widths = () =>
+    images()
+      .locator('img')
+      .evaluateAll((all) => all.map((image) => (image as HTMLImageElement).naturalWidth))
+  await expect.poll(widths).toEqual([400, 2_000])
+  await give(hearthside, 'paste', 100, 'image/tiff')
+  await expect(hearthside.page.getByRole('alert')).toContainText('Only PNG, JPEG, GIF and WebP')
+  await button(hearthside, 'Dismiss').click()
+
+  await hearthside.restart()
+  await expect(images()).toHaveCount(2)
+  await images().first().getByRole('button', { name: 'Remove image' }).click()
+  await expect.poll(widths).toEqual([2_000])
+  await box(hearthside).press('Enter')
+  await expect(images()).toHaveCount(0)
+  await expect(hearthside.transcript()).toContainText('[images: 1]')
+  await hearthside.transcript().getByRole('button', { name: 'Enlarge image' }).click()
+  const large = hearthside.page.getByRole('dialog', { name: 'Image' })
+  await expect(large.locator('img')).toBeVisible()
+  await hearthside.page.keyboard.press('Escape')
+  await expect(large).toBeHidden()
+})
+
+test('read what the agent did', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  await hearthside.app.evaluate(({ clipboard }) => {
+    const own = globalThis as { copied?: string }
+    clipboard.writeText = async (text) => {
+      own.copied = text
+    }
+  })
+  const copied = () => hearthside.app.evaluate(() => (globalThis as { copied?: string }).copied)
+  await hearthside.send('some code\n\n```ts\nconst price = "10" // euro\n```\n\nand a **bold** `word`.')
+  await expect(log.locator('.tok-keyword')).toHaveText('const')
+  await log.getByRole('button', { name: 'Copy code' }).click()
+  await expect(log.getByRole('button', { name: 'Copied' })).toBeVisible()
+  expect(await copied()).toBe('const price = "10" // euro')
+  await log.getByRole('button', { name: 'Copy text' }).last().click()
+  expect(await copied()).toContain('Echo: some code')
+  await log.getByText('and a bold').hover()
+  await expect(log.locator('time').last()).toHaveCSS('opacity', '1')
+  await expect(log.locator('time').last()).toHaveText(/\d+:\d\d/)
+
+  await hearthside.send('work please')
+  const folded = log.getByText('Ran 1 command, read 1 file')
+  await expect(folded).toBeVisible()
+  await expect(log.getByText('make lint')).toBeVisible()
+  await expect(log.getByText('make test')).toBeVisible()
+  await expect(log.getByText('Read src/price.ts')).toBeHidden()
+  await folded.click()
+  await expect(log.getByText('Read src/price.ts')).toBeVisible()
+  await folded.click()
+  await log.getByText('Changed src/price.ts').click()
+  await expect(log.locator('.text-good', { hasText: '+  cents / 100' })).toBeVisible()
+  await expect(log.locator('.text-bad', { hasText: '-  cents / 10' })).toBeVisible()
+
+  // Once in the transcript, and once above the message box for as long as the turn runs.
+  const plans = page.getByText('2 of 3:')
+  await expect(plans).toHaveCount(2)
+  await plans.last().click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Run the tests' }).last()).toBeVisible()
+  await button(hearthside, 'Stop').click()
+  await expect(plans).toHaveCount(1)
+
+  await page.keyboard.press('Meta+f')
+  const find = page.getByRole('textbox', { name: 'Find in chat' })
+  await expect(find).toBeFocused()
+  await find.fill('hidden needle')
+  await expect(page.getByRole('search')).toContainText('1 of 1')
+  await expect(log.getByText('the hidden needle')).toBeInViewport()
+  const marked = () => page.evaluate(() => [...(CSS.highlights.get('find-now') ?? [])].map(String))
+  expect(await marked()).toEqual(['hidden needle'])
+  await find.fill('a bold word')
+  // In the message and in its echo.
+  await expect(page.getByRole('search')).toContainText('2 of 2')
+  await find.press('Enter')
+  await expect(page.getByRole('search')).toContainText('1 of 2')
+  await find.press('Shift+Enter')
+  await expect(page.getByRole('search')).toContainText('2 of 2')
+  await find.press('Escape')
+  await expect(find).toBeHidden()
+  await expect(box(hearthside)).toBeFocused()
+})
+
+test('stay fast with 5,000 items', async ({ hearthside }) => {
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  const [thread] = db.prepare('SELECT id FROM threads').all()
+  const add = db.prepare('INSERT INTO items (threadId, id, json) VALUES (?, ?, ?)')
+  const contents: ReadonlyArray<(n: number) => ItemContent> = [
+    (n) => ({ _tag: 'UserMessage', text: `question ${n}` }),
+    (n) => ({ _tag: 'Command', command: `make ${n}`, output: 'line\n'.repeat(200) }),
+    (n) => ({ _tag: 'Tool', name: `Read /file-${n}`, input: '{}', output: 'text\n'.repeat(200) }),
+    (n) => ({
+      _tag: 'AgentMessage',
+      text: `# Answer ${n}\n\n${'Some *longer* text with `code`. '.repeat(20)}\n\n- a\n- b\n\n\`\`\`ts\nconst n = ${n}\n\`\`\``,
+    }),
+  ]
+  db.exec('BEGIN')
+  for (let n = 0; n < 5_000; n++) {
+    const id = randomUUID()
+    const content = contents[n % 4]?.(n)
+    add.run(thread?.id ?? null, id, JSON.stringify({ id, status: 'completed', content } as unknown as Item))
+  }
+  db.exec('COMMIT')
+  db.close()
+
+  await hearthside.launch()
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  await page.locator('header h1').waitFor()
+  const start = Date.now()
+  await expect(log.getByText('Answer 4999', { exact: true })).toBeInViewport()
+  const opened = Date.now() - start
+  // Rows far from what is in sight are only as high as they will be.
+  expect(await log.locator('.prose').count()).toBeLessThan(60)
+
+  /** The longest the page was busy while something happened. */
+  const longest = async (action: () => Promise<void>) => {
+    await page.evaluate(() => {
+      const own = window as unknown as { gaps: Array<number>; stop: boolean }
+      own.gaps = []
+      own.stop = false
+      let last = performance.now()
+      const tick = () => {
+        own.gaps.push(performance.now() - last)
+        last = performance.now()
+        if (!own.stop) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+    await action()
+    return page.evaluate(() => {
+      const own = window as unknown as { gaps: Array<number>; stop: boolean }
+      own.stop = true
+      return Math.round(Math.max(...own.gaps))
+    })
+  }
+  const typing = await longest(() => box(hearthside).pressSequentially('hello again'))
+  const sending = await longest(async () => {
+    await box(hearthside).press('Enter')
+    await expect(log).toContainText('echo: hello again')
+  })
+  const scrolling = await longest(async () => {
+    await log.hover()
+    for (let i = 0; i < 20; i++) {
+      await page.mouse.wheel(0, -1_500)
+      await page.waitForTimeout(30)
+    }
+  })
+  const jump = button(hearthside, 'Jump to latest')
+  await expect(jump).toBeVisible()
+  const finding = await longest(async () => {
+    await page.keyboard.press('Meta+f')
+    await page.keyboard.type('question 40')
+    await expect(page.getByRole('search')).toContainText('29 of 29')
+    // To the oldest, far from the end.
+    for (let i = 0; i < 28; i++) await page.keyboard.press('Enter')
+    await expect(log.getByText('question 40', { exact: true })).toBeInViewport()
+  })
+  await page.keyboard.press('Escape')
+  await jump.click()
+  await expect(log.getByText(/echo: hello again/)).toBeInViewport()
+  await expect(jump).toBeHidden()
+  // Generous, as other tests run at the same time.
+  expect(opened).toBeLessThan(3_000)
+  for (const gap of [typing, sending, scrolling, finding]) expect(gap).toBeLessThan(500)
+})

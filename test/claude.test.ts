@@ -219,6 +219,51 @@ describe('Claude items', () => {
   })
 })
 
+describe('Claude’s plan', () => {
+  const call = (id: string, name: string, input: object, value: unknown) => [
+    toolUse(id, name, input),
+    toolResult(id, 'ok', {}, value),
+  ]
+  const create = (id: string, subject: string) =>
+    call(`call-${id}`, 'TaskCreate', { subject, description: 'd' }, { task: { id, subject } })
+  const update = (id: string, status: string) =>
+    call(`${id}-${status}`, 'TaskUpdate', { taskId: id, status }, { success: true, taskId: id, updatedFields: [] })
+  const shown = (events: ReadonlyArray<ProviderEvent>) =>
+    items(events).map(({ content, id }) =>
+      content._tag === 'Plan' ? `${id}: ${content.steps.map(({ status, text }) => `${text} ${status}`)}` : content,
+    )
+
+  it('is one item per turn, whether written at once or task by task', () => {
+    const todo = (id: string, status: string) =>
+      call(id, 'TodoWrite', { todos: [{ content: 'Look', status, activeForm: 'Looking' }] }, {})
+    expect(shown(feed(running, ...todo('a', 'in_progress'), ...todo('b', 'completed')))).toEqual([
+      'a/plan: Look running',
+      'a/plan: Look completed',
+    ])
+    expect(
+      shown(feed(running, ...create('1', 'Look'), ...create('2', 'Fix'), ...update('1', 'in_progress'))).at(-1),
+    ).toBe('call-1/plan: Look running,Fix pending')
+  })
+  it('goes on in the next turn unless it was done', () => {
+    const first = [running, ...create('1', 'Look'), ...create('2', 'Fix'), ...update('1', 'completed'), idle]
+    expect(shown(feed(...first, running, ...update('2', 'completed'))).at(-1)).toBe(
+      '2-completed/plan: Look completed,Fix completed',
+    )
+    expect(
+      shown(feed(...first, running, ...update('2', 'completed'), idle, running, ...create('3', 'New'))).at(-1),
+    ).toBe('call-3/plan: New pending')
+    expect(shown(feed(...first, running, ...update('1', 'deleted'), ...update('2', 'deleted'))).at(-1)).toBe(
+      '1-deleted/plan: ',
+    )
+  })
+  it('shows calls it can’t follow as tools', () => {
+    const [unknown] = items(feed(running, ...update('9', 'completed')))
+    expect(unknown).toMatchObject({ status: 'completed', content: { _tag: 'Tool', name: 'TaskUpdate' } })
+    const [failed] = items(feed(running, toolUse('t', 'TodoWrite', {}), toolResult('t', 'bad', { is_error: true })))
+    expect(failed).toMatchObject({ status: 'failed', content: { _tag: 'Tool', output: 'bad' } })
+  })
+})
+
 describe('Claude requests', () => {
   const ask = (
     name: string,

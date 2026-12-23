@@ -1,0 +1,75 @@
+import { Option, Schema } from 'effect'
+import type { PlanStep } from '../../shared/domain.ts'
+
+const { Array: List, Literals, String: Str, Struct, optionalKey } = Schema
+const Status = Literals(['pending', 'in_progress', 'completed'])
+const TodoWrite = Struct({ todos: List(Struct({ content: Str, status: Status })) })
+const TaskCreate = Struct({ subject: Str })
+const TaskCreated = Struct({ task: Struct({ id: Str }) })
+const TaskUpdate = Struct({
+  taskId: Str,
+  subject: optionalKey(Str),
+  status: optionalKey(Literals([...Status.literals, 'deleted'])),
+})
+const TaskUpdated = Struct({ success: Schema.Literal(true) })
+const TaskList = Struct({ tasks: List(Struct({ id: Str, subject: Str, status: Status })) })
+
+const parse = <A>(schema: Schema.Decoder<A>, value: unknown) =>
+  Schema.decodeUnknownOption(schema)(value).pipe(Option.getOrNull)
+
+const TOOLS = ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList']
+export const isPlanTool = (name: string) => TOOLS.includes(name)
+
+/**
+ * Claude's own list of what it has to do. Older versions write the whole list at once (`TodoWrite`), newer ones one
+ * task at a time, with an id that only the result has.
+ */
+export const makePlan = () => {
+  const steps = new Map<string, { readonly text: string; readonly status: typeof Status.Type }>()
+
+  /** False when it isn't understood, or about a task from before this process, which has only its id here. */
+  const read = (tool: string, input: unknown, result: unknown): boolean => {
+    switch (tool) {
+      case 'TodoWrite': {
+        const list = parse(TodoWrite, input)
+        if (!list) return false
+        steps.clear()
+        for (const [index, { content: text, status }] of list.todos.entries()) steps.set(`${index}`, { text, status })
+        return true
+      }
+      case 'TaskCreate': {
+        const [task, created] = [parse(TaskCreate, input), parse(TaskCreated, result)]
+        if (!task || !created) return false
+        steps.set(created.task.id, { text: task.subject, status: 'pending' })
+        return true
+      }
+      case 'TaskUpdate': {
+        const update = parse(TaskUpdate, input)
+        const step = update && steps.get(update.taskId)
+        if (!step || !parse(TaskUpdated, result)) return false
+        const { status = step.status, subject: text = step.text, taskId } = update
+        if (status === 'deleted') steps.delete(taskId)
+        else steps.set(taskId, { text, status })
+        return true
+      }
+      case 'TaskList': {
+        const list = parse(TaskList, result)
+        if (!list) return false
+        steps.clear()
+        for (const { id, status, subject: text } of list.tasks) steps.set(id, { text, status })
+        return true
+      }
+      default:
+        return false
+    }
+  }
+  return {
+    read,
+    steps: (): ReadonlyArray<PlanStep> =>
+      [...steps.values()].map(({ status, text }) => ({ text, status: status === 'in_progress' ? 'running' : status })),
+    /** A plan that is done has nothing to do with the next one. */
+    forgetFinished: () => {
+      if ([...steps.values()].every(({ status }) => status === 'completed')) steps.clear()
+    },
+  }
+}

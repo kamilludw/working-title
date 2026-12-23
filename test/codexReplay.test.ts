@@ -7,6 +7,7 @@ import * as AppServer from '../src/backend/codex/AppServer.ts'
 import { openSession } from '../src/backend/codex/CodexDriver.ts'
 import { threadParams } from '../src/backend/codex/config.ts'
 import { listModels } from '../src/backend/codex/models.ts'
+import { itemId } from '../src/backend/codex/translate.ts'
 import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { ProviderError, type Session } from '../src/backend/Driver.ts'
@@ -486,6 +487,42 @@ describe('Codex edge cases', () => {
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* settle
       assert.isDefined(closing.pollUnsafe())
+    }),
+  )
+
+  it.effect('gets images as files, and shows its plan in one place', () =>
+    Effect.gen(function* () {
+      const { push, requests, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      yield* session.sendTurn('look', UNSET, [], ['/a.png'])
+      yield* session.sendTurn('', UNSET, [], ['/b.png'])
+      assert.deepStrictEqual(
+        requests('turn/start').map(({ params }) => params?.input),
+        [
+          [
+            { type: 'localImage', path: '/a.png' },
+            { type: 'text', text: 'look', text_elements: [] },
+          ],
+          [{ type: 'localImage', path: '/b.png' }],
+        ],
+      )
+      const plan = (status: string) => ({
+        method: 'turn/plan/updated',
+        params: { threadId: 't', turnId: '1', explanation: null, plan: [{ step: 'Look', status }] },
+      })
+      yield* push(started)
+      yield* push(plan('inProgress'))
+      yield* push(plan('completed'))
+      yield* settle
+      const items = events.flatMap((event) => (event._tag === 'ItemUpdated' ? [event.item] : []))
+      assert.deepStrictEqual(
+        items.map(({ content, id }) => ({ id, steps: content._tag === 'Plan' && content.steps })),
+        (['running', 'completed'] as const).map((status) => ({
+          id: itemId('1', 'plan'),
+          steps: [{ text: 'Look', status }],
+        })),
+      )
     }),
   )
 

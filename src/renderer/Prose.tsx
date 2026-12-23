@@ -1,0 +1,53 @@
+import Markdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { CodeBlock } from './CodeBlock.tsx'
+import { FileLink } from './files/FileLink.tsx'
+
+const plugins = [remarkGfm]
+/** The path in a link, without `#a-heading`. GitHub's `#L12` is a line. */
+const decoded = (href: string) => {
+  const path = href.replace(/#L(\d+).*$/, ':$1').replace(/#.*$/, '')
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    return path
+  }
+}
+const components: Components = {
+  // Opened by the main process in the user's browser.
+  a: ({ children, href = '' }) =>
+    /^(https?|mailto):/.test(href) ? (
+      <a href={href} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    ) : (
+      <FileLink text={decoded(href)}>{children}</FileLink>
+    ),
+  // Only code in a line: `pre` draws the blocks.
+  code: ({ children }) =>
+    typeof children === 'string' ? (
+      <FileLink text={children}>
+        <code>{children}</code>
+      </FileLink>
+    ) : (
+      <code>{children}</code>
+    ),
+  // Loading a remote image would tell its server that, and when, the user read this.
+  img: ({ alt }) => <span>[image: {alt}]</span>,
+  pre: ({ children, node }) => {
+    const [code] = node?.children ?? []
+    if (code?.type !== 'element' || code.tagName !== 'code') return <pre>{children}</pre>
+    const text = code.children.map((child) => (child.type === 'text' ? child.value : '')).join('')
+    const [name = ''] = [code.properties.className].flat()
+    return <CodeBlock language={String(name).replace(/^language-/, '')} code={text.replace(/\n$/, '')} />
+  },
+}
+
+/** What an agent writes. */
+export const Prose = ({ text }: { readonly text: string }) => (
+  <div className="prose">
+    <Markdown remarkPlugins={plugins} components={components}>
+      {text}
+    </Markdown>
+  </div>
+)

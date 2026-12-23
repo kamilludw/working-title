@@ -8,7 +8,7 @@ import { Backend } from '../backend.ts'
 import { messageOf } from '../call.ts'
 import { useAppCommands } from '../commands.ts'
 import { loadLanguage } from '../editor.ts'
-import { Prose } from '../ItemView.tsx'
+import { Prose } from '../Prose.tsx'
 import { withLanguage } from './buffer.ts'
 import { LinkBase } from './FileLink.tsx'
 import { bufferAtom, folderAtom, goToAtom, isOpenAtom, previewAtom, theirsAtom } from './state.ts'
@@ -74,7 +74,7 @@ const Preview = ({ file, path }: { readonly file: string; readonly path: string 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [&_h1]:text-xl [&_h2]:text-lg">
       <LinkBase value={parentOf(path)}>
-        <Prose>{text}</Prose>
+        <Prose text={text} />
       </LinkBase>
     </div>
   )

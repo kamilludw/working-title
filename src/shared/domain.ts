@@ -148,6 +148,22 @@ export type Place = typeof Place.Type
 /** A thread's title until its first message or the user gives it one. */
 export const NEW_THREAD = 'New thread'
 
+/** The name of a file that the app made for an image. */
+export const ImageId = Schema.String.check(Schema.isPattern(/^[0-9a-f-]{36}\.(png|jpg|gif|webp)$/)).pipe(
+  Schema.brand('ImageId'),
+)
+export type ImageId = typeof ImageId.Type
+
+/** What the user says to the agent. */
+export const Message = Schema.Struct({ text: Schema.String, images: Schema.Array(ImageId) })
+export type Message = typeof Message.Type
+
+export const QueuedId = Schema.String.pipe(Schema.brand('QueuedId'))
+export type QueuedId = typeof QueuedId.Type
+/** A message that is sent when the turn ends. */
+export const QueuedMessage = Schema.Struct({ id: QueuedId, ...Message.fields })
+export type QueuedMessage = typeof QueuedMessage.Type
+
 export const Thread = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -162,6 +178,8 @@ export const Thread = Schema.Struct({
   context: Schema.NullOr(ContextUse),
   /** Null when it works in the project's folder. */
   worktree: Schema.NullOr(Worktree),
+  /** In the order they are sent. While the thread is idle they wait for the user. */
+  queue: Schema.Array(QueuedMessage),
   title: Schema.String,
   state: ThreadState,
 })
@@ -185,13 +203,21 @@ export const PathChange = Schema.Struct({
 export type PathChange = typeof PathChange.Type
 export const FileChange = Schema.Struct({ ...PathChange.fields, diff: Schema.String })
 
+export const PlanStep = Schema.Struct({
+  text: Schema.String,
+  status: Schema.Literals(['pending', 'running', 'completed']),
+})
+export type PlanStep = typeof PlanStep.Type
+
 export const ItemContent = Schema.Union([
-  Schema.TaggedStruct('UserMessage', { text: Schema.String }),
+  Schema.TaggedStruct('UserMessage', { text: Schema.String, images: Schema.optionalKey(Schema.Array(ImageId)) }),
   Schema.TaggedStruct('AgentMessage', { text: Schema.String }),
   Schema.TaggedStruct('Reasoning', { text: Schema.String }),
   Schema.TaggedStruct('Command', { command: Schema.String, output: Schema.String }),
   Schema.TaggedStruct('FileChange', { changes: Schema.Array(FileChange) }),
   Schema.TaggedStruct('Tool', { name: Schema.String, input: Schema.String, output: Schema.String }),
+  /** Runs for as long as its turn. */
+  Schema.TaggedStruct('Plan', { steps: Schema.Array(PlanStep) }),
   Schema.TaggedStruct('Notice', { text: Schema.String }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {
@@ -201,7 +227,13 @@ export const ItemContent = Schema.Union([
 ])
 export type ItemContent = typeof ItemContent.Type
 
-export const Item = Schema.Struct({ id: ItemId, status: ItemStatus, content: ItemContent })
+export const Item = Schema.Struct({
+  id: ItemId,
+  status: ItemStatus,
+  content: ItemContent,
+  /** When it began, as `Date.now()`. Old items don't have it. */
+  at: Schema.optionalKey(Schema.Number),
+})
 export type Item = typeof Item.Type
 
 export const Decision = Schema.Literals(['accept', 'acceptForSession', 'decline'])

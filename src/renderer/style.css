@@ -168,3 +168,41 @@ body {
     text-align: left;
   }
 }
+
+.tok-comment,
+.tok-meta {
+  color: var(--muted);
+}
+.tok-keyword,
+.tok-operator {
+  color: var(--code-keyword);
+}
+.tok-string,
+.tok-string2,
+.tok-inserted {
+  color: var(--good);
+}
+.tok-number,
+.tok-bool,
+.tok-atom,
+.tok-literal {
+  color: var(--warn);
+}
+.tok-typeName,
+.tok-className,
+.tok-namespace,
+.tok-propertyName,
+.tok-labelName {
+  color: var(--code-type);
+}
+.tok-deleted,
+.tok-invalid {
+  color: var(--bad);
+}
+
+::highlight(find) {
+  background: light-dark(#ffe9a8, #5c4a12);
+}
+::highlight(find-now) {
+  background: light-dark(#ffb84d, #b3780a);
+}

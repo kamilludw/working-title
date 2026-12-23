@@ -3,7 +3,7 @@ import { Effect, Layer, Stream } from 'effect'
 import { AsyncResult, Atom, AtomRpc } from 'effect/reactivity'
 import { RpcClient } from 'effect/rpc'
 import type { Bridge } from '../preload/index.ts'
-import type { AccountId, ProjectId, ThreadId } from '../shared/domain.ts'
+import type { AccountId, ImageId, Place, ProjectId, ThreadId } from '../shared/domain.ts'
 import type { SharedDoc } from '../shared/rpc/context.ts'
 import { BackendRpc } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
@@ -57,6 +57,24 @@ export const modelsAtom = Atom.family((of: { readonly projectId: ProjectId; read
 /** Kept, so that the menu opens at once the next time. */
 export const skillsAtom = Atom.family((of: { readonly projectId: ProjectId; readonly accountId: AccountId }) =>
   Backend.runtime.atom(Backend.use((client) => client('ListSkills', of))).pipe(Atom.keepAlive),
+)
+/** Kept for a while, so that the next `@` has its files at once. */
+export const filesAtom = Atom.family((place: Place) =>
+  Backend.runtime
+    .atom(
+      Backend.use((client) =>
+        client('ListFiles', { place }).pipe(Effect.map((files) => files.split('\0').filter(Boolean))),
+      ),
+    )
+    .pipe(Atom.setIdleTTL('10 minutes')),
+)
+/** An image of a message, as something the page may show. */
+export const imageAtom = Atom.family((threadId: ThreadId) =>
+  Atom.family((id: ImageId) =>
+    Backend.runtime
+      .atom(Backend.use((client) => client('ReadImage', { threadId, id })))
+      .pipe(Atom.setIdleTTL('1 minute')),
+  ),
 )
 /** The models of every account in a project. */
 export const catalogsAtom = Atom.family((projectId: ProjectId) =>

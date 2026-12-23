@@ -1,22 +1,22 @@
 import { useAtomSet } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { useState } from 'react'
-import type { ItemId, PathChange, ThreadId } from '../shared/domain.ts'
+import type { ItemId, Message, PathChange, ThreadId } from '../shared/domain.ts'
 import { useCall } from './call.ts'
 import { IconButton } from './Icon.tsx'
 import { draftsAtom, openedAtom } from './ui.ts'
 
 const VERBS: Record<PathChange['kind'], string> = { add: 'comes back', delete: 'goes', update: 'changes back' }
 
-/** Going back to a message: its files, or in a new thread. `text` is null for an earlier restore, which can only be undone. */
+/** Going back to a message: its files, or in a new thread. `message` is null for an earlier restore, which can only be undone. */
 export const MessageActions = (props: {
   readonly threadId: ThreadId
   readonly itemId: ItemId
-  readonly text: string | null
+  readonly message: Message | null
   /** While an agent works, its files are not to be touched. */
   readonly working: boolean
 }) => {
-  const { itemId, text, threadId, working } = props
+  const { itemId, message, threadId, working } = props
   const call = useCall()
   const open = useAtomSet(openedAtom)
   const setDraft = useAtomSet(draftsAtom)
@@ -32,7 +32,7 @@ export const MessageActions = (props: {
       client('ForkThread', at).pipe(
         Effect.tap(({ id }) =>
           Effect.sync(() => {
-            setDraft({ id, text: text ?? '' })
+            if (message) setDraft({ id, message })
             open(id)
           }),
         ),
@@ -43,11 +43,11 @@ export const MessageActions = (props: {
       <span className="flex shrink-0 text-muted">
         <IconButton
           icon="undo"
-          label={text === null ? 'Undo this' : 'Put the files back to how they were here'}
+          label={message === null ? 'Undo this' : 'Put the files back to how they were here'}
           disabled={working}
           onClick={() => void preview()}
         />
-        {text !== null && <IconButton icon="fork" label="New thread from here" onClick={() => void fork()} />}
+        {message !== null && <IconButton icon="fork" label="New thread from here" onClick={() => void fork()} />}
       </span>
       {changes && (
         <section aria-label="Put files back" className="w-full space-y-2 rounded-lg border border-line p-3">
