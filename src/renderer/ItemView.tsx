@@ -70,8 +70,8 @@ export const ItemView = memo(
         return (
           <div className="flex flex-wrap items-center gap-1 text-muted">
             <p title={content.changes.map(({ path }) => path).join('\n')}>
-              Put {content.changes.length === 1 ? '1 file' : `${content.changes.length} files`} back as before “
-              {content.to}”
+              Put {content.changes.length === 1 ? '1 file' : `${content.changes.length} files`}{' '}
+              {content.to === null ? 'back again' : `back as before “${content.to}”`}
             </p>
             <MessageActions threadId={threadId} itemId={item.id} text={null} working={working} />
           </div>

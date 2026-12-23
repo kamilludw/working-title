@@ -22,6 +22,7 @@ test('put files back, undo that, and start a new thread from an earlier message'
   await page.getByRole('button', { name: 'Undo this' }).click()
   await question.getByRole('button', { name: 'Put back 1 file' }).click()
   await expect.poll(() => readFileSync(file, 'utf8')).toBe('write a.txt second')
+  await expect(hearthside.transcript()).toContainText('Put 1 file back again')
   await undo.first().click()
   await expect(question).toContainText('a.txtgoes')
   await question.getByRole('button', { name: 'Put back 1 file' }).click()
