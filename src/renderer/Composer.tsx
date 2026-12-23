@@ -32,6 +32,12 @@ const filesIn = (data: DataTransfer) => [...data.files].filter(({ type }) => typ
 const hasImage = (data: DataTransfer) =>
   [...data.items].some(({ kind, type }) => kind === 'file' && type.startsWith('image/'))
 
+/** A table from a spreadsheet comes with a picture of it. The name of a copied file is no more than that. */
+const isText = (data: DataTransfer) => {
+  const text = data.getData('text/plain')
+  return text !== '' && !filesIn(data).some(({ name }) => text.includes(name))
+}
+
 /** How soon a second Escape has to follow, in milliseconds. */
 const TWICE = 1_000
 
@@ -135,10 +141,14 @@ export const Composer = (props: {
     setImages((before) => [...before, ...added])
     setAdding((n) => n - files.length)
   }
-  /** Adds an earlier message to what is in the box, if anything. */
+  /** Adds an earlier message to what is in the box by then, if anything. */
   const edit = (message: Message) => {
-    put([message.text, text].filter(Boolean).join('\n\n'), message.text.length)
-    setImages([...message.images, ...images])
+    setImages((added) => [...message.images, ...added])
+    input.current?.focus()
+    if (message.text === '') return
+    setText((typed) => [message.text, typed].filter(Boolean).join('\n\n'))
+    setCaret(message.text.length)
+    nextCaret.current = message.text.length
   }
   const takeBack = async (message: QueuedMessage) => {
     if (await call((client) => client('UnqueueMessage', { threadId, id: message.id }))) edit(message)
@@ -252,7 +262,7 @@ export const Composer = (props: {
             onSelect={({ currentTarget }) => setCaret(currentTarget.selectionStart)}
             onPaste={(event) => {
               const files = filesIn(event.clipboardData)
-              if (files.length === 0) return
+              if (files.length === 0 || isText(event.clipboardData)) return
               event.preventDefault()
               void addImages(files)
             }}

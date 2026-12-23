@@ -1185,8 +1185,12 @@ describe('Messages', () => {
       yield* threads.sendTurn(id, 'a')
       yield* threads.queueMessage(id, say('b'), 'now')
       yield* Deferred.succeed(ready, undefined)
+      yield* Effect.sleep('30 millis')
+      // The agent still has to know what came before.
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt'])
+      yield* emit(ended)
       yield* stateIs(threads, id, 'Running')
-      assert.deepStrictEqual(turnsIn(calls), ['turn b'])
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt', 'turn b'])
 
       yield* threads.queueMessage(id, say('later'), 'afterTurn')
       yield* threads.queueMessage(id, say('c'), 'now')
@@ -1194,7 +1198,7 @@ describe('Messages', () => {
       assert.deepStrictEqual(yield* queued(threads, id), ['c', 'd', 'later'])
       yield* crash()
       yield* Effect.sleep('30 millis')
-      assert.deepStrictEqual(turnsIn(calls), ['turn b', 'interrupt', 'turn c'])
+      assert.deepStrictEqual(turnsIn(calls).slice(2), ['turn b', 'interrupt', 'turn c'])
       yield* emit(ended)
       yield* Effect.sleep('30 millis')
       assert.deepStrictEqual(yield* queued(threads, id), ['later'])

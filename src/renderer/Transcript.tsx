@@ -193,6 +193,8 @@ export const Transcript = ({
           onStep={(step) => setAt((at + step + matches.length) % matches.length)}
           onClose={() => {
             setQuery(null)
+            // It may have ended where the newest is.
+            onScroll()
             onFound()
           }}
         />

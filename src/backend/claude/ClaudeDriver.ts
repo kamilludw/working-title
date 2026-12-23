@@ -141,8 +141,10 @@ export const openSession = Effect.fnUntraced(function* (
         )
         sent = true
         stopWanted = false
-        // Apart, because Claude only runs a `/command` at the start of a block. An empty block is an error.
-        const texts = [...before, text].filter(Boolean).map((text) => ({ type: 'text' as const, text }))
+        // Apart, because Claude only runs a `/command` at the start of a block. A blank block is an error.
+        const texts = [...before, text]
+          .filter((text) => text.trim() !== '')
+          .map((text) => ({ type: 'text' as const, text }))
         const content = before.length + pictures.length === 0 ? text : [...pictures, ...texts]
         const message = { role: 'user', content } as const
         yield* Queue.offer(input, { type: 'user', message, parent_tool_use_id: null })

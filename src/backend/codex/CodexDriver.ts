@@ -142,8 +142,8 @@ export const openSession = Effect.fnUntraced(function* (
         const input = [
           ...[...(introduced ? [] : intro), ...before].map((text) => ({ type: 'text', text, text_elements: [] })),
           ...images.map((path) => ({ type: 'localImage', path })),
-          // Codex refuses an empty text.
-          ...(text === '' ? [] : yield* messageInput(server, params.cwd, text)),
+          // A blank text says nothing, and Codex refuses an empty one.
+          ...(text.trim() === '' ? [] : yield* messageInput(server, params.cwd, text)),
         ]
         open = true
         yield* server
