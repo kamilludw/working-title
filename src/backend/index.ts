@@ -18,6 +18,7 @@ import { Memory } from './Memory.ts'
 import { readProjectContext } from './projectContext.ts'
 import { Store } from './Store.ts'
 import { Threads } from './Threads.ts'
+import { terminalHandlers } from './terminal/terminals.ts'
 
 /** Electron's Node-side port has the web `MessagePort`'s behaviour but an EventEmitter's interface. */
 const toWebPort = (port: MessagePortMain) => {
@@ -45,6 +46,7 @@ const handlers = BackendRpc.toLayer(
     const accounts = yield* Accounts
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     return {
+      ...(yield* terminalHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),

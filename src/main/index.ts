@@ -278,6 +278,19 @@ ipcMain.handle('confirm-remove-account', async (event, name: string) => {
   return response === 0
 })
 
+ipcMain.handle('confirm-stop', async (event, program: string) => {
+  if (!isOurs(event) || !window) return false
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'question',
+    message: `Stop “${program}”?`,
+    detail: 'It is still running in this terminal.',
+    buttons: ['Stop', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
 ipcMain.handle('copy', (event, text: string) => {
   if (isOurs(event)) clipboard.writeText(text)
 })

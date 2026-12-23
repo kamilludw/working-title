@@ -1,3 +1,197 @@
-import type { Place } from '../shared/domain.ts'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Exit } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import type { Place, ThreadId } from '../shared/domain.ts'
+import type { Terminal, TerminalId } from '../shared/rpc/terminal.ts'
+import { Icon, IconButton } from './Icon.tsx'
+import {
+  activeAtom,
+  commandsOpenAtom,
+  focusAtom,
+  terminalsAtom,
+  useOpenTerminal,
+  useRun,
+  useToggleTerminal,
+} from './terminal/state.ts'
+import { inCodeBlock } from './terminal/text.ts'
+import { type TerminalView, viewOf } from './terminal/view.ts'
+import { draftAtom, terminalTallAtom } from './ui.ts'
 
-export const TerminalPanel = (_: { readonly place: Place }) => <p className="p-5 text-muted">Not there yet.</p>
+const focusMessage = () => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus()
+
+const State = ({ command, state }: Terminal) => {
+  if (command === null) return <Icon name="terminal" />
+  if (state._tag === 'Running')
+    return (
+      <span className="grid size-3.5 place-items-center">
+        <span className="size-1.5 rounded-full bg-accent motion-safe:animate-pulse" />
+        <span className="sr-only">Running</span>
+      </span>
+    )
+  return (
+    <>
+      <Icon name={state.code === 0 ? 'check' : 'alert'} className={state.code === 0 ? 'text-accent' : 'text-bad'} />
+      <span className="sr-only">{state.code === 0 ? 'Succeeded' : 'Failed'}</span>
+    </>
+  )
+}
+
+const SendToChat = (props: {
+  readonly threadId: ThreadId
+  readonly view: TerminalView
+  readonly selection: string
+}) => {
+  const setDraft = useAtomSet(draftAtom(props.threadId))
+  const setTall = useAtomSet(terminalTallAtom)
+  return (
+    <button
+      type="button"
+      className="absolute top-2 right-5 z-10 rounded-md border border-line bg-panel px-2 py-1 text-xs shadow-md hover:bg-line"
+      // Keeps the selection.
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => {
+        setDraft((draft) => `${draft.trim() === '' ? '' : `${draft.trimEnd()}\n\n`}${inCodeBlock(props.selection)}`)
+        props.view.clearSelection()
+        setTall(false)
+        // The chat may have been hidden until now.
+        setTimeout(focusMessage)
+      }}
+    >
+      Send to chat
+    </button>
+  )
+}
+
+const Screen = ({ threadId, view }: { readonly view: TerminalView; readonly threadId: ThreadId | null }) => {
+  const container = useRef<HTMLDivElement>(null)
+  const selection = useSyncExternalStore(view.onSelection, view.selection)
+  useLayoutEffect(() => (container.current ? view.attach(container.current) : undefined), [view])
+  return (
+    <div className="relative min-h-0 flex-1 py-2 pl-3">
+      <div ref={container} className="size-full" />
+      {threadId !== null && selection.trim() !== '' && (
+        <SendToChat threadId={threadId} view={view} selection={selection} />
+      )}
+    </div>
+  )
+}
+
+export const TerminalPanel = ({ place }: { readonly place: Place }) => {
+  const result = useAtomValue(terminalsAtom)
+  const [activeId, setActive] = useAtom(activeAtom(place))
+  const [focus, setFocus] = useAtom(focusAtom)
+  const [tall, setTall] = useAtom(terminalTallAtom)
+  const setChoosing = useAtomSet(commandsOpenAtom)
+  const run = useRun()
+  const toggle = useToggleTerminal()
+  const open = useOpenTerminal(place)
+  const opening = useRef(false)
+
+  const loaded = AsyncResult.isSuccess(result)
+  const terminals = loaded
+    ? result.value.filter((one) => one.place.projectId === place.projectId && one.place.threadId === place.threadId)
+    : []
+  const active = terminals.find(({ id }) => id === activeId) ?? terminals.at(-1)
+  const view = active && viewOf(active.id, run)
+
+  useEffect(() => focusMessage, [])
+
+  useEffect(() => {
+    if (focus === null || !loaded) return
+    if (focus !== 'any' && focus !== active?.id) return
+    setFocus(null)
+    if (view) return view.focus()
+    if (opening.current) return
+    opening.current = true
+    void open(null).finally(() => {
+      opening.current = false
+    })
+  }, [focus, loaded, active?.id])
+
+  const shown = useRef({ place, active })
+  useEffect(() => {
+    const { active: before, place: placeBefore } = shown.current
+    shown.current = { place, active }
+    if (!before || placeBefore !== place || terminals.some(({ id }) => id === before.id)) return
+    // The user, or its program, ended the one that was shown.
+    if (!view) toggle(false)
+    else if (document.activeElement === document.body) view.focus()
+  }, [place, active?.id])
+
+  /** Resolves to what still runs in it, if that was a reason not to. */
+  const closeUnless = async (terminalId: TerminalId, ask: boolean) => {
+    const exit = await run((client) => client('CloseTerminal', { terminalId, ask }))
+    return Exit.isSuccess(exit) && typeof exit.value === 'string' ? exit.value : null
+  }
+  const close = async (terminal: Terminal) => {
+    const at = terminals.indexOf(terminal)
+    const neighbour = terminals[at + 1] ?? terminals[at - 1]
+    const program = await closeUnless(terminal.id, true)
+    if (program !== null) {
+      if (!(await window.bridge.confirmStop(program))) return
+      await closeUnless(terminal.id, false)
+    }
+    if (terminal === active && neighbour) setActive(neighbour.id)
+  }
+
+  return (
+    <section
+      aria-label="Terminal"
+      className={`flex shrink-0 flex-col border-t border-line ${tall ? 'h-full' : 'h-[35%]'}`}
+    >
+      <header className={`flex shrink-0 items-center border-b border-line pr-3 pl-2 ${tall ? 'drag h-11' : 'h-9'}`}>
+        <div role="tablist" aria-label="Terminals" className="flex min-w-0 overflow-x-auto text-xs">
+          {terminals.map((terminal) => (
+            <div
+              key={terminal.id}
+              className={`flex shrink-0 items-center rounded ${terminal === active ? 'bg-line' : 'text-muted hover:text-text'}`}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={terminal === active}
+                className="flex items-center gap-1.5 py-1 pl-2"
+                title={terminal.command?.folder || undefined}
+                onClick={() => {
+                  setActive(terminal.id)
+                  setFocus(terminal.id)
+                }}
+              >
+                <State {...terminal} />
+                <span className="max-w-40 truncate">{terminal.name}</span>
+              </button>
+              <IconButton icon="close" label={`Close ${terminal.name}`} onClick={() => void close(terminal)} />
+            </div>
+          ))}
+        </div>
+        <IconButton icon="plus" label="New terminal" title="New terminal ⌘⇧J" onClick={() => void open(null)} />
+        <IconButton icon="play" label="Run a project command" onClick={() => setChoosing(true)} />
+        {active?.command && active.state._tag === 'Ended' && (
+          <IconButton icon="retry" label="Run again" onClick={() => void open(active.command)} />
+        )}
+        <span className="flex-1" />
+        <IconButton
+          icon={tall ? 'shrink' : 'expand'}
+          label={tall ? 'Show the chat too' : 'Fill the window'}
+          onClick={() => {
+            setTall(!tall)
+            setFocus('any')
+          }}
+        />
+        <IconButton icon="close" label="Hide the terminal" title="Hide the terminal ⌘J" onClick={() => toggle(false)} />
+      </header>
+      {view ? (
+        <Screen key={active.id} view={view} threadId={place.threadId} />
+      ) : (
+        loaded && (
+          <div className="grid flex-1 place-items-center">
+            <button type="button" className="text-muted hover:text-text" onClick={() => void open(null)}>
+              New terminal
+            </button>
+          </div>
+        )
+      )}
+    </section>
+  )
+}

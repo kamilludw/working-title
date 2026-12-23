@@ -22,6 +22,8 @@ const bridge = {
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-folder'),
   confirmDelete: (name: string, path: string): Promise<boolean> => ipcRenderer.invoke('confirm-delete', name, path),
   confirmRemoveAccount: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-remove-account', name),
+  /** Asks before a program that still runs in a terminal is stopped. */
+  confirmStop: (program: string): Promise<boolean> => ipcRenderer.invoke('confirm-stop', program),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
   /** Shows the right-click menu of a project or thread at the pointer. Null when nothing was chosen. */
   itemMenu: (): Promise<'rename' | null> => ipcRenderer.invoke('item-menu'),

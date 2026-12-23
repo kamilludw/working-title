@@ -30,6 +30,8 @@ export const panelAtom = saved<PanelId | null>('panel', null)
 /** Whether the panel hides the thread. */
 export const wideAtom = saved('panel-wide', false)
 export const terminalAtom = saved('terminal', false)
+/** Whether the terminal hides everything above it. */
+export const terminalTallAtom = saved('terminal-tall', false)
 export const sidebarAtom = saved('sidebar', true)
 
 /** An unsent message, kept while other threads are open. */

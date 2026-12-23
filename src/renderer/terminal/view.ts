@@ -1,0 +1,238 @@
+import { FitAddon } from '@xterm/addon-fit'
+import { WebLinksAddon } from '@xterm/addon-web-links'
+import { type ILink, type ITheme, Terminal } from '@xterm/xterm'
+import '@xterm/xterm/css/xterm.css'
+import { Effect, Exit, Stream } from 'effect'
+import type { TerminalEvent, TerminalId } from '../../shared/rpc/terminal.ts'
+import type { Call } from '../backend.ts'
+import { isPressed } from '../commands.ts'
+import { pathsIn } from './text.ts'
+
+/** Sends a request to the backend. */
+export type Run = (request: Call) => Promise<Exit.Exit<unknown, unknown>>
+
+/** One terminal's screen. It lives, and keeps up, until the terminal is closed, whether it is shown or not. */
+export interface TerminalView {
+  /** Shows it in an element, and fits it to that. Returns what takes it out again. */
+  readonly attach: (container: HTMLElement) => () => void
+  readonly focus: () => void
+  readonly selection: () => string
+  readonly clearSelection: () => void
+  /** Returns what stops that. */
+  readonly onSelection: (listener: () => void) => () => void
+}
+
+/** The keys that a terminal wants for itself, although the app has a command for them. */
+export const OWN_KEYS = '⌘K'
+/** What a Mac's own text fields do, as shells understand it. */
+const EDITING = { '⌘ArrowLeft': '\x01', '⌘ArrowRight': '\x05', '⌘Backspace': '\x15' }
+
+const RESIZE_DELAY = 60
+
+const COLOURS = 'black red green yellow blue magenta cyan white'.split(' ')
+/** xterm only takes plain colours, and the browser only works those out for a real element. */
+const readTheme = (): ITheme => {
+  const probe = document.body.appendChild(document.createElement('i'))
+  const colour = (token: string) => {
+    probe.style.color = `var(--${token})`
+    return getComputedStyle(probe).color
+  }
+  const ansi = COLOURS.flatMap((name) => [
+    [name, colour(`ansi-${name}`)],
+    [`bright${name[0]?.toUpperCase()}${name.slice(1)}`, colour(`ansi-bright-${name}`)],
+  ])
+  const theme = {
+    ...Object.fromEntries(ansi),
+    background: colour('bg'),
+    foreground: colour('text'),
+    cursor: colour('text'),
+    cursorAccent: colour('bg'),
+    selectionBackground: colour('ansi-selection'),
+  }
+  probe.remove()
+  return theme
+}
+
+/** The text around a row, with everything that was wrapped, and where each of its characters is. Rows start at 0. */
+const lineAt = (terminal: Terminal, row: number) => {
+  const buffer = terminal.buffer.active
+  let first = row
+  while (first > 0 && buffer.getLine(first)?.isWrapped) first--
+  let text = ''
+  const cells: Array<{ readonly x: number; readonly y: number }> = []
+  for (let y = first; y === first || buffer.getLine(y)?.isWrapped; y++) {
+    const line = buffer.getLine(y)
+    for (let x = 0; x < (line?.length ?? 0); x++) {
+      const cell = line?.getCell(x)
+      // The second half of a wide character.
+      if (!cell || cell.getWidth() === 0) continue
+      const characters = cell.getChars() || ' '
+      text += characters
+      for (let unit = 0; unit < characters.length; unit++) cells.push({ x: x + 1, y: y + 1 })
+    }
+  }
+  return { text, cells }
+}
+
+const views = new Map<TerminalId, TerminalView>()
+const terminals = new Set<Terminal>()
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  for (const { options } of terminals) options.theme = readTheme()
+})
+
+/** What a new terminal will probably get. Its first output is then as wide as the window. */
+let latestSize: { readonly cols: number; readonly rows: number } | null = null
+export const likelySize = () =>
+  latestSize ?? {
+    cols: Math.floor((innerWidth - 300) / 7.25),
+    rows: Math.max(5, Math.floor((innerHeight * 0.35) / 16)),
+  }
+
+const makeView = (terminalId: TerminalId, run: Run): TerminalView => {
+  const element = document.createElement('div')
+  element.className = 'size-full'
+  element.dataset.ownKeys = OWN_KEYS
+  const terminal = new Terminal({
+    fontFamily: 'ui-monospace, Menlo, monospace, "Symbols Nerd Font Mono", "MesloLGS NF", "JetBrainsMono Nerd Font"',
+    fontSize: 12,
+    lineHeight: 1.2,
+    scrollback: 10_000,
+    theme: readTheme(),
+    // Programs choose colours for a dark or a light background, not for ours.
+    minimumContrastRatio: 4.5,
+    macOptionClickForcesSelection: true,
+    // Its own asks first with a dialog.
+    linkHandler: { activate: (_, url) => window.open(url) },
+  })
+  const fitting = new FitAddon()
+  terminal.loadAddon(fitting)
+  terminal.loadAddon(new WebLinksAddon((_, url) => window.open(url)))
+  terminals.add(terminal)
+  /** What the screen answers to old output must not reach the program again. */
+  let replaying = true
+
+  const fit = () => {
+    if (replaying || !element.isConnected || element.clientWidth === 0) return
+    fitting.fit()
+    latestSize = { cols: terminal.cols, rows: terminal.rows }
+  }
+  terminal.onResize(({ cols, rows }) => {
+    if (!replaying) void run((client) => client('ResizeTerminal', { terminalId, cols, rows }))
+  })
+
+  let unsent = ''
+  let sending = false
+  /** One request after the other, so that keys arrive in order. */
+  const send = async () => {
+    if (sending) return
+    sending = true
+    while (unsent !== '') {
+      const data = unsent
+      unsent = ''
+      await run((client) => client('WriteTerminal', { terminalId, data }))
+    }
+    sending = false
+  }
+  const write = (data: string) => {
+    if (replaying) return
+    unsent += data
+    void send()
+  }
+  terminal.onData(write)
+  terminal.attachCustomKeyEventHandler((event) => {
+    const input = Object.entries(EDITING).find(([keys]) => isPressed(event, keys))?.[1]
+    const clears = isPressed(event, '⌘K')
+    if (input === undefined && !clears) return true
+    event.preventDefault()
+    if (event.type !== 'keydown') return false
+    if (input !== undefined) terminal.input(input)
+    else void run((client) => client('ClearTerminal', { terminalId }))
+    return false
+  })
+
+  terminal.registerLinkProvider({
+    provideLinks: (row, found) => {
+      const { cells, text } = lineAt(terminal, row - 1)
+      const matches = pathsIn(text).slice(0, 50)
+      if (matches.length === 0) return found(undefined)
+      const locate: Call = (client) =>
+        client('LocateFiles', { terminalId, paths: matches.map(({ path }) => path) }).pipe(
+          Effect.map((files) =>
+            matches.flatMap(({ at, length, line }, index): ReadonlyArray<ILink> => {
+              const [path, start, end] = [files[index], cells[at], cells[at + length - 1]]
+              if (path == null || !start || !end) return []
+              const activate = () => {
+                // The files panel listens for this.
+                window.dispatchEvent(new CustomEvent('open-file', { detail: { path, line } }))
+              }
+              return [{ range: { start, end }, text: text.slice(at, at + length), activate }]
+            }),
+          ),
+          Effect.tap((links) => Effect.sync(() => found([...links]))),
+        )
+      void run(locate).then((exit) => Exit.isFailure(exit) && found(undefined))
+    },
+  })
+
+  const show = (event: TerminalEvent) => {
+    switch (event._tag) {
+      case 'Restarted':
+        replaying = true
+        terminal.reset()
+        return terminal.resize(event.cols, event.rows)
+      case 'Output':
+        return new Promise<void>((done) => terminal.write(event.data, done))
+      case 'Resized':
+        // Otherwise this is where it came from.
+        return replaying ? terminal.resize(event.cols, event.rows) : undefined
+      case 'Cleared':
+        return terminal.clear()
+      case 'Live':
+        replaying = false
+        return fit()
+    }
+  }
+  void run((client) =>
+    // The backend waits for us when more than this is on its way.
+    client('WatchTerminal', { terminalId }, { streamBufferSize: 1 }).pipe(
+      Stream.runForEach((event) => Effect.promise(async () => show(event))),
+    ),
+  ).then(() => {
+    views.delete(terminalId)
+    terminals.delete(terminal)
+    terminal.dispose()
+    element.remove()
+  })
+
+  return {
+    attach: (container) => {
+      container.append(element)
+      if (!terminal.element) terminal.open(element)
+      fit()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const observer = new ResizeObserver(() => {
+        clearTimeout(timer)
+        timer = setTimeout(fit, RESIZE_DELAY)
+      })
+      observer.observe(container)
+      return () => {
+        clearTimeout(timer)
+        observer.disconnect()
+        element.remove()
+      }
+    },
+    focus: () => terminal.focus(),
+    selection: () => terminal.getSelection(),
+    clearSelection: () => terminal.clearSelection(),
+    onSelection: (listener) => {
+      const listening = terminal.onSelectionChange(listener)
+      return () => listening.dispose()
+    },
+  }
+}
+
+export const viewOf = (terminalId: TerminalId, run: Run) => {
+  const view = views.get(terminalId) ?? makeView(terminalId, run)
+  views.set(terminalId, view)
+  return view
+}

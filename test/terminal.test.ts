@@ -1,0 +1,485 @@
+import { execFileSync, spawn } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { NodeServices } from '@effect/platform-node'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Exit, Fiber, Layer, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
+import { Exec } from '../src/backend/Exec.ts'
+import { LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import { makeOutputLog } from '../src/backend/terminal/outputLog.ts'
+import { groupsOf, parseProcesses } from '../src/backend/terminal/processes.ts'
+import { commandLine, justRecipes, makeTargets } from '../src/backend/terminal/projectCommands.ts'
+import { terminalEnv, terminalHandlers } from '../src/backend/terminal/terminals.ts'
+import { inCodeBlock, pathsIn } from '../src/renderer/terminal/text.ts'
+import { type Place, ProjectId, ThreadId, type Workspace } from '../src/shared/domain.ts'
+import type { ProjectCommand, Terminal, TerminalEvent, TerminalId } from '../src/shared/rpc/terminal.ts'
+
+const SIZE = { cols: 80, rows: 24 }
+const output = (data: string) => ({ _tag: 'Output', data }) as const
+const LIVE = { _tag: 'Live' } as const
+const RESTARTED = { _tag: 'Restarted', ...SIZE } as const
+
+describe('output log', () => {
+  const readAll = (reader: { next: () => TerminalEvent | null }) => {
+    const events: Array<TerminalEvent> = []
+    for (let event = reader.next(); event !== null; event = reader.next()) events.push(event)
+    return events
+  }
+
+  it('replays everything in order, then tells what is new', () => {
+    const log = makeOutputLog(1_000, SIZE)
+    const early = log.reader()
+    assert.deepStrictEqual(readAll(early), [RESTARTED, LIVE])
+    const resized = { _tag: 'Resized', cols: 100, rows: 30 } as const
+    for (const event of [output('one '), output('two'), resized, output('three')]) log.add(event)
+    assert.deepStrictEqual(readAll(early), [output('one two'), resized, output('three')])
+    const late = log.reader()
+    assert.deepStrictEqual(readAll(late), [RESTARTED, output('one two'), resized, output('three'), LIVE])
+    log.add({ _tag: 'Cleared' })
+    assert.isAbove(late.unread(), 0)
+    assert.deepStrictEqual(readAll(late), [{ _tag: 'Cleared' }])
+    assert.strictEqual(late.unread(), 0)
+  })
+
+  it('keeps the end, from the beginning of a line, with the size and modes from before', () => {
+    const log = makeOutputLog(100_000, SIZE)
+    const slow = log.reader()
+    readAll(slow)
+    log.add(output('\x1b[?1049;25h\x1b[?25l'))
+    log.add({ _tag: 'Resized', cols: 120, rows: 40 })
+    for (let line = 0; line < 100_000; line++) log.add(output(`half\n${line} `))
+    const [restarted, ...rest] = readAll(slow)
+    assert.deepStrictEqual(restarted, { _tag: 'Restarted', cols: 120, rows: 40 })
+    assert.deepStrictEqual(rest.pop(), LIVE)
+    const text = rest.map((event) => (event._tag === 'Output' ? event.data : '')).join('')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: terminals are controlled by them.
+    const [, first] = /^\x1b\[\?1049h\x1b\[\?25l(\d+) half\n/.exec(text) ?? []
+    const lines = Array.from({ length: 100_000 - Number(first) }, (_, line) => `${line + Number(first)} `)
+    assert.strictEqual(text.slice(text.indexOf(String(first))), lines.join('half\n'))
+    assert.isAbove(text.length, 95_000)
+    assert.isBelow(text.length, 145_000)
+  })
+
+  it('gives everyone each character once, however far they are', () => {
+    const log = makeOutputLog(1_000_000, SIZE)
+    const readers = [log.reader(), log.reader()]
+    const texts = ['', '']
+    let written = ''
+    for (let step = 0; step < 3_000; step++) {
+      written += `${step},`
+      log.add(output(`${step},`))
+      if (step % 7 === 0) log.add({ _tag: 'Cleared' })
+      readers.forEach((reader, index) => {
+        if (step % (index * 100 + 1) !== 0 && step < 2_999) return
+        for (const event of readAll(reader)) if (event._tag === 'Output') texts[index] += event.data
+      })
+    }
+    assert.deepStrictEqual(texts, [written, written])
+  })
+})
+
+describe('processes of a terminal', () => {
+  it('finds jobs, and children that left the terminal, but nothing else', () => {
+    const all = parseProcesses(`
+      1     0     1 ??
+     50     1    50 ??
+    200   100   200 ttys001
+    100    50   100 ttys001
+    300   200   200 ttys001
+    400   300   400 ??
+    500     1   500 ttys001
+    600    50   600 ttys002
+    `)
+    assert.sameMembers([...groupsOf(100, all)], [100, 200, 400, 500])
+    assert.deepStrictEqual(groupsOf(999, all), [])
+  })
+})
+
+const inFolder = (files: Readonly<Record<string, string>>) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'terminal-')))
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, path)), { recursive: true })
+        writeFileSync(join(dir, path), text, { mode: 0o755 })
+      }
+      return dir
+    }),
+    (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+  )
+
+describe('project commands', () => {
+  it('reads Makefiles and justfiles', () => {
+    assert.deepStrictEqual(
+      makeTargets(
+        '.PHONY: build\nCC := gcc\nX ::= 1\nexport A = b:c\nbuild test: src/a.c\n\tcc a:b\nall:: build\n%.o: %.c\nout/app: x\nbuild:\n',
+      ),
+      ['build', 'test', 'all'],
+    )
+    assert.deepStrictEqual(
+      justRecipes(
+        'set shell := ["sh"]\nalias b := build\nx := "1"\n\n# Builds\nbuild target="all": lint\n  echo a:\n@lint:\n_hidden:\n[private]\nsecret:\n[group("x")]\ndeploy env:\n',
+      ),
+      ['build', 'lint', 'deploy'],
+    )
+  })
+
+  it.effect('uses the package manager of the nearest lockfile', () =>
+    Effect.gen(function* () {
+      const root = yield* inFolder({
+        'pnpm-lock.yaml': '',
+        'package.json': '{}',
+        'tools/old/yarn.lock': '',
+        'tools/old/package.json': '{}',
+      })
+      const of = (folder: string) => commandLine(root, { kind: 'script', name: 'test', folder })
+      assert.deepStrictEqual(yield* of(''), { file: 'pnpm', args: ['run', 'test'], cwd: join(root, '') })
+      assert.strictEqual((yield* of('apps/web')).file, 'pnpm')
+      assert.deepStrictEqual(yield* of('tools/old'), {
+        file: 'yarn',
+        args: ['run', 'test'],
+        cwd: join(root, 'tools/old'),
+      })
+      const bare = yield* inFolder({ 'package.json': '{"packageManager":"bun@1.3.0"}' })
+      assert.strictEqual((yield* commandLine(bare, { kind: 'script', name: 'x', folder: '' })).file, 'bun')
+    }).pipe(Effect.scoped),
+  )
+})
+
+describe('environment', () => {
+  it('is the user’s own, without ours', () => {
+    const { LANG, TERM, ...env } = terminalEnv({
+      PATH: '/bin',
+      MY_KEY: 'x',
+      ELECTRON_RUN_AS_NODE: '1',
+      HEARTHSIDE_DRIVER: 'fake',
+      npm_config_cache: 'y',
+      NODE_ENV: 'development',
+      TERM: 'dumb',
+      TERM_SESSION_ID: '1',
+    })
+    assert.strictEqual(TERM, 'xterm-256color')
+    assert.strictEqual(LANG, 'en_US.UTF-8')
+    assert.deepStrictEqual(env, { PATH: '/bin', MY_KEY: 'x', COLORTERM: 'truecolor', TERM_PROGRAM: 'Hearthside' })
+  })
+})
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+const until = <A>(what: () => A | undefined | false | null) =>
+  Effect.suspend(() => {
+    const found = what()
+    return found ? Effect.succeed(found) : Effect.fail('not yet')
+  }).pipe(Effect.retry(Schedule.spaced('20 millis')), Effect.timeout('8 seconds'))
+
+const projectId = ProjectId.make('shop')
+const PLACE: Place = { projectId, threadId: ThreadId.make('chat') }
+
+/** The terminals of a project with one chat. `screen` is everything a subscriber got. */
+const setup = Effect.fnUntraced(function* (files: Readonly<Record<string, string>> = {}) {
+  const root = yield* inFolder({ 'src/app.ts': '', ...files })
+  const workspace = yield* SubscriptionRef.make({
+    projects: [{ id: projectId, name: 'shop', path: root }],
+    threads: [{ id: PLACE.threadId }],
+  } as unknown as Workspace)
+  const threads = { workspace: SubscriptionRef.changes(workspace), folderOf: () => Effect.succeed(root) }
+  const scope = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
+  const env = { PATH: `${root}/bin:/usr/bin:/bin`, HOME: root, SHELL: '/bin/sh', PS1: '$ ' }
+  const api = yield* terminalHandlers.pipe(
+    Scope.provide(scope),
+    Effect.provide(Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, env)))),
+    Effect.provideService(Threads, threads as unknown as Threads['Service']),
+  )
+  let list: ReadonlyArray<Terminal> = []
+  yield* Effect.forkScoped(
+    Stream.runForEach(api.WatchTerminals(), (all) =>
+      Effect.sync(() => {
+        list = all
+      }),
+    ),
+  )
+  const open = (command: ProjectCommand | null = null) => api.OpenTerminal({ place: PLACE, command, ...SIZE })
+  const watch = Effect.fnUntraced(function* (terminalId: TerminalId) {
+    const seen = { text: '', events: [] as Array<TerminalEvent> }
+    const fiber = yield* Effect.forkScoped(
+      Stream.runForEach(api.WatchTerminal({ terminalId }), (event) =>
+        Effect.sync(() => {
+          seen.events.push(event)
+          if (event._tag === 'Output') seen.text += event.data
+        }),
+      ),
+    )
+    return { seen, fiber }
+  })
+  const type = (terminalId: TerminalId, data: string) => api.WriteTerminal({ terminalId, data })
+  return { api, root, scope, workspace, open, watch, type, list: () => list }
+})
+const live = (name: string, test: () => Effect.Effect<void, unknown, Scope.Scope>) =>
+  it.live(name, () => test().pipe(Effect.scoped, Effect.provide(NodeServices.layer)), 20_000)
+
+describe('terminals', () => {
+  live('run the shell in the folder, named after what runs in it, and replay for a new page', () =>
+    Effect.gen(function* () {
+      const { api, list, open, root, type, watch } = yield* setup()
+      const id = yield* open()
+      const { seen } = yield* watch(id)
+      yield* type(id, 'pwd; stty size; [ -t 0 ] && echo "$TERM $COLORTERM"\r')
+      yield* until(() => seen.text.includes('xterm-256color truecolor'))
+      assert.include(seen.text, `${root}\r\n24 80\r\n`)
+      yield* api.ResizeTerminal({ terminalId: id, cols: 100, rows: 30 })
+      yield* type(id, 'stty size\r')
+      yield* until(() => seen.text.includes('30 100'))
+
+      yield* type(id, 'cd src\r')
+      yield* until(() => list()[0]?.name === 'src')
+      yield* type(id, 'sleep 60\r')
+      yield* until(() => list()[0]?.name === 'sleep')
+      assert.strictEqual(yield* api.CloseTerminal({ terminalId: id, ask: true }), 'sleep')
+
+      const again = yield* watch(id)
+      yield* until(() => again.seen.events.at(-1)?._tag === 'Live')
+      assert.strictEqual(again.seen.text, seen.text)
+      yield* type(id, '\x03')
+      yield* until(() => list()[0]?.name === 'src')
+      assert.isNull(yield* api.CloseTerminal({ terminalId: id, ask: true }))
+      yield* Fiber.join(again.fiber)
+      yield* until(() => list().length === 0)
+    }),
+  )
+
+  const PIDS = ['shell', 'job', 'stubborn', 'detached'] as const
+  /** A job in the background, one that ignores hangups, and one in a session of its own. */
+  const START = [
+    'echo $$ > shell.pid; set -m',
+    'sleep 300 & echo $! > job.pid',
+    `(trap '' HUP TERM; exec sleep 300) & echo $! > stubborn.pid`,
+    `${process.execPath} -e '
+const child = require("child_process").spawn("sleep", ["300"], { detached: true, stdio: "ignore" })
+require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() => {}, 1000)'`,
+  ].join('\n')
+  const withJobs = Effect.gen(function* () {
+    const it = yield* setup({ 'jobs.sh': START })
+    const id = yield* it.open()
+    yield* it.type(id, '. ./jobs.sh\r')
+    const read = (name: string) => {
+      const file = join(it.root, `${name}.pid`)
+      return existsSync(file) ? Number(readFileSync(file, 'utf8')) : 0
+    }
+    const pids = yield* until(() => PIDS.every(read) && PIDS.map(read))
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const pid of pids) if (alive(pid)) process.kill(pid, 'SIGKILL')
+      }),
+    )
+    assert.deepStrictEqual(pids.map(alive), [true, true, true, true])
+    return { ...it, id, pids }
+  })
+
+  live('leave nothing behind when the app quits', () =>
+    Effect.gen(function* () {
+      const { pids, scope } = yield* withJobs
+      yield* Scope.close(scope, Exit.void)
+      yield* until(() => !pids.some(alive))
+    }),
+  )
+
+  live('end with their chat', () =>
+    Effect.gen(function* () {
+      const { list, pids, workspace } = yield* withJobs
+      yield* SubscriptionRef.update(workspace, (now) => ({ ...now, threads: [] }))
+      yield* until(() => list().length === 0 && !pids.some(alive))
+    }),
+  )
+
+  live('make a flood wait for the window, and can still be interrupted', () =>
+    Effect.gen(function* () {
+      const { api, open, type } = yield* setup()
+      const id = yield* open()
+      let [received, largest, last] = [0, 0, '']
+      yield* Effect.forkScoped(
+        Stream.runForEach(api.WatchTerminal({ terminalId: id }), (event) => {
+          if (event._tag !== 'Output') return Effect.void
+          received += event.data.length
+          largest = Math.max(largest, event.data.length)
+          last = event.data.slice(-200)
+          return Effect.sleep('1 millis')
+        }),
+      )
+      yield* type(id, 'yes\r')
+      yield* until(() => received > 3_000_000)
+      yield* type(id, '\x03')
+      yield* type(id, 'echo do""ne\r')
+      yield* until(() => last.includes('done'))
+      assert.isBelow(largest, 100_000)
+    }),
+  )
+
+  live('go on without a window, and lose nothing at the end', () =>
+    Effect.gen(function* () {
+      const { list, open, watch } = yield* setup({
+        Makefile: 'big:\n\t@seq 1 400000; echo the end; exit 3\n',
+      })
+      const id = yield* open({ kind: 'make', name: 'big', folder: '' })
+      const ended = () => list().find((one) => one.id === id && one.state._tag === 'Ended')
+      const { state } = yield* until(ended)
+      assert.deepStrictEqual(state, { _tag: 'Ended', code: 2 })
+      const { seen } = yield* watch(id)
+      yield* until(() => seen.events.at(-1)?._tag === 'Live')
+      assert.isAbove(seen.text.length, 1_900_000)
+      assert.isBelow(seen.text.length, 2_700_000)
+      assert.include(seen.text, '\n399999\r\n400000\r\nthe end\r\n')
+    }),
+  )
+
+  live('run project commands, once at a time and in the same tab', () =>
+    Effect.gen(function* () {
+      const { api, list, open, root, watch } = yield* setup({
+        'package.json': '{"scripts":{"dev":"x","-x":"y"}}',
+        'apps/web/package.json': '{"scripts":{"test":"x"}}',
+        'apps/web/yarn.lock': '',
+        'node_modules/a/package.json': '{"scripts":{"no":"x"}}',
+        '.gitignore': 'node_modules\n',
+        'bin/yarn': '#!/bin/sh\necho "yarn $* in $PWD"; echo ran >> "$HOME/log"; [ -e "$HOME/go" ]',
+        Makefile: 'build:\n\tsleep 60\n',
+      })
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      const [dev, build] = yield* api.ListCommands({ place: PLACE, where: 'root' })
+      assert.deepStrictEqual(
+        [dev, build],
+        [
+          { kind: 'script', name: 'dev', folder: '' },
+          { kind: 'make', name: 'build', folder: '' },
+        ],
+      )
+      const test = { kind: 'script', name: 'test', folder: 'apps/web' } as const
+      assert.deepStrictEqual(yield* api.ListCommands({ place: PLACE, where: 'packages' }), [test])
+
+      const id = yield* open(test)
+      assert.strictEqual(list()[0]?.name, 'web test')
+      yield* until(() => list()[0]?.state._tag === 'Ended')
+      assert.deepStrictEqual(list()[0]?.state, { _tag: 'Ended', code: 1 })
+      const { seen } = yield* watch(id)
+      yield* until(() => seen.text.includes(`yarn run test in ${root}/apps/web`))
+      writeFileSync(join(root, 'go'), '')
+      const second = yield* open(test)
+      assert.notStrictEqual(second, id)
+      yield* until(() => list().length === 1 && list()[0]?.state._tag === 'Ended' && list()[0])
+      assert.deepStrictEqual(list()[0]?.state, { _tag: 'Ended', code: 0 })
+
+      const running = yield* open(build)
+      assert.strictEqual(yield* open(build), running)
+      assert.strictEqual(yield* api.CloseTerminal({ terminalId: running, ask: true }), 'build')
+      for (const command of [
+        { ...test, name: 'other' },
+        { ...test, folder: '../..' },
+      ])
+        assert.include((yield* Effect.flip(open(command))).message, 'no longer in this project')
+      assert.strictEqual((yield* Effect.flip(open(dev))).message, 'npm is not installed.')
+    }),
+  )
+
+  live('find the files that output means, but none outside', () =>
+    Effect.gen(function* () {
+      const { api, open, root, type } = yield* setup({ 'apps/web/src/page.tsx': '' })
+      symlinkSync('/etc', join(root, 'etc'))
+      const id = yield* open()
+      yield* type(id, 'cd apps/web\r')
+      const paths = [
+        'src/page.tsx',
+        'src/app.ts',
+        'b/src/app.ts',
+        join(root, 'src/app.ts'),
+        'src',
+        '/etc/hosts',
+        'etc/hosts',
+      ]
+      const found = yield* api
+        .LocateFiles({ terminalId: id, paths })
+        .pipe(
+          Effect.repeat({ until: ([first]) => first !== null, schedule: Schedule.spaced('50 millis') }),
+          Effect.timeout('5 seconds'),
+        )
+      const app = 'src/app.ts'
+      assert.deepStrictEqual(found, ['apps/web/src/page.tsx', app, app, app, null, null, null])
+    }),
+  )
+
+  live('close when the user leaves the shell, but not when it could not start', () =>
+    Effect.gen(function* () {
+      const { list, open, type, watch } = yield* setup()
+      const id = yield* open()
+      const { seen } = yield* watch(id)
+      yield* until(() => seen.text.includes('$ '))
+      yield* type(id, 'exit 4\r')
+      yield* until(() => list().length === 0)
+      const broken = yield* setup({ '.profile': 'echo broken; exit 5\n' })
+      yield* broken.open()
+      const { state } = yield* until(() => broken.list().find((one) => one.state._tag === 'Ended'))
+      assert.deepStrictEqual(state, { _tag: 'Ended', code: 5 })
+    }),
+  )
+
+  live('end with the process that shows them, however it ends', () =>
+    Effect.gen(function* () {
+      const root = yield* inFolder({})
+      const owner = spawn(
+        process.execPath,
+        [
+          '-e',
+          `const shell = require('node-pty').spawn('/bin/zsh', ['-fi'], { cwd: ${JSON.stringify(root)} })
+          shell.write('sleep 300 & echo $! > job; sleep 300\\r'); shell.onData(() => {})
+          require('fs').writeFileSync(${JSON.stringify(join(root, 'shell'))}, String(shell.pid))`,
+        ],
+        { stdio: 'ignore' },
+      )
+      const read = (name: string) => (existsSync(join(root, name)) ? Number(readFileSync(join(root, name), 'utf8')) : 0)
+      const pids = yield* until(() => (read('job') ? [read('shell'), read('job')] : null))
+      owner.kill('SIGKILL')
+      yield* until(() => !pids.some(alive))
+    }),
+  )
+})
+
+describe('text of a terminal', () => {
+  const found = (text: string) =>
+    pathsIn(text).map(({ at, length, line, path }) => [path, line, text.slice(at, at + length)])
+
+  it('finds paths and their lines, but no web addresses', () => {
+    assert.deepStrictEqual(found(' ❯ test/a.test.ts:31:14, src/[id]/page.tsx.'), [
+      ['test/a.test.ts', 31, 'test/a.test.ts:31:14'],
+      ['src/[id]/page.tsx', undefined, 'src/[id]/page.tsx'],
+    ])
+    assert.deepStrictEqual(found('src/app.ts(12,5): error TS1 in ./b.ts'), [
+      ['src/app.ts', 12, 'src/app.ts(12,5)'],
+      ['./b.ts', undefined, './b.ts'],
+    ])
+    assert.deepStrictEqual(found('at x (file:///tmp/a.ts:3:1) README.md:7 ~/x/y'), [
+      ['/tmp/a.ts', 3, 'file:///tmp/a.ts:3:1'],
+      ['README.md', 7, 'README.md:7'],
+      ['~/x/y', undefined, '~/x/y'],
+    ])
+    assert.deepStrictEqual(found('see https://example.com/a/b.ts:3 and plain words'), [])
+  })
+
+  it('puts text in a code block that it can’t end', () => {
+    assert.strictEqual(inCodeBlock('  a\nb  \n\n'), '```\n  a\nb\n```\n')
+    assert.strictEqual(inCodeBlock('```x```'), '````\n```x```\n````\n')
+  })
+})

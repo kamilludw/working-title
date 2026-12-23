@@ -10,6 +10,25 @@
   --accent: light-dark(#1f5fd0, #86b0ff);
   --warn: light-dark(#8a5300, #f0b45a);
   --bad: light-dark(#b3261e, #ff8f87);
+
+  /* The sixteen colours that programs in a terminal choose from. */
+  --ansi-selection: light-dark(#cfdef7, #3a4a68);
+  --ansi-black: light-dark(#1f1f1f, #4a4a50);
+  --ansi-red: light-dark(#b3261e, #ff8f87);
+  --ansi-green: light-dark(#1d7a3a, #7fd18b);
+  --ansi-yellow: light-dark(#8a5300, #f0b45a);
+  --ansi-blue: light-dark(#1f5fd0, #86b0ff);
+  --ansi-magenta: light-dark(#8e3bab, #d9a0f0);
+  --ansi-cyan: light-dark(#0b7285, #6fcfdc);
+  --ansi-white: light-dark(#8a8987, #d0d0d3);
+  --ansi-bright-black: light-dark(#6b6a68, #8a8a90);
+  --ansi-bright-red: light-dark(#d03a30, #ffaaa3);
+  --ansi-bright-green: light-dark(#26944a, #9be3a5);
+  --ansi-bright-yellow: light-dark(#a86800, #ffcb80);
+  --ansi-bright-blue: light-dark(#3a7bed, #a8c6ff);
+  --ansi-bright-magenta: light-dark(#a855c7, #e8bdf9);
+  --ansi-bright-cyan: light-dark(#148ea5, #95e2ec);
+  --ansi-bright-white: light-dark(#a5a4a2, #ffffff);
 }
 
 @theme inline {
@@ -47,7 +66,7 @@ body {
 }
 
 /* Without the sidebar, the window's own buttons are over whatever is on the left. */
-[data-bare="true"] :is(main > header, main.hidden + aside > header) {
+[data-bare="true"] :is(main > header, main.hidden + aside > header, .hidden + section > header) {
   padding-left: 84px;
 }
 

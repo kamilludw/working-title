@@ -1,0 +1,80 @@
+import { useAtomSet } from '@effect/atom-react'
+import { Effect, Exit, Stream } from 'effect'
+import { Atom } from 'effect/reactivity'
+import { useCallback } from 'react'
+import type { Place } from '../../shared/domain.ts'
+import type { ProjectCommand, TerminalId } from '../../shared/rpc/terminal.ts'
+import { Backend, type Call } from '../backend.ts'
+import { errorAtom, messageOf } from '../call.ts'
+import { terminalAtom } from '../ui.ts'
+import { likelySize, type Run } from './view.ts'
+
+/** Those of every place. */
+export const terminalsAtom = Backend.runtime
+  .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchTerminals', undefined)))))
+  .pipe(Atom.keepAlive)
+/** The one that a place showed last. */
+export const activeAtom = Atom.family((_: Place) => Atom.make<TerminalId | null>(null).pipe(Atom.keepAlive))
+
+/** What gets the keyboard as soon as it is there. For `any`, a shell is started when there is no terminal yet. */
+export const focusAtom = Atom.make<TerminalId | 'any' | null>(null).pipe(Atom.keepAlive)
+/** Whether the list of project commands is open. */
+export const commandsOpenAtom = Atom.make(false)
+
+export const rootCommandsAtom = Atom.family((place: Place) =>
+  Backend.runtime.atom(Backend.use((client) => client('ListCommands', { place, where: 'root' }))),
+)
+export const packageCommandsAtom = Atom.family((place: Place) =>
+  Backend.runtime.atom(Backend.use((client) => client('ListCommands', { place, where: 'packages' }))),
+)
+
+/** Not the window's own `callAtom`: that waits for all its requests, and those of a screen last as long as that does. */
+const runAtom = Backend.runtime.fn((call: Call) => Backend.use(call), { concurrent: true }).pipe(Atom.keepAlive)
+export const useRun = (): Run => {
+  const start = useAtomSet(runAtom)
+  return useCallback(
+    (request) =>
+      new Promise((resolve) => {
+        start(
+          () => (client: Parameters<Call>[0]) =>
+            Effect.onExit(request(client), (exit) => Effect.sync(() => resolve(exit))),
+        )
+      }),
+    [start],
+  )
+}
+
+export const useToggleTerminal = () => {
+  const setOpen = useAtomSet(terminalAtom)
+  const setFocus = useAtomSet(focusAtom)
+  return (open: boolean) => {
+    setFocus(open ? 'any' : null)
+    setOpen(open)
+  }
+}
+
+/** Starts a shell, or a command, and shows it. */
+export const useOpenTerminal = (place: Place) => {
+  const run = useRun()
+  const setActive = useAtomSet(activeAtom(place))
+  const setOpen = useAtomSet(terminalAtom)
+  const setFocus = useAtomSet(focusAtom)
+  const setError = useAtomSet(errorAtom)
+  return useCallback(
+    async (command: ProjectCommand | null) => {
+      const exit = await run((client) =>
+        client('OpenTerminal', { place, command, ...likelySize() }).pipe(
+          Effect.tap((id) =>
+            Effect.sync(() => {
+              setActive(id)
+              setFocus(id)
+              setOpen(true)
+            }),
+          ),
+        ),
+      )
+      setError(Exit.isFailure(exit) ? messageOf(exit.cause) : null)
+    },
+    [place, run, setActive, setError, setFocus, setOpen],
+  )
+}

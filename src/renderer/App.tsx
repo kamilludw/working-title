@@ -13,8 +13,9 @@ import { Settings, type SettingsSection, SettingsSidebar } from './Settings.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
+import { TerminalCommands } from './terminal/TerminalCommands.tsx'
 import { UsageRefresh } from './Usage.tsx'
-import { openedAtom, panelAtom, placeAtom, sidebarAtom, terminalAtom, wideAtom } from './ui.ts'
+import { openedAtom, panelAtom, placeAtom, sidebarAtom, terminalAtom, terminalTallAtom, wideAtom } from './ui.ts'
 
 export const App = () => {
   const workspace = useAtomValue(workspaceAtom)
@@ -28,6 +29,7 @@ export const App = () => {
   const panel = useAtomValue(panelAtom)
   const wide = useAtomValue(wideAtom)
   const terminal = useAtomValue(terminalAtom)
+  const tall = useAtomValue(terminalTallAtom)
   const [sidebar, setSidebar] = useAtom(sidebarAtom)
 
   // Whatever section is open already is fine.
@@ -113,7 +115,7 @@ export const App = () => {
         )
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex min-h-0 flex-1">
+        <div className={`min-h-0 flex-1 ${terminal && tall && settings === null && place ? 'hidden' : 'flex'}`}>
           <main
             className={`flex min-w-0 flex-1 flex-col ${panel !== null && settings === null && place ? (wide ? 'hidden' : 'max-[1100px]:hidden') : ''}`}
           >
@@ -148,6 +150,7 @@ export const App = () => {
         </div>
         {settings === null && place && terminal && <TerminalPanel place={place} />}
       </div>
+      {settings === null && place && <TerminalCommands place={place} />}
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
     </div>
   )
