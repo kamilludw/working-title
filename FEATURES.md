@@ -85,6 +85,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Search all chats | ⌘⇧K finds messages, commands and changed files in every chat, also archived ones, and opens the chat at that place | "Where did we do that?" | Any part of a word counts, so `1234` finds `ADPLAT-1234`. The index stays in the app's own database |
 | Picks up where you were | The open chat, its panels and unsent messages are back after a restart | No lost thoughts | |
 | Appearance | Settings → Appearance: light, dark or like the system, and the size of everything, also with ⌘+, ⌘- and ⌘0. The window opens where and as big as it was | Comfortable on every screen | Kept by the window itself, so it opens in the right colour at once |
+| Backup before an upgrade | Before a new version changes the database, it is copied to `data.db.<number>` next to it; the newest three stay | An upgrade can't cost you your chats | There is no way back from such a change; the copy is one file |
 
 ## Files
 

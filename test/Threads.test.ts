@@ -439,6 +439,11 @@ describe('Threads', () => {
       withoutSearch(old)
       old.exec("DELETE FROM effect_sql_migrations WHERE migration_id > 1; UPDATE threads SET providerThreadId = 'old'")
       const upgraded = yield* launch
+      // The database as it was is still there.
+      const backup = new DatabaseSync(join(dir, 'data.db.1'), { readOnly: true })
+      assert.deepInclude(backup.prepare('SELECT providerThreadId FROM threads').get(), { providerThreadId: 'old' })
+      backup.close()
+      assert.strictEqual(statSync(join(dir, 'data.db.1')).mode & 0o777, 0o600)
       yield* upgraded.quit
       old
         .prepare("UPDATE threads SET provider = 'claude', account = 'claude', providerThreadOf = 'claude' WHERE id = ?")

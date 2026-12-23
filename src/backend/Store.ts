@@ -19,6 +19,7 @@ import {
   UNSET,
   Worktree,
 } from '../shared/domain.ts'
+import { backUpBefore } from './backup.ts'
 
 const ThreadRow = Schema.Struct({
   id: ThreadId,
@@ -74,7 +75,7 @@ const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'
     (SELECT group_concat(value ->> '$.path', char(10)) FROM json_each(${json}, '$.content.changes'))
   END`
 
-const migrations = SqliteMigrator.fromRecord({
+const MIGRATIONS = {
   '0001_initial': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`CREATE TABLE projects (
@@ -173,7 +174,8 @@ const migrations = SqliteMigrator.fromRecord({
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN planning INTEGER NOT NULL DEFAULT 0`
   }),
-})
+}
+const NEWEST = Math.max(...Object.keys(MIGRATIONS).map((name) => Number.parseInt(name, 10)))
 
 /** Whether the index knows it: that is made of runs of three letters. */
 const isLong = (word: string) => [...word].length >= 3
@@ -309,7 +311,11 @@ export class Store extends Context.Service<
 
   static readonly layer = (filename: string) =>
     Store.layerNoDeps.pipe(
-      Layer.provide(SqliteMigrator.layer({ loader: migrations })),
+      Layer.provide(
+        SqliteMigrator.layer({ loader: SqliteMigrator.fromRecord(MIGRATIONS) }).pipe(
+          Layer.provide(Layer.effectDiscard(backUpBefore(filename, NEWEST))),
+        ),
+      ),
       // Kept available, for services with a table that nothing else needs.
       Layer.provideMerge(SqliteClient.layer({ filename })),
       Layer.orDie,
