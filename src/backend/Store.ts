@@ -98,6 +98,10 @@ const migrations = SqliteMigrator.fromRecord({
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN worktree TEXT`
   }),
+  '0008_setup': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE projects ADD COLUMN setup TEXT`
+  }),
 })
 
 /** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */
@@ -117,6 +121,9 @@ export class Store extends Context.Service<
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
     readonly addProject: (project: Project) => Effect.Effect<void>
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void>
+    /** The command that prepares every new worktree of a project. */
+    readonly setup: (id: ProjectId) => Effect.Effect<string | null>
+    readonly setSetup: (id: ProjectId, command: string | null) => Effect.Effect<void>
     /** With its threads. */
     readonly deleteProject: (id: ProjectId) => Effect.Effect<void>
     readonly saveThread: (thread: ThreadRow) => Effect.Effect<void>
@@ -160,6 +167,13 @@ export class Store extends Context.Service<
         addProject: (project) => sql`INSERT INTO projects ${sql.insert(project)}`.pipe(Effect.asVoid, Effect.orDie),
         renameProject: (id, name) =>
           sql`UPDATE projects SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
+        setup: (id) =>
+          sql<{ setup: string | null }>`SELECT setup FROM projects WHERE id = ${id}`.pipe(
+            Effect.map(([row]) => row?.setup ?? null),
+            Effect.orDie,
+          ),
+        setSetup: (id, setup) =>
+          sql`UPDATE projects SET setup = ${setup} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         deleteProject: (id) =>
           sql`DELETE FROM items WHERE threadId IN (SELECT id FROM threads WHERE projectId = ${id})`.pipe(
             Effect.andThen(sql`DELETE FROM threads WHERE projectId = ${id}`),

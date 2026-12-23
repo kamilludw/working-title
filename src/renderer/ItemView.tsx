@@ -61,7 +61,11 @@ export const ItemView = memo(({ item }: { readonly item: Item }) => {
     case 'Reasoning':
       return content.text === '' ? null : <p className="whitespace-pre-wrap text-muted">{content.text}</p>
     case 'Notice':
-      return <p className={status === 'failed' ? 'text-bad' : 'text-muted'}>{content.text}</p>
+      return (
+        <p className={`whitespace-pre-wrap wrap-anywhere ${status === 'failed' ? 'text-bad' : 'text-muted'}`}>
+          {content.text}
+        </p>
+      )
     case 'Command':
       return (
         <Details summary={content.command} status={status}>

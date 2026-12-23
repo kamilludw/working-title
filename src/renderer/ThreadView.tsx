@@ -1,5 +1,5 @@
 import { useAtom, useAtomValue } from '@effect/atom-react'
-import { AsyncResult } from 'effect/reactivity'
+import { AsyncResult, Atom } from 'effect/reactivity'
 import { type KeyboardEvent, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   type Account,
@@ -12,6 +12,7 @@ import {
   PROVIDER_NAMES,
   type Settings,
   type Thread,
+  type ThreadId,
 } from '../shared/domain.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
@@ -24,6 +25,7 @@ import { PanelButtons } from './panels.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { draftAtom } from './ui.ts'
 import { useCommands } from './useCommands.ts'
+import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
 const DECISIONS: Record<Decision, string> = {
   accept: 'Allow once',
@@ -71,6 +73,9 @@ const renameCommand = (text: string) => {
   return command === '/rename' ? rest.join(' ') : null
 }
 
+/** Kept while another thread is open: a message can wait a minute for its worktree. */
+const sendingAtom = Atom.family((_: ThreadId) => Atom.make(false).pipe(Atom.keepAlive))
+
 const Composer = (props: {
   readonly input: RefObject<HTMLTextAreaElement | null>
   readonly thread: Thread
@@ -79,7 +84,7 @@ const Composer = (props: {
   readonly onStop: () => void
 }) => {
   const [text, setText] = useAtom(draftAtom(props.thread.id))
-  const [sending, setSending] = useState(false)
+  const [sending, setSending] = useAtom(sendingAtom(props.thread.id))
   // Renaming doesn't involve the agent, so it needn't wait for it.
   const blocked = (props.active && renameCommand(text) === null) || sending || text.trim() === ''
   const menu = useId()
@@ -175,6 +180,7 @@ const Composer = (props: {
           placeholder={`Ask ${PROVIDER_NAMES[provider]} to do something`}
           className="field-sizing-content max-h-60 min-h-11 flex-1 resize-none rounded-lg border border-line bg-panel px-3 py-2.5"
           value={text}
+          readOnly={sending}
           onChange={(event) => change(event.target.value)}
           onKeyDown={onKeyDown}
           onBlur={() => setClosed(true)}
@@ -191,7 +197,7 @@ const Composer = (props: {
           className="h-11 rounded-lg bg-accent px-4 text-bg disabled:opacity-40"
           onClick={send}
         >
-          Send
+          {sending ? 'Sending…' : 'Send'}
         </button>
       )}
     </div>
@@ -249,6 +255,7 @@ export const ThreadView = ({
     void save.then((done) => {
       if (!done && saving.current === save) saving.current = Promise.resolve(true)
     })
+    return save
   }
   const configure = ({ id: accountId, provider }: Account, settings: Settings) =>
     save({ provider, account: accountId, settings }, (client) =>
@@ -323,6 +330,7 @@ export const ThreadView = ({
           Your next message also sends this chat’s earlier messages to {accountLabel(newcomer, accounts)}.
         </p>
       )}
+      <GoneFolder thread={thread} call={call} />
       <Composer
         input={input}
         thread={thread}
@@ -336,7 +344,9 @@ export const ThreadView = ({
         disabled={isActive(thread.state)}
         onChange={configure}
         onPermission={permit}
-      />
+      >
+        <WherePicker thread={thread} call={call} onChange={(request) => save({}, request)} />
+      </AgentPicker>
     </>
   )
 }

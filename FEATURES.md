@@ -16,6 +16,10 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Rename and delete | Pencil, right-click or `/rename`; the bin deletes a chat at once, a project after asking | Keep the list readable | Only the project's deletion is hard to undo. Folders are never touched |
 | `/` menu | The app's commands and the agent's installed skills | See what is installed without remembering it | Asked from the agent itself, so it is what will really run |
 | Context bar | How full the agent's context is | Know when to start a new chat | Quality drops before the agent says so |
+| Worktree per chat | Below the message box: work in the project folder, an existing worktree, or a new one named after the ticket (`shop-adplat1234`). A message waits until the folder is ready | Several agents in one repo without treading on each other | Chosen before the first message, because an agent's history belongs to its folder. Off by default: a small question needs no checkout |
+| Live branch | The branch shown is the one checked out now; the sidebar has its ticket where there is room | Know what a chat works on | Agents switch branches too |
+| Ready-made worktrees | Copies the ignored files that `.worktreeinclude` lists, then runs the project's setup command | A new worktree that just works | The file is what Claude and Conductor use. Only you can set the command, never the repo |
+| Lost folder | A chat whose worktree is gone says so, and can go on in the project folder with a hand-over | No obscure errors | Deleting a chat or project never removes a worktree; other tools may |
 
 ## Shared between agents
 
@@ -37,6 +41,8 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Feature | What it is | Purpose | Rationale |
 |---|---|---|---|
 | Project page | Folder, agents, instructions, skills, MCP servers and memory of a project | See what an agent will get | Answers "why did it do that?" |
+| Worktrees of a project | On the project page: changes, commits ahead and behind, merged or not, chats and size, with new chat, open and remove | Keep a hundred folders in hand | All that git knows, whoever made them |
+| Clean up worktrees | Ticks those that are clean and merged, also when squashed, and removes them after asking | Get the disk back | Says exactly what would be lost. Branches stay, unless they are merged and you tick them |
 | Menu bar | Closing the window leaves agents working; the icon has Open, Settings, Close and Quit | Out of the way, not off | Long tasks outlive the window |
 | Sidebar that fits | As wide as its longest name, up to 40% | No cut-off names, nothing to drag | |
 | Workbench | Panels next to the chat for changes, files and the pull request, and a terminal below. They can fill the window | Review and fix without leaving the app | One chat, one place: every panel works in the folder of the open chat |

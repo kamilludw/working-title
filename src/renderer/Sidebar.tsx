@@ -1,10 +1,13 @@
+import { useAtomValue } from '@effect/atom-react'
 import { type MouseEvent, useRef, useState } from 'react'
 import type { Account, Project, ProjectId, Thread, ThreadId, ThreadState } from '../shared/domain.ts'
+import { ticketIn } from '../shared/ticket.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
 import { UsageList } from './Usage.tsx'
+import { headAtom } from './worktrees.ts'
 
 const STATUS: Record<ThreadState['_tag'], { readonly label: string; readonly className: string } | null> = {
   Idle: null,
@@ -59,6 +62,28 @@ const useRename = (save: (name: string) => void) => {
   }
 }
 
+/** A thread's title. In a worktree also its ticket or branch, but only where the row has room to spare. */
+const Title = ({ title, worktree }: Pick<Thread, 'title' | 'worktree'>) => {
+  const head = useAtomValue(headAtom(worktree?.path ?? null))
+  const branch = head?._tag === 'Branch' ? head.name : null
+  return (
+    <span className="relative min-w-0 flex-1" title={branch ?? undefined}>
+      <span className="block truncate">{title}</span>
+      {branch !== null && (
+        // Over the title, so that it doesn't count for the sidebar's width. Without room beside the title, whose place
+        // an invisible copy keeps, the label wraps to a second line, and that is cut off.
+        <span
+          aria-hidden
+          data-title={title}
+          className="pointer-events-none absolute inset-0 flex flex-wrap items-baseline justify-between gap-x-2 overflow-hidden before:invisible before:max-w-full before:truncate before:content-[attr(data-title)]"
+        >
+          <span className="text-xs leading-[inherit] whitespace-nowrap text-muted">{ticketIn(branch) ?? branch}</span>
+        </span>
+      )}
+    </span>
+  )
+}
+
 const ThreadRow = (props: {
   readonly thread: Thread
   readonly selected: boolean
@@ -85,7 +110,7 @@ const ThreadRow = (props: {
           onContextMenu={onContextMenu}
         >
           <ProviderIcon provider={thread.provider} />
-          <span className="flex-1 truncate">{thread.title}</span>
+          <Title title={thread.title} worktree={thread.worktree} />
           <Status state={thread.state._tag} />
         </button>
         {renaming && (

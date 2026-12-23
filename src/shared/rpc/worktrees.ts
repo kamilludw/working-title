@@ -1,0 +1,96 @@
+import { Schema } from 'effect'
+import { Rpc, RpcGroup } from 'effect/rpc'
+import { ProjectId, Thread, ThreadId } from '../domain.ts'
+import { Rejected } from '../rejected.ts'
+
+/** What a folder has checked out. */
+export const Head = Schema.Union([
+  Schema.TaggedStruct('Branch', { name: Schema.String }),
+  Schema.TaggedStruct('Detached', { commit: Schema.String }),
+  /** Not the top folder of a git checkout. */
+  Schema.TaggedStruct('NoRepo', {}),
+  /** There is no such folder. */
+  Schema.TaggedStruct('Gone', {}),
+])
+export type Head = typeof Head.Type
+
+/** A worktree that is being made for a thread. */
+export const Making = Schema.Struct({ threadId: ThreadId, branch: Schema.String, step: Schema.String })
+export type Making = typeof Making.Type
+
+export const Folders = Schema.Struct({
+  /** By path, for the folder of every project and thread. */
+  heads: Schema.Record(Schema.String, Head),
+  making: Schema.Array(Making),
+})
+export type Folders = typeof Folders.Type
+
+export const ListedWorktree = Schema.Struct({
+  /** Also what names it in requests: the backend only accepts one that git lists for the project. */
+  path: Schema.String,
+  /** Null when it has a commit checked out instead. */
+  branch: Schema.NullOr(Schema.String),
+  commit: Schema.String,
+  /** In milliseconds, as `Date.now()`. Null when unknown. */
+  usedAt: Schema.NullOr(Schema.Number),
+  gone: Schema.Boolean,
+  /** Why it can't be removed, or null. `parent`: it has another worktree or project inside. */
+  fixed: Schema.NullOr(Schema.Literals(['main', 'project', 'parent', 'locked'])),
+})
+export type ListedWorktree = typeof ListedWorktree.Type
+
+/** What only exists in a worktree, and goes with it. */
+export const Loss = Schema.Struct({
+  /** Files that are changed or new. */
+  files: Schema.Number,
+  /** Commits on no branch or tag. */
+  commits: Schema.Number,
+})
+export type Loss = typeof Loss.Type
+
+export const WorktreeState = Schema.Struct({
+  loss: Loss,
+  /** Against the default branch, null without one. */
+  ahead: Schema.NullOr(Schema.Number),
+  behind: Schema.NullOr(Schema.Number),
+  /** Whether the default branch has the work of its branch, also when that was squashed. */
+  merged: Schema.Boolean,
+  /** When its last commit was made, in milliseconds. */
+  committedAt: Schema.NullOr(Schema.Number),
+})
+export type WorktreeState = typeof WorktreeState.Type
+
+const ofWorktree = { projectId: ProjectId, path: Schema.String }
+
+/** Folders with their own checkout of a project's repo, and which of them a thread works in. */
+export const WorktreesRpc = RpcGroup.make(
+  Rpc.make('WatchFolders', { success: Folders, stream: true }),
+  /** The one used last comes first. Empty outside a repo. */
+  Rpc.make('ListWorktrees', {
+    payload: { projectId: ProjectId },
+    success: Schema.Array(ListedWorktree),
+    error: Rejected,
+  }),
+  /** Looks at one, or at all when `path` is null, and tells about each as soon as it knows. `state` is null when it can't be read. */
+  Rpc.make('InspectWorktrees', {
+    payload: { projectId: ProjectId, path: Schema.NullOr(Schema.String) },
+    success: Schema.Struct({ path: Schema.String, state: Schema.NullOr(WorktreeState) }),
+    error: Rejected,
+    stream: true,
+  }),
+  /** The bytes it takes on the disk. */
+  Rpc.make('MeasureWorktree', { payload: ofWorktree, success: Schema.Number, error: Rejected }),
+  /** For a thread without a conversation. Goes on in the background; `WatchFolders` tells how far it is. */
+  Rpc.make('CreateWorktree', { payload: { threadId: ThreadId, branch: Schema.String }, error: Rejected }),
+  /** Lets a thread work in another folder: a worktree, or the project's when `path` is null. */
+  Rpc.make('MoveThread', { payload: { threadId: ThreadId, path: Schema.NullOr(Schema.String) }, error: Rejected }),
+  Rpc.make('CreateThreadIn', { payload: ofWorktree, success: Thread, error: Rejected }),
+  /** `losing` is what the user agreed to lose. When there is anything else to lose by now, nothing happens. */
+  Rpc.make('RemoveWorktree', {
+    payload: { ...ofWorktree, losing: Loss, deleteBranch: Schema.Boolean },
+    error: Rejected,
+  }),
+  /** The command that prepares every new worktree. Null when there is none. */
+  Rpc.make('ReadSetup', { payload: { projectId: ProjectId }, success: Schema.NullOr(Schema.String), error: Rejected }),
+  Rpc.make('SetSetup', { payload: { projectId: ProjectId, command: Schema.String }, error: Rejected }),
+)

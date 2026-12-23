@@ -1,0 +1,210 @@
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const where = ({ page }: Hearthside) => page.getByRole('button', { name: /^Works in/ })
+const menu = ({ page }: Hearthside) => page.getByRole('dialog', { name: 'Where to work' })
+const sibling = ({ project }: Hearthside, name: string) => join(dirname(project), name)
+const commit = (folder: string, name: string) => {
+  writeFileSync(join(folder, name), name)
+  execFileSync('git', ['add', '.'], { cwd: folder })
+  execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-qm', name], { cwd: folder })
+}
+const openProject = ({ page }: Hearthside) =>
+  page.getByRole('navigation').getByRole('button', { name: 'shop', exact: true }).click()
+const createWorktree = async (hearthside: Hearthside, branch: string) => {
+  await where(hearthside).click()
+  await menu(hearthside).getByRole('button', { name: 'New worktree…' }).click()
+  await hearthside.page.keyboard.type(branch)
+  await hearthside.page.keyboard.press('Enter')
+}
+/** Answers dialogs and keeps the last one. */
+const answer = (hearthside: Hearthside, response: number, checkboxChecked: boolean) =>
+  hearthside.app.evaluate(
+    ({ dialog }, answer) => {
+      dialog.showMessageBox = async (...args: ReadonlyArray<unknown>) => {
+        Object.assign(globalThis, { asked: args.at(-1) })
+        return answer
+      }
+    },
+    { response, checkboxChecked },
+  )
+const asked = (hearthside: Hearthside) =>
+  hearthside.app.evaluate(() => (globalThis as unknown as { asked: Electron.MessageBoxOptions }).asked)
+test('make a worktree for a chat, and send the message when it is ready', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('.gitignore', '.env\n')
+  hearthside.write('.worktreeinclude', '.env\n')
+  hearthside.write('.env', 'SECRET=1')
+  commit(hearthside.project, 'more')
+  await openProject(hearthside)
+  await page.getByLabel('Setup command').fill('sleep 1; touch ready; echo broken; exit 3')
+  await page.keyboard.press('Enter')
+  await page.getByRole('navigation').getByText('New thread', { exact: true }).click()
+
+  await expect(where(hearthside)).toHaveText('Project foldermain')
+  await where(hearthside).click()
+  await expect(menu(hearthside).getByRole('button', { name: 'Project folder' })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('no..good')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('can’t be a branch name')
+  await page.getByLabel('Branch', { exact: true }).fill('feature.ADPLAT-1234.fix-x')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('main').getByRole('status')).toContainText('feature.ADPLAT-1234.fix-x')
+  await hearthside.send('buy milk')
+  await expect(page.getByRole('button', { name: 'Sending…' })).toBeDisabled()
+  await expect(hearthside.transcript()).toContainText('Echo: buy milk')
+  await expect(hearthside.transcript()).toContainText('The setup command failed (3).\nbroken')
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue('')
+
+  const folder = sibling(hearthside, 'shop-adplat1234')
+  for (const name of ['.env', 'ready', 'README.md']) expect(existsSync(join(folder, name)), name).toBe(true)
+  await expect(where(hearthside)).toHaveText('feature.ADPLAT-1234.fix-x')
+  // Beside the title where there is room, and nowhere else.
+  const isBeside = () =>
+    hearthside
+      .sidebar()
+      .getByText('ADPLAT-1234', { exact: true })
+      .evaluate((label) => {
+        const title = label.parentElement?.getBoundingClientRect()
+        return title !== undefined && label.getBoundingClientRect().top < title.bottom
+      })
+  expect(await isBeside()).toBe(false)
+  await hearthside.sidebar().getByRole('button', { name: 'Rename shop' }).click()
+  await page.keyboard.type('a shop with a long name')
+  await page.keyboard.press('Enter')
+  await expect.poll(isBeside).toBe(true)
+
+  // The agent may switch it.
+  execFileSync('git', ['switch', '-qc', 'other'], { cwd: folder })
+  await expect(where(hearthside)).toHaveText('other')
+
+  await where(hearthside).click()
+  await expect(menu(hearthside).getByRole('button')).toHaveText(['New chat here', 'Open the folder'])
+  await expect(menu(hearthside)).toContainText('shop-adplat1234')
+  await menu(hearthside).getByRole('button', { name: 'New chat here' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'New thread' })).toBeVisible()
+  await expect(where(hearthside)).toHaveText('other')
+  await where(hearthside).click()
+  await menu(hearthside).getByRole('button', { name: 'Project folder' }).click()
+  await expect(where(hearthside)).toHaveText('Project foldermain')
+})
+
+test('find one of many worktrees, and go on when its folder is gone', async ({ hearthside }) => {
+  const { page } = hearthside
+  for (let i = 1; i <= 12; i++)
+    hearthside.git('worktree', 'add', '-q', '-b', `feature.ADPLAT-${100 + i}.thing`, `../shop-adplat${100 + i}`)
+  await where(hearthside).click()
+  await expect(page.getByLabel('Search worktrees')).toBeFocused()
+  await page.keyboard.type('107')
+  await page.keyboard.press('Enter')
+  await expect(where(hearthside)).toHaveText('feature.ADPLAT-107.thing')
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+
+  const folder = sibling(hearthside, 'shop-adplat107')
+  renameSync(folder, `${folder}-away`)
+  await expect(page.getByText('This chat’s folder is gone: shop-adplat107')).toBeVisible()
+  await hearthside.send('still there?')
+  await expect(page.getByRole('alert')).toContainText('This chat’s folder is gone')
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue('still there?')
+  await page.getByRole('button', { name: 'Use the project folder' }).click()
+  await expect(where(hearthside)).toHaveText('Project foldermain')
+  await page.getByLabel('Message', { exact: true }).press('Enter')
+  await expect(hearthside.transcript()).toContainText('User: hello')
+})
+
+test('see the worktrees of a project, and clean them up', async ({ hearthside }) => {
+  const { page } = hearthside
+  const [merged, open, dirty, busy] = ['merged', 'open', 'dirty', 'busy'].map((name) => {
+    hearthside.git('worktree', 'add', '-q', '-b', name, `../shop-${name}`)
+    return sibling(hearthside, `shop-${name}`)
+  })
+  if (!merged || !open || !dirty || !busy) throw new Error()
+  for (const folder of [merged, busy]) commit(folder, 'work.txt')
+  commit(open, 'open.txt')
+  hearthside.git('merge', '-q', '--squash', 'merged')
+  hearthside.git('commit', '-qm', 'Merged')
+  writeFileSync(join(dirty, 'new.txt'), '')
+  await where(hearthside).click()
+  await menu(hearthside).getByRole('button', { name: 'busy' }).click()
+  await hearthside.send('wait here')
+  await expect(hearthside.sidebar()).toContainText('Working')
+
+  await openProject(hearthside)
+  const list = page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ hasNotText: /^(Claude|Codex)/ })
+  const row = (name: string) => list.filter({ has: page.getByText(name, { exact: true }) })
+  await expect(list).toHaveCount(5)
+  await expect(row('dirty')).toContainText('1 changed')
+  await expect(row('open')).toContainText('↑1↓1')
+  await expect(row('busy')).toContainText('1 chat')
+  await expect(page.getByRole('button', { name: 'Remove shop-busy' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Remove shop', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Show sizes' }).click()
+  await expect(row('open')).toContainText('MB')
+
+  await page.getByRole('button', { name: 'Clean up' }).click()
+  await expect(page.getByRole('checkbox', { name: 'shop-merged' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'shop-open' })).not.toBeChecked()
+  for (const name of ['shop', 'shop-busy', 'shop-dirty'])
+    await expect(page.getByRole('checkbox', { name, exact: true })).toBeDisabled()
+  await page.getByRole('checkbox', { name: 'shop-open' }).check()
+  await answer(hearthside, 0, true)
+  await page.getByRole('button', { name: 'Remove 2…' }).click()
+  await expect(list).toHaveCount(3)
+  expect((await asked(hearthside)).detail).toContain('shop-merged')
+  expect((await asked(hearthside)).checkboxLabel).toBe('Delete the merged branch merged')
+  for (const folder of [merged, open]) expect(existsSync(folder)).toBe(false)
+  expect(hearthside.git('branch', '--format=%(refname:short)').split('\n').sort()).toEqual([
+    'busy',
+    'dirty',
+    'main',
+    'open',
+  ])
+
+  await answer(hearthside, 1, false)
+  await page.getByRole('button', { name: 'Remove shop-dirty' }).click()
+  await expect.poll(async () => (await asked(hearthside)).detail).toContain('You lose 1 changed file')
+  await expect(list).toHaveCount(3)
+  expect(existsSync(dirty)).toBe(true)
+  await answer(hearthside, 0, false)
+  await page.getByRole('button', { name: 'Remove shop-dirty' }).click()
+  await expect(list).toHaveCount(2)
+  expect(existsSync(dirty)).toBe(false)
+
+  await page.getByRole('button', { name: 'New chat in shop-busy' }).click()
+  await expect(where(hearthside)).toHaveText('busy')
+  await page.getByRole('navigation').getByRole('button', { name: 'Delete shop' }).click()
+  await expect(page.getByText('Add a project folder to start.')).toBeVisible()
+  expect(existsSync(busy)).toBe(true)
+})
+
+test('ask GitHub what is merged, and stay out of folders without a repo', async ({ hearthside }) => {
+  const { home } = hearthside
+  await createWorktree(hearthside, 'shipped')
+  await expect(where(hearthside)).toHaveText('shipped')
+  commit(sibling(hearthside, 'shop-shipped'), 'work.txt')
+  hearthside.git('remote', 'add', 'origin', join(home, 'nowhere'))
+  hearthside.git('update-ref', 'refs/remotes/origin/main', 'main')
+  const head = hearthside.git('rev-parse', 'shipped')
+  mkdirSync(join(home, 'bin'))
+  writeFileSync(join(home, 'bin/gh'), `#!/bin/sh\necho ${head}\n`)
+  chmodSync(join(home, 'bin/gh'), 0o755)
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: `${join(home, 'bin')}:${process.env.PATH}` })
+  await openProject(hearthside)
+  await expect(hearthside.page.getByRole('main').getByRole('listitem').filter({ hasText: 'shipped' })).toContainText(
+    'merged',
+  )
+
+  rmSync(join(hearthside.project, '.git'), { recursive: true })
+  await expect(hearthside.page.getByText('Worktrees')).toBeHidden()
+  await hearthside.newThread()
+  await expect(where(hearthside)).toBeHidden()
+})

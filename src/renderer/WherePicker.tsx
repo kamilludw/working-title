@@ -1,0 +1,300 @@
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Effect } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { isActive, type Project, type Thread } from '../shared/domain.ts'
+import type { Head } from '../shared/rpc/worktrees.ts'
+import type { Call } from './backend.ts'
+import { errorAtom } from './call.ts'
+import { best } from './fuzzy.ts'
+import { Icon, type IconName } from './Icon.tsx'
+import { openedAtom, openedProjectAtom } from './ui.ts'
+import { branchOf, headAtom, makingAtom, nameOf, worktreesAtom } from './worktrees.ts'
+
+type CallIt = (request: Call) => Promise<boolean>
+
+/** From here on, a list needs a search box. */
+const MANY = 8
+const FIELD = 'w-full rounded border border-line bg-bg px-2 py-1 text-text'
+
+const labelOf = (head: Head | null) => {
+  switch (head?._tag) {
+    case 'Branch':
+      return head.name
+    case 'Detached':
+      return head.commit.slice(0, 7)
+    case 'Gone':
+      return 'gone'
+    default:
+      return ''
+  }
+}
+
+const Item = (props: {
+  readonly icon: IconName
+  readonly name: string
+  readonly detail?: string
+  readonly current?: boolean
+  readonly onPick: () => void
+}) => (
+  <button
+    type="button"
+    data-item
+    aria-current={props.current}
+    className="flex w-full items-center gap-2 rounded px-2 py-1 text-left outline-none! focus:bg-line aria-[current=true]:text-accent"
+    onPointerMove={({ currentTarget }) => currentTarget.focus({ preventScroll: true })}
+    onClick={props.onPick}
+  >
+    <Icon name={props.icon} />
+    <span className="min-w-0 flex-1 truncate">{props.name}</span>
+    {props.detail && <span className="max-w-48 truncate text-muted">{props.detail}</span>}
+  </button>
+)
+
+/** Arrow keys go through the items and the search box. */
+const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+  if (event.nativeEvent.isComposing) return
+  // A key held down since opening the menu must not choose anything.
+  if (event.key === 'Enter' && event.repeat) return event.preventDefault()
+  // The pointer takes the focus from the box, but letters are still meant for it.
+  if (/^[^\s]$/.test(event.key) && !event.metaKey && !event.ctrlKey)
+    event.currentTarget.querySelector<HTMLElement>('input')?.focus()
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
+  if (!step) return
+  event.preventDefault()
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-item]')]
+  items.at((items.indexOf(event.target as HTMLElement) + step) % items.length)?.focus()
+}
+
+const NewWorktree = (props: { readonly initial: string; readonly onCreate: (branch: string) => Promise<boolean> }) => {
+  const input = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => input.current?.focus(), [])
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    const branch = input.current?.value ?? ''
+    if (busy || branch.trim() === '') return
+    setBusy(true)
+    await props.onCreate(branch)
+    setBusy(false)
+  }
+  return (
+    <form className="flex items-center gap-1 p-1" onSubmit={submit}>
+      <input
+        ref={input}
+        data-item
+        aria-label="Branch"
+        placeholder="New or existing branch"
+        spellCheck={false}
+        defaultValue={props.initial}
+        className={FIELD}
+      />
+      <button type="submit" disabled={busy} className="rounded bg-accent px-2 py-1 text-bg disabled:opacity-40">
+        Create
+      </button>
+    </form>
+  )
+}
+
+const Choices = (props: {
+  readonly thread: Thread
+  readonly project: Project
+  readonly onMove: (path: string | null) => void
+  readonly onCreate: (branch: string) => Promise<boolean>
+}) => {
+  const { project, thread } = props
+  const result = useAtomValue(worktreesAtom(project.id))
+  const head = useAtomValue(headAtom(project.path))
+  const [query, setQuery] = useState('')
+  const [naming, setNaming] = useState(false)
+  const content = useRef<HTMLDivElement>(null)
+  const worktrees = AsyncResult.isSuccess(result)
+    ? result.value.filter(({ gone, path }) => !gone && path !== project.path)
+    : []
+  const many = worktrees.length > MANY
+  const found = best(worktrees, query, (it) => `${branchOf(it)} ${nameOf(it.path)}`, worktrees.length)
+  // The search box only comes with the list.
+  useEffect(() => {
+    const { current } = content
+    ;(current?.querySelector<HTMLElement>('input') ?? current?.querySelector<HTMLElement>('[data-item]'))?.focus()
+  }, [many])
+  return (
+    <div ref={content}>
+      {many && !naming && (
+        <input
+          data-item
+          aria-label="Search worktrees"
+          placeholder="Search"
+          spellCheck={false}
+          value={query}
+          className={`mb-1 ${FIELD}`}
+          onChange={({ target }) => setQuery(target.value)}
+          onKeyDown={({ key, nativeEvent, repeat }) => {
+            const [first] = found
+            if (key === 'Enter' && !repeat && !nativeEvent.isComposing && query !== '' && first)
+              props.onMove(first.path)
+          }}
+        />
+      )}
+      <div className="max-h-72 overflow-y-auto">
+        {query === '' && (
+          <Item
+            icon="folder"
+            name="Project folder"
+            detail={labelOf(head)}
+            current={thread.worktree === null}
+            onPick={() => props.onMove(null)}
+          />
+        )}
+        {found.map((it) => (
+          <Item
+            key={it.path}
+            icon="branch"
+            name={branchOf(it)}
+            detail={nameOf(it.path)}
+            current={it.path === thread.worktree?.path}
+            onPick={() => props.onMove(it.path)}
+          />
+        ))}
+        {AsyncResult.isInitial(result) && <p className="px-2 py-1 text-muted">Loading…</p>}
+      </div>
+      {naming ? (
+        <NewWorktree initial={query} onCreate={props.onCreate} />
+      ) : (
+        <Item icon="plus" name="New worktree…" onPick={() => setNaming(true)} />
+      )}
+    </div>
+  )
+}
+
+/** The folder a thread works in. It can be chosen until the agent has a conversation, which belongs to its folder. */
+export const WherePicker = ({
+  thread,
+  call,
+  onChange,
+}: {
+  readonly thread: Thread
+  readonly call: CallIt
+  /** Sends what changes the folder, so that a message right after it waits. */
+  readonly onChange: CallIt
+}) => {
+  const project = useAtomValue(openedProjectAtom)
+  const path = thread.worktree?.path ?? project?.path ?? null
+  const head = useAtomValue(headAtom(path))
+  const making = useAtomValue(makingAtom(thread.id))
+  const setOpened = useAtomSet(openedAtom)
+  const setError = useAtomSet(errorAtom)
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const menu = useRef<HTMLDivElement>(null)
+  if (!project || path === null || head === null || (head._tag === 'NoRepo' && !thread.worktree)) return null
+  if (making)
+    return (
+      <span role="status" className="flex items-center gap-2 py-1" title={making.branch}>
+        <Icon name="branch" />
+        <span className="max-w-60 truncate">{making.branch}</span>
+        <span>{making.step}…</span>
+      </span>
+    )
+
+  const { worktree } = thread
+  const free = thread.providerThreadOf === null
+  const close = () => menu.current?.hidePopover()
+  const folder = worktree ? nameOf(worktree.path) : 'Project folder'
+  const newChat = () => {
+    close()
+    void call((client) =>
+      (worktree
+        ? client('CreateThreadIn', { projectId: project.id, path: worktree.path })
+        : client('CreateThread', { projectId: project.id })
+      ).pipe(Effect.tap((created) => Effect.sync(() => setOpened(created.id)))),
+    )
+  }
+  const inside: ReactNode = free ? (
+    <Choices
+      thread={thread}
+      project={project}
+      onMove={(path) => {
+        close()
+        void onChange((client) => client('MoveThread', { threadId: thread.id, path }))
+      }}
+      onCreate={async (branch) => {
+        const started = await onChange((client) => client('CreateWorktree', { threadId: thread.id, branch }))
+        if (started) close()
+        return started
+      }}
+    />
+  ) : (
+    <>
+      <p className="px-2 py-1 text-muted">
+        <span className="block">{folder}</span>
+        <span className="block">{labelOf(head)}</span>
+      </p>
+      <Item icon="plus" name="New chat here" onPick={newChat} />
+      <Item
+        icon="folder"
+        name="Open the folder"
+        onPick={async () => {
+          close()
+          setError(await window.bridge.openFolder(path))
+        }}
+      />
+    </>
+  )
+  return (
+    <>
+      <button
+        type="button"
+        popoverTarget={id}
+        aria-haspopup="dialog"
+        aria-label={`Works in: ${folder}, ${labelOf(head)}`}
+        title={path}
+        disabled={free && isActive(thread.state)}
+        className={`flex min-w-0 items-center gap-2 rounded py-1 enabled:hover:text-text ${head._tag === 'Gone' ? 'text-warn' : ''}`}
+      >
+        <Icon name="branch" />
+        {/* A worktree is named after its branch, and there is little room. */}
+        {(!worktree || head._tag !== 'Branch') && <span className="max-w-40 truncate">{folder}</span>}
+        <span className="max-w-40 truncate">{labelOf(head)}</span>
+        <Icon name="chevron" className="rotate-90" />
+      </button>
+      <div
+        ref={menu}
+        id={id}
+        popover="auto"
+        role="dialog"
+        aria-label="Where to work"
+        className={`menu dropdown ${free ? 'w-96' : ''}`}
+        onKeyDown={onKeyDown}
+        onToggle={({ newState }) => {
+          setOpen(newState === 'open')
+          if (newState === 'open' && !free) menu.current?.querySelector<HTMLElement>('[data-item]')?.focus()
+        }}
+      >
+        {(open || !free) && inside}
+      </div>
+    </>
+  )
+}
+
+/** Says that a thread has lost its worktree, and how to go on. */
+export const GoneFolder = ({ thread, call }: { readonly thread: Thread; readonly call: CallIt }) => {
+  const path = thread.worktree?.path ?? null
+  const head = useAtomValue(headAtom(path))
+  if (path === null || head?._tag !== 'Gone') return null
+  return (
+    <p role="status" className="mx-auto flex w-full max-w-3xl items-baseline gap-3 px-5 pb-2 text-xs text-warn">
+      <span className="min-w-0 truncate" title={path}>
+        This chat’s folder is gone: {nameOf(path)}
+      </span>
+      <button
+        type="button"
+        disabled={isActive(thread.state)}
+        className="shrink-0 underline disabled:opacity-50"
+        onClick={() => void call((client) => client('MoveThread', { threadId: thread.id, path: null }))}
+      >
+        Use the project folder
+      </button>
+    </p>
+  )
+}

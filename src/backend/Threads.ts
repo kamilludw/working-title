@@ -44,6 +44,7 @@ import {
   UNSET,
   type UsageLimit,
   type Workspace,
+  type Worktree,
 } from '../shared/domain.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
@@ -55,7 +56,15 @@ import { Memory } from './Memory.ts'
 import { Store, type ThreadRow } from './Store.ts'
 
 const gone = new Rejected({ message: 'This thread no longer exists.' })
+const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
 const inSettings = new Rejected({ message: 'This account is being signed in or removed in Settings.' })
+const isFolder = (path: string) =>
+  Effect.promise(() =>
+    stat(path).then(
+      (it) => it.isDirectory(),
+      () => false,
+    ),
+  )
 const titleFrom = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) || NEW_THREAD
 
 /** Everything known about a thread that has been opened since launch. */
@@ -85,7 +94,20 @@ export class Threads extends Context.Service<
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void, Rejected>
     /** With its threads. Never touches the folder. */
     readonly deleteProject: (id: ProjectId) => Effect.Effect<void, Rejected>
-    readonly createThread: (projectId: ProjectId) => Effect.Effect<Thread, Rejected>
+    /** In the project's folder without a worktree. */
+    readonly createThread: (projectId: ProjectId, worktree?: Worktree) => Effect.Effect<Thread, Rejected>
+    /**
+     * To a worktree, or to the project's folder when null. An agent's conversation belongs to a folder, so only a thread
+     * without one can go, or one that has lost its folder: that one starts a new conversation with a hand-over.
+     */
+    readonly moveThread: (id: ThreadId, worktree: Worktree | null) => Effect.Effect<void, Rejected>
+    /** Moves a thread without a conversation to a worktree that has yet to be made. Messages wait for it. */
+    readonly prepareWorktree: (
+      id: ThreadId,
+      make: Effect.Effect<{ readonly worktree: Worktree; readonly notices: ReadonlyArray<string> }, Rejected>,
+    ) => Effect.Effect<void, Rejected>
+    /** Stops the agents in a worktree that is about to go. Fails when one is working. */
+    readonly vacate: (worktree: string) => Effect.Effect<void, Rejected>
     readonly renameThread: (id: ThreadId, title: string) => Effect.Effect<void, Rejected>
     readonly deleteThread: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly configureThread: (id: ThreadId, account: AccountId, settings: Settings) => Effect.Effect<void, Rejected>
@@ -119,6 +141,8 @@ export class Threads extends Context.Service<
       /** So that nothing is added to a project, or its folder again, while it is being deleted. */
       const projects = yield* Semaphore.make(1)
       const live = new Map<ThreadId, Live>()
+      /** Threads whose worktree is still being made. */
+      const preparing = new Map<ThreadId, Deferred.Deferred<void, Rejected>>()
       /** Accounts that are being signed in or removed, and what tells when that is over. */
       const held = new Map<AccountId, Deferred.Deferred<void>>()
       /** Every session until its agent has stopped, also of threads that are gone. */
@@ -173,7 +197,9 @@ export class Threads extends Context.Service<
         if (threadId === null) return path
         const thread = SubscriptionRef.getUnsafe(workspace).threads.find(({ id }) => id === threadId)
         if (!thread || thread.projectId !== projectId) return yield* gone
-        return thread.worktree?.path ?? path
+        if (!thread.worktree) return path
+        if (yield* isFolder(thread.worktree.path)) return thread.worktree.path
+        return yield* new Rejected({ message: `This chat’s folder is gone: ${thread.worktree.path}` })
       })
 
       const patchThread = (id: ThreadId, patch: Partial<Omit<Thread, 'id' | 'projectId'>>) =>
@@ -399,7 +425,9 @@ export class Threads extends Context.Service<
       /** Changes an idle thread, in one step, so that no turn can start halfway through. */
       const change = (
         thread: Live,
-        patch: Partial<Pick<ThreadRow, 'provider' | 'account' | 'settings' | 'permission'>>,
+        patch: Partial<
+          Pick<ThreadRow, 'provider' | 'account' | 'settings' | 'permission' | 'worktree' | 'providerThreadOf'>
+        >,
       ) =>
         Effect.gen(function* () {
           if (isActive(stateOf(thread.row.id))) return yield* new Rejected({ message: 'This thread is still working.' })
@@ -409,8 +437,13 @@ export class Threads extends Context.Service<
             patch.account === old.account && patch.settings !== undefined && patch.settings.model !== old.settings.model
           const changes = { ...patch, ...(resized && { context: null }) }
           thread.row = { ...old, ...changes }
-          // A session keeps the account and the permission it was started with.
-          if (thread.row.account !== old.account || thread.row.permission !== old.permission) yield* drop(thread)
+          // A session keeps the account, the permission and the folder it was started with.
+          if (
+            thread.row.account !== old.account ||
+            thread.row.permission !== old.permission ||
+            thread.row.worktree !== old.worktree
+          )
+            yield* drop(thread)
           yield* saveRow(thread, {})
           yield* patchThread(old.id, changes)
         })
@@ -475,7 +508,7 @@ export class Threads extends Context.Service<
           return project
         }, projects.withPermit),
 
-        createThread: Effect.fn('Threads.createThread')(function* (projectId) {
+        createThread: Effect.fn('Threads.createThread')(function* (projectId, worktree) {
           yield* findProject(projectId)
           const known = new Set((yield* accounts.all).map((account) => account.id))
           const usable = SubscriptionRef.getUnsafe(workspace).threads.filter(({ account }) => known.has(account))
@@ -494,7 +527,7 @@ export class Threads extends Context.Service<
             settings,
             permission,
             context: null,
-            worktree: null,
+            worktree: worktree ?? null,
             title: NEW_THREAD,
           }
           yield* store.saveThread({ ...row, providerThreadId: null, memorySeen: null })
@@ -564,6 +597,59 @@ export class Threads extends Context.Service<
           yield* change(yield* open(id), { permission })
         }),
 
+        moveThread: Effect.fn('Threads.moveThread')(function* (id, worktree) {
+          const thread = yield* open(id)
+          if (preparing.has(id)) return yield* beingMade
+          if (thread.row.providerThreadOf === null) return yield* change(thread, { worktree })
+          if (!thread.row.worktree || (yield* isFolder(thread.row.worktree.path)))
+            return yield* new Rejected({
+              message: 'This chat’s history belongs to its folder. Start a new chat instead.',
+            })
+          yield* change(thread, { worktree, providerThreadOf: NOBODY })
+        }),
+
+        prepareWorktree: Effect.fn('Threads.prepareWorktree')(function* (id, make) {
+          const thread = yield* open(id)
+          if (preparing.has(id)) return yield* beingMade
+          if (thread.row.providerThreadOf !== null || isActive(stateOf(id)))
+            return yield* new Rejected({ message: 'This chat already works in a folder.' })
+          const ready = yield* Deferred.make<void, Rejected>()
+          preparing.set(id, ready)
+          /** Saving a thread that was deleted meanwhile would bring it back. */
+          const isThere = () => live.get(id) === thread
+          yield* make.pipe(
+            Effect.flatMap(
+              Effect.fnUntraced(function* ({ notices, worktree }) {
+                if (!isThere()) return
+                yield* drop(thread)
+                yield* saveRow(thread, { worktree })
+                yield* patchThread(id, { worktree })
+                for (const text of notices) yield* addItem(thread, { _tag: 'Notice', text })
+              }),
+            ),
+            Effect.tapError(({ message }) =>
+              isThere() ? addItem(thread, { _tag: 'Notice', text: message }, 'failed') : Effect.void,
+            ),
+            Effect.onExit((exit) => {
+              preparing.delete(id)
+              return Deferred.done(ready, exit)
+            }),
+            Effect.forkIn(scope),
+          )
+        }),
+
+        vacate: Effect.fn('Threads.vacate')(function* (path) {
+          const inside = SubscriptionRef.getUnsafe(workspace).threads.filter(({ worktree }) => worktree?.path === path)
+          if (inside.some(({ state }) => isActive(state)))
+            return yield* new Rejected({ message: 'A chat is still working in this worktree.' })
+          for (const { id } of inside) {
+            const thread = live.get(id)
+            if (thread) yield* drop(thread)
+          }
+          for (const { stopped, thread } of [...sessions])
+            if (inside.some(({ id }) => id === thread)) yield* Deferred.await(stopped)
+        }),
+
         findProject,
         folderOf,
 
@@ -614,6 +700,9 @@ export class Threads extends Context.Service<
         sendTurn: Effect.fn('Threads.sendTurn')(function* (id, text) {
           if (text.trim() === '') return yield* new Rejected({ message: 'Write a message first.' })
           const thread = yield* open(id)
+          const folder = preparing.get(id)
+          if (folder) yield* Deferred.await(folder)
+          yield* folderOf({ projectId: thread.row.projectId, threadId: id })
           yield* accounts.find(thread.row.account)
           if (held.has(thread.row.account)) return yield* inSettings
           if (!(yield* claim(id))) return yield* new Rejected({ message: 'This thread is still working.' })

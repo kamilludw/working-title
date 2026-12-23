@@ -21,7 +21,9 @@ import {
   type ThreadId,
   type ThreadState,
   UNSET,
+  type Worktree,
 } from '../src/shared/domain.ts'
+import { Rejected } from '../src/shared/rejected.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 
 const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
@@ -354,7 +356,7 @@ describe('Threads', () => {
         'worktree',
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
-      old.exec('DROP TABLE accounts; DROP TABLE grants')
+      old.exec('DROP TABLE accounts; DROP TABLE grants; ALTER TABLE projects DROP COLUMN setup')
       old.exec("DELETE FROM effect_sql_migrations WHERE migration_id > 1; UPDATE threads SET providerThreadId = 'old'")
       const upgraded = yield* launch
       yield* upgraded.quit
@@ -799,7 +801,7 @@ describe('Threads', () => {
       old.exec('ALTER TABLE threads DROP COLUMN account; DROP TABLE accounts')
       old.exec('ALTER TABLE threads DROP COLUMN permission; ALTER TABLE threads DROP COLUMN context')
       old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants')
-      old.exec('ALTER TABLE threads DROP COLUMN worktree')
+      old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE projects DROP COLUMN setup')
       old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')
       old.close()
       const { threads } = yield* launch
@@ -1077,6 +1079,101 @@ describe('Accounts', () => {
       yield* threads.deleteProject((yield* threads.addProject(dir)).id)
       yield* threads.removeAccount(work)
       assert.deepStrictEqual(calls.slice(-2), ['closed', `claude in ${work} sign out`])
+    }),
+  )
+
+  it.live('moves a chat to a worktree until its agent has a conversation there', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const { id: projectId } = yield* threads.addProject(dir)
+      const place = { projectId, threadId: id }
+      const [one, two] = ['one', 'two'].map((name) => ({ path: join(dir, name), base: null }))
+      if (!one || !two) return
+      mkdirSync(one.path)
+      mkdirSync(two.path)
+      yield* threads.moveThread(id, one)
+      yield* threads.moveThread(id, two)
+      assert.strictEqual(yield* threads.folderOf(place), two.path)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      assert.include((yield* Effect.flip(threads.vacate(two.path))).message, 'still working')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'ItemUpdated', item: reply('completed', 'done') })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      assert.include((yield* Effect.flip(threads.moveThread(id, one))).message, 'belongs to its folder')
+
+      yield* threads.vacate(two.path)
+      assert.strictEqual(calls.at(-1), 'closed')
+      rmSync(two.path, { recursive: true })
+      assert.include((yield* Effect.flip(threads.sendTurn(id, 'b'))).message, `folder is gone: ${two.path}`)
+      yield* quit
+
+      const again = (yield* launch).threads
+      yield* again.moveThread(id, null)
+      yield* again.sendTurn(id, 'c')
+      yield* stateIs(again, id, 'Running')
+      assert.include(calls, 'start null')
+      assert.include(calls.at(-1), '<earlier_conversation>')
+    }),
+  )
+
+  it.live('keeps a message until the worktree is there', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const { id: projectId } = yield* threads.addProject(dir)
+      const made = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }, Rejected>()
+      yield* threads.prepareWorktree(id, Deferred.await(made))
+      yield* Effect.flip(threads.prepareWorktree(id, Deferred.await(made)))
+      yield* Effect.flip(threads.moveThread(id, null))
+      const sending = yield* Effect.forkChild(threads.sendTurn(id, 'a'))
+      yield* Effect.sleep('50 millis')
+      assert.deepStrictEqual(calls, [])
+      mkdirSync(join(dir, 'one'))
+      yield* Deferred.succeed(made, { worktree: { path: join(dir, 'one'), base: 'main' }, notices: ['Mind this.'] })
+      yield* Fiber.join(sending)
+      assert.strictEqual(yield* threads.folderOf({ projectId, threadId: id }), join(dir, 'one'))
+      assert.deepStrictEqual(
+        (yield* snapshot(threads, id)).items.map(({ content }) => content),
+        [
+          { _tag: 'Notice', text: 'Mind this.' },
+          { _tag: 'UserMessage', text: 'a' },
+        ],
+      )
+    }),
+  )
+
+  it.live('sends nothing when the worktree could not be made, and never brings back a deleted chat', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const made = yield* Deferred.make<never, Rejected>()
+      yield* threads.prepareWorktree(id, Deferred.await(made))
+      const sending = yield* Effect.forkChild(Effect.flip(threads.sendTurn(id, 'a')))
+      yield* Effect.sleep('20 millis')
+      yield* Deferred.fail(made, new Rejected({ message: 'No room.' }))
+      assert.strictEqual((yield* Fiber.join(sending)).message, 'No room.')
+      assert.deepStrictEqual(
+        (yield* snapshot(threads, id)).items.map(({ content }) => content),
+        [{ _tag: 'Notice', text: 'No room.' }],
+      )
+      assert.deepStrictEqual(calls, [])
+
+      const later = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }>()
+      yield* threads.prepareWorktree(id, Deferred.await(later))
+      yield* threads.deleteThread(id)
+      yield* Deferred.succeed(later, { worktree: { path: dir, base: null }, notices: ['x'] })
+      yield* Effect.sleep('50 millis')
+      const db = new DatabaseSync(join(dir, 'data.db'), { readOnly: true })
+      assert.deepStrictEqual(db.prepare('SELECT id FROM threads').all(), [])
+      db.close()
     }),
   )
 })

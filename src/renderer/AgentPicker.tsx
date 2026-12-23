@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { Cause } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useContext, useEffect } from 'react'
+import { type ReactNode, useContext, useEffect } from 'react'
 import {
   type Account,
   accountLabel,
@@ -34,12 +34,15 @@ export const AgentPicker = ({
   disabled,
   onChange,
   onPermission,
+  children,
 }: {
   readonly thread: Thread
   readonly accounts: ReadonlyArray<Account>
   readonly disabled: boolean
   readonly onChange: (account: Account, settings: Settings) => void
   readonly onPermission: (permission: Permission) => void
+  /** At the start of the row. */
+  readonly children?: ReactNode
 }) => {
   const { permission, projectId, provider, settings } = thread
   // After a switch the next message starts a new conversation.
@@ -85,6 +88,7 @@ export const AgentPicker = ({
   const hasTwo = accounts.filter((other) => other.provider === provider).length > 1
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-x-4 px-5 pb-3 text-xs text-muted">
+      {children}
       <ModelMenu
         provider={provider}
         account={thread.account}

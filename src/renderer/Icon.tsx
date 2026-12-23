@@ -2,6 +2,8 @@ import type { ComponentProps } from 'react'
 
 /** Every icon in the app, except the agents' logos in `ProviderIcon`. Lines on a 16 × 16 grid. */
 const PATHS = {
+  branch:
+    'M4.5 5.7v4.6M4.5 2.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM4.5 10.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM11.5 2.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM11.5 5.7c0 2.8-7 1.8-7 4.6',
   /** Points right. Turn it with `rotate-90` for down. */
   chevron: 'M6 3.5L10.5 8 6 12.5',
   close: 'M4 4l8 8M12 4l-8 8',
@@ -45,7 +47,7 @@ export const IconButton = ({
   <button
     type="button"
     aria-label={label}
-    className={`shrink-0 rounded p-1.5 text-muted aria-pressed:bg-line aria-pressed:text-text ${icon === 'trash' ? 'hover:text-bad' : 'hover:text-text'}`}
+    className={`shrink-0 rounded p-1.5 text-muted disabled:opacity-40 aria-pressed:bg-line aria-pressed:text-text ${icon === 'trash' ? 'enabled:hover:text-bad' : 'enabled:hover:text-text'}`}
     {...button}
   >
     <Icon name={icon} />

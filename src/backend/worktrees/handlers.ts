@@ -1,0 +1,193 @@
+import { Effect, Fiber, Option, Schedule, Semaphore, Stream, SubscriptionRef } from 'effect'
+import type { ProjectId, ThreadId, Workspace } from '../../shared/domain.ts'
+import { Rejected } from '../../shared/rejected.ts'
+import { type Folders, type Head, type Making, WorktreesRpc } from '../../shared/rpc/worktrees.ts'
+import { Exec } from '../Exec.ts'
+import { LoginEnv } from '../LoginEnv.ts'
+import { Store } from '../Store.ts'
+import { Threads } from '../Threads.ts'
+import { readHead } from './head.ts'
+import { copyIncluded } from './include.ts'
+import * as Repo from './repo.ts'
+
+const SETUP_TIMEOUT = 900_000
+/** Of what a failed setup command said. */
+const MAX_OUTPUT = 2_000
+
+const foldersOf = ({ projects, threads }: Workspace) => [
+  ...new Set([...projects.map(({ path }) => path), ...threads.flatMap(({ worktree }) => worktree?.path ?? [])]),
+]
+const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other)
+const whenDifferent = <A, E, R>(stream: Stream.Stream<A, E, R>) => Stream.changesWith(stream, same)
+
+/** Everything about worktrees that the window can ask for. */
+export const worktreeHandlers = Effect.gen(function* () {
+  const threads = yield* Threads
+  const store = yield* Store
+  const env = yield* LoginEnv
+  const exec = yield* Exec
+  const scope = yield* Effect.scope
+  const making = yield* SubscriptionRef.make<ReadonlyArray<Making>>([])
+  /** So that two new ones never pick the same folder. */
+  const adding = yield* Semaphore.make(1)
+  const measuring = yield* Semaphore.make(2)
+  const run = Effect.provideService(Exec, exec)
+
+  const workspace = threads.workspace.pipe(
+    Stream.runHead,
+    Effect.map(Option.getOrElse((): Workspace => ({ accounts: [], grants: [], projects: [], threads: [] }))),
+  )
+  const list = Effect.fnUntraced(function* (projectId: ProjectId) {
+    const { path: cwd } = yield* threads.findProject(projectId)
+    const { projects } = yield* workspace
+    return {
+      cwd,
+      worktrees: yield* Repo.listWorktrees(
+        cwd,
+        projects.map(({ path }) => path),
+      ).pipe(run),
+    }
+  })
+  /** The renderer names a folder, but only git says which ones there are. */
+  const find = Effect.fnUntraced(function* (projectId: ProjectId, path: string) {
+    const { cwd, worktrees } = yield* list(projectId)
+    const worktree = worktrees.find((other) => other.path === path)
+    return worktree
+      ? { cwd, worktree }
+      : yield* new Rejected({ message: `${path} is no longer a worktree of this project.` })
+  })
+  const chosen = Effect.fnUntraced(function* (projectId: ProjectId, path: string) {
+    const { cwd, worktree } = yield* find(projectId, path)
+    if (worktree.gone) return yield* new Rejected({ message: `${path} is not there any more.` })
+    return { path, base: yield* Repo.defaultBranch(cwd).pipe(run) }
+  })
+  const projectOf = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const thread = (yield* workspace).threads.find(({ id }) => id === threadId)
+    return thread
+      ? yield* threads.findProject(thread.projectId)
+      : yield* new Rejected({ message: 'This thread no longer exists.' })
+  })
+
+  const setUp = Effect.fnUntraced(function* (projectId: ProjectId, cwd: string) {
+    const command = yield* store.setup(projectId)
+    if (command === null) return null
+    // The user's own command line, so it needs their shell.
+    const { code, stderr, stdout } = yield* exec.run(env.SHELL ?? '/bin/zsh', ['-c', command], {
+      cwd,
+      timeout: SETUP_TIMEOUT,
+    })
+    return code === 0
+      ? null
+      : `The setup command failed (${code}).\n${`${stdout}\n${stderr}`.trim().slice(-MAX_OUTPUT)}`
+  })
+
+  const heads = threads.workspace.pipe(
+    Stream.map(foldersOf),
+    whenDifferent,
+    Stream.switchMap((folders) =>
+      Stream.fromEffectSchedule(
+        Effect.promise(
+          async (): Promise<Readonly<Record<string, Head>>> =>
+            Object.fromEntries(await Promise.all(folders.map(async (path) => [path, await readHead(path)] as const))),
+        ),
+        Schedule.spaced('2 seconds'),
+      ),
+    ),
+    whenDifferent,
+  )
+
+  return WorktreesRpc.of({
+    WatchFolders: () =>
+      Stream.zipLatestWith(heads, SubscriptionRef.changes(making), (heads, making): Folders => ({ heads, making })),
+
+    ListWorktrees: ({ projectId }) => list(projectId).pipe(Effect.map(({ worktrees }) => worktrees)),
+
+    InspectWorktrees: ({ projectId, path }) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const { cwd, worktrees } =
+            path === null
+              ? yield* list(projectId)
+              : yield* find(projectId, path).pipe(Effect.map(({ cwd, worktree }) => ({ cwd, worktrees: [worktree] })))
+          if (worktrees.length === 0) return Stream.empty
+          const base = yield* Repo.defaultBranch(cwd).pipe(run)
+          const gitHub = yield* Effect.cached(Repo.gitHubWorks(cwd))
+          return Stream.fromIterable(worktrees).pipe(
+            Stream.mapEffect(
+              (worktree) =>
+                Repo.inspect(cwd, worktree, base, gitHub).pipe(
+                  run,
+                  Effect.orElseSucceed(() => null),
+                  Effect.map((state) => ({ path: worktree.path, state })),
+                ),
+              { concurrency: 4, unordered: true },
+            ),
+          )
+        }),
+      ),
+
+    MeasureWorktree: ({ projectId, path }) =>
+      find(projectId, path).pipe(Effect.andThen(measuring.withPermit(Repo.measure(path).pipe(run)))),
+
+    CreateWorktree: Effect.fnUntraced(function* ({ threadId, branch: input }) {
+      const { id: projectId, path: cwd } = yield* projectOf(threadId)
+      const branch = yield* Repo.branchFrom(cwd, input).pipe(run)
+      const others = SubscriptionRef.update(making, (all) => all.filter((it) => it.threadId !== threadId))
+      const step = (step: string) =>
+        SubscriptionRef.update(making, (all) => [
+          ...all.filter((it) => it.threadId !== threadId),
+          { threadId, branch, step },
+        ])
+      const make = Effect.gen(function* () {
+        yield* step('Fetching')
+        const { notice, worktree } = yield* adding.withPermit(Repo.addWorktree(cwd, branch, step('Checking out')))
+        yield* step('Copying files')
+        const copied = yield* copyIncluded(cwd, worktree.path).pipe(
+          Effect.as(null),
+          Effect.catch(({ message }) => Effect.succeed(`Could not copy what .worktreeinclude lists. ${message}`)),
+        )
+        yield* step('Setting up')
+        const setup = yield* setUp(projectId, worktree.path).pipe(
+          Effect.catch(({ message }) => Effect.succeed(`The setup command failed. ${message}`)),
+        )
+        return { worktree, notices: [notice, copied, setup].filter((text) => text !== null) }
+      })
+      yield* threads.prepareWorktree(threadId, make.pipe(run, Effect.ensuring(others)))
+    }),
+
+    MoveThread: Effect.fnUntraced(function* ({ threadId, path }) {
+      const { id } = yield* projectOf(threadId)
+      yield* threads.moveThread(threadId, path === null ? null : yield* chosen(id, path))
+    }),
+
+    CreateThreadIn: Effect.fnUntraced(function* ({ projectId, path }) {
+      return yield* threads.createThread(projectId, yield* chosen(projectId, path))
+    }),
+
+    RemoveWorktree: ({ projectId, path, losing, deleteBranch }) =>
+      Effect.gen(function* () {
+        const { cwd, worktree } = yield* find(projectId, path)
+        if (worktree.fixed !== null) return yield* new Rejected({ message: `${path} has to stay.` })
+        const base = yield* Repo.defaultBranch(cwd)
+        // Only a branch that goes too has to be merged.
+        const gitHub = deleteBranch ? Repo.gitHubWorks(cwd) : Effect.succeed(false)
+        const { loss, merged } = yield* Repo.inspect(cwd, worktree, base, gitHub)
+        if (!same(loss, { files: losing.files, commits: losing.commits }))
+          return yield* new Rejected({ message: `${path} has changed meanwhile. Nothing was removed.` })
+        yield* threads.vacate(path)
+        yield* Repo.removeWorktree(cwd, path, loss.files > 0)
+        if (deleteBranch && merged && worktree.branch !== null) yield* Repo.deleteBranch(cwd, worktree.branch)
+      }).pipe(
+        run,
+        // Once started it has to end, also when the window goes: half a folder is worse than none.
+        Effect.forkIn(scope),
+        Effect.flatMap(Fiber.join),
+      ),
+
+    ReadSetup: ({ projectId }) => store.setup(projectId),
+    SetSetup: Effect.fnUntraced(function* ({ projectId, command }) {
+      yield* threads.findProject(projectId)
+      yield* store.setSetup(projectId, command.trim() || null)
+    }),
+  })
+})

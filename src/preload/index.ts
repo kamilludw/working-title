@@ -1,5 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
+export interface RemovedWorktree {
+  readonly name: string
+  /** Null when it isn't merged. */
+  readonly mergedBranch: string | null
+  /** What only exists there. */
+  readonly files: number
+  readonly commits: number
+  readonly chats: number
+}
+
 let openSettings: (() => void) | null = null
 /** Asked for before the page was ready. */
 let settingsWanted = false
@@ -21,6 +31,10 @@ const bridge = {
   /** Asks for a folder and for trust in it. Null when the user cancels either. */
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-folder'),
   confirmDelete: (name: string, path: string): Promise<boolean> => ipcRenderer.invoke('confirm-delete', name, path),
+  /** Says what goes and what would be lost. Null when the user keeps them. */
+  confirmRemoveWorktrees: (
+    worktrees: ReadonlyArray<RemovedWorktree>,
+  ): Promise<{ readonly deleteBranches: boolean } | null> => ipcRenderer.invoke('confirm-remove-worktrees', worktrees),
   confirmRemoveAccount: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-remove-account', name),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
   /** Shows the right-click menu of a project or thread at the pointer. Null when nothing was chosen. */

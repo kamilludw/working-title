@@ -1,0 +1,275 @@
+import { execFileSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Layer } from 'effect'
+import { Exec } from '../src/backend/Exec.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { readHead } from '../src/backend/worktrees/head.ts'
+import { copyIncluded, reaches } from '../src/backend/worktrees/include.ts'
+import * as Repo from '../src/backend/worktrees/repo.ts'
+import { ticketIn } from '../src/shared/ticket.ts'
+
+/** A clone called `shop` of a remote with one commit on `main`, and a folder for fake tools. */
+const setup = Effect.gen(function* () {
+  const dir = yield* Effect.acquireRelease(
+    Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'worktrees-')))),
+    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+  )
+  const shop = join(dir, 'shop')
+  const env = {
+    ...process.env,
+    HOME: dir,
+    PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
+    GIT_CONFIG_GLOBAL: join(dir, 'gitconfig'),
+  } as Env
+  writeFileSync(join(dir, 'gitconfig'), '[user]\n  name = T\n  email = t@e\n[init]\n  defaultBranch = main\n')
+  const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+    execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim()
+  const write = (folder: string, files: Readonly<Record<string, string>>) => {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(folder, name)), { recursive: true })
+      writeFileSync(join(folder, name), text)
+    }
+  }
+  const commit = (folder: string, files: Readonly<Record<string, string>>) => {
+    write(folder, files)
+    git(folder, 'add', '.')
+    git(folder, 'commit', '-qm', 'Work')
+  }
+  const fakeGh = (script: string) => {
+    write(dir, { 'bin/gh': `#!/bin/sh\n${script}\n` })
+    chmodSync(join(dir, 'bin/gh'), 0o755)
+  }
+  fakeGh('exit 1')
+  git(dir, 'init', '-q', '--bare', 'remote.git')
+  git(dir, 'clone', '-q', 'remote.git', 'shop')
+  commit(shop, { 'a.txt': 'one\n', '.gitignore': 'node_modules\n.env*\nsecret/\n' })
+  git(shop, 'push', '-q', 'origin', 'main')
+  const tools = Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, env)))
+  const add = (branch: string) =>
+    Repo.addWorktree(shop, branch, Effect.void).pipe(Effect.map(({ worktree }) => worktree.path))
+  const stateOf = Effect.fnUntraced(function* (path: string) {
+    const worktree = (yield* Repo.listWorktrees(shop, [])).find((other) => other.path === path)
+    assert.isDefined(worktree)
+    if (!worktree) throw new Error()
+    const gitHub = yield* Effect.cached(Repo.gitHubWorks(shop))
+    return yield* Repo.inspect(shop, worktree, yield* Repo.defaultBranch(shop), gitHub)
+  })
+  return { dir, shop, git, write, commit, fakeGh, tools, add, stateOf }
+})
+
+describe('worktree names', () => {
+  it('finds the ticket of a branch', () => {
+    assert.strictEqual(ticketIn('feature.ADPLAT-1234.fix-x'), 'ADPLAT-1234')
+    assert.strictEqual(ticketIn('ADPLAT-1/fix'), 'ADPLAT-1')
+    assert.isNull(ticketIn('upgrade-node-26'))
+    assert.isNull(ticketIn('main'))
+  })
+  it('names the folder after the ticket, or else the branch', () => {
+    assert.strictEqual(Repo.slugOf('feature.ADPLAT-1234.fix-x'), 'adplat1234')
+    assert.strictEqual(Repo.slugOf('feature/New_Thing!'), 'feature-new-thing')
+    assert.strictEqual(Repo.slugOf('新しい'), 'worktree')
+  })
+  it('only opens ignored folders that a pattern names', () => {
+    assert.isFalse(reaches('.env', 'node_modules/'))
+    assert.isTrue(reaches('node_modules', 'apps/web/node_modules/'))
+    assert.isTrue(reaches('secret/keys/*.json', 'secret/'))
+    assert.isFalse(reaches('/secret', 'apps/secret/'))
+  })
+})
+
+describe('worktrees', () => {
+  it.live('makes a folder per branch, from what is on the remote', () =>
+    Effect.gen(function* () {
+      const { add, commit, dir, git, shop, tools } = yield* setup
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      commit(join(dir, 'colleague'), { 'b.txt': 'new\n' })
+      git(join(dir, 'colleague'), 'push', '-q', 'origin', 'main', 'main:theirs')
+      git(shop, 'branch', 'mine')
+      yield* Effect.gen(function* () {
+        const { notice, worktree } = yield* Repo.addWorktree(shop, 'feature.ADPLAT-12.x', Effect.void)
+        assert.deepStrictEqual(worktree, { path: join(dir, 'shop-adplat12'), base: 'origin/main' })
+        assert.isNull(notice)
+        assert.isTrue(existsSync(join(worktree.path, 'b.txt')))
+        assert.throws(() => git(worktree.path, 'rev-parse', '@{upstream}'))
+        assert.strictEqual(yield* add('bugfix.ADPLAT-12.y'), join(dir, 'shop-adplat12-2'))
+
+        const theirs = yield* add('theirs')
+        assert.strictEqual(git(theirs, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/theirs')
+        assert.isFalse(existsSync(join(yield* add('mine'), 'b.txt')))
+
+        assert.strictEqual(yield* Repo.branchFrom(shop, ' origin/fix login '), 'fix-login')
+        assert.include((yield* Effect.flip(Repo.branchFrom(shop, 'mine'))).message, 'already open in shop-mine')
+        for (const bad of ['', '--force', 'a..b', '@{-1}'])
+          assert.isDefined(yield* Effect.flip(Repo.branchFrom(shop, bad)))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('still makes one when the remote can’t be reached, and without a remote', () =>
+    Effect.gen(function* () {
+      const { dir, git, shop, tools } = yield* setup
+      git(shop, 'remote', 'set-url', 'origin', join(dir, 'nowhere'))
+      yield* Effect.gen(function* () {
+        const { notice, worktree } = yield* Repo.addWorktree(shop, 'x', Effect.void)
+        assert.include(notice, 'Could not fetch')
+        assert.isTrue(existsSync(worktree.path))
+        git(shop, 'remote', 'remove', 'origin')
+        assert.deepStrictEqual(yield* Repo.addWorktree(shop, 'y', Effect.void), {
+          notice: null,
+          worktree: { path: join(dir, 'shop-y'), base: 'main' },
+        })
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('copies ignored files that are listed, and only those', () =>
+    Effect.gen(function* () {
+      const { add, dir, shop, tools, write } = yield* setup
+      write(shop, {
+        '.worktreeinclude': '# local settings\n.env*\n!.env.example\nsecret/*.json\nnotes.txt\na.txt\n',
+        '.env': 'A=1',
+        'apps/web/.env.local': 'B=2',
+        '.env.example': '',
+        'secret/key.json': '{}',
+        'secret/other': '',
+        'node_modules/x/.env': '',
+        'notes.txt': 'not ignored',
+      })
+      yield* Effect.gen(function* () {
+        const path = yield* add('x')
+        write(path, { '.env': 'mine' })
+        yield* copyIncluded(shop, path)
+        assert.strictEqual(readFileSync(join(path, '.env'), 'utf8'), 'mine')
+        assert.strictEqual(readFileSync(join(path, 'apps/web/.env.local'), 'utf8'), 'B=2')
+        assert.isTrue(existsSync(join(path, 'secret/key.json')))
+        for (const name of ['.env.example', 'secret/other', 'node_modules', 'notes.txt'])
+          assert.isFalse(existsSync(join(path, name)), name)
+        yield* copyIncluded(dir, path)
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('tells merged work from new and unfinished work', () =>
+    Effect.gen(function* () {
+      const { add, commit, fakeGh, git, shop, stateOf, tools } = yield* setup
+      yield* Effect.gen(function* () {
+        const [fresh, open, squashed, joined, github] = yield* Effect.forEach(
+          ['fresh', 'open', 'squashed', 'joined', 'github'],
+          add,
+        )
+        if (!fresh || !open || !squashed || !joined || !github) return
+        commit(open, { 'open.txt': '1' })
+        commit(squashed, { 's.txt': '1' })
+        commit(squashed, { 's.txt': '2' })
+        commit(joined, { 'j.txt': '1' })
+        commit(github, { 'a.txt': 'theirs\n' })
+        git(shop, 'merge', '-q', '--squash', 'squashed')
+        git(shop, 'commit', '-qm', 'Squashed')
+        git(shop, 'merge', '-q', '--no-ff', 'joined')
+        commit(shop, { 'a.txt': 'edited since\n' })
+        git(shop, 'push', '-q', 'origin', 'main')
+
+        assert.isFalse((yield* stateOf(fresh)).merged)
+        assert.isTrue((yield* stateOf(squashed)).merged)
+        assert.isTrue((yield* stateOf(joined)).merged)
+        const { ahead, behind, committedAt, loss, merged } = yield* stateOf(open)
+        assert.deepStrictEqual(
+          { ahead, behind, loss, merged },
+          {
+            ahead: 1,
+            behind: 4,
+            loss: { files: 0, commits: 0 },
+            merged: false,
+          },
+        )
+        assert.closeTo(committedAt ?? 0, Date.now(), 60_000)
+
+        assert.isFalse((yield* stateOf(github)).merged)
+        fakeGh(`echo "$*" | grep -q -- '--head=github --base=main' && echo ${git(github, 'rev-parse', 'HEAD')}; exit 0`)
+        assert.isTrue((yield* stateOf(github)).merged)
+        commit(github, { 'a.txt': 'more\n' })
+        assert.isFalse((yield* stateOf(github)).merged)
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('knows what would be lost, and refuses to lose it unasked', () =>
+    Effect.gen(function* () {
+      const { add, commit, git, shop, stateOf, tools, write } = yield* setup
+      yield* Effect.gen(function* () {
+        const [dirty, detached, gone] = yield* Effect.forEach(['dirty', 'detached', 'gone'], add)
+        if (!dirty || !detached || !gone) return
+        git(shop, 'config', 'status.showUntrackedFiles', 'no')
+        write(dirty, { 'a.txt': 'changed', 'new.txt': '' })
+        assert.deepStrictEqual((yield* stateOf(dirty)).loss, { files: 2, commits: 0 })
+        yield* Effect.flip(Repo.removeWorktree(shop, dirty, false))
+        assert.isTrue(existsSync(dirty))
+        yield* Repo.removeWorktree(shop, dirty, true)
+        assert.isFalse(existsSync(dirty))
+        assert.include(git(shop, 'branch', '--list', 'dirty'), 'dirty')
+
+        git(detached, 'checkout', '-q', '--detach')
+        commit(detached, { 'd.txt': '' })
+        assert.deepStrictEqual((yield* stateOf(detached)).loss, { files: 0, commits: 1 })
+
+        rmSync(gone, { recursive: true })
+        assert.deepStrictEqual((yield* stateOf(gone)).loss, { files: 0, commits: 0 })
+        yield* Repo.removeWorktree(shop, gone, false)
+        assert.strictEqual((yield* Repo.listWorktrees(shop, [])).length, 2)
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('says which ones have to stay, and puts the last used first', () =>
+    Effect.gen(function* () {
+      const { add, commit, dir, git, shop, tools } = yield* setup
+      yield* Effect.gen(function* () {
+        const [project, parent, locked, free] = yield* Effect.forEach(['project', 'parent', 'locked', 'free'], add)
+        if (!project || !parent || !locked || !free) return
+        git(shop, 'worktree', 'lock', locked)
+        git(shop, 'worktree', 'add', '-q', '-b', 'nested', join(parent, 'nested'))
+        commit(free, { x: '' })
+        const all = yield* Repo.listWorktrees(shop, [project])
+        assert.strictEqual(all[0]?.path, free)
+        const fixed = Object.fromEntries(all.map((it) => [it.branch, it.fixed]))
+        assert.deepStrictEqual(fixed, {
+          main: 'main',
+          project: 'project',
+          parent: 'parent',
+          locked: 'locked',
+          free: null,
+          nested: null,
+        })
+        assert.deepStrictEqual(yield* Repo.listWorktrees(dir, []), [])
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('reads what is checked out without git', () =>
+    Effect.gen(function* () {
+      const { add, dir, git, shop, tools } = yield* setup
+      const path = yield* add('feature/x').pipe(Effect.provide(tools))
+      const heads = () => Effect.promise(() => Promise.all([path, shop, dir, join(dir, 'nope')].map(readHead)))
+      assert.deepStrictEqual(yield* heads(), [
+        { _tag: 'Branch', name: 'feature/x' },
+        { _tag: 'Branch', name: 'main' },
+        { _tag: 'NoRepo' },
+        { _tag: 'Gone' },
+      ])
+      git(path, 'checkout', '-q', '--detach')
+      assert.deepStrictEqual((yield* heads())[0], { _tag: 'Detached', commit: git(shop, 'rev-parse', 'main') })
+    }),
+  )
+})

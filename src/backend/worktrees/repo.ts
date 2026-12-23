@@ -1,0 +1,278 @@
+import { existsSync } from 'node:fs'
+import { realpath, stat } from 'node:fs/promises'
+import { basename, dirname, join, sep } from 'node:path'
+import { Effect } from 'effect'
+import { Rejected } from '../../shared/rejected.ts'
+import type { ListedWorktree, WorktreeState } from '../../shared/rpc/worktrees.ts'
+import { ticketIn } from '../../shared/ticket.ts'
+import { Exec } from '../Exec.ts'
+import { git, tryGit } from '../git/git.ts'
+import { gitDirOf } from './head.ts'
+
+const FETCH_TIMEOUT = 20_000
+const GH_TIMEOUT = 15_000
+const STATUS_TIMEOUT = 120_000
+/** Checking out or deleting a big repo. */
+const FOLDER_TIMEOUT = 600_000
+
+/** What `git worktree list --porcelain -z` says. The first is the main one, unless the repo is bare. */
+export const parseWorktrees = (output: string) =>
+  output
+    .split('\0\0')
+    .map((block) =>
+      Object.fromEntries(
+        block.split('\0').map((line): [string, string] => {
+          const [name = '', ...value] = line.split(' ')
+          return [name, value.join(' ')]
+        }),
+      ),
+    )
+    .flatMap(({ HEAD, bare, branch, locked, worktree }, index) =>
+      worktree === undefined || bare !== undefined
+        ? []
+        : [
+            {
+              path: worktree,
+              branch: branch?.replace('refs/heads/', '') ?? null,
+              commit: HEAD ?? '',
+              isMain: index === 0,
+              locked: locked !== undefined,
+            },
+          ],
+    )
+
+const mtime = (path: string) =>
+  stat(path).then(
+    (it) => it.mtimeMs,
+    () => 0,
+  )
+/** When something last switched, staged or committed there. */
+const usedAt = async (folder: string) => {
+  const dir = await gitDirOf(folder).catch(() => null)
+  if (dir === null) return null
+  return Math.max(...(await Promise.all(['HEAD', 'index', 'logs/HEAD'].map((name) => mtime(join(dir, name)))))) || null
+}
+
+/** The worktrees of the repo at `cwd`, the one used last first. `projects` are folders that have to stay. Empty outside a repo. */
+export const listWorktrees = Effect.fnUntraced(function* (cwd: string, projects: ReadonlyArray<string>) {
+  const { code, stdout } = yield* tryGit(['worktree', 'list', '--porcelain', '-z'], { cwd })
+  if (code !== 0) return []
+  const parsed = yield* Effect.promise(() =>
+    Promise.all(
+      parseWorktrees(stdout).map(async (it) => ({ ...it, path: await realpath(it.path).catch(() => it.path) })),
+    ),
+  )
+  const inside = (path: string) => (other: string) => other.startsWith(path + sep)
+  const fixedBy = ({ isMain, locked, path }: (typeof parsed)[number]): ListedWorktree['fixed'] => {
+    if (isMain) return 'main'
+    if (projects.includes(path)) return 'project'
+    if ([...projects, ...parsed.map((other) => other.path)].some(inside(path))) return 'parent'
+    return locked ? 'locked' : null
+  }
+  const listed = yield* Effect.promise(() =>
+    Promise.all(
+      parsed.map(
+        async (it): Promise<ListedWorktree> => ({
+          path: it.path,
+          branch: it.branch,
+          commit: it.commit,
+          usedAt: await usedAt(it.path),
+          gone: !existsSync(it.path),
+          fixed: fixedBy(it),
+        }),
+      ),
+    ),
+  )
+  return listed.toSorted((a, b) => (b.usedAt ?? 0) - (a.usedAt ?? 0))
+})
+
+const LOCAL = 'refs/heads/'
+const REMOTE = 'refs/remotes/'
+
+/** The branch that work ends up in: `origin/main`, or `main` without a remote. Null when there is no telling. */
+export const defaultBranch = Effect.fnUntraced(function* (cwd: string) {
+  const guesses = [`${REMOTE}origin/main`, `${REMOTE}origin/master`, `${LOCAL}main`, `${LOCAL}master`]
+  const output = yield* git(['for-each-ref', '--format=%(refname) %(symref)', `${REMOTE}origin/HEAD`, ...guesses], {
+    cwd,
+  })
+  const found = new Map(output.split('\n').map((line) => line.split(' ') as [string, string]))
+  const ref = found.get(`${REMOTE}origin/HEAD`) || guesses.find((guess) => found.has(guess))
+  return ref?.replace(LOCAL, '').replace(REMOTE, '') ?? null
+})
+
+/** Whether anything was ever committed on the branch, or else it is just new. Forgotten after some months, as git's log is. */
+const hasOwnCommits = (cwd: string, branch: string) =>
+  tryGit(['log', '--walk-reflogs', '--format=%gs', `${LOCAL}${branch}`, '--'], { cwd }).pipe(
+    Effect.map(({ stdout }) => /^(commit|cherry-pick|am)\b/m.test(stdout)),
+  )
+
+/** Whether merging it would change nothing, as after a squash. */
+const addsNothing = Effect.fnUntraced(function* (cwd: string, commit: string, base: string) {
+  const merged = yield* tryGit(['merge-tree', '--write-tree', base, commit], { cwd })
+  if (merged.code !== 0) return false
+  return merged.stdout.trim() === (yield* git(['rev-parse', `${base}^{tree}`], { cwd })).trim()
+})
+
+/** Whether GitHub merged a pull request with this commit into the default branch. */
+const mergedOnGitHub = Effect.fnUntraced(
+  function* (cwd: string, branch: string, commit: string, base: string) {
+    const exec = yield* Exec
+    const { code, stdout } = yield* exec.run(
+      'gh',
+      [
+        'pr',
+        'list',
+        '--state=merged',
+        `--head=${branch}`,
+        `--base=${base}`,
+        '--limit=5',
+        '--json=commits',
+        '--jq=.[].commits[].oid',
+      ],
+      { cwd, timeout: GH_TIMEOUT },
+    )
+    return code === 0 && stdout.split('\n').includes(commit)
+  },
+  Effect.orElseSucceed(() => false),
+)
+
+/** Whether anything at all can be asked of GitHub here, so that a hundred branches don't each find out. */
+export const gitHubWorks = Effect.fnUntraced(
+  function* (cwd: string) {
+    const exec = yield* Exec
+    const { code } = yield* exec.run('gh', ['pr', 'list', '--state=merged', '--limit=1', '--json=number'], {
+      cwd,
+      timeout: GH_TIMEOUT,
+    })
+    return code === 0
+  },
+  Effect.orElseSucceed(() => false),
+)
+
+const isMerged = Effect.fnUntraced(function* (
+  cwd: string,
+  { branch, commit }: ListedWorktree,
+  base: string,
+  ahead: number,
+  gitHub: Effect.Effect<boolean, never, Exec>,
+) {
+  if (branch === null || base === branch || base === `origin/${branch}`) return false
+  if (ahead === 0) return yield* hasOwnCommits(cwd, branch)
+  if (yield* addsNothing(cwd, commit, base)) return true
+  if (!base.startsWith('origin/') || !(yield* gitHub)) return false
+  return yield* mergedOnGitHub(cwd, branch, commit, base.slice('origin/'.length))
+})
+
+/** `cwd` is another folder of the repo, as this one may be gone. */
+export const inspect = Effect.fnUntraced(function* (
+  cwd: string,
+  worktree: ListedWorktree,
+  base: string | null,
+  gitHub: Effect.Effect<boolean, never, Exec>,
+) {
+  const { branch, commit, gone, path } = worktree
+  // Said explicitly: a setting can hide new files, and then they would be deleted without a word.
+  const status = gone
+    ? ''
+    : yield* git(['status', '--porcelain', '--untracked-files=normal'], { cwd: path, timeout: STATUS_TIMEOUT })
+  const files = status.split('\n').filter((line) => line !== '').length
+  const empty = /^0*$/.test(commit)
+  const commits =
+    branch !== null || empty
+      ? 0
+      : Number(yield* git(['rev-list', '--count', commit, '--not', '--branches', '--tags', '--remotes'], { cwd }))
+  const loss = { files, commits }
+  if (empty) return { loss, ahead: null, behind: null, merged: false, committedAt: null } satisfies WorktreeState
+  const committedAt = Number(yield* git(['log', '-1', '--format=%ct', commit, '--'], { cwd })) * 1000
+  if (base === null) return { loss, ahead: null, behind: null, merged: false, committedAt } satisfies WorktreeState
+  const counts = yield* git(['rev-list', '--left-right', '--count', `${base}...${commit}`, '--'], { cwd })
+  const [behind = 0, ahead = 0] = counts.trim().split('\t').map(Number)
+  const merged = yield* isMerged(cwd, worktree, base, ahead, gitHub)
+  return { loss, ahead, behind, merged, committedAt } satisfies WorktreeState
+})
+
+export const measure = Effect.fnUntraced(function* (path: string) {
+  const exec = yield* Exec
+  // It fails when it can't read one of the files, but still counts the others.
+  const { stdout } = yield* exec.run('du', ['-sk', path], { cwd: path, timeout: STATUS_TIMEOUT })
+  return (Number.parseInt(stdout, 10) || 0) * 1024
+})
+
+/** The end of a worktree's folder name: the ticket's key, or else the whole branch. */
+export const slugOf = (branch: string) =>
+  ticketIn(branch)?.replace('-', '').toLowerCase() ??
+  (branch
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 50)
+    .replace(/^-|-$/g, '') ||
+    'worktree')
+
+const freeFolder = (main: string, branch: string) => {
+  const wanted = join(dirname(main), `${basename(main)}-${slugOf(branch)}`)
+  let path = wanted
+  for (let number = 2; existsSync(path); number++) path = `${wanted}-${number}`
+  return path
+}
+
+/** The branch the user means, or why it can't get a worktree. */
+export const branchFrom = Effect.fnUntraced(function* (cwd: string, input: string) {
+  const branch = input
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/^origin\//, '')
+  if (branch === '') return yield* new Rejected({ message: 'A branch needs a name.' })
+  const { code } = yield* tryGit(['check-ref-format', `${LOCAL}${branch}`], { cwd })
+  if (code !== 0 || branch.startsWith('-')) return yield* new Rejected({ message: `${branch} can’t be a branch name.` })
+  const open = (yield* listWorktrees(cwd, [])).find((worktree) => worktree.branch === branch)
+  if (open) return yield* new Rejected({ message: `${branch} is already open in ${basename(open.path)}.` })
+  return branch
+})
+
+const exists = (cwd: string, ref: string) =>
+  tryGit(['show-ref', '--verify', '--quiet', ref], { cwd }).pipe(Effect.map(({ code }) => code === 0))
+
+/** Null when the branch is up to date now, or not on the remote at all. Otherwise what went wrong. */
+const fetchBranch = (cwd: string, branch: string) =>
+  tryGit(['fetch', '--quiet', '--no-tags', 'origin', `+${LOCAL}${branch}:${REMOTE}origin/${branch}`], {
+    cwd,
+    timeout: FETCH_TIMEOUT,
+  }).pipe(
+    Effect.map(({ code, stderr }) =>
+      code === 0 || stderr.includes("couldn't find remote ref") ? null : (stderr.trim().split('\n', 1)[0] ?? ''),
+    ),
+    Effect.catch(({ message }) => Effect.succeed(message)),
+  )
+
+/** Makes a folder next to the main one with `branch` in it. A new branch starts at the default one, as it is on the remote now. */
+export const addWorktree = Effect.fnUntraced(function* (cwd: string, branch: string, onAdd: Effect.Effect<void>) {
+  const isLocal = yield* exists(cwd, `${LOCAL}${branch}`)
+  const hasOrigin = (yield* tryGit(['remote', 'get-url', 'origin'], { cwd })).code === 0
+  const known = yield* defaultBranch(cwd)
+  const wanted = known?.startsWith('origin/') ? [known.slice('origin/'.length), branch] : [branch]
+  // One after the other: two at once can get in each other's way.
+  const failed = isLocal || !hasOrigin ? [] : yield* Effect.forEach(wanted, (name) => fetchBranch(cwd, name))
+  const problem = failed.find((reason) => reason !== null)
+  const base = known ?? (yield* defaultBranch(cwd))
+
+  yield* onAdd
+  const main = (yield* listWorktrees(cwd, [])).find(({ fixed }) => fixed === 'main')?.path ?? cwd
+  const path = freeFolder(main, branch)
+  const isRemote = yield* exists(cwd, `${REMOTE}origin/${branch}`)
+  const what = isLocal
+    ? ['--', path, branch]
+    : isRemote
+      ? ['--track', '-b', branch, '--', path, `origin/${branch}`]
+      : ['--no-track', '-b', branch, '--', path, base ?? 'HEAD']
+  yield* git(['worktree', 'add', ...what], { cwd, timeout: FOLDER_TIMEOUT })
+  return {
+    worktree: { path: yield* Effect.promise(() => realpath(path)), base },
+    notice: problem === undefined ? null : `Could not fetch, so this starts from what was fetched last. ${problem}`,
+  }
+})
+
+export const removeWorktree = (cwd: string, path: string, force: boolean) =>
+  git(['worktree', 'remove', ...(force ? ['--force'] : []), '--', path], { cwd, timeout: FOLDER_TIMEOUT })
+
+/** Forced, as git doesn't see that a squashed branch is merged. */
+export const deleteBranch = (cwd: string, branch: string) => git(['branch', '-D', '--', branch], { cwd })

@@ -27,6 +27,7 @@ import { FilesRpc } from './rpc/files.ts'
 import { GitRpc } from './rpc/git.ts'
 import { GitHubRpc } from './rpc/gitHub.ts'
 import { TerminalRpc } from './rpc/terminal.ts'
+import { WorktreesRpc } from './rpc/worktrees.ts'
 
 /** A name the user typed. */
 export const nameFrom = (text: string) => {
@@ -78,4 +79,4 @@ export const BackendRpc = RpcGroup.make(
   /** Ends once signed in. Closing it cancels. */
   Rpc.make('SignIn', { payload: { accountId: AccountId }, success: SignInStep, error: Rejected, stream: true }),
   Rpc.make('SubmitCode', { payload: { accountId: AccountId, code: Schema.String }, error: Rejected }),
-).merge(GitRpc, FilesRpc, TerminalRpc, GitHubRpc)
+).merge(GitRpc, FilesRpc, TerminalRpc, GitHubRpc, WorktreesRpc)

@@ -18,6 +18,7 @@ import { Memory } from './Memory.ts'
 import { readProjectContext } from './projectContext.ts'
 import { Store } from './Store.ts'
 import { Threads } from './Threads.ts'
+import { worktreeHandlers } from './worktrees/handlers.ts'
 
 /** Electron's Node-side port has the web `MessagePort`'s behaviour but an EventEmitter's interface. */
 const toWebPort = (port: MessagePortMain) => {
@@ -73,6 +74,7 @@ const handlers = BackendRpc.toLayer(
       AccountUsage: ({ accountId }) => threads.usage(accountId),
       SignIn: ({ accountId }) => threads.signIn(accountId),
       SubmitCode: ({ accountId, code }) => accounts.submitCode(accountId, code),
+      ...(yield* worktreeHandlers),
     }
   }),
 )
