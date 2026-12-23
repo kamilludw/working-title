@@ -1,0 +1,85 @@
+import { type MenuItemConstructorOptions, Notification } from 'electron'
+import type { ThreadId } from '../shared/domain.ts'
+import type { Answer, BusyChat, ToMain } from '../shared/host.ts'
+
+/** More would push the rest of the menu out of sight. */
+const IN_MENU = 8
+const DECISIONS = [
+  { decision: 'accept', text: 'Allow once' },
+  { decision: 'decline', text: 'Decline' },
+] as const
+
+/** Shows outside the window which chats work and which need the user. */
+export const makeAttention = (app: {
+  readonly openThread: (id: ThreadId) => void
+  readonly answer: (answer: Answer) => void
+  /** How many chats wait for an answer. */
+  readonly onWaiting: (count: number) => void
+}) => {
+  let chats: ReadonlyArray<BusyChat> = []
+  /** Also keeps them from being collected as garbage, and their clicks with them. */
+  const shown = new Map<ThreadId, Notification>()
+
+  const withdraw = (id: ThreadId) => {
+    shown.get(id)?.close()
+    shown.delete(id)
+  }
+
+  const notify = ({ approvalId, body, sound, threadId, title }: Extract<ToMain, { _tag: 'Notify' }>) => {
+    withdraw(threadId)
+    const notification = new Notification({
+      title,
+      body,
+      silent: !sound,
+      actions: approvalId === null ? [] : DECISIONS.map(({ text }) => ({ type: 'button', text })),
+    })
+    notification.on('click', () => app.openThread(threadId))
+    notification.on('action', ({ actionIndex }) => {
+      const chosen = DECISIONS[actionIndex]
+      if (approvalId !== null && chosen) app.answer({ _tag: 'Answer', threadId, approvalId, decision: chosen.decision })
+    })
+    // macOS only shows them for a signed app, and when the user allows it.
+    notification.on('failed', (_, error) => console.error('The notification was not shown.', error))
+    shown.set(threadId, notification)
+    notification.show()
+  }
+
+  const setChats = (next: ReadonlyArray<BusyChat>) => {
+    chats = next
+    app.onWaiting(chats.filter(({ needsYou }) => needsYou).length)
+  }
+
+  return {
+    receive: (message: ToMain) => {
+      switch (message._tag) {
+        case 'BusyChats':
+          return setChats(message.chats)
+        case 'Notify':
+          return notify(message)
+        case 'Withdraw':
+          return withdraw(message.threadId)
+      }
+    },
+    /** What was said is no longer true: the backend stopped. */
+    reset: () => {
+      for (const id of [...shown.keys()]) withdraw(id)
+      setChats([])
+    },
+    menu: (): ReadonlyArray<MenuItemConstructorOptions> => {
+      const listed = chats.slice(0, IN_MENU)
+      const group = (label: string, needsYou: boolean): ReadonlyArray<MenuItemConstructorOptions> => {
+        const members = listed.filter((chat) => chat.needsYou === needsYou)
+        if (members.length === 0) return []
+        return [
+          { type: 'header', label },
+          ...members.map(({ threadId, title }) => ({
+            label: title.length > 60 ? `${title.slice(0, 60)}…` : title,
+            click: () => app.openThread(threadId),
+          })),
+        ]
+      }
+      const groups = [...group('Needs you', true), ...group('Working', false)]
+      return groups.length === 0 ? [] : [...groups, { type: 'separator' }]
+    },
+  }
+}

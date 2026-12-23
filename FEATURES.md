@@ -18,6 +18,8 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Switch agent halfway | The new agent gets the earlier messages | Get a second opinion without starting over | Neither CLI can read the other's history |
 | Rename and delete | Pencil, right-click or `/rename`; the bin deletes a chat at once, a project after asking | Keep the list readable | Only the project's deletion is hard to undo. Folders are never touched |
 | `/` menu | The app's commands and the agent's installed skills | See what is installed without remembering it | Asked from the agent itself, so it is what will really run |
+| Unread | A chat that finished while you looked elsewhere has a dot and a bold title until you open it | See at a glance what is new | Kept over a restart: an agent may finish while you are away |
+| Pin and archive | Pin, right-click or ⌘K. Pinned chats stay on top of their project; archived ones fold away under it, with their agent stopped. The next message brings one back | A short list without losing anything | Chats never move by themselves: you know where they are |
 | Context bar | How full the agent's context is | Know when to start a new chat | Quality drops before the agent says so |
 | Schedules | On a project's page: a chat that starts by itself on chosen days, or once on a date. Can be run by hand too | Morning checks, and "look again next week" | One missed by less than 12 hours starts when the app does; an older one has lost its point. Never with full access, as nobody is watching |
 | Message queue | Enter while the agent works queues the message; edit or bin it above the box. ⌘Enter stops the agent and sends now | Think ahead without waiting | After Stop, a failure or a restart the queue waits for you: what you wrote for one situation may be wrong in the next |
@@ -67,6 +69,11 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Workbench | Panels next to the chat for changes, files and the pull request, and a terminal below. They can fill the window | Review and fix without leaving the app | One chat, one place: every panel works in the folder of the open chat |
 | Command palette | ⌘K finds commands, chats and projects | Hands stay on the keyboard | One list for everything beats many menus |
 | A real app | `pnpm run package` makes `Hearthside.app` | Start it like any other app, without a terminal | Signed for this Mac only: notarising needs a paid Apple account |
+| Notifications | One per chat when it finishes, fails or needs an answer, if you aren't looking at it. A click opens the chat; a question that fits can be allowed or declined right there. Settings → Notifications | Do something else meanwhile | Only what you would otherwise miss. What you stopped yourself is no news |
+| Dock and menu bar | The Dock counts chats that need an answer; the menu bar's icon gets a dot, and its menu lists the chats that need you or work | Know without opening the window | |
+| Through chats by keyboard | ⌘⇧A goes to the chat that has waited longest for you, ⌘⌥↓ and ⌘⌥↑ to the next and previous one, ⌘1–9 to one of the first nine | Many agents, no mouse | The longest wait first, so that no agent is forgotten |
+| Filter chats | A field above the list once there are more than 15 chats; Escape clears it | Find a chat by its title | Not there while looking is faster |
+| Search all chats | ⌘⇧K finds messages, commands and changed files in every chat, also archived ones, and opens the chat at that place | "Where did we do that?" | Any part of a word counts, so `1234` finds `ADPLAT-1234`. The index stays in the app's own database |
 | Picks up where you were | The open chat, its panels and unsent messages are back after a restart | No lost thoughts | |
 
 ## Files

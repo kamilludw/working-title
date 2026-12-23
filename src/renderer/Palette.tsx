@@ -7,6 +7,10 @@ export interface Choice {
   readonly detail?: string | undefined
   readonly icon?: ReactNode
   readonly keys?: string | undefined
+  /** On a second line. */
+  readonly below?: ReactNode
+  /** At the end, say when it was. */
+  readonly aside?: string | undefined
   readonly run: () => void
 }
 
@@ -92,8 +96,18 @@ export const Palette = (props: {
             onClick={() => pick(choice)}
           >
             {choice.icon}
-            <span className="truncate">{choice.title}</span>
-            <span className="min-w-0 flex-1 truncate text-muted">{choice.detail}</span>
+            {choice.below ? (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{choice.title}</span>
+                <span className="block truncate text-xs text-muted">{choice.below}</span>
+              </span>
+            ) : (
+              <>
+                <span className="truncate">{choice.title}</span>
+                <span className="min-w-0 flex-1 truncate text-muted">{choice.detail}</span>
+              </>
+            )}
+            {choice.aside && <span className="shrink-0 text-xs text-muted">{choice.aside}</span>}
             {choice.keys && <kbd className="shrink-0 font-sans text-xs text-muted">{choice.keys}</kbd>}
           </div>
         ))}

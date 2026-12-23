@@ -8,6 +8,8 @@ import type { MessagePortMain } from 'electron'
 import { BackendRpc } from '../shared/rpc.ts'
 import { Accounts } from './Accounts.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
+import * as Announcements from './Announcements.ts'
+import { attentionHandlers } from './attentionHandlers.ts'
 import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
 import { findRuntime } from './codex/localModels.ts'
@@ -22,6 +24,7 @@ import { gitHandlers } from './git/handlers.ts'
 import { Images } from './Images.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Memory } from './Memory.ts'
+import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
 import { Schedules } from './Schedules.ts'
 import { Store } from './Store.ts'
@@ -65,6 +68,7 @@ const handlers = BackendRpc.toLayer(
       RestoreFiles: ({ threadId, itemId }) => threads.restoreFiles(threadId, itemId),
       ForkThread: ({ threadId, itemId }) => threads.forkThread(threadId, itemId),
       ...(yield* gitHandlers),
+      ...(yield* attentionHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),
@@ -121,9 +125,10 @@ const DriverLive =
 const EnvLive = driver === 'fake' ? Layer.sync(LoginEnv, () => process.env as Env) : LoginEnv.layer
 
 const runtime = ManagedRuntime.make(
-  handlers.pipe(
+  Layer.merge(handlers, Announcements.layer(process.parentPort)).pipe(
     Layer.provide(Schedules.layer),
     Layer.provide(Threads.layer),
+    Layer.provide(Preferences.layer),
     Layer.provide(Watcher.layer),
     Layer.provide(Desktop.layer),
     Layer.provide(Watch.layer),

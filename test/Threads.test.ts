@@ -200,6 +200,11 @@ const reply = (status: Item['status'], text: string): Item => ({
   content: { _tag: 'AgentMessage', text },
 })
 
+/** Takes back what migrations 10 and 11 did, except to the threads. */
+const withoutSearch = (db: DatabaseSync) =>
+  db.exec(`DROP TRIGGER items_added; DROP TRIGGER items_changed; DROP TRIGGER items_deleted;
+    DROP TABLE item_search; DROP VIEW item_texts; ALTER TABLE items DROP COLUMN at; DROP TABLE settings`)
+
 describe('Threads', () => {
   it.live('rejects bad input with a message', () =>
     Effect.gen(function* () {
@@ -371,9 +376,13 @@ describe('Threads', () => {
         'memorySeen',
         'worktree',
         'queue',
+        'pinned',
+        'archived',
+        'unread',
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules')
+      withoutSearch(old)
       old.exec("DELETE FROM effect_sql_migrations WHERE migration_id > 1; UPDATE threads SET providerThreadId = 'old'")
       const upgraded = yield* launch
       yield* upgraded.quit
@@ -726,6 +735,78 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('archives a thread with its agent stopped, and brings it back with the next message', () =>
+    Effect.gen(function* () {
+      const { calls, conversation, dir, launch, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      yield* rest.emit({ _tag: 'ItemUpdated', item: reply('running', 'half') })
+      conversation.closing = Duration.millis(200)
+      const archiving = yield* Effect.forkChild(first.threads.archive(id, true))
+      yield* first.threads.workspace.pipe(
+        Stream.takeUntil(({ threads }) => threads.some((thread) => thread.archived)),
+        Stream.runDrain,
+      )
+      // Still on its way out.
+      assert.include((yield* Effect.flip(first.threads.sendTurn(id, 'b'))).message, 'still working')
+      yield* Fiber.join(archiving)
+      assert.deepStrictEqual(calls, ['start null', 'turn a', 'closed'])
+      const archived = yield* threadOf(first.threads, id)
+      assert.deepStrictEqual([archived?.archived, archived?.unread, archived?.state._tag], [true, null, 'Idle'])
+      assert.strictEqual((yield* snapshot(first.threads, id)).items.at(-1)?.status, 'interrupted')
+      yield* first.quit
+
+      const { threads } = yield* launch
+      assert.isTrue((yield* threadOf(threads, id))?.archived)
+      const watching = yield* threads.watch(id).pipe(
+        Stream.takeUntil((event) => event._tag === 'ItemUpserted' && event.item.content._tag === 'AgentMessage'),
+        Stream.runDrain,
+        Effect.forkChild,
+      )
+      yield* threads.sendTurn(id, 'c')
+      yield* stateIs(threads, id, 'Running')
+      assert.isFalse((yield* threadOf(threads, id))?.archived)
+      // An agent that waits is stopped too, and the thread stays usable for who has it open.
+      yield* rest.emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      yield* threads.archive(id, true)
+      assert.strictEqual(calls.at(-1), 'closed')
+      yield* threads.sendTurn(id, 'd')
+      yield* stateIs(threads, id, 'Running')
+      yield* rest.emit({ _tag: 'ItemUpdated', item: reply('completed', 'back') })
+      yield* Fiber.join(watching)
+    }),
+  )
+
+  it.live('deletes a thread whose agent is still stopping because it was archived', () =>
+    Effect.gen(function* () {
+      const { conversation, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'ItemUpdated', item: reply('running', 'half') })
+      conversation.closing = Duration.millis(200)
+      const archiving = yield* Effect.forkChild(threads.archive(id, true))
+      yield* threads.workspace.pipe(
+        Stream.takeUntil((all) => all.threads.some((thread) => thread.archived)),
+        Stream.runDrain,
+      )
+      yield* threads.deleteThread(id)
+      yield* Fiber.join(archiving)
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      assert.deepStrictEqual(
+        [db.prepare('SELECT * FROM items').all(), db.prepare('SELECT * FROM threads').all()],
+        [[], []],
+      )
+      db.close()
+    }),
+  )
+
   it.live('deletes a project with its threads, but not its folder', () =>
     Effect.gen(function* () {
       const { calls, conversation, dir, emit, launch, ready } = yield* setup
@@ -821,6 +902,8 @@ describe('Threads', () => {
       old.exec('ALTER TABLE threads DROP COLUMN permission; ALTER TABLE threads DROP COLUMN context')
       old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
+      for (const column of ['pinned', 'archived', 'unread']) old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
+      withoutSearch(old)
       old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')
       old.close()
       const { threads } = yield* launch

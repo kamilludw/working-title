@@ -1,3 +1,4 @@
+import { useAtom } from '@effect/atom-react'
 import {
   type ReactNode,
   type Ref,
@@ -11,13 +12,14 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { Item, ThreadId } from '../shared/domain.ts'
+import type { Item, ItemId, ThreadId } from '../shared/domain.ts'
 import { useAppCommands } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
 import { matchesIn, rangesIn } from './finding.ts'
 import { Icon } from './Icon.tsx'
 import { RowView } from './ItemView.tsx'
 import { type Row, toRows } from './rows.ts'
+import { targetAtom } from './ui.ts'
 
 /** Rows at the end, and on both sides of a match, that don't wait: a screenful, however small they are. */
 const EAGER = 20
@@ -154,10 +156,32 @@ export const Transcript = ({
       },
     },
   ])
-  const rowOfMatch = useMemo(
-    () => (match ? rows.findIndex((row) => row.items.some(({ id }) => id === match.item)) : -1),
-    [rows, match?.item],
-  )
+  const rowOf = (item: ItemId | undefined) =>
+    item === undefined ? -1 : rows.findIndex((row) => row.items.some(({ id }) => id === item))
+  const rowOfMatch = useMemo(() => rowOf(match?.item), [rows, match?.item])
+
+  /** What the user chose elsewhere, such as in the search of all chats. */
+  const [target, setTarget] = useAtom(targetAtom)
+  const [shown, setShown] = useState<{ readonly item: ItemId } | null>(null)
+  const rowOfShown = useMemo(() => rowOf(shown?.item), [rows, shown])
+  if (target?.threadId === threadId && target.itemId !== shown?.item && rowOf(target.itemId) >= 0)
+    setShown({ item: target.itemId })
+  useEffect(() => {
+    if (target?.threadId !== threadId || target.itemId !== shown?.item) return
+    const element = log.current?.querySelector(`[data-item="${CSS.escape(target.itemId)}"]`)
+    if (!element) return
+    setFollowing(false)
+    element.scrollIntoView({ block: 'start' })
+    const outlineOffset = '4px'
+    element.firstElementChild?.animate(
+      [
+        { outline: '2px solid var(--accent)', outlineOffset },
+        { outline: '2px solid transparent', outlineOffset },
+      ],
+      2_000,
+    )
+    setTarget(null)
+  }, [target, shown])
   useEffect(() => {
     const element = match && log.current?.querySelector(`[data-item="${CSS.escape(match.item)}"]`)
     if (!element || query === null) return
@@ -207,8 +231,11 @@ export const Transcript = ({
               key={row.key}
               row={row}
               threadId={threadId}
-              eager={at >= rows.length - EAGER || (rowOfMatch >= 0 && Math.abs(at - rowOfMatch) < EAGER)}
-              revealed={at === rowOfMatch && match ? match.item : null}
+              eager={
+                at >= rows.length - EAGER ||
+                [rowOfMatch, rowOfShown].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
+              }
+              revealed={at === rowOfMatch && match ? match.item : at === rowOfShown && shown ? shown.item : null}
               whenNear={whenNear}
               working={working}
             />

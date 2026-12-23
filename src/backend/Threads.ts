@@ -73,7 +73,7 @@ const titleFrom = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) 
 interface Live {
   row: ThreadRow
   /** Everything running for the thread. */
-  readonly scope: Scope.Closeable
+  scope: Scope.Closeable
   transcript: Transcript.Transcript
   /** Numbers events, so a subscriber can skip those its snapshot already contains. */
   seq: number
@@ -89,6 +89,8 @@ interface Live {
   stopped: boolean
   /** How many of the first queued messages the turn is being stopped for. */
   steering: number
+  /** When the newest message was sent. */
+  startedAt: number
 }
 
 export class Threads extends Context.Service<
@@ -108,6 +110,12 @@ export class Threads extends Context.Service<
     readonly restoreFiles: (id: ThreadId, message: ItemId) => Effect.Effect<void, Rejected>
     /** A new thread with what came before a message. */
     readonly forkThread: (id: ThreadId, message: ItemId) => Effect.Effect<Thread, Rejected>
+    readonly pin: (id: ThreadId, on: boolean) => Effect.Effect<void, Rejected>
+    /** Also stops its agent. The next message brings it back. */
+    readonly archive: (id: ThreadId, on: boolean) => Effect.Effect<void, Rejected>
+    /** Tells which thread the user has in front of them, null when none. */
+    readonly look: (id: ThreadId | null) => Effect.Effect<void, Rejected>
+    readonly isLookedAt: (id: ThreadId) => boolean
     readonly configureThread: (id: ThreadId, account: AccountId, settings: Settings) => Effect.Effect<void, Rejected>
     readonly setPermission: (id: ThreadId, permission: Permission) => Effect.Effect<void, Rejected>
     readonly findProject: (id: ProjectId) => Effect.Effect<Project, Rejected>
@@ -148,6 +156,7 @@ export class Threads extends Context.Service<
       /** So that nothing is added to a project, or its folder again, while it is being deleted. */
       const projects = yield* Semaphore.make(1)
       const live = new Map<ThreadId, Live>()
+      let lookedAt: ThreadId | null = null
       /** Accounts that are being signed in or removed, and what tells when that is over. */
       const held = new Map<AccountId, Deferred.Deferred<void>>()
       /** Every session until its agent has stopped, also of threads that are gone. */
@@ -247,6 +256,7 @@ export class Threads extends Context.Service<
           stopRequested: false,
           stopped: false,
           steering: 0,
+          startedAt: 0,
         }
         live.set(id, thread)
         return thread
@@ -294,19 +304,32 @@ export class Threads extends Context.Service<
         for (const item of thread.transcript.items)
           if (item.status === 'running') yield* putItem(thread, interruptIfRunning(item))
         if (failure !== null) yield* addItem(thread, { _tag: 'Notice', text: failure }, 'failed')
+        const { id } = thread.row
+        const { startedAt, steering, stopped } = thread
         const [next] = thread.row.queue
-        if (!next || (thread.steering === 0 && (failure !== null || thread.stopped)))
-          return yield* setState(
-            thread.row.id,
-            failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', reason: failure },
-          )
-        // Never idle in between: nothing else may start a turn, and nobody has to be told that this one is done.
-        yield* setState(thread.row.id, { _tag: 'Starting' })
-        yield* beginQueued(thread, next)
+        if (next && (steering > 0 || (failure === null && !stopped))) {
+          // Never idle in between: nothing else may start a turn, and nobody has to be told that this one is done.
+          yield* setState(id, { _tag: 'Starting' })
+          return yield* beginQueued(thread, next)
+        }
+        // Whoever stops a message right after sending it knows.
+        const isNews = !(stopped && Date.now() - startedAt < 5_000) && !thread.row.archived && id !== lookedAt
+        const unread = isNews ? Date.now() : thread.row.unread
+        if (isNews) yield* saveRow(thread, { unread })
+        yield* patchThread(id, {
+          unread,
+          state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', reason: failure },
+        })
       })
 
-      const refreshRunning = (thread: Live) =>
-        setState(thread.row.id, { _tag: thread.transcript.approvals.length > 0 ? 'AwaitingApproval' : 'Running' })
+      const refreshRunning = (thread: Live) => {
+        const { id } = thread.row
+        const [approval] = thread.transcript.approvals
+        if (!approval) return setState(id, { _tag: 'Running' })
+        const before = stateOf(id)
+        const since = before._tag === 'AwaitingApproval' ? before.since : Date.now()
+        return setState(id, { _tag: 'AwaitingApproval', since, approvalId: approval.id })
+      }
 
       const onEvent = Effect.fnUntraced(function* (thread: Live, event: ProviderEvent) {
         switch (event._tag) {
@@ -472,11 +495,11 @@ export class Threads extends Context.Service<
         const { images, text } = message
         thread.stopRequested = thread.stopped = false
         thread.steering = 0
-        if (thread.row.title === NEW_THREAD) {
-          const title = titleFrom(text)
-          yield* saveRow(thread, { title })
-          yield* patchThread(thread.row.id, { title })
-        }
+        thread.startedAt = Date.now()
+        const title = thread.row.title === NEW_THREAD ? titleFrom(text) : thread.row.title
+        const patch = { title, archived: false, unread: null }
+        yield* saveRow(thread, patch)
+        yield* patchThread(thread.row.id, patch)
         yield* addItem(thread, { _tag: 'UserMessage', text, ...(images.length > 0 && { images }) })
         yield* Effect.forkIn(startTurn(thread, message), thread.scope)
       })
@@ -621,6 +644,9 @@ export class Threads extends Context.Service<
             worktree: null,
             queue: [],
             title: NEW_THREAD,
+            pinned: false,
+            archived: false,
+            unread: null,
           }
           yield* store.saveThread({ ...row, providerThreadId: null, memorySeen: null })
           const thread: Thread = { ...row, state: { _tag: 'Idle' } }
@@ -670,6 +696,9 @@ export class Threads extends Context.Service<
             memorySeen: null,
             worktree: null,
             queue: [],
+            pinned: false,
+            archived: false,
+            unread: null,
           }
           yield* images.copyAll(id, fork.id)
           yield* store.saveThread(fork)
@@ -710,6 +739,44 @@ export class Threads extends Context.Service<
             yield* images.deleteAll(id)
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
         }),
+
+        pin: Effect.fn('Threads.pin')(function* (id, pinned) {
+          yield* saveRow(yield* open(id), { pinned })
+          yield* patchThread(id, { pinned })
+        }),
+
+        archive: Effect.fn('Threads.archive')(function* (id, archived) {
+          const thread = yield* open(id)
+          const patch = { archived, unread: null }
+          if (!archived) {
+            yield* saveRow(thread, patch)
+            return yield* patchThread(id, patch)
+          }
+          yield* Effect.gen(function* () {
+            yield* saveRow(thread, patch)
+            yield* patchThread(id, patch)
+            const working = isActive(stateOf(id))
+            const { scope: running } = thread
+            // A message may bring the thread back before the old agent has stopped.
+            thread.scope = yield* Scope.fork(threadScopes, 'parallel')
+            thread.session = null
+            // What is queued waits.
+            thread.stopped = true
+            thread.steering = 0
+            yield* Scope.close(running, Exit.void)
+            // Nothing else could start meanwhile, as it still counted as working. It may have been deleted, though.
+            if (working && live.get(id) === thread) yield* endTurn(thread, null)
+          }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
+        }),
+
+        look: Effect.fn('Threads.look')(function* (id) {
+          lookedAt = id
+          const unread = SubscriptionRef.getUnsafe(workspace).threads.find((thread) => thread.id === id)?.unread ?? null
+          if (id === null || unread === null) return
+          yield* saveRow(yield* open(id), { unread: null })
+          yield* patchThread(id, { unread: null })
+        }),
+        isLookedAt: (id) => id === lookedAt,
 
         deleteProject: Effect.fn('Threads.deleteProject')(
           function* (id) {

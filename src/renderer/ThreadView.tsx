@@ -151,6 +151,7 @@ export const ThreadView = ({
           <>
             <h1 className="truncate font-semibold">{thread.title}</h1>
             <IconButton icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
+            {thread.archived && <span className="shrink-0 text-xs text-muted">Archived</span>}
           </>
         )}
         <PanelButtons />

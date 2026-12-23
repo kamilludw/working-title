@@ -1,0 +1,272 @@
+import type { Page } from '@playwright/test'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const row = (hearthside: Hearthside, title: string) =>
+  hearthside.sidebar().getByRole('button', { name: new RegExp(`^(Claude|Codex) ${title}`) })
+const heading = (page: Page, name: string) => page.getByRole('heading', { level: 1, name, exact: true })
+
+/** Playwright always says that the page has the focus. */
+const leaveWindow = (page: Page) =>
+  page.evaluate(() => {
+    document.hasFocus = () => false
+    window.dispatchEvent(new Event('blur'))
+  })
+
+interface Shared {
+  readonly notifications: ReadonlyArray<Electron.Notification>
+  readonly tray: Electron.Tray
+  readonly trayMenu: Electron.Menu
+}
+const notifications = ({ app }: Hearthside) =>
+  app.evaluate(() =>
+    (globalThis as unknown as Shared).notifications.map(({ actions, body, silent, title }) => ({
+      title,
+      body,
+      silent,
+      actions: actions.map(({ text }) => text),
+    })),
+  )
+const badge = ({ app }: Hearthside) => app.evaluate(({ app }) => app.dock?.getBadge())
+/** Opens the menu of the icon in the menu bar, and picks something from it. */
+const trayMenu = ({ app }: Hearthside, pick: string | null = null) =>
+  app.evaluate((_, pick) => {
+    const shared = globalThis as unknown as Shared
+    shared.tray.emit('right-click')
+    const { items } = shared.trayMenu
+    items.find(({ label }) => label === pick)?.click()
+    return items.map(({ label, type }) => (type === 'separator' ? '-' : label))
+  }, pick)
+/** The right-click menu is the system's own, so choose from it in the main process. */
+const choose = async (hearthside: Hearthside, title: string, label: string) => {
+  await hearthside.app.evaluate(({ Menu }, label) => {
+    Menu.prototype.popup = function (options) {
+      Object.assign(globalThis, { offered: this.items.map((item) => item.label) })
+      this.items.find((item) => item.label === label)?.click()
+      options?.callback?.()
+    }
+  }, label)
+  await row(hearthside, title).click({ button: 'right' })
+  return hearthside.app.evaluate(() => (globalThis as unknown as { offered: ReadonlyArray<string> }).offered)
+}
+
+test('hear about chats out of sight, and answer from outside the window', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await hearthside.send('approve this')
+  await expect(hearthside.sidebar()).toContainText('Needs you')
+  await hearthside.newThread()
+  await hearthside.send('slow one')
+  await expect(hearthside.sidebar()).toContainText('Working')
+  await expect.poll(() => badge(hearthside)).toBe('1')
+  // Both were in front of the user.
+  expect(await notifications(hearthside)).toEqual([])
+  expect((await trayMenu(hearthside)).slice(0, 6)).toEqual([
+    'Needs you',
+    'approve this',
+    'Working',
+    'slow one',
+    '-',
+    'Open',
+  ])
+  await leaveWindow(page)
+  await expect
+    .poll(() => notifications(hearthside))
+    .toEqual([{ title: 'slow one', body: 'Done at last.', silent: true, actions: [] }])
+  await expect(row(hearthside, 'slow one')).toContainText('Unread')
+
+  // Opening it is reading it.
+  await page.evaluate(() => {
+    document.hasFocus = () => true
+  })
+  await row(hearthside, 'approve this').click()
+  await expect(row(hearthside, 'slow one')).toContainText('Unread')
+  await app.evaluate(() => (globalThis as unknown as Shared).notifications[0]?.emit('click'))
+  await expect(heading(page, 'slow one')).toBeVisible()
+  await expect(row(hearthside, 'slow one')).not.toContainText('Unread')
+  await expect.poll(() => notifications(hearthside)).toEqual([])
+
+  // Settings hide the chat too, and give way to it.
+  await hearthside.send('approve that')
+  await row(hearthside, 'approve this').click()
+  await page.getByRole('button', { name: 'Allow once' }).click()
+  await expect(hearthside.transcript()).toContainText('You chose accept')
+  await hearthside.send('approve more')
+  await expect(page.getByRole('button', { name: 'Allow once' })).toBeVisible()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await trayMenu(hearthside, 'slow one')
+  await expect(heading(page, 'slow one')).toBeVisible()
+  await page.getByRole('button', { name: 'Decline' }).click()
+  await expect.poll(() => badge(hearthside)).toBe('1')
+  await hearthside.send('wait')
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  await leaveWindow(page)
+  await hearthside.send('approve last')
+  await expect
+    .poll(() => notifications(hearthside))
+    .toEqual([
+      {
+        title: 'slow one',
+        body: 'Run this command?\nmake test',
+        silent: true,
+        actions: ['Allow once', 'Decline'],
+      },
+    ])
+  await expect.poll(() => badge(hearthside)).toBe('2')
+  await app.evaluate(
+    () => void (globalThis as unknown as Shared).notifications[0]?.emit('action', { actionIndex: 1 } as never),
+  )
+  await expect(hearthside.transcript()).toContainText('You chose decline')
+  await expect.poll(() => badge(hearthside)).toBe('1')
+  await expect
+    .poll(() => notifications(hearthside))
+    .toEqual([{ title: 'slow one', body: 'You chose decline', silent: true, actions: [] }])
+})
+
+test('choose what to hear about', async ({ hearthside }) => {
+  const switches = () => hearthside.page.getByRole('switch')
+  const open = async () => {
+    await hearthside.page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await hearthside.page.getByRole('button', { name: 'Notifications' }).click()
+  }
+  const states = () => switches().evaluateAll((all) => all.map((input) => (input as HTMLInputElement).checked))
+  await open()
+  await expect.poll(states).toEqual([true, true, false])
+  await switches().and(hearthside.page.getByLabel('Finished')).click()
+  await expect.poll(states).toEqual([false, true, false])
+  await switches().and(hearthside.page.getByLabel('Sound')).click()
+  await expect.poll(states).toEqual([false, true, true])
+  await hearthside.restart()
+  await open()
+  await expect.poll(states).toEqual([false, true, true])
+  await hearthside.page.getByRole('button', { name: 'Back' }).click()
+  await leaveWindow(hearthside.page)
+  await hearthside.send('hello')
+  await expect(row(hearthside, 'hello')).toContainText('Unread')
+  await hearthside.send('approve this')
+  await expect.poll(() => notifications(hearthside)).toMatchObject([{ silent: false, title: 'hello' }])
+})
+
+test('pin and archive chats, and go through them with the keyboard', async ({ hearthside }) => {
+  const { page } = hearthside
+  const titles = () =>
+    hearthside
+      .sidebar()
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('img') })
+      .locator('[data-text]')
+      .allTextContents()
+  await hearthside.send('one')
+  for (const title of ['two', 'three']) {
+    await hearthside.newThread()
+    await hearthside.send(title)
+    await expect(row(hearthside, title)).toBeVisible()
+  }
+  await expect.poll(titles).toEqual(['three', 'two', 'one'])
+  const width = async () => (await hearthside.sidebar().boundingBox())?.width
+  const before = await width()
+  await hearthside.sidebar().getByRole('button', { name: 'Pin one' }).click()
+  await expect.poll(titles).toEqual(['one', 'three', 'two'])
+  await expect(hearthside.sidebar().getByRole('button', { name: 'Unpin one' })).toBeVisible()
+  expect(await width()).toBe(before)
+
+  await page.keyboard.press('Meta+1')
+  await expect(heading(page, 'one')).toBeVisible()
+  await page.keyboard.press('Meta+Alt+ArrowUp')
+  await expect(heading(page, 'two')).toBeVisible()
+  await page.keyboard.press('Meta+Alt+ArrowDown')
+  await expect(heading(page, 'one')).toBeVisible()
+
+  await hearthside.send('wait here')
+  await expect(hearthside.sidebar()).toContainText('Working')
+  expect(await choose(hearthside, 'one', 'Archive')).toEqual(['Rename', 'Unpin', 'Archive'])
+  await expect(heading(page, 'three')).toBeVisible()
+  await expect.poll(titles).toEqual(['three', 'two'])
+  await expect(hearthside.sidebar()).not.toContainText('Working')
+  const archive = hearthside.sidebar().getByRole('button', { name: 'Archived (1)' })
+  await archive.click()
+  await row(hearthside, 'one').click()
+  await expect(page.getByRole('main').getByText('Archived')).toBeVisible()
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+
+  await hearthside.restart()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'Archived (1)' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  )
+  await expect(heading(hearthside.page, 'one')).toBeVisible()
+  await hearthside.send('come back')
+  await expect(hearthside.transcript()).toContainText('come back')
+  await expect(hearthside.sidebar().getByRole('button', { name: 'Archived (1)' })).toBeHidden()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'Unpin one' })).toBeVisible()
+
+  await hearthside.page.keyboard.press('Meta+k')
+  await hearthside.page.keyboard.type('archive this')
+  await hearthside.page.keyboard.press('Enter')
+  await expect(hearthside.sidebar().getByRole('button', { name: 'Archived (1)' })).toBeVisible()
+  expect(await choose(hearthside, 'one', 'Bring Back')).toEqual(['Rename', 'Bring Back'])
+  await expect(hearthside.sidebar().getByRole('button', { name: 'Archived (1)' })).toBeHidden()
+})
+
+test('go to the chat that has waited longest', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('approve first')
+  await expect(hearthside.sidebar()).toContainText('Needs you')
+  await hearthside.newThread()
+  await hearthside.send('slow second')
+  await expect(row(hearthside, 'slow second')).toBeVisible()
+  await hearthside.newThread()
+  await expect(row(hearthside, 'slow second')).toContainText('Unread')
+  // Neither list may cover the chat, or the other list.
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.press('Meta+Shift+k')
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(heading(page, 'approve first')).toBeVisible()
+  await page.getByRole('button', { name: 'Allow once' }).click()
+  await expect(hearthside.transcript()).toContainText('You chose accept')
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(heading(page, 'slow second')).toBeVisible()
+  await expect(hearthside.sidebar()).not.toContainText('Unread')
+})
+
+test('filter many chats, and search in all of them', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send(`About ADPLAT-1234\n${'line\n'.repeat(200)}`)
+  await expect(hearthside.transcript()).toContainText('Echo: About')
+  for (let nth = 0; nth < 3; nth++) {
+    await hearthside.send(`message ${nth}\n${'more\n'.repeat(60)}`)
+    await expect(hearthside.transcript()).toContainText(`Echo: message ${nth}`)
+    await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  }
+  const filter = page.getByLabel('Filter chats')
+  await expect(filter).toBeHidden()
+  for (let count = 2; count <= 16; count++) {
+    await page.getByRole('button', { name: 'New thread in' }).click()
+    await expect(row(hearthside, 'New thread')).toHaveCount(count - 1)
+  }
+  await hearthside.send('the last one, with a longer name')
+  await expect(row(hearthside, 'the last one')).toBeVisible()
+  const width = async () => (await hearthside.sidebar().boundingBox())?.width
+  const before = await width()
+  await filter.fill('adplat')
+  await expect(row(hearthside, 'New thread')).toHaveCount(0)
+  await expect(row(hearthside, 'About ADPLAT-1234')).toBeVisible()
+  expect(await width()).toBe(before)
+  await filter.fill('nothing like it')
+  await expect(hearthside.sidebar()).toContainText('Nothing found.')
+  await filter.press('Escape')
+  await expect(filter).toHaveValue('')
+  await expect(row(hearthside, 'New thread')).toHaveCount(14)
+
+  await page.keyboard.press('Meta+Shift+k')
+  const search = page.getByRole('dialog', { name: 'Search all chats' })
+  await expect(search).toContainText('Type at least three letters.')
+  await page.keyboard.type('plat-12')
+  await expect(search.getByRole('option')).toHaveCount(2)
+  await expect(search.getByRole('option').last()).toContainText('About ADPLAT-1234 line')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(heading(page, 'About ADPLAT-1234')).toBeVisible()
+  await expect(hearthside.transcript().getByText('About ADPLAT-1234').first()).toBeInViewport()
+})

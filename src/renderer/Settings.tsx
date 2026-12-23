@@ -4,7 +4,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { type Account, AccountId, type Grant, type HostedProvider, type Provider } from '../shared/domain.ts'
 import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
-import { Icon, IconButton } from './Icon.tsx'
+import { Icon, IconButton, type IconName } from './Icon.tsx'
+import { NotificationSettings } from './NotificationSettings.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SharedContext } from './SharedContext.tsx'
@@ -203,7 +204,7 @@ const AccountRow = (props: {
 }
 
 /** One of the sections in the sidebar. */
-export type SettingsSection = Provider | 'permissions' | 'context'
+export type SettingsSection = Provider | 'permissions' | 'context' | 'notifications'
 
 const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
   [
@@ -211,6 +212,12 @@ const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly nam
     { section: 'claude', name: 'Anthropic', icon: <ProviderIcon provider="claude" /> },
     { section: 'local', name: 'Local models', icon: <ProviderIcon provider="local" /> },
   ]
+
+const OTHERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: IconName }> = [
+  { section: 'permissions', name: 'Permissions', icon: 'shield' },
+  { section: 'context', name: 'Shared context', icon: 'files' },
+  { section: 'notifications', name: 'Notifications', icon: 'bell' },
+]
 
 const SectionButton = (props: {
   readonly icon: ReactNode
@@ -272,18 +279,15 @@ export const SettingsSidebar = (props: {
           </ul>
         )}
         <div className="mt-3">
-          <SectionButton
-            icon={<Icon name="shield" />}
-            name="Permissions"
-            current={props.section === 'permissions'}
-            onSelect={() => props.onSelect('permissions')}
-          />
-          <SectionButton
-            icon={<Icon name="files" />}
-            name="Shared context"
-            current={props.section === 'context'}
-            onSelect={() => props.onSelect('context')}
-          />
+          {OTHERS.map(({ icon, name, section }) => (
+            <SectionButton
+              key={section}
+              icon={<Icon name={icon} />}
+              name={name}
+              current={section === props.section}
+              onSelect={() => props.onSelect(section)}
+            />
+          ))}
         </div>
       </div>
     </SidebarFrame>
@@ -378,9 +382,7 @@ export const Settings = (props: {
   readonly call: (request: Call) => Promise<boolean>
 }) => {
   const { section } = props
-  const name =
-    PROVIDERS.find((other) => other.section === section)?.name ??
-    (section === 'context' ? 'Shared context' : 'Permissions')
+  const name = [...PROVIDERS, ...OTHERS].find((other) => other.section === section)?.name
   return (
     <section aria-label={name} className="flex min-h-0 flex-1 flex-col">
       <header className="drag flex h-11 shrink-0 items-center border-b border-line px-5">
@@ -394,6 +396,8 @@ export const Settings = (props: {
             <SharedContext />
           ) : section === 'permissions' ? (
             <Permissions grants={props.grants} call={props.call} />
+          ) : section === 'notifications' ? (
+            <NotificationSettings call={props.call} />
           ) : (
             <Accounts key={section} provider={section} accounts={props.accounts} call={props.call} />
           )}
