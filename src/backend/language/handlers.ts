@@ -266,8 +266,10 @@ export const languageHandlers = Effect.gen(function* () {
   ) =>
     tryTo(async () => {
       const servers = document.servers.map(({ server }) => server)
-      await Promise.all(servers.map(({ settled }) => settled))
-      const able = pick(servers.filter((server) => server.supports(method)))
+      const ableNow = () => pick(servers.filter((server) => server.supports(method)))
+      // One that takes long to start doesn't hold up the others.
+      if (ableNow().length === 0) await Promise.all(servers.map(({ settled }) => settled))
+      const able = ableNow()
       const answers = await Promise.allSettled(
         able.map(async (server) => ({ server, answer: await server.request(method, params(server)) })),
       )
@@ -306,12 +308,7 @@ export const languageHandlers = Effect.gen(function* () {
           const root = yield* rootOf(place)
           const file = yield* fileOf(root, path)
           const language = languageOf(file)
-          if (language === null)
-            return void Queue.offerUnsafe(queue, {
-              servers: [],
-              triggers: { completion: '', signature: '' },
-              problems: [],
-            })
+          if (language === null) return void Queue.endUnsafe(queue)
           const document = yield* Effect.acquireRelease(
             Effect.sync(() => open(root, file, language)),
             (document) => Effect.sync(() => close(document)),

@@ -86,6 +86,47 @@ export const walkResults = (event: KeyboardEvent<HTMLElement>) => {
   all[at + step]?.focus()
 }
 
+/** Such as `12 in 3 files`. */
+export const countOf = (matches: ReadonlyArray<SearchMatch>, capped = false) => {
+  const files = new Set(matches.map(({ path }) => path)).size
+  return `${matches.length.toLocaleString('en')}${capped ? '+' : ''} in ${files} ${files === 1 ? 'file' : 'files'}`
+}
+
+/** Lines of files, by file. A click opens one. */
+export const MatchList = ({
+  matches,
+  place,
+}: {
+  readonly place: Place
+  readonly matches: ReadonlyArray<SearchMatch>
+}) => (
+  <>
+    {[...Map.groupBy(matches, ({ path }) => path)].map(([path, matches]) => (
+      <section key={path} aria-label={path} className="[contain-intrinsic-height:auto_72px] [content-visibility:auto]">
+        <h3 className="flex h-6 items-center gap-1.5 px-3 whitespace-nowrap" title={path}>
+          <Icon name="files" className="text-muted" />
+          <span className="truncate font-semibold">{nameOf(path)}</span>
+          <span className="min-w-8 shrink-[99] truncate text-muted">{parentOf(path)}</span>
+        </h3>
+        {matches.map((match) => (
+          <button
+            key={match.line}
+            type="button"
+            data-result
+            className="flex h-6 w-full items-center gap-2 px-3 text-left font-mono hover:bg-panel focus-visible:bg-line focus-visible:outline-none"
+            onClick={() => openFile(place, path, match.line)}
+          >
+            <span className="w-8 shrink-0 text-right text-muted">{match.line}</span>
+            <span className="truncate whitespace-pre">
+              <Marked {...match} />
+            </span>
+          </button>
+        ))}
+      </section>
+    ))}
+  </>
+)
+
 /** What the search box finds, by file. */
 export const SearchResults = ({ place }: { readonly place: Place }) => {
   const result = useAtomValue(searchAtom(place))
@@ -96,44 +137,13 @@ export const SearchResults = ({ place }: { readonly place: Place }) => {
       </p>
     )
   const found = AsyncResult.isSuccess(result) ? result.value : null
-  const files = [...Map.groupBy(found?.matches ?? [], ({ path }) => path)]
-  const count = found?.matches.length ?? 0
+  const matches = found?.matches ?? []
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pb-2 text-xs" aria-busy={result.waiting}>
       <p role="status" className="px-3 py-1 text-muted">
-        {found === null
-          ? 'Searching…'
-          : count === 0
-            ? 'Nothing found.'
-            : `${count.toLocaleString('en')}${found.capped ? '+' : ''} in ${files.length} ${files.length === 1 ? 'file' : 'files'}`}
+        {found === null ? 'Searching…' : matches.length === 0 ? 'Nothing found.' : countOf(matches, found.capped)}
       </p>
-      {files.map(([path, matches]) => (
-        <section
-          key={path}
-          aria-label={path}
-          className="[contain-intrinsic-height:auto_72px] [content-visibility:auto]"
-        >
-          <h3 className="flex h-6 items-center gap-1.5 px-3 whitespace-nowrap" title={path}>
-            <Icon name="files" className="text-muted" />
-            <span className="truncate font-semibold">{nameOf(path)}</span>
-            <span className="min-w-8 shrink-[99] truncate text-muted">{parentOf(path)}</span>
-          </h3>
-          {matches.map((match) => (
-            <button
-              key={match.line}
-              type="button"
-              data-result
-              className="flex h-6 w-full items-center gap-2 px-3 text-left font-mono hover:bg-panel focus-visible:bg-line focus-visible:outline-none"
-              onClick={() => openFile(place, path, match.line)}
-            >
-              <span className="w-8 shrink-0 text-right text-muted">{match.line}</span>
-              <span className="truncate whitespace-pre">
-                <Marked {...match} />
-              </span>
-            </button>
-          ))}
-        </section>
-      ))}
+      <MatchList place={place} matches={matches} />
     </div>
   )
 }

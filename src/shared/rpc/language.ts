@@ -32,7 +32,7 @@ export type ServerState = typeof ServerState.Type
 
 /** What the language servers of an open file say about it. */
 export const DocumentState = Schema.Struct({
-  /** None when nothing that the project or the user has knows this kind of file. */
+  /** None yet, or none that the project or the user has. */
   servers: Schema.Array(Schema.Struct({ name: Schema.String, state: ServerState })),
   /** Characters after which completions and parameters are worth asking for. */
   triggers: Schema.Struct({ completion: Schema.String, signature: Schema.String }),
@@ -106,7 +106,7 @@ const where = { ...at, position: Position }
  * installed. All but the first need the file to be open, and answer for the text that was sent last.
  */
 export const LanguageRpc = RpcGroup.make(
-  /** The file is open for as long as somebody listens. This starts its servers, once there is a text. */
+  /** The file is open for as long as somebody listens. This starts its servers. Ends when none is known for it. */
   Rpc.make('OpenDocument', { payload: at, success: DocumentState, error: Rejected, stream: true }),
   /** Gives the version that the text has from now on. */
   Rpc.make('SyncDocument', { payload: { ...at, text: Schema.String }, success: Schema.Number, error: Rejected }),

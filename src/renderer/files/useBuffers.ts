@@ -1,4 +1,5 @@
-import type { EditorState, TransactionSpec } from '@codemirror/state'
+import { isolateHistory } from '@codemirror/commands'
+import type { ChangeSpec, EditorState, TransactionSpec } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { RegistryContext, useAtomSet } from '@effect/atom-react'
 import { Effect } from 'effect'
@@ -93,6 +94,9 @@ export const useBuffers = (place: Place) => {
       read,
       save,
       close: closeFile,
+      /** Can be undone. */
+      edit: (path: string, changes: ChangeSpec) =>
+        change(fileOf(path), () => ({ changes, annotations: isolateHistory.of('full') })),
       /** The user's text stays, and replaces the other version when it is saved. */
       keepMine: (path: string) =>
         change(fileOf(path), (buffer) => {

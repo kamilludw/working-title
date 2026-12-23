@@ -94,6 +94,11 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Quick open | ⌘P finds files by a few letters, recent ones first. `name:12` goes to line 12 | The fastest way to a file | Instant with 50,000 files |
 | Search in files | ⌘⇧F, with case, whole word and regular expression. Starts with the selected text | Find every use | `git grep`: nothing to index, and it skips what git ignores. Stops at 2,000 matches |
 | Paths are links | File names in an agent's messages and changes open the file, at the line if there is one | From "I changed `a.ts:12`" to line 12 in one click | A name without its folders is looked up; with several candidates, quick open lets you choose |
+| Problems as you type | Squiggles, dots at the line numbers and a count below the editor. F8 goes to the next one; Send to chat puts them in the message box with file and line | See what is wrong before a build says so, and let the agent fix it | From the language servers the project or you already have: TypeScript, Biome, Pyright, Ruff, gopls, rust-analyzer, Terraform, Kotlin. Nothing is ever installed |
+| Types, docs and completions | Point at a name for its type and docs. Completions add their import, and a call shows its parameters | Write without looking things up | The same servers, so the answers are those of the project's own versions |
+| Go to definition, references | F12 or ⌘click opens where a name is defined, ⇧F12 lists where it is used. `@name` in ⌘P (or ⌘⇧O) finds symbols of the file, `#name` (or ⌘T) those of the project | Read code you, or an agent, wrote long ago | Packages open read-only. ⌥⌘click adds a cursor where ⌘click did |
+| Rename, format, quick fixes | F2 renames everywhere and lists what changed; ⇧⌥F formats the file; ⌘. offers fixes for the problem at the cursor | Safe small changes without an agent | Unsaved text is changed in the editor and stays unsaved. A file that changed meanwhile is never overwritten |
+| Language servers stay small | They start with the first file they are for, stop after 5 idle minutes, and only four run at once while others are idle. The bar says which run, and why one failed, with Restart | Dozens of worktrees on one laptop | The one unused for longest goes first; those of open files are never stopped |
 
 ## GitHub
 

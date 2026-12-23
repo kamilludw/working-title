@@ -36,6 +36,7 @@ const baseField = StateField.define<Base>({
 })
 const nameSlot = new Compartment()
 const languageSlot = new Compartment()
+const helpSlot = new Compartment()
 
 const textOf = (text: string) => Text.of(text.split('\n'))
 const forName = (name: string): Extension => [
@@ -51,6 +52,7 @@ const create = (name: string, text: string, base: Base) =>
       indentWith(indentationOf(text)),
       nameSlot.of(forName(name)),
       languageSlot.of([]),
+      helpSlot.of([]),
       baseField.init(() => base),
     ],
   })
@@ -69,6 +71,8 @@ export const isUnsaved = (buffer: EditorState) => {
 }
 
 export const withLanguage = (language: Extension): TransactionSpec => ({ effects: languageSlot.reconfigure(language) })
+/** What only works while the editor is on screen, such as completions. */
+export const withHelp = (help: Extension): TransactionSpec => ({ effects: helpSlot.reconfigure(help) })
 export const renamed = (buffer: EditorState, name: string) =>
   buffer.update({ effects: [nameSlot.reconfigure(forName(name)), languageSlot.reconfigure([])] }).state
 

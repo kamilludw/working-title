@@ -1,0 +1,61 @@
+import { setDiagnostics } from '@codemirror/lint'
+import { ChangeSet, EditorState, Text } from '@codemirror/state'
+import { describe, expect, it } from '@effect/vitest'
+import { placeProblems } from '../src/renderer/language/documents.ts'
+import { problemsAsText } from '../src/renderer/language/useActions.ts'
+import type { Problem } from '../src/shared/rpc/language.ts'
+
+const at = (line: number, from: number, to: number): Problem => ({
+  range: { start: { line, character: from }, end: { line, character: to } },
+  severity: 'error',
+  message: 'Bad',
+  source: '',
+  unused: false,
+})
+const doc = Text.of(['one', 'two three'])
+const untouched = ChangeSet.empty(doc.length)
+
+describe('problems of an earlier text', () => {
+  const spots = (since: ChangeSet, problem = at(1, 4, 9)) =>
+    placeProblems([{ doc, version: 2, since }], [{ version: 2, items: [problem] }])?.map(({ from, to }) => [from, to])
+
+  it('are where their code is now', () => {
+    expect(spots(untouched)).toEqual([[8, 13]])
+    expect(spots(ChangeSet.of({ from: 0, insert: 'new\n' }, doc.length))).toEqual([[12, 17]])
+    // Typed right before and after it.
+    const around = [
+      { from: 8, insert: 'a' },
+      { from: 13, insert: 'b' },
+    ]
+    expect(spots(ChangeSet.of(around, doc.length))).toEqual([[9, 14]])
+  })
+  it('are gone with their code', () => {
+    expect(spots(ChangeSet.of({ from: 6, to: 13 }, doc.length))).toEqual([])
+  })
+  it('stay inside the text', () => {
+    expect(spots(untouched, at(7, 0, 5))).toEqual([[13, 13]])
+    expect(spots(untouched, at(0, 1, 99))).toEqual([[1, 3]])
+  })
+  it('wait until it is known which text they are about', () => {
+    const sent = [
+      { doc, version: 1, since: untouched },
+      { doc, version: null, since: untouched },
+    ]
+    expect(placeProblems(sent, [{ version: 2, items: [at(0, 0, 1)] }])).toBeNull()
+    expect(placeProblems(sent, [{ version: 1, items: [at(0, 0, 1)] }])).toHaveLength(1)
+    // Of a text from before this window knew the file.
+    expect(placeProblems(sent.slice(0, 1), [{ version: 0, items: [at(0, 0, 1)] }])).toEqual([])
+  })
+})
+
+it('writes the problems of a file for an agent, without the hints', () => {
+  const state = EditorState.create({ doc })
+  const found = [
+    { from: 8, to: 13, severity: 'warning', message: 'Two\nlines', source: 'biome x' },
+    { from: 0, to: 3, severity: 'error', message: 'Bad' },
+    { from: 0, to: 3, severity: 'hint', message: 'Unused' },
+  ] as const
+  expect(problemsAsText('src/a.ts', state.update(setDiagnostics(state, found)).state)).toBe(
+    'Problems:\n- src/a.ts:1 error: Bad\n- src/a.ts:2 warning: Two\n  lines (biome x)',
+  )
+})

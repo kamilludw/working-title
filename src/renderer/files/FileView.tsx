@@ -1,15 +1,21 @@
+import { setDiagnostics } from '@codemirror/lint'
 import { EditorView } from '@codemirror/view'
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { Backend } from '../backend.ts'
 import { messageOf } from '../call.ts'
 import { useAppCommands } from '../commands.ts'
 import { loadLanguage } from '../editor.ts'
+import { openDocuments } from '../language/documents.ts'
+import { languageHelp } from '../language/extension.ts'
+import { LanguageBar } from '../language/LanguageBar.tsx'
+import { useActions } from '../language/useActions.ts'
+import { useProse } from '../language/useProse.tsx'
 import { Prose } from '../Prose.tsx'
-import { withLanguage } from './buffer.ts'
+import { withHelp, withLanguage } from './buffer.ts'
 import { LinkBase } from './FileLink.tsx'
 import { bufferAtom, folderAtom, goToAtom, isOpenAtom, previewAtom, theirsAtom } from './state.ts'
 import { nameOf, parentOf } from './tabs.ts'
@@ -19,7 +25,8 @@ import { type Buffers, views } from './useBuffers.ts'
 const scrolled = new Map<string, ReturnType<EditorView['scrollSnapshot']>>()
 
 /** The editor of an open file. Its text lives in the file's buffer, so that nothing is lost when this goes away. */
-const CodeEditor = ({ file }: { readonly file: string }) => {
+const CodeEditor = (props: { readonly file: string; readonly onDefinition: (at: number) => void }) => {
+  const { file, onDefinition } = props
   const parent = useRef<HTMLDivElement>(null)
   const buffer = useAtomValue(bufferAtom(file))
   const setBuffer = useAtomSet(bufferAtom(file))
@@ -27,6 +34,7 @@ const CodeEditor = ({ file }: { readonly file: string }) => {
   const setGoTo = useAtomSet(goToAtom)
   const first = useRef(buffer)
   first.current = buffer
+  const { prose, showProse } = useProse(useCallback(() => views.get(file), [file]))
 
   useLayoutEffect(() => {
     if (!parent.current || !first.current) return
@@ -41,6 +49,10 @@ const CodeEditor = ({ file }: { readonly file: string }) => {
       },
     })
     views.set(file, view)
+    // What was known before may be about another text by now.
+    view.dispatch(withHelp(languageHelp(file, { showProse, goToDefinition: onDefinition })))
+    view.dispatch(setDiagnostics(view.state, []))
+    openDocuments.get(file)?.shown()
     void loadLanguage(file).then(
       (language) => views.get(file) === view && view.dispatch(withLanguage(language)),
       // Plain text will do.
@@ -51,20 +63,26 @@ const CodeEditor = ({ file }: { readonly file: string }) => {
       views.delete(file)
       view.destroy()
     }
-  }, [file, setBuffer])
+  }, [file, setBuffer, showProse, onDefinition])
 
   useEffect(() => {
     const view = views.get(file)
     if (goTo?.file !== file || !view) return
     setGoTo(null)
     if (goTo.line !== undefined) {
-      const { from } = view.state.doc.line(Math.max(1, Math.min(goTo.line, view.state.doc.lines)))
-      view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'center' }) })
+      const { from, to } = view.state.doc.line(Math.max(1, Math.min(goTo.line, view.state.doc.lines)))
+      const at = Math.min(from + (goTo.column ?? 1) - 1, to)
+      view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
     }
     view.focus()
   }, [file, goTo, setGoTo])
 
-  return <div ref={parent} className="min-h-0 flex-1" />
+  return (
+    <>
+      <div ref={parent} className="min-h-0 flex-1" />
+      {prose}
+    </>
+  )
 }
 
 const Preview = ({ file, path }: { readonly file: string; readonly path: string }) => {
@@ -114,6 +132,8 @@ export const FileView = (props: { readonly place: Place; readonly path: string; 
   }, [content, buffers, path])
   useAppCommands([{ id: 'save-file', title: 'Save file', keys: '⌘S', run: () => void buffers.save(path) }])
 
+  const actions = useActions(place, path, buffers)
+
   const missing = theirs?.version === null
   if (isOpen)
     return (
@@ -129,7 +149,14 @@ export const FileView = (props: { readonly place: Place; readonly path: string; 
             </button>
           </div>
         )}
-        {preview ? <Preview file={file} path={path} /> : <CodeEditor key={file} file={file} />}
+        {preview ? (
+          <Preview file={file} path={path} />
+        ) : (
+          <>
+            <CodeEditor key={file} file={file} onDefinition={actions.goToDefinition} />
+            <LanguageBar place={place} path={path} actions={actions} />
+          </>
+        )}
       </>
     )
   if (AsyncResult.isFailure(disk)) return <Note>{messageOf(disk.cause)}</Note>

@@ -96,9 +96,11 @@ export const isOpenAtom = Atom.family((file: string) => Atom.make((get) => get(b
 export const previewAtom = Atom.family((_file: string) => Atom.make(false).pipe(Atom.keepAlive))
 
 /** Where to go in a file, once that is shown. */
-export const goToAtom = Atom.make<{ readonly file: string; readonly line: number | undefined } | null>(null).pipe(
-  Atom.keepAlive,
-)
+export const goToAtom = Atom.make<{
+  readonly file: string
+  readonly line: number | undefined
+  readonly column: number | undefined
+} | null>(null).pipe(Atom.keepAlive)
 
 export interface Row {
   readonly path: string
