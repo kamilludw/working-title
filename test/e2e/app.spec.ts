@@ -189,7 +189,12 @@ test('choose an agent, a model and how it works for each thread', async () => {
 })
 
 test('add a second account, use it in a chat, and remove it', async () => {
-  const open = () => page.getByRole('button', { name: 'Settings' }).click()
+  const sections = page.getByRole('navigation', { name: 'Settings' })
+  const open = async () => {
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await sections.getByRole('button', { name: 'Anthropic' }).click()
+  }
+  const back = () => sections.getByRole('button', { name: 'Back' }).click()
   const anthropic = page.getByRole('region', { name: 'Anthropic' })
   const account = (name: string) => anthropic.getByRole('listitem').filter({ hasText: name })
   const model = page.getByRole('button', { name: 'Model:' })
@@ -200,8 +205,18 @@ test('add a second account, use it in a chat, and remove it', async () => {
   await expect(transcript()).toContainText('Echo: private things')
   await expect(model).toHaveText('Opus 5.6')
 
-  await open()
+  await page.getByRole('button', { name: 'Settings' }).click()
+  // The sections take the place of the threads.
+  await expect(page.getByRole('navigation', { name: 'Threads' })).toBeHidden()
+  await expect(sections.getByRole('button', { name: 'OpenAI' })).toHaveAttribute('aria-current', 'true')
+  await expect(page.getByRole('region', { name: 'OpenAI' })).toBeVisible()
+  await sections.getByRole('button', { name: 'Local models' }).click()
   await expect(page.getByRole('region', { name: 'Local models' })).toContainText('Coming later')
+  await sections.getByRole('button', { name: 'Providers' }).click()
+  await expect(sections.getByRole('button', { name: 'Anthropic' })).toBeHidden()
+  await sections.getByRole('button', { name: 'Providers' }).click()
+  await sections.getByRole('button', { name: 'Anthropic' }).click()
+  await expect(page.getByRole('region', { name: 'Local models' })).toBeHidden()
   await expect(account('Personal')).toContainText('me@home.example')
   await expect(account('Personal').getByRole('button', { name: 'Sign in' })).toBeHidden()
   await anthropic.getByRole('button', { name: 'Add account' }).click()
@@ -212,7 +227,7 @@ test('add a second account, use it in a chat, and remove it', async () => {
   await expect(anthropic.getByRole('button', { name: 'Add account' })).toBeHidden()
   await expect(account('Acme')).toContainText('Not signed in')
 
-  await row('private things').click()
+  await back()
   await model.click()
   const group = page.getByRole('group', { name: 'Claude · Acme' })
   await expect(group).toContainText('Claude is not signed in. Sign in under Settings.')
@@ -232,7 +247,7 @@ test('add a second account, use it in a chat, and remove it', async () => {
   await account('Acme').getByRole('button', { name: 'Sign in' }).click()
   await expect(account('Acme')).toContainText('Waiting for the browser')
   // Leaving cancels it too.
-  await row('private things').click()
+  await back()
   await model.click()
   await expect(group).toContainText('Claude is not signed in. Sign in under Settings.')
   await page.keyboard.press('Escape')
@@ -246,7 +261,7 @@ test('add a second account, use it in a chat, and remove it', async () => {
   await expect(account('Acme')).toContainText('me@work.example')
   await expect(page.getByLabel('Code', { exact: true })).toBeHidden()
 
-  await row('private things').click()
+  await back()
   await expect(model).toHaveText('Opus 5.6 · Personal')
   await expect(warning).toBeHidden()
   await model.click()
@@ -262,7 +277,7 @@ test('add a second account, use it in a chat, and remove it', async () => {
   await open()
   await account('Acme').getByRole('button', { name: 'Remove Acme' }).click()
   await expect(account('Acme')).toBeHidden()
-  await row('private things').click()
+  await back()
   await expect(model).toHaveText('Account removed')
   await send('still there?')
   await expect(page.getByRole('alert')).toContainText('This account was removed. Pick another one.')

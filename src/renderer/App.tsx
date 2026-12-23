@@ -4,15 +4,16 @@ import { AsyncResult } from 'effect/reactivity'
 import { useCallback, useRef, useState } from 'react'
 import type { Project, ProjectId, ThreadId, Workspace } from '../shared/domain.ts'
 import { type Call, callAtom, workspaceAtom } from './backend.ts'
-import { Settings } from './Settings.tsx'
+import { Settings, type SettingsSection, SettingsSidebar } from './Settings.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { ThreadView } from './ThreadView.tsx'
 
 export const App = () => {
   const workspace = useAtomValue(workspaceAtom)
   const runCall = useAtomSet(callAtom, { mode: 'promiseExit' })
-  /** What the main part shows. */
-  const [opened, setOpened] = useState<ThreadId | 'settings' | null>(null)
+  const [opened, setOpened] = useState<ThreadId | null>(null)
+  /** Shown instead of the threads, unless null. */
+  const [settings, setSettings] = useState<SettingsSection | null>(null)
   const drafts = useRef(new Map<ThreadId, string>())
   const [error, setError] = useState<string | null>(null)
 
@@ -48,21 +49,24 @@ export const App = () => {
 
   return (
     <div className="flex h-full">
-      <Sidebar
-        projects={projects}
-        threads={threads}
-        selected={thread?.id ?? null}
-        settingsOpen={opened === 'settings'}
-        onSelect={setOpened}
-        onOpenSettings={() => setOpened('settings')}
-        onAddProject={addProject}
-        onCreateThread={createThread}
-        onOpenFolder={openFolder}
-        onRenameThread={(threadId, title) => void call((client) => client('RenameThread', { threadId, title }))}
-        onRenameProject={(projectId, name) => void call((client) => client('RenameProject', { projectId, name }))}
-        onDeleteThread={(threadId) => void call((client) => client('DeleteThread', { threadId }))}
-        onDeleteProject={deleteProject}
-      />
+      {settings !== null ? (
+        <SettingsSidebar section={settings} onSelect={setSettings} onBack={() => setSettings(null)} />
+      ) : (
+        <Sidebar
+          projects={projects}
+          threads={threads}
+          selected={thread?.id ?? null}
+          onSelect={setOpened}
+          onOpenSettings={() => setSettings('codex')}
+          onAddProject={addProject}
+          onCreateThread={createThread}
+          onOpenFolder={openFolder}
+          onRenameThread={(threadId, title) => void call((client) => client('RenameThread', { threadId, title }))}
+          onRenameProject={(projectId, name) => void call((client) => client('RenameProject', { projectId, name }))}
+          onDeleteThread={(threadId) => void call((client) => client('DeleteThread', { threadId }))}
+          onDeleteProject={deleteProject}
+        />
+      )}
       <main className="flex min-w-0 flex-1 flex-col">
         {error !== null && (
           <div role="alert" className="flex items-start gap-3 border-b border-line bg-panel px-5 py-2 text-bad">
@@ -72,8 +76,8 @@ export const App = () => {
             </button>
           </div>
         )}
-        {opened === 'settings' ? (
-          <Settings accounts={accounts} call={call} />
+        {settings !== null ? (
+          <Settings section={settings} accounts={accounts} call={call} />
         ) : thread ? (
           <ThreadView key={thread.id} thread={thread} accounts={accounts} call={call} drafts={drafts.current} />
         ) : (
