@@ -13,6 +13,8 @@ export const RenameInput = (props: {
   const closedByKey = useRef(false)
   /** The current name may have changed meanwhile, and an untouched field must not undo that. */
   const opened = useRef(props.name)
+  /** While the mouse button is down: saves a field that this press has closed. */
+  const press = useRef<{ save?: () => void } | null>(null)
   const { focusAfter } = props
   useEffect(() => {
     input.current?.focus()
@@ -21,6 +23,35 @@ export const RenameInput = (props: {
       if (closedByKey.current) focusAfter.current?.focus()
     }
   }, [focusAfter])
+
+  // The name of a rename just before this one can arrive late.
+  useEffect(() => {
+    const field = input.current
+    if (field?.value !== opened.current || props.name === opened.current) return
+    opened.current = props.name
+    field.value = props.name
+    field.select()
+  }, [props.name])
+
+  // A shorter name moves the sidebar's buttons, and a click only counts where it began. So it is saved on release.
+  useEffect(() => {
+    const down = ({ button }: PointerEvent) => {
+      if (button === 0) press.current = {}
+    }
+    const up = () => {
+      const { save } = press.current ?? {}
+      press.current = null
+      save?.()
+    }
+    // `contextmenu`: with that menu open, the release is never reported.
+    const ends = ['pointerup', 'pointercancel', 'contextmenu']
+    window.addEventListener('pointerdown', down, true)
+    for (const end of ends) window.addEventListener(end, up, true)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      for (const end of ends) window.removeEventListener(end, up, true)
+    }
+  }, [])
 
   const save = (value: string) => {
     const name = value.trim()
@@ -44,7 +75,9 @@ export const RenameInput = (props: {
       onKeyDown={onKeyDown}
       onBlur={({ currentTarget }) => {
         // Still the active element when only the window lost the focus.
-        if (!closedByKey.current && document.activeElement !== currentTarget) save(currentTarget.value)
+        if (closedByKey.current || document.activeElement === currentTarget) return
+        if (press.current) press.current.save = () => save(currentTarget.value)
+        else save(currentTarget.value)
       }}
     />
   )

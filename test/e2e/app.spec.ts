@@ -366,6 +366,7 @@ test('rename threads and projects', async () => {
   await pencil.click()
   await page.keyboard.type('Newest name')
   await sidebar().getByRole('button', { name: 'Rename From the header' }).click()
+  await expect(field).toHaveValue('Newest name')
   await page.getByLabel('Message').click()
   await expect(row('Newest name')).toBeVisible()
   await page.waitForTimeout(300)
@@ -377,47 +378,21 @@ test('rename threads and projects', async () => {
   await expect(sidebar()).toContainText('Our project')
 })
 
-test('resize the sidebar, up to 40% of the window', async () => {
-  const width = async () => (await sidebar().boundingBox())?.width
-  const drag = async (to: number) => {
-    await page.mouse.move(((await width()) ?? 0) - 2, 400)
-    await page.mouse.down()
-    await page.mouse.move(to, 400, { steps: 5 })
-    await page.mouse.up()
-  }
-  const handle = page.getByRole('separator', { name: 'Resize sidebar' })
-  await expect(handle).toHaveCSS('-webkit-app-region', 'no-drag')
-  // Beyond the sidebar, the main panel's own drag region would win.
-  const box = await handle.boundingBox()
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual((await width()) ?? 0)
-  const windowWidth = await page.evaluate(() => innerWidth)
-  await drag(320)
-  expect(await width()).toBeCloseTo(320, 0)
-  await page.mouse.move(500, 400)
-  expect(await width()).toBeCloseTo(320, 0)
-  await app.close()
-  await launch()
-  await expect(sidebar()).toBeVisible()
-  expect(await width()).toBeCloseTo(320, 0)
-
-  await drag(windowWidth - 50)
-  expect(await width()).toBeCloseTo(windowWidth * 0.4, 0)
-  await page.getByRole('separator', { name: 'Resize sidebar' }).press('ArrowLeft')
-  expect(await width()).toBeCloseTo(windowWidth * 0.4 - 16, 0)
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(700, 500))
-  await expect.poll(width).toBeCloseTo(280, 0)
-  await drag(5)
-  expect(await width()).toBe(180)
-
+test('the sidebar has room for the status, and fits a small window', async () => {
   await pickFolder(dir, true)
   await newThread()
   await send('approve this')
   await expect(sidebar()).toContainText('Needs you')
-  const project = sidebar().getByRole('button', { expanded: true })
-  await project.click()
+  await sidebar().getByRole('button', { expanded: true }).click()
   await expect(sidebar()).toContainText('Needs you')
   const name = await sidebar().getByText(basename(dir), { exact: true }).boundingBox()
   expect(name?.width).toBeGreaterThan(20)
+
+  const long = join(dir, 'a-project-name-that-is-much-too-long-for-a-small-window')
+  mkdirSync(long)
+  await pickFolder(long, true)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(700, 500))
+  await expect.poll(async () => (await sidebar().boundingBox())?.width).toBeCloseTo(280, 0)
 })
 
 test('widen the sidebar to its longest name, up to 40% of the window', async () => {
@@ -426,6 +401,8 @@ test('widen the sidebar to its longest name, up to 40% of the window', async () 
     row(title)
       .getByText(title)
       .evaluate((name) => name.scrollWidth > name.clientWidth)
+  await expect(sidebar()).toBeVisible()
+  expect(await width()).toBe(180)
   await pickFolder(dir, true)
   await newThread()
   const before = await width()
@@ -441,11 +418,6 @@ test('widen the sidebar to its longest name, up to 40% of the window', async () 
   await expect(sidebar()).not.toContainText('Working')
   expect(await width()).toBe(wide)
 
-  const handle = page.getByRole('separator', { name: 'Resize sidebar' })
-  await expect(handle).toHaveAttribute('aria-valuenow', `${wide}`)
-  await handle.press('ArrowRight')
-  expect(await width()).toBe(wide + 16)
-  await expect(handle).toHaveAttribute('aria-valuenow', `${wide + 16}`)
   const tooLong = 'WWWW '.repeat(11).trim()
   await newThread()
   await send(tooLong)
@@ -456,7 +428,7 @@ test('widen the sidebar to its longest name, up to 40% of the window', async () 
     .getByRole('button', { name: `Delete ${tooLong}` })
     .click()
   await expect(row(tooLong)).toBeHidden()
-  expect(await width()).toBe(wide + 16)
+  expect(await width()).toBe(wide)
 })
 
 test('renaming the longest name moves nothing', async () => {
@@ -474,22 +446,13 @@ test('renaming the longest name moves nothing', async () => {
   expect(await rename.boundingBox()).toEqual(before)
 })
 
-test('shrink the sidebar when a name gets shorter, even after a drag', async () => {
+test('shrink the sidebar when a name gets shorter', async () => {
   const width = async () => Math.round((await sidebar().boundingBox())?.width ?? 0)
   await pickFolder(dir, true)
   await newThread()
   await send('a name of about forty letters, so wide')
   await expect(row('a name of')).toBeVisible()
   const wide = await width()
-  await page.getByRole('separator', { name: 'Resize sidebar' }).press('ArrowRight')
-  expect(await width()).toBe(wide + 16)
-  // The name a thread gets from its first message is no rename.
-  await newThread()
-  await send('hi')
-  await expect(row('hi')).toBeVisible()
-  await page.waitForTimeout(300)
-  expect(await width()).toBe(wide + 16)
-  await row('a name of').click()
   // From the header, so that both places count.
   await page.getByRole('main').getByRole('button', { name: 'Rename' }).click()
   await page.keyboard.type('short')
@@ -501,6 +464,25 @@ test('shrink the sidebar when a name gets shorter, even after a drag', async () 
   await launch()
   await expect(row('short')).toBeVisible()
   expect(await width()).toBe(fitted)
+})
+
+test('a click that ends a rename still counts when the sidebar shrinks', async () => {
+  const width = async () => (await sidebar().boundingBox())?.width ?? 0
+  await pickFolder(dir, true)
+  await newThread()
+  await send('a name of about forty letters, so wide')
+  await expect(row('a name of')).toBeVisible()
+  const wide = await width()
+  await sidebar().getByRole('button', { name: 'Rename a name of' }).click()
+  await page.keyboard.type('short')
+  await page.getByRole('button', { name: 'New thread in' }).hover()
+  await page.mouse.down()
+  // Longer than saving a name takes.
+  await page.waitForTimeout(300)
+  await page.mouse.up()
+  await expect(row('New thread')).toBeVisible()
+  await expect(row('short')).toBeVisible()
+  await expect.poll(width).toBeLessThan(wide)
 })
 
 test('open a project folder in the file manager', async () => {
@@ -595,6 +577,19 @@ test('move to the menu bar when the window closes, and back', async () => {
   })
   await page.waitForTimeout(1_500)
   expect(await state()).toEqual({ window: false, dock: false, tray: true })
+})
+
+test('bring back a crashed page when the window is opened again', async () => {
+  await expect(page.getByText('Add a project folder to start.')).toBeVisible()
+  const contents = () =>
+    app.evaluate(async ({ BrowserWindow }) => {
+      const page = BrowserWindow.getAllWindows()[0]?.webContents
+      return !page || page.isCrashed() ? 'crashed' : await page.executeJavaScript('document.body.innerText')
+    })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer())
+  await expect.poll(contents).toBe('crashed')
+  await app.evaluate(({ app }) => void app.emit('activate'))
+  await expect.poll(contents).toContain('Add a project folder to start.')
 })
 
 test('say so when the database is damaged', async () => {

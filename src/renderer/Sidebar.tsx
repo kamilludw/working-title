@@ -1,16 +1,8 @@
-import { type MouseEvent, useEffect, useRef, useState } from 'react'
-import {
-  NEW_THREAD,
-  type Project,
-  type ProjectId,
-  type Thread,
-  type ThreadId,
-  type ThreadState,
-} from '../shared/domain.ts'
+import { type MouseEvent, useRef, useState } from 'react'
+import type { Project, ProjectId, Thread, ThreadId, ThreadState } from '../shared/domain.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
-import { MIN, ResizeHandle } from './ResizeHandle.tsx'
 
 const STATUS: Record<ThreadState['_tag'], { readonly label: string; readonly className: string } | null> = {
   Idle: null,
@@ -156,7 +148,6 @@ const ProjectHeader = (props: {
   )
 }
 
-const WIDTH = 'sidebar-width'
 const COLLAPSED = 'collapsed-projects'
 const loadCollapsed = (): ReadonlyArray<string> => JSON.parse(localStorage.getItem(COLLAPSED) ?? '[]')
 
@@ -175,25 +166,6 @@ export const Sidebar = (props: {
   readonly onDeleteProject: (project: Project) => Promise<boolean>
 }) => {
   const [collapsed, setCollapsed] = useState(loadCollapsed)
-  const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH)) || MIN)
-  const resize = (next: number) => {
-    setWidth(next)
-    localStorage.setItem(WIDTH, String(next))
-  }
-  const names = useRef(new Map<string, string>())
-  // A shorter name fits the sidebar to its names again, whatever width the user dragged it to before.
-  useEffect(() => {
-    const before = names.current
-    names.current = new Map<string, string>([
-      ...props.projects.map(({ id, name }) => [id, name] as const),
-      ...props.threads.map(({ id, title }) => [id, title] as const),
-    ])
-    const shorter = [...names.current].some(([id, name]) => {
-      const old = before.get(id) ?? NEW_THREAD
-      return old !== NEW_THREAD && name.length < old.length
-    })
-    if (shorter) resize(MIN)
-  })
   const addProject = useRef<HTMLButtonElement>(null)
   const collapse = (id: ProjectId, value: boolean) => {
     const next = [...collapsed.filter((other) => other !== id), ...(value ? [id] : [])]
@@ -203,9 +175,8 @@ export const Sidebar = (props: {
   return (
     <nav
       aria-label="Threads"
-      className="relative flex w-max max-w-[40vw] shrink-0 flex-col border-r border-line bg-panel"
-      // As wide as the user made it, or as its longest name needs.
-      style={{ minWidth: `min(${width}px, 40vw)` }}
+      // As wide as its longest name needs.
+      className="flex w-max min-w-45 max-w-[40vw] shrink-0 flex-col border-r border-line bg-panel"
       // Deleting moves the focus, so a key held down too long would press the next button.
       onKeyDown={(event) => event.repeat && event.key === 'Enter' && event.preventDefault()}
     >
@@ -260,7 +231,6 @@ export const Sidebar = (props: {
       >
         Add project
       </button>
-      <ResizeHandle width={width} onResize={resize} />
     </nav>
   )
 }
