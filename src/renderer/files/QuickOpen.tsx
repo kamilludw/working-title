@@ -8,7 +8,7 @@ import { useAppCommands } from '../commands.ts'
 import { Icon } from '../Icon.tsx'
 import { openFile, setOpener } from '../openFile.ts'
 import { Palette } from '../Palette.tsx'
-import { openedAtom, panelAtom } from '../ui.ts'
+import { openedAtom, panelAtom, terminalTallAtom } from '../ui.ts'
 import { makeFinder, parseLocation } from './find.ts'
 import { relativeTo } from './links.ts'
 import {
@@ -89,6 +89,8 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
     if (line !== undefined) registry.set(previewAtom(file), false)
     registry.set(goToAtom, { file, line })
     registry.set(panelAtom, 'files')
+    // It would hide the file.
+    registry.set(terminalTallAtom, false)
   })
   useEffect(() => setOpener(showing), [showing])
 

@@ -31,6 +31,12 @@ export const panelAtom = saved<PanelId | null>('panel', null)
 /** Whether the panel hides the thread. */
 export const wideAtom = saved('panel-wide', false)
 export const terminalAtom = saved('terminal', false)
+const tallForAtom = saved<ThreadId | ProjectId | null>('terminal-tall', null)
+/** Whether the terminal hides everything above it. Only in what was open then: who picks another chat wants to see it. */
+export const terminalTallAtom = Atom.writable(
+  (get) => get(tallForAtom) !== null && get(tallForAtom) === get(openedAtom),
+  (context, tall: boolean) => context.set(tallForAtom, tall ? context.get(openedAtom) : null),
+)
 export const sidebarAtom = saved('sidebar', true)
 
 /** An unsent message, kept while other threads are open. */

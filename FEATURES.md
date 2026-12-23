@@ -105,3 +105,16 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Fix and Address | Put a failing check with the end of its log, or review comments with their place in the code, in the message box | The agent gets the facts, not your summary | You read it and send it; the text of others is marked as data |
 | Pull requests (⌘⇧P) | Those that wait for your review, yours, and those assigned to you, with their checks | Start the day's reviews from the keyboard | Only what concerns you, only this repo |
 | Keeps itself up to date | Asks GitHub every 30 seconds while checks run, else every 2 minutes, and when you come back to the window | No reload button to hammer | Only while you look at it, and less often when GitHub fails |
+
+## Terminal
+
+| Feature | What it is | Purpose | Rationale |
+|---|---|---|---|
+| Terminals per chat | Your login shell in the chat's folder, in tabs named after what runs in them. ⌘J shows and hides them, ⌘⇧J opens another | Run things next to the agent | Same environment as your own terminal, without the app's variables |
+| They keep going | Programs and their output stay while hidden, in other chats, with the window closed and after a reload; quitting the app, or deleting the chat, stops them all | Start a server and forget it | The last 2 MB are replayed at the width they were written for. Nothing is left running unseen |
+| Floods don't matter | A program that prints faster than the window can show has to wait a little | `yes` or a huge log can't freeze the app | A hidden window never holds a build up |
+| Asks before stopping | Closing a tab in which a program or script runs asks first | No lost work by a stray click | An idle shell closes at once |
+| Project commands | ▷ lists package.json scripts, make targets and just recipes, then the scripts of every other package; searchable | Run without remembering names | Read from the files, and run with the package manager of the nearest lockfile |
+| Command tabs | A command's tab shows if it runs, succeeded or failed, and has Run again | See the result at a glance | A second run takes the same tab; one that still runs is shown instead of started twice |
+| Links | Web links open in the browser, paths such as `src/app.ts:12` in the app | From an error to the line in a click | Only files that exist in the chat's folder become links |
+| Send to chat | A selection goes to the message box as a code block | Show the agent what you see | Nothing is sent until you do |

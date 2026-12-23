@@ -1,4 +1,4 @@
-import { useAtom } from '@effect/atom-react'
+import { useAtom, useAtomValue } from '@effect/atom-react'
 import type { FunctionComponent } from 'react'
 import type { Place } from '../shared/domain.ts'
 import { ChangesPanel } from './ChangesPanel.tsx'
@@ -6,6 +6,7 @@ import { useAppCommands } from './commands.ts'
 import { FilesPanel } from './FilesPanel.tsx'
 import { IconButton, type IconName } from './Icon.tsx'
 import { PullRequestPanel } from './PullRequestPanel.tsx'
+import { useToggleTerminal } from './terminal/state.ts'
 import { type PanelId, panelAtom, terminalAtom, wideAtom } from './ui.ts'
 
 interface Panel {
@@ -24,11 +25,12 @@ const ALL = Object.entries(PANELS) as ReadonlyArray<[PanelId, Panel]>
 /** Opens and closes what is next to a thread. Belongs in the header of whatever fills the window. */
 export const PanelButtons = () => {
   const [panel, setPanel] = useAtom(panelAtom)
-  const [terminal, setTerminal] = useAtom(terminalAtom)
+  const terminal = useAtomValue(terminalAtom)
+  const toggleTerminal = useToggleTerminal()
   const toggle = (id: PanelId) => setPanel(panel === id ? null : id)
   useAppCommands([
     ...ALL.map(([id, { keys, name }]) => ({ id: `panel-${id}`, title: `Show ${name}`, keys, run: () => toggle(id) })),
-    { id: 'terminal', title: 'Show Terminal', keys: '⌘J', run: () => setTerminal(!terminal) },
+    { id: 'terminal', title: 'Show Terminal', keys: '⌘J', run: () => toggleTerminal(!terminal) },
   ])
   return (
     <div role="toolbar" aria-label="Panels" className="ml-auto flex shrink-0">
@@ -47,7 +49,7 @@ export const PanelButtons = () => {
         label="Terminal"
         title="Terminal ⌘J"
         aria-pressed={terminal}
-        onClick={() => setTerminal(!terminal)}
+        onClick={() => toggleTerminal(!terminal)}
       />
     </div>
   )

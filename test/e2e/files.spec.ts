@@ -187,6 +187,7 @@ test('create, rename, copy the path of and trash files from the menu', async ({ 
   hearthside.write('other.md', 'other\n')
   rmSync(join(hearthside.project, 'README.md'))
   await choose(hearthside, 'other.md', 'Rename')
+  await expect(field).toBeFocused()
   await page.keyboard.press('Meta+a')
   await page.keyboard.type('README.md')
   await page.keyboard.press('Enter')

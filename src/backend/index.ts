@@ -30,6 +30,7 @@ import { readProjectContext } from './projectContext.ts'
 import { Schedules } from './Schedules.ts'
 import { Store } from './Store.ts'
 import { Threads } from './Threads.ts'
+import { terminalHandlers } from './terminal/terminals.ts'
 import { Watch } from './Watch.ts'
 import { worktreeHandlers } from './worktrees/handlers.ts'
 
@@ -72,6 +73,7 @@ const handlers = BackendRpc.toLayer(
       ...(yield* gitHandlers),
       ...(yield* attentionHandlers),
       ...(yield* gitHubHandlers),
+      ...(yield* terminalHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),

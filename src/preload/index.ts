@@ -53,6 +53,8 @@ const bridge = {
     readonly into: string
     readonly auto: boolean
   }): Promise<boolean> => ipcRenderer.invoke('confirm-merge', merge),
+  /** Asks before a program that still runs in a terminal is stopped. */
+  confirmStop: (program: string): Promise<boolean> => ipcRenderer.invoke('confirm-stop', program),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
   /** Shows the right-click menu of a project or thread at the pointer. Null when nothing was chosen. */
   itemMenu: (actions: ReadonlyArray<ItemAction>): Promise<ItemAction | null> =>

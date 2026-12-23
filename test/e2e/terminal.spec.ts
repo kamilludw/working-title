@@ -1,0 +1,259 @@
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, type Hearthside, test } from './harness.ts'
+
+test.beforeEach(({ hearthside }) => {
+  // Without startup files, zsh asks what to do about that.
+  writeFileSync(join(hearthside.home, '.zshrc'), 'PROMPT="%1~ $ "\nunsetopt PROMPT_SP\n')
+})
+
+const screen = ({ page }: Hearthside) => page.locator('.xterm-rows')
+const tabs = ({ page }: Hearthside) => page.getByRole('tab')
+/** Gives it the focus. */
+const click = ({ page }: Hearthside) => page.locator('.xterm-screen').click()
+const enter = async ({ page }: Hearthside, text: string) => {
+  await page.keyboard.type(text)
+  await page.keyboard.press('Enter')
+}
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+test('type in a shell, that goes on while hidden and after a reload, and ends with the app', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  await message.fill('half a thought')
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await enter(hearthside, 'echo $(( 40 + 2 )) $TERM; sleep 311 & echo $! > pid')
+  await expect(screen(hearthside)).toContainText('42 xterm-256color')
+  await expect(tabs(hearthside)).toHaveText(['shop'])
+
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toBeHidden()
+  await expect(message).toBeFocused()
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('42 xterm-256color')
+  await enter(hearthside, 'echo back')
+  await expect(screen(hearthside)).toContainText('back')
+
+  await page.reload()
+  await expect(screen(hearthside)).toContainText('42 xterm-256color')
+  await click(hearthside)
+  await enter(hearthside, 'clear; echo $(( 1000 - 1 ))')
+  await expect(screen(hearthside)).toContainText('999')
+  await expect(screen(hearthside)).not.toContainText('42 xterm')
+
+  const pid = Number(readFileSync(join(hearthside.project, 'pid'), 'utf8'))
+  expect(alive(pid)).toBe(true)
+  await hearthside.restart()
+  expect(alive(pid)).toBe(false)
+})
+
+test('several terminals, named after what runs, that ask before a program is stopped', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await page.keyboard.press('Meta+Shift+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await enter(hearthside, 'sleep 311')
+  await expect(tabs(hearthside)).toHaveText(['sleep'])
+  await page.keyboard.press('Meta+Shift+j')
+  await expect(tabs(hearthside)).toHaveText(['sleep', 'shop'])
+  await expect(screen(hearthside)).toContainText('shop $')
+  await enter(hearthside, 'mkdir deep && cd deep')
+  await expect(tabs(hearthside)).toHaveText(['sleep', 'deep'])
+
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async (_, options?: { message: string }) => {
+      Object.assign(globalThis, { asked: options?.message })
+      return { response: 1, checkboxChecked: false }
+    }
+  })
+  await page.getByRole('button', { name: 'Close sleep' }).click()
+  await expect.poll(() => app.evaluate(() => (globalThis as { asked?: string }).asked)).toBe('Stop “sleep”?')
+  await expect(tabs(hearthside)).toHaveCount(2)
+  await hearthside.answer(0)
+  await page.getByRole('button', { name: 'Close sleep' }).click()
+  await expect(tabs(hearthside)).toHaveText(['deep'])
+
+  // Another chat has terminals of its own.
+  await page.keyboard.press('Meta+n')
+  await expect(page.getByRole('button', { name: 'New terminal' }).last()).toBeVisible()
+  await expect(tabs(hearthside)).toHaveCount(0)
+  await hearthside.sidebar().getByText('New thread', { exact: true }).last().click()
+  await expect(tabs(hearthside)).toHaveText(['deep'])
+
+  await click(hearthside)
+  await page.keyboard.press('Control+d')
+  await expect(page.getByRole('region', { name: 'Terminal' })).toBeHidden()
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
+})
+
+test('copy, paste, clear, links and sending to the chat', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  hearthside.write('src/app.ts', '')
+  await app.evaluate(({ shell }) => {
+    shell.openExternal = async (url) => {
+      Object.assign(globalThis, { opened: url })
+    }
+  })
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await enter(hearthside, 'clear; echo src/app.ts:12:5 nope/app.ts:3 https://example.com/x; echo ```')
+  await page.keyboard.press('Control+c')
+  await enter(hearthside, 'clear; echo src/app.ts:12:5 nope/app.ts:3 https://example.com/x')
+  const output = screen(hearthside).locator('> div').first()
+  await expect(output).toHaveText(/^src\/app.ts:12:5 nope\/app.ts:3 https:\/\/example.com\/x\s*$/)
+
+  const box = await output.boundingBox()
+  if (!box) throw new Error('no output')
+  const width = 7.22
+  const clickAt = async (column: number) => {
+    await page.mouse.move((box?.x ?? 0) + column * width, (box?.y ?? 0) + 8, { steps: 3 })
+    await page.waitForTimeout(400)
+    await page.mouse.click((box?.x ?? 0) + column * width, (box?.y ?? 0) + 8)
+  }
+  await clickAt(20)
+  const files = page.getByRole('complementary', { name: 'Files' })
+  await expect(files).toBeHidden()
+  await clickAt(4)
+  await expect(files.getByRole('tab', { name: 'app.ts' })).toBeVisible()
+  await clickAt(45)
+  await expect.poll(() => app.evaluate(() => (globalThis as { opened?: string }).opened)).toBe('https://example.com/x')
+
+  await page.mouse.dblclick(box.x + 18 * width, box.y + 8)
+  const send = page.getByRole('button', { name: 'Send to chat' })
+  await expect(send).toBeVisible()
+  await page.keyboard.press('Meta+c')
+  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toContain('nope/app.ts')
+  await send.click()
+  const message = page.getByLabel('Message', { exact: true })
+  await expect(message).toHaveValue(/^```\nnope\/app.ts\S*\n```\n$/)
+  await expect(message).toBeFocused()
+
+  await click(hearthside)
+  await app.evaluate(({ clipboard }) => clipboard.writeText('echo one\necho two'))
+  await page.keyboard.press('Meta+v')
+  // Bracketed, so it waits for Enter.
+  await expect(screen(hearthside)).toContainText('echo two')
+  await page.waitForTimeout(300)
+  expect(await screen(hearthside).innerText()).not.toMatch(/^one/m)
+  await page.keyboard.press('Enter')
+  await expect(screen(hearthside)).toContainText(/onetwo/)
+
+  await page.keyboard.press('Meta+k')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(screen(hearthside)).not.toContainText('two')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await page.reload()
+  await expect(screen(hearthside)).toContainText('shop $')
+  await expect(screen(hearthside)).not.toContainText('two')
+})
+
+test('run what the project offers', async ({ hearthside }) => {
+  const { page } = hearthside
+  // Or npm asks its registry for a newer npm first.
+  writeFileSync(join(hearthside.home, '.npmrc'), 'update-notifier=false\n')
+  hearthside.write('package.json', '{"scripts":{"dev":"sleep 311"}}')
+  hearthside.write(
+    'apps/web/package.json',
+    '{"scripts":{"test":"node -e \\"process.exit(+require(\'fs\').existsSync(\'bad\'))\\""}}',
+  )
+  hearthside.write('Makefile', 'build:\n\t@echo built\n')
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('project command')
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Project commands' })
+  await expect(dialog.getByRole('option')).toHaveText(['dev', 'buildmake', 'testapps/web'])
+  await page.keyboard.type('web')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tab', { name: 'Succeeded web test' })).toBeVisible()
+  hearthside.write('apps/web/bad', '')
+  await page.getByRole('button', { name: 'Run again' }).click()
+  await expect(page.getByRole('tab', { name: 'Failed web test' })).toBeVisible()
+  await expect(tabs(hearthside)).toHaveCount(1)
+  await page.getByRole('button', { name: 'Run a project command' }).click()
+  await page.keyboard.type('dev')
+  await expect(dialog.getByRole('option')).toHaveText(['dev'])
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tab', { name: 'Running dev' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Running dev' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('a flood does not freeze the window, and the terminal can fill it', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await enter(hearthside, 'yes')
+  await expect(screen(hearthside)).toContainText('y')
+  await page.getByRole('button', { name: 'Fill the window' }).click()
+  await expect(page.getByLabel('Message', { exact: true })).toBeHidden()
+  await page.keyboard.press('Control+c')
+  // The size follows a moment later.
+  await expect(async () => {
+    await enter(hearthside, 'clear; stty size')
+    await expect(screen(hearthside)).toContainText(/^(3[6-9]|[4-9]\d) \d+/, { timeout: 1_000 })
+  }).toPass()
+  await page.getByRole('button', { name: 'Show the chat too' }).click()
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
+})
+
+test('a paste can not end itself, and nothing typed during a replay is lost', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await app.evaluate(({ clipboard }) => clipboard.writeText('echo a\x1b[201~\ntouch pasted\n'))
+  await page.keyboard.press('Meta+v')
+  await expect(screen(hearthside)).toContainText('touch pasted')
+  await page.waitForTimeout(300)
+  expect(existsSync(join(hearthside.project, 'pasted'))).toBe(false)
+  await page.keyboard.press('Control+c')
+
+  await enter(hearthside, 'clear; seq 1 300000; echo all')
+  await expect(screen(hearthside)).toContainText('all')
+  await page.reload()
+  await click(hearthside)
+  await enter(hearthside, 'touch typed')
+  await expect.poll(() => existsSync(join(hearthside.project, 'typed'))).toBe(true)
+})
+
+test('closing a tab shows the next one, and problems show when the terminal fills the window', async ({
+  hearthside,
+}) => {
+  const { page } = hearthside
+  writeFileSync(join(hearthside.home, '.zshrc'), 'PROMPT="%1~ $ "\ntrap "" HUP\n')
+  const selected = page.getByRole('tab', { selected: true })
+  for (const folder of ['one', 'two', 'three', 'four']) {
+    await page.keyboard.press('Meta+Shift+j')
+    await expect(selected).toHaveText('shop')
+    await expect(screen(hearthside)).toContainText('shop $')
+    await enter(hearthside, `mkdir ${folder} && cd ${folder}`)
+    await expect(page.getByRole('tab', { name: folder })).toBeVisible()
+  }
+  await page.getByRole('tab', { name: 'one' }).click()
+  await page.getByRole('button', { name: 'Close one' }).click()
+  await expect(selected).toHaveText('two', { timeout: 500 })
+  await page.getByRole('tab', { name: 'four' }).click()
+  await page.waitForTimeout(1_500)
+  await expect(selected).toHaveText('four')
+  await page.getByRole('tab', { name: 'two' }).click()
+  await page.keyboard.press('Control+d')
+  await expect(selected).toHaveText('three')
+  await page.keyboard.type('pwd')
+  await expect(screen(hearthside)).toContainText('three $ pwd')
+
+  const message = page.getByLabel('Message', { exact: true })
+  await page.getByRole('button', { name: 'Fill the window' }).click()
+  await expect(message).toBeHidden()
+  await page.keyboard.press('Meta+n')
+  await expect(message).toBeVisible()
+  await hearthside.sidebar().getByText('New thread', { exact: true }).last().click()
+  await expect(message).toBeHidden()
+  rmSync(hearthside.project, { recursive: true })
+  await page.keyboard.press('Meta+Shift+j')
+  await expect(page.getByRole('alert')).toContainText('is not there any more')
+})

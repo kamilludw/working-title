@@ -47,11 +47,17 @@ export const isPressed = (
   )
 }
 
+/** Whether the focus is in something that uses these keys itself, and says so with `data-own-keys="⌘K ⌘F"`. */
+const belongsToFocus = (event: KeyboardEvent) => {
+  const owner = event.target instanceof Element && event.target.closest<HTMLElement>('[data-own-keys]')
+  return owner ? owner.dataset.ownKeys?.split(' ').some((keys) => isPressed(event, keys)) : false
+}
+
 /** Runs the command that belongs to a shortcut, wherever the focus is. */
 export const useShortcuts = () =>
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented) return
+      if (event.isComposing || event.defaultPrevented || belongsToFocus(event)) return
       const command = appCommands().findLast(({ keys, when }) => keys && isPressed(event, keys) && when?.() !== false)
       if (!command) return
       event.preventDefault()

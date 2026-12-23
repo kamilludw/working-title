@@ -134,6 +134,13 @@ export interface Session {
 - Undo = restore files from ref **and** provider rollback; refuse if provider lacks `rollback`.
 - Diffs: per turn (ref↔ref) and cumulative (base↔worktree), `@pierre/diffs`.
 
+## Terminals
+- node-pty in the backend, xterm in the renderer. A place (chat or project) owns its terminals; they end with it or with the app.
+- Each keeps its last ~2 MB as output, sizes and clears in order. Every subscription replays that, then goes on live. While replaying, what xterm answers to old output is dropped, or it would reach the program as typed text. Only the first subscription answers: nobody has yet.
+- Pastes lose their escape characters: with the sequence that ends a paste in it, copied text could run commands.
+- Flow control: Effect RPC waits for the renderer after every chunk. When a reader is 512 K behind, the program is paused, but never for more than 100 ms: hidden pages hardly run, and node-pty drops what is unread 200 ms after an exit. A reader that falls out of the 2 MB starts again.
+- Ending: SIGHUP, then SIGKILL after 1 s, to the groups of all processes on the terminal or descended from its first one. Shells give each job its own group, so killing the shell's isn't enough. After a crash of the backend, the system hangs up the terminal.
+
 ## Permissions and approvals
 - App modes mapped to provider-native modes; expose only what the provider enforces.
 - Per thread, default **ask**; a new thread never inherits full access (ADR 29). `approvalsReviewer: user`, or a repo's config could hand approvals to a model.
