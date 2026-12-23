@@ -1,3 +1,153 @@
+import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useLayoutEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
+import { useAppCommands } from './commands.ts'
+import { SearchBox, SearchResults, walkResults } from './files/FileSearch.tsx'
+import { FileTree } from './files/FileTree.tsx'
+import { FileView } from './files/FileView.tsx'
+import { browsingAtom, folderAtom, previewAtom, queryAtom, tabsAtom, unsavedAtom } from './files/state.ts'
+import { nameOf, parentOf, show } from './files/tabs.ts'
+import { type Buffers, useBuffers } from './files/useBuffers.ts'
+import { IconButton } from './Icon.tsx'
 
-export const FilesPanel = (_: { readonly place: Place }) => <p className="p-5 text-muted">Not there yet.</p>
+const Tab = (props: {
+  readonly file: string
+  readonly path: string
+  /** Set when another open file has the same name. */
+  readonly folder: string | null
+  readonly shown: boolean
+  readonly onShow: () => void
+  readonly onClose: () => void
+}) => {
+  const { path, shown } = props
+  const unsaved = useAtomValue(unsavedAtom(props.file))
+  const element = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (shown) element.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [shown])
+  return (
+    <div
+      ref={element}
+      className={`flex shrink-0 items-center rounded ${shown ? 'bg-line' : 'text-muted hover:text-text'}`}
+      onAuxClick={({ button }) => button === 1 && props.onClose()}
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={shown}
+        aria-label={unsaved ? `${nameOf(path)}, not saved` : undefined}
+        title={path}
+        className="flex items-center gap-1.5 py-1 pl-2 text-xs"
+        onClick={props.onShow}
+      >
+        {nameOf(path)}
+        {props.folder && <span className="text-muted">{props.folder}</span>}
+        {unsaved && <span className="size-1.5 rounded-full bg-accent" />}
+      </button>
+      <IconButton icon="close" label={`Close ${nameOf(path)}`} onClick={props.onClose} />
+    </div>
+  )
+}
+
+/** Only where there is no room for the tree and a file at once. */
+const TreeToggle = () => {
+  const [browsing, setBrowsing] = useAtom(browsingAtom)
+  return (
+    <span className="flex @min-[600px]:hidden">
+      <IconButton icon="tree" label="All files" aria-pressed={browsing} onClick={() => setBrowsing(!browsing)} />
+    </span>
+  )
+}
+
+const PreviewToggle = ({ file }: { readonly file: string }) => {
+  const [preview, setPreview] = useAtom(previewAtom(file))
+  return (
+    <IconButton
+      icon="eye"
+      label="Preview"
+      title="Preview"
+      aria-pressed={preview}
+      onClick={() => setPreview(!preview)}
+    />
+  )
+}
+
+const OpenFiles = ({ buffers, place }: { readonly place: Place; readonly buffers: Buffers }) => {
+  const folder = useAtomValue(folderAtom(place))
+  const [{ open, shown, recent }, setTabs] = useAtom(tabsAtom(folder))
+  useAppCommands([
+    {
+      id: 'close-file',
+      title: 'Close file',
+      // Not ⌘W, which is the window's.
+      keys: '⌘⌥W',
+      run: () => shown !== null && void buffers.close(shown),
+    },
+  ])
+  if (shown === null) return null
+  const names = Map.groupBy(open, nameOf)
+  return (
+    <>
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2">
+        <TreeToggle />
+        <div
+          role="tablist"
+          aria-label="Open files"
+          className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]"
+        >
+          {open.map((path) => (
+            <Tab
+              key={path}
+              path={path}
+              file={`${folder}/${path}`}
+              folder={(names.get(nameOf(path))?.length ?? 0) > 1 ? nameOf(parentOf(path)) || '.' : null}
+              shown={path === shown}
+              onShow={() => setTabs(show({ open, shown, recent }, path))}
+              onClose={() => void buffers.close(path)}
+            />
+          ))}
+        </div>
+        {/\.(md|markdown|svg)$/i.test(shown) && <PreviewToggle file={`${folder}/${shown}`} />}
+      </div>
+      <FileView key={`${folder}/${shown}`} place={place} path={shown} buffers={buffers} />
+    </>
+  )
+}
+
+export const FilesPanel = ({ place }: { readonly place: Place }) => {
+  const folder = useAtomValue(folderAtom(place))
+  const { shown } = useAtomValue(tabsAtom(folder))
+  const browsing = useAtomValue(browsingAtom)
+  const query = useAtomValue(queryAtom)
+  const buffers = useBuffers(place)
+  return (
+    <div className="@container min-h-0 flex-1">
+      <div className="flex h-full">
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: only moves the focus between what is in it. */}
+        <div
+          className={`flex min-w-0 flex-col ${
+            shown === null
+              ? 'flex-1'
+              : `border-line @max-[600px]:flex-1 @min-[600px]:w-[clamp(13rem,32%,20rem)] @min-[600px]:shrink-0 @min-[600px]:border-r ${browsing ? '' : '@max-[600px]:hidden'}`
+          }`}
+          onKeyDown={walkResults}
+        >
+          <div className="flex h-9 shrink-0 items-center gap-1 px-2">
+            {shown !== null && <TreeToggle />}
+            <SearchBox />
+          </div>
+          {query === '' ? (
+            <FileTree key={folder} place={place} shown={shown} buffers={buffers} />
+          ) : (
+            <SearchResults place={place} />
+          )}
+        </div>
+        {shown !== null && (
+          <div className={`flex min-w-0 flex-1 flex-col ${browsing ? '@max-[600px]:hidden' : ''}`}>
+            <OpenFiles place={place} buffers={buffers} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

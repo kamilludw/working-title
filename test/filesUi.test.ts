@@ -1,0 +1,181 @@
+import { undo } from '@codemirror/commands'
+import type { EditorState, TransactionSpec } from '@codemirror/state'
+import { assert, describe, it } from '@effect/vitest'
+import { indentationOf } from '../src/renderer/editor.ts'
+import {
+  baseOf,
+  bufferOf,
+  isUnsaved,
+  keepMine,
+  meet,
+  restored,
+  saved,
+  takeTheirs,
+} from '../src/renderer/files/buffer.ts'
+import { makeFinder, parseLocation } from '../src/renderer/files/find.ts'
+import { candidates, fileIn, relativeTo } from '../src/renderer/files/links.ts'
+import { close, foldersAbove, move, NO_TABS, show } from '../src/renderer/files/tabs.ts'
+import { FileVersion } from '../src/shared/rpc/files.ts'
+
+const v = (text: string) => FileVersion.make(text)
+const apply = (state: EditorState, spec: TransactionSpec | null) => (spec === null ? state : state.update(spec).state)
+const typed = (state: EditorState, insert: string) => state.update({ changes: { from: 0, insert } }).state
+
+describe('unsaved text', () => {
+  const start = bufferOf('a.ts', { text: 'one\ntwo\n', version: v('1') })
+
+  it('follows the disk while untouched, with the cursor where it was', () => {
+    const there = start.update({ selection: { anchor: 5 } }).state
+    const now = apply(there, meet(there, { text: 'zero\none\ntwo\n', version: v('2') }))
+    assert.strictEqual(now.doc.toString(), 'zero\none\ntwo\n')
+    assert.strictEqual(now.selection.main.head, 10)
+    assert.isFalse(isUnsaved(now))
+    assert.isFalse(undo({ state: now, dispatch: () => {} }))
+  })
+
+  it('waits for the user when somebody else changed the file', () => {
+    const mine = typed(start, 'my ')
+    const theirs = { text: 'agent\n', version: v('2') }
+    const asked = apply(mine, meet(mine, theirs))
+    assert.strictEqual(asked.doc.toString(), 'my one\ntwo\n')
+    assert.deepStrictEqual(baseOf(asked).theirs, theirs)
+    // Saving now would still be refused.
+    assert.strictEqual(baseOf(asked).version, v('1'))
+
+    const kept = apply(asked, keepMine(theirs))
+    assert.isTrue(isUnsaved(kept))
+    assert.strictEqual(baseOf(kept).version, v('2'))
+    assert.isNull(meet(kept, theirs))
+
+    let taken = apply(asked, takeTheirs(asked, theirs))
+    assert.isFalse(isUnsaved(taken))
+    undo({ state: taken, dispatch: (transaction) => (taken = transaction.state) })
+    assert.strictEqual(taken.doc.toString(), 'my one\ntwo\n')
+    assert.isTrue(isUnsaved(taken))
+
+    // The agent took its change back.
+    assert.isNull(baseOf(apply(asked, meet(asked, { text: 'one\ntwo\n', version: v('1') }))).theirs)
+  })
+
+  it('is saved as it was sent, also when the user typed on', () => {
+    const sent = typed(start, 'a')
+    const now = apply(typed(sent, 'b'), saved(sent.doc, v('2')))
+    assert.isTrue(isUnsaved(now))
+    assert.isNull(meet(now, { text: sent.doc.toString(), version: v('2') }))
+    assert.isFalse(isUnsaved(apply(sent, meet(sent, { text: sent.doc.toString(), version: v('2') }))))
+  })
+
+  it('comes back after a restart', () => {
+    const back = restored('a.ts', { text: 'mine', version: v('1') })
+    assert.isTrue(isUnsaved(back))
+    const same = apply(back, meet(back, { text: 'one', version: v('1') }))
+    assert.isTrue(isUnsaved(same))
+    assert.isNull(baseOf(same).theirs)
+    assert.isNotNull(baseOf(apply(back, meet(back, { text: 'two', version: v('2') }))).theirs)
+    assert.isFalse(isUnsaved(apply(back, meet(back, { text: 'mine', version: v('2') }))))
+  })
+
+  it('keeps odd line endings', () => {
+    assert.strictEqual(bufferOf('a', { text: 'a\r\nb\nc\rd', version: v('1') }).doc.toString(), 'a\r\nb\nc\rd')
+  })
+})
+
+it('indentation is what the file mostly uses', () => {
+  assert.strictEqual(indentationOf('a\n\tb\n\tc\n'), '\t')
+  assert.strictEqual(indentationOf('a:\n    b\n        c\nd:\n    e\n'), '    ')
+  assert.strictEqual(indentationOf('{\n  "a": {\n    "b": 1\n  }\n}'), '  ')
+  assert.strictEqual(indentationOf('/**\n * x\n */\n'), '  ')
+})
+
+it('tabs open, close and follow a rename', () => {
+  const three = ['src/a', 'src/b', 'c'].reduce(show, NO_TABS)
+  assert.deepStrictEqual(three, { open: ['src/a', 'src/b', 'c'], shown: 'c', recent: ['c', 'src/b', 'src/a'] })
+  assert.strictEqual(close(three, 'c').shown, 'src/b')
+  assert.strictEqual(close(show(three, 'src/a'), 'src/a').shown, 'src/b')
+  assert.strictEqual(close(three, 'src/a').shown, 'c')
+  assert.deepStrictEqual(move(three, 'src', 'lib').open, ['lib/a', 'lib/b', 'c'])
+  assert.deepStrictEqual(foldersAbove('a/b/c.ts'), ['a', 'a/b'])
+})
+
+describe('finding files', () => {
+  const files = [
+    'README.md',
+    'src/backend/Threads.ts',
+    'src/renderer/ThreadView.tsx',
+    'test/Threads.test.ts',
+    'docs/threads/x.md',
+  ]
+  it('prefers names, then what was open', () => {
+    const find = makeFinder(files, ['test/Threads.test.ts', 'gone.ts'])
+    assert.deepStrictEqual(find('').slice(0, 2), ['test/Threads.test.ts', 'README.md'])
+    assert.strictEqual(find('threadview')[0], 'src/renderer/ThreadView.tsx')
+    assert.strictEqual(find('back threads')[0], 'src/backend/Threads.ts')
+    assert.strictEqual(find('threads')[0], 'test/Threads.test.ts')
+    assert.strictEqual(find('docs/x')[0], 'docs/threads/x.md')
+    assert.strictEqual(makeFinder(files, [])('threads')[0], 'src/backend/Threads.ts')
+    assert.deepStrictEqual(find('zzz'), [])
+    assert.strictEqual(find('readme')[0], 'README.md')
+  })
+
+  it('takes no longer than a frame or two with 50,000 files', () => {
+    const many = Array.from(
+      { length: 50_000 },
+      (_, n) => `packages/app-${n % 97}/src/components/feature${n}/Button${n}.tsx`,
+    )
+    const find = makeFinder(many, [])
+    for (const query of ['b', 'bu', 'but', 'button4', 'button49', 'button49999', 'src/components']) {
+      const start = performance.now()
+      const found = find(query)
+      const took = performance.now() - start
+      if (process.env.TIMES) console.log(query, took.toFixed(1))
+      assert.isAbove(found.length, 0)
+      // Generous: other tests run at the same time.
+      assert.isBelow(took, 400)
+    }
+  })
+
+  it('reads line numbers', () => {
+    assert.deepStrictEqual(parseLocation('a/b.ts:12'), { path: 'a/b.ts', line: 12 })
+    assert.deepStrictEqual(parseLocation('a/b.ts:12:3'), { path: 'a/b.ts', line: 12 })
+    assert.deepStrictEqual(parseLocation('a/b.ts'), { path: 'a/b.ts', line: undefined })
+  })
+})
+
+describe('paths in an agent’s text', () => {
+  it('are told from other code', () => {
+    const at = (text: string) => {
+      const found = fileIn('/w/shop', text)
+      return found && `${found.path}${found.line ? `:${found.line}` : ''}`
+    }
+    assert.strictEqual(at('src/a.ts:12'), 'src/a.ts:12')
+    assert.strictEqual(at('./src/../src/a.ts'), 'src/a.ts')
+    assert.strictEqual(at('/w/shop/app/[id]/(group)/page.tsx'), 'app/[id]/(group)/page.tsx')
+    assert.strictEqual(at('package.json'), 'package.json')
+    assert.strictEqual(at('Dockerfile'), 'Dockerfile')
+    assert.strictEqual(at('.github/workflows/ci.yml'), '.github/workflows/ci.yml')
+    for (const text of [
+      '/etc/hosts',
+      '../other/a.ts',
+      'and/or',
+      'origin/main',
+      'items.map',
+      'cat src/a.ts',
+      'src/*.ts',
+      'https://x.dev/a.ts',
+      'src/',
+      'a/b.render()',
+      '/',
+      '',
+    ])
+      assert.isNull(at(text), text)
+  })
+
+  it('find the file they mean', () => {
+    const files = ['src/a.ts', 'lib/a.ts', 'src/b.ts']
+    assert.deepStrictEqual(candidates(files, 'b.ts'), ['src/b.ts'])
+    assert.deepStrictEqual(candidates(files, 'a.ts'), ['src/a.ts', 'lib/a.ts'])
+    assert.deepStrictEqual(candidates(files, 'src/a.ts'), ['src/a.ts'])
+    assert.deepStrictEqual(candidates(files, 'dist/a.js'), ['dist/a.js'])
+    assert.strictEqual(relativeTo('/w', '/w/a//b/./c'), 'a/b/c')
+  })
+})

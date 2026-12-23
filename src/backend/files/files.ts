@@ -1,0 +1,166 @@
+import { lstat, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { Effect, Stream } from 'effect'
+import type { Place } from '../../shared/domain.ts'
+import { Rejected } from '../../shared/rejected.ts'
+import { type FileContent, type FileKind, FilesRpc, type FileVersion, type SaveResult } from '../../shared/rpc/files.ts'
+import { Desktop } from '../Desktop.ts'
+import type { Exec } from '../Exec.ts'
+import type { LoginEnv } from '../LoginEnv.ts'
+import { Threads } from '../Threads.ts'
+import { contentOf, encode, tooLarge, versionOf } from './content.ts'
+import { listFiles, listFolder } from './list.ts'
+import { toChange, toRead, toWrite } from './paths.ts'
+import { search } from './search.ts'
+import { concerns, Watcher } from './Watcher.ts'
+
+const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code
+const REASONS: Readonly<Record<string, string>> = {
+  ENOENT: 'is not there any more.',
+  EEXIST: 'is there already.',
+  ENOTDIR: 'is not in a folder.',
+  EACCES: 'is not yours to change.',
+  EPERM: 'is not yours to change.',
+  EROFS: 'is on a disk that can’t be changed.',
+  ENOSPC: 'doesn’t fit: the disk is full.',
+  ENAMETOOLONG: 'is too long a name.',
+}
+const rejected = (path: string) => (error: unknown) => {
+  if (error instanceof Rejected) return error
+  const reason = REASONS[codeOf(error) ?? '']
+  return new Rejected({ message: reason ? `${path || 'The folder'} ${reason}` : (error as Error).message })
+}
+/** File system work on `path`. */
+const io = <A>(path: string, run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: rejected(path) })
+
+export const readContent = async (root: string, path: string): Promise<FileContent> => {
+  try {
+    const real = await toRead(root, path)
+    const info = await stat(real)
+    if (info.isDirectory()) return { _tag: 'Unreadable', why: 'This is a folder.' }
+    // Reading a pipe would wait for ever.
+    if (!info.isFile()) return { _tag: 'Unreadable', why: 'Not a text file.' }
+    return tooLarge(path, info.size) ?? contentOf(path, await readFile(real))
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(codeOf(error) ?? '')) return { _tag: 'Missing' }
+    if (codeOf(error) === 'EACCES') return { _tag: 'Unreadable', why: 'You may not read this file.' }
+    throw error
+  }
+}
+
+/** Writes into the file rather than replacing it, so that its mode, links and owner stay. */
+export const saveText = async (
+  root: string,
+  path: string,
+  text: string,
+  version: FileVersion | null,
+): Promise<SaveResult> => {
+  const file = await toWrite(root, path)
+  const changed = async (): Promise<SaveResult> => ({ _tag: 'Changed', now: await readContent(root, path) })
+  if (version === null) {
+    const bytes = Buffer.from(text)
+    await mkdir(dirname(file), { recursive: true })
+    try {
+      await writeFile(file, bytes, { flag: 'wx' })
+    } catch (error) {
+      if (codeOf(error) === 'EEXIST') return changed()
+      throw error
+    }
+    return { _tag: 'Saved', version: versionOf(bytes) }
+  }
+  const old = await readFile(file).catch((error) => {
+    if (codeOf(error) === 'ENOENT') return null
+    throw error
+  })
+  if (old === null || versionOf(old) !== version) return changed()
+  const bytes = encode(text, old)
+  await writeFile(file, bytes)
+  return { _tag: 'Saved', version: versionOf(bytes) }
+}
+
+export const create = async (root: string, path: string, kind: FileKind) => {
+  const target = await toChange(root, path)
+  await mkdir(dirname(target), { recursive: true })
+  if (kind === 'folder') await mkdir(target)
+  else await writeFile(target, '', { flag: 'wx' })
+}
+
+export const move = async (root: string, path: string, to: string) => {
+  const [from, target] = [await toChange(root, path), await toChange(root, to)]
+  const [old, there] = [await lstat(from), await lstat(target).catch(() => null)]
+  // The same file when only capitals change, on a disk that ignores them.
+  if (there && there.ino !== old.ino) throw new Rejected({ message: `${to} is there already.` })
+  await mkdir(dirname(target), { recursive: true })
+  await rename(from, target)
+}
+
+const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+
+export const filesHandlers = Effect.gen(function* () {
+  const threads = yield* Threads
+  const desktop = yield* Desktop
+  const watcher = yield* Watcher
+  const context = yield* Effect.context<Exec | LoginEnv>()
+
+  /** `read` now, and again after a change for which `matters` holds. Only tells what is different from before. */
+  const watching = <A>(
+    place: Place,
+    matters: (changed: string) => boolean,
+    read: (root: string) => Effect.Effect<A, Rejected, Exec>,
+  ) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const root = yield* threads.folderOf(place)
+        const changes = yield* watcher.changes(root)
+        return Stream.succeed(null).pipe(
+          Stream.concat(Stream.filter(changes, (paths) => paths.some(matters))),
+          Stream.mapEffect(() => read(root)),
+          Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+        )
+      }),
+    ).pipe(Stream.provideContext(context))
+
+  /** Work on the folder of a place. */
+  const inFolder = <A, R>(place: Place, work: (root: string) => Effect.Effect<A, Rejected, R>) =>
+    Effect.flatMap(threads.folderOf(place), work)
+
+  return FilesRpc.of({
+    WatchFolder: ({ path, place }) =>
+      watching(
+        place,
+        (changed) => concerns(changed, path) || parentOf(changed) === path || changed.endsWith('.gitignore'),
+        (root) => Effect.mapError(listFolder(root, path), rejected(path)),
+      ),
+    WatchFile: ({ path, place }) =>
+      watching(
+        place,
+        (changed) => concerns(changed, path),
+        (root) => io(path, () => readContent(root, path)),
+      ),
+    SaveFile: ({ path, place, text, version }) =>
+      inFolder(place, (root) => io(path, () => saveText(root, path, text, version))),
+    CreateFile: ({ kind, path, place }) => inFolder(place, (root) => io(path, () => create(root, path, kind))),
+    MoveFile: ({ path, place, to }) => inFolder(place, (root) => io(path, () => move(root, path, to))),
+    TrashFile: ({ path, place }) =>
+      inFolder(place, (root) =>
+        Effect.flatMap(
+          io(path, () => toChange(root, path)),
+          desktop.trash,
+        ),
+      ),
+    RevealFile: ({ path, place }) =>
+      inFolder(place, (root) =>
+        Effect.flatMap(
+          io(path, () => toRead(root, path)),
+          desktop.reveal,
+        ),
+      ),
+    ListFiles: ({ place }) =>
+      inFolder(place, listFiles).pipe(
+        Effect.map((files) => files.join('\0')),
+        Effect.provideContext(context),
+      ),
+    SearchFiles: ({ options, place, query }) =>
+      inFolder(place, (root) => search(root, query, options)).pipe(Effect.provideContext(context)),
+  })
+})

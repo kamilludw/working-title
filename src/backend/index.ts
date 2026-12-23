@@ -12,9 +12,12 @@ import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
 import { findRuntime } from './codex/localModels.ts'
 import { contextHandlers } from './context/handlers.ts'
+import { Desktop } from './Desktop.ts'
 import { Drivers } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
+import { filesHandlers } from './files/files.ts'
+import { Watcher } from './files/Watcher.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Memory } from './Memory.ts'
 import { readProjectContext } from './projectContext.ts'
@@ -85,6 +88,7 @@ const handlers = BackendRpc.toLayer(
       AccountUsage: ({ accountId }) => threads.usage(accountId),
       SignIn: ({ accountId }) => threads.signIn(accountId),
       SubmitCode: ({ accountId, code }) => accounts.submitCode(accountId, code),
+      ...(yield* filesHandlers),
     }
   }),
 )
@@ -110,6 +114,8 @@ const runtime = ManagedRuntime.make(
   handlers.pipe(
     Layer.provide(Schedules.layer),
     Layer.provide(Threads.layer),
+    Layer.provide(Watcher.layer),
+    Layer.provide(Desktop.layer),
     Layer.provide(Accounts.layer(join(dataDir, 'accounts'))),
     Layer.provide(DriverLive),
     Layer.provide(Memory.layer),

@@ -48,3 +48,16 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Command palette | ⌘K finds commands, chats and projects | Hands stay on the keyboard | One list for everything beats many menus |
 | A real app | `pnpm run package` makes `Hearthside.app` | Start it like any other app, without a terminal | Signed for this Mac only: notarising needs a paid Apple account |
 | Picks up where you were | The open chat, its panels and unsent messages are back after a restart | No lost thoughts | |
+
+## Files
+
+| Feature | What it is | Purpose | Rationale |
+|---|---|---|---|
+| File tree | The folder of the open chat, with what git ignores dimmed. It follows the disk. Right-click to create, rename, reveal, copy the path or move to the Trash | See what is there, and what an agent just added | Loads a folder when you open it, so `node_modules` costs nothing. The Trash can be undone, so it doesn't ask |
+| Editor | Tabs with highlighting, find and replace (⌘F), go to line (⌃G), several cursors, and indentation as the file has it. ⌘S saves, ⌘⌥W closes | Fix the small things yourself | Line endings, byte order mark, last line and file mode stay, so a diff only shows what you typed. ⌘W stays the window's |
+| Unsaved text is safe | It is kept when you go to another chat or panel, and after a restart. Chats in the same folder share it | No lost thoughts | It belongs to the folder, because that is where it will be saved |
+| Changed on disk | An untouched file follows the agent's edits at once. With unsaved text you choose Reload or Keep mine | Edit next to a working agent | Saving compares with the version you started from, so neither overwrites the other unnoticed. ⌘Z after Reload brings your text back |
+| Preview | Markdown and SVG as they will look, and other images | Read docs where they are | |
+| Quick open | ⌘P finds files by a few letters, recent ones first. `name:12` goes to line 12 | The fastest way to a file | Instant with 50,000 files |
+| Search in files | ⌘⇧F, with case, whole word and regular expression. Starts with the selected text | Find every use | `git grep`: nothing to index, and it skips what git ignores. Stops at 2,000 matches |
+| Paths are links | File names in an agent's messages and changes open the file, at the line if there is one | From "I changed `a.ts:12`" to line 12 in one click | A name without its folders is looked up; with several candidates, quick open lets you choose |

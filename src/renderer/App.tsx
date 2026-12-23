@@ -7,6 +7,7 @@ import { workspaceAtom } from './backend.ts'
 import { CommandPalette } from './CommandPalette.tsx'
 import { errorAtom, useCall } from './call.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
+import { QuickOpen } from './files/QuickOpen.tsx'
 import { ProjectView } from './ProjectView.tsx'
 import { Panel } from './panels.tsx'
 import { Settings, type SettingsSection, SettingsSidebar } from './Settings.tsx'
@@ -117,14 +118,6 @@ export const App = () => {
           <main
             className={`flex min-w-0 flex-1 flex-col ${panel !== null && settings === null && place ? (wide ? 'hidden' : 'max-[1100px]:hidden') : ''}`}
           >
-            {error !== null && (
-              <div role="alert" className="flex items-start gap-3 border-b border-line bg-panel px-5 py-2 text-bad">
-                <span className="flex-1">{error}</span>
-                <button type="button" onClick={() => setError(null)}>
-                  Dismiss
-                </button>
-              </div>
-            )}
             {settings !== null ? (
               <Settings section={settings} accounts={accounts} grants={grants} call={call} />
             ) : thread ? (
@@ -146,8 +139,18 @@ export const App = () => {
           </main>
           {settings === null && place && <Panel place={place} />}
         </div>
+        {/* Not in `main`, which a panel can hide. */}
+        {error !== null && (
+          <div role="alert" className="flex items-start gap-3 border-t border-line bg-panel px-5 py-2 text-bad">
+            <span className="flex-1">{error}</span>
+            <button type="button" onClick={() => setError(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
         {settings === null && place && terminal && <TerminalPanel place={place} />}
       </div>
+      {settings === null && place && <QuickOpen place={place} />}
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
     </div>
   )

@@ -1,4 +1,88 @@
-import { RpcGroup } from 'effect/rpc'
+import { Schema } from 'effect'
+import { Rpc, RpcGroup } from 'effect/rpc'
+import { Place } from '../domain.ts'
+import { Rejected } from '../rejected.ts'
+
+/** Every `path` is relative to the folder of its place, which is itself `''`. */
+const at = { place: Place, path: Schema.String }
+
+export const FileKind = Schema.Literals(['file', 'folder'])
+export type FileKind = typeof FileKind.Type
+
+export const FolderEntry = Schema.Struct({
+  name: Schema.String,
+  kind: FileKind,
+  /** Git leaves it out. */
+  ignored: Schema.Boolean,
+})
+export type FolderEntry = typeof FolderEntry.Type
+
+/** Stands for the exact bytes of a file. */
+export const FileVersion = Schema.String.pipe(Schema.brand('FileVersion'))
+export type FileVersion = typeof FileVersion.Type
+
+export const FileContent = Schema.Union([
+  /** Lines end with `\n` when they all end the same way in the file. */
+  Schema.TaggedStruct('Text', { text: Schema.String, version: FileVersion }),
+  Schema.TaggedStruct('Image', { url: Schema.String }),
+  Schema.TaggedStruct('Unreadable', { why: Schema.String }),
+  Schema.TaggedStruct('Missing', {}),
+])
+export type FileContent = typeof FileContent.Type
+
+export const SaveResult = Schema.Union([
+  Schema.TaggedStruct('Saved', { version: FileVersion }),
+  /** Nothing was written: somebody else changed the file first. */
+  Schema.TaggedStruct('Changed', { now: FileContent }),
+])
+export type SaveResult = typeof SaveResult.Type
+
+export const SearchOptions = Schema.Struct({
+  matchCase: Schema.Boolean,
+  wholeWord: Schema.Boolean,
+  regex: Schema.Boolean,
+})
+export type SearchOptions = typeof SearchOptions.Type
+
+export const SearchMatch = Schema.Struct({
+  path: Schema.String,
+  /** From 1. */
+  line: Schema.Number,
+  /** The line, or what is around its first match. */
+  text: Schema.String,
+  /** Where in `text` it matches: from, to. */
+  ranges: Schema.Array(Schema.Tuple([Schema.Number, Schema.Number])),
+})
+export type SearchMatch = typeof SearchMatch.Type
+
+export const SearchResult = Schema.Struct({
+  matches: Schema.Array(SearchMatch),
+  /** There are more. */
+  capped: Schema.Boolean,
+})
+export type SearchResult = typeof SearchResult.Type
 
 /** The files of a place. */
-export const FilesRpc = RpcGroup.make()
+export const FilesRpc = RpcGroup.make(
+  /** What is in a folder, folders first, now and whenever that changes. */
+  Rpc.make('WatchFolder', { payload: at, success: Schema.Array(FolderEntry), error: Rejected, stream: true }),
+  Rpc.make('WatchFile', { payload: at, success: FileContent, error: Rejected, stream: true }),
+  Rpc.make('SaveFile', {
+    /** `version`: what the text was made from. Null for a file that isn't there. */
+    payload: { ...at, text: Schema.String, version: Schema.NullOr(FileVersion) },
+    success: SaveResult,
+    error: Rejected,
+  }),
+  Rpc.make('CreateFile', { payload: { ...at, kind: FileKind }, error: Rejected }),
+  Rpc.make('MoveFile', { payload: { ...at, to: Schema.String }, error: Rejected }),
+  /** Files and folders. They can be put back from the Trash. */
+  Rpc.make('TrashFile', { payload: at, error: Rejected }),
+  Rpc.make('RevealFile', { payload: at, error: Rejected }),
+  /** Every file that git doesn't ignore, separated by `\0`: as one text, tens of thousands arrive at once. */
+  Rpc.make('ListFiles', { payload: { place: Place }, success: Schema.String, error: Rejected }),
+  Rpc.make('SearchFiles', {
+    payload: { place: Place, query: Schema.String, options: SearchOptions },
+    success: SearchResult,
+    error: Rejected,
+  }),
+)

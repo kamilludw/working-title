@@ -20,6 +20,7 @@ import {
   type UtilityProcess,
   utilityProcess,
 } from 'electron'
+import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
 import icon from './icon.png?asset'
 import trayIcon from './trayIcon.png?asset'
 
@@ -49,6 +50,16 @@ const startBackend = () => {
     },
   )
   backend = child
+  child.on('message', async ({ action, id, path }: DesktopRequest) => {
+    const error = await (action === 'trash'
+      ? shell.trashItem(path)
+      : Promise.resolve(shell.showItemInFolder(path))
+    ).then(
+      () => null,
+      (error: Error) => error.message,
+    )
+    child.postMessage({ id, error } satisfies DesktopReply)
+  })
   child.on('exit', (code) => {
     backend = null
     if (quitting) return
@@ -304,6 +315,49 @@ ipcMain.handle('item-menu', (event) => {
       callback: () => setTimeout(resolve, 100, null),
     })
   })
+})
+
+const FILE_MENU = {
+  newFile: 'New File',
+  newFolder: 'New Folder',
+  rename: 'Rename',
+  reveal: 'Reveal in Finder',
+  copyPath: 'Copy Relative Path',
+  trash: 'Move to Trash',
+} as const
+export type FileAction = keyof typeof FILE_MENU
+
+/** `root`: the menu is for the whole folder, which can't be renamed or removed. */
+ipcMain.handle('file-menu', (event, root: boolean) => {
+  const parent = window
+  if (!isOurs(event) || !parent) return null
+  return new Promise<FileAction | null>((resolve) => {
+    const item = (action: FileAction): MenuItemConstructorOptions => ({
+      label: FILE_MENU[action],
+      click: () => resolve(action),
+    })
+    const line = { type: 'separator' } as const
+    Menu.buildFromTemplate([
+      item('newFile'),
+      item('newFolder'),
+      line,
+      item('reveal'),
+      ...(root ? [] : [item('copyPath'), line, item('rename'), item('trash')]),
+    ]).popup({ window: parent, callback: () => setTimeout(resolve, 100, null) })
+  })
+})
+
+ipcMain.handle('confirm-close-file', async (event, name: string) => {
+  if (!isOurs(event) || !window) return 'cancel'
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: `Save the changes to “${name}”?`,
+    detail: 'They are lost if you don’t.',
+    buttons: ['Save', 'Cancel', 'Don’t Save'],
+    defaultId: 0,
+    cancelId: 1,
+  })
+  return (['save', 'cancel', 'discard'] as const)[response] ?? 'cancel'
 })
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }])

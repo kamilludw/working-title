@@ -1,0 +1,254 @@
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const panel = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Files' })
+const item = (hearthside: Hearthside, name: string) => panel(hearthside).getByRole('treeitem', { name, exact: true })
+const tab = (hearthside: Hearthside, name: string | RegExp) => panel(hearthside).getByRole('tab', { name })
+const editor = (hearthside: Hearthside) => panel(hearthside).locator('.cm-content')
+const read = (hearthside: Hearthside, path: string) => readFileSync(join(hearthside.project, path), 'utf8')
+/** With room for the tree next to the file. */
+const openWide = async (hearthside: Hearthside) => {
+  await hearthside.panel('Files')
+  await panel(hearthside).getByRole('button', { name: 'Fill the window' }).click()
+}
+/** The menu is the system's own, so choose from it in the main process. */
+const choose = async (hearthside: Hearthside, name: string, label: string) => {
+  await hearthside.app.evaluate(({ Menu }, label) => {
+    Menu.prototype.popup = function (options) {
+      this.items.find((item) => item.label === label)?.click()
+      options?.callback?.()
+    }
+  }, label)
+  await item(hearthside, name).click({ button: 'right' })
+}
+
+test('browse, edit and save, next to an agent that changes the same files', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('src/app.ts', 'const one = 1\r\nexport const two = 2')
+  hearthside.write('dist/app.js', '1')
+  hearthside.write('.gitignore', 'dist\n')
+  chmodSync(join(hearthside.project, 'src/app.ts'), 0o755)
+  await openWide(hearthside)
+  await expect(panel(hearthside).getByRole('treeitem')).toHaveText(['dist', 'src', '.gitignore', 'README.md'])
+
+  // By keyboard, down to the file.
+  await panel(hearthside).getByRole('tree').focus()
+  await page.keyboard.press('s')
+  await page.keyboard.press('ArrowRight')
+  await expect(item(hearthside, 'app.ts')).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(editor(hearthside)).toBeFocused()
+  await expect(editor(hearthside)).toHaveText(/const one = 1.*export const two = 2/s)
+  // Highlighted, so the language was loaded.
+  await expect(
+    editor(hearthside)
+      .locator('span', { hasText: /^const$/ })
+      .first(),
+  ).toBeVisible()
+
+  await page.keyboard.type('// mine\n')
+  await expect(tab(hearthside, 'app.ts, not saved')).toBeVisible()
+  await page.keyboard.press('Meta+s')
+  await expect(tab(hearthside, /^app\.ts$/)).toBeVisible()
+  expect(read(hearthside, 'src/app.ts')).toBe('// mine\r\nconst one = 1\r\nexport const two = 2')
+  expect(statSync(join(hearthside.project, 'src/app.ts')).mode & 0o777).toBe(0o755)
+
+  // Untouched: the agent's version is just there, and so are its new files.
+  hearthside.write('src/app.ts', 'agent 1\n')
+  hearthside.write('src/new.ts', '')
+  await expect(editor(hearthside)).toHaveText('agent 1')
+  await expect(item(hearthside, 'new.ts')).toBeVisible()
+
+  // With unsaved text, the user decides.
+  await page.keyboard.press('Meta+ArrowUp')
+  await page.keyboard.type('my ')
+  hearthside.write('src/app.ts', 'agent 2\n')
+  const asks = panel(hearthside).getByRole('alert')
+  await expect(asks).toContainText('Changed on disk')
+  await page.keyboard.press('Meta+s')
+  await expect(asks).toBeVisible()
+  expect(read(hearthside, 'src/app.ts')).toBe('agent 2\n')
+  await asks.getByRole('button', { name: 'Reload' }).click()
+  await expect(editor(hearthside)).toHaveText('agent 2')
+  await expect(asks).toBeHidden()
+
+  await editor(hearthside).press('Meta+ArrowUp')
+  await page.keyboard.type('still my ')
+  hearthside.write('src/app.ts', 'agent 3\n')
+  await asks.getByRole('button', { name: 'Keep mine' }).click()
+  await page.keyboard.press('Meta+s')
+  await expect.poll(() => read(hearthside, 'src/app.ts')).toBe('still my agent 2\n')
+  await expect(asks).toBeHidden()
+})
+
+test('unsaved text survives other chats, panels and a restart, and closing asks', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.panel('Files')
+  await item(hearthside, 'README.md').click()
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.type('Draft ')
+  // Next to the chat there is only room for one of the two.
+  await expect(item(hearthside, 'README.md')).toBeHidden()
+  await panel(hearthside).getByRole('button', { name: 'All files' }).click()
+  await expect(editor(hearthside)).toBeHidden()
+  await item(hearthside, 'README.md').click()
+  await hearthside.panel('Changes')
+  await hearthside.panel('Files')
+  await expect(editor(hearthside)).toHaveText('Draft # Shop')
+  await page.keyboard.press('Meta+n')
+  await expect(editor(hearthside)).toHaveText('Draft # Shop')
+  await expect(tab(hearthside, 'README.md, not saved')).toBeVisible()
+  await page.waitForTimeout(400)
+
+  await hearthside.restart()
+  await expect(tab(hearthside, 'README.md, not saved')).toBeVisible()
+  await expect(editor(hearthside)).toHaveText('Draft # Shop')
+  expect(read(hearthside, 'README.md')).toBe('# Shop\n')
+  await expect(panel(hearthside).getByRole('alert')).toBeHidden()
+
+  await hearthside.answer(1)
+  await hearthside.page.keyboard.press('Meta+Alt+w')
+  await expect(tab(hearthside, 'README.md, not saved')).toBeVisible()
+  await hearthside.answer(0)
+  await hearthside.page.keyboard.press('Meta+Alt+w')
+  await expect(tab(hearthside, /README/)).toBeHidden()
+  expect(read(hearthside, 'README.md')).toBe('Draft # Shop\n')
+})
+
+test('create, rename, copy the path of and trash files from the menu', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  hearthside.write('src/app.ts', 'x\n')
+  // Not into the Trash of whoever runs the tests.
+  await app.evaluate(({ shell }) => {
+    const seen = globalThis as unknown as { trashed: Array<string>; shown: Array<string> }
+    seen.trashed = []
+    seen.shown = []
+    shell.showItemInFolder = (path) => void seen.shown.push(path)
+    shell.trashItem = async (path) => {
+      seen.trashed.push(path)
+      process.getBuiltinModule('node:fs').rmSync(path, { recursive: true })
+    }
+  })
+  await openWide(hearthside)
+  await choose(hearthside, 'src', 'New File')
+  const field = page.getByRole('textbox', { name: 'New name' })
+  await expect(field).toBeFocused()
+  await page.keyboard.type('deep/new.ts')
+  await page.keyboard.press('Enter')
+  await expect(tab(hearthside, 'new.ts')).toBeVisible()
+  await expect(item(hearthside, 'new.ts')).toBeVisible()
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.type('hello')
+
+  await choose(hearthside, 'src', 'Rename')
+  await expect(field).toHaveValue('src')
+  await page.keyboard.type('lib')
+  await page.keyboard.press('Enter')
+  await expect(item(hearthside, 'lib')).toBeVisible()
+  // The unsaved text came along.
+  await expect(tab(hearthside, 'new.ts, not saved')).toHaveAttribute('title', 'lib/deep/new.ts')
+  await expect(editor(hearthside)).toHaveText('hello')
+  await page.keyboard.press('Meta+s')
+  await expect.poll(() => read(hearthside, 'lib/deep/new.ts')).toBe('hello')
+
+  await choose(hearthside, 'new.ts', 'Copy Relative Path')
+  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe('lib/deep/new.ts')
+  await choose(hearthside, 'new.ts', 'Reveal in Finder')
+  await choose(hearthside, 'README.md', 'New File')
+  await expect(field).toBeFocused()
+  await page.keyboard.type('../out.txt')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('outside this folder')
+
+  await choose(hearthside, 'new.ts', 'Move to Trash')
+  await expect(tab(hearthside, 'new.ts')).toBeHidden()
+  await expect(item(hearthside, 'new.ts')).toBeHidden()
+  expect(existsSync(join(hearthside.project, 'lib/deep/new.ts'))).toBe(false)
+  const { shown, trashed } = await app.evaluate(() => {
+    const { shown, trashed } = globalThis as unknown as { trashed: Array<string>; shown: Array<string> }
+    return { shown, trashed }
+  })
+  expect(trashed).toEqual([join(hearthside.project, 'lib/deep/new.ts')])
+  expect(shown).toEqual([join(hearthside.project, 'lib/deep/new.ts')])
+})
+
+test('find files by name, by text and from what the agent says', async ({ hearthside }) => {
+  const { page } = hearthside
+  const lines = Array.from({ length: 200 }, (_, n) => `export const price${n + 1} = ${n + 1}`)
+  hearthside.write('src/prices.ts', `${lines.join('\n')}\n`)
+  hearthside.write('docs/guide.md', '# Guide\n\nSee [prices](../src/prices.ts).\n')
+  hearthside.write(
+    'logo.svg',
+    '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle r="20" cx="20" cy="20"/></svg>',
+  )
+  writeFileSync(
+    join(hearthside.project, 'dot.png'),
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  )
+
+  await openWide(hearthside)
+  await page.keyboard.press('Meta+p')
+  await page.keyboard.type('prices:150')
+  await expect(page.getByRole('dialog').getByRole('option', { selected: true })).toContainText('prices.ts')
+  await page.keyboard.press('Enter')
+  await expect(editor(hearthside)).toBeFocused()
+  await expect(panel(hearthside).locator('.cm-activeLine')).toHaveText('export const price150 = 150')
+  await expect(panel(hearthside).locator('.cm-activeLine')).toBeInViewport()
+  await expect(item(hearthside, 'prices.ts')).toBeVisible()
+  await page.keyboard.press('Control+g')
+  await page.keyboard.type('20')
+  await page.keyboard.press('Enter')
+  await expect(panel(hearthside).locator('.cm-activeLine')).toHaveText('export const price20 = 20')
+
+  await page.keyboard.press('Meta+Shift+f')
+  const search = page.getByRole('textbox', { name: 'Search in files' })
+  await expect(search).toBeFocused()
+  await page.keyboard.type('PRICE19')
+  await expect(panel(hearthside).getByRole('status')).toHaveText('11 in 1 file')
+  await expect(panel(hearthside).locator('mark').first()).toHaveText('price19')
+  await panel(hearthside).getByRole('button', { name: 'Whole word' }).click()
+  await expect(panel(hearthside).getByRole('status')).toHaveText('1 in 1 file')
+  await panel(hearthside).getByRole('button', { name: 'Match case' }).click()
+  await expect(panel(hearthside).getByRole('status')).toHaveText('Nothing found.')
+  await panel(hearthside).getByRole('button', { name: 'Regular expression' }).click()
+  await search.fill('price(19')
+  await expect(panel(hearthside).getByRole('alert')).toContainText('parenthesis')
+  await search.fill('price19\\d')
+  await expect(panel(hearthside).getByRole('status')).toHaveText('10 in 1 file')
+  await search.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(panel(hearthside).locator('.cm-activeLine')).toHaveText('export const price191 = 191')
+  await page.keyboard.press('Meta+Shift+f')
+  await page.keyboard.press('Escape')
+  await expect(panel(hearthside).getByRole('tree')).toBeVisible()
+
+  await item(hearthside, 'dot.png').click()
+  await expect(panel(hearthside).getByRole('img', { name: 'dot.png' })).toHaveJSProperty('naturalWidth', 1)
+  await item(hearthside, 'logo.svg').click()
+  await panel(hearthside).getByRole('button', { name: 'Preview' }).click()
+  await expect(panel(hearthside).getByRole('img', { name: 'logo.svg' })).toHaveJSProperty('naturalWidth', 40)
+
+  // The panel hides the chat now.
+  await page.keyboard.press('Meta+Shift+e')
+  await hearthside.send('look at `guide.md` and `src/prices.ts:7`, not `a.map()`')
+  await hearthside.transcript().getByRole('button', { name: 'src/prices.ts:7' }).last().click()
+  await expect(panel(hearthside).locator('.cm-activeLine')).toHaveText('export const price7 = 7')
+  await page.keyboard.press('Meta+Shift+e')
+  await expect(hearthside.transcript().getByRole('button', { name: 'a.map()' })).toHaveCount(0)
+  await hearthside.transcript().getByRole('button', { name: 'guide.md' }).last().click()
+  await expect(tab(hearthside, 'guide.md')).toHaveAttribute('aria-selected', 'true')
+  await panel(hearthside).getByRole('button', { name: 'Preview' }).click()
+  await expect(panel(hearthside).getByRole('heading', { name: 'Guide' })).toBeVisible()
+  await panel(hearthside).getByRole('button', { name: 'prices', exact: true }).click()
+  await expect(tab(hearthside, 'prices.ts')).toHaveAttribute('aria-selected', 'true')
+  // ⌘F is the editor's own, next to the search in all files.
+  await editor(hearthside).press('Meta+f')
+  await page.keyboard.type('price19')
+  await expect(panel(hearthside).locator('.cm-searchMatch').first()).toHaveText('price19')
+})

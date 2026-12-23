@@ -4,9 +4,12 @@ import type { ComponentProps } from 'react'
 const PATHS = {
   /** Points right. Turn it with `rotate-90` for down. */
   chevron: 'M6 3.5L10.5 8 6 12.5',
+  /** Aa */
+  case: 'M1.5 12L4.5 4l3 8M2.5 9.5h4M14 7.4V12M14 9.7a2.2 2.2 0 10-4.4 0 2.2 2.2 0 004.4 0z',
   close: 'M4 4l8 8M12 4l-8 8',
   diff: 'M8 2v8M4 6h8M4 13.5h8',
   expand: 'M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9',
+  eye: 'M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6a2 2 0 100 4 2 2 0 000-4z',
   files: 'M9 1.8H3.5v12.4h9V5.3zM9 1.8v3.5h3.5',
   folder: 'M2 12.5v-9h4.2l1.6 1.8H14v7.2z',
   gear: 'M8 5.8a2.2 2.2 0 100 4.4 2.2 2.2 0 000-4.4zM8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6L5 5M11 11l1.4 1.4M12.4 3.6L11 5M5 11l-1.4 1.4',
@@ -18,10 +21,17 @@ const PATHS = {
   plus: 'M8 3v10M3 8h10',
   pullRequest:
     'M4.5 5.7v4.6M4.5 2.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM4.5 10.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM11.5 10.3a1.7 1.7 0 100 3.4 1.7 1.7 0 000-3.4zM11.5 10.3V6a2 2 0 00-2-2H7.8M9.3 2.3L7.6 4l1.7 1.7',
+  /** .* */
+  regex: 'M3.5 12h.01M10 3.5v7M7 5.2l6 3.6M13 5.2L7 8.8',
+  search: 'M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.3 10.3l3.2 3.2',
   shield: 'M8 1.8l5 1.9v3.8c0 3.2-2 5.5-5 6.7-3-1.2-5-3.5-5-6.7V3.7zM5.8 7.9l1.6 1.6 2.9-3.1',
   shrink: 'M13.5 6.5h-4v-4M9.5 6.5L14 2M2.5 9.5h4v4M6.5 9.5L2 14',
   terminal: 'M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10h3',
   trash: 'M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.8v4M9.4 6.8v4',
+  /** Lines, some further in than others. */
+  tree: 'M2.5 3.5h7M5.5 8h8M5.5 12.5h8M2.5 3.5v9M2.5 8h3M2.5 12.5h3',
+  /** ab, underlined from end to end. */
+  word: 'M6.4 4.4v4.8M6.4 6.8a2 2 0 10-4 0 2 2 0 004 0zM9.6 2.4v6.8M9.6 6.8a2 2 0 104 0 2 2 0 00-4 0zM1.8 11.5v2h12.4v-2',
 }
 export type IconName = keyof typeof PATHS
 
