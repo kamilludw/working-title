@@ -351,6 +351,7 @@ describe('Threads', () => {
         'permission',
         'context',
         'memorySeen',
+        'worktree',
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants')
@@ -798,6 +799,7 @@ describe('Threads', () => {
       old.exec('ALTER TABLE threads DROP COLUMN account; DROP TABLE accounts')
       old.exec('ALTER TABLE threads DROP COLUMN permission; ALTER TABLE threads DROP COLUMN context')
       old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants')
+      old.exec('ALTER TABLE threads DROP COLUMN worktree')
       old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')
       old.close()
       const { threads } = yield* launch

@@ -62,7 +62,7 @@ Nice
 - Linux / Windows builds.
 
 Not doing
-- Mobile/web/remote, cloud sandboxes, kanban, issue trackers, editor, own agent loop, accounts of our own, telemetry.
+- Mobile/web/remote, cloud sandboxes, kanban, own agent loop, accounts of our own, telemetry.
 
 ## Later
 - Terminal bridge (design A), only if needed: shared context in terminal CLIs (writes `~/.claude/CLAUDE.md` import, `~/.codex/AGENTS.md` link, per-skill links, `mcp add`). App-only for now (ADR 20).

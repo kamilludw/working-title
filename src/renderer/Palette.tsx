@@ -1,0 +1,108 @@
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+
+export interface Choice {
+  readonly id: string
+  readonly title: string
+  /** After the title, less important. */
+  readonly detail?: string | undefined
+  readonly icon?: ReactNode
+  readonly keys?: string | undefined
+  readonly run: () => void
+}
+
+/** A search box over the window. The first choice is marked, and Enter picks what is marked. */
+export const Palette = (props: {
+  readonly label: string
+  readonly placeholder: string
+  readonly choicesFor: (query: string) => ReadonlyArray<Choice>
+  /** Instead of the choices, say while they load. */
+  readonly note?: string | null
+  readonly initial?: string
+  readonly onQuery?: (query: string) => void
+  readonly onClose: () => void
+}) => {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const marked = useRef<HTMLDivElement>(null)
+  const list = useId()
+  const [query, setQuery] = useState(props.initial ?? '')
+  const [index, setIndex] = useState(0)
+  const choices = props.choicesFor(query)
+  const at = Math.min(index, choices.length - 1)
+  useEffect(() => dialog.current?.showModal(), [])
+  useLayoutEffect(() => {
+    marked.current?.scrollIntoView({ block: 'nearest' })
+  }, [at, query])
+
+  const pick = (choice: Choice | undefined) => {
+    if (!choice) return
+    // First, so that the focus is back before the choice moves it.
+    dialog.current?.close()
+    choice.run()
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
+    if (step && choices.length > 0) setIndex((at + step + choices.length) % choices.length)
+    else if (event.key === 'Enter') pick(choices[at])
+    else return
+    event.preventDefault()
+  }
+  return (
+    <dialog
+      ref={dialog}
+      aria-label={props.label}
+      className="mx-auto mt-[12vh] w-[min(40rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
+      onClose={props.onClose}
+      // A click beside it.
+      onPointerDown={(event) => event.target === event.currentTarget && dialog.current?.close()}
+    >
+      <input
+        // biome-ignore lint/a11y/noAutofocus: the whole point of the dialog.
+        autoFocus
+        role="combobox"
+        aria-label={props.label}
+        aria-expanded
+        aria-controls={list}
+        aria-activedescendant={choices[at] && `${list}-${at}`}
+        placeholder={props.placeholder}
+        className="w-full border-b border-line bg-transparent px-4 py-3"
+        // It always has the focus, so showing that says nothing.
+        style={{ outline: 'none' }}
+        value={query}
+        onChange={({ target }) => {
+          setQuery(target.value)
+          setIndex(0)
+          props.onQuery?.(target.value)
+        }}
+        onKeyDown={onKeyDown}
+      />
+      <div id={list} role="listbox" aria-label={props.label} className="max-h-[50vh] overflow-y-auto p-1 text-[13px]">
+        {choices.map((choice, row) => (
+          // biome-ignore lint/a11y/useKeyWithClickEvents: the search box has the focus and the keys.
+          <div
+            key={choice.id}
+            ref={row === at ? marked : null}
+            id={`${list}-${row}`}
+            role="option"
+            tabIndex={-1}
+            aria-selected={row === at}
+            className="flex cursor-default items-center gap-2 rounded px-3 py-1.5 aria-selected:bg-line"
+            onPointerMove={() => setIndex(row)}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => pick(choice)}
+          >
+            {choice.icon}
+            <span className="truncate">{choice.title}</span>
+            <span className="min-w-0 flex-1 truncate text-muted">{choice.detail}</span>
+            {choice.keys && <kbd className="shrink-0 font-sans text-xs text-muted">{choice.keys}</kbd>}
+          </div>
+        ))}
+        {(props.note || choices.length === 0) && (
+          <p role="status" className="px-3 py-1.5 text-muted">
+            {props.note ?? 'Nothing found.'}
+          </p>
+        )}
+      </div>
+    </dialog>
+  )
+}

@@ -1,0 +1,61 @@
+import { AsyncResult, Atom } from 'effect/reactivity'
+import type { Place, ProjectId, ThreadId } from '../shared/domain.ts'
+import { workspaceAtom } from './backend.ts'
+
+const read = <A>(key: string, otherwise: A): A => {
+  try {
+    const saved = localStorage.getItem(key)
+    return saved === null ? otherwise : (JSON.parse(saved) as A)
+  } catch {
+    return otherwise
+  }
+}
+/** State of the window that is still there after a restart. */
+export const saved = <A>(key: string, otherwise: A) =>
+  Atom.writable(
+    () => read(key, otherwise),
+    (context, value: A) => {
+      if (value === otherwise) localStorage.removeItem(key)
+      else localStorage.setItem(key, JSON.stringify(value))
+      context.setSelf(value)
+    },
+  ).pipe(Atom.keepAlive)
+
+export type PanelId = 'changes' | 'files' | 'pullRequest'
+
+/** The thread or project that fills the window. It may have been deleted. */
+export const openedAtom = saved<ThreadId | ProjectId | null>('opened', null)
+/** What is next to it. */
+export const panelAtom = saved<PanelId | null>('panel', null)
+/** Whether the panel hides the thread. */
+export const wideAtom = saved('panel-wide', false)
+export const terminalAtom = saved('terminal', false)
+export const sidebarAtom = saved('sidebar', true)
+
+/** An unsent message, kept while other threads are open. */
+export const draftAtom = Atom.family((threadId: ThreadId) => saved(`draft-${threadId}`, ''))
+
+export const openedThreadAtom = Atom.make((get) => {
+  const workspace = get(workspaceAtom)
+  const opened = get(openedAtom)
+  return AsyncResult.isSuccess(workspace) ? workspace.value.threads.find(({ id }) => id === opened) : undefined
+})
+export const openedProjectAtom = Atom.make((get) => {
+  const workspace = get(workspaceAtom)
+  const id = get(openedThreadAtom)?.projectId ?? get(openedAtom)
+  return AsyncResult.isSuccess(workspace) ? workspace.value.projects.find((project) => project.id === id) : undefined
+})
+
+/** Equal places are the same object, so that atoms can be looked up by them. */
+const places = new Map<string, Place>()
+export const placeOf = (projectId: ProjectId, threadId: ThreadId | null): Place => {
+  const key = `${projectId}/${threadId}`
+  const known = places.get(key) ?? { projectId, threadId }
+  places.set(key, known)
+  return known
+}
+/** Null when nothing is open. */
+export const placeAtom = Atom.make((get) => {
+  const project = get(openedProjectAtom)
+  return project ? placeOf(project.id, get(openedThreadAtom)?.id ?? null) : null
+})

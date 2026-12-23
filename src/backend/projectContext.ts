@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
 import type { ProjectContext } from '../shared/domain.ts'
-import { Rejected } from '../shared/rpc.ts'
+import { Rejected } from '../shared/rejected.ts'
 import { findSkills, foldersUpwards } from './claude/skills.ts'
 import * as SharedContext from './SharedContext.ts'
 

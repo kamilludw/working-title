@@ -15,6 +15,7 @@ import {
   Settings,
   ThreadId,
   UNSET,
+  Worktree,
 } from '../shared/domain.ts'
 
 const ThreadRow = Schema.Struct({
@@ -26,6 +27,7 @@ const ThreadRow = Schema.Struct({
   permission: Permission,
   context: Schema.NullOr(Schema.fromJsonString(ContextUse)),
   account: AccountId,
+  worktree: Schema.NullOr(Schema.fromJsonString(Worktree)),
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
   providerThreadOf: Schema.NullOr(AccountId),
@@ -91,6 +93,10 @@ const migrations = SqliteMigrator.fromRecord({
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN memorySeen TEXT`
     yield* sql`CREATE TABLE grants (name TEXT PRIMARY KEY)`
+  }),
+  '0007_worktree': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN worktree TEXT`
   }),
 })
 

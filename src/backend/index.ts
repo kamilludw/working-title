@@ -11,8 +11,9 @@ import { AgentProcesses } from './AgentProcesses.ts'
 import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
 import { Drivers } from './Driver.ts'
+import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
-import { LoginEnv } from './LoginEnv.ts'
+import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Memory } from './Memory.ts'
 import { readProjectContext } from './projectContext.ts'
 import { Store } from './Store.ts'
@@ -85,10 +86,9 @@ const DriverLive =
     : Layer.effect(
         Drivers,
         Effect.all({ codex: CodexDriver.make, claude: ClaudeDriver.make(join(dataDir, 'bridge')) }),
-      ).pipe(
-        Layer.provide([LoginEnv.layer, AgentProcesses.layer(join(dataDir, 'agents'))]),
-        Layer.provide(NodeServices.layer),
-      )
+      ).pipe(Layer.provide(AgentProcesses.layer(join(dataDir, 'agents'))))
+/** Tests must not run the startup files of the user's shell. */
+const EnvLive = driver === 'fake' ? Layer.sync(LoginEnv, () => process.env as Env) : LoginEnv.layer
 
 const runtime = ManagedRuntime.make(
   handlers.pipe(
@@ -96,6 +96,8 @@ const runtime = ManagedRuntime.make(
     Layer.provide(Accounts.layer(join(dataDir, 'accounts'))),
     Layer.provide(DriverLive),
     Layer.provide(Memory.layer),
+    Layer.provide(Exec.layer),
+    Layer.provide(EnvLive),
     Layer.provide(NodeServices.layer),
     Layer.provide(Store.layer(join(dataDir, 'data.db'))),
   ),

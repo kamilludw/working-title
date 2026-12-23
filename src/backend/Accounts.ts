@@ -10,7 +10,8 @@ import {
   type SignInStep,
   type UsageLimit,
 } from '../shared/domain.ts'
-import { nameFrom, Rejected } from '../shared/rpc.ts'
+import { Rejected } from '../shared/rejected.ts'
+import { nameFrom } from '../shared/rpc.ts'
 import { Drivers, type Home, type ProviderError } from './Driver.ts'
 import { Store } from './Store.ts'
 

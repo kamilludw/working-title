@@ -1,4 +1,4 @@
-import { useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type KeyboardEvent, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -12,7 +12,6 @@ import {
   PROVIDER_NAMES,
   type Settings,
   type Thread,
-  type ThreadId,
 } from '../shared/domain.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
@@ -21,7 +20,9 @@ import { IconButton } from './Icon.tsx'
 import { ItemView } from './ItemView.tsx'
 import { markedIn } from './matching.ts'
 import { ProviderIcon } from './ProviderIcon.tsx'
+import { PanelButtons } from './panels.tsx'
 import { RenameInput } from './RenameInput.tsx'
+import { draftAtom } from './ui.ts'
 import { useCommands } from './useCommands.ts'
 
 const DECISIONS: Record<Decision, string> = {
@@ -74,12 +75,10 @@ const Composer = (props: {
   readonly input: RefObject<HTMLTextAreaElement | null>
   readonly thread: Thread
   readonly active: boolean
-  readonly draft: string
-  readonly onDraft: (text: string) => void
   readonly onSend: (text: string) => Promise<boolean>
   readonly onStop: () => void
 }) => {
-  const [text, setText] = useState(props.draft)
+  const [text, setText] = useAtom(draftAtom(props.thread.id))
   const [sending, setSending] = useState(false)
   // Renaming doesn't involve the agent, so it needn't wait for it.
   const blocked = (props.active && renameCommand(text) === null) || sending || text.trim() === ''
@@ -100,7 +99,6 @@ const Composer = (props: {
     setClosed(false)
     setMoved(null)
     setText(value)
-    props.onDraft(value)
   }
   const send = async () => {
     if (blocked) return
@@ -204,13 +202,10 @@ export const ThreadView = ({
   thread: saved,
   accounts,
   call,
-  drafts,
 }: {
   readonly thread: Thread
   readonly accounts: ReadonlyArray<Account>
   readonly call: (request: Call) => Promise<boolean>
-  /** Unsent messages, kept while other threads are open. */
-  readonly drafts: Map<ThreadId, string>
 }) => {
   const result = useAtomValue(transcriptAtom(saved.id))
   const scroller = useRef<HTMLDivElement>(null)
@@ -295,6 +290,7 @@ export const ThreadView = ({
             <IconButton icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
           </>
         )}
+        <PanelButtons />
       </header>
       <div
         ref={scroller}
@@ -331,8 +327,6 @@ export const ThreadView = ({
         input={input}
         thread={thread}
         active={isActive(thread.state)}
-        draft={drafts.get(threadId) ?? ''}
-        onDraft={(text) => drafts.set(threadId, text)}
         onSend={send}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
       />

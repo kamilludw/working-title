@@ -3,7 +3,16 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 
 export default defineConfig({
-  main: { build: { rollupOptions: { input: { index: 'src/main/index.ts', backend: 'src/backend/index.ts' } } } },
+  main: {
+    build: {
+      // One file starts much faster than hundreds, and a packaged app then needs no `node_modules` but this one.
+      externalizeDeps: false,
+      rollupOptions: {
+        input: { index: 'src/main/index.ts', backend: 'src/backend/index.ts' },
+        external: ['node-pty'],
+      },
+    },
+  },
   // Sandboxed preloads must be CommonJS.
   preload: {
     build: {

@@ -46,6 +46,11 @@ body {
   -webkit-app-region: drag;
 }
 
+/* Without the sidebar, the window's own buttons are over whatever is on the left. */
+[data-bare="true"] :is(main > header, main.hidden + aside > header) {
+  padding-left: 84px;
+}
+
 /* Inside `.drag`, clicks would move the window. */
 .drag :is(button, input) {
   -webkit-app-region: no-drag;

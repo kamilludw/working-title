@@ -6,6 +6,7 @@ import { type Account, accountLabel, type Project, type Thread, UNSET } from '..
 import { catalogsAtom, projectContextAtom } from './backend.ts'
 import { IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
+import { PanelButtons } from './panels.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { resolve } from './settings.ts'
 
@@ -59,6 +60,7 @@ export const ProjectView = (props: {
             <IconButton ref={pencil} icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
           </>
         )}
+        <PanelButtons />
       </header>
       <div className="flex-1 overflow-y-auto">
         <dl className="mx-auto max-w-3xl px-5 py-2">

@@ -1,0 +1,93 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { _electron, test as base, type ElectronApplication, expect, type Page } from '@playwright/test'
+
+/** Hearthside with the fake agent, on a home folder and a project folder of its own. */
+export class Hearthside {
+  app!: ElectronApplication
+  page!: Page
+  /** The home folder. */
+  readonly home: string
+  /** The project: a git repository with one commit, on `main`. */
+  readonly project: string
+  constructor(home: string, project: string) {
+    this.home = home
+    this.project = project
+  }
+
+  async launch(env: Record<string, string> = {}) {
+    const { ELECTRON_RUN_AS_NODE: _, ...own } = process.env as Record<string, string>
+    this.app = await _electron.launch({
+      args: ['-r', join(import.meta.dirname, 'keepTray.cjs'), '.', `--user-data-dir=${join(this.home, 'data')}`],
+      env: { ...own, HOME: this.home, HEARTHSIDE_DRIVER: 'fake', ...env },
+    })
+    this.page = await this.app.firstWindow()
+  }
+  async restart() {
+    await this.app.close()
+    await this.launch()
+  }
+  git(...args: ReadonlyArray<string>) {
+    return execFileSync('git', args, { cwd: this.project, encoding: 'utf8' }).trim()
+  }
+  write(path: string, text: string) {
+    mkdirSync(dirname(join(this.project, path)), { recursive: true })
+    writeFileSync(join(this.project, path), text)
+  }
+  /** What the next native dialogs answer: the button's number. */
+  async answer(response: number) {
+    await this.app.evaluate(({ dialog }, response) => {
+      dialog.showMessageBox = async () => ({ response, checkboxChecked: false })
+    }, response)
+  }
+  async addProject() {
+    await this.app.evaluate(({ dialog }, folder) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+    }, this.project)
+    await this.page.getByRole('button', { name: 'Add project' }).click()
+  }
+  async newThread() {
+    await this.page.getByRole('button', { name: 'New thread in' }).click()
+    await expect(this.page.getByRole('heading', { level: 1, name: 'New thread' })).toBeVisible()
+  }
+  async send(text: string) {
+    await this.page.getByLabel('Message', { exact: true }).fill(text)
+    await this.page.getByLabel('Message', { exact: true }).press('Enter')
+  }
+  transcript() {
+    return this.page.getByRole('log')
+  }
+  sidebar() {
+    return this.page.getByRole('navigation')
+  }
+  /** Opens or closes one of the panels: Changes, Files, Pull request, Terminal. */
+  async panel(name: string) {
+    await this.page.getByRole('toolbar', { name: 'Panels' }).getByRole('button', { name }).click()
+  }
+}
+
+/** `hearthside` is a running app with the project and an empty thread in it. */
+export const test = base.extend<{ hearthside: Hearthside }>({
+  hearthside: async ({ browserName: _ }, use) => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'hearthside-')))
+    const it = new Hearthside(home, join(home, 'code', 'shop'))
+    it.write('README.md', '# Shop\n')
+    writeFileSync(join(home, '.gitconfig'), '[user]\n  name = Test\n  email = test@example.com\n')
+    const commit = [
+      ['init', '-qb', 'main'],
+      ['add', '.'],
+      ['-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-qm', 'First'],
+    ]
+    for (const args of commit) it.git(...args)
+    await it.launch()
+    await it.addProject()
+    await it.newThread()
+    await use(it)
+    await it.app.close()
+    rmSync(home, { recursive: true, force: true })
+  },
+})
+export { expect }

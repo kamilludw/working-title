@@ -1,6 +1,6 @@
 # Hearthside
 
-Minimal Electron + TypeScript + Effect desktop app for agentic dev. One window, many threads, each driving Claude, Codex or a local model in its own git worktree, with diffs, approvals and per-turn undo. Inspired by [t3code](https://github.com/pingdotgg/t3code), but a fraction of its size, with local models treated as first-class.
+A minimal IDE for agentic dev, built with Electron, TypeScript and Effect. One window, many threads, each driving Claude, Codex or a local model in its own git worktree, with diffs, approvals and per-turn undo. Inspired by [t3code](https://github.com/pingdotgg/t3code), but a fraction of its size, with local models treated as first-class.
 
 ## Run
 
@@ -48,10 +48,11 @@ Settings (the gear) → Providers: each agent can have a second account, say for
 - Mobile, web or remote clients; relays; cloud sandboxes.
 - Our own agent loop (v1).
 - Many providers, issue trackers, forges beyond `gh`.
-- Kanban, built-in editor, voice.
+- Kanban, voice.
 
 ## Docs
 
+- [Features](FEATURES.md): what each is for, and why
 - [Architecture](docs/architecture.md)
 - [Decisions](docs/decisions.md)
 - [Roadmap](docs/roadmap.md)

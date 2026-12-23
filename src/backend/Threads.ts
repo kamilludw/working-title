@@ -31,6 +31,7 @@ import {
   NEW_THREAD,
   NOBODY,
   type Permission,
+  type Place,
   type Project,
   ProjectId,
   type Settings,
@@ -44,7 +45,8 @@ import {
   type UsageLimit,
   type Workspace,
 } from '../shared/domain.ts'
-import { nameFrom, Rejected } from '../shared/rpc.ts'
+import { Rejected } from '../shared/rejected.ts'
+import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
@@ -89,6 +91,8 @@ export class Threads extends Context.Service<
     readonly configureThread: (id: ThreadId, account: AccountId, settings: Settings) => Effect.Effect<void, Rejected>
     readonly setPermission: (id: ThreadId, permission: Permission) => Effect.Effect<void, Rejected>
     readonly findProject: (id: ProjectId) => Effect.Effect<Project, Rejected>
+    /** The folder that a place stands for. */
+    readonly folderOf: (place: Place) => Effect.Effect<string, Rejected>
     readonly listModels: (projectId: ProjectId, account: AccountId) => Effect.Effect<Catalog, Rejected>
     readonly listSkills: (projectId: ProjectId, account: AccountId) => Effect.Effect<ReadonlyArray<Skill>, Rejected>
     /** For every thread, from its next turn on. */
@@ -163,6 +167,14 @@ export class Threads extends Context.Service<
           const project = SubscriptionRef.getUnsafe(workspace).projects.find((p) => p.id === id)
           return project ? Effect.succeed(project) : new Rejected({ message: 'This project no longer exists.' })
         })
+
+      const folderOf = Effect.fnUntraced(function* ({ projectId, threadId }: Place) {
+        const { path } = yield* findProject(projectId)
+        if (threadId === null) return path
+        const thread = SubscriptionRef.getUnsafe(workspace).threads.find(({ id }) => id === threadId)
+        if (!thread || thread.projectId !== projectId) return yield* gone
+        return thread.worktree?.path ?? path
+      })
 
       const patchThread = (id: ThreadId, patch: Partial<Omit<Thread, 'id' | 'projectId'>>) =>
         SubscriptionRef.update(workspace, (w) => ({
@@ -296,7 +308,7 @@ export class Threads extends Context.Service<
         // An old session could still write to the same conversation, or be on its way out of it.
         for (const { stopped, thread: owner } of [...sessions])
           if (owner === thread.row.id) yield* Deferred.await(stopped)
-        const project = yield* findProject(projectId)
+        const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
         const account = yield* accounts.find(thread.row.account)
         const home = yield* accounts.home(account)
         const sessionScope = yield* Scope.fork(thread.scope)
@@ -312,7 +324,7 @@ export class Threads extends Context.Service<
         )
         const api = yield* drivers[account.provider]
           .start({
-            cwd: project.path,
+            cwd,
             home,
             permission,
             grants,
@@ -347,7 +359,7 @@ export class Threads extends Context.Service<
         function* (thread: Live, text: string) {
           const { row } = thread
           const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
-          const { path: cwd } = yield* findProject(row.projectId)
+          const cwd = yield* folderOf({ projectId: row.projectId, threadId: row.id })
           // Before the agent can read it: what changes in between is then told next time, rather than never.
           const { news, seen } = yield* memory.check(cwd, row.memorySeen)
           const session = yield* connect(thread)
@@ -482,6 +494,7 @@ export class Threads extends Context.Service<
             settings,
             permission,
             context: null,
+            worktree: null,
             title: NEW_THREAD,
           }
           yield* store.saveThread({ ...row, providerThreadId: null, memorySeen: null })
@@ -552,6 +565,7 @@ export class Threads extends Context.Service<
         }),
 
         findProject,
+        folderOf,
 
         listModels: Effect.fn('Threads.listModels')(function* (projectId, account) {
           const { path: cwd } = yield* findProject(projectId)

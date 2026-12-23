@@ -130,6 +130,18 @@ export type ThreadState = typeof ThreadState.Type
 
 export const isActive = (state: ThreadState) => state._tag !== 'Idle' && state._tag !== 'Failed'
 
+/** A folder with its own checkout of the project's repo, next to the project's. */
+export const Worktree = Schema.Struct({
+  path: Schema.String,
+  /** The commit or branch its changes are compared with, null when nobody said. */
+  base: Schema.NullOr(Schema.String),
+})
+export type Worktree = typeof Worktree.Type
+
+/** Where files, git and terminals work: the folder of a thread, or that of the project. */
+export const Place = Schema.Struct({ projectId: ProjectId, threadId: Schema.NullOr(ThreadId) })
+export type Place = typeof Place.Type
+
 /** A thread's title until its first message or the user gives it one. */
 export const NEW_THREAD = 'New thread'
 
@@ -145,6 +157,8 @@ export const Thread = Schema.Struct({
   permission: Permission,
   /** Of the conversation that `providerThreadOf` has. Null until the agent tells. */
   context: Schema.NullOr(ContextUse),
+  /** Null when it works in the project's folder. */
+  worktree: Schema.NullOr(Worktree),
   title: Schema.String,
   state: ThreadState,
 })
