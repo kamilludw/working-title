@@ -58,6 +58,31 @@ export const Settings = Schema.Struct({
 export type Settings = typeof Settings.Type
 export const UNSET: Settings = { model: null, effort: null, speed: null, ultracode: null }
 
+/** What an agent may do without asking, from least to most. */
+export const Permission = Schema.Literals(['ask', 'edit', 'full'])
+export type Permission = typeof Permission.Type
+
+/** What every agent may do without asking, whatever the permission of its thread. */
+export const Grant = Schema.Literals(['memory'])
+export type Grant = typeof Grant.Type
+
+/** How full an agent's conversation is, in tokens. */
+export const ContextUse = Schema.Struct({ used: Schema.Number, size: Schema.Number })
+export type ContextUse = typeof ContextUse.Type
+
+/** A limit of the plan that an account is on. */
+export const UsageLimit = Schema.Struct({
+  /** How often it starts again. */
+  period: Schema.String,
+  /** Set when it only counts one model. */
+  model: Schema.NullOr(Schema.String),
+  /** From 0 to 100. */
+  percent: Schema.Number,
+  /** In milliseconds, as `Date.now()`. */
+  resetsAt: Schema.NullOr(Schema.Number),
+})
+export type UsageLimit = typeof UsageLimit.Type
+
 const Choice = Schema.Struct({ id: Schema.String, name: Schema.String })
 export const Model = Schema.Struct({
   ...Choice.fields,
@@ -79,6 +104,20 @@ export type Catalog = typeof Catalog.Type
 
 export const Project = Schema.Struct({ id: ProjectId, name: Schema.String, path: Schema.String })
 export type Project = typeof Project.Type
+
+/** Runs when a message starts with `/name`. */
+export const Skill = Schema.Struct({ name: Schema.String, description: Schema.String })
+export type Skill = typeof Skill.Type
+
+/** What every agent gets in a project. */
+export const ProjectContext = Schema.Struct({
+  /** Paths of the files with instructions. */
+  instructions: Schema.Array(Schema.String),
+  skills: Schema.Array(Schema.String),
+  mcpServers: Schema.Array(Schema.String),
+  memories: Schema.Number,
+})
+export type ProjectContext = typeof ProjectContext.Type
 
 export const ThreadState = Schema.Union([
   Schema.TaggedStruct('Idle', {}),
@@ -103,6 +142,9 @@ export const Thread = Schema.Struct({
   /** Whose conversation the agent has: not `account` until the first turn after a switch, null before the first one. */
   providerThreadOf: Schema.NullOr(AccountId),
   settings: Settings,
+  permission: Permission,
+  /** Of the conversation that `providerThreadOf` has. Null until the agent tells. */
+  context: Schema.NullOr(ContextUse),
   title: Schema.String,
   state: ThreadState,
 })
@@ -110,6 +152,7 @@ export type Thread = typeof Thread.Type
 
 export const Workspace = Schema.Struct({
   accounts: Schema.Array(Account),
+  grants: Schema.Array(Grant),
   projects: Schema.Array(Project),
   threads: Schema.Array(Thread),
 })

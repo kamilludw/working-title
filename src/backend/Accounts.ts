@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context, Effect, Layer, Queue, type Scope, Semaphore, Stream, SubscriptionRef } from 'effect'
-import { type Account, AccountId, type AccountStatus, type Provider, type SignInStep } from '../shared/domain.ts'
+import {
+  type Account,
+  AccountId,
+  type AccountStatus,
+  type Provider,
+  type SignInStep,
+  type UsageLimit,
+} from '../shared/domain.ts'
 import { nameFrom, Rejected } from '../shared/rpc.ts'
 import { Drivers, type Home, type ProviderError } from './Driver.ts'
 import { Store } from './Store.ts'
@@ -24,13 +31,14 @@ export class Accounts extends Context.Service<
     readonly add: (provider: Provider) => Effect.Effect<Account, Rejected>
     readonly rename: (id: AccountId, name: string) => Effect.Effect<void, Rejected>
     readonly status: (id: AccountId) => Effect.Effect<AccountStatus, Rejected>
+    readonly usage: (id: AccountId) => Effect.Effect<ReadonlyArray<UsageLimit>, Rejected>
     /** Nothing happens before the stream runs. Another sign-in has to wait until the scope closes. */
     readonly signIn: (id: AccountId) => Effect.Effect<Stream.Stream<SignInStep, Rejected>, Rejected, Scope.Scope>
     readonly submitCode: (id: AccountId, code: string) => Effect.Effect<void, Rejected>
     /** Signs it out first, so that no login is left behind. */
     readonly remove: (id: AccountId) => Effect.Effect<void, Rejected>
   }
->()('working-title/backend/Accounts') {
+>()('hearthside/backend/Accounts') {
   static readonly layer = (folder: string) =>
     Layer.effect(
       Accounts,
@@ -72,6 +80,10 @@ export class Accounts extends Context.Service<
           find,
           home,
           status,
+          usage: Effect.fn('Accounts.usage')(function* (id) {
+            const account = yield* find(id)
+            return yield* Effect.mapError(drivers[account.provider].usage(yield* home(account)), rejected)
+          }),
 
           add: Effect.fn('Accounts.add')(function* (provider) {
             const [own, ...rest] = (yield* all).filter((account) => account.provider === provider)

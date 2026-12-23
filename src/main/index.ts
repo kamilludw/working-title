@@ -10,6 +10,7 @@ import {
   type IpcMainInvokeEvent,
   ipcMain,
   Menu,
+  type MenuItemConstructorOptions,
   MessageChannelMain,
   nativeImage,
   protocol,
@@ -19,6 +20,7 @@ import {
   type UtilityProcess,
   utilityProcess,
 } from 'electron'
+import icon from './icon.png?asset'
 import trayIcon from './trayIcon.png?asset'
 
 const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
@@ -30,19 +32,19 @@ const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
 
 let window: BrowserWindow | null = null
-/** In the menu bar while the window is closed, instead of the Dock icon. */
+/** Kept here, or it would disappear from the menu bar. */
 let tray: Tray | null = null
 let backend: UtilityProcess | null = null
 let quitting = false
 const crashes: Array<number> = []
 
 const startBackend = () => {
-  const fake = !app.isPackaged && process.env.WORKING_TITLE_DRIVER === 'fake'
+  const fake = !app.isPackaged && process.env.HEARTHSIDE_DRIVER === 'fake'
   const child = utilityProcess.fork(
     join(import.meta.dirname, 'backend.js'),
     [app.getPath('userData'), ...(fake ? ['fake'] : [])],
     {
-      serviceName: 'working-title backend',
+      serviceName: 'Hearthside backend',
       stdio: 'inherit',
     },
   )
@@ -53,7 +55,7 @@ const startBackend = () => {
     const now = Date.now()
     crashes.push(now)
     if (crashes.filter((at) => at > now - 60_000).length >= 3) {
-      dialog.showErrorBox('working-title keeps crashing', `The background process stopped (code ${code}).`)
+      dialog.showErrorBox('Hearthside keeps crashing', `The background process stopped (code ${code}).`)
       app.quit()
       return
     }
@@ -91,23 +93,14 @@ const serveRenderer = async (request: Request) => {
     : new Response(body, { headers: { 'content-type': type, 'content-security-policy': CSP } })
 }
 
-const moveToTray = (closing: BrowserWindow) => {
+const isHidden = () => window !== null && !window.isVisible() && !window.isMinimized()
+
+/** Leaves only the icon in the menu bar. */
+const hideWindow = (closing: BrowserWindow) => {
   closing.hide()
-  if (tray) return
-  const icon = nativeImage.createFromBuffer(readFileSync(trayIcon), { scaleFactor: 2 })
-  // Black or white, as the menu bar needs.
-  icon.setTemplateImage(true)
-  tray = new Tray(icon)
-  tray.setToolTip('working-title')
-  const menu = Menu.buildFromTemplate([
-    { label: 'Open', click: showWindow },
-    { label: 'Quit', click: () => app.quit() },
-  ])
-  tray.on('click', showWindow)
-  tray.on('right-click', () => tray?.popUpContextMenu(menu))
   app.dock?.hide()
   // Electron ignores that within a second of showing the icon.
-  setTimeout(() => tray && app.dock?.hide(), 1_100)
+  setTimeout(() => isHidden() && app.dock?.hide(), 1_100)
 }
 
 const showWindow = () => {
@@ -118,18 +111,85 @@ const showWindow = () => {
     window.webContents.focus()
     window.show()
   } else openWindow()
-  const old = tray
-  if (!old) return
-  tray = null
-  // Not while it is still handling the click.
-  setImmediate(() => old.destroy())
-  void app.dock?.show().then(() => {
-    // Closed again before the icon was there: focusing would bring the window back.
-    if (tray) return
+  void Promise.resolve(app.dock?.isVisible() ? undefined : app.dock?.show()).then(() => {
+    // Closed again before the Dock icon was there: focusing would bring the window back.
+    if (isHidden()) return
+    // Hiding the Dock icon may have brought Electron's own back.
+    app.dock?.setIcon(icon)
     app.focus({ steal: true })
     window?.focus()
   })
 }
+
+const showSettings = () => {
+  showWindow()
+  const page = window?.webContents
+  // A page that has yet to load would miss it.
+  if (page?.isLoading() || page?.isCrashed()) page.once('did-finish-load', () => page.send('open-settings'))
+  else page?.send('open-settings')
+}
+const SETTINGS = { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: showSettings }
+
+const addTray = () => {
+  const image = nativeImage.createFromBuffer(readFileSync(trayIcon), { scaleFactor: 2 })
+  // Black or white, as the menu bar needs.
+  image.setTemplateImage(true)
+  tray = new Tray(image)
+  tray.setToolTip('Hearthside')
+  tray.on('click', showWindow)
+  tray.on('right-click', () =>
+    tray?.popUpContextMenu(
+      Menu.buildFromTemplate([
+        { label: 'Open', click: showWindow },
+        SETTINGS,
+        { type: 'separator' },
+        {
+          label: 'Close Window',
+          accelerator: 'Cmd+W',
+          enabled: window !== null && !isHidden(),
+          click: () => window?.close(),
+        },
+        { label: 'Quit', accelerator: 'Cmd+Q', click: () => app.quit() },
+      ]),
+    ),
+  )
+}
+
+/** Electron's own menu, with Settings. */
+const addMenu = () =>
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(process.platform === 'darwin'
+        ? [
+            {
+              label: app.name,
+              submenu: [
+                { role: 'about' },
+                { type: 'separator' },
+                SETTINGS,
+                { type: 'separator' },
+                { role: 'services' },
+                { type: 'separator' },
+                { role: 'hide' },
+                { role: 'hideOthers' },
+                { role: 'unhide' },
+                { type: 'separator' },
+                { role: 'quit' },
+              ],
+            } satisfies MenuItemConstructorOptions,
+            { role: 'fileMenu' } as const,
+          ]
+        : [
+            {
+              label: 'File',
+              submenu: [SETTINGS, { type: 'separator' }, { role: 'quit' }],
+            } satisfies MenuItemConstructorOptions,
+          ]),
+      { role: 'editMenu' },
+      { role: 'viewMenu' },
+      { role: 'windowMenu' },
+    ]),
+  )
 
 const openWindow = () => {
   const opened = new BrowserWindow({
@@ -138,6 +198,7 @@ const openWindow = () => {
     minWidth: 640,
     minHeight: 400,
     titleBarStyle: 'hiddenInset',
+    icon,
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,
@@ -149,9 +210,9 @@ const openWindow = () => {
     if (quitting || process.platform !== 'darwin') return
     // Only hidden, so that unsent messages stay.
     event.preventDefault()
-    if (!opened.isFullScreen()) return moveToTray(opened)
+    if (!opened.isFullScreen()) return hideWindow(opened)
     // Hiding a full screen window leaves a black screen behind.
-    opened.once('leave-full-screen', () => moveToTray(opened))
+    opened.once('leave-full-screen', () => hideWindow(opened))
     opened.setFullScreen(false)
   })
   opened.on('closed', () => {
@@ -268,6 +329,9 @@ else {
   void app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_, __, allow) => allow(false))
     protocol.handle('app', serveRenderer)
+    addMenu()
+    app.dock?.setIcon(icon)
+    if (process.platform === 'darwin') addTray()
     startBackend()
     openWindow()
   })

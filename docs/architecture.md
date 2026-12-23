@@ -117,7 +117,7 @@ export interface Session {
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
-- Tables: `accounts`, `projects`, `threads` (account, provider thread id and whose it is), `items` (rendered transcript cache). Later: worktree, `turns`, `settings`.
+- Tables: `accounts`, `grants`, `projects`, `threads` (account, permission, context use, provider thread id and whose it is, memory last seen), `items` (rendered transcript cache). Later: worktree, `turns`, `settings`.
 - The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
 - Blobs (images, large outputs) as files under app data, referenced by path.
 - Provider remains source of truth for conversation history; we store a resumable id + display cache.
@@ -131,7 +131,15 @@ export interface Session {
 
 ## Permissions and approvals
 - App modes mapped to provider-native modes; expose only what the provider enforces.
-- Default **ask** (never full access). Codex: `workspace-write` + `on-request`, so it asks before leaving the sandbox, not before every command. `approvalsReviewer: user`, or a repo's config could hand approvals to a model. Full access behind an explicit per-project setting.
+- Per thread, default **ask**; a new thread never inherits full access (ADR 29). `approvalsReviewer: user`, or a repo's config could hand approvals to a model.
+
+  | | Claude `permissionMode` | Codex `sandbox` + `approvalPolicy` |
+  |---|---|---|
+  | ask | `default` | `read-only` + `on-request` |
+  | edit | `acceptEdits` | `workspace-write` + `on-request` |
+  | full | `bypassPermissions` | `danger-full-access` + `never` |
+
+- A change closes the session; the next turn resumes the conversation with the new permission, once the old session has stopped. Each Codex session has its own app-server: a shared one keeps the thread loaded, and with it the old permissions, its subagents and what was allowed for the session.
 - Approval flow: driver emits `ApprovalRequested` → thread state `AwaitingApproval` → UI decision → `respond`. Every request resolves (cancel on scope close) so nothing hangs.
 - Cards show what decides the answer: command and its directory, changed paths, MCP arguments.
 - Claude: "Allow for this session" uses the rule Claude suggests, but never saves it to a settings file (Claude's own default is the repo's). For edits Claude suggests `acceptEdits`, which also lets it run `rm` in the project without asking, so we grant an `Edit(//<project>/**)` rule instead; Claude still asks for `.git`, `.claude`, `.mcp.json` and dotfiles such as `.zshrc`. The card says what is covered.
@@ -196,18 +204,20 @@ flowchart LR
 - `additionalDirectories: ["<appData>/bridge/<repo-key>"]`: links to `~/.agents/skills/*` and repo `.agents/skills/*` (needs `project` setting source). `permissions.allow` has `Read` rules for the bridge and for `~/.agents/skills`, or Claude asks before it opens a skill's extra files. Links are updated when a session starts.
 - `mcpServers`: from `mcp.json`. Not strict by default. The backend fills in `${NAME}` and sends the values over stdin, so secrets reach neither the command line nor Claude's environment.
 - `env`: allowlist, so no `CLAUDE_CODE_*` or `CLAUDECODE` from outside.
-- `permissionMode: "default"`, or the user's own default could be one that doesn't ask.
+- `permissionMode`: always set, or the user's own default could be one that doesn't ask. `allowDangerouslySkipPermissions` only for full access, or a repo's subagents could use it.
 - External `@path` imports (CLAUDE.md or AGENTS.md): load only if the user already approved them in a terminal session; SDK can't set the approval. Flag in UI.
 
 ### Injected per Codex thread (`codex app-server`)
 - `CODEX_HOME` only for an added account.
 - `thread/start.developerInstructions`: `~/.agents/AGENTS.md` + memory protocol + `MEMORY.md` (first 200 lines / 25 KB, mirroring Claude).
 - `thread/start.config`: `project_doc_fallback_filenames: ["CLAUDE.md"]` (CLAUDE.md-only repos; AGENTS.md still wins per dir); `mcp_servers.<name>.*` from `mcp.json`; `features.omit_skill_descriptions: false` (descriptions listed, as in Claude); `sandbox_workspace_write.writable_roots: [<abs memory dir>]`.
-- Skills: `~/.agents/skills`, repo `.agents/skills` native. Repo `.claude/skills` → `skills/extraRoots/set` (process-wide; fine, as workspaces and accounts never share an app-server).
+- Skills: `~/.agents/skills`, repo `.agents/skills` native. Repo `.claude/skills` → `skills/extraRoots/set` (process-wide; fine, as sessions never share an app-server).
 
 ### Memory
 - One store per repo in Claude's format; Claude writes natively, Codex via file tools following the injected protocol (read index, write typed topic files, update index).
 - Concurrency: agents may race on `MEMORY.md`; backend rebuilds the index from topic-file frontmatter at turn end (proposal; see open questions).
+- Agents read the index only when they start (Codex: only a new conversation). So before each turn the backend compares the files' times with those of the thread's last turn (`threads.memorySeen`) and puts what changed, with the new index, before the message. That includes the agent's own changes, or a change made at the same time could be missed.
+- Granted in Settings (`grants`): Claude gets an `Edit` allow rule for the folder; Codex in ask mode gets a permission profile, `:read-only` plus this folder. Codex then tells its model that the project is writable too, so the session's first message corrects that: without it the model gave up instead of asking (5 of 5, gpt-6-luna).
 - Memory text is data: injected under a heading saying so.
 
 ### Trust
@@ -220,6 +230,7 @@ flowchart LR
 - Skills: Claude ≥2.1.309 runs a bridged skill that clashes with a native one as `<repo-key>:<name>` (bridge folder name); Codex lists both. Show clashes in UI.
 - MCP same name: Codex merges `thread/start.config` into user/project config field by field and fails when command and URL mix, so that server is dropped from ours with a notice; Claude: SDK `mcpServers` wins for `reconnectMcpServer`/`toggleMcpServer` name resolution (≥2.1.257); load-time precedence unverified.
 - Edits to `~/.agents/AGENTS.md`: Claude's system-prompt snapshot → new threads or after compaction; Codex → new threads.
+- `/` menu: Claude `supportedCommands()` without its `builtin` ones, Codex `skills/list`. Claude runs `/name` itself, after `reloadSkills()`; for Codex it becomes a `skill` input item and `$name`.
 - UI lists loaded sources per thread: Codex `instructionSources`, `skills/list`, `mcpServerStatus/list`; Claude `system/init`, `getContextUsage()`.
 
 ### Outside the app
@@ -235,6 +246,8 @@ flowchart LR
 
 ## Cost and usage
 - Claude: `result.total_cost_usd` / `modelUsage` are client-side estimates and running totals: read latest, don't sum; `maxBudgetUsd` for caps.
+- Context bar: Codex `thread/tokenUsage/updated` (`last.totalTokens` of `modelContextWindow`); Claude the usage of its newest request, of `modelUsage.contextWindow` in the result. Nothing extra is asked.
+- Plan usage: Codex `account/rateLimits/read`; Claude the SDK's experimental usage call, on a process started for it. Asked at start, after an account's turns, and on focus after 5 minutes.
 - Codex: `thread/tokenUsage/updated` tokens only; no $ (subscription or unknown price).
 - Local: $0. Subscription: label "plan usage", never $.
 

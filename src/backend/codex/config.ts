@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import type { Grant, Permission } from '../../shared/domain.ts'
 import { isBasic } from '../LoginEnv.ts'
 import { type McpServer, type SharedContext, withMemory } from '../SharedContext.ts'
 
@@ -74,22 +76,66 @@ const hideFromShell = (needs: ReadonlyArray<string>) => {
   return exclude.length === 0 ? {} : { shell_environment_policy: { exclude } }
 }
 
+const PERMISSIONS = {
+  ask: { sandbox: 'read-only', approvalPolicy: 'on-request' },
+  edit: { sandbox: 'workspace-write', approvalPolicy: 'on-request' },
+  full: { sandbox: 'danger-full-access', approvalPolicy: 'never' },
+} as const
+
+/**
+ * Codex's own `read-only`, except for the shared memory. It takes this instead of a sandbox mode. The name can't be
+ * guessed, because Codex merges a profile of the same name from the project's own config into it.
+ */
+const memoryOnly = (memoryDir: string) => {
+  const name = `memory-only-${randomUUID()}`
+  return {
+    default_permissions: name,
+    permissions: { [name]: { extends: ':read-only', filesystem: { [memoryDir]: 'write' } } },
+  }
+}
+
+/** The other modes let it write there already. */
+const canWriteOnlyMemory = (permission: Permission, grants: ReadonlyArray<Grant>) =>
+  permission === 'ask' && grants.includes('memory')
+
+/**
+ * What Codex has to be told when a session starts. With `memoryOnly` it tells its model that the project can be changed
+ * too, which then gives up when that fails, instead of asking. Not in the instructions: those only reach new conversations.
+ */
+export const introFor = (memoryDir: string, permission: Permission, grants: ReadonlyArray<Grant>) =>
+  canWriteOnlyMemory(permission, grants)
+    ? [
+        `<permissions>\nOnly the shared memory in ${memoryDir} can be changed without approval. The current folder is read-only: to change anything in it, request approval, as with any other folder.\n</permissions>`,
+      ]
+    : []
+
 export type ThreadParams = ReturnType<typeof threadParams>
-export const threadParams = (cwd: string, context: SharedContext, mcp: Translated) => ({
-  cwd,
-  sandbox: 'workspace-write',
-  approvalPolicy: 'on-request',
-  // A project's own config could otherwise hand approvals to a model.
-  approvalsReviewer: 'user',
-  developerInstructions: withMemory(context),
-  config: {
-    project_doc_fallback_filenames: ['CLAUDE.md'],
-    mcp_servers: mcp.config,
-    ...hideFromShell(mcp.needs),
-    // Codex 0.176+ hides skill descriptions, which stops it picking skills by itself.
-    features: { omit_skill_descriptions: false },
-    sandbox_workspace_write: { writable_roots: [context.memoryDir] },
-    // The user trusted the folder when adding it. Saying so here keeps Codex from writing it to config.toml.
-    projects: { [cwd]: { trust_level: 'trusted' } },
-  },
-})
+export const threadParams = (
+  cwd: string,
+  context: SharedContext,
+  mcp: Translated,
+  permission: Permission,
+  grants: ReadonlyArray<Grant>,
+) => {
+  const { approvalPolicy, sandbox } = PERMISSIONS[permission]
+  const profile = canWriteOnlyMemory(permission, grants) ? memoryOnly(context.memoryDir) : null
+  return {
+    approvalPolicy,
+    ...(profile === null && { sandbox }),
+    cwd,
+    // A project's own config could otherwise hand approvals to a model.
+    approvalsReviewer: 'user',
+    developerInstructions: withMemory(context),
+    config: {
+      project_doc_fallback_filenames: ['CLAUDE.md'],
+      mcp_servers: mcp.config,
+      ...hideFromShell(mcp.needs),
+      // Codex 0.176+ hides skill descriptions, which stops it picking skills by itself.
+      features: { omit_skill_descriptions: false },
+      ...profile,
+      sandbox_workspace_write: { writable_roots: [context.memoryDir] },
+      // The user trusted the folder when adding it. Saying so here keeps Codex from writing it to config.toml.
+      projects: { [cwd]: { trust_level: 'trusted' } },
+    },
+  }
+}

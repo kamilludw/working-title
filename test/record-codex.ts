@@ -134,6 +134,8 @@ const params = threadParams(
   cwd,
   { instructions: 'Shared instructions', skillsDir: join(home, 'skills'), memoryDir, memoryIndex: '', mcpServers: {} },
   { config: {}, needs: [] },
+  'edit',
+  [],
 )
 const program = Effect.gen(function* () {
   const { id, events } = yield* record('turns', (connected) =>

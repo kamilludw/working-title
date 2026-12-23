@@ -127,6 +127,11 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
   /** The text or thinking block that is streaming now. Finished blocks arrive without their index. */
   let block: { readonly id: ItemId; readonly tag: 'AgentMessage' | 'Reasoning' } | null = null
   let messageId = ''
+  /** The model as Claude names it when it reports usage, and how much fits in it. */
+  let model = ''
+  let size: number | null = null
+  /** Everything the newest request and its answer had in them. */
+  let used: number | null = null
 
   /** Claude is only idle once its background subagents and its own follow-up to them are done. */
   const onState = (active: boolean): ReadonlyArray<ProviderEvent> => {
@@ -147,11 +152,22 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
   }
   const notice = (text: string): ProviderEvent => ({ _tag: 'Notice', text })
 
+  const contextUsed = (): ReadonlyArray<ProviderEvent> =>
+    used === null || size === null ? [] : [{ _tag: 'ContextUsed', context: { used, size } }]
+
   const onStream = ({ event }: SDKPartialAssistantMessage): ReadonlyArray<ProviderEvent> => {
     switch (event.type) {
-      case 'message_start':
+      case 'message_start': {
         messageId = event.message.id
+        const { usage } = event.message
+        used = usage
+          ? usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+          : null
         return []
+      }
+      case 'message_delta':
+        if (used !== null) used += event.usage.output_tokens
+        return contextUsed()
       case 'content_block_start': {
         const { type } = event.content_block
         const tag = type === 'text' ? 'AgentMessage' : type === 'thinking' ? 'Reasoning' : null
@@ -212,11 +228,18 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
     switch (message.subtype) {
       case 'init': {
         sessionId = message.session_id
+        const switched = model !== '' && model !== message.model
+        model = message.model
+        // How much fits in the new one is only known when its first turn ends.
+        if (switched) size = null
         const failed = message.mcp_servers.filter(
           ({ name, status }) => status === 'failed' && ourServers.includes(name) && !failedServers.has(name),
         )
         for (const { name } of failed) failedServers.add(name)
-        return failed.map(({ name }) => notice(`MCP server "${name}" failed to start.`))
+        return [
+          ...(switched ? [{ _tag: 'ContextUsed', context: null } as const] : []),
+          ...failed.map(({ name }) => notice(`MCP server "${name}" failed to start.`)),
+        ]
       }
       case 'session_state_changed':
         return onState(message.state !== 'idle')
@@ -236,7 +259,11 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
         return [updated(id, status[message.status], withResult(tool, message.summary, undefined))]
       }
       case 'compact_boundary':
-        return [notice('Claude summarised the conversation so far to free up space.')]
+        used = message.compact_metadata.post_tokens ?? null
+        return [
+          notice('Claude summarised the conversation so far to free up space.'),
+          ...(used === null ? [{ _tag: 'ContextUsed', context: null } as const] : contextUsed()),
+        ]
       case 'model_refusal_fallback':
         return message.scope === 'local' ? [] : [notice(message.content)]
       case 'local_command_output':
@@ -259,10 +286,12 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
       case 'user':
         return onUser(message)
       case 'conversation_reset':
-        return [notice(CLEARED)]
+        used = null
+        return [notice(CLEARED), { _tag: 'ContextUsed', context: null }]
       case 'result':
         failure = failureOf(message) ?? failure
-        return []
+        size = message.modelUsage?.[model]?.contextWindow ?? size
+        return contextUsed()
       default:
         return []
     }

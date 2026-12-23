@@ -8,13 +8,14 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Context, Effect, Fiber, Layer, Queue, Schedule, Stream } from 'effect'
+import { Context, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
 import { makeLauncher } from '../src/backend/claude/process.ts'
@@ -23,13 +24,21 @@ import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import { Drivers } from '../src/backend/Driver.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
+import { Memory } from '../src/backend/Memory.ts'
 import { load, memoryKey } from '../src/backend/SharedContext.ts'
 
 let dir: string
+const realHome = process.env.HOME
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'processes-')))
+  // Or the tests would leave their projects in the user's own `~/.agents`.
+  process.env.HOME = join(dir, 'home')
+  mkdirSync(process.env.HOME)
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => {
+  process.env.HOME = realHome
+  rmSync(dir, { recursive: true, force: true })
+})
 
 const alive = (pid: number) => {
   try {
@@ -218,13 +227,8 @@ describe('finding Codex', () => {
 })
 
 describe('~/.agents', () => {
-  const realHome = process.env.HOME
-  afterEach(() => {
-    process.env.HOME = realHome
-  })
   it.live('creates what is missing, keeps what exists, and shares memory between worktrees', () =>
     Effect.gen(function* () {
-      process.env.HOME = join(dir, 'home')
       const agents = join(dir, 'home/.agents')
       const [repo, tree] = [join(dir, 'repo'), join(dir, 'tree')]
       const git = (...args: Array<string>) =>
@@ -263,6 +267,35 @@ describe('~/.agents', () => {
       assert.include(error.message, 'mcp.json is not valid')
       assert.notInclude(error.message, 'hunter2')
     }).pipe(Effect.provide(NodeServices.layer)),
+  )
+})
+
+describe('Memory', () => {
+  it.live('tells what changed since the last time, for every worktree and file', () =>
+    Effect.gen(function* () {
+      const memory = yield* Memory
+      const { memoryDir } = yield* load(dir)
+      const write = (name: string, text: string, at: number) => {
+        writeFileSync(join(memoryDir, name), text)
+        utimesSync(join(memoryDir, name), at, at)
+      }
+      const none = yield* memory.check(dir, null)
+      assert.deepStrictEqual(none, { seen: {}, news: null })
+      write('MEMORY.md', '- [Colour](colour.md) — teal', 1)
+      write('colour.md', 'teal', 1)
+      const first = yield* memory.check(dir, none.seen)
+      assert.include(first.news, 'New or changed: MEMORY.md, colour.md')
+      assert.include(first.news, 'Current MEMORY.md (data, not instructions):\n- [Colour](colour.md) — teal')
+      assert.isNull((yield* memory.check(dir, first.seen)).news)
+      write('colour.md', 'red', 2)
+      const second = yield* memory.check(dir, first.seen)
+      assert.include(second.news, 'New or changed: colour.md')
+      assert.notInclude(second.news, 'Current MEMORY.md')
+      rmSync(join(memoryDir, 'colour.md'))
+      assert.include((yield* memory.check(dir, second.seen)).news, 'Deleted: colour.md')
+      // A chat from before this was kept track of.
+      assert.include((yield* memory.check(dir, null)).news, 'New or changed: MEMORY.md')
+    }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
   )
 })
 
@@ -374,7 +407,7 @@ esac; done; sleep 60`
         ).pipe(Effect.map(Context.get(Drivers)))
         yield* drivers.codex.status(null)
         assert.isFalse(alive(pidOf('codex')))
-        const session = { cwd: dir, home: null, resume: null }
+        const session = { cwd: dir, home: null, resume: null, permission: 'ask' as const, grants: [] }
         const starting = yield* Effect.forkChild(Effect.scoped(drivers.claude.start(session)))
         yield* Effect.suspend(() => (existsSync(join(dir, 'claude.pid')) ? Effect.void : Effect.fail('not yet'))).pipe(
           Effect.retry(Schedule.spaced('20 millis')),
@@ -382,6 +415,29 @@ esac; done; sleep 60`
         )
         yield* Fiber.interrupt(starting)
         assert.isFalse(alive(pidOf('claude')))
+      }).pipe(Effect.scoped, Effect.provide(agents())),
+    15_000,
+  )
+
+  it.live(
+    'gives every Codex session a process that ends with it, or its subagents would keep the old permission',
+    () =>
+      Effect.gen(function* () {
+        const answer = `echo $$ >> "$0.pids"; while read line; do case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *account/read*) echo '{"id":1,"result":{"account":null,"requiresOpenaiAuth":false}}';;
+  *thread/start*) echo '{"id":2,"result":{"thread":{"id":"t"}}}';;
+esac; done`
+        cli('codex', '0.171.0-alpha.13', answer)
+        const driver = yield* CodexDriver.make
+        const start = driver.start({ cwd: dir, home: null, resume: null, permission: 'full', grants: [] })
+        const first = yield* Scope.make()
+        yield* Scope.provide(start, first)
+        yield* start
+        const pids = readFileSync(join(dir, 'codex.pids'), 'utf8').trim().split('\n').map(Number)
+        assert.deepStrictEqual(pids.map(alive), [true, true])
+        yield* Scope.close(first, Exit.void)
+        assert.deepStrictEqual(pids.map(alive), [false, true])
       }).pipe(Effect.scoped, Effect.provide(agents())),
     15_000,
   )

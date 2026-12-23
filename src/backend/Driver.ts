@@ -4,12 +4,17 @@ import type {
   Approval,
   ApprovalId,
   Catalog,
+  ContextUse,
   Decision,
+  Grant,
   Item,
   ItemId,
+  Permission,
   Provider,
   Settings,
   SignInStep,
+  Skill,
+  UsageLimit,
 } from '../shared/domain.ts'
 
 /** `message` is shown to the user as is. */
@@ -22,6 +27,7 @@ export type ProviderEvent =
   | { readonly _tag: 'ItemDelta'; readonly itemId: ItemId; readonly text: string }
   | { readonly _tag: 'ApprovalRequested'; readonly approval: Approval }
   | { readonly _tag: 'ApprovalResolved'; readonly id: ApprovalId }
+  | { readonly _tag: 'ContextUsed'; readonly context: ContextUse | null }
   | { readonly _tag: 'Notice'; readonly text: string }
 
 export interface Session {
@@ -29,8 +35,12 @@ export interface Session {
   readonly providerThreadId: string
   /** Fails when the provider goes away; never ends normally. */
   readonly events: Stream.Stream<ProviderEvent, ProviderError>
-  /** Completes once the provider accepted the turn. `history` tells a new conversation what happened in the thread. */
-  readonly sendTurn: (text: string, settings: Settings, history: string | null) => Effect.Effect<void, ProviderError>
+  /** Completes once the provider accepted the turn. `before` tells the agent what the user didn't write. */
+  readonly sendTurn: (
+    text: string,
+    settings: Settings,
+    before: ReadonlyArray<string>,
+  ) => Effect.Effect<void, ProviderError>
   /** Stops the turn. If the provider accepted a turn but has not started it yet, stops it as soon as it starts. */
   readonly interrupt: Effect.Effect<void, ProviderError>
   readonly respond: (id: ApprovalId, decision: Decision) => Effect.Effect<void, ProviderError>
@@ -43,6 +53,8 @@ export interface SessionConfig {
   readonly cwd: string
   readonly home: Home
   readonly resume: string | null
+  readonly permission: Permission
+  readonly grants: ReadonlyArray<Grant>
 }
 
 export interface ProviderDriver {
@@ -50,7 +62,11 @@ export interface ProviderDriver {
   readonly start: (config: SessionConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
   /** The models the user can pick in a project. Slow: it may have to start the agent. */
   readonly models: (cwd: string, home: Home) => Effect.Effect<Catalog, ProviderError>
+  /** The skills that are installed for a project, without the agent's own commands. Slow too. */
+  readonly skills: (cwd: string, home: Home) => Effect.Effect<ReadonlyArray<Skill>, ProviderError>
   readonly status: (home: Home) => Effect.Effect<AccountStatus, ProviderError>
+  /** Empty when the account has no plan with limits. Costs nothing, but may have to start the agent. */
+  readonly usage: (home: Home) => Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError>
   /**
    * Runs the agent's own sign-in, which opens the browser, until the agent is done with it. Never with the user's own
    * home: Codex starts by signing out. `codes` are what the browser may tell the user to paste.
@@ -60,5 +76,5 @@ export interface ProviderDriver {
 }
 
 export class Drivers extends Context.Service<Drivers, Readonly<Record<Provider, ProviderDriver>>>()(
-  'working-title/backend/Drivers',
+  'hearthside/backend/Drivers',
 ) {}

@@ -6,6 +6,7 @@ import {
   type Account,
   accountLabel,
   type Model,
+  type Permission,
   PROVIDER_NAMES,
   type Settings,
   type Thread,
@@ -13,23 +14,36 @@ import {
 } from '../shared/domain.ts'
 import { catalogsAtom, modelsAtom } from './backend.ts'
 import { Icon } from './Icon.tsx'
+import { Meter } from './Meter.tsx'
 import { ModelMenu } from './ModelMenu.tsx'
 import { Segments, Switch } from './Switch.tsx'
 import { resolve, withModel } from './settings.ts'
 
-/** Which account and model answer the next message, and how. */
+const PERMISSIONS: Record<Permission, { readonly name: string; readonly title: string }> = {
+  ask: { name: 'Ask first', title: 'Asks before it changes anything.' },
+  edit: { name: 'Edit files', title: 'Edits files in the project by itself. Asks before it goes further.' },
+  full: { name: 'Full access', title: 'Never asks. It can do anything you can do on this computer.' },
+}
+
+const tokens = new Intl.NumberFormat(undefined, { notation: 'compact' })
+
+/** Which account and model answer the next message, how, and with how much room left. */
 export const AgentPicker = ({
   thread,
   accounts,
   disabled,
   onChange,
+  onPermission,
 }: {
   readonly thread: Thread
   readonly accounts: ReadonlyArray<Account>
   readonly disabled: boolean
   readonly onChange: (account: Account, settings: Settings) => void
+  readonly onPermission: (permission: Permission) => void
 }) => {
-  const { projectId, provider, settings } = thread
+  const { permission, projectId, provider, settings } = thread
+  // After a switch the next message starts a new conversation.
+  const context = thread.providerThreadOf === thread.account ? thread.context : null
   const account = accounts.find(({ id }) => id === thread.account)
   const results = useAtomValue(catalogsAtom(projectId))
   const result = results.get(thread.account)
@@ -88,7 +102,7 @@ export const AgentPicker = ({
             aria-label="Effort"
             value={shown.effort ?? ''}
             disabled={disabled}
-            className="appearance-none rounded bg-transparent py-1 pr-5"
+            className="field-sizing-content appearance-none rounded bg-transparent py-1 pr-5"
             onChange={(event) => set({ effort: event.target.value || null })}
           >
             {!efforts.includes(shown.effort ?? '') && (
@@ -127,6 +141,34 @@ export const AgentPicker = ({
           disabled={disabled}
           onChange={(on) => set({ ultracode: on })}
         />
+      )}
+      <span
+        className={`relative flex items-center has-enabled:hover:text-text ${permission === 'full' ? 'text-warn' : ''}`}
+        title={PERMISSIONS[permission].title}
+      >
+        <select
+          aria-label="Permissions"
+          value={permission}
+          disabled={disabled}
+          className="field-sizing-content appearance-none rounded bg-transparent py-1 pr-5"
+          onChange={(event) => onPermission(event.target.value as Permission)}
+        >
+          {Object.entries(PERMISSIONS).map(([id, { name, title }]) => (
+            <option key={id} value={id} title={title}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <Icon name="chevron" className="pointer-events-none absolute right-0 rotate-90" />
+      </span>
+      {context && (
+        <span
+          className="ml-auto flex items-center gap-2 tabular-nums"
+          title={`${tokens.format(context.used)} of ${tokens.format(context.size)} tokens of context used`}
+        >
+          <Meter label="Context used" percent={(context.used / context.size) * 100} className="w-20" />
+          {Math.round((context.used / context.size) * 100)}%
+        </span>
       )}
     </div>
   )

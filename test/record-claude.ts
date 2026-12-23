@@ -114,6 +114,8 @@ const options = {
     context: { instructions: 'Shared instructions', skillsDir, memoryDir, memoryIndex: '', mcpServers: {} },
     bridge,
     mcpServers: {},
+    permission: 'ask',
+    grants: [],
   }),
   env: {
     PATH: '/usr/bin:/bin',

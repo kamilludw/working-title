@@ -21,7 +21,7 @@
 - **Protocol churn:** Codex app-server partly experimental (`experimentalApi`-gated methods, WS transport), ~2 minors/week, methods removed (`thread/rollback`). Agent SDK 0.3.x moving fast. Mitigation: pin ranges, version check, fixture replay tests.
 - **`node:sqlite` stability:** Electron 45's Node 24.24 below RC tier; doc-only renames coming.
 - **Policy enforcement:** Anthropic can act "without prior notice".
-- **Memory:** ~230–260 MB per Claude process; Codex app-server per workspace. Cap concurrency.
+- **Memory:** ~230–260 MB per Claude process; one Codex app-server per session. Cap concurrency.
 - **Shared-context churn:** Claude AGENTS.md plugin ID renamed at 2.1.285; user can disable it (`managed-only`) silently; `.agents/skills` support ([#31005](https://github.com/anthropics/claude-code/issues/31005)) would double-load bridged skills (dedupe); `--bare` may become `-p` default (no OAuth, no discovery).
 - **Managed settings** (`disableSideloadFlags`, `strictPluginOnlyCustomization`, `allowManagedMcpServersOnly`) can block injection: detect from `system/init` / exit error.
 - **Stale instructions:** Claude system-prompt snapshot freezes appended text until compaction.

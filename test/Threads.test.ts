@@ -6,13 +6,16 @@ import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from 'effect'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent } from '../src/backend/Driver.ts'
+import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import {
   AccountId,
   type AccountStatus,
+  type Grant,
   type Item,
   ItemId,
+  type Permission,
   type Settings,
   type ThreadEvent,
   type ThreadId,
@@ -31,6 +34,10 @@ const setup = Effect.gen(function* () {
   )
   const calls: Array<string> = []
   const sentWith: Array<Settings> = []
+  const permissions: Array<Permission> = []
+  const granted: Array<ReadonlyArray<Grant>> = []
+  /** When the only file of the shared memory last changed. */
+  const memory = { changed: 0 }
   /** What the provider calls the conversation, and how long it takes to close. */
   const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
   const ready = yield* Deferred.make<void, ProviderError>()
@@ -73,8 +80,16 @@ const setup = Effect.gen(function* () {
           ? new ProviderError({ message: 'not signed in' })
           : Effect.succeed({ models: [], defaults: UNSET })
       }),
-    start: ({ home, resume }) =>
+    skills: () => Effect.succeed([{ name: `${name}skill`, description: '' }]),
+    usage: (home) =>
+      Effect.sync(() => {
+        calls.push(`${name}${folderOf(home)}usage`)
+        return []
+      }),
+    start: ({ grants, home, permission, resume }) =>
       Effect.gen(function* () {
+        permissions.push(permission)
+        granted.push(grants)
         calls.push(`${name}${folderOf(home)}start ${resume}`)
         yield* Effect.addFinalizer(() => {
           const close = Effect.sync(() => calls.push('closed'))
@@ -87,9 +102,9 @@ const setup = Effect.gen(function* () {
             return conversation.id
           },
           events: Stream.fromQueue(events),
-          sendTurn: (text, settings, history) =>
+          sendTurn: (text, settings, before) =>
             Effect.sync(() => {
-              calls.push(`turn ${history === null ? '' : `${history} `}${text}`)
+              calls.push(`turn ${[...before, text].join(' ')}`)
               sentWith.push(settings)
             }),
           interrupt: Effect.sync(() => void calls.push('interrupt')),
@@ -105,6 +120,15 @@ const setup = Effect.gen(function* () {
         Threads.layer.pipe(
           Layer.provideMerge(Accounts.layer(join(dir, 'accounts'))),
           Layer.provide(Layer.succeed(Drivers, { codex: driver(''), claude: driver('claude ') })),
+          Layer.provide(
+            Layer.succeed(Memory, {
+              check: (_, seen) =>
+                Effect.sync(() => ({
+                  seen: { a: memory.changed },
+                  news: seen?.a === memory.changed ? null : `news ${memory.changed}`,
+                })),
+            }),
+          ),
           Layer.provide(Store.layer(join(dir, 'data.db'))),
         ),
       ),
@@ -120,6 +144,9 @@ const setup = Effect.gen(function* () {
     dir,
     calls,
     sentWith,
+    permissions,
+    granted,
+    memory,
     listing,
     login,
     conversation,
@@ -316,9 +343,17 @@ describe('Threads', () => {
       assert.strictEqual(provider, 'claude')
       const legacy = yield* newThread(first.threads, dir)
       yield* first.quit
-      for (const column of ['provider', 'settings', 'providerThreadOf', 'account'])
+      for (const column of [
+        'provider',
+        'settings',
+        'providerThreadOf',
+        'account',
+        'permission',
+        'context',
+        'memorySeen',
+      ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
-      old.exec('DROP TABLE accounts')
+      old.exec('DROP TABLE accounts; DROP TABLE grants')
       old.exec("DELETE FROM effect_sql_migrations WHERE migration_id > 1; UPDATE threads SET providerThreadId = 'old'")
       const upgraded = yield* launch
       yield* upgraded.quit
@@ -332,7 +367,7 @@ describe('Threads', () => {
       yield* stateIs(threads, id, 'Running')
       yield* threads.sendTurn(legacy, 'b')
       yield* stateIs(threads, legacy, 'Running')
-      assert.deepStrictEqual(calls, ['claude start old', 'turn a', 'start old', 'turn b'])
+      assert.deepStrictEqual(calls, ['claude start old', 'turn news 0 a', 'start old', 'turn news 0 b'])
     }),
   )
 
@@ -468,6 +503,128 @@ describe('Threads', () => {
       const { provider, settings } = yield* threads.createThread(project.id)
       assert.strictEqual(provider, 'codex')
       assert.deepStrictEqual(settings, { model: 'm', effort: 'max', speed: null, ultracode: null })
+    }),
+  )
+
+  it.live('starts the agent again with a changed permission, once the old one has stopped', () =>
+    Effect.gen(function* () {
+      const { calls, conversation, dir, launch, permissions, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* chat(rest, first.threads, id, 'a')
+      conversation.closing = Duration.millis(200)
+      yield* first.threads.setPermission(id, 'full')
+      yield* chat(rest, first.threads, id, 'b')
+      yield* first.threads.setPermission(id, 'full')
+      yield* first.threads.sendTurn(id, 'c')
+      yield* stateIs(first.threads, id, 'Running')
+      assert.include((yield* Effect.flip(first.threads.setPermission(id, 'ask'))).message, 'still working')
+      assert.deepStrictEqual(calls, ['start null', 'turn a', 'closed', 'start provider-1', 'turn b', 'turn c'])
+      assert.deepStrictEqual(permissions, ['ask', 'full'])
+      yield* first.quit
+      const { threads } = yield* launch
+      assert.strictEqual((yield* threadOf(threads, id))?.permission, 'full')
+    }),
+  )
+
+  it.live('starts the agent again with what every thread was granted, also after a restart', () =>
+    Effect.gen(function* () {
+      const { calls, dir, granted, launch, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* chat(rest, first.threads, id, 'a')
+      // Also while a turn is running, which it leaves alone.
+      yield* first.threads.sendTurn(id, 'b')
+      yield* stateIs(first.threads, id, 'Running')
+      yield* first.threads.setGrant('memory', true)
+      yield* first.threads.setGrant('memory', true)
+      yield* rest.emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(first.threads, id, 'Idle')
+      yield* chat(rest, first.threads, id, 'c')
+      assert.deepStrictEqual(calls, ['start null', 'turn a', 'turn b', 'closed', 'start provider-1', 'turn c'])
+      yield* first.quit
+      const { threads } = yield* launch
+      yield* chat(rest, threads, id, 'd')
+      yield* threads.setGrant('memory', false)
+      yield* chat(rest, threads, id, 'e')
+      assert.deepStrictEqual(granted, [[], ['memory'], ['memory'], []])
+    }),
+  )
+
+  it.live('tells an agent once what changed in the shared memory since its last message', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, memory, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const turns = () => calls.splice(0).filter((call) => call.startsWith('turn'))
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      // A new conversation reads the memory itself.
+      yield* chat(rest, first.threads, id, 'a')
+      yield* chat(rest, first.threads, id, 'b')
+      memory.changed = 1
+      yield* chat(rest, first.threads, id, 'c')
+      yield* chat(rest, first.threads, id, 'd')
+      assert.deepStrictEqual(turns(), ['turn a', 'turn b', 'turn news 1 c', 'turn d'])
+      memory.changed = 2
+      yield* first.quit
+      const { threads } = yield* launch
+      yield* chat(rest, threads, id, 'e')
+      assert.deepStrictEqual(turns(), ['turn news 2 e'])
+      memory.changed = 3
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* chat(rest, threads, id, 'f')
+      yield* chat(rest, threads, id, 'g')
+      const [f, g] = turns()
+      assert.notInclude(f, 'news')
+      assert.strictEqual(g, 'turn g')
+    }),
+  )
+
+  it.live('starts a thread with the permission of the newest one, but never with full access', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const project = yield* threads.addProject(dir)
+      const next = Effect.gen(function* () {
+        const { id, permission } = yield* threads.createThread(project.id)
+        yield* threads.deleteThread(id)
+        return permission
+      })
+      assert.strictEqual(yield* next, 'ask')
+      yield* threads.setPermission(id, 'edit')
+      assert.strictEqual(yield* next, 'edit')
+      yield* threads.setPermission(id, 'full')
+      assert.strictEqual(yield* next, 'ask')
+    }),
+  )
+
+  it.live('remembers how full a conversation is, until another account takes over', () =>
+    Effect.gen(function* () {
+      const { dir, launch, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* chat(rest, first.threads, id, 'a')
+      const context = { used: 5, size: 10 }
+      yield* rest.emit({ _tag: 'ContextUsed', context })
+      yield* chat(rest, first.threads, id, 'b')
+      assert.deepStrictEqual((yield* threadOf(first.threads, id))?.context, context)
+      yield* first.quit
+      const { threads } = yield* launch
+      assert.deepStrictEqual((yield* threadOf(threads, id))?.context, context)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      assert.deepStrictEqual((yield* threadOf(threads, id))?.context, context)
+      yield* chat(rest, threads, id, 'c')
+      assert.isNull((yield* threadOf(threads, id))?.context)
+      yield* rest.emit({ _tag: 'ContextUsed', context })
+      yield* chat(rest, threads, id, 'd')
+      yield* threads.configureThread(id, CLAUDE, { ...UNSET, effort: 'high' })
+      assert.deepStrictEqual((yield* threadOf(threads, id))?.context, context)
+      yield* threads.configureThread(id, CLAUDE, { ...UNSET, model: 'smaller' })
+      assert.isNull((yield* threadOf(threads, id))?.context)
     }),
   )
 
@@ -639,11 +796,16 @@ describe('Threads', () => {
       yield* first.quit
       const old = new DatabaseSync(join(dir, 'data.db'))
       old.exec('ALTER TABLE threads DROP COLUMN account; DROP TABLE accounts')
+      old.exec('ALTER TABLE threads DROP COLUMN permission; ALTER TABLE threads DROP COLUMN context')
+      old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants')
       old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')
       old.close()
       const { threads } = yield* launch
       assert.strictEqual((yield* threadOf(threads, id))?.account, CODEX)
       assert.strictEqual((yield* threadOf(threads, other.id))?.account, CLAUDE)
+      // As they were before there was a choice.
+      assert.strictEqual((yield* threadOf(threads, id))?.permission, 'edit')
+      assert.strictEqual((yield* threadOf(threads, other.id))?.permission, 'ask')
     }),
   )
 })

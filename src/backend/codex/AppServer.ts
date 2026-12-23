@@ -175,7 +175,7 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
 
   yield* server.request(
     'initialize',
-    { clientInfo: { name: 'working-title', title: null, version: '0.0.0' }, capabilities: null },
+    { clientInfo: { name: 'hearthside', title: null, version: '0.0.0' }, capabilities: null },
     Schema.Unknown,
   )
   yield* send({ method: 'initialized' })

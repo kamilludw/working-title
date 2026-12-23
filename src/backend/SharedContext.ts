@@ -35,7 +35,7 @@ export const memoryKey = (root: string) =>
   `${basename(root).replace(/[^\w.-]+/g, '-') || 'root'}-${createHash('sha256').update(root).digest('hex').slice(0, 8)}`
 
 /** Same limits Claude applies to its own index. */
-const clipIndex = (index: string) =>
+export const clipIndex = (index: string) =>
   Buffer.from(index.split('\n').slice(0, 200).join('\n'))
     .subarray(0, 25_000)
     .toString()
@@ -88,27 +88,36 @@ const repoRoot = Effect.fnUntraced(function* (cwd: string) {
   return basename(gitDir) === '.git' ? dirname(gitDir) : gitDir
 })
 
+const unreadable = (error: unknown) => new ProviderError({ message: `Could not read ~/.agents: ${String(error)}` })
+
+/** The folder with the memory of a project, created when missing. */
+export const findMemory = Effect.fnUntraced(function* (cwd: string) {
+  const dir = join(homedir(), '.agents/memory', memoryKey(yield* repoRoot(cwd)))
+  return yield* Effect.tryPromise({
+    // The sandbox compares real paths.
+    try: () => mkdir(dir, { recursive: true }).then(() => realpath(dir)),
+    catch: unreadable,
+  })
+})
+
 /** Reads `~/.agents` for a project, creating what is missing. Existing files are never changed. */
 export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {
   const agents = join(homedir(), '.agents')
-  const root = yield* repoRoot(cwd)
+  const memoryDir = yield* findMemory(cwd)
   const files = yield* Effect.tryPromise({
     try: async () => {
-      const memoryDir = join(agents, 'memory', memoryKey(root))
       await mkdir(join(agents, 'skills'), { recursive: true })
-      await mkdir(memoryDir, { recursive: true })
       await createIfMissing(join(agents, 'AGENTS.md'), '')
       await createIfMissing(join(agents, 'mcp.json'), '{ "mcpServers": {} }\n')
       return {
         // The sandbox compares real paths.
         skillsDir: await realpath(join(agents, 'skills')),
-        memoryDir: await realpath(memoryDir),
         global: await readOr(join(agents, 'AGENTS.md'), ''),
         index: await readOr(join(memoryDir, 'MEMORY.md'), ''),
         mcp: await readOr(join(agents, 'mcp.json'), '{}'),
       }
     },
-    catch: (error) => new ProviderError({ message: `Could not read ~/.agents: ${String(error)}` }),
+    catch: unreadable,
   })
   const mcp = yield* Schema.decodeUnknownEffect(McpFile)(files.mcp).pipe(
     // The parse error may quote the file, which can hold secrets.
@@ -117,7 +126,7 @@ export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {
   return {
     instructions: files.global.trim(),
     skillsDir: files.skillsDir,
-    memoryDir: files.memoryDir,
+    memoryDir,
     memoryIndex: files.index,
     mcpServers: mcp.mcpServers ?? {},
   } satisfies SharedContext

@@ -35,7 +35,7 @@ export const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => {
 export class AgentProcesses extends Context.Service<
   AgentProcesses,
   { readonly track: (pid: number) => Effect.Effect<void, never, Scope.Scope> }
->()('working-title/backend/AgentProcesses') {
+>()('hearthside/backend/AgentProcesses') {
   static readonly layer = (dir: string) =>
     Layer.effect(
       AgentProcesses,

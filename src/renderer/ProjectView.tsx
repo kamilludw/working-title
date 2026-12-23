@@ -1,0 +1,104 @@
+import { useAtomValue } from '@effect/atom-react'
+import { Cause } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { type ReactNode, useRef, useState } from 'react'
+import { type Account, accountLabel, type Project, type Thread, UNSET } from '../shared/domain.ts'
+import { catalogsAtom, projectContextAtom } from './backend.ts'
+import { IconButton } from './Icon.tsx'
+import { ProviderIcon } from './ProviderIcon.tsx'
+import { RenameInput } from './RenameInput.tsx'
+import { resolve } from './settings.ts'
+
+const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
+
+const Row = (props: { readonly name: string; readonly children: ReactNode }) => (
+  <div className="flex items-baseline gap-4 border-t border-line py-3 first:border-t-0">
+    <dt className="w-28 shrink-0 text-muted">{props.name}</dt>
+    <dd className="min-w-0 flex-1 wrap-anywhere">{props.children}</dd>
+  </div>
+)
+
+export const ProjectView = (props: {
+  readonly project: Project
+  readonly accounts: ReadonlyArray<Account>
+  readonly threads: ReadonlyArray<Thread>
+  readonly onRename: (name: string) => void
+  readonly onOpenFolder: () => void
+}) => {
+  const { accounts, project, threads } = props
+  const [renaming, setRenaming] = useState(false)
+  const pencil = useRef<HTMLButtonElement>(null)
+  const catalogs = useAtomValue(catalogsAtom(project.id))
+  const context = useAtomValue(projectContextAtom(project.id))
+
+  /** The model a new thread would get when the user has never picked one. */
+  const modelOf = (id: Account['id']) => {
+    const result = catalogs.get(id)
+    if (!result || AsyncResult.isInitial(result)) return 'Loading…'
+    if (AsyncResult.isFailure(result)) return Cause.prettyErrors(result.cause)[0]?.message ?? 'Not available'
+    const { model, shown } = resolve(result.value, UNSET)
+    return model?.name ?? shown.model ?? ''
+  }
+  const list = (names: ReadonlyArray<string>) => (names.length === 0 ? 'None' : names.join(', '))
+  const short = (path: string) => (path.startsWith(`${project.path}/`) ? path.slice(project.path.length + 1) : path)
+  return (
+    <section aria-label={project.name} className="flex min-h-0 flex-1 flex-col">
+      <header className="drag flex h-11 shrink-0 items-center gap-2 border-b border-line px-5">
+        {renaming ? (
+          <RenameInput
+            name={project.name}
+            focusAfter={pencil}
+            onDone={(name) => {
+              setRenaming(false)
+              if (name !== null) props.onRename(name)
+            }}
+          />
+        ) : (
+          <>
+            <h1 className="truncate font-semibold">{project.name}</h1>
+            <IconButton ref={pencil} icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
+          </>
+        )}
+      </header>
+      <div className="flex-1 overflow-y-auto">
+        <dl className="mx-auto max-w-3xl px-5 py-2">
+          <Row name="Directory">
+            <span className="flex items-center gap-2">
+              <span className="min-w-0">{project.path}</span>
+              <IconButton icon="folder" label="Open the folder" onClick={props.onOpenFolder} />
+            </span>
+          </Row>
+          <Row name="Agents">
+            <ul className="space-y-1">
+              {accounts
+                .toSorted((a, b) => a.provider.localeCompare(b.provider))
+                .map((account) => (
+                  <li key={account.id} className="flex items-center gap-2">
+                    <span aria-hidden>
+                      <ProviderIcon provider={account.provider} />
+                    </span>
+                    <span className="shrink-0">{accountLabel(account, accounts)}</span>
+                    <span className="min-w-0 flex-1 truncate text-muted">{modelOf(account.id)}</span>
+                    <span className="shrink-0 text-muted">
+                      {count(threads.filter((thread) => thread.account === account.id).length, 'thread')}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          </Row>
+          {AsyncResult.isSuccess(context) && (
+            <>
+              <Row name="Instructions">{list(context.value.instructions.map(short))}</Row>
+              <Row name="Skills">{list(context.value.skills)}</Row>
+              <Row name="MCP servers">{list(context.value.mcpServers)}</Row>
+              <Row name="Memory">{context.value.memories === 0 ? 'None' : count(context.value.memories, 'note')}</Row>
+            </>
+          )}
+          {AsyncResult.isFailure(context) && (
+            <p className="py-3 text-bad">{Cause.prettyErrors(context.cause)[0]?.message}</p>
+          )}
+        </dl>
+      </div>
+    </section>
+  )
+}

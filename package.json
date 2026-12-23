@@ -1,5 +1,6 @@
 {
-  "name": "working-title",
+  "name": "hearthside",
+  "productName": "Hearthside",
   "version": "0.0.0",
   "private": true,
   "type": "module",

@@ -51,6 +51,31 @@ body {
   -webkit-app-region: no-drag;
 }
 
+.meter {
+  height: 4px;
+  appearance: none;
+
+  &::-webkit-meter-inner-element {
+    display: block;
+    height: 100%;
+  }
+  &::-webkit-meter-bar {
+    height: 100%;
+    border: 0;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  &::-webkit-meter-optimum-value {
+    background: var(--accent);
+  }
+  &::-webkit-meter-suboptimum-value {
+    background: var(--warn);
+  }
+  &::-webkit-meter-even-less-good-value {
+    background: var(--bad);
+  }
+}
+
 .menu {
   position: fixed;
   inset: auto;

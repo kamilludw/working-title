@@ -1,9 +1,10 @@
 import { type MouseEvent, useRef, useState } from 'react'
-import type { Project, ProjectId, Thread, ThreadId, ThreadState } from '../shared/domain.ts'
+import type { Account, Project, ProjectId, Thread, ThreadId, ThreadState } from '../shared/domain.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
+import { UsageList } from './Usage.tsx'
 
 const STATUS: Record<ThreadState['_tag'], { readonly label: string; readonly className: string } | null> = {
   Idle: null,
@@ -111,6 +112,8 @@ const ProjectHeader = (props: {
   readonly project: Project
   readonly open: boolean
   readonly needsYou: boolean
+  readonly selected: boolean
+  readonly onSelect: () => void
   readonly onToggle: () => void
   readonly onCreateThread: () => void
   readonly onOpenFolder: () => void
@@ -118,26 +121,37 @@ const ProjectHeader = (props: {
   readonly onDelete: (event: MouseEvent<HTMLElement>) => void
 }) => {
   const { open, project } = props
-  const toggle = useRef<HTMLButtonElement>(null)
+  const select = useRef<HTMLButtonElement>(null)
   const { renaming, onContextMenu, onDone, onStart } = useRename(props.onRename)
   return (
-    <header className="flex items-center pb-1">
+    <header
+      data-selected={props.selected}
+      className="mb-1 flex items-center rounded hover:bg-line/60 data-[selected=true]:bg-line"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`Threads of ${project.name}`}
+        className="shrink-0 rounded py-1.5 pl-2 text-muted hover:text-text"
+        onClick={props.onToggle}
+      >
+        <Icon name="chevron" className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+      </button>
       <h2 className="relative flex min-w-0 flex-1 font-semibold" title={project.path}>
         <button
-          ref={toggle}
+          ref={select}
           type="button"
-          aria-expanded={open}
+          aria-current={props.selected}
           className={`flex w-full items-center gap-2 rounded px-2 text-left ${renaming ? 'invisible' : ''}`}
-          onClick={props.onToggle}
+          onClick={props.onSelect}
           onContextMenu={onContextMenu}
         >
-          <Icon name="chevron" className={`text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
           <span className="flex-1 truncate">{project.name}</span>
           <Status state={props.needsYou ? 'AwaitingApproval' : 'Idle'} />
         </button>
         {renaming && (
           <div className="absolute inset-0 flex">
-            <RenameInput name={project.name} focusAfter={toggle} onDone={onDone} />
+            <RenameInput name={project.name} focusAfter={select} onDone={onDone} />
           </div>
         )}
       </h2>
@@ -153,11 +167,13 @@ const COLLAPSED = 'collapsed-projects'
 const loadCollapsed = (): ReadonlyArray<string> => JSON.parse(localStorage.getItem(COLLAPSED) ?? '[]')
 
 export const Sidebar = (props: {
+  readonly accounts: ReadonlyArray<Account>
   readonly projects: ReadonlyArray<Project>
   readonly threads: ReadonlyArray<Thread>
-  readonly selected: ThreadId | null
+  readonly selected: ThreadId | ProjectId | null
   readonly onSelect: (id: ThreadId) => void
-  readonly onOpenSettings: () => void
+  readonly onSelectProject: (id: ProjectId) => void
+  readonly onOpenSettings: (account?: Account) => void
   readonly onAddProject: () => void
   readonly onCreateThread: (id: ProjectId) => void
   readonly onOpenFolder: (project: Project) => void
@@ -190,6 +206,8 @@ export const Sidebar = (props: {
                 project={project}
                 open={open}
                 needsYou={!open && threads.some((thread) => thread.state._tag === 'AwaitingApproval')}
+                selected={project.id === props.selected}
+                onSelect={() => props.onSelectProject(project.id)}
                 onToggle={() => collapse(project.id, open)}
                 onCreateThread={() => {
                   collapse(project.id, false)
@@ -222,6 +240,7 @@ export const Sidebar = (props: {
           )
         })}
       </div>
+      <UsageList accounts={props.accounts} onOpen={props.onOpenSettings} />
       <div className="flex items-center gap-1 p-2">
         <button
           ref={addProject}
@@ -231,7 +250,7 @@ export const Sidebar = (props: {
         >
           Add project
         </button>
-        <IconButton icon="gear" label="Settings" onClick={props.onOpenSettings} />
+        <IconButton icon="gear" label="Settings" onClick={() => props.onOpenSettings()} />
       </div>
     </SidebarFrame>
   )

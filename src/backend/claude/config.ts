@@ -1,4 +1,5 @@
 import type { McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk/core'
+import type { Grant, Permission } from '../../shared/domain.ts'
 import type { Env } from '../LoginEnv.ts'
 import type { SharedContext } from '../SharedContext.ts'
 
@@ -31,17 +32,23 @@ export const resolveServers = (servers: SharedContext['mcpServers'], env: Env) =
   return { servers: resolved, notices }
 }
 
+const MODES = { ask: 'default', edit: 'acceptEdits', full: 'bypassPermissions' } as const
+
 export const queryOptions = (input: {
   readonly cwd: string
   readonly context: SharedContext
   /** Folder whose `.claude/skills` links to the shared skills. */
   readonly bridge: string
   readonly mcpServers: Record<string, McpServerConfig>
+  readonly permission: Permission
+  readonly grants: ReadonlyArray<Grant>
 }) =>
   ({
     cwd: input.cwd,
     // Without this, the user's or the project's own settings could start in a mode that doesn't ask.
-    permissionMode: 'default',
+    permissionMode: MODES[input.permission],
+    // Only then: a project's subagents could otherwise ask for that mode too.
+    ...(input.permission === 'full' && { allowDangerouslySkipPermissions: true }),
     // The app can't show these yet. Without them Claude asks and plans in plain text.
     disallowedTools: ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'],
     includePartialMessages: true,
@@ -54,6 +61,12 @@ export const queryOptions = (input: {
       autoMemoryDirectory: input.context.memoryDir,
       pluginConfigs: { 'cc-plugin-agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } } },
       // Claude checks both the link and what it points to. A second slash marks an absolute path.
-      permissions: { allow: [input.context.skillsDir, input.bridge].map((path) => `Read(/${path}/**)`) },
+      permissions: {
+        allow: [
+          ...[input.context.skillsDir, input.bridge].map((path) => `Read(/${path}/**)`),
+          // For every tool that writes files.
+          ...(input.grants.includes('memory') ? [`Edit(/${input.context.memoryDir}/**)`] : []),
+        ],
+      },
     },
   }) satisfies Options

@@ -7,9 +7,12 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command, `wait` runs until interrupted, `crash` kills the provider, `settings` shows
- * what the message was sent with. An added account signs in with the code `ok`.
+ * `approve` asks before running a command, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
+ * what the message was sent with. Every reply fills a fifth of the context. An added account signs in with the code `ok`.
  */
+const HOUR = 3_600_000
+/** Each one adds a percent to the usage. */
+let turns = 0
 const loginOf = (home: string) => join(home, 'login')
 const isSignedIn = (home: Home) => home === null || existsSync(loginOf(home))
 const driver = (provider: Provider): ProviderDriver => ({
@@ -36,8 +39,26 @@ const driver = (provider: Provider): ProviderDriver => ({
     isSignedIn(home)
       ? Effect.succeed(CATALOGS[provider])
       : new ProviderError({ message: `${PROVIDER_NAMES[provider]} is not signed in. Sign in under Settings.` }),
-  start: ({ resume }) =>
+  skills: (_, home) =>
+    isSignedIn(home)
+      ? Effect.succeed([
+          { name: 'find-skills', description: 'Finds and installs skills' },
+          { name: 'pdf:pdf', description: `Reads PDF files with ${PROVIDER_NAMES[provider]}` },
+        ])
+      : new ProviderError({ message: `${PROVIDER_NAMES[provider]} is not signed in. Sign in under Settings.` }),
+  usage: (home) => {
+    if (!isSignedIn(home)) return new ProviderError({ message: 'Not signed in.' })
+    if (home !== null || provider === 'codex')
+      return Effect.succeed([{ period: 'Week', model: null, percent: 12, resetsAt: Date.now() + 26 * HOUR }])
+    return Effect.succeed([
+      { period: '5 hours', model: null, percent: 80, resetsAt: Date.now() + 1.5 * HOUR },
+      { period: 'Week', model: null, percent: 27 + turns, resetsAt: Date.now() + 96 * HOUR },
+      { period: 'Week', model: 'Fable', percent: 95, resetsAt: null },
+    ])
+  },
+  start: ({ grants, permission, resume }) =>
     Effect.gen(function* () {
+      const scope = yield* Effect.scope
       const events = yield* Queue.make<ProviderEvent, ProviderError>()
       let turn = 0
       const id = (name: string) => ItemId.make(`${resume === null ? 'new' : 'resumed'}-${Date.now()}-${turn}/${name}`)
@@ -58,6 +79,7 @@ const driver = (provider: Provider): ProviderDriver => ({
           item('running', ''),
           ...text.split(/(?<= )/).map((word): ProviderEvent => ({ _tag: 'ItemDelta', itemId: reply, text: word })),
           item('completed', text),
+          { _tag: 'ContextUsed', context: { used: 40_000 * turn, size: 200_000 } },
           { _tag: 'TurnEnded', failure: null },
         )
       }
@@ -65,16 +87,20 @@ const driver = (provider: Provider): ProviderDriver => ({
       return {
         providerThreadId: resume ?? 'fake-thread',
         events: Stream.fromQueue(events),
-        sendTurn: (message, settings, history) =>
+        sendTurn: (message, settings, before) =>
           Effect.gen(function* () {
             turn++
-            const text = history === null ? message : `${history}\n\n${message}`
+            turns++
+            const text = [...before, message].join('\n\n')
             yield* emit({ _tag: 'TurnStarted' })
             switch (text.split(' ', 1)[0]) {
               case 'wait':
                 return
+              case 'slow':
+                yield* Effect.forkIn(Effect.delay(finish('Done at last.'), '1 second'), scope)
+                return
               case 'settings':
-                return yield* finish(JSON.stringify(settings))
+                return yield* finish(JSON.stringify({ ...settings, permission, grants }))
               case 'crash':
                 yield* Queue.fail(events, new ProviderError({ message: 'The fake agent crashed.' }))
                 return

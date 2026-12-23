@@ -22,6 +22,7 @@ import {
   accountLabel,
   type Catalog,
   type Decision,
+  type Grant,
   type Item,
   type ItemContent,
   ItemId,
@@ -29,15 +30,18 @@ import {
   isActive,
   NEW_THREAD,
   NOBODY,
+  type Permission,
   type Project,
   ProjectId,
   type Settings,
   type SignInStep,
+  type Skill,
   type Thread,
   type ThreadEvent,
   ThreadId,
   type ThreadState,
   UNSET,
+  type UsageLimit,
   type Workspace,
 } from '../shared/domain.ts'
 import { nameFrom, Rejected } from '../shared/rpc.ts'
@@ -45,6 +49,7 @@ import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { handOver } from './handOver.ts'
+import { Memory } from './Memory.ts'
 import { Store, type ThreadRow } from './Store.ts'
 
 const gone = new Rejected({ message: 'This thread no longer exists.' })
@@ -60,7 +65,11 @@ interface Live {
   /** Numbers events, so a subscriber can skip those its snapshot already contains. */
   seq: number
   readonly events: PubSub.PubSub<{ readonly seq: number; readonly event: ThreadEvent }>
-  session: { readonly api: Session; readonly scope: Scope.Closeable } | null
+  session: {
+    readonly api: Session
+    readonly scope: Scope.Closeable
+    readonly grants: ReadonlyArray<Grant>
+  } | null
   /** Stop pressed before the provider accepted the turn. */
   stopRequested: boolean
 }
@@ -78,22 +87,29 @@ export class Threads extends Context.Service<
     readonly renameThread: (id: ThreadId, title: string) => Effect.Effect<void, Rejected>
     readonly deleteThread: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly configureThread: (id: ThreadId, account: AccountId, settings: Settings) => Effect.Effect<void, Rejected>
+    readonly setPermission: (id: ThreadId, permission: Permission) => Effect.Effect<void, Rejected>
+    readonly findProject: (id: ProjectId) => Effect.Effect<Project, Rejected>
     readonly listModels: (projectId: ProjectId, account: AccountId) => Effect.Effect<Catalog, Rejected>
+    readonly listSkills: (projectId: ProjectId, account: AccountId) => Effect.Effect<ReadonlyArray<Skill>, Rejected>
+    /** For every thread, from its next turn on. */
+    readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
     readonly watch: (id: ThreadId) => Stream.Stream<ThreadEvent, Rejected>
     readonly sendTurn: (id: ThreadId, text: string) => Effect.Effect<void, Rejected>
     readonly interrupt: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly respond: (id: ThreadId, approval: ApprovalId, decision: Decision) => Effect.Effect<void, Rejected>
+    readonly usage: (account: AccountId) => Effect.Effect<ReadonlyArray<UsageLimit>, Rejected>
     /** Both only while no thread is working on the account. */
     readonly signIn: (id: AccountId) => Stream.Stream<SignInStep, Rejected>
     readonly removeAccount: (id: AccountId) => Effect.Effect<void, Rejected>
   }
->()('working-title/backend/Threads') {
+>()('hearthside/backend/Threads') {
   static readonly layer = Layer.effect(
     Threads,
     Effect.gen(function* () {
       const store = yield* Store
       const drivers = yield* Drivers
       const accounts = yield* Accounts
+      const memory = yield* Memory
       const scope = yield* Effect.scope
       const opening = yield* Semaphore.make(1)
       /** So that nothing is added to a project, or its folder again, while it is being deleted. */
@@ -102,7 +118,11 @@ export class Threads extends Context.Service<
       /** Accounts that are being signed in or removed, and what tells when that is over. */
       const held = new Map<AccountId, Deferred.Deferred<void>>()
       /** Every session until its agent has stopped, also of threads that are gone. */
-      const sessions = new Set<{ readonly account: AccountId; readonly stopped: Deferred.Deferred<void> }>()
+      const sessions = new Set<{
+        readonly thread: ThreadId
+        readonly account: AccountId
+        readonly stopped: Deferred.Deferred<void>
+      }>()
 
       // Streamed text is only saved with its finished item, so keep what a quit would cut off.
       yield* Effect.addFinalizer(() =>
@@ -118,8 +138,12 @@ export class Threads extends Context.Service<
       const threadScopes = yield* Scope.fork(scope, 'parallel')
 
       const workspace = yield* SubscriptionRef.make<Omit<Workspace, 'accounts'>>({
+        grants: yield* store.grants,
         projects: yield* store.projects,
-        threads: (yield* store.threads).map(({ providerThreadId: _, ...row }) => ({ ...row, state: { _tag: 'Idle' } })),
+        threads: (yield* store.threads).map(({ providerThreadId: _, memorySeen: __, ...row }) => ({
+          ...row,
+          state: { _tag: 'Idle' },
+        })),
       })
 
       const models = yield* Cache.makeWith(
@@ -202,13 +226,15 @@ export class Threads extends Context.Service<
 
       const saveProviderThread = (thread: Live) => {
         const providerThreadId = thread.session?.api.providerThreadId
-        return providerThreadId === undefined ||
-          (providerThreadId === thread.row.providerThreadId && thread.row.account === thread.row.providerThreadOf)
-          ? Effect.void
-          : Effect.andThen(
-              saveRow(thread, { providerThreadId, providerThreadOf: thread.row.account }),
-              patchThread(thread.row.id, { providerThreadOf: thread.row.account }),
-            )
+        const { account, id, providerThreadOf } = thread.row
+        if (
+          providerThreadId === undefined ||
+          (account === providerThreadOf && providerThreadId === thread.row.providerThreadId)
+        )
+          return Effect.void
+        // What the old conversation used says nothing about this one.
+        const patch = { providerThreadOf: account, context: null }
+        return Effect.andThen(saveRow(thread, { providerThreadId, ...patch }), patchThread(id, patch))
       }
 
       const endTurn = Effect.fnUntraced(function* (thread: Live, failure: string | null) {
@@ -239,6 +265,11 @@ export class Threads extends Context.Service<
             return yield* emit(thread, event)
           case 'Notice':
             return yield* addItem(thread, { _tag: 'Notice', text: event.text })
+          case 'ContextUsed': {
+            const { context } = event
+            yield* saveRow(thread, { context })
+            return yield* patchThread(thread.row.id, { context })
+          }
           case 'ApprovalRequested':
             yield* emit(thread, { _tag: 'ApprovalAdded', approval: event.approval })
             return yield* refreshRunning(thread)
@@ -249,14 +280,27 @@ export class Threads extends Context.Service<
         }
       })
 
+      /** Takes the session from a thread, so that its next turn starts a new one. The agent stops in the background. */
+      const drop = (thread: Live) => {
+        const { session } = thread
+        thread.session = null
+        return session ? Effect.asVoid(Effect.forkIn(Scope.close(session.scope, Exit.void), scope)) : Effect.void
+      }
+
       const connect = Effect.fnUntraced(function* (thread: Live) {
-        if (thread.session) return thread.session.api
-        const { projectId, providerThreadId, providerThreadOf } = thread.row
+        const { grants } = SubscriptionRef.getUnsafe(workspace)
+        if (thread.session?.grants === grants) return thread.session.api
+        // It keeps what it was granted when it started.
+        yield* drop(thread)
+        const { projectId, permission, providerThreadId, providerThreadOf } = thread.row
+        // An old session could still write to the same conversation, or be on its way out of it.
+        for (const { stopped, thread: owner } of [...sessions])
+          if (owner === thread.row.id) yield* Deferred.await(stopped)
         const project = yield* findProject(projectId)
         const account = yield* accounts.find(thread.row.account)
         const home = yield* accounts.home(account)
         const sessionScope = yield* Scope.fork(thread.scope)
-        const session = { account: account.id, stopped: yield* Deferred.make<void>() }
+        const session = { thread: thread.row.id, account: account.id, stopped: yield* Deferred.make<void>() }
         sessions.add(session)
         // The first one added runs last.
         yield* Scope.addFinalizer(
@@ -267,12 +311,18 @@ export class Threads extends Context.Service<
           }),
         )
         const api = yield* drivers[account.provider]
-          .start({ cwd: project.path, home, resume: account.id === providerThreadOf ? providerThreadId : null })
+          .start({
+            cwd: project.path,
+            home,
+            permission,
+            grants,
+            resume: account.id === providerThreadOf ? providerThreadId : null,
+          })
           .pipe(
             Scope.provide(sessionScope),
             Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
           )
-        thread.session = { api, scope: sessionScope }
+        thread.session = { api, scope: sessionScope, grants }
         /** Not after the user picked another agent. */
         const isCurrent = () => thread.session?.api === api
 
@@ -295,6 +345,11 @@ export class Threads extends Context.Service<
 
       const startTurn = Effect.fnUntraced(
         function* (thread: Live, text: string) {
+          const { row } = thread
+          const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
+          const { path: cwd } = yield* findProject(row.projectId)
+          // Before the agent can read it: what changes in between is then told next time, rather than never.
+          const { news, seen } = yield* memory.check(cwd, row.memorySeen)
           const session = yield* connect(thread)
           if (thread.stopRequested) return yield* endTurn(thread, null)
           const { providerThreadOf, settings } = thread.row
@@ -305,7 +360,9 @@ export class Threads extends Context.Service<
               _tag: 'Notice',
               text: `${accountLabel(account, yield* accounts.all)} takes over. It gets the messages above, but not what commands and tools returned.`,
             })
-          yield* session.sendTurn(text, settings, history)
+          const before = [history, isNew ? null : news].filter((text) => text !== null)
+          yield* session.sendTurn(text, settings, before)
+          yield* saveRow(thread, { memorySeen: seen })
           if (thread.stopRequested) yield* session.interrupt
           // From here on Stop goes straight to the session, even if `TurnStarted` is still on its way.
           else if (stateOf(thread.row.id)._tag === 'Starting') yield* refreshRunning(thread)
@@ -327,6 +384,29 @@ export class Threads extends Context.Service<
           ),
       )
 
+      /** Changes an idle thread, in one step, so that no turn can start halfway through. */
+      const change = (
+        thread: Live,
+        patch: Partial<Pick<ThreadRow, 'provider' | 'account' | 'settings' | 'permission'>>,
+      ) =>
+        Effect.gen(function* () {
+          if (isActive(stateOf(thread.row.id))) return yield* new Rejected({ message: 'This thread is still working.' })
+          const old = thread.row
+          // Another model has room for more or less. For another account, the old one's stays, in case the user goes back.
+          const resized =
+            patch.account === old.account && patch.settings !== undefined && patch.settings.model !== old.settings.model
+          const changes = { ...patch, ...(resized && { context: null }) }
+          thread.row = { ...old, ...changes }
+          // A session keeps the account and the permission it was started with.
+          if (thread.row.account !== old.account || thread.row.permission !== old.permission) yield* drop(thread)
+          yield* saveRow(thread, {})
+          yield* patchThread(old.id, changes)
+        })
+
+      const waitUntilFree = Effect.fnUntraced(function* (account: AccountId) {
+        for (let over = held.get(account); over; over = held.get(account)) yield* Deferred.await(over)
+      })
+
       /** Keeps threads off an account while the scope is open. */
       const hold = Effect.fnUntraced(function* (id: AccountId) {
         const over = yield* Deferred.make<void>()
@@ -345,12 +425,7 @@ export class Threads extends Context.Service<
               return Deferred.succeed(over, undefined)
             }),
         )
-        for (const thread of live.values()) {
-          const { session } = thread
-          if (thread.row.account !== id || !session) continue
-          thread.session = null
-          yield* Effect.forkIn(Scope.close(session.scope, Exit.void), scope)
-        }
+        for (const thread of live.values()) if (thread.row.account === id) yield* drop(thread)
         for (const { account, stopped } of [...sessions]) if (account === id) yield* Deferred.await(stopped)
       })
 
@@ -396,6 +471,8 @@ export class Threads extends Context.Service<
           const { id: account, provider } = yield* accounts.find(latest?.account ?? AccountId.make('claude'))
           // What costs extra is chosen for each thread.
           const settings = latest ? { ...latest.settings, speed: null, ultracode: null } : UNSET
+          // Nor may a new thread do anything before the user says so.
+          const permission = latest && latest.permission !== 'full' ? latest.permission : 'ask'
           const row = {
             id: ThreadId.make(randomUUID()),
             projectId,
@@ -403,9 +480,11 @@ export class Threads extends Context.Service<
             account,
             providerThreadOf: null,
             settings,
+            permission,
+            context: null,
             title: NEW_THREAD,
           }
-          yield* store.saveThread({ ...row, providerThreadId: null })
+          yield* store.saveThread({ ...row, providerThreadId: null, memorySeen: null })
           const thread: Thread = { ...row, state: { _tag: 'Idle' } }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
@@ -449,6 +528,7 @@ export class Threads extends Context.Service<
               thread.session = null
             }
             yield* SubscriptionRef.update(workspace, (w) => ({
+              ...w,
               projects: w.projects.filter((project) => project.id !== id),
               threads: w.threads.filter((thread) => thread.projectId !== id),
             }))
@@ -464,25 +544,43 @@ export class Threads extends Context.Service<
         configureThread: Effect.fn('Threads.configureThread')(function* (id, accountId, settings) {
           const thread = yield* open(id)
           const { id: account, provider } = yield* accounts.find(accountId)
-          // In one step, so that no turn can start halfway through.
-          const replaced = yield* Effect.suspend(() => {
-            if (isActive(stateOf(id))) return new Rejected({ message: 'This thread is still working.' })
-            const old = account === thread.row.account ? null : thread.session
-            if (old) thread.session = null
-            thread.row = { ...thread.row, provider, account, settings }
-            return Effect.succeed(old)
-          })
-          yield* saveRow(thread, {})
-          yield* patchThread(id, { provider, account, settings })
-          if (replaced) yield* Effect.forkIn(Scope.close(replaced.scope, Exit.void), scope)
+          yield* change(thread, { provider, account, settings })
         }),
+
+        setPermission: Effect.fn('Threads.setPermission')(function* (id, permission) {
+          yield* change(yield* open(id), { permission })
+        }),
+
+        findProject,
 
         listModels: Effect.fn('Threads.listModels')(function* (projectId, account) {
           const { path: cwd } = yield* findProject(projectId)
-          for (let over = held.get(account); over; over = held.get(account)) yield* Deferred.await(over)
+          yield* waitUntilFree(account)
           return yield* Cache.get(models, { account, cwd }).pipe(
             Effect.mapError((error) => new Rejected({ message: error.message })),
           )
+        }),
+
+        listSkills: Effect.fn('Threads.listSkills')(function* (projectId, id) {
+          const { path: cwd } = yield* findProject(projectId)
+          yield* waitUntilFree(id)
+          const account = yield* accounts.find(id)
+          return yield* drivers[account.provider]
+            .skills(cwd, yield* accounts.home(account))
+            .pipe(Effect.mapError((error) => new Rejected({ message: error.message })))
+        }),
+
+        setGrant: Effect.fn('Threads.setGrant')(function* (grant, on) {
+          yield* store.setGrant(grant, on)
+          yield* SubscriptionRef.update(workspace, (w) => {
+            const others = w.grants.filter((other) => other !== grant)
+            return { ...w, grants: on ? [...others, grant] : others }
+          })
+        }),
+
+        usage: Effect.fn('Threads.usage')(function* (id) {
+          yield* waitUntilFree(id)
+          return yield* accounts.usage(id)
         }),
 
         watch: (id) =>

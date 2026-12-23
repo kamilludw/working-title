@@ -1,4 +1,4 @@
-# working-title
+# Hearthside
 
 Minimal Electron + TypeScript + Effect desktop app for agentic dev. One window, many threads, each driving Claude, Codex or a local model in its own git worktree, with diffs, approvals and per-turn undo. Inspired by [t3code](https://github.com/pingdotgg/t3code), but a fraction of its size, with local models treated as first-class.
 
@@ -13,11 +13,23 @@ pnpm install
 pnpm dev
 ```
 
-Checks: `pnpm check`, then `pnpm test:e2e`. `WORKING_TITLE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
+Checks: `pnpm check`, then `pnpm test:e2e`. `HEARTHSIDE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
 
-Codex edits files in the project without asking, and asks before it leaves its sandbox. Claude has no sandbox: it asks before edits and commands, unless your own Claude settings allow them.
+Each thread has a permission, below the message box:
 
-Agent, model, effort, speed and Ultracode are set per thread, below the message box. A new thread copies the account, model and effort of the newest one in its project, or anywhere if the project has none. Switching agent or account mid-thread gives the new one the earlier messages, but not what commands and tools returned. Closing the window moves the app to the menu bar, where agents keep working; ⌘Q quits. Right-click a thread or project, or use its pencil, to rename it; the folder keeps its name. The sidebar fits its longest name. Deleting a thread removes it from the app; Claude and Codex keep their own copy. A project is tied to the folder it was added with. Deleting it deletes its threads, never the folder.
+| | Claude | Codex |
+|---|---|---|
+| **Ask first** (default) | asks before edits and commands | can only read; asks for the rest |
+| **Edit files** | edits the project; asks before other commands | works freely in the project; asks to leave its sandbox |
+| **Full access** | never asks | never asks, no sandbox |
+
+Your own Claude settings can allow more. A new thread never starts with full access. Settings → Permissions → Memory lets agents change the shared memory without asking, in every thread.
+
+Type `/` for the installed skills of the thread's agent. When another thread changes the project's memory, the agent is told with your next message.
+
+The bar next to it shows how full the agent's context is. Above "Add project" is each account's plan usage: the limit it will hit first. Click it for all limits. Click a project's name for its folder, agents, instructions, skills, MCP servers and memory.
+
+Agent, model, effort, speed and Ultracode are set per thread too. A new thread copies the account, model, effort and permission of the newest one in its project, or anywhere if the project has none. Switching agent or account mid-thread gives the new one the earlier messages, but not what commands and tools returned. Closing the window (⌘W) leaves the app in the menu bar, where agents keep working; ⌘Q quits, ⌘, opens Settings. Right-click a thread or project, or use its pencil, to rename it, or type `/rename new name` in the thread; the folder keeps its name. The sidebar fits its longest name. Deleting a thread removes it from the app; Claude and Codex keep their own copy. A project is tied to the folder it was added with. Deleting it deletes its threads, never the folder.
 
 Settings (the gear) → Providers: each agent can have a second account, say for work, which you sign in to there. It shares `~/.agents`, including memory, with your own account, but not your `~/.claude` or `~/.codex` settings, plugins and permission rules. Removing it signs it out and deletes its folder; your threads stay.
 
