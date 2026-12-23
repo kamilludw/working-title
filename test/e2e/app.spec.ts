@@ -751,7 +751,7 @@ test('widen the sidebar to its longest name, up to 40% of the window', async () 
 
   const tooLong = 'WWWW '.repeat(11).trim()
   await newThread()
-  await send(tooLong)
+  await send(`/rename ${tooLong}`)
   await expect(row(tooLong)).toBeVisible()
   expect(await cut(tooLong)).toBe(true)
   expect(await width()).toBe(Math.round((await page.evaluate(() => innerWidth)) * 0.4))

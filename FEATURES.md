@@ -16,6 +16,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Undo per message | An arrow at each message puts the files back as before it, after showing which. It can be undone, and the agent is told | Let an agent try things without fear | Kept as hidden git refs: no commits, and your branch and staged files stay as they are. Works in git projects only |
 | New thread from a message | Copies what came before it, with the message as a draft | Ask differently, or try another agent, without losing the first answer | The files stay as they are now |
 | Switch agent halfway | The new agent gets the earlier messages | Get a second opinion without starting over | Neither CLI can read the other's history |
+| Short titles | A new chat is named after what its first message asks, in at most 40 letters and without “can you please” | A list you can read | No request to an agent just for a name |
 | Rename and delete | Pencil, right-click or `/rename`; the bin deletes a chat at once, a project after asking | Keep the list readable | Only the project's deletion is hard to undo. Folders are never touched |
 | `/` menu | The app's commands and the agent's installed skills | See what is installed without remembering it | Asked from the agent itself, so it is what will really run |
 | Unread | A chat that finished while you looked elsewhere has a dot and a bold title until you open it | See at a glance what is new | Kept over a restart: an agent may finish while you are away |

@@ -131,7 +131,11 @@ const ItemView = ({
         </Said>
       )
     case 'Reasoning':
-      return <p className="whitespace-pre-wrap text-muted">{content.text}</p>
+      return (
+        <div className="text-muted">
+          <Prose text={content.text} />
+        </div>
+      )
     case 'Plan':
       return <PlanView steps={content.steps} />
     case 'Proposal':

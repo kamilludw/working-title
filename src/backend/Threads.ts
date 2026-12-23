@@ -64,6 +64,7 @@ import { Images } from './Images.ts'
 import { Memory } from './Memory.ts'
 import { answeredItem } from './questions.ts'
 import { Store, type ThreadRow } from './Store.ts'
+import { titleFrom } from './title.ts'
 
 const gone = new Rejected({ message: 'This thread no longer exists.' })
 const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
@@ -78,7 +79,7 @@ const isFolder = (path: string) =>
       () => false,
     ),
   )
-const titleFrom = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) || NEW_THREAD
+const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) ?? ''
 
 /** Everything known about a thread that has been opened since launch. */
 interface Live {
@@ -534,7 +535,7 @@ export class Threads extends Context.Service<
         thread.stopRequested = thread.stopped = false
         thread.steering = 0
         thread.startedAt = Date.now()
-        const title = thread.row.title === NEW_THREAD ? titleFrom(text) : thread.row.title
+        const title = thread.row.title === NEW_THREAD ? titleFrom(text) || NEW_THREAD : thread.row.title
         const patch = { title, archived: false, unread: null }
         yield* saveRow(thread, patch)
         yield* patchThread(thread.row.id, patch)
@@ -730,7 +731,7 @@ export class Threads extends Context.Service<
           yield* restoreCheckpoint(cwd, id, message, undo).pipe(
             Effect.provideService(Exec, exec),
             Effect.flatMap((changes) => {
-              const to = item.content._tag === 'UserMessage' ? titleFrom(item.content.text) : null
+              const to = item.content._tag === 'UserMessage' ? firstLine(item.content.text) || NEW_THREAD : null
               return putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } })
             }),
             Effect.ensuring(setState(id, before)),
