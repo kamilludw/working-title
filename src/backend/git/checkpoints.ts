@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
+import { cp, mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
@@ -37,8 +37,9 @@ const ownIndex = (root: string) =>
     )
     const index = join(dir, 'index')
     const theirs = yield* git(['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: root })
-    // A copy knows which files are unchanged, so that git needn't read them all.
-    yield* Effect.promise(() => copyFile(theirs.trim(), index).catch(() => {}))
+    // A copy knows which files are unchanged, so that git needn't read them all. It has to look as old as it is: git
+    // only doubts files that changed in the same second as the index.
+    yield* Effect.promise(() => cp(theirs.trim(), index, { preserveTimestamps: true }).catch(() => {}))
     return { GIT_INDEX_FILE: index, ...WHO }
   })
 

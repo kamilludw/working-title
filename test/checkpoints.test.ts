@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
@@ -100,6 +100,25 @@ describe('checkpoints', () => {
       assert.strictEqual(git('for-each-ref', 'refs/hearthside').trim().split('\n').length, 1)
       const error = yield* Effect.flip(restoreCheckpoint(dir, thread, second, undo))
       assert.match(error.message, /not kept/)
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('see an edit that git’s index can’t tell from the file before it', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      git('config', 'core.trustctime', 'false')
+      const at = new Date('2026-01-01')
+      const set = (path: string) => utimesSync(join(dir, path), at, at)
+      set('kept.txt')
+      git('add', 'kept.txt')
+      // The same size and time, but the index is no newer, which makes git look inside.
+      write('kept.txt', 'two\n')
+      set('kept.txt')
+      set('.git/index')
+      yield* saveCheckpoint(dir, thread, second)
+      write('kept.txt', 'three\n')
+      yield* restoreCheckpoint(dir, thread, second, undo)
+      assert.strictEqual(read('kept.txt'), 'two\n')
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
