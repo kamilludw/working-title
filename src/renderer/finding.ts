@@ -14,6 +14,8 @@ const textOf = ({ content }: Item): string => {
       return content.changes.map(({ diff, kind, path }) => `${kind} ${path}\n${diff}`).join('\n')
     case 'Plan':
       return content.steps.map(({ text }) => text).join('\n')
+    case 'Answers':
+      return content.answers.map(({ answer, question }) => `${question}\n${answer ?? ''}`).join('\n')
     case 'FilesRestored':
       return content.to ?? ''
     default:

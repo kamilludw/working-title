@@ -83,6 +83,7 @@ const handlers = BackendRpc.toLayer(
       RenameThread: ({ threadId, title }) => threads.renameThread(threadId, title),
       DeleteThread: ({ threadId }) => threads.deleteThread(threadId),
       ConfigureThread: ({ threadId, accountId, settings }) => threads.configureThread(threadId, accountId, settings),
+      SetPlanning: ({ threadId, planning }) => threads.setPlanning(threadId, planning),
       SetPermission: ({ threadId, permission }) => threads.setPermission(threadId, permission),
       ReadProjectContext: ({ projectId }) =>
         threads.findProject(projectId).pipe(
@@ -99,7 +100,7 @@ const handlers = BackendRpc.toLayer(
       AddImage: ({ threadId, base64 }) => Effect.andThen(threads.findThread(threadId), images.add(threadId, base64)),
       ReadImage: ({ threadId, id }) => Effect.andThen(threads.findThread(threadId), images.read(threadId, id)),
       Interrupt: ({ threadId }) => threads.interrupt(threadId),
-      Respond: ({ threadId, approvalId, decision }) => threads.respond(threadId, approvalId, decision),
+      Respond: ({ threadId, approvalId, answer }) => threads.respond(threadId, approvalId, answer),
       AddAccount: ({ provider }) => accounts.add(provider),
       RenameAccount: ({ accountId, name }) => accounts.rename(accountId, name),
       RemoveAccount: ({ accountId }) => threads.removeAccount(accountId),

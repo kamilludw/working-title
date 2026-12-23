@@ -19,10 +19,10 @@ import {
 } from 'effect'
 import {
   AccountId,
+  type Answer,
   type ApprovalId,
   accountLabel,
   type Catalog,
-  type Decision,
   type Grant,
   type ImageId,
   type Item,
@@ -62,6 +62,7 @@ import { forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } 
 import { handOver, restoredSince } from './handOver.ts'
 import { Images } from './Images.ts'
 import { Memory } from './Memory.ts'
+import { answeredItem } from './questions.ts'
 import { Store, type ThreadRow } from './Store.ts'
 
 const gone = new Rejected({ message: 'This thread no longer exists.' })
@@ -140,6 +141,7 @@ export class Threads extends Context.Service<
     readonly look: (id: ThreadId | null) => Effect.Effect<void, Rejected>
     readonly isLookedAt: (id: ThreadId) => boolean
     readonly configureThread: (id: ThreadId, account: AccountId, settings: Settings) => Effect.Effect<void, Rejected>
+    readonly setPlanning: (id: ThreadId, planning: boolean) => Effect.Effect<void, Rejected>
     readonly setPermission: (id: ThreadId, permission: Permission) => Effect.Effect<void, Rejected>
     readonly findProject: (id: ProjectId) => Effect.Effect<Project, Rejected>
     /** The folder that a place stands for. */
@@ -158,7 +160,7 @@ export class Threads extends Context.Service<
     /** Sends the first queued message. The others follow. */
     readonly sendQueued: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly interrupt: (id: ThreadId) => Effect.Effect<void, Rejected>
-    readonly respond: (id: ThreadId, approval: ApprovalId, decision: Decision) => Effect.Effect<void, Rejected>
+    readonly respond: (id: ThreadId, approval: ApprovalId, answer: Answer) => Effect.Effect<void, Rejected>
     readonly usage: (account: AccountId) => Effect.Effect<ReadonlyArray<UsageLimit>, Rejected>
     /** Both only while no thread is working on the account. */
     readonly signIn: (id: AccountId) => Stream.Stream<SignInStep, Rejected>
@@ -488,7 +490,7 @@ export class Threads extends Context.Service<
           const restored = history === null ? restoredSince(thread.transcript.items) : null
           const before = [history, restored, isNew ? null : news].filter((text) => text !== null)
           const files = added.map((image) => images.pathOf(row.id, image))
-          yield* session.sendTurn(text, settings, before, files)
+          yield* session.sendTurn(text, settings, before, files, thread.row.planning)
           yield* saveRow(thread, { memorySeen: seen })
           if (thread.stopRequested) yield* session.interrupt
           // From here on Stop goes straight to the session, even if `TurnStarted` is still on its way.
@@ -571,7 +573,10 @@ export class Threads extends Context.Service<
       const change = (
         thread: Live,
         patch: Partial<
-          Pick<ThreadRow, 'provider' | 'account' | 'settings' | 'permission' | 'worktree' | 'providerThreadOf'>
+          Pick<
+            ThreadRow,
+            'provider' | 'account' | 'settings' | 'permission' | 'planning' | 'worktree' | 'providerThreadOf'
+          >
         >,
       ) =>
         Effect.gen(function* () {
@@ -690,6 +695,7 @@ export class Threads extends Context.Service<
             providerThreadOf: null,
             settings,
             permission,
+            planning: false,
             context: null,
             worktree: worktree ?? null,
             queue: [],
@@ -746,6 +752,7 @@ export class Threads extends Context.Service<
             memorySeen: null,
             worktree: null,
             queue: [],
+            planning: false,
             pinned: false,
             archived: false,
             unread: null,
@@ -858,6 +865,10 @@ export class Threads extends Context.Service<
           const thread = yield* open(id)
           const { id: account, provider } = yield* accounts.find(accountId)
           yield* change(thread, { provider, account, settings })
+        }),
+
+        setPlanning: Effect.fn('Threads.setPlanning')(function* (id, planning) {
+          yield* change(yield* open(id), { planning })
         }),
 
         setPermission: Effect.fn('Threads.setPermission')(function* (id, permission) {
@@ -1008,12 +1019,15 @@ export class Threads extends Context.Service<
           yield* stopTurn(thread)
         }),
 
-        respond: Effect.fn('Threads.respond')(function* (id, approvalId, decision) {
+        respond: Effect.fn('Threads.respond')(function* (id, approvalId, answer) {
           const thread = yield* open(id)
-          if (!thread.session || !thread.transcript.approvals.some((approval) => approval.id === approvalId))
+          const approval = thread.transcript.approvals.find((approval) => approval.id === approvalId)
+          if (!thread.session || !approval)
             return yield* new Rejected({ message: 'This request is no longer waiting for an answer.' })
+          // First, or what the agent does with the answers could come before them.
+          if (approval._tag === 'Questions') yield* putItem(thread, answeredItem(approval, answer))
           yield* thread.session.api
-            .respond(approvalId, decision)
+            .respond(approvalId, answer)
             .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
           yield* onEvent(thread, { _tag: 'ApprovalResolved', id: approvalId })
         }),

@@ -35,6 +35,8 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Live branch | The branch shown is the one checked out now; the sidebar has its ticket where there is room | Know what a chat works on | Agents switch branches too |
 | Ready-made worktrees | Copies the ignored files that `.worktreeinclude` lists, then runs the project's setup command | A new worktree that just works | The file is what Claude and Conductor use. Only you can set the command, never the repo |
 | Lost folder | A chat whose worktree is gone says so, and can go on in the project folder with a hand-over | No obscure errors | Deleting a chat or project never removes a worktree; other tools may |
+| Questions from the agent | A card with its options, room for your own answer, and Skip. Your answers stay in the chat | Decide between options without typing them out | The same card for Claude and Codex. Secret answers go to the agent only; the chat keeps •••• |
+| Plan first | A switch, or ⇧Tab: the agent looks around and proposes a plan. Then Build it, build it in a new chat, or say what to change | Agree on the way before anything changes | Both agents have a plan mode of their own, so theirs is used. Codex keeps the chat's permission while it plans: with Full access only its instructions stop it |
 
 ## Shared between agents
 

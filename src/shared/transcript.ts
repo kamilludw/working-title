@@ -17,6 +17,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Reasoning':
     case 'UserMessage':
     case 'Notice':
+    case 'Proposal':
       return { ...content, text: content.text + delta }
     case 'Command':
     case 'Tool':
@@ -24,6 +25,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'FileChange':
     case 'FilesRestored':
     case 'Plan':
+    case 'Answers':
       return content
   }
 }

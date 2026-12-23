@@ -27,6 +27,7 @@ const ThreadRow = Schema.Struct({
   title: Schema.String,
   settings: Schema.fromJsonString(Settings),
   permission: Permission,
+  planning: Schema.BooleanFromBit,
   context: Schema.NullOr(Schema.fromJsonString(ContextUse)),
   account: AccountId,
   worktree: Schema.NullOr(Schema.fromJsonString(Worktree)),
@@ -66,6 +67,7 @@ const decodeItem = Schema.decodeUnknownEffect(ItemJson)
 const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'
   WHEN 'UserMessage' THEN ${json} ->> '$.content.text'
   WHEN 'AgentMessage' THEN ${json} ->> '$.content.text'
+  WHEN 'Proposal' THEN ${json} ->> '$.content.text'
   WHEN 'Command' THEN ${json} ->> '$.content.command'
   WHEN 'FileChange' THEN
     (SELECT group_concat(value ->> '$.path', char(10)) FROM json_each(${json}, '$.content.changes'))
@@ -165,6 +167,10 @@ const migrations = SqliteMigrator.fromRecord({
   '0013_local_models': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`INSERT INTO accounts VALUES ('local', 'local', 'added', 'This computer')`
+  }),
+  '0014_planning': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN planning INTEGER NOT NULL DEFAULT 0`
   }),
 })
 

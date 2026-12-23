@@ -241,7 +241,16 @@ describe('what the user hears about', () => {
         thread,
         {
           items: [],
-          approvals: [{ id: approvalId, title: 'Run this?', detail, reason: null, options: ['accept', 'decline'] }],
+          approvals: [
+            {
+              _tag: 'Action',
+              id: approvalId,
+              title: 'Run this?',
+              detail,
+              reason: null,
+              options: ['accept', 'decline'],
+            },
+          ],
         },
         false,
       )

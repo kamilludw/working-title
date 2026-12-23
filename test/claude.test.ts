@@ -14,7 +14,7 @@ import type { PermissionUpdate, SDKMessage } from '@anthropic-ai/claude-agent-sd
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { queryOptions, resolveServers } from '../src/backend/claude/config.ts'
 import { linkSkills } from '../src/backend/claude/skills.ts'
-import { makeConversation, translateAsk } from '../src/backend/claude/translate.ts'
+import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { ApprovalId, type Permission } from '../src/shared/domain.ts'
 
@@ -34,7 +34,7 @@ const toolResult = (id: string, content: unknown, extra: object = {}, value?: un
     tool_use_result: value,
   })
 const feed = (...messages: ReadonlyArray<SDKMessage>) => {
-  const conversation = makeConversation('s', [])
+  const conversation = makeConversation('s', [], '/home/plans')
   return messages.flatMap((m) => conversation.receive(m))
 }
 const tags = (events: ReadonlyArray<ProviderEvent>) => events.map((event) => event._tag)
@@ -85,12 +85,12 @@ describe('Claude turns', () => {
     )
   })
   it('follow the conversation id after /clear', () => {
-    const conversation = makeConversation('s', [])
+    const conversation = makeConversation('s', [], '/home/plans')
     conversation.receive(message({ type: 'system', subtype: 'init', mcp_servers: [], session_id: 'next' }))
     expect(conversation.sessionId()).toBe('next')
   })
   it('names only our own MCP servers when they fail, and only once', () => {
-    const conversation = makeConversation('s', ['ours'])
+    const conversation = makeConversation('s', ['ours'], '/home/plans')
     const failing = ['ours', 'theirs'].map((name) => ({ name, status: 'failed' }))
     const start = message({ type: 'system', subtype: 'init', mcp_servers: failing })
     expect(tags(conversation.receive(start))).toEqual(['Notice'])
@@ -139,7 +139,7 @@ describe('Claude items', () => {
   })
   it('tells a declined command from a failed one', () => {
     const run = (declined: boolean) => {
-      const conversation = makeConversation('s', [])
+      const conversation = makeConversation('s', [], '/home/plans')
       conversation.receive(toolUse('t', 'Bash', { command: 'ls' }))
       if (declined) conversation.declined(ApprovalId.make('t'))
       return items(conversation.receive(toolResult('t', 'no', { is_error: true })))[0]
@@ -268,8 +268,8 @@ describe('Claude requests', () => {
   const ask = (
     name: string,
     input: Record<string, unknown>,
-    options: Omit<Parameters<typeof translateAsk>[2], 'toolUseID'> = {},
-  ) => translateAsk(name, input, { toolUseID: 't', ...options }, '/r')
+    options: Omit<Parameters<typeof translateAction>[2], 'toolUseID'> = {},
+  ) => translateAction(name, input, { toolUseID: 't', ...options }, '/r')
   const rule: PermissionUpdate = {
     type: 'addRules',
     behavior: 'allow',
@@ -286,6 +286,30 @@ describe('Claude requests', () => {
       updatedPermissions: [{ ...rule, destination: 'session' }],
     })
     expect(answer('accept')).toEqual({ behavior: 'allow' })
+    expect(answer('decline')).toMatchObject({ behavior: 'deny' })
+  })
+  it('passes on what the user answered, and that they skipped', () => {
+    const options = ['Blue', 'Red'].map((label) => ({ label, description: '' }))
+    const input = {
+      questions: [
+        { question: 'Which colour?', header: 'Colour', options, multiSelect: false },
+        { question: 'Which fruit?', header: 'Fruit', options, multiSelect: true },
+      ],
+    }
+    const { answer, approval } = translateAsk('AskUserQuestion', input, { toolUseID: 't' }, '/r')
+    const question = { options, open: true, secret: false }
+    expect(approval).toEqual({
+      _tag: 'Questions',
+      id: 't',
+      questions: [
+        { ...question, id: 'Which colour?', text: 'Which colour?', many: false },
+        { ...question, id: 'Which fruit?', text: 'Which fruit?', many: true },
+      ],
+    })
+    expect(answer({ 'Which colour?': ['teal'], 'Which fruit?': ['Blue', 'Red'] })).toEqual({
+      behavior: 'allow',
+      updatedInput: { ...input, answers: { 'Which colour?': 'teal', 'Which fruit?': 'Blue, Red' } },
+    })
     expect(answer('decline')).toMatchObject({ behavior: 'deny' })
   })
   it('offers it only when Claude has a rule for it', () => {
@@ -312,7 +336,7 @@ describe('Claude requests', () => {
   })
   it('keeps that to the project when its path looks like a pattern', () => {
     const grant = (cwd: string) =>
-      translateAsk('Write', { file_path: `${cwd}/a`, content: 'x' }, { toolUseID: 't', suggestions: [edits] }, cwd)
+      translateAction('Write', { file_path: `${cwd}/a`, content: 'x' }, { toolUseID: 't', suggestions: [edits] }, cwd)
     expect(grant('/r/a[bc]*').answer('acceptForSession')).toMatchObject({
       updatedPermissions: [{ rules: [{ ruleContent: '//r/a\\[bc\\]\\*/**' }] }],
     })

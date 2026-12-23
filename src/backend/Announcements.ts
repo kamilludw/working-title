@@ -22,6 +22,8 @@ export const lastWords = (markdown: string) => {
   return `…${end.slice(end.indexOf(' ') + 1)}`
 }
 
+const cut = (text: string) => (text.length <= LONGEST ? text : `${text.slice(0, LONGEST)}…`)
+
 /** What there is to tell about a thread. The same key means the same news. Null when there is nothing. */
 const newsIn = ({ archived, state, unread }: Thread) => {
   if (archived) return null
@@ -48,10 +50,12 @@ export const notification = (thread: Thread, { approvals, items }: Transcript, s
   if (state._tag === 'AwaitingApproval') {
     const approval = approvals.find(({ id }) => id === state.approvalId)
     if (!approval) return { ...about, body: 'Needs an answer.', approvalId: null }
+    if (approval._tag === 'Questions')
+      return { ...about, body: cut(approval.questions.map(({ text }) => text).join('\n')), approvalId: null }
     const { detail, id, options, title } = approval
     const question = [title, detail].filter(Boolean).join('\n')
     // Nobody should allow what they can't see.
-    if (question.length > LONGEST) return { ...about, body: `${question.slice(0, LONGEST)}…`, approvalId: null }
+    if (question.length > LONGEST) return { ...about, body: cut(question), approvalId: null }
     const isAnswerable = options.includes('accept') && options.includes('decline')
     return { ...about, body: question, approvalId: isAnswerable ? id : null }
   }

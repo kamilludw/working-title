@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import type { SpawnedProcess } from '@anthropic-ai/claude-agent-sdk/core'
@@ -14,7 +14,7 @@ import type { Launcher } from '../src/backend/claude/process.ts'
 import { readUsage } from '../src/backend/claude/usage.ts'
 import type { ProviderEvent, Session } from '../src/backend/Driver.ts'
 import type { SharedContext } from '../src/backend/SharedContext.ts'
-import { UNSET } from '../src/shared/domain.ts'
+import { ItemId, UNSET } from '../src/shared/domain.ts'
 import { claudeScenario, runTurn } from './scenario.ts'
 
 const FIXTURES = join(import.meta.dirname, 'fixtures')
@@ -467,6 +467,39 @@ describe('Claude edge cases', () => {
       yield* settle
       const content = ['before', '/review'].map((text) => ({ type: 'text', text }))
       assert.deepStrictEqual(sent.at(-1)?.message, { role: 'user', content })
+    }),
+  )
+
+  it.effect('plans when asked to, shows the plan, and goes back to the mode of the user', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      const modes = () =>
+        sent.flatMap(({ request }) => (request?.subtype === 'set_permission_mode' ? [request.mode] : []))
+      yield* session.sendTurn('one', UNSET, [], [], true)
+      yield* session.sendTurn('two', UNSET, [], [], true)
+      yield* settle
+      assert.deepStrictEqual(modes(), ['plan'])
+      const input = { plan: '# Do it', planFilePath: '/p' }
+      const copy = { file_path: join(homedir(), '.claude/plans/p.md'), content: '# Do it' }
+      const content = [
+        { type: 'tool_use', id: 'w', name: 'Write', input: copy },
+        { type: 'tool_use', id: 'p', name: 'ExitPlanMode', input },
+      ]
+      say(running)
+      say({ type: 'assistant', message: { id: 'm', role: 'assistant', content }, parent_tool_use_id: null })
+      const request = { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input, tool_use_id: 'p' }
+      say({ type: 'control_request', request_id: 'r', request })
+      yield* settle
+      assert.deepStrictEqual(
+        events.flatMap((event) => (event._tag === 'ItemUpdated' ? [event.item] : [])),
+        [{ id: ItemId.make('p'), status: 'completed', content: { _tag: 'Proposal', text: '# Do it' } }],
+      )
+      assert.isFalse(events.some((event) => event._tag === 'ApprovalRequested'))
+      yield* session.sendTurn('three', UNSET, [])
+      yield* settle
+      assert.deepStrictEqual(modes(), ['plan', OPTIONS.permissionMode ?? 'default'])
     }),
   )
 

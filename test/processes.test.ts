@@ -430,7 +430,7 @@ esac; done; sleep 60`
         const answer = `echo $$ >> "$0.pids"; while read line; do case "$line" in
   *'"initialize"'*) echo '{"id":0,"result":{}}';;
   *account/read*) echo '{"id":1,"result":{"account":null,"requiresOpenaiAuth":false}}';;
-  *thread/start*) echo '{"id":2,"result":{"thread":{"id":"t"}}}';;
+  *thread/start*) echo '{"id":2,"result":{"thread":{"id":"t"},"model":"m"}}';;
 esac; done`
         cli('codex', '0.171.0-alpha.13', answer)
         const driver = yield* CodexDriver.make(null)

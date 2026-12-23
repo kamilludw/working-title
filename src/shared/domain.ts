@@ -175,6 +175,8 @@ export const Thread = Schema.Struct({
   providerThreadOf: Schema.NullOr(AccountId),
   settings: Settings,
   permission: Permission,
+  /** Whether the agent only makes a plan for now, and changes nothing. */
+  planning: Schema.Boolean,
   /** Of the conversation that `providerThreadOf` has. Null until the agent tells. */
   context: Schema.NullOr(ContextUse),
   /** Null when it works in the project's folder. */
@@ -225,6 +227,12 @@ export const ItemContent = Schema.Union([
   Schema.TaggedStruct('Tool', { name: Schema.String, input: Schema.String, output: Schema.String }),
   /** Runs for as long as its turn. */
   Schema.TaggedStruct('Plan', { steps: Schema.Array(PlanStep) }),
+  /** What the agent wants to do, in Markdown, for the user to agree with. */
+  Schema.TaggedStruct('Proposal', { text: Schema.String }),
+  /** To an agent's questions. Null for one that was skipped. */
+  Schema.TaggedStruct('Answers', {
+    answers: Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.NullOr(Schema.String) })),
+  }),
   Schema.TaggedStruct('Notice', { text: Schema.String }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {
@@ -246,13 +254,35 @@ export type Item = typeof Item.Type
 export const Decision = Schema.Literals(['accept', 'acceptForSession', 'decline'])
 export type Decision = typeof Decision.Type
 
-export const Approval = Schema.Struct({
-  id: ApprovalId,
-  title: Schema.String,
-  detail: Schema.String,
-  reason: Schema.NullOr(Schema.String),
-  options: Schema.Array(Decision),
+export const Question = Schema.Struct({
+  id: Schema.String,
+  text: Schema.String,
+  options: Schema.Array(Schema.Struct({ label: Schema.String, description: Schema.String })),
+  /** Whether more than one option can be chosen. */
+  many: Schema.Boolean,
+  /** Whether the user can also say something else. */
+  open: Schema.Boolean,
+  secret: Schema.Boolean,
 })
+export type Question = typeof Question.Type
+/** By the id of the question: the labels that were chosen, and what the user wrote. */
+export const Answers = Schema.Record(Schema.String, Schema.Array(Schema.String))
+export type Answers = typeof Answers.Type
+/** For questions, any decision means that the user skips them. */
+export const Answer = Schema.Union([Decision, Answers])
+export type Answer = typeof Answer.Type
+
+/** What an agent waits for the user for. */
+export const Approval = Schema.Union([
+  Schema.TaggedStruct('Action', {
+    id: ApprovalId,
+    title: Schema.String,
+    detail: Schema.String,
+    reason: Schema.NullOr(Schema.String),
+    options: Schema.Array(Decision),
+  }),
+  Schema.TaggedStruct('Questions', { id: ApprovalId, questions: Schema.Array(Question) }),
+])
 export type Approval = typeof Approval.Type
 
 /** What a thread's transcript is made of. The first event of every subscription is a `Snapshot`. */

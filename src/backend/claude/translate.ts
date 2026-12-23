@@ -11,9 +11,9 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk/core'
 import { Option, Schema } from 'effect'
 import {
+  type Answer,
   type Approval,
   ApprovalId,
-  type Decision,
   type Item,
   type ItemContent,
   ItemId,
@@ -72,6 +72,10 @@ const toolName = (name: string, input: Readonly<Record<string, unknown>>) => {
   return subject ? `${toolLabel(name)} ${subject}` : toolLabel(name)
 }
 
+/** The tools that the app shows in a way of its own. */
+const ASK = 'AskUserQuestion'
+const PROPOSE = 'ExitPlanMode'
+
 const contentOf = (name: string, raw: unknown): ItemContent => {
   const command = name === 'Bash' ? bashInput(raw) : null
   if (command) return { _tag: 'Command', command: command.command, output: '' }
@@ -116,7 +120,12 @@ const failureOf = (result: SDKResultMessage) => {
 }
 
 /** Follows one conversation and turns what Claude says into events. */
-export const makeConversation = (initialSessionId: string, ourServers: ReadonlyArray<string>) => {
+export const makeConversation = (
+  initialSessionId: string,
+  ourServers: ReadonlyArray<string>,
+  /** Where Claude keeps a copy of what it proposes. */
+  plansDir: string,
+) => {
   let sessionId = initialSessionId
   let open = false
   let failure: string | null = null
@@ -211,7 +220,9 @@ export const makeConversation = (initialSessionId: string, ourServers: ReadonlyA
         case 'thinking':
           return [finishBlock('Reasoning', part.thinking, `${message.uuid}/${index}`)]
         case 'tool_use': {
+          if (part.name === ASK || part.name === PROPOSE) return []
           const content = contentOf(part.name, part.input)
+          if (content._tag === 'FileChange' && content.changes.every(({ path }) => isInside(plansDir, path))) return []
           tools.set(part.id, content)
           if (isPlanTool(part.name)) {
             planning.set(part.id, part)
@@ -376,13 +387,46 @@ const sessionGrant = (cwd: string, content: ItemContent, options: AskOptions) =>
 
 export interface Ask {
   readonly approval: Approval
-  readonly answer: (decision: Decision) => PermissionResult
+  readonly answer: (answer: Answer) => PermissionResult
 }
 
-export const translateAsk = (name: string, input: Record<string, unknown>, options: AskOptions, cwd: string): Ask => {
+const askInput = decode(
+  Struct({
+    questions: Schema.Array(
+      Struct({
+        question: Str,
+        multiSelect: optionalKey(Schema.Boolean),
+        options: Schema.Array(Struct({ label: Str, description: Str })),
+      }),
+    ),
+  }),
+)
+const proposal = decode(Struct({ plan: Str }))
+
+/** The plan that Claude wants to carry out, if that is what it asks. */
+export const proposalOf = (name: string, input: unknown, id: string): ProviderEvent | null => {
+  const text = name === PROPOSE ? proposal(input)?.plan : undefined
+  if (text === undefined) return null
+  return {
+    _tag: 'ItemUpdated',
+    item: { id: ItemId.make(id), status: 'completed', content: { _tag: 'Proposal', text } },
+  }
+}
+/** Ends the turn, as Codex does by itself, so that the user can take the time to read, also until after a restart. */
+export const PLAN_SHOWN: PermissionResult = {
+  behavior: 'deny',
+  message:
+    'The user is reading the plan and will reply in their next message. End your turn now, without repeating the plan.',
+}
+
+type Action = Extract<Approval, { _tag: 'Action' }>
+
+/** What Claude asks before it uses a tool. */
+export const translateAction = (name: string, input: Record<string, unknown>, options: AskOptions, cwd: string) => {
   const content = contentOf(name, input)
   const grant = sessionGrant(cwd, content, options)
-  const ask = (title: string, ...detail: ReadonlyArray<string | undefined | false>): Approval => ({
+  const ask = (title: string, ...detail: ReadonlyArray<string | undefined | false>): Action => ({
+    _tag: 'Action',
     id: ApprovalId.make(options.toolUseID),
     title,
     detail: lines(...detail, grant && `“Allow for this session” covers: ${grant.covers}`),
@@ -423,9 +467,30 @@ export const translateAsk = (name: string, input: Record<string, unknown>, optio
   }
   return {
     approval: describe(),
-    answer: (decision) =>
-      decision === 'decline'
+    answer: (answer: Answer): PermissionResult =>
+      answer !== 'accept' && answer !== 'acceptForSession'
         ? { behavior: 'deny', message: 'The user declined this.' }
-        : { behavior: 'allow', ...(decision === 'acceptForSession' && grant && { updatedPermissions: grant.updates }) },
+        : { behavior: 'allow', ...(answer === 'acceptForSession' && grant && { updatedPermissions: grant.updates }) },
+  }
+}
+
+export const translateAsk = (name: string, input: Record<string, unknown>, options: AskOptions, cwd: string): Ask => {
+  const asked = name === ASK ? askInput(input) : null
+  if (!asked) return translateAction(name, input, options, cwd)
+  return {
+    approval: {
+      _tag: 'Questions',
+      id: ApprovalId.make(options.toolUseID),
+      questions: asked.questions.map(({ multiSelect: many = false, options, question }) => {
+        // Claude finds an answer by the text of its question.
+        return { id: question, text: question, options, many, open: true, secret: false }
+      }),
+    },
+    answer: (answer) => {
+      if (typeof answer === 'string')
+        return { behavior: 'deny', message: 'The user skipped these questions. Use your own judgement.' }
+      const answers = Object.fromEntries(Object.entries(answer).map(([id, given]) => [id, given.join(', ')]))
+      return { behavior: 'allow', updatedInput: { ...input, answers } }
+    },
   }
 }

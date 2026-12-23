@@ -1,5 +1,6 @@
 import { Option, Schema } from 'effect'
 import {
+  type Answer,
   type Approval,
   ApprovalId,
   type Decision,
@@ -78,8 +79,9 @@ const blocksToText = (blocks: ReadonlyArray<unknown>) =>
 const contentOf = (item: CodexItem): ItemContent => {
   switch (item.type) {
     case 'agentMessage':
-    case 'plan':
       return { _tag: 'AgentMessage', text: item.text }
+    case 'plan':
+      return { _tag: 'Proposal', text: item.text }
     case 'reasoning':
       return { _tag: 'Reasoning', text: item.summary.join('\n\n') }
     case 'commandExecution':
@@ -186,12 +188,25 @@ const Elicitation = Struct({
 const ToolCall = Struct({ codex_approval_kind: Literal('mcp_tool_call'), tool_params: Schema.Unknown })
 const isToolCall = Schema.is(ToolCall)
 
+const UserInput = Struct({
+  questions: Schema.Array(
+    Struct({
+      id: Str,
+      question: Str,
+      isOther: Schema.Boolean,
+      isSecret: Schema.Boolean,
+      options: nullable(Schema.Array(Struct({ label: Str, description: Str }))),
+    }),
+  ),
+})
+
+type Action = Extract<Approval, { _tag: 'Action' }>
 export type FileChanges = Extract<ItemContent, { _tag: 'FileChange' }>['changes']
 
 export interface Ask {
   readonly _tag: 'Ask'
   readonly approval: Approval
-  readonly answer: (decision: Decision) => Reply
+  readonly answer: (answer: Answer) => Reply
 }
 /** Codex waits for an answer to every request, so one we can't show gets a safe refusal right away. */
 export interface Refuse {
@@ -217,10 +232,14 @@ export const translateRequest = (
   changes: ReadonlyMap<ItemId, FileChanges>,
 ): Ask | Refuse => {
   const ask = (
-    approval: Pick<Approval, 'title' | 'detail' | 'reason'>,
-    answer: Ask['answer'],
-    options: Approval['options'] = ['accept', 'acceptForSession', 'decline'],
-  ): Ask => ({ _tag: 'Ask', approval: { id: ApprovalId.make(String(id)), options, ...approval }, answer })
+    approval: Pick<Action, 'title' | 'detail' | 'reason'>,
+    answer: (decision: Decision) => Reply,
+    options: Action['options'] = ['accept', 'acceptForSession', 'decline'],
+  ): Ask => ({
+    _tag: 'Ask',
+    approval: { _tag: 'Action', id: ApprovalId.make(String(id)), options, ...approval },
+    answer: (given) => answer(typeof given === 'string' ? given : 'decline'),
+  })
 
   switch (method) {
     case 'item/commandExecution/requestApproval':
@@ -284,7 +303,34 @@ export const translateRequest = (
         result: { permissions: {}, scope: 'turn' },
       })
     case 'item/tool/requestUserInput':
-      return refuse('Skipped a question from the agent: not supported yet.', { result: { answers: {} } })
+      return Schema.decodeUnknownOption(UserInput)(params).pipe(
+        Option.map(
+          ({ questions }): Ask => ({
+            _tag: 'Ask',
+            approval: {
+              _tag: 'Questions',
+              id: ApprovalId.make(String(id)),
+              questions: questions.map(({ id, isOther, isSecret: secret, options, question: text }) => ({
+                id,
+                text,
+                options: options ?? [],
+                many: false,
+                open: isOther || !options?.length,
+                secret,
+              })),
+            },
+            answer: (given) => ({
+              result: {
+                answers:
+                  typeof given === 'string'
+                    ? {}
+                    : Object.fromEntries(Object.entries(given).map(([id, answers]) => [id, { answers }])),
+              },
+            }),
+          }),
+        ),
+        Option.getOrElse(() => refuse('Skipped a question this app could not read.', { result: { answers: {} } })),
+      )
     default:
       return refuse(`Declined an unsupported request (${method}).`)
   }

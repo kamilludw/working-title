@@ -1,11 +1,11 @@
 import { Context, type Effect, Schema, type Scope, type Stream } from 'effect'
 import type {
   AccountStatus,
+  Answer,
   Approval,
   ApprovalId,
   Catalog,
   ContextUse,
-  Decision,
   Grant,
   Item,
   ItemId,
@@ -42,10 +42,12 @@ export interface Session {
     before: ReadonlyArray<string>,
     /** Paths of image files that belong to the message. */
     images?: ReadonlyArray<string>,
+    /** Whether the agent may only propose what to do. */
+    planning?: boolean,
   ) => Effect.Effect<void, ProviderError>
   /** Stops the turn. If the provider accepted a turn but has not started it yet, stops it as soon as it starts. */
   readonly interrupt: Effect.Effect<void, ProviderError>
-  readonly respond: (id: ApprovalId, decision: Decision) => Effect.Effect<void, ProviderError>
+  readonly respond: (id: ApprovalId, answer: Answer) => Effect.Effect<void, ProviderError>
 }
 
 /** The folder where an added account's agent keeps its login, settings and conversations. Null: the user's own. */

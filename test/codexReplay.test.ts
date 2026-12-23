@@ -42,6 +42,8 @@ const replay = (file: string) =>
     const essence = (line: string) => {
       const message = JSON.parse(line)
       const { id, method } = message
+      // Newer than the recordings.
+      if (method === 'turn/start') delete message.params.collaborationMode
       return method === undefined || method.startsWith('turn/') ? message : { id, method }
     }
     return {
@@ -172,7 +174,7 @@ const settle = Effect.forEach(Array.from({ length: 100 }), () => Effect.yieldNow
 
 const signedIn = {
   'account/read': { account: null, requiresOpenaiAuth: false },
-  'thread/start': { thread: { id: 't' } },
+  'thread/start': { thread: { id: 't' }, model: 'preset' },
 }
 
 describe('Codex edge cases', () => {
@@ -232,6 +234,7 @@ describe('Codex edge cases', () => {
       yield* push({ id: 5, method: 'mcpServer/elicitation/request', params })
       const [, event] = yield* session.events.pipe(Stream.take(2), Stream.runCollect)
       if (event?._tag !== 'ApprovalRequested') return assert.fail(`got ${event?._tag}`)
+      if (event.approval._tag !== 'Action') return assert.fail('not an action')
       assert.deepStrictEqual(event.approval.options, ['accept', 'decline'])
       assert.include(event.approval.detail, '"table": "users"')
       yield* session.respond(event.approval.id, 'accept')
@@ -276,7 +279,7 @@ describe('Codex edge cases', () => {
         })
         yield* settle
         assert.deepStrictEqual(
-          cards().map((card) => card.detail),
+          cards().map((card) => 'detail' in card && card.detail),
           ['update /etc/hosts', 'rm -rf build\n\nin /elsewhere', 'm'],
         )
         for (const { id } of cards()) yield* session.respond(id, decision)
@@ -356,7 +359,7 @@ describe('Codex edge cases', () => {
       yield* push({ method: 'turn/completed', params: { threadId: 'child', turn: { id: '9', status: 'completed' } } })
       yield* settle
       assert.deepStrictEqual(
-        cards().map((card) => [card.id, card.detail]),
+        cards().map((card) => [card.id, 'detail' in card && card.detail]),
         [
           ['1', 'add /repo/a'],
           ['2', 'add /repo/a'],
@@ -394,6 +397,59 @@ describe('Codex edge cases', () => {
       )
       assert.deepInclude(two, { model: 'sol', effort: 'ultra', serviceTier: 'priority' })
       yield* crash
+    }),
+  )
+
+  it.effect('plans when asked to, and stops planning, with the model and effort of the user', () =>
+    Effect.gen(function* () {
+      const { crash, requests, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      yield* session.sendTurn('one', UNSET, [], [], true)
+      yield* session.sendTurn('two', { ...UNSET, model: 'sol', effort: 'high' }, [])
+      const mode = (mode: string, model: string, reasoning_effort: string | null) => ({
+        mode,
+        settings: { model, reasoning_effort, developer_instructions: null },
+      })
+      assert.deepStrictEqual(
+        requests('turn/start').map(({ params }) => params?.collaborationMode),
+        [mode('plan', 'preset', null), mode('default', 'sol', 'high')],
+      )
+      yield* crash
+    }),
+  )
+
+  it.effect('asks the user, and passes on the answers or that there are none', () =>
+    Effect.gen(function* () {
+      const { push, replies, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { cards } = yield* listen(session)
+      const option = { label: '2026', description: 'Now' }
+      const questions = [
+        { id: 'year', header: 'Year', question: 'Which year?', isOther: true, isSecret: false, options: [option] },
+        { id: 'key', header: 'Key', question: 'Which key?', isOther: false, isSecret: true, options: null },
+      ]
+      yield* push(started)
+      for (const id of [1, 2])
+        yield* push({
+          id,
+          method: 'item/tool/requestUserInput',
+          params: { threadId: 't', turnId: '1', itemId: 'i', questions },
+        })
+      yield* settle
+      assert.deepStrictEqual(cards()[0], {
+        _tag: 'Questions',
+        id: ApprovalId.make('1'),
+        questions: [
+          { id: 'year', text: 'Which year?', options: [option], many: false, open: true, secret: false },
+          { id: 'key', text: 'Which key?', options: [], many: false, open: true, secret: true },
+        ],
+      })
+      yield* session.respond(ApprovalId.make('1'), { year: ['2026'], key: ['k'] })
+      yield* session.respond(ApprovalId.make('2'), 'decline')
+      assert.deepStrictEqual(replies(), [
+        { id: 1, result: { answers: { year: { answers: ['2026'] }, key: { answers: ['k'] } } } },
+        { id: 2, result: { answers: {} } },
+      ])
     }),
   )
 
@@ -574,7 +630,7 @@ describe('Codex edge cases', () => {
         'thread/start': ({ config }: typeof PARAMS) =>
           'docs' in config.mcp_servers
             ? new Error('failed to load configuration: url is not supported for stdio in `mcp_servers.docs`')
-            : { thread: { id: 't' } },
+            : { thread: { id: 't' }, model: 'preset' },
       })
       const session = yield* openSession(server, PARAMS, null, [])
       const [notice] = yield* session.events.pipe(Stream.take(1), Stream.runCollect)

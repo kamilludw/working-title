@@ -25,6 +25,7 @@ import { Threads } from '../src/backend/Threads.ts'
 import {
   AccountId,
   type AccountStatus,
+  ApprovalId,
   type Grant,
   type Item,
   ItemId,
@@ -117,13 +118,13 @@ const setup = Effect.gen(function* () {
             return conversation.id
           },
           events: Stream.fromQueue(events),
-          sendTurn: (text, settings, before, images = []) =>
+          sendTurn: (text, settings, before, images = [], planning = false) =>
             Effect.sync(() => {
-              calls.push(`turn ${[...before, text, ...images].join(' ')}`)
+              calls.push(`${planning ? 'plan ' : ''}turn ${[...before, text, ...images].join(' ')}`)
               sentWith.push(settings)
             }),
           interrupt: Effect.sync(() => void calls.push('interrupt')),
-          respond: (id, decision) => Effect.sync(() => void calls.push(`respond ${id} ${decision}`)),
+          respond: (id, answer) => Effect.sync(() => void calls.push(`respond ${id} ${JSON.stringify(answer)}`)),
         }
       }),
   })
@@ -285,6 +286,56 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('keeps answers, but no secrets, and only plans until it is told not to', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.setPlanning(id, true)
+      yield* first.threads.sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      assert.include(calls, 'plan turn a')
+      assert.include((yield* Effect.flip(first.threads.setPlanning(id, false))).message, 'still working')
+      const question = { text: 'Which?', options: [], many: false, open: true, secret: false }
+      const questions = [
+        { ...question, id: 'x' },
+        { ...question, id: 'y', secret: true },
+        { ...question, id: 'z' },
+      ]
+      const answers = { x: ['1', '2'], y: ['hunter2'] }
+      for (const n of ['1', '2']) {
+        const approval = { _tag: 'Questions', id: ApprovalId.make(n), questions } as const
+        yield* emit({ _tag: 'ApprovalRequested', approval })
+        yield* stateIs(first.threads, id, 'AwaitingApproval')
+        yield* first.threads.respond(id, approval.id, n === '1' ? answers : 'decline')
+        yield* stateIs(first.threads, id, 'Running')
+      }
+      assert.include(calls, `respond 1 ${JSON.stringify(answers)}`)
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(first.threads, id, 'Idle')
+      yield* first.quit
+
+      const { threads } = yield* launch
+      const items = (yield* snapshot(threads, id)).items.filter(({ content }) => content._tag === 'Answers')
+      assert.deepStrictEqual(
+        items.map(({ content, status }) => [
+          status,
+          content._tag === 'Answers' && content.answers.map(({ answer }) => answer),
+        ]),
+        [
+          ['completed', ['1, 2', '••••', null]],
+          ['declined', [null, null, null]],
+        ],
+      )
+      assert.isTrue((yield* threadOf(threads, id))?.planning)
+      yield* threads.setPlanning(id, false)
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      assert.include(calls, 'turn b')
+    }),
+  )
+
   it.live('answers an approval once and clears it when the turn ends', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, ready } = yield* setup
@@ -293,7 +344,7 @@ describe('Threads', () => {
       const id = yield* newThread(threads, dir)
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
-      const approval = { title: 't', detail: 'd', reason: null, options: ['accept'] as const }
+      const approval = { _tag: 'Action' as const, title: 't', detail: 'd', reason: null, options: ['accept'] as const }
       const [one, two] = ['1', '2'].map((n) => ({ ...approval, id: n as never }))
       if (!one || !two) return
       yield* emit({ _tag: 'ApprovalRequested', approval: one })
@@ -374,6 +425,7 @@ describe('Threads', () => {
         'providerThreadOf',
         'account',
         'permission',
+        'planning',
         'context',
         'memorySeen',
         'worktree',
@@ -901,7 +953,9 @@ describe('Threads', () => {
       yield* first.quit
       const old = new DatabaseSync(join(dir, 'data.db'))
       old.exec('ALTER TABLE threads DROP COLUMN account; DROP TABLE accounts')
-      old.exec('ALTER TABLE threads DROP COLUMN permission; ALTER TABLE threads DROP COLUMN context')
+      old.exec(
+        'ALTER TABLE threads DROP COLUMN permission; ALTER TABLE threads DROP COLUMN planning; ALTER TABLE threads DROP COLUMN context',
+      )
       old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
       old.exec('ALTER TABLE projects DROP COLUMN setup')

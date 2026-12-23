@@ -31,6 +31,12 @@ const lineFor = ({ content, status }: Item): string | null => {
       return restoredText(content)
     case 'Plan':
       return `Agent’s plan:\n${content.steps.map(({ status, text }) => `- ${text} (${status})`).join('\n')}`
+    case 'Proposal':
+      return `Agent proposed:\n${content.text}`
+    case 'Answers':
+      return content.answers
+        .map(({ answer, question }) => `Agent asked: ${question}\nUser: ${answer ?? '(skipped)'}`)
+        .join('\n')
     case 'Reasoning':
     case 'Notice':
       return null

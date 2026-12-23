@@ -17,7 +17,11 @@ import { listSkills, messageInput } from './skills.ts'
 import { type Ask, type FileChanges, translateNotification, translateRequest } from './translate.ts'
 import { readUsage } from './usage.ts'
 
-const ThreadStarted = Schema.Struct({ thread: Schema.Struct({ id: Schema.String }) })
+const ThreadStarted = Schema.Struct({
+  thread: Schema.Struct({ id: Schema.String }),
+  model: Schema.String,
+  reasoningEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String }) })
 const isTurn = Schema.is(Turn)
 
@@ -51,7 +55,7 @@ export const openSession = Effect.fnUntraced(function* (
       const { [name]: _, ...mcp_servers } = config.mcp_servers
       return openThread({ ...config, mcp_servers })
     })
-  const { thread } = yield* openThread(params.config)
+  const { model, reasoningEffort = null, thread } = yield* openThread(params.config)
 
   const incoming = yield* server.subscribe(thread.id)
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly requestId: number | string }>()
@@ -59,6 +63,8 @@ export const openSession = Effect.fnUntraced(function* (
   let turnId: string | null = null
   let stopWanted = false
   let introduced = false
+  /** Codex keeps the mode for later turns. That of an old conversation is unknown. */
+  let mayPlan = resume !== null
   /** From sending a message until its turn ends. */
   let open = false
 
@@ -79,7 +85,7 @@ export const openSession = Effect.fnUntraced(function* (
       yield* server.reply(message.id, outcome.answer('decline'))
       return {
         _tag: 'Notice',
-        text: `Declined a request from a subagent that outlived its turn. ${outcome.approval.title}`,
+        text: `Declined a request from a subagent that outlived its turn. ${outcome.approval._tag === 'Action' ? outcome.approval.title : ''}`,
       } satisfies ProviderEvent
     }
     asks.set(outcome.approval.id, { ask: outcome, requestId: message.id })
@@ -137,7 +143,7 @@ export const openSession = Effect.fnUntraced(function* (
         ),
       ),
     ),
-    sendTurn: (text, settings, before, images = []) =>
+    sendTurn: (text, settings, before, images = [], planning = false) =>
       Effect.gen(function* () {
         stopWanted = false
         const input = [
@@ -146,9 +152,21 @@ export const openSession = Effect.fnUntraced(function* (
           // A blank text says nothing, and Codex refuses an empty one.
           ...(text.trim() === '' ? [] : yield* messageInput(server, params.cwd, text)),
         ]
+        const mode = (planning || mayPlan) && {
+          collaborationMode: {
+            mode: planning ? 'plan' : 'default',
+            // These win from the ones beside it.
+            settings: {
+              model: settings.model ?? model,
+              reasoning_effort: settings.effort ?? reasoningEffort,
+              developer_instructions: null,
+            },
+          },
+        }
+        mayPlan ||= planning
         open = true
         yield* server
-          .request('turn/start', { threadId: thread.id, input, ...turnSettings(settings) }, Schema.Unknown)
+          .request('turn/start', { threadId: thread.id, input, ...turnSettings(settings), ...mode }, Schema.Unknown)
           .pipe(Effect.tapError(() => Effect.sync(() => (open = false))))
         introduced = true
       }),
@@ -157,12 +175,12 @@ export const openSession = Effect.fnUntraced(function* (
       stopWanted = true
       return Effect.void
     }),
-    respond: (id, decision) =>
+    respond: (id, answer) =>
       Effect.suspend(() => {
         const waiting = asks.get(id)
         if (!waiting) return Effect.void
         asks.delete(id)
-        return server.reply(waiting.requestId, waiting.ask.answer(decision))
+        return server.reply(waiting.requestId, waiting.ask.answer(answer))
       }),
   } satisfies Session
 })

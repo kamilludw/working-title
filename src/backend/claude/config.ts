@@ -49,8 +49,8 @@ export const queryOptions = (input: {
     permissionMode: MODES[input.permission],
     // Only then: a project's subagents could otherwise ask for that mode too.
     ...(input.permission === 'full' && { allowDangerouslySkipPermissions: true }),
-    // The app can't show these yet. Without them Claude asks and plans in plain text.
-    disallowedTools: ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'],
+    // Whether to plan first is the user's choice.
+    disallowedTools: ['EnterPlanMode'],
     includePartialMessages: true,
     systemPrompt: { type: 'preset', preset: 'claude_code', append: input.context.instructions },
     additionalDirectories: [input.bridge],

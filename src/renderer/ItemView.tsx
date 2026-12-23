@@ -134,6 +134,25 @@ const ItemView = ({
       return <p className="whitespace-pre-wrap text-muted">{content.text}</p>
     case 'Plan':
       return <PlanView steps={content.steps} />
+    case 'Proposal':
+      return (
+        <section aria-label="Proposed plan" className="rounded-lg border border-line px-4 py-3">
+          <Said item={item} text={content.text}>
+            <Prose text={content.text} />
+          </Said>
+        </section>
+      )
+    case 'Answers':
+      return (
+        <dl className="space-y-1">
+          {content.answers.map(({ answer, question }) => (
+            <div key={question}>
+              <dt className="text-muted">{question}</dt>
+              <dd className={answer === null ? 'text-muted' : 'wrap-anywhere'}>{answer ?? 'Skipped'}</dd>
+            </div>
+          ))}
+        </dl>
+      )
     case 'Notice':
       return (
         <p className={`whitespace-pre-wrap wrap-anywhere ${status === 'failed' ? 'text-bad' : 'text-muted'}`}>

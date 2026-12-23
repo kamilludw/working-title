@@ -4,9 +4,9 @@ import {
   Account,
   AccountId,
   AccountStatus,
+  Answer,
   ApprovalId,
   Catalog,
-  Decision,
   Grant,
   HostedProvider,
   ImageId,
@@ -55,6 +55,7 @@ export const BackendRpc = RpcGroup.make(
     payload: { threadId: ThreadId, accountId: AccountId, settings: Settings },
     error: Rejected,
   }),
+  Rpc.make('SetPlanning', { payload: { threadId: ThreadId, planning: Schema.Boolean }, error: Rejected }),
   Rpc.make('SetPermission', { payload: { threadId: ThreadId, permission: Permission }, error: Rejected }),
   Rpc.make('ReadProjectContext', { payload: { projectId: ProjectId }, success: ProjectContext, error: Rejected }),
   Rpc.make('ListModels', {
@@ -82,7 +83,7 @@ export const BackendRpc = RpcGroup.make(
   Rpc.make('ReadImage', { payload: { threadId: ThreadId, id: ImageId }, success: Schema.String, error: Rejected }),
   Rpc.make('Interrupt', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('Respond', {
-    payload: { threadId: ThreadId, approvalId: ApprovalId, decision: Decision },
+    payload: { threadId: ThreadId, approvalId: ApprovalId, answer: Answer },
     error: Rejected,
   }),
   Rpc.make('AddAccount', { payload: { provider: HostedProvider }, success: Account, error: Rejected }),

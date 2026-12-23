@@ -1,8 +1,10 @@
-import { useAtomValue } from '@effect/atom-react'
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useRef, useState } from 'react'
 import {
   type Account,
+  type Answer,
   type Approval,
   type ApprovalId,
   accountLabel,
@@ -22,8 +24,10 @@ import { IconButton } from './Icon.tsx'
 import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
+import { QuestionCard } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
+import { draftsAtom, openedAtom } from './ui.ts'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
 const DECISIONS: Record<Decision, string> = {
@@ -33,7 +37,7 @@ const DECISIONS: Record<Decision, string> = {
 }
 
 const ApprovalCard = (props: {
-  readonly approval: Approval
+  readonly approval: Extract<Approval, { _tag: 'Action' }>
   readonly onDecide: (decision: Decision) => Promise<boolean>
 }) => {
   const { approval } = props
@@ -80,9 +84,11 @@ export const ThreadView = ({
   const input = useRef<HTMLTextAreaElement>(null)
   // Shown at once: this is the only place that changes it.
   const [chosen, setChosen] = useState<Partial<
-    Pick<Thread, 'provider' | 'account' | 'settings' | 'permission'>
+    Pick<Thread, 'provider' | 'account' | 'settings' | 'permission' | 'planning'>
   > | null>(null)
   const [renaming, setRenaming] = useState(false)
+  const setDraft = useAtomSet(draftsAtom)
+  const setOpened = useAtomSet(openedAtom)
   const saving = useRef(Promise.resolve(true))
   const thread = { ...saved, ...chosen }
   const threadId = thread.id
@@ -96,7 +102,7 @@ export const ThreadView = ({
       ? accounts.find(({ id }) => id === thread.account)
       : undefined
 
-  const plan = transcript?.items.findLast(({ content }) => content._tag === 'Plan')
+  const steps = transcript?.items.findLast(({ content }) => content._tag === 'Plan')
   useEffect(() => input.current?.focus(), [])
 
   const save = (choice: NonNullable<typeof chosen>, request: Call) => {
@@ -120,6 +126,7 @@ export const ThreadView = ({
     )
   const permit = (permission: Permission) =>
     save({ permission }, (client) => client('SetPermission', { threadId, permission }))
+  const plan = (planning: boolean) => save({ planning }, (client) => client('SetPlanning', { threadId, planning }))
   const rename = (title: string | null) => {
     setRenaming(false)
     if (title !== null) void call((client) => client('RenameThread', { threadId, title }))
@@ -136,12 +143,34 @@ export const ThreadView = ({
     controls.current?.follow()
     return call((client) => client('SendTurn', { threadId, message, when: now ? 'now' : 'afterTurn' }))
   }
-  const respond = async (approvalId: ApprovalId, decision: Decision) => {
-    const done = await call((client) => client('Respond', { threadId, approvalId, decision }))
+  const respond = async (approvalId: ApprovalId, answer: Answer) => {
+    const done = await call((client) => client('Respond', { threadId, approvalId, answer }))
     // The button that had the focus is gone now.
     if (done) input.current?.focus()
     return done
   }
+
+  const last = transcript?.items.findLast(({ content }) => ['UserMessage', 'Proposal'].includes(content._tag))?.content
+  const proposal = thread.planning && last?._tag === 'Proposal' ? last.text : null
+  const build = async () => {
+    void plan(false)
+    await send({ text: 'Go ahead with this plan.', images: [] }, false)
+    input.current?.focus()
+  }
+  const buildElsewhere = (proposal: string) =>
+    call((client) =>
+      (thread.worktree
+        ? client('CreateThreadIn', { projectId: thread.projectId, path: thread.worktree.path })
+        : client('CreateThread', { projectId: thread.projectId })
+      ).pipe(
+        Effect.tap(({ id }) =>
+          Effect.sync(() => {
+            setDraft({ id, message: { text: `Carry out this plan:\n\n${proposal}`, images: [] } })
+            setOpened(id)
+          }),
+        ),
+      ),
+    )
 
   return (
     <>
@@ -166,18 +195,22 @@ export const ThreadView = ({
         onFound={() => input.current?.focus()}
       >
         {AsyncResult.isFailure(result) && <p className="text-bad">Could not load this thread. Restart the app.</p>}
-        {transcript?.approvals.map((approval) => (
-          <ApprovalCard key={approval.id} approval={approval} onDecide={(decision) => respond(approval.id, decision)} />
-        ))}
+        {transcript?.approvals.map((approval) =>
+          approval._tag === 'Questions' ? (
+            <QuestionCard key={approval.id} approval={approval} onAnswer={(answer) => respond(approval.id, answer)} />
+          ) : (
+            <ApprovalCard key={approval.id} approval={approval} onDecide={(answer) => respond(approval.id, answer)} />
+          ),
+        )}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
           <p role="status" className="text-muted">
             {thread.state._tag === 'Starting' ? `Starting ${agent}…` : 'Working…'}
           </p>
         )}
       </Transcript>
-      {active && plan?.status === 'running' && plan.content._tag === 'Plan' && plan.content.steps.length > 0 && (
+      {active && steps?.status === 'running' && steps.content._tag === 'Plan' && steps.content.steps.length > 0 && (
         <div className="mx-auto w-full max-w-3xl px-5 pb-2">
-          <PlanView steps={plan.content.steps} />
+          <PlanView steps={steps.content.steps} />
         </div>
       )}
       {newcomer && (
@@ -186,6 +219,22 @@ export const ThreadView = ({
         </p>
       )}
       <GoneFolder thread={thread} call={call} />
+      {proposal !== null && !active && (
+        <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-5 pb-2">
+          <button type="button" className="rounded bg-accent px-3 py-1 text-bg" onClick={() => void build()}>
+            Build it
+          </button>
+          <button
+            type="button"
+            title="Puts the plan in the message box of a new chat, for any agent"
+            className="rounded border border-line px-3 py-1 hover:bg-panel"
+            onClick={() => void buildElsewhere(proposal)}
+          >
+            In a new chat
+          </button>
+          <span className="text-xs text-muted">or say what to change</span>
+        </div>
+      )}
       <Composer
         input={input}
         thread={thread}
@@ -194,8 +243,16 @@ export const ThreadView = ({
         call={call}
         onSend={send}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
+        onPlanning={plan}
       />
-      <AgentPicker thread={thread} accounts={accounts} disabled={active} onChange={configure} onPermission={permit}>
+      <AgentPicker
+        thread={thread}
+        accounts={accounts}
+        disabled={active}
+        onChange={configure}
+        onPermission={permit}
+        onPlanning={plan}
+      >
         <WherePicker
           thread={thread}
           call={call}

@@ -52,6 +52,7 @@ export const Composer = (props: {
   /** `now` doesn't wait for the turn to end. */
   readonly onSend: (message: Message, now: boolean) => Promise<boolean>
   readonly onStop: () => void
+  readonly onPlanning: (planning: boolean) => void
 }) => {
   const { active, call, input, thread } = props
   const { id: threadId, projectId, provider, queue } = thread
@@ -188,6 +189,9 @@ export const Composer = (props: {
     } else if (key === 'ArrowUp' && metaKey && text === '' && images.length === 0) {
       event.preventDefault()
       editLatest()
+    } else if (key === 'Tab' && event.shiftKey && !active && !event.repeat) {
+      event.preventDefault()
+      props.onPlanning(!thread.planning)
     } else if (key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       // An Enter held down from elsewhere, say after renaming the thread, must not send the draft.

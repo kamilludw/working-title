@@ -11,14 +11,15 @@ import {
   type PlanStep,
   PROVIDER_NAMES,
   type Provider,
+  type Question,
   UNSET,
 } from '../shared/domain.ts'
 import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
- * what the message was sent with, `write name` writes itself to a file, `work` shows a plan and does things until interrupted. Every reply fills a fifth of the context. An added account signs in with the code `ok`.
+ * `approve` asks before running a command, `ask` has questions, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
+ * what the message was sent with, `write name` writes itself to a file, `work` shows a plan and does things until interrupted. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`.
  */
 const HOUR = 3_600_000
 /** Each one adds a percent to the usage. */
@@ -101,12 +102,17 @@ const driver = (provider: Provider): ProviderDriver => ({
       return {
         providerThreadId: resume ?? 'fake-thread',
         events: Stream.fromQueue(events),
-        sendTurn: (message, settings, before, images = []) =>
+        sendTurn: (message, settings, before, images = [], planning = false) =>
           Effect.gen(function* () {
             turn++
             turns++
             const text = [...before, message, ...(images.length > 0 ? [`[images: ${images.length}]`] : [])].join('\n\n')
             yield* emit({ _tag: 'TurnStarted' })
+            if (planning) {
+              const content = { _tag: 'Proposal', text: `## Plan\n1. ${text}\n2. Test it` } as const
+              yield* emit({ _tag: 'ItemUpdated', item: { id: id('proposal'), status: 'completed', content } })
+              return yield* finish('What do you think?')
+            }
             switch (text.split(' ', 1)[0]) {
               case 'wait':
                 return
@@ -123,6 +129,11 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'crash':
                 yield* Queue.fail(events, new ProviderError({ message: 'The fake agent crashed.' }))
                 return
+              case 'ask':
+                return yield* emit({
+                  _tag: 'ApprovalRequested',
+                  approval: { _tag: 'Questions', id: ApprovalId.make(`questions-${turn}`), questions: QUESTIONS },
+                })
               case 'approve':
                 command = {
                   id: id('command'),
@@ -134,6 +145,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                   {
                     _tag: 'ApprovalRequested',
                     approval: {
+                      _tag: 'Action',
                       id: ApprovalId.make(`approval-${turn}`),
                       title: 'Run this command?',
                       detail: 'make test',
@@ -150,6 +162,8 @@ const driver = (provider: Provider): ProviderDriver => ({
         interrupt: Effect.asVoid(emit({ _tag: 'TurnEnded', failure: null })),
         respond: (_, decision) =>
           Effect.gen(function* () {
+            if (command.content._tag === 'Command' && command.content.command === '')
+              return yield* finish(`You said ${JSON.stringify(decision)}`)
             const declined = decision === 'decline'
             yield* emit({
               _tag: 'ItemUpdated',
@@ -164,6 +178,28 @@ const driver = (provider: Provider): ProviderDriver => ({
       } satisfies Session
     }),
 })
+
+const QUESTIONS: ReadonlyArray<Question> = [
+  {
+    id: 'db',
+    text: 'Which database?',
+    options: [
+      { label: 'SQLite', description: 'One file, nothing to run.' },
+      { label: 'Postgres', description: '' },
+    ],
+    many: false,
+    open: true,
+    secret: false,
+  },
+  {
+    id: 'parts',
+    text: 'Which parts first?',
+    options: ['API', 'UI', 'Docs'].map((label) => ({ label, description: '' })),
+    many: true,
+    open: true,
+    secret: false,
+  },
+]
 
 /** A bit of everything that a transcript can hold. The plan goes on where it was. */
 const work = (id: (name: string) => ItemId) => {

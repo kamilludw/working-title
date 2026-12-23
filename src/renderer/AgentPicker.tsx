@@ -34,6 +34,7 @@ export const AgentPicker = ({
   disabled,
   onChange,
   onPermission,
+  onPlanning,
   children,
 }: {
   readonly thread: Thread
@@ -41,10 +42,11 @@ export const AgentPicker = ({
   readonly disabled: boolean
   readonly onChange: (account: Account, settings: Settings) => void
   readonly onPermission: (permission: Permission) => void
+  readonly onPlanning: (planning: boolean) => void
   /** At the start of the row. */
   readonly children?: ReactNode
 }) => {
-  const { permission, projectId, provider, settings } = thread
+  const { permission, planning, projectId, provider, settings } = thread
   // After a switch the next message starts a new conversation.
   const context = thread.providerThreadOf === thread.account ? thread.context : null
   const account = accounts.find(({ id }) => id === thread.account)
@@ -146,6 +148,13 @@ export const AgentPicker = ({
           onChange={(on) => set({ ultracode: on })}
         />
       )}
+      <Switch
+        label="Plan first"
+        title="Proposes what to do, and changes nothing yet (⇧Tab)"
+        checked={planning}
+        disabled={disabled}
+        onChange={onPlanning}
+      />
       <span
         className={`relative flex items-center has-enabled:hover:text-text ${permission === 'full' ? 'text-warn' : ''}`}
         title={PERMISSIONS[permission].title}

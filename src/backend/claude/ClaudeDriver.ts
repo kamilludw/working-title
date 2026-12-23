@@ -19,7 +19,7 @@ import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
 import { linkSkills } from './skills.ts'
-import { type Ask, makeConversation, translateAsk } from './translate.ts'
+import { type Ask, makeConversation, PLAN_SHOWN, proposalOf, translateAsk } from './translate.ts'
 import { readUsage } from './usage.ts'
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -33,7 +33,8 @@ export const openSession = Effect.fnUntraced(function* (
 ) {
   const scope = yield* Effect.scope
   const sessionId = resume ?? randomUUID()
-  const conversation = makeConversation(sessionId, Object.keys(options.mcpServers ?? {}))
+  const plansDir = join(options.env?.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'plans')
+  const conversation = makeConversation(sessionId, Object.keys(options.mcpServers ?? {}), plansDir)
   const failed = (error: unknown) => {
     const message = messageOf(error).replace(/^Claude Code returned an error result: /, '')
     // By itself an exit code says nothing.
@@ -55,6 +56,11 @@ export const openSession = Effect.fnUntraced(function* (
       spawnClaudeCodeProcess: launcher.spawn,
       canUseTool: (name, toolInput, details) =>
         new Promise((resolve) => {
+          const proposal = proposalOf(name, toolInput, details.toolUseID)
+          if (proposal) {
+            emit([proposal])
+            return resolve(PLAN_SHOWN)
+          }
           const ask = translateAsk(name, toolInput, details, options.cwd)
           const { id } = ask.approval
           asks.set(id, { ask, resolve })
@@ -74,6 +80,7 @@ export const openSession = Effect.fnUntraced(function* (
   let sent = false
   let stopWanted = false
   let applied = JSON.stringify(flagSettings(UNSET))
+  let isPlanning = false
   const stop = Effect.tryPromise(() => claude.interrupt()).pipe(
     // A Claude that is gone has nothing left to stop, and the event stream reports it.
     Effect.ignore,
@@ -113,7 +120,7 @@ export const openSession = Effect.fnUntraced(function* (
       return conversation.sessionId()
     },
     events: Stream.fromQueue(events),
-    sendTurn: (text, settings, before, images = []) =>
+    sendTurn: (text, settings, before, images = [], planning = false) =>
       Effect.gen(function* () {
         const flags = flagSettings(settings)
         if (JSON.stringify(flags) !== applied) {
@@ -124,6 +131,16 @@ export const openSession = Effect.fnUntraced(function* (
             }),
           )
           applied = JSON.stringify(flags)
+        }
+        if (planning !== isPlanning) {
+          const mode = planning ? 'plan' : (options.permissionMode ?? 'default')
+          yield* Effect.tryPromise({ try: () => claude.setPermissionMode(mode), catch: failed }).pipe(
+            Effect.timeoutOrElse({
+              duration: '10 seconds',
+              orElse: () => new ProviderError({ message: 'Claude did not change its mode in time.' }),
+            }),
+          )
+          isPlanning = planning
         }
         // The user may have installed the skill after this session started.
         if (text.startsWith('/'))
@@ -154,13 +171,13 @@ export const openSession = Effect.fnUntraced(function* (
       stopWanted = sent || conversation.isOpen()
       return conversation.isOpen() ? stop : Effect.void
     }),
-    respond: (id, decision) =>
+    respond: (id, answer) =>
       Effect.sync(() => {
         const waiting = asks.get(id)
         if (!waiting) return
         asks.delete(id)
-        waiting.resolve(waiting.ask.answer(decision))
-        if (decision === 'decline') conversation.declined(id)
+        waiting.resolve(waiting.ask.answer(answer))
+        if (answer === 'decline') conversation.declined(id)
         emit([{ _tag: 'ApprovalResolved', id }])
       }),
   } satisfies Session
