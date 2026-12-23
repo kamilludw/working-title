@@ -41,4 +41,5 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Sidebar that fits | As wide as its longest name, up to 40% | No cut-off names, nothing to drag | |
 | Workbench | Panels next to the chat for changes, files and the pull request, and a terminal below. They can fill the window | Review and fix without leaving the app | One chat, one place: every panel works in the folder of the open chat |
 | Command palette | ⌘K finds commands, chats and projects | Hands stay on the keyboard | One list for everything beats many menus |
+| A real app | `pnpm run package` makes `Hearthside.app` | Start it like any other app, without a terminal | Signed for this Mac only: notarising needs a paid Apple account |
 | Picks up where you were | The open chat, its panels and unsent messages are back after a restart | No lost thoughts | |

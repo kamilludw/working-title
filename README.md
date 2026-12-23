@@ -4,7 +4,7 @@ A minimal IDE for agentic dev, built with Electron, TypeScript and Effect. One w
 
 ## Run
 
-Status: early v1. Claude and Codex threads, macOS, not packaged.
+Status: early v1. Claude and Codex threads, macOS.
 
 Needs Node 24, pnpm and a signed-in Claude or Codex (the CLI, or the Claude / ChatGPT desktop app).
 
@@ -12,6 +12,8 @@ Needs Node 24, pnpm and a signed-in Claude or Codex (the CLI, or the Claude / Ch
 pnpm install
 pnpm dev
 ```
+
+`pnpm run package` makes `dist/mac-arm64/Hearthside.app`, which you can move to Applications. It is signed for this Mac only, and uses the same data as `pnpm dev`, so run one at a time.
 
 Checks: `pnpm check`, then `pnpm test:e2e`. `HEARTHSIDE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
 
