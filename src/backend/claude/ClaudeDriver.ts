@@ -1,19 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { type Options, type PermissionResult, query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk/core'
-import { Effect, Queue, Stream } from 'effect'
-import type { ChildProcessSpawner } from 'effect/process'
+import { Context, Effect, Queue, Stream } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, UNSET } from '../../shared/domain.ts'
-import type { AgentProcesses } from '../AgentProcesses.ts'
-import { type ProviderDriver, ProviderError, type ProviderEvent, type Session } from '../Driver.ts'
+import { AgentProcesses } from '../AgentProcesses.ts'
+import { type Home, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from '../Driver.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
+import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import { queryOptions, resolveServers } from './config.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
-import { requireSignIn } from './signIn.ts'
+import { readStatus, requireSignIn, signOut } from './signIn.ts'
 import { linkSkills } from './skills.ts'
 import { type Ask, makeConversation, translateAsk } from './translate.ts'
 
@@ -148,20 +149,36 @@ export const openSession = Effect.fnUntraced(function* (
 export const make = (bridges: string) =>
   Effect.gen(function* () {
     const env = yield* LoginEnv
-    const services = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>()
+    // Not the scope this is made in, or every process would live as long as the app.
+    const services = Context.pick(
+      ChildProcessSpawner.ChildProcessSpawner,
+      AgentProcesses,
+    )(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>())
 
-    const start = Effect.fn('ClaudeDriver.start')(function* ({ cwd, resume }: Parameters<ProviderDriver['start']>[0]) {
+    const envOf = (home: Home) => ({
+      ...agentEnv(env, []),
+      // Never the user's own folder: Claude looks for another login as soon as the first of these is set. The second
+      // holds logins that all accounts would share.
+      ...(home !== null && { CLAUDE_CONFIG_DIR: home, ANTHROPIC_CONFIG_DIR: join(home, 'anthropic') }),
+    })
+
+    const start = Effect.fn('ClaudeDriver.start')(function* ({
+      cwd,
+      home,
+      resume,
+    }: Parameters<ProviderDriver['start']>[0]) {
       const binary = yield* locate(CLAUDE, env)
       const context = yield* SharedContext.load(cwd)
       const mcp = resolveServers(context.mcpServers, env)
-      const bridge = join(bridges, SharedContext.memoryKey(cwd))
+      const bridge = join(bridges, SharedContext.memoryKey(cwd) + (home === null ? '' : `-${basename(home)}`))
+      const claudeHome = home ?? env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')
       const skipped = yield* Effect.tryPromise({
-        try: () => linkSkills({ bridge, cwd, home: homedir() }),
+        try: () => linkSkills({ bridge, cwd, home: homedir(), claudeHome }),
         catch: (error) => new ProviderError({ message: `Could not link the shared skills: ${messageOf(error)}` }),
       })
       const options = {
         ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers }),
-        env: agentEnv(env, []),
+        env: envOf(home),
         pathToClaudeCodeExecutable: binary,
       }
       const notices = [...mcp.notices, ...skipped]
@@ -178,13 +195,33 @@ export const make = (bridges: string) =>
         ),
       )
     })
-    const models = Effect.fn('ClaudeDriver.models')(function* (cwd: string) {
+    const models = Effect.fn('ClaudeDriver.models')(function* (cwd: string, home: Home) {
       const binary = yield* locate(CLAUDE, env)
       const launcher = yield* makeLauncher
-      return yield* listModels({ cwd, env: agentEnv(env, []), pathToClaudeCodeExecutable: binary }, launcher)
+      return yield* listModels({ cwd, env: envOf(home), pathToClaudeCodeExecutable: binary }, launcher)
     }, Effect.scoped)
     return {
       start: (config) => Effect.provideContext(start(config), services),
-      models: (cwd) => Effect.provideContext(models(cwd), services),
+      models: (cwd, home) => Effect.provideContext(models(cwd, home), services),
+      status: (home) =>
+        locate(CLAUDE, env).pipe(
+          Effect.flatMap((binary) => readStatus(binary, envOf(home))),
+          Effect.provideContext(services),
+        ),
+      signIn: (home, codes) =>
+        Stream.unwrap(
+          Effect.map(locate(CLAUDE, env), (binary) =>
+            runSignIn(
+              CLAUDE.name,
+              { binary, args: ['auth', 'login', '--claudeai'], cwd: home, env: envOf(home) },
+              codes,
+            ),
+          ),
+        ).pipe(Stream.provideContext(services)),
+      signOut: (home) =>
+        locate(CLAUDE, env).pipe(
+          Effect.flatMap((binary) => signOut(binary, envOf(home))),
+          Effect.provideContext(services),
+        ),
     } satisfies ProviderDriver
   })

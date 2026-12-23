@@ -1,14 +1,41 @@
+import { existsSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Effect, Layer, Queue, Stream } from 'effect'
-import { ApprovalId, type Catalog, type Item, ItemId, type Provider, UNSET } from '../shared/domain.ts'
-import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
+import { ApprovalId, type Catalog, type Item, ItemId, PROVIDER_NAMES, type Provider, UNSET } from '../shared/domain.ts'
+import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `wait` runs until interrupted, `crash` kills the provider, `settings` shows
- * what the message was sent with.
+ * what the message was sent with. An added account signs in with the code `ok`.
  */
+const loginOf = (home: string) => join(home, 'login')
+const isSignedIn = (home: Home) => home === null || existsSync(loginOf(home))
 const driver = (provider: Provider): ProviderDriver => ({
-  models: () => Effect.succeed(CATALOGS[provider]),
+  status: (home) =>
+    Effect.sync(() =>
+      isSignedIn(home)
+        ? { _tag: 'SignedIn', as: home === null ? 'me@home.example' : 'me@work.example' }
+        : { _tag: 'SignedOut' },
+    ),
+  signIn: (home, codes) =>
+    Stream.concat(
+      Stream.succeed({ _tag: 'Link', url: 'https://example.com/sign-in' } as const),
+      codes.pipe(
+        Stream.takeUntil((code) => code === 'ok'),
+        Stream.filter((code) => {
+          if (code === 'ok') writeFileSync(loginOf(home), '')
+          return code !== 'ok'
+        }),
+        Stream.map((code) => ({ _tag: 'CodeRejected', reason: `${code} is not the code.` }) as const),
+      ),
+    ),
+  signOut: (home) => Effect.promise(() => rm(loginOf(home))),
+  models: (_, home) =>
+    isSignedIn(home)
+      ? Effect.succeed(CATALOGS[provider])
+      : new ProviderError({ message: `${PROVIDER_NAMES[provider]} is not signed in. Sign in under Settings.` }),
   start: ({ resume }) =>
     Effect.gen(function* () {
       const events = yield* Queue.make<ProviderEvent, ProviderError>()

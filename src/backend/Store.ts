@@ -1,7 +1,18 @@
 import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { Item, Project, ProjectId, Provider, Settings, ThreadId, UNSET } from '../shared/domain.ts'
+import {
+  Account,
+  AccountId,
+  Item,
+  NOBODY,
+  Project,
+  ProjectId,
+  Provider,
+  Settings,
+  ThreadId,
+  UNSET,
+} from '../shared/domain.ts'
 
 const ThreadRow = Schema.Struct({
   id: ThreadId,
@@ -9,12 +20,14 @@ const ThreadRow = Schema.Struct({
   provider: Provider,
   title: Schema.String,
   settings: Schema.fromJsonString(Settings),
-  /** The agent's own conversation, and which agent that is: not `provider` until the first turn after a switch. */
+  account: AccountId,
+  /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
-  providerThreadOf: Schema.NullOr(Provider),
+  providerThreadOf: Schema.NullOr(AccountId),
 })
 export type ThreadRow = typeof ThreadRow.Type
 
+const decodeAccounts = Schema.decodeUnknownEffect(Schema.Array(Account))
 const decodeProjects = Schema.decodeUnknownEffect(Schema.Array(Project))
 const decodeThreads = Schema.decodeUnknownEffect(Schema.Array(ThreadRow))
 const encodeThread = Schema.encodeEffect(ThreadRow)
@@ -47,12 +60,30 @@ const migrations = SqliteMigrator.fromRecord({
     yield* sql`ALTER TABLE threads ADD COLUMN providerThreadOf TEXT`
     yield* sql`UPDATE threads SET providerThreadOf = provider WHERE providerThreadId IS NOT NULL`
   }),
+  '0004_accounts': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // At most two for each agent.
+    yield* sql`CREATE TABLE accounts (
+      id TEXT PRIMARY KEY, provider TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, UNIQUE (provider, kind)
+    )`
+    // Named after their agents, so that `providerThreadOf` stays right.
+    yield* sql`INSERT INTO accounts VALUES
+      ('codex', 'codex', 'own', 'Personal'), ('claude', 'claude', 'own', 'Personal')`
+    yield* sql`ALTER TABLE threads ADD COLUMN account TEXT NOT NULL DEFAULT 'codex'`
+    yield* sql`UPDATE threads SET account = provider`
+  }),
 })
 
 /** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */
 export class Store extends Context.Service<
   Store,
   {
+    readonly accounts: Effect.Effect<ReadonlyArray<Account>>
+    readonly addAccount: (account: Account) => Effect.Effect<void>
+    readonly renameAccount: (id: AccountId, name: string) => Effect.Effect<void>
+    /** Forgets the conversations its agent has, so that its next login never continues them. */
+    readonly disown: (id: AccountId) => Effect.Effect<void>
+    readonly deleteAccount: (id: AccountId) => Effect.Effect<void>
     readonly projects: Effect.Effect<ReadonlyArray<Project>>
     readonly threads: Effect.Effect<ReadonlyArray<ThreadRow>>
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
@@ -70,6 +101,14 @@ export class Store extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       return Store.of({
+        accounts: sql`SELECT * FROM accounts ORDER BY rowid`.pipe(Effect.flatMap(decodeAccounts), Effect.orDie),
+        addAccount: (account) => sql`INSERT INTO accounts ${sql.insert(account)}`.pipe(Effect.asVoid, Effect.orDie),
+        renameAccount: (id, name) =>
+          sql`UPDATE accounts SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
+        disown: (id) =>
+          sql`UPDATE threads SET providerThreadId = NULL, providerThreadOf = ${NOBODY}
+            WHERE providerThreadOf = ${id}`.pipe(Effect.asVoid, Effect.orDie),
+        deleteAccount: (id) => sql`DELETE FROM accounts WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         projects: sql`SELECT id, name, path FROM projects ORDER BY rowid`.pipe(
           Effect.flatMap(decodeProjects),
           Effect.orDie,

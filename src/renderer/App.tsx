@@ -4,13 +4,15 @@ import { AsyncResult } from 'effect/reactivity'
 import { useCallback, useRef, useState } from 'react'
 import type { Project, ProjectId, ThreadId, Workspace } from '../shared/domain.ts'
 import { type Call, callAtom, workspaceAtom } from './backend.ts'
+import { Settings } from './Settings.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { ThreadView } from './ThreadView.tsx'
 
 export const App = () => {
   const workspace = useAtomValue(workspaceAtom)
   const runCall = useAtomSet(callAtom, { mode: 'promiseExit' })
-  const [selected, setSelected] = useState<ThreadId | null>(null)
+  /** What the main part shows. */
+  const [opened, setOpened] = useState<ThreadId | 'settings' | null>(null)
   const drafts = useRef(new Map<ThreadId, string>())
   const [error, setError] = useState<string | null>(null)
 
@@ -27,8 +29,8 @@ export const App = () => {
   if (AsyncResult.isFailure(workspace))
     return <p className="p-10 text-bad">Lost the connection to the background process. Restart the app.</p>
   if (!AsyncResult.isSuccess(workspace)) return null
-  const { projects, threads }: Workspace = workspace.value
-  const thread = threads.find(({ id }) => id === selected)
+  const { accounts, projects, threads }: Workspace = workspace.value
+  const thread = threads.find(({ id }) => id === opened)
 
   const addProject = async () => {
     const path = await window.bridge.pickFolder()
@@ -36,7 +38,7 @@ export const App = () => {
   }
   const createThread = (projectId: ProjectId) =>
     call((client) =>
-      client('CreateThread', { projectId }).pipe(Effect.tap((created) => Effect.sync(() => setSelected(created.id)))),
+      client('CreateThread', { projectId }).pipe(Effect.tap((created) => Effect.sync(() => setOpened(created.id)))),
     )
   const deleteProject = async ({ id, name, path }: Project) =>
     (await window.bridge.confirmDelete(name, path)) &&
@@ -49,8 +51,10 @@ export const App = () => {
       <Sidebar
         projects={projects}
         threads={threads}
-        selected={selected}
-        onSelect={setSelected}
+        selected={thread?.id ?? null}
+        settingsOpen={opened === 'settings'}
+        onSelect={setOpened}
+        onOpenSettings={() => setOpened('settings')}
         onAddProject={addProject}
         onCreateThread={createThread}
         onOpenFolder={openFolder}
@@ -68,8 +72,10 @@ export const App = () => {
             </button>
           </div>
         )}
-        {thread ? (
-          <ThreadView key={thread.id} thread={thread} call={call} drafts={drafts.current} />
+        {opened === 'settings' ? (
+          <Settings accounts={accounts} call={call} />
+        ) : thread ? (
+          <ThreadView key={thread.id} thread={thread} accounts={accounts} call={call} drafts={drafts.current} />
         ) : (
           <div className="drag grid flex-1 place-items-center text-muted">
             {projects.length === 0 ? 'Add a project folder to start.' : 'Pick a thread, or start a new one.'}

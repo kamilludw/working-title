@@ -4,6 +4,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
@@ -201,6 +202,23 @@ ipcMain.handle('confirm-delete', async (event, name: string, path: string) => {
     cancelId: 1,
   })
   return response === 0
+})
+
+ipcMain.handle('confirm-remove-account', async (event, name: string) => {
+  if (!isOurs(event) || !window) return false
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: `Remove the account “${name}”?`,
+    detail: 'This signs it out here and deletes its settings and conversations. Your threads stay.',
+    buttons: ['Remove', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
+ipcMain.handle('copy', (event, text: string) => {
+  if (isOurs(event)) clipboard.writeText(text)
 })
 
 ipcMain.handle('open-folder', async (event, path: string) => {

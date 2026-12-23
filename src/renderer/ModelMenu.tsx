@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useId, useRef } from 'react'
-import { type Model, PROVIDER_NAMES, type Provider } from '../shared/domain.ts'
+import type { Account, AccountId, Model, Provider } from '../shared/domain.ts'
 import { type Family, families } from './families.ts'
 import { Icon } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -90,12 +90,18 @@ const FamilyItem = ({
 /** Family first, then its versions to the side. */
 export const ModelMenu = (props: {
   readonly provider: Provider
+  readonly account: AccountId
   readonly current: string | null
   readonly label: string
   readonly disabled: boolean
   /** `note` says why there are no models. */
-  readonly lists: Record<Provider, { readonly models: ReadonlyArray<Model>; readonly note: string | null }>
-  readonly onPick: (provider: Provider, model: Model) => void
+  readonly lists: ReadonlyArray<{
+    readonly account: Account
+    readonly name: string
+    readonly models: ReadonlyArray<Model>
+    readonly note: string | null
+  }>
+  readonly onPick: (account: Account, model: Model) => void
 }) => {
   const id = useId()
   const menu = useRef<HTMLDivElement>(null)
@@ -132,30 +138,29 @@ export const ModelMenu = (props: {
         onKeyDown={onKeyDown}
         onToggle={({ newState }) => newState === 'open' && focusCurrent()}
       >
-        {(['claude', 'codex'] as const).map((provider) => {
-          const { models, note } = props.lists[provider]
-          return (
-            // biome-ignore lint/a11y/useSemanticElements: a fieldset is for forms.
-            <div key={provider} role="group" aria-label={PROVIDER_NAMES[provider]} className="not-first:mt-2">
-              <div className="flex items-center gap-2 px-2 py-1 text-muted">
-                <ProviderIcon provider={provider} />
-                <span aria-hidden>{PROVIDER_NAMES[provider]}</span>
-              </div>
-              {families(models).map((family) => (
-                <FamilyItem
-                  key={family.name}
-                  family={family}
-                  current={provider === props.provider ? props.current : null}
-                  onPick={(model) => {
-                    menu.current?.hidePopover()
-                    props.onPick(provider, model)
-                  }}
-                />
-              ))}
-              {note !== null && <p className="max-w-60 px-2 py-1 text-muted">{note}</p>}
+        {props.lists.map(({ account, models, name, note }) => (
+          // biome-ignore lint/a11y/useSemanticElements: a fieldset is for forms.
+          <div key={account.id} role="group" aria-label={name} className="not-first:mt-2">
+            <div className="flex items-center gap-2 px-2 py-1 text-muted">
+              <ProviderIcon provider={account.provider} />
+              <span aria-hidden className="max-w-60 truncate">
+                {name}
+              </span>
             </div>
-          )
-        })}
+            {families(models).map((family) => (
+              <FamilyItem
+                key={family.name}
+                family={family}
+                current={account.id === props.account ? props.current : null}
+                onPick={(model) => {
+                  menu.current?.hidePopover()
+                  props.onPick(account, model)
+                }}
+              />
+            ))}
+            {note !== null && <p className="max-w-60 px-2 py-1 text-muted">{note}</p>}
+          </div>
+        ))}
       </div>
     </>
   )

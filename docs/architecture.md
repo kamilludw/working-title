@@ -117,7 +117,7 @@ export interface Session {
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
-- Tables: `projects`, `threads` (provider thread id), `items` (rendered transcript cache). Later: worktree, `turns`, `settings`.
+- Tables: `accounts`, `projects`, `threads` (account, provider thread id and whose it is), `items` (rendered transcript cache). Later: worktree, `turns`, `settings`.
 - The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
 - Blobs (images, large outputs) as files under app data, referenced by path.
 - Provider remains source of truth for conversation history; we store a resumable id + display cache.
@@ -138,7 +138,7 @@ export interface Session {
 - Limit: with Claude's own sandbox on, a command allowed for the session may also run outside it.
 - Codex subagents run in their own threads; `thread/read.parentThreadId` routes their requests to the parent.
 - Workspace trust gate before first run in a folder; v0 only adds trusted folders (Claude project hooks/MCP load without prompt; untrusted → `settingSources: []`).
-- Credentials: owned by each CLI. User signs in via the CLI's own flow (`claude auth login`, Codex login) run unmodified in a pty; status via `claude auth status` / Codex `account/read`. App stores no keys or tokens, never reads credential files, never sets `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `--bare` (breaks OAuth).
+- Credentials: owned by each CLI. User signs in via the CLI's own flow (`claude auth login`, Codex login) run unmodified with plain pipes; status via `claude auth status` / Codex `account/read`. App stores no keys or tokens, never reads credential files, never uses `--bare` (breaks OAuth), and sets `CLAUDE_CONFIG_DIR` / `CODEX_HOME` only for an added account (ADR 28).
 
 ## Agent lifecycle and cancellation
 - Spawn via Effect `ChildProcess` in the session `Scope`; own process group (`detached`) so close kills the tree. Codex gives its commands groups of their own and stops them on SIGTERM; after a crash or SIGKILL they survive.
@@ -200,10 +200,10 @@ flowchart LR
 - External `@path` imports (CLAUDE.md or AGENTS.md): load only if the user already approved them in a terminal session; SDK can't set the approval. Flag in UI.
 
 ### Injected per Codex thread (`codex app-server`)
-- Never set `CODEX_HOME`.
+- `CODEX_HOME` only for an added account.
 - `thread/start.developerInstructions`: `~/.agents/AGENTS.md` + memory protocol + `MEMORY.md` (first 200 lines / 25 KB, mirroring Claude).
 - `thread/start.config`: `project_doc_fallback_filenames: ["CLAUDE.md"]` (CLAUDE.md-only repos; AGENTS.md still wins per dir); `mcp_servers.<name>.*` from `mcp.json`; `features.omit_skill_descriptions: false` (descriptions listed, as in Claude); `sandbox_workspace_write.writable_roots: [<abs memory dir>]`.
-- Skills: `~/.agents/skills`, repo `.agents/skills` native. Repo `.claude/skills` → `skills/extraRoots/set` (process-wide; fine with one app-server per workspace).
+- Skills: `~/.agents/skills`, repo `.agents/skills` native. Repo `.claude/skills` → `skills/extraRoots/set` (process-wide; fine, as workspaces and accounts never share an app-server).
 
 ### Memory
 - One store per repo in Claude's format; Claude writes natively, Codex via file tools following the injected protocol (read index, write typed topic files, update index).
@@ -275,5 +275,5 @@ flowchart LR
 | Bundling `claude` / `codex` binaries | 170–337 MB per platform; use user's install |
 | Raw `claude -p` stream-json driver | rebuilds SDK control channel; same binary either way |
 | Sync generators (ruler, rulesync) | write files into repo/home; drift |
-| `CLAUDE_CONFIG_DIR` / `CODEX_HOME` for isolation | second sign-in; `~/.claude` instructions stop loading |
+| `CLAUDE_CONFIG_DIR` / `CODEX_HOME` for isolation | second sign-in; `~/.claude` instructions stop loading. Used only for added accounts |
 | Context MCP server for memory (now) | model must choose to call it; lifecycle cost; later maybe |

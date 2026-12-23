@@ -28,6 +28,8 @@ export const linkSkills = async (paths: {
   readonly bridge: string
   readonly cwd: string
   readonly home: string
+  /** Where this Claude keeps its own skills. */
+  readonly claudeHome: string
 }): Promise<ReadonlyArray<string>> => {
   const wanted = new Map<string, string>()
   const notices: Array<string> = []
@@ -35,7 +37,7 @@ export const linkSkills = async (paths: {
     for (const name of (await orNull(readdir(folder))) ?? []) {
       const skill = join(folder, name)
       if (!existsSync(join(skill, 'SKILL.md'))) continue
-      const native = await orNull(realpath(join(paths.home, '.claude/skills', name)))
+      const native = await orNull(realpath(join(paths.claudeHome, 'skills', name)))
       if (native !== null && native === (await realpath(skill))) continue
       if (wanted.has(name)) notices.push(`Skill "${name}" in ${folder} skipped: the project has one with that name.`)
       else wanted.set(name, skill)

@@ -5,6 +5,7 @@ import { Effect, Layer, ManagedRuntime } from 'effect'
 import { RpcServer } from 'effect/rpc'
 import type { MessagePortMain } from 'electron'
 import { BackendRpc } from '../shared/rpc.ts'
+import { Accounts } from './Accounts.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
 import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
@@ -37,6 +38,7 @@ const toWebPort = (port: MessagePortMain) => {
 const handlers = BackendRpc.toLayer(
   Effect.gen(function* () {
     const threads = yield* Threads
+    const accounts = yield* Accounts
     return {
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
@@ -46,11 +48,17 @@ const handlers = BackendRpc.toLayer(
       CreateThread: ({ projectId }) => threads.createThread(projectId),
       RenameThread: ({ threadId, title }) => threads.renameThread(threadId, title),
       DeleteThread: ({ threadId }) => threads.deleteThread(threadId),
-      ConfigureThread: ({ threadId, provider, settings }) => threads.configureThread(threadId, provider, settings),
-      ListModels: ({ projectId, provider }) => threads.listModels(projectId, provider),
+      ConfigureThread: ({ threadId, accountId, settings }) => threads.configureThread(threadId, accountId, settings),
+      ListModels: ({ projectId, accountId }) => threads.listModels(projectId, accountId),
       SendTurn: ({ threadId, text }) => threads.sendTurn(threadId, text),
       Interrupt: ({ threadId }) => threads.interrupt(threadId),
       Respond: ({ threadId, approvalId, decision }) => threads.respond(threadId, approvalId, decision),
+      AddAccount: ({ provider }) => accounts.add(provider),
+      RenameAccount: ({ accountId, name }) => accounts.rename(accountId, name),
+      RemoveAccount: ({ accountId }) => threads.removeAccount(accountId),
+      AccountStatus: ({ accountId }) => accounts.status(accountId),
+      SignIn: ({ accountId }) => threads.signIn(accountId),
+      SubmitCode: ({ accountId, code }) => accounts.submitCode(accountId, code),
     }
   }),
 )
@@ -72,6 +80,7 @@ const DriverLive =
 const runtime = ManagedRuntime.make(
   handlers.pipe(
     Layer.provide(Threads.layer),
+    Layer.provide(Accounts.layer(join(dataDir, 'accounts'))),
     Layer.provide(DriverLive),
     Layer.provide(Store.layer(join(dataDir, 'data.db'))),
   ),

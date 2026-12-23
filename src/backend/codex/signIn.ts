@@ -1,13 +1,24 @@
 import { Effect, Schema } from 'effect'
+import type { AccountStatus } from '../../shared/domain.ts'
 import { ProviderError } from '../Driver.ts'
 import type { AppServer } from './AppServer.ts'
 
-const Account = Schema.Struct({ account: Schema.NullOr(Schema.Unknown), requiresOpenaiAuth: Schema.Boolean })
+const Optional = Schema.optionalKey(Schema.NullOr(Schema.String))
+const Account = Schema.Struct({
+  account: Schema.NullOr(Schema.Struct({ email: Optional, workspaceName: Optional, planType: Optional })),
+  requiresOpenaiAuth: Schema.Boolean,
+})
+const readAccount = (server: AppServer) => server.request('account/read', { refreshToken: false }, Account)
 
 export const requireSignIn = Effect.fnUntraced(function* (server: AppServer) {
-  const { account, requiresOpenaiAuth } = yield* server.request('account/read', { refreshToken: false }, Account)
+  const { account, requiresOpenaiAuth } = yield* readAccount(server)
   if (account === null && requiresOpenaiAuth)
-    return yield* new ProviderError({
-      message: 'Codex is not signed in. Sign in with the ChatGPT app or `codex login`.',
-    })
+    return yield* new ProviderError({ message: 'Codex is not signed in. Sign in under Settings.' })
+})
+
+export const readStatus = Effect.fnUntraced(function* (server: AppServer) {
+  const { account, requiresOpenaiAuth } = yield* readAccount(server)
+  if (account === null && requiresOpenaiAuth) return { _tag: 'SignedOut' } satisfies AccountStatus
+  const as = [account?.email, account?.workspaceName, account?.planType].filter(Boolean).join(' · ') || null
+  return { _tag: 'SignedIn', as } satisfies AccountStatus
 })
