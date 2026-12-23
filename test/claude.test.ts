@@ -350,8 +350,13 @@ describe('skills for Claude', () => {
     mkdirSync(join(dir, 'home/.agents/skills/not-a-skill'))
     mkdirSync(join(dir, 'home/.claude/skills'), { recursive: true })
     symlinkSync(join(dir, 'home/.agents/skills/native'), join(dir, 'home/.claude/skills/native'))
-    const link = () => linkSkills({ bridge: join(dir, 'bridge'), cwd: join(dir, 'repo/pkg'), home: join(dir, 'home') })
+    const link = (claudeHome = join(dir, 'home/.claude')) =>
+      linkSkills({ bridge: join(dir, 'bridge'), cwd: join(dir, 'repo/pkg'), home: join(dir, 'home'), claudeHome })
     const linked = () => readdirSync(join(dir, 'bridge/.claude/skills')).sort()
+
+    // Another account has skills of its own.
+    await link(join(dir, 'elsewhere'))
+    expect(linked()).toContain('native')
 
     const notices = await link()
     expect(linked()).toEqual(['mine', 'near', 'shared'])

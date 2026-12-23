@@ -28,6 +28,7 @@ Known limits
 Done
 - Claude driver (Agent SDK → user's `claude` ≥2.1.327, PATH then Claude.app, user's own CLI login); agent chosen per thread.
 - Agent, model, effort, speed and Ultracode per thread, from what each CLI reports; switching agent mid-thread hands over the messages.
+- Settings with providers; two accounts per agent, switchable per thread.
 - Rename and delete threads and projects, collapse projects, open a project folder; the sidebar fits its names.
 - Closing the window moves the app to the menu bar (macOS).
 - Shared context, Claude side: SDK `settings` (`autoMemoryDirectory`, `instructionFiles`), `systemPrompt.append`, `additionalDirectories` skills bridge, `mcpServers`.
@@ -59,12 +60,11 @@ Nice
 - Linux / Windows builds.
 
 Not doing
-- Mobile/web/remote, cloud sandboxes, kanban, issue trackers, editor, own agent loop, accounts, telemetry.
+- Mobile/web/remote, cloud sandboxes, kanban, issue trackers, editor, own agent loop, accounts of our own, telemetry.
 
 ## Later
 - Terminal bridge (design A), only if needed: shared context in terminal CLIs (writes `~/.claude/CLAUDE.md` import, `~/.codex/AGENTS.md` link, per-skill links, `mcp add`). App-only for now (ADR 20).
 - Steer / queue follow-ups mid-turn.
-- Multiple accounts (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`): conflicts with ADR 7 (second login, `~/.claude` instructions stop loading); rethink.
 - Port allocation per worktree; preview browser.
 - Managed Codex download (sha256-pinned).
 - SIWC for Codex.

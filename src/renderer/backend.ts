@@ -1,9 +1,9 @@
 import { BrowserWorker } from '@effect/platform-browser'
 import { Effect, Layer, Stream } from 'effect'
-import { Atom, AtomRpc } from 'effect/reactivity'
+import { AsyncResult, Atom, AtomRpc } from 'effect/reactivity'
 import { RpcClient } from 'effect/rpc'
 import type { Bridge } from '../preload/index.ts'
-import type { ProjectId, Provider, ThreadId } from '../shared/domain.ts'
+import type { AccountId, ProjectId, ThreadId } from '../shared/domain.ts'
 import { BackendRpc } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 
@@ -50,11 +50,32 @@ export const transcriptAtom = Atom.family((threadId: ThreadId) =>
   ),
 )
 
-const modelsOf = (provider: Provider) =>
-  Atom.family((projectId: ProjectId) =>
-    Backend.runtime.atom(Backend.use((client) => client('ListModels', { projectId, provider }))),
-  )
-export const modelsAtom = { codex: modelsOf('codex'), claude: modelsOf('claude') }
+export const modelsAtom = Atom.family((of: { readonly projectId: ProjectId; readonly accountId: AccountId }) =>
+  Backend.runtime.atom(Backend.use((client) => client('ListModels', of))),
+)
+/** The models of every account in a project. */
+export const catalogsAtom = Atom.family((projectId: ProjectId) =>
+  Atom.make((get) => {
+    const workspace = get(workspaceAtom)
+    const accounts = AsyncResult.isSuccess(workspace) ? workspace.value.accounts : []
+    return new Map(accounts.map(({ id }) => [id, get(modelsAtom({ projectId, accountId: id }))]))
+  }),
+)
+
+export const statusAtom = Atom.family((accountId: AccountId) =>
+  Backend.runtime.atom(Backend.use((client) => client('AccountStatus', { accountId }))),
+)
+/** Signs in for as long as something shows it, and no longer waits once done. */
+export const signInAtom = Atom.family((accountId: AccountId) =>
+  Backend.runtime.atom(
+    Stream.unwrap(Backend.use((client) => Effect.succeed(client('SignIn', { accountId })))).pipe(
+      Stream.scan(
+        (): { readonly link: string | null; readonly rejected: string | null } => ({ link: null, rejected: null }),
+        (now, step) => (step._tag === 'Link' ? { ...now, link: step.url } : { ...now, rejected: step.reason }),
+      ),
+    ),
+  ),
+)
 
 export type Call = (client: Backend['Service']) => Effect.Effect<unknown, { readonly message: string }>
 

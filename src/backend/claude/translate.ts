@@ -19,7 +19,8 @@ import {
   ItemId,
   type ItemStatus,
 } from '../../shared/domain.ts'
-import { CLEARED, type ProviderEvent } from '../Driver.ts'
+import { CLEARED } from '../../shared/transcript.ts'
+import type { ProviderEvent } from '../Driver.ts'
 
 // Tool inputs and results are typed as unknown and change with the user's Claude version. What doesn't match one of
 // these is shown as plain JSON or text instead.

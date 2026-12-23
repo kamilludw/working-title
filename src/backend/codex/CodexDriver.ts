@@ -1,15 +1,17 @@
-import { Effect, RcMap, Schema, Stream } from 'effect'
-import type { ChildProcessSpawner } from 'effect/process'
+import { homedir } from 'node:os'
+import { Context, Effect, RcMap, Schema, Stream } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId } from '../../shared/domain.ts'
-import type { AgentProcesses } from '../AgentProcesses.ts'
-import type { ProviderDriver, ProviderEvent, Session } from '../Driver.ts'
+import { AgentProcesses } from '../AgentProcesses.ts'
+import type { Home, ProviderDriver, ProviderEvent, Session } from '../Driver.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
+import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import * as AppServer from './AppServer.ts'
 import { type ThreadParams, threadParams, translateServers } from './config.ts'
 import { listModels, turnSettings } from './models.ts'
-import { requireSignIn } from './signIn.ts'
+import { readStatus, requireSignIn } from './signIn.ts'
 import { type Ask, type FileChanges, translateNotification, translateRequest } from './translate.ts'
 
 const ThreadStarted = Schema.Struct({ thread: Schema.Struct({ id: Schema.String }) })
@@ -158,34 +160,60 @@ export const openSession = Effect.fnUntraced(function* (
 
 export const make = Effect.gen(function* () {
   const env = yield* LoginEnv
-  const services = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>()
+  // Not the scope this is made in, or every process would live as long as the app.
+  const services = Context.pick(
+    ChildProcessSpawner.ChildProcessSpawner,
+    AgentProcesses,
+  )(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>())
 
-  // One process per project. The variables it needs are part of the key, because a running process can't get new ones.
+  const envOf = (home: Home, needs: ReadonlyArray<string>) => ({
+    ...agentEnv(env, needs),
+    ...(home !== null && { CODEX_HOME: home }),
+  })
+
+  // One process per project and account. The variables it needs are part of the key, because a running process can't get new ones.
   const servers = yield* RcMap.make({
     lookup: (key: string) =>
       Effect.gen(function* () {
-        const [cwd, needs] = JSON.parse(key) as [string, Array<string>]
+        const [cwd, home, needs] = JSON.parse(key) as [string, Home, Array<string>]
         const binary = yield* locate(CODEX, env)
-        const transport = yield* AppServer.spawnTransport(binary, cwd, agentEnv(env, needs))
+        const transport = yield* AppServer.spawnTransport(binary, cwd, envOf(home, needs))
         return yield* AppServer.make(transport)
       }).pipe(Effect.provideContext(services)),
   })
 
-  const connect = Effect.fnUntraced(function* (cwd: string) {
+  /** Of a process that is not for a project. */
+  const accountKey = (home: Home) => JSON.stringify([home ?? homedir(), home, []])
+
+  const connect = Effect.fnUntraced(function* (cwd: string, home: Home) {
     const context = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
     const mcp = translateServers(context.mcpServers, env)
-    const key = JSON.stringify([cwd, [...new Set(mcp.needs)].sort()])
+    const key = JSON.stringify([cwd, home, [...new Set(mcp.needs)].sort()])
     return { context, mcp, server: yield* RcMap.get(servers, key) }
   })
 
   return {
-    models: Effect.fn('CodexDriver.models')(function* (cwd) {
-      const { server } = yield* connect(cwd)
+    models: Effect.fn('CodexDriver.models')(function* (cwd, home) {
+      const { server } = yield* connect(cwd, home)
       return yield* listModels(server, cwd)
     }, Effect.scoped),
-    start: Effect.fn('CodexDriver.start')(function* ({ cwd, resume }) {
-      const { context, mcp, server } = yield* connect(cwd)
+    start: Effect.fn('CodexDriver.start')(function* ({ cwd, home, resume }) {
+      const { context, mcp, server } = yield* connect(cwd, home)
       return yield* openSession(server, threadParams(cwd, context, mcp), resume, mcp.notices)
     }),
+    status: Effect.fn('CodexDriver.status')(function* (home) {
+      return yield* readStatus(yield* RcMap.get(servers, accountKey(home)))
+    }, Effect.scoped),
+    // Not on a running server: that one would keep the login it started with.
+    signIn: (home, codes) =>
+      Stream.unwrap(
+        Effect.map(locate(CODEX, env), (binary) =>
+          runSignIn(CODEX.name, { binary, args: ['login'], cwd: home, env: envOf(home, []) }, codes),
+        ),
+      ).pipe(Stream.provideContext(services)),
+    signOut: Effect.fn('CodexDriver.signOut')(function* (home) {
+      const server = yield* RcMap.get(servers, accountKey(home))
+      yield* server.request('account/logout', undefined, Schema.Unknown)
+    }, Effect.scoped),
   } satisfies ProviderDriver
 })

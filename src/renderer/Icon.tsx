@@ -5,6 +5,7 @@ const PATHS = {
   /** Points right. Turn it with `rotate-90` for down. */
   chevron: 'M6 3.5L10.5 8 6 12.5',
   folder: 'M2 12.5v-9h4.2l1.6 1.8H14v7.2z',
+  gear: 'M8 5.8a2.2 2.2 0 100 4.4 2.2 2.2 0 000-4.4zM8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6L5 5M11 11l1.4 1.4M12.4 3.6L11 5M5 11l-1.4 1.4',
   pencil: 'M10.8 2.7l2.5 2.5-7.8 7.8-3.2.7.7-3.2zM9.2 4.3l2.5 2.5',
   plus: 'M8 3v10M3 8h10',
   trash: 'M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.5h6.8L12 4M6.6 6.8v4M9.4 6.8v4',

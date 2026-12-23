@@ -1,5 +1,5 @@
 import type { Item } from '../shared/domain.ts'
-import { CLEARED } from './Driver.ts'
+import { toHandOver } from '../shared/transcript.ts'
 
 /** About 15,000 tokens. */
 const MAX_LENGTH = 60_000
@@ -28,9 +28,8 @@ const lineFor = ({ content, status }: Item): string | null => {
  * each other's conversations. The last item is the message it is about to get.
  */
 export const handOver = (items: ReadonlyArray<Item>) => {
-  const cleared = items.findLastIndex(({ content }) => content._tag === 'Notice' && content.text === CLEARED)
-  const earlier = items.slice(cleared + 1, -1)
-  if (earlier.every(({ content }) => content._tag === 'UserMessage' || content._tag === 'Notice')) return null
+  const earlier = toHandOver(items.slice(0, -1))
+  if (earlier.length === 0) return null
   const text = earlier.map(lineFor).filter(Boolean).join('\n\n')
   const kept = text.length <= MAX_LENGTH ? text : `[…]\n${text.slice(-MAX_LENGTH).toWellFormed()}`
   return `<earlier_conversation>\nAnother agent worked on this until now. For context:\n\n${kept}\n</earlier_conversation>`

@@ -1,13 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Scope, Stream } from 'effect'
+import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from 'effect'
+import { Accounts } from '../src/backend/Accounts.ts'
 import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent } from '../src/backend/Driver.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import {
+  AccountId,
+  type AccountStatus,
   type Item,
   ItemId,
   type Settings,
@@ -17,6 +20,8 @@ import {
   UNSET,
 } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
+
+const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
 
 /** A driver the test controls step by step. */
 const setup = Effect.gen(function* () {
@@ -32,17 +37,45 @@ const setup = Effect.gen(function* () {
   let events = yield* Queue.make<ProviderEvent, ProviderError>()
   /** Whether listing models works. */
   const listing = { fails: false }
+  /** What the agent says about its sign-in, and whether it can sign out. */
+  const login = { status: { _tag: 'SignedOut' } as AccountStatus, stuck: false }
+  /** Empty for the user's own account. */
+  const folderOf = (home: string | null) => {
+    if (home === null) return ''
+    assert.strictEqual(statSync(home).mode & 0o777, 0o700)
+    return `in ${basename(home)} `
+  }
   const driver = (name: string): ProviderDriver => ({
-    models: (cwd) =>
+    status: (home) => Effect.sync(() => (home === null ? { _tag: 'SignedIn', as: 'me' } : login.status)),
+    signIn: (home, codes) =>
+      Stream.concat(
+        Stream.succeed({ _tag: 'Link', url: 'https://example.com' } as const),
+        codes.pipe(
+          Stream.take(1),
+          Stream.tap((code) =>
+            Effect.sync(() => {
+              calls.push(`${name}${folderOf(home)}code ${code}`)
+              if (code !== 'useless') login.status = { _tag: 'SignedIn', as: code }
+            }),
+          ),
+          Stream.drain,
+        ),
+      ).pipe(Stream.ensuring(Effect.sync(() => calls.push('sign-in over')))),
+    signOut: (home) =>
       Effect.suspend(() => {
-        calls.push(`${name}models ${cwd === realpathSync(dir)}`)
+        calls.push(`${name}${folderOf(home)}sign out`)
+        return login.stuck ? new ProviderError({ message: 'offline' }) : Effect.void
+      }),
+    models: (cwd, home) =>
+      Effect.suspend(() => {
+        calls.push(`${name}${folderOf(home)}models ${cwd === realpathSync(dir)}`)
         return listing.fails
           ? new ProviderError({ message: 'not signed in' })
           : Effect.succeed({ models: [], defaults: UNSET })
       }),
-    start: ({ resume }) =>
+    start: ({ home, resume }) =>
       Effect.gen(function* () {
-        calls.push(`${name}start ${resume}`)
+        calls.push(`${name}${folderOf(home)}start ${resume}`)
         yield* Effect.addFinalizer(() => {
           const close = Effect.sync(() => calls.push('closed'))
           return conversation.closing ? Effect.delay(close, conversation.closing) : close
@@ -70,19 +103,25 @@ const setup = Effect.gen(function* () {
     const context = yield* Layer.buildWithScope(
       Layer.fresh(
         Threads.layer.pipe(
+          Layer.provideMerge(Accounts.layer(join(dir, 'accounts'))),
           Layer.provide(Layer.succeed(Drivers, { codex: driver(''), claude: driver('claude ') })),
           Layer.provide(Store.layer(join(dir, 'data.db'))),
         ),
       ),
       scope,
     )
-    return { threads: Context.get(context, Threads), quit: Scope.close(scope, Exit.void) }
+    return {
+      accounts: Context.get(context, Accounts),
+      threads: Context.get(context, Threads),
+      quit: Scope.close(scope, Exit.void),
+    }
   })
   return {
     dir,
     calls,
     sentWith,
     listing,
+    login,
     conversation,
     ready,
     launch,
@@ -107,7 +146,7 @@ const snapshot = (threads: Service, id: ThreadId) =>
 const newThread = Effect.fnUntraced(function* (threads: Service, dir: string) {
   const project = yield* threads.addProject(dir)
   const { id } = yield* threads.createThread(project.id)
-  yield* threads.configureThread(id, 'codex', UNSET)
+  yield* threads.configureThread(id, CODEX, UNSET)
   return id
 })
 const reply = (status: Item['status'], text: string): Item => ({
@@ -277,12 +316,15 @@ describe('Threads', () => {
       assert.strictEqual(provider, 'claude')
       const legacy = yield* newThread(first.threads, dir)
       yield* first.quit
-      for (const column of ['provider', 'settings', 'providerThreadOf'])
+      for (const column of ['provider', 'settings', 'providerThreadOf', 'account'])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
+      old.exec('DROP TABLE accounts')
       old.exec("DELETE FROM effect_sql_migrations WHERE migration_id > 1; UPDATE threads SET providerThreadId = 'old'")
       const upgraded = yield* launch
       yield* upgraded.quit
-      old.prepare("UPDATE threads SET provider = 'claude', providerThreadOf = 'claude' WHERE id = ?").run(id)
+      old
+        .prepare("UPDATE threads SET provider = 'claude', account = 'claude', providerThreadOf = 'claude' WHERE id = ?")
+        .run(id)
       old.close()
 
       const { threads } = yield* launch
@@ -402,7 +444,7 @@ describe('Threads', () => {
       const first = yield* launch
       const id = yield* newThread(first.threads, dir)
       yield* chat(rest, first.threads, id, 'a')
-      yield* first.threads.configureThread(id, 'codex', FAST)
+      yield* first.threads.configureThread(id, CODEX, FAST)
       yield* chat(rest, first.threads, id, 'b')
       yield* first.quit
       const { threads } = yield* launch
@@ -421,7 +463,7 @@ describe('Threads', () => {
       const { dir, launch } = yield* setup
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
-      yield* threads.configureThread(id, 'codex', FAST)
+      yield* threads.configureThread(id, CODEX, FAST)
       const project = yield* threads.addProject(dir)
       const { provider, settings } = yield* threads.createThread(project.id)
       assert.strictEqual(provider, 'codex')
@@ -436,10 +478,10 @@ describe('Threads', () => {
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
       yield* chat(rest, threads, id, 'a')
-      yield* threads.configureThread(id, 'claude', UNSET)
-      yield* threads.configureThread(id, 'codex', UNSET)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* threads.configureThread(id, CODEX, UNSET)
       yield* chat(rest, threads, id, 'b')
-      yield* threads.configureThread(id, 'claude', UNSET)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
       conversation.id = 'claude-1'
       yield* chat(rest, threads, id, 'c')
       yield* chat(rest, threads, id, 'd')
@@ -468,7 +510,7 @@ describe('Threads', () => {
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
       yield* threads.sendTurn(id, 'a')
-      assert.include((yield* Effect.flip(threads.configureThread(id, 'claude', UNSET))).message, 'still working')
+      assert.include((yield* Effect.flip(threads.configureThread(id, CLAUDE, UNSET))).message, 'still working')
       assert.strictEqual((yield* threadOf(threads, id))?.provider, 'codex')
     }),
   )
@@ -547,10 +589,10 @@ describe('Threads', () => {
       const { threads } = yield* launch
       const { id } = yield* threads.addProject(dir)
       listing.fails = true
-      assert.include((yield* Effect.flip(threads.listModels(id, 'codex'))).message, 'not signed in')
+      assert.include((yield* Effect.flip(threads.listModels(id, CODEX))).message, 'not signed in')
       listing.fails = false
-      yield* threads.listModels(id, 'codex')
-      yield* threads.listModels(id, 'codex')
+      yield* threads.listModels(id, CODEX)
+      yield* threads.listModels(id, CODEX)
       assert.deepStrictEqual(calls, ['models true', 'models true'])
     }),
   )
@@ -584,5 +626,293 @@ describe('Threads', () => {
       yield* Effect.flip(threads.renameProject(project.id, 'back'))
       yield* quit
     }).pipe(Effect.scoped),
+  )
+
+  it.live('gives threads from before accounts the account of their agent', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      const project = yield* first.threads.addProject(dir)
+      const other = yield* first.threads.createThread(project.id)
+      yield* first.threads.configureThread(other.id, CLAUDE, UNSET)
+      yield* first.quit
+      const old = new DatabaseSync(join(dir, 'data.db'))
+      old.exec('ALTER TABLE threads DROP COLUMN account; DROP TABLE accounts')
+      old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')
+      old.close()
+      const { threads } = yield* launch
+      assert.strictEqual((yield* threadOf(threads, id))?.account, CODEX)
+      assert.strictEqual((yield* threadOf(threads, other.id))?.account, CLAUDE)
+    }),
+  )
+})
+
+describe('Accounts', () => {
+  const accountsOf = (threads: Service) =>
+    Stream.runHead(threads.workspace).pipe(Effect.map((workspace) => Option.getOrThrow(workspace).accounts))
+  const threadOf = (threads: Service, id: ThreadId) =>
+    Stream.runHead(threads.workspace).pipe(
+      Effect.map((workspace) => Option.getOrThrow(workspace).threads.find((thread) => thread.id === id)),
+    )
+  const messageOf = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.map(Effect.flip(effect), (error) => error.message)
+  /** Has the agent answer once, so that there is a conversation. */
+  const chat = Effect.fnUntraced(function* (
+    { emit }: { readonly emit: (event: ProviderEvent) => Effect.Effect<unknown> },
+    threads: Service,
+    id: ThreadId,
+    text: string,
+  ) {
+    yield* threads.sendTurn(id, text)
+    yield* stateIs(threads, id, 'Running')
+    yield* emit({ _tag: 'TurnStarted' })
+    yield* emit({ _tag: 'ItemUpdated', item: { ...reply('completed', `re: ${text}`), id: ItemId.make(text) } })
+    yield* emit({ _tag: 'TurnEnded', failure: null })
+    yield* stateIs(threads, id, 'Idle')
+  })
+
+  it.live('allows a second account per agent, with a name of its own, for good', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const added = yield* first.accounts.add('claude')
+      assert.deepStrictEqual(
+        (yield* accountsOf(first.threads)).map(({ kind, name, provider }) => [provider, kind, name]),
+        [
+          ['codex', 'own', 'Personal'],
+          ['claude', 'own', 'Personal'],
+          ['claude', 'added', 'Work'],
+        ],
+      )
+      assert.include(yield* messageOf(first.accounts.add('claude')), 'two accounts')
+      assert.include(yield* messageOf(first.accounts.rename(added.id, ' personal')), 'already')
+      assert.include(yield* messageOf(first.accounts.rename(added.id, ' ')), 'empty')
+      yield* first.accounts.rename(added.id, ' Acme ')
+      yield* first.accounts.rename(CLAUDE, 'Work')
+      yield* first.quit
+      const { accounts, threads } = yield* launch
+      assert.deepStrictEqual(
+        (yield* accountsOf(threads)).map(({ name }) => name),
+        ['Personal', 'Work', 'Acme'],
+      )
+      assert.strictEqual((yield* accounts.add('codex')).name, 'Work')
+      assert.isFalse(existsSync(join(dir, 'accounts', CLAUDE)))
+    }),
+  )
+
+  it.live('runs each account in its own folder, and never resumes the conversation of another', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { accounts, threads } = yield* launch
+      const { id: work } = yield* accounts.add('codex')
+      const id = yield* newThread(threads, dir)
+      yield* chat(rest, threads, id, 'a')
+      assert.strictEqual((yield* threadOf(threads, id))?.providerThreadOf, CODEX)
+      yield* threads.configureThread(id, work, UNSET)
+      yield* chat(rest, threads, id, 'b')
+      assert.strictEqual((yield* threadOf(threads, id))?.providerThreadOf, work)
+      const project = yield* threads.addProject(dir)
+      yield* threads.listModels(project.id, CODEX)
+      yield* threads.listModels(project.id, work)
+      assert.deepStrictEqual(
+        calls.filter((call) => /start|models/.test(call)),
+        ['start null', `in ${work} start null`, 'models true', `in ${work} models true`],
+      )
+      const { items } = yield* snapshot(threads, id)
+      const [notice] = items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : []))
+      assert.include(notice, 'Codex · Work takes over.')
+      assert.match(calls.findLast((call) => call.startsWith('turn')) ?? '', /User: a\n\nAgent: re: a/)
+    }),
+  )
+
+  it.live('starts a thread with the account last used in its project', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { accounts, threads } = yield* launch
+      const { id: work } = yield* accounts.add('claude')
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, work, UNSET)
+      const other = join(dir, 'other')
+      mkdirSync(other)
+      const elsewhere = yield* newThread(threads, other)
+      const project = yield* threads.addProject(dir)
+      assert.strictEqual((yield* threads.createThread(project.id)).account, work)
+      yield* threads.removeAccount(work)
+      // The newest one left that still has its account.
+      assert.strictEqual(
+        (yield* threads.createThread(project.id)).account,
+        (yield* threadOf(threads, elsewhere))?.account,
+      )
+    }),
+  )
+
+  it.live('signs an account in while no thread uses it', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, login, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { accounts, threads } = yield* launch
+      const { id: work } = yield* accounts.add('codex')
+      const id = yield* newThread(threads, dir)
+      const signIn = Stream.runCollect(threads.signIn(work))
+      assert.include(yield* messageOf(Stream.runDrain(threads.signIn(CODEX))), 'terminal')
+
+      yield* threads.configureThread(id, work, UNSET)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      assert.include(yield* messageOf(signIn), 'still working')
+      yield* rest.emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+
+      const signing = yield* Effect.forkChild(signIn)
+      yield* Effect.sleep('50 millis')
+      assert.include(calls, 'closed')
+      assert.include(yield* messageOf(threads.sendTurn(id, 'b')), 'Settings')
+      assert.include(yield* messageOf(Stream.runDrain(threads.signIn(work))), 'Settings')
+      yield* accounts.submitCode(work, 'me@work')
+      assert.deepStrictEqual(yield* Fiber.join(signing), [{ _tag: 'Link', url: 'https://example.com' }])
+      assert.deepStrictEqual(yield* accounts.status(work), { _tag: 'SignedIn', as: 'me@work' })
+      yield* threads.sendTurn(id, 'b')
+      assert.include(yield* messageOf(accounts.submitCode(work, 'late')), 'no longer')
+
+      // Ends without a sign-in.
+      login.status = { _tag: 'SignedOut' }
+      const { id: claude } = yield* accounts.add('claude')
+      const failing = yield* Effect.forkChild(messageOf(Stream.runDrain(threads.signIn(claude))))
+      yield* Effect.sleep('50 millis')
+      yield* accounts.submitCode(claude, 'useless')
+      assert.include(yield* Fiber.join(failing), 'not signed in')
+    }),
+  )
+
+  it.live('stops a sign-in that nobody waits for any more', () =>
+    Effect.gen(function* () {
+      const { calls, launch } = yield* setup
+      const { accounts, threads } = yield* launch
+      const { id } = yield* accounts.add('claude')
+      yield* threads.signIn(id).pipe(Stream.take(1), Stream.runDrain)
+      assert.deepStrictEqual(calls, ['sign-in over'])
+      const again = yield* Effect.forkChild(Stream.runDrain(threads.signIn(id)))
+      yield* Effect.sleep('50 millis')
+      yield* accounts.submitCode(id, 'me')
+      yield* Fiber.join(again)
+    }),
+  )
+
+  it.live('removes an account, but keeps its threads until the user picks another', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, login, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const { accounts, threads } = first
+      assert.include(yield* messageOf(threads.removeAccount(CLAUDE)), 'your own')
+      const { id: work } = yield* accounts.add('claude')
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, work, UNSET)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      assert.include(yield* messageOf(threads.removeAccount(work)), 'still working')
+      yield* rest.emit({ _tag: 'TurnStarted' })
+      yield* rest.emit({ _tag: 'ItemUpdated', item: reply('completed', 'done') })
+      yield* rest.emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+
+      login.status = { _tag: 'SignedIn', as: 'me@work' }
+      login.stuck = true
+      assert.include(yield* messageOf(threads.removeAccount(work)), 'offline')
+      assert.isTrue(existsSync(join(dir, 'accounts', work)))
+      login.stuck = false
+      yield* threads.removeAccount(work)
+      assert.isFalse(existsSync(join(dir, 'accounts', work)))
+      assert.deepStrictEqual(calls.slice(-2), [`claude in ${work} sign out`, `claude in ${work} sign out`])
+      assert.lengthOf(yield* accountsOf(threads), 2)
+      assert.include(yield* messageOf(threads.sendTurn(id, 'b')), 'removed')
+      assert.include(yield* messageOf(threads.configureThread(id, work, UNSET)), 'removed')
+      yield* first.quit
+
+      const next = yield* launch
+      assert.include(yield* messageOf(next.threads.sendTurn(id, 'b')), 'removed')
+      yield* next.threads.configureThread(id, CLAUDE, UNSET)
+      yield* chat(rest, next.threads, id, 'b')
+      assert.include(calls, 'claude start null')
+      assert.include(calls.findLast((call) => call.startsWith('turn')) ?? '', 'Agent: done')
+      // A new one is never mistaken for the old one.
+      assert.notStrictEqual((yield* next.accounts.add('claude')).id, work)
+    }),
+  )
+
+  it.live('hands the messages over after another sign-in, which may be somebody else', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { accounts, quit, threads } = yield* launch
+      const { id: work } = yield* accounts.add('claude')
+      const [open, unopened] = [yield* newThread(threads, dir), yield* newThread(threads, dir)]
+      for (const id of [open, unopened]) {
+        yield* threads.configureThread(id, work, UNSET)
+        yield* chat(rest, threads, id, 'a')
+      }
+      // Also when it is cancelled: the agent may have dropped the old login by then.
+      yield* threads.signIn(work).pipe(Stream.take(1), Stream.runDrain)
+      const owner = (yield* threadOf(threads, open))?.providerThreadOf
+      assert.isNotNull(owner)
+      assert.notStrictEqual(owner, work)
+      yield* chat(rest, threads, open, 'b')
+      yield* quit
+      const next = yield* launch
+      yield* chat(rest, next.threads, unopened, 'b')
+      assert.lengthOf(
+        calls.filter((call) => call === `claude in ${work} start null`),
+        4,
+      )
+      assert.lengthOf(
+        calls.filter((call) => /^turn .*Agent: re: a.*b$/s.test(call)),
+        2,
+      )
+
+      // A refused sign-in changes nothing.
+      const own = yield* newThread(next.threads, dir)
+      yield* chat(rest, next.threads, own, 'c')
+      yield* Effect.flip(Stream.runDrain(next.threads.signIn(CODEX)))
+      assert.strictEqual((yield* threadOf(next.threads, own))?.providerThreadOf, CODEX)
+    }),
+  )
+
+  it.live('lists the models again after a sign-in, however it ended', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch } = yield* setup
+      const { accounts, threads } = yield* launch
+      const { id: work } = yield* accounts.add('codex')
+      const project = yield* threads.addProject(dir)
+      yield* threads.listModels(project.id, work)
+      const signing = yield* Effect.forkChild(Stream.runDrain(threads.signIn(work)))
+      yield* Effect.sleep('50 millis')
+      // Waits, rather than saying something that is over in a moment.
+      const listing = yield* Effect.forkChild(threads.listModels(project.id, work))
+      yield* Effect.sleep('50 millis')
+      yield* Fiber.interrupt(signing)
+      yield* Fiber.join(listing)
+      const models = `in ${work} models true`
+      assert.deepStrictEqual(calls, [models, 'sign-in over', models])
+    }),
+  )
+
+  it.live('removes an account only once its agents have stopped', () =>
+    Effect.gen(function* () {
+      const { calls, conversation, dir, launch, login, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { accounts, threads } = yield* launch
+      const { id: work } = yield* accounts.add('claude')
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, work, UNSET)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      login.status = { _tag: 'SignedIn', as: 'me' }
+      conversation.closing = Duration.millis(200)
+      yield* threads.deleteProject((yield* threads.addProject(dir)).id)
+      yield* threads.removeAccount(work)
+      assert.deepStrictEqual(calls.slice(-2), ['closed', `claude in ${work} sign out`])
+    }),
   )
 })

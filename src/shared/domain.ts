@@ -8,10 +8,44 @@ export const ItemId = Schema.String.pipe(Schema.brand('ItemId'))
 export type ItemId = typeof ItemId.Type
 export const ApprovalId = Schema.String.pipe(Schema.brand('ApprovalId'))
 export type ApprovalId = typeof ApprovalId.Type
+export const AccountId = Schema.String.pipe(Schema.brand('AccountId'))
+export type AccountId = typeof AccountId.Type
+/** Has the conversations of a login that is no longer there. */
+export const NOBODY = AccountId.make('nobody')
 
 export const Provider = Schema.Literals(['codex', 'claude'])
 export type Provider = typeof Provider.Type
 export const PROVIDER_NAMES: Record<Provider, string> = { codex: 'Codex', claude: 'Claude' }
+
+/** One sign-in to an agent. */
+export const Account = Schema.Struct({
+  id: AccountId,
+  provider: Provider,
+  /** `own` is the login the user's own CLI uses; the app never changes it. `added` lives in a folder of the app's. */
+  kind: Schema.Literals(['own', 'added']),
+  name: Schema.String,
+})
+export type Account = typeof Account.Type
+
+/** The name of an agent, with that of the account when it has two. */
+export const accountLabel = ({ id, name, provider }: Account, accounts: ReadonlyArray<Account>) =>
+  accounts.some((other) => other.provider === provider && other.id !== id)
+    ? `${PROVIDER_NAMES[provider]} · ${name}`
+    : PROVIDER_NAMES[provider]
+
+export const AccountStatus = Schema.Union([
+  Schema.TaggedStruct('SignedOut', {}),
+  /** `as`: whatever the agent tells about the login, for the user to recognise it. */
+  Schema.TaggedStruct('SignedIn', { as: Schema.NullOr(Schema.String) }),
+])
+export type AccountStatus = typeof AccountStatus.Type
+
+export const SignInStep = Schema.Union([
+  /** What the agent opened in the browser. */
+  Schema.TaggedStruct('Link', { url: Schema.String }),
+  Schema.TaggedStruct('CodeRejected', { reason: Schema.String }),
+])
+export type SignInStep = typeof SignInStep.Type
 
 /** What a thread asks its agent for. `null` leaves it to the user's own settings for that agent. */
 export const Settings = Schema.Struct({
@@ -64,13 +98,21 @@ export const Thread = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
   provider: Provider,
+  /** Stays when the account is removed, and then belongs to none. */
+  account: AccountId,
+  /** Whose conversation the agent has: not `account` until the first turn after a switch, null before the first one. */
+  providerThreadOf: Schema.NullOr(AccountId),
   settings: Settings,
   title: Schema.String,
   state: ThreadState,
 })
 export type Thread = typeof Thread.Type
 
-export const Workspace = Schema.Struct({ projects: Schema.Array(Project), threads: Schema.Array(Thread) })
+export const Workspace = Schema.Struct({
+  accounts: Schema.Array(Account),
+  projects: Schema.Array(Project),
+  threads: Schema.Array(Thread),
+})
 export type Workspace = typeof Workspace.Type
 
 export const ItemStatus = Schema.Literals(['running', 'completed', 'failed', 'declined', 'interrupted'])

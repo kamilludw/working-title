@@ -1,6 +1,9 @@
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import {
+  Account,
+  AccountId,
+  AccountStatus,
   ApprovalId,
   Catalog,
   Decision,
@@ -8,6 +11,7 @@ import {
   ProjectId,
   Provider,
   Settings,
+  SignInStep,
   Thread,
   ThreadEvent,
   ThreadId,
@@ -16,6 +20,12 @@ import {
 
 /** A request the user can understand and act on; anything else is a defect. */
 export class Rejected extends Schema.TaggedError<Rejected>()('Rejected', { message: Schema.String }) {}
+
+/** A name the user typed. */
+export const nameFrom = (text: string) => {
+  const name = text.trim()
+  return name === '' ? new Rejected({ message: 'A name can’t be empty.' }) : Effect.succeed(name)
+}
 
 export const BackendRpc = RpcGroup.make(
   Rpc.make('WatchWorkspace', { success: Workspace, stream: true }),
@@ -27,14 +37,25 @@ export const BackendRpc = RpcGroup.make(
   Rpc.make('RenameThread', { payload: { threadId: ThreadId, title: Schema.String }, error: Rejected }),
   Rpc.make('DeleteThread', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('ConfigureThread', {
-    payload: { threadId: ThreadId, provider: Provider, settings: Settings },
+    payload: { threadId: ThreadId, accountId: AccountId, settings: Settings },
     error: Rejected,
   }),
-  Rpc.make('ListModels', { payload: { projectId: ProjectId, provider: Provider }, success: Catalog, error: Rejected }),
+  Rpc.make('ListModels', {
+    payload: { projectId: ProjectId, accountId: AccountId },
+    success: Catalog,
+    error: Rejected,
+  }),
   Rpc.make('SendTurn', { payload: { threadId: ThreadId, text: Schema.String }, error: Rejected }),
   Rpc.make('Interrupt', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('Respond', {
     payload: { threadId: ThreadId, approvalId: ApprovalId, decision: Decision },
     error: Rejected,
   }),
+  Rpc.make('AddAccount', { payload: { provider: Provider }, success: Account, error: Rejected }),
+  Rpc.make('RenameAccount', { payload: { accountId: AccountId, name: Schema.String }, error: Rejected }),
+  Rpc.make('RemoveAccount', { payload: { accountId: AccountId }, error: Rejected }),
+  Rpc.make('AccountStatus', { payload: { accountId: AccountId }, success: AccountStatus, error: Rejected }),
+  /** Ends once signed in. Closing it cancels. */
+  Rpc.make('SignIn', { payload: { accountId: AccountId }, success: SignInStep, error: Rejected, stream: true }),
+  Rpc.make('SubmitCode', { payload: { accountId: AccountId, code: Schema.String }, error: Rejected }),
 )

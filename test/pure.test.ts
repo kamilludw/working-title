@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
-import { CLEARED } from '../src/backend/Driver.ts'
 import { handOver } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
@@ -17,6 +16,7 @@ import {
   UNSET,
 } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
+import { CLEARED } from '../src/shared/transcript.ts'
 
 describe('versions', () => {
   it('orders by semver', () => {

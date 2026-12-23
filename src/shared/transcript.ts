@@ -55,3 +55,13 @@ export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
       return { ...state, approvals: state.approvals.filter((approval) => approval.id !== event.id) }
   }
 }
+
+/** The notice after which an agent has forgotten the messages before it, because the user asked for that. */
+export const CLEARED = 'Claude no longer sees the messages above.'
+
+/** What an agent that joins a thread has to be told about. Empty when no agent has done anything yet. */
+export const toHandOver = (items: ReadonlyArray<Item>) => {
+  const cleared = items.findLastIndex(({ content }) => content._tag === 'Notice' && content.text === CLEARED)
+  const earlier = items.slice(cleared + 1)
+  return earlier.every(({ content }) => content._tag === 'UserMessage' || content._tag === 'Notice') ? [] : earlier
+}

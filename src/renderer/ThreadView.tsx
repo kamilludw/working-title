@@ -2,16 +2,18 @@ import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type KeyboardEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
+  type Account,
   type Approval,
   type ApprovalId,
+  accountLabel,
   type Decision,
   isActive,
   PROVIDER_NAMES,
-  type Provider,
   type Settings,
   type Thread,
   type ThreadId,
 } from '../shared/domain.ts'
+import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { type Call, transcriptAtom } from './backend.ts'
 import { IconButton } from './Icon.tsx'
@@ -119,10 +121,12 @@ const Composer = (props: {
 
 export const ThreadView = ({
   thread: saved,
+  accounts,
   call,
   drafts,
 }: {
   readonly thread: Thread
+  readonly accounts: ReadonlyArray<Account>
   readonly call: (request: Call) => Promise<boolean>
   /** Unsent messages, kept while other threads are open. */
   readonly drafts: Map<ThreadId, string>
@@ -132,13 +136,20 @@ export const ThreadView = ({
   const input = useRef<HTMLTextAreaElement>(null)
   const following = useRef(true)
   // Shown at once: this is the only place that changes it.
-  const [chosen, setChosen] = useState<{ readonly provider: Provider; readonly settings: Settings } | null>(null)
+  const [chosen, setChosen] = useState<Pick<Thread, 'provider' | 'account' | 'settings'> | null>(null)
   const [renaming, setRenaming] = useState(false)
   const saving = useRef(Promise.resolve(true))
   const thread = { ...saved, ...chosen }
   const threadId = thread.id
   const agent = PROVIDER_NAMES[thread.provider]
   const transcript = AsyncResult.isSuccess(result) ? result.value : null
+  const newcomer =
+    transcript &&
+    thread.providerThreadOf !== null &&
+    thread.providerThreadOf !== thread.account &&
+    toHandOver(transcript.items).length > 0
+      ? accounts.find(({ id }) => id === thread.account)
+      : undefined
 
   // Follow new output, unless the user scrolled up to read.
   useLayoutEffect(() => {
@@ -147,10 +158,10 @@ export const ThreadView = ({
 
   useEffect(() => input.current?.focus(), [])
 
-  const configure = (provider: Provider, settings: Settings) => {
-    setChosen({ provider, settings })
+  const configure = ({ id: accountId, provider }: Account, settings: Settings) => {
+    setChosen({ provider, account: accountId, settings })
     const save = saving.current
-      .then(() => call((client) => client('ConfigureThread', { threadId, provider, settings })))
+      .then(() => call((client) => client('ConfigureThread', { threadId, accountId, settings })))
       .then((done) => {
         if (!done) setChosen(null)
         return done
@@ -216,6 +227,11 @@ export const ThreadView = ({
           )}
         </div>
       </div>
+      {newcomer && (
+        <p className="mx-auto w-full max-w-3xl px-5 pb-2 text-xs text-warn">
+          Your next message also sends this chat’s earlier messages to {accountLabel(newcomer, accounts)}.
+        </p>
+      )}
       <Composer
         input={input}
         agent={agent}
@@ -225,7 +241,7 @@ export const ThreadView = ({
         onSend={send}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
       />
-      <AgentPicker thread={thread} disabled={isActive(thread.state)} onChange={configure} />
+      <AgentPicker thread={thread} accounts={accounts} disabled={isActive(thread.state)} onChange={configure} />
     </>
   )
 }

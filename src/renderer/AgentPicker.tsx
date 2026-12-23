@@ -1,71 +1,85 @@
-import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { Cause } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect } from 'react'
-import { type Model, PROVIDER_NAMES, Provider, type Settings, type Thread, UNSET } from '../shared/domain.ts'
-import { modelsAtom } from './backend.ts'
+import { useContext, useEffect } from 'react'
+import {
+  type Account,
+  accountLabel,
+  type Model,
+  PROVIDER_NAMES,
+  type Settings,
+  type Thread,
+  UNSET,
+} from '../shared/domain.ts'
+import { catalogsAtom, modelsAtom } from './backend.ts'
 import { Icon } from './Icon.tsx'
 import { ModelMenu } from './ModelMenu.tsx'
 import { Segments, Switch } from './Switch.tsx'
 import { resolve, withModel } from './settings.ts'
 
-/** Which agent and model answer the next message, and how. */
+/** Which account and model answer the next message, and how. */
 export const AgentPicker = ({
   thread,
+  accounts,
   disabled,
   onChange,
 }: {
   readonly thread: Thread
+  readonly accounts: ReadonlyArray<Account>
   readonly disabled: boolean
-  readonly onChange: (provider: Provider, settings: Settings) => void
+  readonly onChange: (account: Account, settings: Settings) => void
 }) => {
   const { projectId, provider, settings } = thread
-  const results = {
-    codex: useAtomValue(modelsAtom.codex(projectId)),
-    claude: useAtomValue(modelsAtom.claude(projectId)),
-  }
-  const result = results[provider]
-  const now = AsyncResult.isSuccess(result) ? resolve(result.value, settings) : null
+  const account = accounts.find(({ id }) => id === thread.account)
+  const results = useAtomValue(catalogsAtom(projectId))
+  const result = results.get(thread.account)
+  const now = result && AsyncResult.isSuccess(result) ? resolve(result.value, settings) : null
   const shown = now?.shown ?? settings
   const id = shown.model
   // From the first change on, everything shown is what is asked for.
-  const set = (patch: Partial<Settings>) => onChange(provider, { ...shown, ...patch })
+  const set = (patch: Partial<Settings>) => account && onChange(account, { ...shown, ...patch })
 
   // The user may have gone to sign in or install the agent.
-  const refresh = {
-    codex: useAtomRefresh(modelsAtom.codex(projectId)),
-    claude: useAtomRefresh(modelsAtom.claude(projectId)),
-  }
+  const registry = useContext(RegistryContext)
   const retry = () => {
-    for (const p of Provider.literals) if (AsyncResult.isFailure(results[p]) && !results[p].waiting) refresh[p]()
+    for (const [accountId, result] of results)
+      if (AsyncResult.isFailure(result) && !result.waiting) registry.refresh(modelsAtom({ projectId, accountId }))
   }
   useEffect(() => {
     window.addEventListener('focus', retry)
     return () => window.removeEventListener('focus', retry)
   })
+  // Coming back from Settings can be so quick that the old answer is still there.
+  useEffect(retry, [])
 
-  const listOf = (p: Provider) => {
-    const result = results[p]
+  const listOf = (id: Account['id']) => {
+    const result = results.get(id)
+    if (!result) return { models: [], note: null }
     if (AsyncResult.isSuccess(result)) return { models: result.value.models, note: null }
     const [error] = AsyncResult.isFailure(result) ? Cause.prettyErrors(result.cause) : []
     return { models: [], note: AsyncResult.isInitial(result) ? 'Loading…' : (error?.message ?? 'Not available') }
   }
-  const pick = (next: Provider, model: Model) => {
-    const catalog = results[next]
-    if (!AsyncResult.isSuccess(catalog)) return
-    onChange(next, withModel(next === provider ? shown : resolve(catalog.value, UNSET).shown, model))
+  const pick = (next: Account, model: Model) => {
+    const catalog = results.get(next.id)
+    if (!catalog || !AsyncResult.isSuccess(catalog)) return
+    onChange(next, withModel(next.id === thread.account ? shown : resolve(catalog.value, UNSET).shown, model))
   }
 
   const { efforts = [], speeds = [], ultracode = false } = now?.model ?? {}
   const [normal, fast] = speeds
+  const model = now?.model?.name ?? id ?? `${PROVIDER_NAMES[provider]} default`
+  const hasTwo = accounts.filter((other) => other.provider === provider).length > 1
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-x-4 px-5 pb-3 text-xs text-muted">
       <ModelMenu
         provider={provider}
+        account={thread.account}
         current={id}
-        label={now?.model?.name ?? id ?? `${PROVIDER_NAMES[provider]} default`}
+        label={account ? (hasTwo ? `${model} · ${account.name}` : model) : 'Account removed'}
         disabled={disabled}
-        lists={{ codex: listOf('codex'), claude: listOf('claude') }}
+        lists={accounts
+          .toSorted((a, b) => a.provider.localeCompare(b.provider))
+          .map((other) => ({ account: other, name: accountLabel(other, accounts), ...listOf(other.id) }))}
         onPick={pick}
       />
       {efforts.length > 0 && (

@@ -14,10 +14,13 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Effect, Layer, Schedule } from 'effect'
+import { Context, Effect, Fiber, Layer, Queue, Schedule, Stream } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
+import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
 import { makeLauncher } from '../src/backend/claude/process.ts'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
+import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
+import { Drivers } from '../src/backend/Driver.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
 import { load, memoryKey } from '../src/backend/SharedContext.ts'
@@ -260,5 +263,126 @@ describe('~/.agents', () => {
       assert.include(error.message, 'mcp.json is not valid')
       assert.notInclude(error.message, 'hunter2')
     }).pipe(Effect.provide(NodeServices.layer)),
+  )
+})
+
+describe('accounts', () => {
+  const agents = () =>
+    processes().pipe(Layer.provideMerge(Layer.succeed(LoginEnv, { PATH: `${dir}:/usr/bin:/bin`, HOME: dir })))
+  /** Answers `--version` and writes down what else it was started with. */
+  const cli = (name: string, version: string, body: string) =>
+    script(
+      name,
+      `[ "$1" = --version ] && { echo ${version}; exit; }
+echo "$* [$CLAUDE_CONFIG_DIR] [$ANTHROPIC_CONFIG_DIR] [$CODEX_HOME]" >> "$0.log"
+${body}`,
+    )
+  const logOf = (name: string) =>
+    readFileSync(join(dir, `${name}.log`), 'utf8')
+      .trim()
+      .split('\n')
+
+  it.live('signs Claude in and out in the folder of the account, and leaves the own login alone', () =>
+    Effect.gen(function* () {
+      cli(
+        'claude',
+        '2.1.354',
+        `case "$2" in
+login) echo "Opening browser to sign in…"; echo "If the browser didn't open, visit:"; echo "https://claude.ai/x?y=1"
+  printf "Paste code here if prompted > "
+  while read code; do [ "$code" = good ] && { touch "$CLAUDE_CONFIG_DIR/in"; exit 0; }; echo "Not the full code." >&2; done;;
+status) if [ -z "$CLAUDE_CONFIG_DIR" ]; then echo '{"loggedIn":true,"email":"me@home","orgName":null,"subscriptionType":"max"}'
+  elif [ -e "$CLAUDE_CONFIG_DIR/in" ]; then echo '{"loggedIn":true}'; else echo '{"loggedIn":false}'; exit 1; fi;;
+logout) rm "$CLAUDE_CONFIG_DIR/in";;
+esac`,
+      )
+      const home = join(dir, 'work')
+      mkdirSync(home)
+      const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
+      assert.deepStrictEqual(yield* claude.status(null), { _tag: 'SignedIn', as: 'me@home · max' })
+      assert.deepStrictEqual(yield* claude.status(home), { _tag: 'SignedOut' })
+      const codes = yield* Queue.make<string>()
+      const steps = yield* claude.signIn(home, Stream.fromQueue(codes)).pipe(
+        Stream.tap((step) => Queue.offer(codes, step._tag === 'Link' ? 'bad' : 'good')),
+        Stream.runCollect,
+      )
+      assert.deepStrictEqual(steps, [
+        { _tag: 'Link', url: 'https://claude.ai/x?y=1' },
+        { _tag: 'CodeRejected', reason: 'Not the full code.' },
+      ])
+      assert.deepStrictEqual(yield* claude.status(home), { _tag: 'SignedIn', as: null })
+      yield* claude.signOut(home)
+      assert.include((yield* Effect.flip(claude.signOut(home))).message, 'could not sign out')
+      const [own, ...added] = logOf('claude')
+      assert.strictEqual(own, 'auth status --json [] [] []')
+      assert.lengthOf(added, 5)
+      for (const line of added) assert.include(line, ` [${home}] [${home}/anthropic] []`)
+    }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
+  it.live('signs Codex in, and stops the command when nobody waits for it', () =>
+    Effect.gen(function* () {
+      cli(
+        'codex',
+        '0.171.0-alpha.13',
+        `if [ "$1" = login ]; then
+  [ -e "$0.fail" ] && { echo "secret=1 broke" >&2; exit 1; }
+  echo $$ > "$0.pid"; echo "navigate to: " >&2; echo "https://auth.openai.com/x" >&2; sleep 60; fi
+while read line; do case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *account/read*) echo '{"id":1,"result":{"account":{"type":"chatgpt","email":"me@work","planType":"team","workspaceName":"Acme"},"requiresOpenaiAuth":true}}';;
+  *account/logout*) echo out >> "$0.log"; echo '{"id":1,"result":{}}';;
+esac; done`,
+      )
+      const home = join(dir, 'work')
+      mkdirSync(home)
+      const codex = yield* CodexDriver.make
+      const steps = yield* codex.signIn(home, Stream.never).pipe(Stream.take(1), Stream.runCollect)
+      assert.deepStrictEqual(steps, [{ _tag: 'Link', url: 'https://auth.openai.com/x' }])
+      assert.isFalse(alive(Number(readFileSync(join(dir, 'codex.pid'), 'utf8'))))
+      writeFileSync(join(dir, 'codex.fail'), '')
+      const error = yield* Effect.flip(Stream.runDrain(codex.signIn(home, Stream.never)))
+      assert.strictEqual(error.message, 'Codex could not sign in. Try again.')
+      assert.deepStrictEqual(yield* codex.status(home), { _tag: 'SignedIn', as: 'me@work · Acme · team' })
+      yield* codex.signOut(home)
+      yield* codex.status(null)
+      assert.deepStrictEqual(logOf('codex'), [
+        ...['login', 'login', 'app-server', 'app-server'].map((args) => `${args} [] [] [${home}]`),
+        'out',
+        'app-server [] [] []',
+      ])
+    }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
+  it.live(
+    'stops the agents with their sessions, not only when the app quits',
+    () =>
+      Effect.gen(function* () {
+        const idle = `echo $$ > "$0.pid"; while read line; do case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *account/read*) echo '{"id":1,"result":{"account":null,"requiresOpenaiAuth":true}}';;
+esac; done; sleep 60`
+        cli('codex', '0.171.0-alpha.13', idle)
+        cli('claude', '2.1.354', idle)
+        const pidOf = (name: string) => Number(readFileSync(join(dir, `${name}.pid`), 'utf8'))
+        // As a layer, because that is where the app makes them.
+        const drivers = yield* Layer.build(
+          Layer.effect(
+            Drivers,
+            Effect.all({ codex: CodexDriver.make, claude: ClaudeDriver.make(join(dir, 'bridges')) }),
+          ),
+        ).pipe(Effect.map(Context.get(Drivers)))
+        yield* drivers.codex.status(null)
+        assert.isFalse(alive(pidOf('codex')))
+        const session = { cwd: dir, home: null, resume: null }
+        const starting = yield* Effect.forkChild(Effect.scoped(drivers.claude.start(session)))
+        yield* Effect.suspend(() => (existsSync(join(dir, 'claude.pid')) ? Effect.void : Effect.fail('not yet'))).pipe(
+          Effect.retry(Schedule.spaced('20 millis')),
+          Effect.timeout('4 seconds'),
+        )
+        yield* Fiber.interrupt(starting)
+        assert.isFalse(alive(pidOf('claude')))
+      }).pipe(Effect.scoped, Effect.provide(agents())),
+    15_000,
   )
 })

@@ -155,7 +155,9 @@ export const Sidebar = (props: {
   readonly projects: ReadonlyArray<Project>
   readonly threads: ReadonlyArray<Thread>
   readonly selected: ThreadId | null
+  readonly settingsOpen: boolean
   readonly onSelect: (id: ThreadId) => void
+  readonly onOpenSettings: () => void
   readonly onAddProject: () => void
   readonly onCreateThread: (id: ProjectId) => void
   readonly onOpenFolder: (project: Project) => void
@@ -223,14 +225,17 @@ export const Sidebar = (props: {
           )
         })}
       </div>
-      <button
-        ref={addProject}
-        type="button"
-        className="m-2 rounded border border-line px-3 py-1.5 hover:bg-line/60"
-        onClick={props.onAddProject}
-      >
-        Add project
-      </button>
+      <div className="flex items-center gap-1 p-2">
+        <button
+          ref={addProject}
+          type="button"
+          className="flex-1 rounded border border-line px-3 py-1.5 hover:bg-line/60"
+          onClick={props.onAddProject}
+        >
+          Add project
+        </button>
+        <IconButton icon="gear" label="Settings" aria-current={props.settingsOpen} onClick={props.onOpenSettings} />
+      </div>
     </nav>
   )
 }
