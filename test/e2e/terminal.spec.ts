@@ -30,7 +30,7 @@ test('type in a shell, that goes on while hidden and after a reload, and ends wi
   await message.fill('half a thought')
   await page.keyboard.press('Meta+j')
   await expect(screen(hearthside)).toContainText('shop $')
-  await enter(hearthside, 'echo $(( 40 + 2 )) $TERM; sleep 300 & echo $! > pid')
+  await enter(hearthside, 'echo $(( 40 + 2 )) $TERM; sleep 311 & echo $! > pid')
   await expect(screen(hearthside)).toContainText('42 xterm-256color')
   await expect(tabs(hearthside)).toHaveText(['shop'])
 
@@ -59,7 +59,7 @@ test('several terminals, named after what runs, that ask before a program is sto
   const { app, page } = hearthside
   await page.keyboard.press('Meta+Shift+j')
   await expect(screen(hearthside)).toContainText('shop $')
-  await enter(hearthside, 'sleep 300')
+  await enter(hearthside, 'sleep 311')
   await expect(tabs(hearthside)).toHaveText(['sleep'])
   await page.keyboard.press('Meta+Shift+j')
   await expect(tabs(hearthside)).toHaveText(['sleep', 'shop'])
@@ -162,7 +162,7 @@ test('run what the project offers', async ({ hearthside }) => {
   const { page } = hearthside
   // Or npm asks its registry for a newer npm first.
   writeFileSync(join(hearthside.home, '.npmrc'), 'update-notifier=false\n')
-  hearthside.write('package.json', '{"scripts":{"dev":"sleep 300"}}')
+  hearthside.write('package.json', '{"scripts":{"dev":"sleep 311"}}')
   hearthside.write(
     'apps/web/package.json',
     '{"scripts":{"test":"node -e \\"process.exit(+require(\'fs\').existsSync(\'bad\'))\\""}}',
@@ -197,10 +197,11 @@ test('a flood does not freeze the window, and the terminal can fill it', async (
   await page.getByRole('button', { name: 'Fill the window' }).click()
   await expect(page.getByLabel('Message', { exact: true })).toBeHidden()
   await page.keyboard.press('Control+c')
-  await enter(hearthside, 'stty size; echo do""ne')
-  await expect(screen(hearthside)).toContainText('done')
-  const rows = Number(/(\d+) \d+\s+done/.exec(await screen(hearthside).innerText())?.[1])
-  expect(rows).toBeGreaterThan(35)
+  // The size follows a moment later.
+  await expect(async () => {
+    await enter(hearthside, 'clear; stty size')
+    await expect(screen(hearthside)).toContainText(/^(3[6-9]|[4-9]\d) \d+/, { timeout: 1_000 })
+  }).toPass()
   await page.getByRole('button', { name: 'Show the chat too' }).click()
   await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
 })

@@ -268,10 +268,10 @@ describe('terminals', () => {
   /** A job in the background, one that ignores hangups, and one in a session of its own. */
   const START = [
     'echo $$ > shell.pid; set -m',
-    'sleep 300 & echo $! > job.pid',
-    `(trap '' HUP TERM; exec sleep 300) & echo $! > stubborn.pid`,
+    'sleep 311 & echo $! > job.pid',
+    `(trap '' HUP TERM; exec sleep 311) & echo $! > stubborn.pid`,
     `${process.execPath} -e '
-const child = require("child_process").spawn("sleep", ["300"], { detached: true, stdio: "ignore" })
+const child = require("child_process").spawn("sleep", ["311"], { detached: true, stdio: "ignore" })
 require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() => {}, 1000)'`,
   ].join('\n')
   const withJobs = Effect.gen(function* () {
@@ -444,7 +444,7 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
         [
           '-e',
           `const shell = require('node-pty').spawn('/bin/zsh', ['-fi'], { cwd: ${JSON.stringify(root)} })
-          shell.write('sleep 300 & echo $! > job; sleep 300\\r'); shell.onData(() => {})
+          shell.write('sleep 311 & echo $! > job; sleep 311\\r'); shell.onData(() => {})
           require('fs').writeFileSync(${JSON.stringify(join(root, 'shell'))}, String(shell.pid))`,
         ],
         { stdio: 'ignore' },
