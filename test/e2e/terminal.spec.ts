@@ -230,13 +230,14 @@ test('closing a tab shows the next one, and problems show when the terminal fill
 }) => {
   const { page } = hearthside
   writeFileSync(join(hearthside.home, '.zshrc'), 'PROMPT="%1~ $ "\ntrap "" HUP\n')
+  const selected = page.getByRole('tab', { selected: true })
   for (const folder of ['one', 'two', 'three', 'four']) {
     await page.keyboard.press('Meta+Shift+j')
+    await expect(selected).toHaveText('shop')
     await expect(screen(hearthside)).toContainText('shop $')
     await enter(hearthside, `mkdir ${folder} && cd ${folder}`)
     await expect(page.getByRole('tab', { name: folder })).toBeVisible()
   }
-  const selected = page.getByRole('tab', { selected: true })
   await page.getByRole('tab', { name: 'one' }).click()
   await page.getByRole('button', { name: 'Close one' }).click()
   await expect(selected).toHaveText('two', { timeout: 500 })
@@ -249,7 +250,13 @@ test('closing a tab shows the next one, and problems show when the terminal fill
   await page.keyboard.type('pwd')
   await expect(screen(hearthside)).toContainText('three $ pwd')
 
+  const message = page.getByLabel('Message', { exact: true })
   await page.getByRole('button', { name: 'Fill the window' }).click()
+  await expect(message).toBeHidden()
+  await page.keyboard.press('Meta+n')
+  await expect(message).toBeVisible()
+  await hearthside.sidebar().getByText('New thread', { exact: true }).last().click()
+  await expect(message).toBeHidden()
   rmSync(hearthside.project, { recursive: true })
   await page.keyboard.press('Meta+Shift+j')
   await expect(page.getByRole('alert')).toContainText('is not there any more')

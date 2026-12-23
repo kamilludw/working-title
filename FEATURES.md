@@ -50,7 +50,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Terminals per chat | Your login shell in the chat's folder, in tabs named after what runs in them. ⌘J shows and hides them, ⌘⇧J opens another | Run things next to the agent | Same environment as your own terminal, without the app's variables |
 | They keep going | Programs and their output stay while hidden, in other chats, with the window closed and after a reload; quitting the app, or deleting the chat, stops them all | Start a server and forget it | The last 2 MB are replayed at the width they were written for. Nothing is left running unseen |
 | Floods don't matter | A program that prints faster than the window can show has to wait a little | `yes` or a huge log can't freeze the app | A hidden window never holds a build up |
-| Asks before stopping | Closing a tab in which something other than the shell runs asks first | No lost work by a stray click | An idle shell closes at once |
+| Asks before stopping | Closing a tab in which a program or script runs asks first | No lost work by a stray click | An idle shell closes at once |
 | Project commands | ▷ lists package.json scripts, make targets and just recipes, then the scripts of every other package; searchable | Run without remembering names | Read from the files, and run with the package manager of the nearest lockfile |
 | Command tabs | A command's tab shows if it runs, succeeded or failed, and has Run again | See the result at a glance | A second run takes the same tab; one that still runs is shown instead of started twice |
 | Links | Web links open in the browser, paths such as `src/app.ts:12` in the app | From an error to the line in a click | Only files that exist in the chat's folder become links |

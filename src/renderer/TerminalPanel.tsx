@@ -113,15 +113,18 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
   useLayoutEffect(() => {
     const before = shown.current
     shown.current = { place, active, terminals }
-    // Whoever picks another chat wants to see that.
-    if (before.place !== place) return setTall(false)
-    if (!before.active || terminals.some(({ id }) => id === before.active?.id)) return
+    if (!before.active || before.place !== place || terminals.some(({ id }) => id === before.active?.id)) return
     // The user, or its program, ended the one that was shown. The next one takes its position.
     const next = terminals[before.terminals.indexOf(before.active)] ?? terminals.at(-1)
     if (!next) return toggle(false)
     setActive(next.id)
     if (document.activeElement === document.body) setFocus(next.id)
   })
+
+  const selectedTab = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    selectedTab.current?.scrollIntoView({ inline: 'nearest' })
+  }, [active?.id, active?.name])
 
   /** Resolves to what still runs in it, if that was a reason not to. */
   const closeUnless = async (terminalId: TerminalId, ask: boolean) => {
@@ -139,10 +142,15 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
       className={`flex shrink-0 flex-col border-t border-line ${tall ? 'h-full' : 'h-[35%]'}`}
     >
       <header className={`flex shrink-0 items-center border-b border-line pr-3 pl-2 ${tall ? 'drag h-11' : 'h-9'}`}>
-        <div role="tablist" aria-label="Terminals" className="flex min-w-0 overflow-x-auto text-xs">
+        <div
+          role="tablist"
+          aria-label="Terminals"
+          className="flex min-w-0 overflow-x-auto text-xs [scrollbar-width:none]"
+        >
           {terminals.map((terminal) => (
             <div
               key={terminal.id}
+              ref={terminal === active ? selectedTab : null}
               className={`flex shrink-0 items-center rounded ${terminal === active ? 'bg-line' : 'text-muted hover:text-text'}`}
             >
               <button
