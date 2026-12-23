@@ -354,7 +354,7 @@ describe('Threads', () => {
         'worktree',
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
-      old.exec('DROP TABLE accounts; DROP TABLE grants')
+      old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules')
       old.exec("DELETE FROM effect_sql_migrations WHERE migration_id > 1; UPDATE threads SET providerThreadId = 'old'")
       const upgraded = yield* launch
       yield* upgraded.quit
@@ -798,7 +798,7 @@ describe('Threads', () => {
       const old = new DatabaseSync(join(dir, 'data.db'))
       old.exec('ALTER TABLE threads DROP COLUMN account; DROP TABLE accounts')
       old.exec('ALTER TABLE threads DROP COLUMN permission; ALTER TABLE threads DROP COLUMN context')
-      old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants')
+      old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree')
       old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')
       old.close()

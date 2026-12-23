@@ -98,6 +98,15 @@ const migrations = SqliteMigrator.fromRecord({
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN worktree TEXT`
   }),
+  // 8 to 11 are in the making.
+  '0012_schedules': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE schedules (
+      id TEXT PRIMARY KEY, projectId TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, name TEXT NOT NULL,
+      message TEXT NOT NULL, account TEXT NOT NULL, permission TEXT NOT NULL, "when" TEXT NOT NULL,
+      "on" INTEGER NOT NULL, since INTEGER NOT NULL
+    )`
+  }),
 })
 
 /** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */
@@ -201,7 +210,8 @@ export class Store extends Context.Service<
   static readonly layer = (filename: string) =>
     Store.layerNoDeps.pipe(
       Layer.provide(SqliteMigrator.layer({ loader: migrations })),
-      Layer.provide(SqliteClient.layer({ filename })),
+      // Kept available, for services with a table that nothing else needs.
+      Layer.provideMerge(SqliteClient.layer({ filename })),
       Layer.orDie,
     )
 }

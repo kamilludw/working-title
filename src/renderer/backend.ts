@@ -86,6 +86,9 @@ export const memoryAtom = Atom.family((projectId: ProjectId) =>
 )
 export const mcpServersAtom = Backend.runtime.atom(Backend.use((client) => client('ListMcpServers', undefined)))
 export const sharedSkillsAtom = Backend.runtime.atom(Backend.use((client) => client('ListSharedSkills', undefined)))
+export const schedulesAtom = Backend.runtime.atom(
+  Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchSchedules', undefined)))),
+)
 /** Signs in for as long as something shows it, and no longer waits once done. */
 export const signInAtom = Atom.family((accountId: AccountId) =>
   Backend.runtime.atom(

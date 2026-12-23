@@ -16,6 +16,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Rename and delete | Pencil, right-click or `/rename`; the bin deletes a chat at once, a project after asking | Keep the list readable | Only the project's deletion is hard to undo. Folders are never touched |
 | `/` menu | The app's commands and the agent's installed skills | See what is installed without remembering it | Asked from the agent itself, so it is what will really run |
 | Context bar | How full the agent's context is | Know when to start a new chat | Quality drops before the agent says so |
+| Schedules | On a project's page: a chat that starts by itself on chosen days, or once on a date. Can be run by hand too | Morning checks, and "look again next week" | One missed by less than 12 hours starts when the app does; an older one has lost its point. Never with full access, as nobody is watching |
 
 ## Shared between agents
 

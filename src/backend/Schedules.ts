@@ -1,0 +1,104 @@
+import { randomUUID } from 'node:crypto'
+import { Clock, Context, Effect, Layer, Schedule as Repeat, Schema, type Stream, SubscriptionRef } from 'effect'
+import { SqlClient } from 'effect/sql'
+import { type ThreadId, UNSET } from '../shared/domain.ts'
+import { Rejected } from '../shared/rejected.ts'
+import { nameFrom } from '../shared/rpc.ts'
+import { nextRun, Schedule, ScheduleId, When } from '../shared/schedule.ts'
+import { Threads } from './Threads.ts'
+
+const Row = Schema.Struct({
+  ...Schedule.fields,
+  when: Schema.fromJsonString(When),
+  on: Schema.BooleanFromBit,
+})
+const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
+const encode = Schema.encodeEffect(Row)
+
+const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+
+/** One that was missed for longer, say over a holiday, is skipped: its moment has passed. */
+const LATE = 12 * 3_600_000
+
+export type NewSchedule = Omit<Schedule, 'id' | 'since'> & { readonly id: ScheduleId | null }
+
+/** Starts chats at set times, for as long as the app runs. One missed while it didn't run starts once, soon after. */
+export class Schedules extends Context.Service<
+  Schedules,
+  {
+    readonly all: Stream.Stream<ReadonlyArray<Schedule>>
+    readonly save: (schedule: NewSchedule) => Effect.Effect<void, Rejected>
+    readonly remove: (id: ScheduleId) => Effect.Effect<void>
+    readonly run: (id: ScheduleId) => Effect.Effect<ThreadId, Rejected>
+  }
+>()('hearthside/backend/Schedules') {
+  static readonly layer = Layer.effect(
+    Schedules,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const threads = yield* Threads
+      const read = sql`SELECT * FROM schedules ORDER BY rowid`.pipe(Effect.flatMap(decode), Effect.orDie)
+      const all = yield* SubscriptionRef.make(yield* read)
+      const reload = Effect.flatMap(read, (rows) => SubscriptionRef.set(all, rows))
+      const write = (schedule: Schedule) =>
+        encode(schedule).pipe(
+          Effect.flatMap(
+            (row) =>
+              sql`INSERT INTO schedules ${sql.insert(row)} ON CONFLICT (id) DO UPDATE SET ${sql.update(row, ['id'])}`,
+          ),
+          Effect.orDie,
+          Effect.andThen(reload),
+        )
+
+      const start = Effect.fnUntraced(function* (schedule: Schedule) {
+        const { account, id } = yield* threads.createThread(schedule.projectId)
+        yield* Effect.gen(function* () {
+          // Otherwise it has copied the model of the newest chat, as every new one does.
+          if (account !== schedule.account) yield* threads.configureThread(id, schedule.account, UNSET)
+          yield* threads.setPermission(id, schedule.permission)
+          yield* threads.renameThread(id, `${schedule.name} · ${day.format(yield* Clock.currentTimeMillis)}`)
+          yield* threads.sendTurn(id, schedule.message)
+        }).pipe(Effect.onError(() => Effect.ignore(threads.deleteThread(id))))
+        return id
+      })
+
+      const runDue = Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        // Those of a deleted project are gone.
+        yield* reload
+        for (const schedule of SubscriptionRef.getUnsafe(all)) {
+          const due = schedule.on ? nextRun(schedule.when, schedule.since) : null
+          if (due === null || due > now) continue
+          // First, so that one that can't start doesn't try again every time.
+          yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly' })
+          const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
+          if (recent !== null && recent <= now)
+            yield* start(schedule).pipe(
+              Effect.catchCause((cause) => Effect.logError(`${schedule.name} could not start`, cause)),
+            )
+        }
+      }).pipe(Effect.catchCause((cause) => Effect.logError('schedules could not run', cause)))
+      // Often, because a timer for the exact moment would be late after the computer slept.
+      yield* Effect.forkScoped(Effect.repeat(runDue, Repeat.spaced('20 seconds')))
+
+      return Schedules.of({
+        all: SubscriptionRef.changes(all),
+        save: Effect.fn('Schedules.save')(function* ({ id, ...schedule }) {
+          const name = yield* nameFrom(schedule.name)
+          if (schedule.message.trim() === '') return yield* new Rejected({ message: 'Write a message first.' })
+          yield* threads.folderOf({ projectId: schedule.projectId, threadId: null })
+          const since = yield* Clock.currentTimeMillis
+          if (schedule.on && nextRun(schedule.when, since) === null)
+            return yield* new Rejected({ message: 'That moment has passed.' })
+          yield* write({ ...schedule, name, id: id ?? ScheduleId.make(randomUUID()), since })
+        }),
+        remove: (id) => sql`DELETE FROM schedules WHERE id = ${id}`.pipe(Effect.orDie, Effect.andThen(reload)),
+        run: Effect.fn('Schedules.run')(function* (id) {
+          const schedule = SubscriptionRef.getUnsafe(all).find((other) => other.id === id)
+          if (!schedule) return yield* new Rejected({ message: 'This schedule no longer exists.' })
+          return yield* start(schedule)
+        }),
+      })
+    }),
+  )
+}

@@ -8,6 +8,7 @@ import { IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { RenameInput } from './RenameInput.tsx'
+import { Schedules } from './Schedules.tsx'
 import { MemoryNotes } from './SharedContext.tsx'
 import { resolve } from './settings.ts'
 
@@ -98,6 +99,9 @@ export const ProjectView = (props: {
           )}
           <Row name="Memory">
             <MemoryNotes projectId={project.id} />
+          </Row>
+          <Row name="Schedules">
+            <Schedules projectId={project.id} accounts={accounts} />
           </Row>
           {AsyncResult.isFailure(context) && (
             <p className="py-3 text-bad">{Cause.prettyErrors(context.cause)[0]?.message}</p>

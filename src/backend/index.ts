@@ -17,6 +17,7 @@ import * as fakeDriver from './fakeDriver.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { Memory } from './Memory.ts'
 import { readProjectContext } from './projectContext.ts'
+import { Schedules } from './Schedules.ts'
 import { Store } from './Store.ts'
 import { Threads } from './Threads.ts'
 
@@ -44,9 +45,14 @@ const handlers = BackendRpc.toLayer(
   Effect.gen(function* () {
     const threads = yield* Threads
     const accounts = yield* Accounts
+    const schedules = yield* Schedules
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     return {
       ...(yield* contextHandlers),
+      WatchSchedules: () => schedules.all,
+      SaveSchedule: (schedule) => schedules.save(schedule),
+      DeleteSchedule: ({ id }) => schedules.remove(id),
+      RunSchedule: ({ id }) => schedules.run(id),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),
@@ -94,6 +100,7 @@ const EnvLive = driver === 'fake' ? Layer.sync(LoginEnv, () => process.env as En
 
 const runtime = ManagedRuntime.make(
   handlers.pipe(
+    Layer.provide(Schedules.layer),
     Layer.provide(Threads.layer),
     Layer.provide(Accounts.layer(join(dataDir, 'accounts'))),
     Layer.provide(DriverLive),

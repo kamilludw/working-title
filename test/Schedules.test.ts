@@ -1,0 +1,120 @@
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Layer, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+import { Accounts } from '../src/backend/Accounts.ts'
+import * as fakeDriver from '../src/backend/fakeDriver.ts'
+import { Memory } from '../src/backend/Memory.ts'
+import { Schedules } from '../src/backend/Schedules.ts'
+import { Store } from '../src/backend/Store.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import { AccountId } from '../src/shared/domain.ts'
+import { nextRun, type When } from '../src/shared/schedule.ts'
+
+const at = (text: string) => new Date(text).getTime()
+
+describe('nextRun', () => {
+  const weekdays: When = { _tag: 'Weekly', days: [1, 2, 3, 4, 5], time: '09:30' }
+  it('finds the next wanted day and time, never the moment itself', () => {
+    // A Wednesday.
+    assert.strictEqual(nextRun(weekdays, at('2026-12-23T08:00')), at('2026-12-23T09:30'))
+    assert.strictEqual(nextRun(weekdays, at('2026-12-23T09:30')), at('2026-12-24T09:30'))
+    assert.strictEqual(nextRun(weekdays, at('2026-12-25T10:00')), at('2026-12-28T09:30'))
+    assert.strictEqual(nextRun({ ...weekdays, days: [3] }, at('2026-12-23T09:30')), at('2026-12-30T09:30'))
+  })
+  it('keeps the time of day when the clocks change', () => {
+    const daily: When = { _tag: 'Weekly', days: [0, 1, 2, 3, 4, 5, 6], time: '09:30' }
+    let now = at('2027-03-20T00:00')
+    for (let day = 0; day < 15; day++) {
+      now = nextRun(daily, now) ?? 0
+      assert.strictEqual(new Date(now).getHours(), 9)
+      assert.strictEqual(new Date(now).getDate(), new Date(2027, 2, 20 + day).getDate())
+    }
+  })
+  it('runs once only once', () => {
+    const once: When = { _tag: 'Once', at: '2027-01-04T09:30' }
+    assert.strictEqual(nextRun(once, at('2027-01-01T00:00')), at('2027-01-04T09:30'))
+    assert.isNull(nextRun(once, at('2027-01-04T09:30')))
+  })
+})
+
+describe('Schedules', () => {
+  const layerOn = (dir: string) =>
+    Schedules.layer.pipe(
+      Layer.provideMerge(Threads.layer),
+      Layer.provide(Accounts.layer(join(dir, 'accounts'))),
+      Layer.provide(fakeDriver.layer),
+      Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+      Layer.provide(Store.layer(join(dir, 'data.db'))),
+      Layer.fresh,
+    )
+  const titles = Effect.flatMap(Threads, (threads) =>
+    threads.workspace.pipe(
+      Stream.take(1),
+      Stream.runCollect,
+      Effect.map(([workspace]) => workspace?.threads.map(({ permission, title }) => `${title} ${permission}`)),
+    ),
+  )
+
+  it.effect('start a chat when due, once after being missed, and not at all when that was long ago', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [schedules, threads] = [yield* Schedules, yield* Threads]
+        const { id: projectId } = yield* threads.addProject(dir)
+        const schedule = { id: null, projectId, message: 'look', account: AccountId.make('codex'), on: true } as const
+        const daily = { _tag: 'Weekly', days: [0, 1, 2, 3, 4, 5, 6], time: '09:30' } as const
+        yield* schedules.save({ ...schedule, name: 'Checks', permission: 'edit', when: daily })
+        yield* schedules.save({
+          ...schedule,
+          name: 'Follow up',
+          permission: 'ask',
+          when: { _tag: 'Once', at: '2026-12-23T10:00' },
+        })
+        const passed = {
+          ...schedule,
+          name: 'Late',
+          permission: 'ask',
+          when: { _tag: 'Once', at: '2020-01-01T10:00' },
+        } as const
+        assert.match((yield* Effect.flip(schedules.save(passed))).message, /passed/)
+        yield* TestClock.adjust('1 hour')
+        assert.deepStrictEqual(yield* titles, [])
+        yield* TestClock.adjust('31 minutes')
+        assert.strictEqual((yield* titles)?.length, 1)
+        assert.match((yield* titles)?.[0] ?? '', /^Checks · .*23.* edit$/)
+        yield* TestClock.adjust('2 hours')
+        assert.strictEqual((yield* titles)?.length, 2)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+
+      // Missed by half an hour.
+      yield* TestClock.setTime(at('2026-12-24T10:00'))
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust('1 minute')
+        assert.strictEqual((yield* titles)?.length, 3)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+
+      // The last one missed was yesterday.
+      yield* TestClock.setTime(at('2026-12-29T08:00'))
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust('1 minute')
+        assert.strictEqual((yield* titles)?.length, 3)
+        yield* TestClock.adjust('2 hours')
+        assert.strictEqual((yield* titles)?.length, 4)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+
+      // Two were missed, of which one just now.
+      yield* TestClock.setTime(at('2026-12-31T10:00'))
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust('1 minute')
+        assert.strictEqual((yield* titles)?.length, 5)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+})
