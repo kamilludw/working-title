@@ -33,7 +33,10 @@ export type Terminal = typeof Terminal.Type
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_000 }))
 const Size = { cols: Side, rows: Side }
 
-/** What happens on a screen. A subscription starts with `Restarted`, then what is remembered, then `Live`. */
+/**
+ * What happens on a screen. A subscription starts with `Restarted`, then what is remembered, then `Live`. For the first
+ * one `Live` comes before what is remembered.
+ */
 export const TerminalEvent = Schema.Union([
   /** Start again with an empty screen. Also sent to someone who can't keep up. */
   Schema.TaggedStruct('Restarted', Size),

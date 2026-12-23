@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -204,4 +204,53 @@ test('a flood does not freeze the window, and the terminal can fill it', async (
   }).toPass()
   await page.getByRole('button', { name: 'Show the chat too' }).click()
   await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
+})
+
+test('a paste can not end itself, and nothing typed during a replay is lost', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await app.evaluate(({ clipboard }) => clipboard.writeText('echo a\x1b[201~\ntouch pasted\n'))
+  await page.keyboard.press('Meta+v')
+  await expect(screen(hearthside)).toContainText('touch pasted')
+  await page.waitForTimeout(300)
+  expect(existsSync(join(hearthside.project, 'pasted'))).toBe(false)
+  await page.keyboard.press('Control+c')
+
+  await enter(hearthside, 'clear; seq 1 300000; echo all')
+  await expect(screen(hearthside)).toContainText('all')
+  await page.reload()
+  await click(hearthside)
+  await enter(hearthside, 'touch typed')
+  await expect.poll(() => existsSync(join(hearthside.project, 'typed'))).toBe(true)
+})
+
+test('closing a tab shows the next one, and problems show when the terminal fills the window', async ({
+  hearthside,
+}) => {
+  const { page } = hearthside
+  writeFileSync(join(hearthside.home, '.zshrc'), 'PROMPT="%1~ $ "\ntrap "" HUP\n')
+  for (const folder of ['one', 'two', 'three', 'four']) {
+    await page.keyboard.press('Meta+Shift+j')
+    await expect(screen(hearthside)).toContainText('shop $')
+    await enter(hearthside, `mkdir ${folder} && cd ${folder}`)
+    await expect(page.getByRole('tab', { name: folder })).toBeVisible()
+  }
+  const selected = page.getByRole('tab', { selected: true })
+  await page.getByRole('tab', { name: 'one' }).click()
+  await page.getByRole('button', { name: 'Close one' }).click()
+  await expect(selected).toHaveText('two', { timeout: 500 })
+  await page.getByRole('tab', { name: 'four' }).click()
+  await page.waitForTimeout(1_500)
+  await expect(selected).toHaveText('four')
+  await page.getByRole('tab', { name: 'two' }).click()
+  await page.keyboard.press('Control+d')
+  await expect(selected).toHaveText('three')
+  await page.keyboard.type('pwd')
+  await expect(screen(hearthside)).toContainText('three $ pwd')
+
+  await page.getByRole('button', { name: 'Fill the window' }).click()
+  rmSync(hearthside.project, { recursive: true })
+  await page.keyboard.press('Meta+Shift+j')
+  await expect(page.getByRole('alert')).toContainText('is not there any more')
 })

@@ -109,15 +109,19 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
     })
   }, [focus, loaded, active?.id])
 
-  const shown = useRef({ place, active })
-  useEffect(() => {
-    const { active: before, place: placeBefore } = shown.current
-    shown.current = { place, active }
-    if (!before || placeBefore !== place || terminals.some(({ id }) => id === before.id)) return
-    // The user, or its program, ended the one that was shown.
-    if (!view) toggle(false)
-    else if (document.activeElement === document.body) view.focus()
-  }, [place, active?.id])
+  const shown = useRef({ place, active, terminals })
+  useLayoutEffect(() => {
+    const before = shown.current
+    shown.current = { place, active, terminals }
+    // Whoever picks another chat wants to see that.
+    if (before.place !== place) return setTall(false)
+    if (!before.active || terminals.some(({ id }) => id === before.active?.id)) return
+    // The user, or its program, ended the one that was shown. The next one takes its position.
+    const next = terminals[before.terminals.indexOf(before.active)] ?? terminals.at(-1)
+    if (!next) return toggle(false)
+    setActive(next.id)
+    if (document.activeElement === document.body) setFocus(next.id)
+  })
 
   /** Resolves to what still runs in it, if that was a reason not to. */
   const closeUnless = async (terminalId: TerminalId, ask: boolean) => {
@@ -125,14 +129,8 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
     return Exit.isSuccess(exit) && typeof exit.value === 'string' ? exit.value : null
   }
   const close = async (terminal: Terminal) => {
-    const at = terminals.indexOf(terminal)
-    const neighbour = terminals[at + 1] ?? terminals[at - 1]
     const program = await closeUnless(terminal.id, true)
-    if (program !== null) {
-      if (!(await window.bridge.confirmStop(program))) return
-      await closeUnless(terminal.id, false)
-    }
-    if (terminal === active && neighbour) setActive(neighbour.id)
+    if (program !== null && (await window.bridge.confirmStop(program))) await closeUnless(terminal.id, false)
   }
 
   return (

@@ -52,6 +52,13 @@ describe('output log', () => {
     assert.strictEqual(late.unread(), 0)
   })
 
+  it('leaves it to the first reader to answer what the program asks', () => {
+    const log = makeOutputLog(1_000, SIZE)
+    log.add(output('\x1b[c'))
+    assert.deepStrictEqual(readAll(log.reader()), [RESTARTED, LIVE, output('\x1b[c')])
+    assert.deepStrictEqual(readAll(log.reader()), [RESTARTED, output('\x1b[c'), LIVE])
+  })
+
   it('keeps the end, from the beginning of a line, with the size and modes from before', () => {
     const log = makeOutputLog(100_000, SIZE)
     const slow = log.reader()
@@ -292,6 +299,26 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
     return { ...it, id, pids }
   })
 
+  live('ask before a script is stopped that runs in the same shell, and follow a slow cd', () =>
+    Effect.gen(function* () {
+      const { api, list, open, type, watch } = yield* setup({ 'deploy.sh': '#!/bin/sh\necho started\nread answer\n' })
+      const id = yield* open()
+      const { seen } = yield* watch(id)
+      yield* type(id, 'i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done; cd src\r')
+      yield* until(() => list()[0]?.name === 'src')
+      yield* type(id, '../deploy.sh\r')
+      yield* until(() => seen.text.includes('started'))
+      assert.match((yield* api.CloseTerminal({ terminalId: id, ask: true })) ?? '', /sh$/)
+      yield* type(id, '\r')
+      yield* api
+        .CloseTerminal({ terminalId: id, ask: true })
+        .pipe(
+          Effect.repeat({ until: (program) => program === null, schedule: Schedule.spaced('50 millis') }),
+          Effect.timeout('5 seconds'),
+        )
+    }),
+  )
+
   live('leave nothing behind when the app quits', () =>
     Effect.gen(function* () {
       const { pids, scope } = yield* withJobs
@@ -341,7 +368,7 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
       const { state } = yield* until(ended)
       assert.deepStrictEqual(state, { _tag: 'Ended', code: 2 })
       const { seen } = yield* watch(id)
-      yield* until(() => seen.events.at(-1)?._tag === 'Live')
+      yield* until(() => seen.text.includes('the end'))
       assert.isAbove(seen.text.length, 1_900_000)
       assert.isBelow(seen.text.length, 2_700_000)
       assert.include(seen.text, '\n399999\r\n400000\r\nthe end\r\n')

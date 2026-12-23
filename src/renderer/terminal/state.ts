@@ -6,7 +6,7 @@ import type { Place } from '../../shared/domain.ts'
 import type { ProjectCommand, TerminalId } from '../../shared/rpc/terminal.ts'
 import { Backend, type Call } from '../backend.ts'
 import { errorAtom, messageOf } from '../call.ts'
-import { terminalAtom } from '../ui.ts'
+import { terminalAtom, terminalTallAtom } from '../ui.ts'
 import { likelySize, type Run } from './view.ts'
 
 /** Those of every place. */
@@ -60,6 +60,7 @@ export const useOpenTerminal = (place: Place) => {
   const setOpen = useAtomSet(terminalAtom)
   const setFocus = useAtomSet(focusAtom)
   const setError = useAtomSet(errorAtom)
+  const setTall = useAtomSet(terminalTallAtom)
   return useCallback(
     async (command: ProjectCommand | null) => {
       const exit = await run((client) =>
@@ -74,7 +75,9 @@ export const useOpenTerminal = (place: Place) => {
         ),
       )
       setError(Exit.isFailure(exit) ? messageOf(exit.cause) : null)
+      // Problems are shown above the chat.
+      if (Exit.isFailure(exit)) setTall(false)
     },
-    [place, run, setActive, setError, setFocus, setOpen],
+    [place, run, setActive, setError, setFocus, setOpen, setTall],
   )
 }

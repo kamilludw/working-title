@@ -52,6 +52,15 @@ export const endTerminal = Effect.fnUntraced(function* (first: number) {
   for (const group of listed) signalGroup(group, 'SIGKILL')
 })
 
+/** Whether a terminal's first process has the keyboard, and not something it started. */
+export const isInForeground = Effect.fnUntraced(function* (first: number) {
+  const exec = yield* Exec
+  return yield* exec.run('/bin/ps', ['-o', 'tpgid=', '-p', String(first)], { cwd: '/', timeout: 3_000 }).pipe(
+    Effect.map(({ stdout }) => Number(stdout) === first),
+    Effect.orElseSucceed(() => false),
+  )
+})
+
 /** The folder a process works in, null when it can't be told. */
 export const folderOfProcess = Effect.fnUntraced(function* (pid: number) {
   const exec = yield* Exec

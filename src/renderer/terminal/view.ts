@@ -27,6 +27,10 @@ export const OWN_KEYS = '⌘K'
 /** What a Mac's own text fields do, as shells understand it. */
 const EDITING = { '⌘ArrowLeft': '\x01', '⌘ArrowRight': '\x05', '⌘Backspace': '\x15' }
 
+/** How a screen answers questions about itself, such as where the cursor is. Of all keys only ⇧F3 looks like it. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: terminals are controlled by them.
+const ANSWER = /^\x1b(?:[P\]]|\[[?>]?[\d;]*\$?[cnRty]|\[[IO]$)/
+
 const RESIZE_DELAY = 60
 
 const COLOURS = 'black red green yellow blue magenta cyan white'.split(' ')
@@ -53,14 +57,16 @@ const readTheme = (): ITheme => {
   return theme
 }
 
-/** The text around a row, with everything that was wrapped, and where each of its characters is. Rows start at 0. */
+/** How many rows of a wrapped line to look at on each side: a file without line breaks can be one line of 10,000. */
+const WRAPPED_ROWS = 10
+/** The text around a row, with what was wrapped, and where each of its characters is. Rows start at 0. */
 const lineAt = (terminal: Terminal, row: number) => {
   const buffer = terminal.buffer.active
   let first = row
-  while (first > 0 && buffer.getLine(first)?.isWrapped) first--
+  while (first > 0 && first > row - WRAPPED_ROWS && buffer.getLine(first)?.isWrapped) first--
   let text = ''
   const cells: Array<{ readonly x: number; readonly y: number }> = []
-  for (let y = first; y === first || buffer.getLine(y)?.isWrapped; y++) {
+  for (let y = first; y === first || (y <= row + WRAPPED_ROWS && buffer.getLine(y)?.isWrapped); y++) {
     const line = buffer.getLine(y)
     for (let x = 0; x < (line?.length ?? 0); x++) {
       const cell = line?.getCell(x)
@@ -108,7 +114,7 @@ const makeView = (terminalId: TerminalId, run: Run): TerminalView => {
   terminal.loadAddon(fitting)
   terminal.loadAddon(new WebLinksAddon((_, url) => window.open(url)))
   terminals.add(terminal)
-  /** What the screen answers to old output must not reach the program again. */
+  /** What the screen answers to old output must not reach the program again. What the user types must. */
   let replaying = true
 
   const fit = () => {
@@ -134,11 +140,21 @@ const makeView = (terminalId: TerminalId, run: Run): TerminalView => {
     sending = false
   }
   const write = (data: string) => {
-    if (replaying) return
+    if (replaying && ANSWER.test(data)) return
     unsent += data
     void send()
   }
   terminal.onData(write)
+  // With the sequence that ends a paste in it, the rest of the text would run as commands.
+  element.addEventListener(
+    'paste',
+    (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      terminal.paste(event.clipboardData?.getData('text/plain').replaceAll('\x1b', '') ?? '')
+    },
+    true,
+  )
   terminal.attachCustomKeyEventHandler((event) => {
     const input = Object.entries(EDITING).find(([keys]) => isPressed(event, keys))?.[1]
     const clears = isPressed(event, '⌘K')

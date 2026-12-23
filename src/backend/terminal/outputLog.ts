@@ -32,6 +32,7 @@ export const makeOutputLog = (limit: number, initial: { readonly cols: number; r
   let start = 0
   let size = initial
   const modes = new Map<string, string>()
+  let wasRead = false
 
   const forget = () => {
     const kept = entries.findIndex((entry) => end - entry.end < limit)
@@ -80,7 +81,9 @@ export const makeOutputLog = (limit: number, initial: { readonly cols: number; r
 
       const restart = (): TerminalEvent => {
         at = start
-        replayUntil = end
+        // Nobody has answered yet what the program may have asked the screen, so to the first reader all of it is new.
+        replayUntil = wasRead ? end : start
+        wasRead = true
         cutLine = start > 0
         prefix = [...modes].map(([number, on]) => `\x1b[?${number}${on}`).join('')
         return { _tag: 'Restarted', cols: size.cols, rows: size.rows }

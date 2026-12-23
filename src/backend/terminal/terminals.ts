@@ -18,7 +18,7 @@ import { Exec } from '../Exec.ts'
 import { type Env, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
-import { endTerminal, folderOfProcess } from './processes.ts'
+import { endTerminal, folderOfProcess, isInForeground } from './processes.ts'
 import { commandLine, hasCommand, isInstalled, packageCommands, rootCommands } from './projectCommands.ts'
 
 /** How much of each terminal's output is kept, in characters. */
@@ -56,9 +56,8 @@ interface Open {
   readonly readers: Set<{ readonly reader: Reader; readonly news: Latch.Latch }>
   ended: boolean
   typedIn: boolean
-  /** Where the shell was when that was last looked up, and whether the user has entered something since. */
+  /** Where the shell was when that was last looked up. */
   folder: string
-  mayHaveMoved: boolean
   /** Set while the program has to wait. */
   pause: ReturnType<typeof setTimeout> | null
   nameCheck: ReturnType<typeof setTimeout> | null
@@ -152,6 +151,16 @@ export const terminalHandlers = Effect.gen(function* () {
     const name = basename(process.process ?? '')
     return shellNames.includes(name) ? null : name
   }
+  /** What closing the terminal would stop, null when that is only a shell waiting for the user. */
+  const runningIn = Effect.fnUntraced(
+    function* (terminal: Open) {
+      if (terminal.ended) return null
+      if (terminal.command !== null) return nameOfCommand(terminal.command)
+      // Not by name: a script may run in the same shell.
+      return (yield* isInForeground(terminal.process.pid)) ? null : basename(terminal.process.process)
+    },
+    Effect.provideService(Exec, exec),
+  )
   const updateFolder = Effect.fnUntraced(
     function* (terminal: Open) {
       if (!terminal.ended) terminal.folder = (yield* folderOfProcess(terminal.process.pid)) ?? terminal.folder
@@ -161,10 +170,7 @@ export const terminalHandlers = Effect.gen(function* () {
   const updateName = Effect.fnUntraced(function* (terminal: Open) {
     if (terminal.ended) return
     const program = programIn(terminal)
-    if (program === null && terminal.mayHaveMoved) {
-      terminal.mayHaveMoved = false
-      yield* updateFolder(terminal)
-    }
+    if (program === null) yield* updateFolder(terminal)
     const name = program ?? nameOfFolder(terminal.folder)
     if (SubscriptionRef.getUnsafe(list).some((one) => one.id === terminal.id && one.name !== name))
       yield* patch(terminal.id, { name })
@@ -188,7 +194,6 @@ export const terminalHandlers = Effect.gen(function* () {
       ended: false,
       typedIn: false,
       folder: cwd,
-      mayHaveMoved: false,
       pause: null,
       nameCheck: null,
     }
@@ -263,12 +268,8 @@ export const terminalHandlers = Effect.gen(function* () {
     CloseTerminal: Effect.fnUntraced(function* ({ ask, terminalId }: Id & { readonly ask: boolean }) {
       const terminal = open.get(terminalId)
       if (!terminal) return null
-      const running = terminal.ended
-        ? null
-        : terminal.command === null
-          ? programIn(terminal)
-          : nameOfCommand(terminal.command)
-      if (ask && running !== null) return running
+      const running = ask ? yield* runningIn(terminal) : null
+      if (running !== null) return running
       yield* close(terminalId)
       return null
     }),
@@ -301,7 +302,6 @@ export const terminalHandlers = Effect.gen(function* () {
         const terminal = open.get(terminalId)
         if (!terminal || terminal.ended) return
         terminal.typedIn = true
-        terminal.mayHaveMoved ||= data.includes('\r')
         terminal.process.write(data)
       }),
 
