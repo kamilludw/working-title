@@ -70,6 +70,15 @@ export const Diff = Schema.Union([
 ])
 export type Diff = typeof Diff.Type
 
+/** Which diff of a changed file. */
+export const DiffOf = Schema.Struct({
+  comparison: Comparison,
+  path: Schema.String,
+  from: Schema.NullOr(Schema.String),
+  submodule: Schema.Boolean,
+})
+export type DiffOf = typeof DiffOf.Type
+
 export const GitAction = Schema.Union([
   /** Null for all. */
   Schema.TaggedStruct('Stage', { paths: Schema.NullOr(Schema.Array(Schema.String)) }),
@@ -96,7 +105,7 @@ export const GitRpc = RpcGroup.make(
     stream: true,
   }),
   Rpc.make('WatchDiff', {
-    payload: { place: Place, comparison: Comparison, file: ChangedFile },
+    payload: { place: Place, diff: DiffOf },
     success: Diff,
     error: Rejected,
     stream: true,

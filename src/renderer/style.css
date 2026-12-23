@@ -10,6 +10,7 @@
   --accent: light-dark(#1f5fd0, #86b0ff);
   --warn: light-dark(#8a5300, #f0b45a);
   --bad: light-dark(#b3261e, #ff8f87);
+  --good: light-dark(#1a7f37, #6fcf87);
 }
 
 @theme inline {
@@ -21,6 +22,7 @@
   --color-accent: var(--accent);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
+  --color-good: var(--good);
 }
 
 html,

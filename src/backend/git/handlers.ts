@@ -1,7 +1,7 @@
 import { Effect, Option, Semaphore, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import type { ChangedFile, Comparison, GitAction } from '../../shared/rpc/git.ts'
+import type { DiffOf, GitAction } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
 import type { Trash } from '../Trash.ts'
@@ -9,6 +9,18 @@ import { Watch } from '../Watch.ts'
 import { runAction } from './actions.ts'
 import { findRoot, readChanges } from './changes.ts'
 import { makeDiffReader } from './diff.ts'
+
+/** Rests twice as long as the last time took. An agent can change files all the time, and a big repo is slow to read. */
+const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>) => {
+  let next = 0
+  return Effect.gen(function* () {
+    yield* Effect.sleep(Math.max(0, next - Date.now()))
+    const started = Date.now()
+    const result = yield* read
+    next = Date.now() + 2 * (Date.now() - started)
+    return result
+  })
+}
 
 /** What answers `GitRpc`. */
 export const gitHandlers = Effect.gen(function* () {
@@ -41,20 +53,21 @@ export const gitHandlers = Effect.gen(function* () {
         Effect.flatMap(([folder, base]) =>
           Effect.map(findRoot(folder), (at) => [folder, base, at?.root ?? folder] as const),
         ),
-        Effect.map(([folder, base, root]) =>
-          watch.changes(root).pipe(
-            Stream.mapEffect(() => readChanges(folder, base, scope)),
+        Effect.map(([folder, base, root]) => {
+          const read = unhurried(readChanges(folder, base, scope))
+          return watch.changes(root).pipe(
+            Stream.mapEffect(() => read),
             // Most of what an agent touches is ignored by git or already in the list.
             Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
-          ),
-        ),
+          )
+        }),
         Stream.unwrap,
         Stream.provideContext(services),
       ),
-    WatchDiff: (of: { readonly place: Place; readonly comparison: Comparison; readonly file: ChangedFile }) =>
+    WatchDiff: ({ place, diff }: { readonly place: Place; readonly diff: DiffOf }) =>
       Effect.gen(function* () {
-        const root = yield* rootOf(of.place)
-        const read = makeDiffReader(root, of.comparison, of.file)
+        const root = yield* rootOf(place)
+        const read = unhurried(makeDiffReader(root, diff))
         return watch.changes(root).pipe(
           Stream.mapEffect(() => read),
           Stream.filter((diff) => diff !== null),

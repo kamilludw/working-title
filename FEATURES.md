@@ -32,6 +32,17 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Two accounts per agent | Your own login and one added in the app, chosen per chat | Work and personal apart | Each lives in a folder of its own; your own login is never changed |
 | Plan usage | Each account's nearest limit in the sidebar, all limits on click | No surprise stops | One bar is enough until it is nearly full |
 
+## Changes
+
+| Feature | What it is | Purpose | Rationale |
+|---|---|---|---|
+| Changes panel | The branch, how far it is from its server, and every changed file with its diff, of the open chat's folder (⌘⇧G) | Read what the agent did before it counts | Diffs are only read when opened, so thousands of files stay quick |
+| Whole branch | The same list, but from where the branch started, with what isn't committed yet | See what a pull request will show | Compares with what the chat was started from, or else the repo's main branch |
+| Always up to date | The list and open diffs follow the files, the commits and the agents | No reloading | Only what changed is replaced, so you keep your place |
+| Stage, discard, commit, amend | A button per file and one for all; ⌘Enter commits, everything when nothing is staged | Finish the work where you read it | Discarding asks first, and new files go to the Trash. Conflicts are never committed by accident, nor are repos inside the repo, such as worktrees |
+| Fetch, pull, push | Your own git, with your hooks and signing. Shows what they print, and can be stopped | No terminal for the daily round | Never forces, only pulls what fast-forwards, and gives a new branch its own name on the server |
+| Review comments | Click a line number, or select lines and press Enter, to write to the agent | Say it at the line it is about | They wait, also after a restart, until "Send to chat" puts them in the message box as one list, for you to send |
+
 ## The app
 
 | Feature | What it is | Purpose | Rationale |

@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util'
-import { Effect, Queue, Stream } from 'effect'
+import { Effect, Queue, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { GitAction } from '../../shared/rpc/git.ts'
 import { Trash } from '../Trash.ts'
@@ -61,8 +61,11 @@ const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>,
   if (message.trim() === '') return Stream.fail(new Rejected({ message: 'Write a message first.' }))
   const run = loudGit(['commit', ...(amend ? ['--amend'] : []), '-F', '-'], { cwd: root, input: message })
   if (!all) return run
-  // Nothing was staged before, and nothing should be when a hook refuses.
-  const unstage = Effect.ignore(git(['reset', '-q', '--', '.'], { cwd: root }))
+  // Nothing was staged before, and nothing should be when a hook refuses. A stopped git takes a moment to let go.
+  const unstage = git(['reset', '-q', '--', '.'], { cwd: root }).pipe(
+    Effect.retry({ times: 10, schedule: Schedule.spaced('200 millis') }),
+    Effect.ignore,
+  )
   return Stream.unwrap(
     Effect.map(stagingAll(root), (stage) =>
       Stream.concat(quiet(stage), run).pipe(Stream.onExit((exit) => (exit._tag === 'Failure' ? unstage : Effect.void))),

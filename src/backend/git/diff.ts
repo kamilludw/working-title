@@ -2,7 +2,7 @@ import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import type { ChangedFile, Comparison, Diff } from '../../shared/rpc/git.ts'
+import type { Comparison, Diff, DiffOf } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
 import { comparing, isBinary, MAX_FILE_SIZE } from './changes.ts'
 import { git } from './git.ts'
@@ -66,8 +66,7 @@ const copiesFor = (
   }
 }
 
-const readSides = Effect.fnUntraced(function* (root: string, comparison: Comparison, file: ChangedFile) {
-  const { from, path } = file
+const readSides = Effect.fnUntraced(function* (root: string, { comparison, from, path }: DiffOf) {
   /** Which of git's copies to compare. The first one that exists counts. */
   const [old, now] = copiesFor(comparison, from ?? path, path)
   const names = [...old, ...now]
@@ -103,12 +102,12 @@ const toDiff = Effect.fnUntraced(function* ({ after, before }: Read) {
 })
 
 /** Reads a diff again and again, but only what is new. Null when nothing is. */
-export const makeDiffReader = (root: string, comparison: Comparison, file: ChangedFile) => {
+export const makeDiffReader = (root: string, of: DiffOf) => {
   let last: string | null = null
   return Effect.gen(function* () {
-    if (file.submodule) {
-      yield* fileIn(root, file.path)
-      const log = yield* git(['diff', '--submodule=log', ...comparing(comparison), '--', file.path], {
+    if (of.submodule) {
+      yield* fileIn(root, of.path)
+      const log = yield* git(['diff', '--submodule=log', ...comparing(of.comparison), '--', of.path], {
         cwd: root,
         env: { GIT_LITERAL_PATHSPECS: '1' },
       })
@@ -116,7 +115,7 @@ export const makeDiffReader = (root: string, comparison: Comparison, file: Chang
       last = log
       return { _tag: 'Submodule', log } satisfies Diff
     }
-    const sides = yield* readSides(root, comparison, file)
+    const sides = yield* readSides(root, of)
     const version = `${sides.before?.version} → ${sides.after?.version}`
     if (last === version) return null
     const diff = yield* toDiff(sides)

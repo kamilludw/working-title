@@ -66,7 +66,7 @@ const setup = Effect.gen(function* () {
       return Cause.prettyErrors(exit.cause)[0]?.message ?? ''
     })
   const diff = (comparison: Comparison, path: string, from: string | null = null) =>
-    makeDiffReader(root, comparison, { path, from, status: 'modified', submodule: false, lines: null })
+    makeDiffReader(root, { comparison, path, from, submodule: false })
   return { folder, root, git, write, read, run, refusal, diff }
 })
 const test = (name: string, body: (repo: Effect.Success<typeof setup>) => Effect.Effect<void, unknown, Exec | Trash>) =>
@@ -196,6 +196,23 @@ describe('diffs', () => {
       assert.deepStrictEqual(yield* diff(UNSTAGED, 'picture.bin'), { _tag: 'Binary' })
       write('a.txt', 'x'.repeat(1024 * 1024 + 1))
       assert.deepStrictEqual(yield* diff(UNSTAGED, 'a.txt'), { _tag: 'TooLarge' })
+    }))
+
+  test('of a submodule say which commits it moved over', ({ folder, git, read, root }) =>
+    Effect.gen(function* () {
+      execFileSync('git', ['clone', '-q', root, join(folder, 'part')])
+      git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', join(folder, 'part'), 'part')
+      git('commit', '-qm', 'With a part')
+      const part = { cwd: join(root, 'part') }
+      writeFileSync(join(root, 'part', 'untracked.txt'), '')
+      assert.deepStrictEqual(listed(yield* read()), {})
+      const as = ['-c', 'user.name=T', '-c', 'user.email=t@e']
+      execFileSync('git', [...as, 'commit', '-q', '--allow-empty', '-m', 'Moved on'], part)
+      const file = (yield* read()).groups[0]?.files[0]
+      assert.deepStrictEqual([file?.path, file?.submodule], ['part', true])
+      const diff = yield* makeDiffReader(root, { comparison: UNSTAGED, path: 'part', from: null, submodule: true })
+      assert(diff?._tag === 'Submodule')
+      assert.include(diff.log, '> Moved on')
     }))
 
   test('never leave the repo or show git’s own files', ({ folder, root }) =>
