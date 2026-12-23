@@ -115,8 +115,8 @@ export const SearchResults = ({ place }: { readonly place: Place }) => {
         >
           <h3 className="flex h-6 items-center gap-1.5 px-3 whitespace-nowrap" title={path}>
             <Icon name="files" className="text-muted" />
-            <span className="font-semibold">{nameOf(path)}</span>
-            <span className="min-w-0 truncate text-muted">{parentOf(path)}</span>
+            <span className="truncate font-semibold">{nameOf(path)}</span>
+            <span className="min-w-8 shrink-[99] truncate text-muted">{parentOf(path)}</span>
           </h3>
           {matches.map((match) => (
             <button

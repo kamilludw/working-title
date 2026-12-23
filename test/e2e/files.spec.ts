@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -172,6 +172,26 @@ test('create, rename, copy the path of and trash files from the menu', async ({ 
   })
   expect(trashed).toEqual([join(hearthside.project, 'lib/deep/new.ts')])
   expect(shown).toEqual([join(hearthside.project, 'lib/deep/new.ts')])
+
+  // Trashing an open folder marks what comes after everything in it.
+  await item(hearthside, 'lib').click()
+  await item(hearthside, 'lib').click()
+  await page.keyboard.press('Meta+Backspace')
+  await expect(item(hearthside, 'lib')).toBeHidden()
+  await page.keyboard.press('Enter')
+  await expect(tab(hearthside, 'README.md')).toBeVisible()
+
+  // The agent deletes a file with unsaved text: nothing may take its place.
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.type('mine ')
+  hearthside.write('other.md', 'other\n')
+  rmSync(join(hearthside.project, 'README.md'))
+  await choose(hearthside, 'other.md', 'Rename')
+  await page.keyboard.press('Meta+a')
+  await page.keyboard.type('README.md')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('alert').filter({ hasText: 'still open with unsaved text' })).toBeVisible()
+  await expect(editor(hearthside)).toHaveText('mine # Shop')
 })
 
 test('find files by name, by text and from what the agent says', async ({ hearthside }) => {
@@ -241,6 +261,10 @@ test('find files by name, by text and from what the agent says', async ({ hearth
   await expect(panel(hearthside).locator('.cm-activeLine')).toHaveText('export const price7 = 7')
   await page.keyboard.press('Meta+Shift+e')
   await expect(hearthside.transcript().getByRole('button', { name: 'a.map()' })).toHaveCount(0)
+  // A name in a link is not another link.
+  await hearthside.send('[`a.ts`](https://example.com/a.ts) and [`b.ts`](src/b.ts)')
+  await expect(hearthside.transcript().getByRole('button', { name: 'b.ts' }).last()).toBeVisible()
+  await expect(hearthside.transcript().locator('a button, button button')).toHaveCount(0)
   await hearthside.transcript().getByRole('button', { name: 'guide.md' }).last().click()
   await expect(tab(hearthside, 'guide.md')).toHaveAttribute('aria-selected', 'true')
   await panel(hearthside).getByRole('button', { name: 'Preview' }).click()

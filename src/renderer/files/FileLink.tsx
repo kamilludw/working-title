@@ -11,6 +11,9 @@ import { folderAtom, quickOpenAtom } from './state.ts'
 /** The folder that links in a text start from, when that isn't the place's. */
 export const LinkBase = createContext('')
 
+/** Whether the text is in a link already: a link can't hold another. */
+export const InLink = createContext(false)
+
 const PlaceLink = (props: { readonly place: Place; readonly text: string; readonly children: ReactNode }) => {
   const { place } = props
   const registry = useContext(RegistryContext)
@@ -39,7 +42,7 @@ const PlaceLink = (props: { readonly place: Place; readonly text: string; readon
       className="cursor-pointer text-left text-accent hover:underline"
       onClick={() => open(location)}
     >
-      {props.children}
+      <InLink value>{props.children}</InLink>
     </button>
   )
 }
@@ -47,5 +50,6 @@ const PlaceLink = (props: { readonly place: Place; readonly text: string; readon
 /** `children`, as a link when `text` is the path of a file in the open chat's folder. */
 export const FileLink = (props: { readonly text: string; readonly children: ReactNode }) => {
   const place = useAtomValue(placeAtom)
-  return place === null ? props.children : <PlaceLink place={place} {...props} />
+  const inLink = useContext(InLink)
+  return place === null || inLink ? props.children : <PlaceLink place={place} {...props} />
 }

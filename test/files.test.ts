@@ -215,13 +215,16 @@ describe('search', () => {
       // Whatever the user's own settings are.
       git('config', 'grep.column', 'true')
       git('config', 'color.grep.match', 'green')
-      write('new.ts', 'price\n-e x\n')
+      write('new.ts', 'price\n-e x\nZAŻÓŁĆ café\n')
       write('dist/a.js', 'price\n')
       assert.deepStrictEqual(yield* found('price'), ['a.ts:1', 'a.ts:2', 'new.ts:1'])
       assert.deepStrictEqual(yield* found('price', { matchCase: true, wholeWord: true }), ['new.ts:1'])
       assert.deepStrictEqual(yield* found('^p\\w+s$', { regex: true }), ['a.ts:2'])
       assert.deepStrictEqual(yield* found('p.ice'), [])
       assert.deepStrictEqual(yield* found('-e x'), ['new.ts:2'])
+      assert.deepStrictEqual(yield* found('zażółć'), ['new.ts:3'])
+      const [accent] = (yield* search(root, 'caf.$', { ...plain, regex: true })).matches
+      assert.deepStrictEqual([accent?.text, accent?.ranges], ['ZAŻÓŁĆ café', [[7, 11]]])
       const [first] = (yield* search(root, 'price', plain)).matches
       assert.deepStrictEqual(first?.ranges, [[6, 11]])
       assert.match((yield* Effect.flip(found('(', { regex: true }))).message, /parenthesis/)
@@ -251,19 +254,22 @@ describe('watching', () => {
       // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
       const { WatchFile, WatchFolder } = handlers as any
       const file = yield* collect(WatchFile(at('src/a.ts')) as Stream.Stream<{ _tag: string; text?: string }>, 3)
-      const folder = yield* collect(WatchFolder(at('src')) as Stream.Stream<ReadonlyArray<{ name: string }>>, 2)
+      const folder = yield* collect(WatchFolder(at('src')) as Stream.Stream<ReadonlyArray<{ name: string }>>, 3)
       yield* Effect.sleep(600)
       write('src/a.ts', 'two')
       write('other/b.ts', '')
       yield* Effect.sleep(600)
-      rmSync(join(root, 'src/a.ts'))
+      rmSync(join(root, 'src'), { recursive: true })
+      yield* Effect.sleep(600)
+      // As a build does.
+      write('src/new.ts', '')
       assert.deepStrictEqual(
         [...(yield* Fiber.join(file))].map(({ _tag, text }) => text ?? _tag),
         ['one', 'two', 'Missing'],
       )
       assert.deepStrictEqual(
         [...(yield* Fiber.join(folder))].map((entries) => entries.map(({ name }) => name)),
-        [['a.ts'], []],
+        [['a.ts'], [], ['new.ts']],
       )
     }).pipe(
       Effect.scoped,

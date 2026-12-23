@@ -8,7 +8,7 @@ import { Icon } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
 import { RenameInput } from '../RenameInput.tsx'
 import { expandedAtom, folderAtom, type Row, treeAtom } from './state.ts'
-import { foldersAbove, movedPath, parentOf, within } from './tabs.ts'
+import { foldersAbove, isIn, movedPath, parentOf, within } from './tabs.ts'
 import type { Buffers } from './useBuffers.ts'
 
 /** What the user is giving a name. */
@@ -81,7 +81,9 @@ export const FileTree = (props: {
   const trash = async (path: string) => {
     if (!(await call((client) => client('TrashFile', { place, path })))) return
     buffers.removed(path)
-    setMarked((rows[at + 1] ?? rows[at - 1])?.path ?? null)
+    const from = rows.findIndex((row) => row.path === path)
+    const next = rows.slice(from).find((row) => !isIn(row.path, path)) ?? rows[from - 1]
+    setMarked(next?.path ?? null)
   }
   const name = async (value: string | null) => {
     setNaming(null)
@@ -89,6 +91,7 @@ export const FileTree = (props: {
     if (naming._tag === 'Rename') {
       const { path } = naming
       const to = within(parentOf(path), value)
+      if (!buffers.isFree(to)) return
       if (!(await call((client) => client('MoveFile', { place, path, to })))) return
       buffers.moved(path, to)
       setExpanded(expanded.map((other) => movedPath(other, path, to)))

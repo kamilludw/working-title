@@ -7,7 +7,7 @@ import type { Place } from '../../shared/domain.ts'
 import type { FileContent } from '../../shared/rpc/files.ts'
 import { errorAtom, useCall } from '../call.ts'
 import { baseOf, bufferOf, isUnsaved, keepMine, meet, renamed, saved, takeTheirs } from './buffer.ts'
-import { bufferAtom, folderAtom, tabsAtom } from './state.ts'
+import { bufferAtom, folderAtom, tabsAtom, unsavedAtom } from './state.ts'
 import { close, isIn, move, movedPath, nameOf, show } from './tabs.ts'
 
 /** The editor on screen, by the absolute path of its file. It has to make every change of its buffer itself. */
@@ -107,6 +107,14 @@ export const useBuffers = (place: Place) => {
           const { theirs } = baseOf(buffer)
           return theirs && takeTheirs(buffer, theirs)
         })
+      },
+      /** Whether something can be moved to `to`. A deleted file can still have unsaved text there, and that would be lost. */
+      isFree: (to: string) => {
+        const unsaved = registry
+          .get(tabs())
+          .open.find((path) => isIn(path, to) && registry.get(unsavedAtom(fileOf(path))))
+        if (unsaved !== undefined) setError(`${unsaved} is still open with unsaved text.`)
+        return unsaved === undefined
       },
       /** After a file or folder got another path. */
       moved: (from: string, to: string) => {

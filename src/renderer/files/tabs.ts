@@ -30,9 +30,10 @@ export const movedPath = (path: string, from: string, to: string) =>
   isIn(path, from) ? to + path.slice(from.length) : path
 
 export const move = ({ open, recent, shown }: Tabs, from: string, to: string): Tabs => ({
-  open: open.map((path) => movedPath(path, from, to)),
+  // A file that is gone may still have a tab with the new name.
+  open: [...new Set(open.map((path) => movedPath(path, from, to)))],
   shown: shown === null ? null : movedPath(shown, from, to),
-  recent: recent.map((path) => movedPath(path, from, to)),
+  recent: [...new Set(recent.map((path) => movedPath(path, from, to)))],
 })
 
 export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)

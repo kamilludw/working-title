@@ -2,7 +2,7 @@ import { memo, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Item, ItemStatus } from '../shared/domain.ts'
-import { FileLink } from './files/FileLink.tsx'
+import { FileLink, InLink } from './files/FileLink.tsx'
 
 const plugins = [remarkGfm]
 /** The path in a link, without `#a-heading`. GitHub's `#L12` is a line. */
@@ -19,7 +19,7 @@ const components: Components = {
   a: ({ children, href = '' }) =>
     /^(https?|mailto):/.test(href) ? (
       <a href={href} target="_blank" rel="noreferrer">
-        {children}
+        <InLink value>{children}</InLink>
       </a>
     ) : (
       <FileLink text={decoded(href)}>{children}</FileLink>
