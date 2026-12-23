@@ -141,6 +141,11 @@ export interface Session {
 - Flow control: Effect RPC waits for the renderer after every chunk. When a reader is 512 K behind, the program is paused, but never for more than 100 ms: hidden pages hardly run, and node-pty drops what is unread 200 ms after an exit. A reader that falls out of the 2 MB starts again.
 - Ending: SIGHUP, then SIGKILL after 1 s, to the groups of all processes on the terminal or descended from its first one. Shells give each job its own group, so killing the shell's isn't enough. After a crash of the backend, the system hangs up the terminal.
 
+## Preview
+- Main owns the view (`src/main/preview.ts`), and there is at most one: it is closed with the panel, the chat or a reload of our page. The renderer sends its place in the window and actions, and gets its state; nothing of the page itself gets into the renderer but text and PNGs.
+- Servers: `ps` for the processes of the place's terminals, `lsof` for what those listen on.
+- Picking uses Chromium's inspector through `webContents.debugger`, attached only meanwhile: the page doesn't get the click, and disabled elements work too. `describeElement` then runs in the page's own world, as React's data on elements can't be seen from an isolated one. So its answer is the page's word.
+
 ## Permissions and approvals
 - App modes mapped to provider-native modes; expose only what the provider enforces.
 - Per thread, default **ask**; a new thread never inherits full access (ADR 29). `approvalsReviewer: user`, or a repo's config could hand approvals to a model.

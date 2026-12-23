@@ -3,7 +3,7 @@ import { statSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, relative, resolve, sep } from 'node:path'
-import { Cause, Effect, FiberSet, Latch, Semaphore, Stream, SubscriptionRef } from 'effect'
+import { Cause, Effect, FiberSet, Latch, Option, Schedule, Semaphore, Stream, SubscriptionRef } from 'effect'
 import * as pty from 'node-pty'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -20,6 +20,7 @@ import { Threads } from '../Threads.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
 import { endTerminal, folderOfProcess, isInForeground } from './processes.ts'
 import { commandLine, hasCommand, isInstalled, packageCommands, rootCommands } from './projectCommands.ts'
+import { serversOf } from './servers.ts'
 
 /** How much of each terminal's output is kept, in characters. */
 const REMEMBERED = 2 * 1024 * 1024
@@ -327,6 +328,24 @@ export const terminalHandlers = Effect.gen(function* () {
       if (terminal.command === null) yield* updateFolder(terminal)
       return yield* Effect.promise(() => Promise.all(paths.map((path) => locate(path, root, terminal.folder))))
     }),
+
+    WatchServers: ({ place }: { readonly place: Place }) =>
+      Stream.fromEffectSchedule(
+        Effect.suspend(() => {
+          const names = new Map(SubscriptionRef.getUnsafe(list).map(({ id, name }) => [id, name]))
+          return serversOf(
+            [...open.values()]
+              .filter((terminal) => !terminal.ended && isSamePlace(terminal.place, place))
+              .map(({ id, process }) => ({ name: names.get(id) ?? '', pid: process.pid })),
+          )
+        }).pipe(Effect.provideService(Exec, exec), Effect.option),
+        Schedule.spaced('2 seconds'),
+      ).pipe(
+        // When it could not be told, what was known is the best guess.
+        Stream.filter(Option.isSome),
+        Stream.map(({ value }) => value),
+        Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+      ),
 
     ListCommands: Effect.fnUntraced(
       function* ({ place, where }: { readonly place: Place; readonly where: 'root' | 'packages' }) {

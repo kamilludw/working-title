@@ -27,6 +27,7 @@ import type { ToMain } from '../shared/host.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
 import { makeAttention } from './attention.ts'
 import icon from './icon.png?asset'
+import { makePreview } from './preview.ts'
 import trayIcon from './trayIcon.png?asset'
 import trayIconDot from './trayIconDot.png?asset'
 
@@ -101,6 +102,8 @@ const isOurs = (event: IpcMainEvent | IpcMainInvokeEvent) =>
   event.senderFrame !== null &&
   event.senderFrame === window?.webContents.mainFrame &&
   event.senderFrame.url.startsWith(PAGE)
+
+const preview = makePreview({ window: () => window, isOurs })
 
 const serveRenderer = async (request: Request) => {
   const { host, pathname } = new URL(request.url)
@@ -257,6 +260,7 @@ const openWindow = () => {
     opened.setFullScreen(false)
   })
   opened.on('closed', () => {
+    preview.close()
     window = null
   })
   // Agent output can contain any link: web links open in the browser, everything else is blocked.
@@ -267,6 +271,8 @@ const openWindow = () => {
   opened.webContents.on('will-navigate', (event) => {
     if (!event.url.startsWith(PAGE)) event.preventDefault()
   })
+  // A page that starts again knows nothing of the preview from before.
+  opened.webContents.on('did-start-loading', preview.close)
   void opened.loadURL(PAGE)
 }
 

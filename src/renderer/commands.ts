@@ -53,7 +53,7 @@ const belongsToFocus = (event: KeyboardEvent) => {
   return owner ? owner.dataset.ownKeys?.split(' ').some((keys) => isPressed(event, keys)) : false
 }
 
-/** Runs the command that belongs to a shortcut, wherever the focus is. */
+/** Runs the command that belongs to a shortcut, wherever the focus is, also in the preview's page. */
 export const useShortcuts = () =>
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -65,5 +65,11 @@ export const useShortcuts = () =>
       if (!event.repeat) command.run()
     }
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
+    const forget = window.bridge.preview.onKey((press) =>
+      window.dispatchEvent(new KeyboardEvent('keydown', { ...press, cancelable: true })),
+    )
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      forget()
+    }
   }, [])

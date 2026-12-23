@@ -18,12 +18,12 @@ export const parseProcesses = (ps: string): ReadonlyArray<Process> =>
     })
 
 /**
- * The process groups of everything that a terminal's first process started and that is still there. Shells give every
- * job a group of its own, and some programs, such as agents, leave the terminal but not their parent.
+ * Everything that a terminal's first process started and that is still there, and itself. Some programs, such as
+ * agents, leave the terminal but not their parent.
  */
-export const groupsOf = (first: number, all: ReadonlyArray<Process>) => {
+export const processesOf = (first: number, all: ReadonlyArray<Process>): ReadonlySet<number> => {
   const tty = all.find(({ pid }) => pid === first)?.tty
-  if (tty === undefined) return []
+  if (tty === undefined) return new Set()
   const found = new Set([first])
   // Parents may be listed after their children.
   for (let before = 0; before < found.size; ) {
@@ -31,6 +31,12 @@ export const groupsOf = (first: number, all: ReadonlyArray<Process>) => {
     for (const { parent, pid, tty: other } of all)
       if (found.has(parent) || (tty !== '??' && other === tty)) found.add(pid)
   }
+  return found
+}
+
+/** Their process groups. Shells give every job a group of its own. */
+export const groupsOf = (first: number, all: ReadonlyArray<Process>) => {
+  const found = processesOf(first, all)
   return [...new Set(all.filter(({ pid }) => found.has(pid)).map(({ group }) => group))].filter((group) => group > 1)
 }
 

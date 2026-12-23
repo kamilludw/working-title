@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import type { Terminal, TerminalId } from '../shared/rpc/terminal.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { useOpenPreview } from './preview/state.ts'
 import {
   activeAtom,
   commandsOpenAtom,
@@ -93,7 +94,8 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
     ? result.value.filter((one) => one.place.projectId === place.projectId && one.place.threadId === place.threadId)
     : []
   const active = terminals.find(({ id }) => id === activeId) ?? terminals.at(-1)
-  const view = active && viewOf(active.id, place, run)
+  const openPreview = useOpenPreview(place)
+  const view = active && viewOf(active.id, place, run, openPreview)
 
   useEffect(() => focusMessage, [])
 
