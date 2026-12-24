@@ -86,6 +86,41 @@ test('marks show what changed since the commit, and put it back', async ({ heart
   await expect(panel.locator('.cm-change')).toHaveCount(0)
 })
 
+test('replace shows each match, however far into its line it is', async ({ hearthside }) => {
+  hearthside.write('cart.ts', `const totalsOfAllTheThingsInTheCart = things.map((thing) => thing.quantity * 2)\n`)
+  hearthside.write('long.ts', `const x = '${'quantity '.repeat(30)}'\n`)
+  const { editor, open, page, panel } = await setUp(hearthside)
+  // Next to a file the list is narrow.
+  await open('cart.ts')
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Meta+Shift+h')
+  await page.keyboard.type('quantity')
+  const row = panel.getByRole('region', { name: 'cart.ts' }).locator('[data-result]')
+  const isWhole = (tag: 'del' | 'ins', text: string) =>
+    expect
+      .poll(() =>
+        row.locator(tag).evaluate((it) => {
+          const [own, all] = [it.getBoundingClientRect(), it.closest('button')?.getBoundingClientRect()]
+          const isIn = all !== undefined && own.left >= all.left && own.right <= all.right
+          return [it.textContent, isIn && it.scrollWidth <= it.clientWidth]
+        }),
+      )
+      .toEqual([text, true])
+  await isWhole('del', 'quantity')
+  await panel.getByLabel('Replace with').fill('count')
+  await isWhole('del', 'quantity')
+  await isWhole('ins', 'count')
+
+  // A long match leaves room for what replaces it.
+  await panel.getByRole('textbox', { name: 'Search in files' }).fill('quantity.*')
+  await panel.getByRole('button', { name: 'Regular expression' }).click()
+  const long = panel.getByRole('region', { name: 'long.ts' }).locator('[data-result]')
+  await expect(long).toHaveCount(1)
+  await expect(long.locator('del')).toContainText('quantity quantity')
+  const [inRow, ins] = [await long.boundingBox(), await long.locator('ins').boundingBox()]
+  expect((ins?.x ?? 0) + (ins?.width ?? 0)).toBeLessThan((inRow?.x ?? 0) + (inRow?.width ?? 0))
+})
+
 test('replace in files, on disk and in unsaved text, with one undo', async ({ hearthside }) => {
   hearthside.write('cart.ts', 'price(a, b)\nprice(c, d)\n')
   hearthside.write('list.ts', 'price(e, f)\n')

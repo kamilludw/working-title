@@ -45,6 +45,7 @@ const MatchRow = (props: {
   readonly onOpen: () => void
 }) => {
   const { included, match } = props
+  const isReplaced = included && props.replacement !== ''
   return (
     <div className="flex h-6 items-center gap-2 pl-3 hover:bg-panel">
       <input
@@ -61,13 +62,20 @@ const MatchRow = (props: {
         onClick={props.onOpen}
       >
         <span className="min-w-6 shrink-0 text-right text-muted">{match.line}</span>
-        <span className="truncate whitespace-pre">
-          {match.before}
-          <del className={`rounded-xs bg-bad/15 ${included ? '' : 'no-underline'}`}>{shortened(match.old)}</del>
-          {included && props.replacement !== '' && (
-            <ins className="rounded-xs bg-good/20 no-underline">{shortened(props.replacement)}</ins>
+        {/* What changes stays in sight: the text around it gives way first. */}
+        <span className="flex min-w-0 flex-1 whitespace-pre">
+          <span className="flex min-w-0 shrink-9999 justify-end overflow-hidden">
+            <span className="shrink-0">{match.before}</span>
+          </span>
+          <del
+            className={`shrink-0 truncate rounded-xs bg-bad/15 ${isReplaced ? 'max-w-1/2' : 'max-w-full'} ${included ? '' : 'no-underline'}`}
+          >
+            {shortened(match.old)}
+          </del>
+          {isReplaced && (
+            <ins className="min-w-0 truncate rounded-xs bg-good/20 no-underline">{shortened(props.replacement)}</ins>
           )}
-          {match.after}
+          <span className="min-w-0 flex-1 basis-0 truncate">{match.after}</span>
         </span>
       </button>
     </div>
