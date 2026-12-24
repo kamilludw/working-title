@@ -16,7 +16,7 @@ import { openFile } from '../openFile.ts'
 import { addToDraft } from '../review.ts'
 import { draftAtom, panelAtom, wideAtom } from '../ui.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
-import { isPackage, problemsIn } from './extension.ts'
+import { problemsIn } from './extension.ts'
 import { fixesAtom, foundAtom, noteAtom, startsAtom } from './state.ts'
 
 /** The problems of a file as text for an agent. */
@@ -52,27 +52,29 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
       registry.set(browsingAtom, true)
     }
 
-    /** Changes open files in their editors and the others on disk. */
-    const apply = async ({ askedAt, files }: Edits, title: string) => {
+    /** What the servers are asked about, besides the files on disk. */
+    const openTexts = () =>
+      new Map([...openDocuments.keys()].map((file) => [file, registry.get(bufferAtom(file))?.doc]))
+    /** Changes open files in their editors and the others on disk. `asked` has the texts that the edits are for. */
+    const apply = async ({ askedAt, files }: Edits, title: string, asked: ReturnType<typeof openTexts>) => {
       const plans = files.map(({ edits, path }) => {
         const file = `${folder}/${path}`
         const doc = registry.get(bufferAtom(file))?.doc
         const isOpen = openDocuments.has(file)
         const changes = isOpen && doc ? toChanges(doc.toString(), edits) : []
-        // The servers don't know this text, so the changes are for another one.
-        const lost = !isOpen && registry.get(unsavedAtom(file))
+        const isOther = isOpen ? asked.get(file) !== doc : registry.get(unsavedAtom(file))
         return {
           path,
           file,
           edits,
           doc,
           isOpen,
-          changes: lost ? null : changes,
+          changes: isOther ? null : changes,
           wasSaved: !registry.get(unsavedAtom(file)),
         }
       })
-      const odd = plans.find(({ changes, file }) => changes === null || isPackage(file))
-      if (odd) return say(`${odd.path} can’t be changed, so nothing was.`)
+      const other = plans.find(({ changes }) => changes === null)
+      if (other) return say(`${other.path} has changed, so nothing was done. Try again.`)
       const [here, onDisk] = [plans.filter(({ isOpen }) => isOpen), plans.filter(({ isOpen }) => !isOpen)]
       let written: ReadonlyArray<SearchMatch> = []
       if (onDisk.length > 0) {
@@ -170,13 +172,15 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
         if (!name || name === old) return
         if (view.state.doc !== doc) return say('The text changed meanwhile. Try again.')
         const position = positionIn(doc, word.from)
+        const asked = openTexts()
         const answer = current(
           await known.ask((client, open) => client('RenameSymbol', { ...open, position, name })),
           view,
         )
-        if (answer) await apply(answer.value, `Renamed to ${name}`)
+        if (answer) await apply(answer.value, `Renamed to ${name}`, asked)
       }),
       format: withView(async (view, known) => {
+        if (view.state.readOnly) return say('This file is read-only.')
         const unit = view.state.facet(indentUnit)
         const options = { insertSpaces: unit !== '\t', tabSize: view.state.tabSize }
         const answer = current(
@@ -197,11 +201,15 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
           all.find((one) => one.from <= to && one.to >= from) ??
           main
         const range = rangeIn(view.state.doc, near)
+        const asked = openTexts()
         const answer = current(await known.ask((client, open) => client('QuickFixes', { ...open, range })), view)
         if (answer?.value.length === 0) say('No quick fix here.')
-        else if (answer) registry.set(fixesAtom, answer.value)
+        else if (answer)
+          registry.set(
+            fixesAtom,
+            answer.value.map(({ edits, title }) => ({ title, apply: () => void apply(edits, title, asked) })),
+          )
       }),
-      apply: (edits: Edits, title: string) => void apply(edits, title),
       next: step(1),
       previous: step(-1),
       sendToChat: () => {

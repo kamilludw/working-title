@@ -122,14 +122,19 @@ const isExecutable = (file: string) =>
     )
 
 /** The servers for a file, of the project or else of the user. */
-export const findServers = Effect.fn('language.find')(function* (root: string, path: string) {
+export const findServers = Effect.fn('language.find')(function* (
+  root: string,
+  path: string,
+  isRunning: (program: string) => boolean,
+) {
   const exec = yield* Exec
   const env = yield* LoginEnv
   const own = toolFolders(root, path)
   const folders = [...own, ...(env.PATH ?? '').split(delimiter).filter((folder) => folder.startsWith('/'))]
   const fits = Effect.fnUntraced(function* (candidate: Candidate, file: string) {
     if (!(yield* Effect.promise(() => isExecutable(file)))) return false
-    if (!candidate.version) return true
+    // Asking takes a moment, for every file that is shown.
+    if (!candidate.version || isRunning(file)) return true
     const { version } = candidate
     return yield* exec.run(file, ['--version'], { cwd: root, timeout: 10_000 }).pipe(
       Effect.map(({ stdout }) => version.test(stdout)),

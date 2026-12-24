@@ -32,6 +32,15 @@ describe('problems of an earlier text', () => {
   it('are gone with their code', () => {
     expect(spots(ChangeSet.of({ from: 6, to: 13 }, doc.length))).toEqual([])
   })
+  it('come back with their code', () => {
+    const gone = ChangeSet.of({ from: 6, to: 13 }, doc.length)
+    // Undone before the servers heard of it, so it has the same version.
+    const sent = [
+      { doc, version: 2, since: gone.compose(gone.invert(doc)) },
+      { doc, version: 2, since: untouched },
+    ]
+    expect(placeProblems(sent, [{ version: 2, items: [at(1, 4, 9)] }])).toMatchObject([{ from: 8, to: 13 }])
+  })
   it('stay inside the text', () => {
     expect(spots(untouched, at(7, 0, 5))).toEqual([[13, 13]])
     expect(spots(untouched, at(0, 1, 99))).toEqual([[1, 3]])

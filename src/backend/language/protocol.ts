@@ -235,12 +235,13 @@ export const readSignature = reader(
   ({ activeParameter, activeSignature, signatures }) => {
     const signature = signatures[activeSignature ?? 0] ?? signatures[0]
     if (!signature) return null
+    const about = signature.documentation
     const label = signature.parameters?.[signature.activeParameter ?? activeParameter ?? 0]?.label
     const from = typeof label === 'string' ? signature.label.indexOf(label) : -1
     return {
       label: signature.label,
       parameter: typeof label === 'object' ? label : from < 0 || !label ? null : ([from, from + label.length] as const),
-      documentation: markdownOf(signature.documentation),
+      documentation: typeof about === 'string' ? about : (about?.value ?? ''),
     }
   },
 )

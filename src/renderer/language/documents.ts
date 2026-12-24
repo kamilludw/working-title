@@ -48,7 +48,8 @@ export const placeProblems = (
 ): ReadonlyArray<Placed> | null => {
   const placed: Array<Placed> = []
   for (const { items, version } of problems) {
-    const base = sent.find((one) => one.version === version)
+    // The last: a text can have come back, with the version it had.
+    const base = sent.findLast((one) => one.version === version)
     if (!base) {
       if (sent.some((one) => one.version === null)) return null
       continue

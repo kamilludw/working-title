@@ -145,11 +145,16 @@ export const startServer = (
   const registered = new Map<string, { readonly method: string; readonly options: Json }>()
   let capabilities: Json = {}
   let state: ServerState = { _tag: 'Starting' }
-  let stopping = false
+  let stopping: Promise<void> | null = null
   let lastError = ''
   const ended = new Promise<void>((resolve) => {
     child.once('error', () => resolve())
     child.once('exit', () => resolve())
+  })
+  const isRunning = () => child.pid !== undefined && child.exitCode === null && child.signalCode === null
+  child.on('exit', () => {
+    // What it leaves behind, which may hold on to its output. Not later: its number can be somebody else's then.
+    if (child.pid !== undefined) signalGroup(child.pid, 'SIGKILL')
   })
 
   const become = (next: ServerState) => {
@@ -193,7 +198,7 @@ export const startServer = (
   const pull = (file: string) => {
     const document = held.get(file)
     if (!document || !supports('textDocument/diagnostic')) return
-    pulls.get(file)?.cancel()
+    pulls.get(file)?.cancel('No longer needed.')
     const { version } = document.text
     const request = connection.request('textDocument/diagnostic', {
       textDocument: { uri: uriOf(`${root}/${file}`) },
@@ -319,12 +324,9 @@ export const startServer = (
   }
 
   const within = <A>(work: Promise<A>, time: number) => Promise.race([work, sleep(time)])
-  const stop = async () => {
-    if (stopping) return
-    stopping = true
+  const end = async () => {
     for (const timer of unsure.values()) clearTimeout(timer)
-    const running = child.exitCode === null && child.signalCode === null && child.pid !== undefined
-    if (running && state._tag === 'Ready') {
+    if (isRunning() && state._tag === 'Ready') {
       await within(
         connection.request('shutdown', undefined).answer.catch(() => {}),
         GOODBYE,
@@ -334,12 +336,15 @@ export const startServer = (
     }
     connection.end('Stopped.')
     child.stdin.destroy()
-    if (child.pid === undefined) return
-    // Also for what it leaves behind.
-    if (signalGroup(child.pid, 'SIGTERM')) {
-      for (let waited = 0; waited < GOODBYE && signalGroup(child.pid, 0); waited += 20) await sleep(20)
-      signalGroup(child.pid, 'SIGKILL')
+    for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+      if (child.pid === undefined || !isRunning()) return
+      signalGroup(child.pid, signal)
+      await within(ended, GOODBYE)
     }
+  }
+  const stop = () => {
+    stopping ??= end()
+    return stopping
   }
 
   return {
@@ -350,7 +355,7 @@ export const startServer = (
     optionsOf,
     request: async (method, params) => {
       const request = connection.request(method, params)
-      const timer = setTimeout(request.cancel, ANSWER_TIMEOUT)
+      const timer = setTimeout(request.cancel, ANSWER_TIMEOUT, `${name} took too long.`)
       return request.answer.finally(() => clearTimeout(timer))
     },
     sync: (text) => {
@@ -368,12 +373,14 @@ export const startServer = (
     },
     close: (file) => {
       if (!held.delete(file)) return
-      pulls.get(file)?.cancel()
+      pulls.get(file)?.cancel('No longer needed.')
       clearTimeout(unsure.get(file))
       if (state._tag === 'Ready')
         connection.notify('textDocument/didClose', { textDocument: { uri: uriOf(`${root}/${file}`) } })
     },
     problems: (file) => {
+      // Nobody would take them back.
+      if (state._tag === 'Failed') return []
       const document = held.get(file)
       return [document?.pushed, document?.pulled].filter((problems) => problems !== null && problems !== undefined)
     },

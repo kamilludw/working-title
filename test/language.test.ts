@@ -122,13 +122,13 @@ describe('connection', () => {
         (error) => error.message,
       )
     const failures = Promise.all([failure(bad.answer), failure(dropped.answer)])
-    dropped.cancel()
+    dropped.cancel('late')
     output.write(frame({ id: 1, result: 'yes' }))
     output.write(frame({ id: 2, error: { code: 1, message: 'no' } }))
     output.write(frame({ id: 'theirs', method: 'known' }))
     output.write(frame({ id: 'other', method: 'unknown' }))
     assert.strictEqual(await good.answer, 'yes')
-    assert.deepStrictEqual(await failures, ['no', 'Cancelled.'])
+    assert.deepStrictEqual(await failures, ['no', 'late'])
     const sent = await until(() => {
       const all = String(input.read() ?? '')
       return all.includes('"other"') && all
@@ -170,6 +170,11 @@ describe('protocol', () => {
     assert.strictEqual(protocol.readHover(null), '')
     assert.strictEqual(protocol.readHover({ contents: 3 }), '')
   })
+  it('reads what a call is about as plain text', () => {
+    const documentation = { kind: 'plaintext', value: 'Of a_b *now*.' }
+    const signatures = [{ label: 'f()', documentation }]
+    assert.strictEqual(protocol.readSignature({ signatures })?.documentation, 'Of a_b *now*.')
+  })
   it('reads edits of both shapes, and refuses files that move', () => {
     const uri = protocol.uriOf('/shop/a [b].ts')
     const newText = { range: edit(0, 0, 1, '').range, newText: 'x' }
@@ -209,9 +214,10 @@ const services = (path = '/usr/bin:/bin') =>
 
 describe('finding servers', () => {
   const names = (path: string, PATH?: string) =>
-    Effect.map(findServers(root, path), (found) => found.map(({ file }) => file.replace(home, '~'))).pipe(
-      Effect.provide(services(PATH)),
-    )
+    Effect.map(
+      findServers(root, path, () => false),
+      (found) => found.map(({ file }) => file.replace(home, '~')),
+    ).pipe(Effect.provide(services(PATH)))
   it.effect('nearest first, then the user’s own, and only a TypeScript that is one', () =>
     Effect.gen(function* () {
       const own = join(home, 'bin')
@@ -404,9 +410,13 @@ describe('language servers', () => {
     const told = installLanguageServer(root)
     return live((handlers) =>
       Effect.gen(function* () {
-        const a = yield* opened(handlers, 'a.ts', 'CRASH')
-        const { servers } = yield* a.until(({ servers }) => servers[0]?.state._tag === 'Failed')
+        const a = yield* opened(handlers, 'a.ts', 'BAD')
+        yield* a.until(({ problems }) => problems.length > 0)
+        yield* handlers.SyncDocument({ place, path: 'a.ts', text: 'BAD CRASH' })
+        const { problems, servers } = yield* a.until(({ servers }) => servers[0]?.state._tag === 'Failed')
         assert.deepStrictEqual(servers, [{ name: 'TypeScript', state: { _tag: 'Failed', why: 'out of ideas' } }])
+        // Nobody would ever take them back.
+        assert.deepStrictEqual(problems, [])
         yield* handlers.StopLanguageServers({ place })
         const again = yield* opened(handlers, 'a.ts', 'fine')
         // The old one goes only now, and must not take the new one with it.
@@ -451,6 +461,34 @@ describe('language servers', () => {
         yield* Effect.promise(() => until(() => ended().length === 1))
         const [first] = log()
         assert.strictEqual(ended()[0]?.pid, first?.pid)
+      }),
+    )
+  })
+
+  it.live('never make room by ending one that the same file needs', () => {
+    const folders = ['one', 'two', 'three', 'four'].map((name) => {
+      installLanguageServer(join(root, name))
+      return name
+    })
+    installLanguageServer(join(root, 'four'), { command: 'biome' })
+    return live((handlers) =>
+      Effect.forEach(folders, (name) =>
+        Effect.flatMap(opened(handlers, `${name}/a.ts`, 'x'), (file) => file.until(isReady)),
+      ),
+    )
+  })
+
+  it.live('leave nothing behind when they end by themselves', () => {
+    const file = join(root, 'node_modules/.bin/typescript-language-server')
+    // What it started holds on to its output, and would keep it from being seen as ended.
+    script(file, `sleep 300 & echo $! > '${home}/pid'; echo no luck >&2; exit 3`)
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const a = yield* opened(handlers, 'a.ts', 'x')
+        const { servers } = yield* a.until(({ servers }) => servers[0]?.state._tag === 'Failed')
+        assert.deepStrictEqual(servers[0]?.state, { _tag: 'Failed', why: 'no luck' })
+        const left = Number(readFileSync(join(home, 'pid'), 'utf8'))
+        yield* Effect.promise(() => until(() => !isAlive(left)))
       }),
     )
   })

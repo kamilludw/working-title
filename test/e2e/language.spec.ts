@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { installLanguageServer } from '../languageServer.ts'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -8,6 +8,8 @@ const setUp = async (hearthside: Hearthside, options?: Parameters<typeof install
   hearthside.write('.gitignore', 'node_modules\n')
   hearthside.write('price.ts', 'def price\nuse price\n')
   hearthside.write('total.ts', 'def total\nprice and price\nMEH then BAD\n')
+  // What has only just been written may not be renamed in yet.
+  for (const path of ['price.ts', 'total.ts']) utimesSync(join(hearthside.project, path), 1, 1)
   await hearthside.panel('Files')
   const { page } = hearthside
   const panel = page.getByRole('complementary', { name: 'Files' })
@@ -119,7 +121,8 @@ test('what a name is, where it is from and where it is used', async ({ hearthsid
   await page.keyboard.press('Meta+Shift+o')
   await expect(page.getByRole('dialog').getByRole('option')).toHaveText([/total/])
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).toBeHidden()
+  // Gone, not just hidden: until then it takes the next one with it.
+  await expect(page.locator('dialog')).toHaveCount(0)
   await page.keyboard.press('Meta+t')
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.type('pri')
@@ -183,7 +186,7 @@ test('a new name everywhere, in saved and unsaved files', async ({ hearthside })
 
 test('a new name in files that are saved, but not in packages', async ({ hearthside }) => {
   const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
-  hearthside.write('node_modules/shop/index.ts', 'def shop\n')
+  hearthside.write('node_modules/shop/index.ts', 'def shop  \n')
   await open('price.ts')
   await expect(bar).toHaveText('TypeScript')
   await goTo(1, 5)
@@ -201,7 +204,9 @@ test('a new name in files that are saved, but not in packages', async ({ hearths
   await expect(bar).toContainText('Read-only')
   await editor.click()
   await page.keyboard.type('X')
-  await expect(editor.locator('.cm-line').first()).toHaveText('def shop')
+  await page.keyboard.press('Shift+Alt+KeyF')
+  await expect(bar.getByRole('status')).toHaveText('This file is read-only.')
+  expect(await editor.locator('.cm-line').first().textContent()).toBe('def shop  ')
 })
 
 test('formats, and fixes', async ({ hearthside }) => {
@@ -226,6 +231,23 @@ test('formats, and fixes', async ({ hearthside }) => {
     .toBe('GOOD')
   await page.keyboard.press('Shift+Alt+KeyF')
   await expect(bar.getByRole('status')).toHaveText('Nothing to format.')
+})
+
+test('leaves a file alone that changed while its fixes were listed', async ({ hearthside }) => {
+  const { bar, editor, goTo, onDisk, open, page } = await setUp(hearthside)
+  hearthside.write('fix.ts', 'BAD\nfine\n')
+  await open('fix.ts')
+  await expect(bar).toContainText('1 problem')
+  await goTo(1, 1)
+  await page.keyboard.press('Meta+.')
+  const fix = page.getByRole('option', { name: 'Make it GOOD' })
+  await expect(fix).toBeVisible()
+  hearthside.write('fix.ts', 'import agent\nBAD\nfine\n')
+  await expect(editor.locator('.cm-line').first()).toHaveText('import agent')
+  await fix.click()
+  await expect(bar.getByRole('status')).toHaveText('fix.ts has changed, so nothing was done. Try again.')
+  await expect(editor.locator('.cm-line')).toHaveText(['import agent', 'BAD', 'fine', ''])
+  expect(onDisk('fix.ts')).toBe('import agent\nBAD\nfine\n')
 })
 
 test('says why a server ended, and starts it again', async ({ hearthside }) => {

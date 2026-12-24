@@ -83,6 +83,7 @@ export const Signature = Schema.Struct({
   label: Schema.String,
   /** Where in `label` the parameter is that is being typed. */
   parameter: Schema.NullOr(Schema.Tuple([Schema.Number, Schema.Number])),
+  /** Shown as it is, not as Markdown. */
   documentation: Schema.String,
 })
 export type Signature = typeof Signature.Type

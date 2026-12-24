@@ -110,7 +110,6 @@ export const languageHandlers = Effect.gen(function* () {
   const watcher = yield* Watcher
   const env = yield* LoginEnv
   const context = yield* Effect.context<Exec | LoginEnv>()
-  const run = yield* FiberSet.makeRuntime<never, void, never>()
   const running = new Map<string, Running>()
   const documents = new Map<string, Document & { users: number }>()
   const stopping = new Set<Promise<void>>()
@@ -129,6 +128,8 @@ export const languageHandlers = Effect.gen(function* () {
       return Promise.all(stopping)
     }),
   )
+  // Ends before the servers do, so that nothing starts another one then.
+  const run = yield* FiberSet.makeRuntime<never, void, never>()
 
   const tell = (one: Running) => {
     for (const { listeners, servers } of documents.values())
@@ -139,10 +140,17 @@ export const languageHandlers = Effect.gen(function* () {
     const free = [...running.values()].filter(({ users }) => users === 0).sort((a, b) => a.lastUsed - b.lastUsed)
     for (const one of free) if (running.size >= MAX_RUNNING) stop(one)
   }
+  const keyOf = (root: string, program: string) => `${root}\0${program}`
+  /** Kept until it is released. */
   const obtain = (found: FoundServer, root: string) => {
-    const key = `${root}\0${found.file}`
+    const key = keyOf(root, found.file)
     const known = running.get(key)
-    if (known) return known
+    if (known) {
+      known.users++
+      if (known.idle) clearTimeout(known.idle)
+      known.idle = null
+      return known
+    }
     makeRoom()
     const server = startServer(found, root, env, () => tell(one))
     const following = run(
@@ -164,17 +172,12 @@ export const languageHandlers = Effect.gen(function* () {
       root,
       server,
       stop: () => Effect.runFork(Fiber.interrupt(following)),
-      users: 0,
+      users: 1,
       lastUsed: Date.now(),
       idle: null,
     }
     running.set(key, one)
     return one
-  }
-  const hold = (one: Running) => {
-    one.users++
-    if (one.idle) clearTimeout(one.idle)
-    one.idle = null
   }
   const release = (one: Running) => {
     one.users--
@@ -192,16 +195,13 @@ export const languageHandlers = Effect.gen(function* () {
   const textOf = ({ file, language, text, version }: Document) =>
     text === null ? null : { file, language, version, text }
   const attach = (document: Document) =>
-    findServers(document.root, document.file).pipe(
+    findServers(document.root, document.file, (program) => running.has(keyOf(document.root, program))).pipe(
       Effect.map((found) => {
         // Nobody may be left who wants them.
         if (documents.get(join(document.root, document.file)) !== document) return
         document.servers = found.map((server) => obtain(server, document.root))
         const text = textOf(document)
-        for (const one of document.servers) {
-          hold(one)
-          if (text) one.server.sync(text)
-        }
+        if (text) for (const { server } of document.servers) server.sync(text)
         for (const listener of document.listeners) listener()
       }),
       Effect.provideContext(context),

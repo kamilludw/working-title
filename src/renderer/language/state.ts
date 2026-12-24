@@ -1,6 +1,5 @@
 import { Atom } from 'effect/reactivity'
 import type { SearchMatch } from '../../shared/rpc/files.ts'
-import type { Edits } from '../../shared/rpc/language.ts'
 
 /** What an action found or changed, listed instead of the file tree. By folder. */
 export const foundAtom = Atom.family((_folder: string) =>
@@ -20,9 +19,9 @@ export const noteAtom = Atom.writable(
 )
 
 /** The fixes to choose from. */
-export const fixesAtom = Atom.make<ReadonlyArray<{ readonly title: string; readonly edits: Edits }> | null>(null).pipe(
-  Atom.keepAlive,
-)
+export const fixesAtom = Atom.make<ReadonlyArray<{ readonly title: string; readonly apply: () => void }> | null>(
+  null,
+).pipe(Atom.keepAlive)
 
 /** Goes up when the servers of a folder have to be started again. */
 export const startsAtom = Atom.family((_folder: string) => Atom.make(0).pipe(Atom.keepAlive))

@@ -22,7 +22,7 @@ const Server = ({ name, state }: DocumentState['servers'][number]) => {
   )
 }
 
-const Fixes = ({ apply }: Pick<Actions, 'apply'>) => {
+const Fixes = () => {
   const [fixes, setFixes] = useAtom(fixesAtom)
   if (fixes === null) return null
   return (
@@ -30,11 +30,11 @@ const Fixes = ({ apply }: Pick<Actions, 'apply'>) => {
       label="Quick fixes"
       placeholder="Quick fixes"
       choicesFor={(query) =>
-        best(fixes, query, ({ title }) => title, 50).map(({ edits, title }, index) => ({
+        best(fixes, query, ({ title }) => title, 50).map(({ apply, title }, index) => ({
           id: `${index}`,
           title,
           icon: <Icon name="pencil" />,
-          run: () => apply(edits, title),
+          run: apply,
         }))
       }
       onClose={() => setFixes(null)}
@@ -72,21 +72,23 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
   const problems = buffer && servers.length > 0 ? problemsIn(buffer) : []
   const errors = problems.filter(({ severity }) => severity === 'error').length
   const cursor = buffer?.selection.main.head ?? 0
-  const here = problems.find(({ from, to }) => from <= cursor && cursor <= to)
+  const message = note ?? problems.find(({ from, to }) => from <= cursor && cursor <= to)?.message
+  // A message needs the room more than the names of servers that are fine.
+  const named = servers.filter(({ state }) => message === undefined || state._tag !== 'Ready')
   return (
     <section
       aria-label="Language"
       className="flex h-7 shrink-0 items-center gap-2 overflow-hidden border-t border-line pr-1 pl-3 text-xs whitespace-nowrap"
     >
       {readOnly && <span className="shrink-0 text-muted">Read-only</span>}
-      {servers.map((server) => (
+      {named.map((server) => (
         <Server key={server.name} {...server} />
       ))}
       {servers.some(({ state }) => state._tag === 'Failed') && (
         <IconButton icon="retry" label="Restart language servers" onClick={() => void actions.restart()} />
       )}
-      <span role="status" className="min-w-0 flex-1 truncate" title={note ?? here?.message}>
-        {note ?? here?.message}
+      <span role="status" className="min-w-0 flex-1 truncate" title={message}>
+        {message}
       </span>
       {problems.length > 0 && (
         <span className="flex shrink-0 items-center">
@@ -107,7 +109,7 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
           )}
         </span>
       )}
-      <Fixes apply={actions.apply} />
+      <Fixes />
     </section>
   )
 }

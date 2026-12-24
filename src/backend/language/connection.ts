@@ -20,8 +20,8 @@ const frameIn = (buffer: Buffer) => {
 
 export interface Request {
   readonly answer: Promise<unknown>
-  /** The answer is no longer needed. It then fails. */
-  readonly cancel: () => void
+  /** The answer is no longer needed. It then fails with this. */
+  readonly cancel: (why: string) => void
 }
 export interface Connection {
   readonly request: (method: string, params: unknown) => Request
@@ -74,9 +74,10 @@ export const connect = (
   let size = 0
   let needed = 0
   output.on('data', (piece: Buffer) => {
+    if (ended !== null) return
     pieces.push(piece)
     size += piece.length
-    if (ended !== null || size < needed) return
+    if (size < needed) return
     let buffer = Buffer.concat(pieces)
     try {
       let frame = frameIn(buffer)
@@ -106,12 +107,12 @@ export const connect = (
       })
       return {
         answer,
-        cancel: () => {
+        cancel: (why) => {
           const request = waiting.get(id)
           if (!request) return
           waiting.delete(id)
           send({ method: '$/cancelRequest', params: { id } })
-          request.reject(new Error('Cancelled.'))
+          request.reject(new Error(why))
         },
       }
     },
