@@ -285,6 +285,24 @@ describe('asking both', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('leaves the next chat with the agent that was kept, whichever that is', () =>
+    Effect.gen(function* () {
+      const { pairs, plain, start, threads } = yield* setup
+      const { id: projectId } = yield* threads.addProject(plain)
+      for (const [mine, kept] of [
+        [CLAUDE, CLAUDE],
+        [CLAUDE, CODEX],
+      ] as const) {
+        const { id: one } = yield* threads.createThread(projectId)
+        yield* threads.configureThread(one, mine, UNSET)
+        yield* start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
+        const other = (yield* pairs)[0]?.other ?? one
+        yield* start.KeepThread({ threadId: kept === mine ? one : other })
+        assert.strictEqual((yield* threads.createThread(projectId)).account, kept)
+      }
+    }).pipe(Effect.scoped),
+  )
+
   it.live('gives each agent a worktree and the same message, until one is kept', () =>
     Effect.gen(function* () {
       const { all, answered, git, pairs, said, shop, start, threads, until } = yield* setup

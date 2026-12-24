@@ -210,7 +210,12 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
       const other = yield* partnerOf(threadId)
       if (other === null) return yield* new Rejected({ message: 'This chat is no longer compared with another one.' })
       yield* threads.archive(other, true)
-      yield* sql`DELETE FROM pairs WHERE one IN (${threadId}, ${other})`.pipe(Effect.orDie)
+      // Or the next chat would start with the agent that was turned down.
+      yield* sql`INSERT INTO asides ${sql.insert({ threadId: other })} ON CONFLICT DO NOTHING`.pipe(
+        Effect.andThen(sql`DELETE FROM pairs WHERE one IN (${threadId}, ${other})`),
+        sql.withTransaction,
+        Effect.orDie,
+      )
       yield* reloadPairs
       return other
     }),
