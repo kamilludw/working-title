@@ -1,0 +1,108 @@
+import { useAtom } from '@effect/atom-react'
+import { Effect } from 'effect'
+import type { Place } from '../shared/domain.ts'
+import type { Replaced } from '../shared/rpc/branches.ts'
+import type { Repository } from '../shared/rpc/git.ts'
+import { blockedAtom, useUndisturbed, useUndo } from './branches.ts'
+import { useCall } from './call.ts'
+import { useAppCommands } from './commands.ts'
+import { IconButton } from './Icon.tsx'
+import { useSlowAction } from './useGit.ts'
+
+const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs text-text hover:bg-panel disabled:opacity-40'
+const MAX_NAMED = 3
+
+/** Says which changes keep git from switching, and offers to stash them. */
+export const BlockedBar = ({ place }: { readonly place: Place }) => {
+  const [blocked, setBlocked] = useAtom(blockedAtom(place))
+  const { busy, run } = useSlowAction(place)
+  if (blocked === null) return null
+  const { action, paths } = blocked
+  const more = paths.length - MAX_NAMED
+  return (
+    <section aria-label="Not switched" className="flex shrink-0 items-start gap-2 border-t border-line px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <p role="alert" className="text-warn">
+          Your changes are in the way of {action.name}
+        </p>
+        <p className="text-xs wrap-anywhere text-muted" title={paths.join('\n')}>
+          {paths.slice(0, MAX_NAMED).join(', ')}
+          {more > 0 && ` and ${more} more`}
+        </p>
+      </div>
+      <button type="button" disabled={busy} className={BUTTON} onClick={() => run({ ...action, stash: true })}>
+        Stash and switch
+      </button>
+      <IconButton icon="close" label="Dismiss" onClick={() => setBlocked(null)} />
+    </section>
+  )
+}
+
+/** The last step that moved a branch or discarded something, with its way back. */
+export const UndoBar = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
+  const [undo, setUndo] = useUndo(place, repository.commit)
+  const { busy, run } = useSlowAction(place)
+  const undisturbed = useUndisturbed(place)
+  const call = useCall()
+  const takeBack = async () => {
+    if (undo === null) return
+    if ('way' in undo) {
+      const { way } = undo
+      if (way._tag === 'Deleted' || way._tag === 'Pushed' || (await undisturbed())) run({ _tag: 'GoBack', way })
+    } else if (await call((client) => client('PutBack', { place, discarded: undo.discarded }))) setUndo(null)
+  }
+  useAppCommands(
+    undo && !busy && !repository.stopped
+      ? [{ id: 'git-Undo', title: `Undo: ${undo.text}`, run: () => void takeBack() }]
+      : [],
+  )
+  if (undo === null || repository.stopped) return null
+  return (
+    <section
+      aria-label="Undo"
+      className="flex shrink-0 items-center gap-2 border-t border-line py-1 pr-1.5 pl-3 text-xs"
+    >
+      <p role="status" className="min-w-0 flex-1 truncate text-muted" title={undo.text}>
+        {undo.text}
+      </p>
+      <button type="button" disabled={busy} className={BUTTON} onClick={() => void takeBack()}>
+        Undo
+      </button>
+      <IconButton icon="close" label="Dismiss" onClick={() => setUndo(null)} />
+    </section>
+  )
+}
+
+/** For a branch that was rewritten since it was pushed: replaces the one on the server, after showing what goes. */
+export const DivergedBar = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
+  const { base, branch, stopped, upstream } = repository
+  const { busy, run } = useSlowAction(place)
+  const call = useCall()
+  const isOwn = branch !== null && upstream !== null && upstream.from.endsWith(`/${branch}`)
+  // The backend knows better which one is the main branch, and refuses it.
+  const isApart = isOwn && upstream.ahead > 0 && upstream.behind > 0 && upstream.from !== base?.from && !stopped
+  const push = async () => {
+    const found: Array<Replaced> = []
+    const isRead = await call((client) =>
+      client('ReadReplaced', { place }).pipe(Effect.tap((it) => Effect.sync(() => found.push(it)))),
+    )
+    const [replaced] = found
+    if (!isRead || !replaced) return
+    const { branch, commits, from, seen, tip, unlisted } = replaced
+    const subjects = commits.map(({ commit, subject }) => `${commit.slice(0, 7)} ${subject}`)
+    if (await window.bridge.confirmGit({ _tag: 'ForcePush', from, commits: subjects, unlisted }))
+      run({ _tag: 'ForcePush', branch, tip, seen })
+  }
+  useAppCommands(isApart && !busy ? [{ id: 'git-ForcePush', title: 'Force push…', run: () => void push() }] : [])
+  if (!isApart) return null
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3 text-xs text-muted">
+      <span className="min-w-0 flex-1 truncate" title={`${upstream.behind} only on ${upstream.from}`}>
+        Diverged from {upstream.from}
+      </span>
+      <button type="button" disabled={busy} className={BUTTON} onClick={() => void push()}>
+        Force push…
+      </button>
+    </div>
+  )
+}

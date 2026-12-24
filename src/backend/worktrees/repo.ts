@@ -107,7 +107,7 @@ const hasOwnCommits = (cwd: string, branch: string) =>
   )
 
 /** Whether merging it would change nothing, as after a squash. */
-const addsNothing = Effect.fnUntraced(function* (cwd: string, commit: string, base: string) {
+export const addsNothing = Effect.fnUntraced(function* (cwd: string, commit: string, base: string) {
   const merged = yield* tryGit(['merge-tree', '--write-tree', base, commit], { cwd })
   if (merged.code !== 0) return false
   return merged.stdout.trim() === (yield* git(['rev-parse', `${base}^{tree}`], { cwd })).trim()

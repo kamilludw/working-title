@@ -1,0 +1,60 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const changes = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Changes' })
+const lines = Array.from({ length: 40 }, (_, line) => `line ${line + 1}`)
+const textWith = (changed: Readonly<Record<number, string>>) =>
+  `${lines.map((line, index) => changed[index + 1] ?? line).join('\n')}\n`
+
+test('stage, unstage and discard parts of a file', async ({ hearthside }) => {
+  const { git, page, project } = hearthside
+  const run = git.bind(hearthside)
+  hearthside.write('src/cart.ts', textWith({}))
+  run('add', '.')
+  run('commit', '-qm', 'Cart')
+  hearthside.write('src/cart.ts', textWith({ 3: 'three', 20: 'twenty\ntwenty and a half', 38: 'thirty-eight' }))
+  const staged = () =>
+    run('diff', '--cached', '-U0')
+      .match(/^[+-][^+-].*$/gm)
+      ?.join() ?? ''
+  const onDisk = () => readFileSync(join(project, 'src/cart.ts'), 'utf8')
+
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'cart.ts', exact: false }).first().click()
+  const stage = panel.getByRole('button', { name: 'Stage this change', exact: true })
+  const discard = panel.getByRole('button', { name: 'Discard this change' })
+  await expect(stage).toHaveCount(3)
+  await stage.first().click()
+  await expect(stage).toHaveCount(2)
+  expect(staged()).toBe('-line 3,+three')
+
+  // Only one of the new lines, by its number and with the keyboard.
+  const content = panel.locator('.cm-content')
+  await panel.locator('.cm-line', { hasText: 'twenty and a half' }).click({ clickCount: 3 })
+  await expect(panel.locator('.cm-tooltip').getByRole('button')).toHaveText(['Comment', 'Stage', 'Discard'])
+  await page.keyboard.press('s')
+  await expect.poll(staged).toBe('-line 3,+three,-line 20,+twenty and a half')
+  await expect(content).toBeFocused()
+  await expect(panel.locator('.cm-deletedChunk', { hasText: 'line 20' })).toBeHidden()
+
+  // The next one of what is left, and back.
+  await panel.locator('.cm-line', { hasText: 'thirty-eight' }).click()
+  await page.keyboard.press('Backspace')
+  await expect(discard).toHaveCount(1)
+  expect(onDisk()).not.toContain('thirty-eight')
+  const undo = panel.getByRole('region', { name: 'Undo' })
+  await expect(undo).toContainText('Discarded 1 line of cart.ts')
+  await undo.getByRole('button', { name: 'Undo' }).click()
+  await expect(discard).toHaveCount(2)
+  await expect(undo).toBeHidden()
+  expect(onDisk()).toContain('thirty-eight')
+
+  // And out again.
+  await panel.getByRole('button', { name: 'cart.ts', exact: false }).first().click()
+  const unstage = panel.getByRole('button', { name: 'Unstage this change' })
+  await expect(unstage).toHaveCount(2)
+  await unstage.first().click()
+  await expect.poll(staged).toBe('-line 20,+twenty and a half')
+})

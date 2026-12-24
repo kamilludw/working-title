@@ -3,7 +3,11 @@ import { AsyncResult, Atom } from 'effect/reactivity'
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { isActive, type Place, type ThreadId } from '../shared/domain.ts'
 import type { ChangedFile, Comparison, Distance, Repository } from '../shared/rpc/git.ts'
+import { BlockedBar, DivergedBar, UndoBar } from './BranchBars.tsx'
+import { BranchMenu } from './BranchMenu.tsx'
 import { workspaceAtom } from './backend.ts'
+import { BRANCH_DOING, squashingAtom } from './branches.ts'
+import { CommitActions } from './CommitActions.tsx'
 import { ConflictView } from './ConflictView.tsx'
 import { messageOf } from './call.ts'
 import {
@@ -28,8 +32,10 @@ import { CommitList, CommitView, Stashes } from './History.tsx'
 import { shownCommitAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { isWritten, type ReviewComment, toMessage } from './review.ts'
+import { Squash, SquashButton } from './Squash.tsx'
 import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
 import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
+import { usePartActions } from './usePartActions.ts'
 
 type Group = Repository['groups'][number]
 
@@ -97,16 +103,18 @@ const useReview = (threadId: ThreadId | null, path: string, commit: string | nul
 const FileDiff = ({
   place,
   comparison,
-  file: { from, path, submodule },
+  file,
 }: {
   readonly place: Place
   readonly comparison: Comparison
   readonly file: ChangedFile
 }) => {
+  const { from, path, submodule } = file
   const atom = diffAtom(diffKey(place, { comparison, from, path, submodule }))
   const result = useAtomValue(atom)
   useFresh(useAtomRefresh(atom))
   const review = useReview(place.threadId, path, comparison._tag === 'InCommit' ? comparison.commit : null)
+  const { actions, ref } = usePartActions(place, comparison, file, AsyncResult.isSuccess(result) ? result.value : null)
   if (AsyncResult.isFailure(result)) return <Note>{messageOf(result.cause)}</Note>
   if (!AsyncResult.isSuccess(result)) return null
   const diff = result.value
@@ -121,7 +129,11 @@ const FileDiff = ({
   if ((before ?? '') === (after ?? ''))
     return <Note>{before === null || after === null ? 'Empty file' : 'Same content'}</Note>
   const isFile = comparison._tag === 'Unstaged' || comparison._tag === 'SinceBase'
-  return <DiffView path={path} before={before} after={after} review={review} isFile={isFile} />
+  return (
+    <div ref={ref}>
+      <DiffView path={path} before={before} after={after} review={review} isFile={isFile} actions={actions} />
+    </div>
+  )
 }
 
 const FileRow = memo(
@@ -373,6 +385,7 @@ const DOING = {
   Update: 'Updating',
   Continue: 'Continuing',
   Abort: 'Aborting',
+  ...BRANCH_DOING,
 } as const
 
 /** What git says while it works, and why it failed. */
@@ -587,6 +600,7 @@ const RepositoryView = ({
   const { busy, run } = useSlowAction(place)
   const picked = useAtomValue(shownCommitAtom(place))
   const shown = picked && scope === (picked.isStash ? 'uncommitted' : 'history') ? picked : null
+  const isSquashing = useAtomValue(squashingAtom(place)) !== null && scope === 'history' && !shown && !stopped
   const [only] = groups
   const conflicts = conflictsIn(repository)
   const wanted = useAtomValue(shownConflictAtom(place))
@@ -612,10 +626,7 @@ const RepositoryView = ({
   return (
     <>
       <div className="flex h-9 shrink-0 items-center gap-2 pr-3 pl-3">
-        <Icon name="branch" className="text-muted" />
-        <span className="truncate" title={branch ?? 'No branch: a loose commit is checked out'}>
-          {branch ?? commit?.slice(0, 7)}
-        </span>
+        <BranchMenu place={place} repository={repository} />
         {upstream && <DistanceText distance={upstream} />}
         <div className="ml-auto flex shrink-0">
           {sync.map(({ action, disabled, icon, title }) => (
@@ -650,6 +661,7 @@ const RepositoryView = ({
             <DistanceText distance={base} />
           </>
         )}
+        {scope === 'history' && !shown && <SquashButton place={place} repository={repository} />}
         {only && groups.length === 1 && scope !== 'history' && !shown && conflicts.length === 0 && (
           <span className="ml-auto flex items-center gap-2">
             <Summary place={place} group={only} />
@@ -659,7 +671,10 @@ const RepositoryView = ({
       {stopped ? (
         <StoppedBar place={place} stopped={stopped} repository={repository} />
       ) : (
-        <UpdateBar place={place} repository={repository} />
+        <>
+          <UpdateBar place={place} repository={repository} />
+          <DivergedBar place={place} repository={repository} />
+        </>
       )}
       {conflict && (
         <ConflictView
@@ -673,13 +688,22 @@ const RepositoryView = ({
       )}
       {shown && !conflict && (
         <div key={shown.commit} data-scroller className="min-h-0 flex-1 overflow-y-auto">
-          <CommitView place={place} shown={shown}>
+          <CommitView
+            place={place}
+            shown={shown}
+            actions={<CommitActions place={place} commit={shown.commit} repository={repository} />}
+          >
             {(group, name) => <Files key={name} place={place} group={group} heading name={name} />}
           </CommitView>
         </div>
       )}
+      {isSquashing && <Squash place={place} repository={repository} />}
       {/* Hidden and not gone, so that it is still where it was scrolled to. */}
-      <div key={scope} data-scroller className={`min-h-0 flex-1 overflow-y-auto ${shown || conflict ? 'hidden' : ''}`}>
+      <div
+        key={scope}
+        data-scroller
+        className={`min-h-0 flex-1 overflow-y-auto ${shown || conflict || isSquashing ? 'hidden' : ''}`}
+      >
         {scope === 'history' ? (
           <CommitList place={place} repository={repository} />
         ) : (
@@ -687,6 +711,8 @@ const RepositoryView = ({
         )}
       </div>
       {place.threadId && <ReviewBar threadId={place.threadId} prefix={prefix} />}
+      <UndoBar place={place} repository={repository} />
+      <BlockedBar place={place} />
       <Progress place={place} />
       {scope === 'uncommitted' && !shown && !conflict && (stopped === null || stopped.kind === 'apply') && (
         <CommitBox place={place} repository={repository} />

@@ -27,6 +27,7 @@ import {
 } from './domain.ts'
 import { Rejected } from './rejected.ts'
 import { AttentionRpc } from './rpc/attention.ts'
+import { BranchRpc } from './rpc/branches.ts'
 import { CareRpc } from './rpc/care.ts'
 import { ConflictRpc } from './rpc/conflicts.ts'
 import { ContextRpc } from './rpc/context.ts'
@@ -38,6 +39,7 @@ import { HealthRpc } from './rpc/health.ts'
 import { HistoryRpc } from './rpc/history.ts'
 import { LanguageRpc } from './rpc/language.ts'
 import { OverviewRpc } from './rpc/overview.ts'
+import { PartsRpc } from './rpc/parts.ts'
 import { SchedulesRpc } from './rpc/schedules.ts'
 import { ScratchRpc } from './rpc/scratch.ts'
 import { StartRpc } from './rpc/start.ts'
@@ -130,4 +132,6 @@ export const BackendRpc = RpcGroup.make(
   ScratchRpc,
   HealthRpc,
   CareRpc,
+  BranchRpc,
+  PartsRpc,
 )

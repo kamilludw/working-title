@@ -104,6 +104,8 @@ const toDiff = Effect.fnUntraced(function* ({ after, before }: Read) {
   return { _tag: 'Text', before: old?.toString() ?? null, after: now?.toString() ?? null } satisfies Diff
 })
 
+export const readDiff = (root: string, of: DiffOf) => Effect.flatMap(readSides(root, of), toDiff)
+
 /** Reads a diff again and again, but only what is new. Null when nothing is. */
 export const makeDiffReader = (root: string, of: DiffOf) => {
   let last: string | null = null

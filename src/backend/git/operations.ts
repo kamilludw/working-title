@@ -8,7 +8,7 @@ import { readStopped } from './stopped.ts'
 const COMMANDS = { merge: 'merge', rebase: 'rebase', cherryPick: 'cherry-pick', revert: 'revert' } as const
 
 /** Stopping at conflicts is no failure: the user goes on from there. */
-const untilConflicts = (root: string, args: ReadonlyArray<string>) =>
+export const untilConflicts = (root: string, args: ReadonlyArray<string>) =>
   loudGit(args, { cwd: root }).pipe(
     Stream.catch((error) =>
       Stream.unwrap(
@@ -21,7 +21,7 @@ const untilConflicts = (root: string, args: ReadonlyArray<string>) =>
   )
 
 /** Where `base`, as in `Distance`, is in this repo, and how to get what is new there. */
-const findBranch = Effect.fnUntraced(function* (root: string, base: string) {
+export const findBranch = Effect.fnUntraced(function* (root: string, base: string) {
   const exists = (ref: string) =>
     Effect.map(tryGit(['show-ref', '--verify', '--quiet', '--', ref], { cwd: root }), ({ code }) => code === 0)
   if (yield* exists(`refs/remotes/${base}`)) {

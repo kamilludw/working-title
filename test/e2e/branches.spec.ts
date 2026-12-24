@@ -1,0 +1,179 @@
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const changes = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Changes' })
+const commit = (hearthside: Hearthside, subject: string, written: Readonly<Record<string, string>>) => {
+  for (const [path, text] of Object.entries(written)) hearthside.write(path, text)
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-q', '-m', subject)
+  return hearthside.git('rev-parse', 'HEAD')
+}
+const withRemote = (hearthside: Hearthside) => {
+  const remote = join(hearthside.home, 'acme', 'shop.git')
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
+  hearthside.git('remote', 'add', 'origin', remote)
+  hearthside.git('push', '-qu', 'origin', 'main')
+}
+const branch = (hearthside: Hearthside) => hearthside.git('branch', '--show-current')
+
+test('switch, make, rename and delete branches', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('checkout', '-qb', 'basket')
+  commit(hearthside, 'Add a basket', { 'README.md': '# Basket\n' })
+  hearthside.git('checkout', '-q', 'main')
+  hearthside.git('worktree', 'add', '-q', '-b', 'checkout', join(hearthside.home, 'code', 'shop-checkout'))
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  const name = panel.getByRole('button', { name: 'Branch: ' })
+  const menu = page.getByRole('dialog', { name: 'Branches' })
+  const undo = panel.getByRole('region', { name: 'Undo' })
+
+  // By keyboard.
+  await name.press('Enter')
+  await expect(menu.getByRole('listitem')).toHaveCount(3)
+  await expect(menu.getByRole('listitem').filter({ hasText: 'checkout' })).toContainText('shop-checkout')
+  await menu.getByRole('searchbox').fill('bask')
+  await page.keyboard.press('Enter')
+  await expect(name).toHaveText('basket')
+  await expect(menu).toBeHidden()
+
+  // With changes in the way.
+  hearthside.write('README.md', '# Mine\n')
+  await name.click()
+  await menu.getByRole('button', { name: 'main', exact: false }).first().click()
+  const blocked = panel.getByRole('region', { name: 'Not switched' })
+  await expect(blocked).toContainText('in the way of main')
+  await expect(blocked).toContainText('README.md')
+  await blocked.getByRole('button', { name: 'Stash and switch' }).click()
+  await expect(name).toHaveText('main')
+  await expect(blocked).toBeHidden()
+  expect(hearthside.git('stash', 'list')).toContain('Before switching to main')
+
+  await name.click()
+  await menu.getByRole('button', { name: 'New branch…' }).click()
+  await menu.getByLabel('Branch name').fill('gift cards')
+  await page.keyboard.press('Enter')
+  await expect(name).toHaveText('gift-cards')
+  await name.click()
+  await menu.getByRole('button', { name: 'Rename gift-cards' }).click()
+  await menu.getByLabel('Branch name').fill('vouchers')
+  await menu.getByRole('button', { name: 'Rename' }).click()
+  await expect(name).toHaveText('vouchers')
+
+  // It has a commit that nothing else has.
+  await hearthside.answer(1)
+  await name.click()
+  await menu.getByRole('button', { name: 'Delete basket' }).click()
+  await expect(menu).toBeHidden()
+  expect(hearthside.git('branch', '--list', 'basket')).toContain('basket')
+  await hearthside.answer(0)
+  await name.click()
+  await menu.getByRole('button', { name: 'Delete basket' }).click()
+  await expect(undo).toContainText('Deleted basket')
+  expect(hearthside.git('branch', '--list', 'basket')).toBe('')
+  await undo.getByRole('button', { name: 'Undo' }).click()
+  await expect(undo).toBeHidden()
+  expect(hearthside.git('branch', '--list', 'basket')).toContain('basket')
+
+  // One that is open in another folder is a chat there.
+  await name.click()
+  await menu.getByRole('button', { name: 'checkout', exact: false }).first().click()
+  await expect(name).toHaveText('checkout')
+  expect(branch(hearthside)).toBe('vouchers')
+})
+
+test('not without asking while an agent works there', async ({ hearthside }) => {
+  hearthside.git('branch', 'basket')
+  await hearthside.panel('Changes')
+  await hearthside.send('/wait')
+  await expect(hearthside.page.getByRole('button', { name: 'Stop' }).first()).toBeVisible()
+  await hearthside.answer(1)
+  const name = changes(hearthside).getByRole('button', { name: 'Branch: ' })
+  const menu = hearthside.page.getByRole('dialog', { name: 'Branches' })
+  const pick = async () => {
+    await name.click()
+    await menu.getByRole('button', { name: 'basket' }).first().click()
+    await expect(menu).toBeHidden()
+  }
+  await pick()
+  await expect(name).toHaveText('main')
+  await hearthside.answer(0)
+  await pick()
+  await expect(name).toHaveText('basket')
+})
+
+test('squash, reset, revert and force push', async ({ hearthside }) => {
+  const { page } = hearthside
+  withRemote(hearthside)
+  hearthside.git('checkout', '-qb', 'basket')
+  commit(hearthside, 'Add a basket', { 'basket.ts': 'one\n' })
+  commit(hearthside, 'Fix the basket', { 'basket.ts': 'two\n' })
+  const last = commit(hearthside, 'Fix it again', { 'basket.ts': 'three\n' })
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'History' }).click()
+  const undo = panel.getByRole('region', { name: 'Undo' })
+  const commits = panel.getByRole('list', { name: 'Commits', exact: true }).getByRole('listitem')
+  const subject = () => hearthside.git('log', '-1', '--format=%s')
+
+  await panel.getByRole('button', { name: 'Squash…' }).click()
+  const form = panel.getByRole('form', { name: 'Squash' })
+  await expect(form.getByRole('checkbox')).toHaveCount(3)
+  const text = form.getByRole('textbox')
+  await expect(text).toHaveValue('Fix the basket\n\nFix it again')
+  await form.getByRole('checkbox').last().check()
+  await expect(text).toHaveValue('Add a basket\n\nFix the basket\n\nFix it again')
+  await text.fill('Add a basket that works')
+  await form.getByRole('button', { name: 'Squash 3' }).click()
+  await expect(commits).toHaveCount(2)
+  expect(subject()).toBe('Add a basket that works')
+  await undo.getByRole('button', { name: 'Undo' }).click()
+  await expect(commits).toHaveCount(4)
+  expect(hearthside.git('rev-parse', 'HEAD')).toBe(last)
+
+  const act = async (row: number, action: string | RegExp) => {
+    await commits.nth(row).getByRole('button').click()
+    await panel.getByRole('button', { name: 'What to do with this commit' }).click()
+    await page.getByRole('dialog', { name: 'This commit' }).getByRole('button', { name: action }).click()
+  }
+  await act(0, 'Revert')
+  await expect(undo).toContainText(`Reverted ${last.slice(0, 7)}`)
+  expect(subject()).toBe('Revert "Fix it again"')
+  await undo.getByRole('button', { name: 'Undo' }).click()
+  await expect(undo).toBeHidden()
+
+  hearthside.git('push', '-qu', 'origin', 'basket')
+  await panel.getByRole('button', { name: 'History', exact: true }).last().click()
+  await expect(commits).toHaveCount(4)
+  await expect(panel.getByRole('img', { name: 'Not pushed' })).toHaveCount(0)
+  await act(1, /^Reset basket/)
+  await expect(undo).toContainText('Reset to')
+  expect(hearthside.git('diff', '--cached', '--name-only')).toBe('basket.ts')
+  hearthside.git('commit', '-qm', 'Fix it well')
+
+  await panel.getByRole('button', { name: 'Force push…' }).click()
+  await expect(undo).toContainText('Force pushed basket')
+  expect(hearthside.git('ls-remote', 'origin', 'basket')).toContain(hearthside.git('rev-parse', 'HEAD'))
+  await undo.getByRole('button', { name: 'Undo' }).click()
+  await expect(undo).toBeHidden()
+  expect(hearthside.git('ls-remote', 'origin', 'basket')).toContain(last)
+})
+
+test('cherry-pick a commit of another branch, into a conflict', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('checkout', '-qb', 'other')
+  const theirs = commit(hearthside, 'Theirs', { 'README.md': '# Theirs\n' })
+  hearthside.git('checkout', '-q', 'main')
+  commit(hearthside, 'Ours', { 'README.md': '# Ours\n' })
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'Branch: ' }).click()
+  const menu = page.getByRole('dialog', { name: 'Branches' })
+  await menu.getByRole('searchbox').fill(theirs.slice(0, 9))
+  await menu.getByRole('button', { name: 'Show commit' }).click()
+  await panel.getByRole('button', { name: 'What to do with this commit' }).click()
+  await page.getByRole('button', { name: 'Cherry-pick onto main' }).click()
+  await expect(panel.getByRole('button', { name: 'Abort' })).toBeVisible()
+  await expect.poll(() => hearthside.git('status', '--porcelain')).toBe('UU README.md')
+})

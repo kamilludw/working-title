@@ -11,6 +11,7 @@ import { runAction } from './actions.ts'
 import { findRoot, readChanges } from './changes.ts'
 import { readConflict, saveConflict } from './conflicts.ts'
 import { makeDiffReader } from './diff.ts'
+import { turnOf } from './turns.ts'
 
 /** Rests twice as long as the last time took. An agent can change files all the time, and a big repo is slow to read. */
 export const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>) => {
@@ -29,13 +30,6 @@ export const gitHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const watch = yield* Watch
   const services = yield* Effect.context<Exec | Desktop>()
-  /** Git refuses to work twice at a time in one repo. */
-  const turns = new Map<string, Semaphore.Semaphore>()
-  const turnOf = (root: string) => {
-    const turn = turns.get(root) ?? Semaphore.makeUnsafe(1)
-    turns.set(root, turn)
-    return turn
-  }
   const rootOf = Effect.fnUntraced(function* (place: Place) {
     const at = yield* findRoot(yield* threads.folderOf(place))
     return at?.root ?? (yield* new Rejected({ message: 'This folder is not in a git repository.' }))
