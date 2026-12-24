@@ -54,6 +54,8 @@ export const followUpTool = Layer.effectDiscard(
         detail: text,
         reason: other ? `Replaces the one of ${moment.format(other.at)}: ${other.text}` : null,
       })
+      if (answer === null)
+        return 'Error: the user was not asked, as this chat’s turn had ended. Say in your report that a follow-up is still wanted.'
       if (answer !== 'accept') return 'The user said no. Don’t ask again unless they want it.'
       yield* followUps.save({ threadId, at: time, text })
       return `You get that message on ${localTime(time)}. Until then there is nothing to wait for.`

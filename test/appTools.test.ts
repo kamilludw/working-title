@@ -210,7 +210,7 @@ describe('follow_up', () => {
     followUpTool.pipe(
       Layer.provideMerge(FollowUps.layer),
       Layer.provideMerge(Threads.layer),
-      Layer.provide(appTools()),
+      Layer.provideMerge(appTools()),
       Layer.provide(Accounts.layer(join(dir, 'accounts'))),
       Layer.provide(fakeDriver.layer),
       Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
@@ -265,6 +265,24 @@ describe('follow_up', () => {
         assert.include(second.reason, 'Look at the run')
         assert.deepStrictEqual(yield* kept, ['Look at the run'])
         assert.include(yield* lastSaid(id), 'said no')
+      }).pipe(Effect.provide(layerOn(dir)))
+    }).pipe(Effect.scoped),
+  )
+
+  effectIt.live('says so when the user can’t be asked any more', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const { id: projectId } = yield* threads.addProject(dir)
+        const { id } = yield* threads.createThread(projectId)
+        const access = yield* (yield* AppTools).admit(id)
+        if (!access) return assert.fail('no tools')
+        const answer = yield* Effect.promise((signal) =>
+          fakeDriver.callFollowUp(access, { at: '2099-12-31T09:30', message: 'Look' }, signal),
+        )
+        assert.match(answer, /^Error: the user was not asked/)
+        assert.deepStrictEqual(yield* kept, [])
       }).pipe(Effect.provide(layerOn(dir)))
     }).pipe(Effect.scoped),
   )

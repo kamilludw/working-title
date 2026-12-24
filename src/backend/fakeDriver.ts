@@ -443,7 +443,7 @@ const CATALOGS: Record<Provider, Catalog> = {
   },
 }
 /** As an agent's MCP client does it. */
-const callFollowUp = async ({ token, url }: AppAccess, input: object, signal: AbortSignal): Promise<string> => {
+export const callFollowUp = async ({ token, url }: AppAccess, input: object, signal: AbortSignal): Promise<string> => {
   const params = { name: 'follow_up', arguments: input }
   const response = await fetch(url, {
     method: 'POST',
