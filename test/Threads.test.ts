@@ -1932,6 +1932,48 @@ describe('Accounts', () => {
     }),
   )
 
+  it.live('says so once when the app crashed or was quit before the worktree was there, and not after', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch } = yield* setup
+      const first = yield* launch
+      const [cut, done] = [yield* newThread(first.threads, dir), yield* newThread(first.threads, dir)]
+      const worktree = { path: join(dir, 'one'), base: null }
+      mkdirSync(worktree.path)
+      yield* first.threads.prepareWorktree(done, Effect.succeed({ worktree, notices: [] }))
+      const started = yield* Deferred.make<void>()
+      yield* first.threads.prepareWorktree(cut, Effect.andThen(Deferred.succeed(started, undefined), Effect.never))
+      yield* Deferred.await(started)
+      yield* first.threads.queueMessage(cut, { text: 'a', images: [] }, 'afterTurn')
+
+      // A crash gives the first no chance to say anything.
+      const second = yield* launch
+      const noticesOf = (threads: Service, id: ThreadId) =>
+        Effect.map(snapshot(threads, id), ({ items }) =>
+          items.map(({ content }) => (content._tag === 'Notice' ? content.text : '')),
+        )
+      const [notice, ...others] = yield* noticesOf(second.threads, cut)
+      assert.include(notice, 'stopped before the worktree was ready')
+      assert.deepStrictEqual(others, [])
+      assert.deepStrictEqual(yield* noticesOf(second.threads, done), [])
+      const thread = yield* second.threads.findThread(cut)
+      assert.isNotNull(thread.unread)
+      assert.deepStrictEqual(
+        thread.queue.map(({ text }) => text),
+        ['a'],
+      )
+      assert.deepStrictEqual(calls, [])
+      yield* second.quit
+
+      const third = yield* launch
+      assert.lengthOf(yield* noticesOf(third.threads, cut), 1)
+      const again = yield* Deferred.make<void>()
+      yield* third.threads.prepareWorktree(cut, Effect.andThen(Deferred.succeed(again, undefined), Effect.never))
+      yield* Deferred.await(again)
+      yield* third.quit
+      assert.lengthOf(yield* noticesOf((yield* launch).threads, cut), 2)
+    }),
+  )
+
   it.live('sends nothing when the worktree could not be made, and never brings back a deleted chat', () =>
     Effect.gen(function* () {
       const { calls, dir, launch } = yield* setup

@@ -99,11 +99,13 @@ const IDLE = 30 * 60_000
 
 const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) ?? ''
 
-const QUIT_BEFORE_WORKTREE =
-  'The app was quit before the worktree was ready. This chat works in the project folder unless you choose another.'
+const withoutWorktree = (what: 'stopped' | 'was quit') =>
+  `The app ${what} before the worktree was ready. This chat works in the project folder unless you choose another.`
 
 /** The setting that has the threads with a turn, so that a crash doesn't go unnoticed. */
 const WORKING = 'working'
+/** The same for threads whose worktree is being made. */
+const PREPARING = 'preparing'
 
 /** Everything known about a thread that has been opened since launch. */
 interface Live {
@@ -297,6 +299,7 @@ export class Threads extends Context.Service<
         yield* store.saveItems(row.id, [{ id: ItemId.make(randomUUID()), status: 'failed', content }])
         yield* store.saveThread({ ...row, unread: Date.now() })
       })
+      const savePreparing = Effect.suspend(() => store.saveSetting(PREPARING, JSON.stringify([...preparing.keys()])))
       const saveWorking = (ids: ReadonlyArray<ThreadId>) => store.saveSetting(WORKING, JSON.stringify(ids))
       const noteWorking = Effect.suspend(() =>
         saveWorking([...live.values()].flatMap(({ row, workingSince }) => (workingSince === null ? [] : [row.id]))),
@@ -323,12 +326,17 @@ export class Threads extends Context.Service<
         }),
       )
 
-      const working: ReadonlyArray<string> = JSON.parse(
-        (yield* store.settings).find(({ key }) => key === WORKING)?.value ?? '[]',
-      )
+      const settings = yield* store.settings
+      const idsIn = (name: string): ReadonlyArray<string> =>
+        JSON.parse(settings.find(({ key }) => key === name)?.value ?? '[]')
+      const working = idsIn(WORKING)
       const crashed = (yield* store.threads).filter(({ id }) => working.includes(id))
       for (const row of crashed) yield* saveCutOff(row, 'The app stopped while the agent was working.')
       if (working.length > 0) yield* saveWorking([])
+      const waiting = idsIn(PREPARING)
+      for (const row of yield* store.threads)
+        if (waiting.includes(row.id) && row.worktree === null) yield* saveCutOff(row, withoutWorktree('stopped'))
+      if (waiting.length > 0) yield* savePreparing
 
       const workspace = yield* SubscriptionRef.make<Omit<Workspace, 'accounts'>>({
         grants: yield* store.grants,
@@ -1322,7 +1330,8 @@ export class Threads extends Context.Service<
           preparing.set(id, ready)
           /** Saving a thread that was deleted meanwhile would bring it back. */
           const isThere = () => live.get(id) === thread
-          yield* make.pipe(
+          yield* savePreparing.pipe(
+            Effect.andThen(make),
             Effect.flatMap(
               Effect.fnUntraced(function* ({ notices, worktree }) {
                 if (!isThere()) return
@@ -1336,11 +1345,14 @@ export class Threads extends Context.Service<
               isThere() ? addItem(thread, { _tag: 'Notice', text: message }, 'failed') : Effect.void,
             ),
             Effect.onInterrupt(() =>
-              isThere() ? addItem(thread, { _tag: 'Notice', text: QUIT_BEFORE_WORKTREE }, 'failed') : Effect.void,
+              isThere()
+                ? addItem(thread, { _tag: 'Notice', text: withoutWorktree('was quit') }, 'failed')
+                : Effect.void,
             ),
             Effect.onExit((exit) => {
               preparing.delete(id)
-              return Deferred.done(ready, exit)
+              // Last, or a crash in between would go unnoticed.
+              return Effect.andThen(Deferred.done(ready, exit), Effect.ignoreCause(savePreparing, { log: 'Error' }))
             }),
             Effect.andThen(
               // The user may have archived it meanwhile, and a message would bring it back.
