@@ -9,6 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { type AddressInfo, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
@@ -22,6 +23,7 @@ import { groupsOf, parseProcesses } from '../src/backend/terminal/processes.ts'
 import { commandLine, justRecipes, makeTargets } from '../src/backend/terminal/projectCommands.ts'
 import { parseListeners } from '../src/backend/terminal/servers.ts'
 import { terminalEnv, terminalHandlers } from '../src/backend/terminal/terminals.ts'
+import { Ports } from '../src/backend/worktrees/Ports.ts'
 import { pathsIn } from '../src/renderer/terminal/text.ts'
 import { type Place, ProjectId, ThreadId, type Workspace } from '../src/shared/domain.ts'
 import { inCodeBlock } from '../src/shared/failure.ts'
@@ -202,7 +204,7 @@ const projectId = ProjectId.make('shop')
 const PLACE: Place = { projectId, threadId: ThreadId.make('chat') }
 
 /** The terminals of a project with one chat. `screen` is everything a subscriber got. */
-const setup = Effect.fnUntraced(function* (files: Readonly<Record<string, string>> = {}) {
+const setup = Effect.fnUntraced(function* (files: Readonly<Record<string, string>> = {}, port: number | null = null) {
   const root = yield* inFolder({ 'src/app.ts': '', ...files })
   const workspace = yield* SubscriptionRef.make({
     projects: [{ id: projectId, name: 'shop', path: root }],
@@ -215,6 +217,12 @@ const setup = Effect.fnUntraced(function* (files: Readonly<Record<string, string
     Scope.provide(scope),
     Effect.provide(Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, env)))),
     Effect.provideService(Threads, threads as unknown as Threads['Service']),
+    Effect.provide(
+      Layer.mock(Ports, {
+        portOf: () => Effect.succeed(port),
+        envOf: () => Effect.succeed(port === null ? {} : { PORT: `${port}` }),
+      }),
+    ),
   )
   let list: ReadonlyArray<Terminal> = []
   yield* Effect.forkScoped(
@@ -526,6 +534,26 @@ const server = require("net").createServer().listen(0, "127.0.0.1", () =>
       const [second] = yield* until(() => seen.here.length === 1 && seen.here)
       assert.notStrictEqual(second?.pid, first?.pid)
       assert.deepStrictEqual(seen.elsewhere, [])
+    }),
+  )
+
+  live('are also those on the ports of the worktree, whoever started them, and its programs know the first', () =>
+    Effect.gen(function* () {
+      const server = createServer()
+      yield* Effect.addFinalizer(() => Effect.sync(() => server.close()))
+      const port = yield* Effect.callback<number>((resume) => {
+        server.listen(0, '127.0.0.1', () => resume(Effect.succeed((server.address() as AddressInfo).port)))
+      })
+      const { api, open, type, watch } = yield* setup({}, port - 3)
+      const id = yield* open()
+      const { seen } = yield* watch(id)
+      yield* type(id, 'echo "[$PORT]"\r')
+      yield* until(() => seen.text.includes(`[${port - 3}]`))
+      const [servers] = yield* Stream.runCollect(Stream.take(api.WatchServers({ place: PLACE }), 1))
+      assert.deepStrictEqual(
+        servers?.filter((one) => one.port === port),
+        [{ port, pid: process.pid, name: '' }],
+      )
     }),
   )
 })

@@ -18,6 +18,7 @@ import { Prose } from './Prose.tsx'
 import { replyAtom } from './pullRequestAtoms.ts'
 import { ago, duration, textOfHtml } from './pullRequests.ts'
 import { useReviewInNewChat } from './reviewInNewChat.ts'
+import { TicketLink } from './TicketLink.tsx'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-50'
 const HTML = [textOfHtml]
@@ -371,6 +372,7 @@ export const PullRequestView = (props: {
             {pullRequest.base} ← {pullRequest.head}
           </span>
           <span>by {pullRequest.author}</span>
+          <TicketLink projectId={place.projectId} texts={[pullRequest.head, pullRequest.title]} />
         </p>
         {(pullRequest.review !== null || pullRequest.reviewers.length > 0) && (
           <p className="flex flex-wrap gap-x-3 text-xs text-muted">

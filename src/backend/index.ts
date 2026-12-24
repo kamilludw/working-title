@@ -40,12 +40,14 @@ import { Memory } from './Memory.ts'
 import { overviewHandlers } from './overview/handlers.ts'
 import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
+import { reportHandlers } from './report.ts'
 import { Schedules } from './Schedules.ts'
 import { Store } from './Store.ts'
 import { scratchHandlers } from './scratch.ts'
 import { startHandlers } from './start/handlers.ts'
 import { Threads } from './Threads.ts'
 import { terminalHandlers } from './terminal/terminals.ts'
+import { ticketHandlers } from './tickets.ts'
 import { usageHandlers } from './usageHandlers.ts'
 import { Watch } from './Watch.ts'
 import { worktreeHandlers } from './worktrees/handlers.ts'
@@ -114,6 +116,8 @@ const handlers = BackendRpc.toLayer(
       ...terminals,
       ...(yield* overviewHandlers),
       ...(yield* careHandlers),
+      ...(yield* ticketHandlers),
+      ...(yield* reportHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),

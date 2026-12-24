@@ -61,6 +61,15 @@ export const WorktreeState = Schema.Struct({
 })
 export type WorktreeState = typeof WorktreeState.Type
 
+/** Which worktrees have ports of their own. */
+export const WorktreePorts = Schema.Struct({
+  /** The projects that want that. */
+  projects: Schema.Array(Schema.String),
+  /** By folder, the first of its block. */
+  ports: Schema.Record(Schema.String, Schema.Number),
+})
+export type WorktreePorts = typeof WorktreePorts.Type
+
 const ofWorktree = { projectId: ProjectId, path: Schema.String }
 
 /** Folders with their own checkout of a project's repo, and which of them a thread works in. */
@@ -116,4 +125,6 @@ export const WorktreesRpc = RpcGroup.make(
   /** The command that prepares every new worktree. Null when there is none. */
   Rpc.make('ReadSetup', { payload: { projectId: ProjectId }, success: Schema.NullOr(Schema.String), error: Rejected }),
   Rpc.make('SetSetup', { payload: { projectId: ProjectId, command: Schema.String }, error: Rejected }),
+  Rpc.make('WatchPorts', { success: WorktreePorts, stream: true }),
+  Rpc.make('SetPorts', { payload: { projectId: ProjectId, on: Schema.Boolean }, error: Rejected }),
 )

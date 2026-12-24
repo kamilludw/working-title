@@ -43,7 +43,6 @@ Not doing
 - Generic ACP driver for other local runtimes.
 - Linux / Windows builds.
 - Terminal bridge (design A), only if needed: shared context in terminal CLIs. App-only for now (ADR 20).
-- Port allocation per worktree.
 - Managed Codex download (sha256-pinned); SIWC for Codex.
 - Own loop on `effect/ai` once stable.
 - Strict MCP toggle.

@@ -13,7 +13,7 @@ import {
   type ProviderEvent,
   type Session,
 } from '../Driver.ts'
-import { agentEnv, LoginEnv } from '../LoginEnv.ts'
+import { agentEnv, type Env, LoginEnv } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
@@ -281,9 +281,16 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     ...(home !== null && { CODEX_HOME: home }),
   })
 
-  const startServer = Effect.fnUntraced(function* (cwd: string, home: Home, needs: ReadonlyArray<string>) {
+  const startServer = Effect.fnUntraced(function* (
+    cwd: string,
+    home: Home,
+    needs: ReadonlyArray<string>,
+    extra: Env = {},
+  ) {
     const binary = yield* locate(CODEX, env)
-    const server = yield* AppServer.make(yield* AppServer.spawnTransport(binary, cwd, envOf(home, needs)))
+    const server = yield* AppServer.make(
+      yield* AppServer.spawnTransport(binary, cwd, { ...envOf(home, needs), ...extra }),
+    )
     // An added account gets the project's skills, not those the user has for Claude.
     const skills = yield* Effect.promise(() => findClaudeSkills(cwd, homedir(), home === null))
     if (skills.length > 0) {
@@ -323,12 +330,12 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       const skills = yield* listSkills(yield* projectServer(cwd, home), cwd)
       return skills.map(({ description, name }) => ({ name, description }))
     }, Effect.scoped),
-    start: Effect.fn('CodexDriver.start')(function* ({ cwd, grants, home, permission, resume }) {
+    start: Effect.fn('CodexDriver.start')(function* ({ cwd, env: extra, grants, home, permission, resume }) {
       const runtime = findRuntime && (yield* findRuntime)
       const { context, mcp } = yield* load(cwd)
       // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
       // and what was allowed "for this session" survive a change to a stricter permission.
-      const server = yield* startServer(cwd, home, mcp.needs)
+      const server = yield* startServer(cwd, home, mcp.needs, extra)
       const params = threadParams(cwd, context, mcp, permission, grants, runtime)
       const intro = introFor(context.memoryDir, permission, grants)
       return yield* openSession(server, params, resume, mcp.notices, intro)

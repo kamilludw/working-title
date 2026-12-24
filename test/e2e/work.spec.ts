@@ -1,0 +1,194 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { FakeGh, rawPullRequest } from '../fakeGh.ts'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const ADDRESS = 'https://example.atlassian.net/browse/'
+
+/** Runs a command from ⌘K. */
+const command = async ({ page }: Hearthside, name: string) => {
+  await page.keyboard.press('ControlOrMeta+K')
+  await page.getByRole('combobox', { name: 'Commands and chats' }).fill(name)
+  await page.getByRole('option', { name }).first().click()
+}
+const openProject = (hearthside: Hearthside) =>
+  hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+/** What would open in the browser is only written down. */
+const catchBrowser = ({ app }: Hearthside) =>
+  app.evaluate(({ shell }) => {
+    const opened: Array<string> = []
+    Object.assign(globalThis, { opened })
+    shell.openExternal = async (url) => void opened.push(url)
+  })
+const opened = ({ app }: Hearthside) =>
+  app.evaluate(() => (globalThis as unknown as { opened: ReadonlyArray<string> }).opened)
+const start = async (hearthside: Hearthside, line: string) => {
+  const { page } = hearthside
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  const dialog = page.getByRole('dialog', { name: 'Start from a ticket' })
+  await dialog.getByLabel('Tickets').fill(line)
+  await dialog.getByRole('button', { name: 'Start', exact: true }).click()
+  await expect(dialog).toBeHidden()
+}
+
+test('keys of tickets are links once the project knows where they are', async ({ hearthside }) => {
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'))
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  await catchBrowser(hearthside)
+  await expect(hearthside.page.getByLabel('Message', { exact: true })).toBeVisible()
+  await start(hearthside, `${ADDRESS}ADPLAT-7`)
+  const chip = hearthside.page.getByRole('main').getByRole('link', { name: 'ADPLAT-7', exact: true })
+  await expect(hearthside.transcript()).toContainText('Echo:')
+  await hearthside.send('see ADPLAT-8 or `ADPLAT-9`, not UTF-8')
+  await expect(hearthside.transcript()).toContainText('Echo: see ADPLAT-8')
+  await expect(chip).toBeHidden()
+  await expect(hearthside.transcript().getByRole('link', { name: 'ADPLAT-8' })).toBeHidden()
+
+  await openProject(hearthside)
+  const field = hearthside.page.getByLabel('Ticket address')
+  await field.fill('http://example.com/{{TICKET}}')
+  await field.press('Enter')
+  await expect(hearthside.page.getByRole('alert')).toContainText('https address')
+  await hearthside.page.getByRole('button', { name: `Use ${ADDRESS}{{TICKET}}` }).click()
+  await expect(field).toHaveValue(`${ADDRESS}{{TICKET}}`)
+  await expect(hearthside.page.getByRole('button', { name: 'Use https' })).toBeHidden()
+
+  await hearthside.sidebar().getByText('ADPLAT-7').first().click()
+  await expect(chip.first()).toBeVisible()
+  await expect(hearthside.transcript().getByRole('link', { name: 'ADPLAT-8' })).toBeVisible()
+  await expect(hearthside.transcript().getByRole('link', { name: 'ADPLAT-9' })).toBeHidden()
+  await chip.first().click()
+  await hearthside.transcript().getByRole('link', { name: 'ADPLAT-8' }).click()
+  await command(hearthside, 'Open the ticket')
+  await expect
+    .poll(() => opened(hearthside))
+    .toEqual([`${ADDRESS}ADPLAT-7`, `${ADDRESS}ADPLAT-8`, `${ADDRESS}ADPLAT-7`])
+  await command(hearthside, 'Copy the ticket’s key')
+  await expect.poll(() => hearthside.app.evaluate(({ clipboard }) => clipboard.readText())).toBe('ADPLAT-7')
+
+  // Only now: making a worktree would fetch from it.
+  hearthside.git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  gitHub.set({ pullRequests: [rawPullRequest({ headRefName: 'ADPLAT-7' })] })
+  await hearthside.panel('Pull request')
+  const panel = hearthside.page.getByRole('complementary', { name: 'Pull request' })
+  await expect(panel.getByRole('link', { name: 'ADPLAT-7' })).toHaveAttribute('href', `${ADDRESS}ADPLAT-7`)
+  await hearthside.panel('Pull request')
+  await hearthside.page.keyboard.press('ControlOrMeta+Shift+D')
+  await expect(hearthside.page.getByRole('main').getByRole('link', { name: 'ADPLAT-7' })).toBeVisible()
+})
+
+test('a port for each worktree, for its terminals, setup and agent', async ({ hearthside }) => {
+  const { page } = hearthside
+  await openProject(hearthside)
+  await page.getByLabel('Setup command').fill('echo "$PORT $HEARTHSIDE_PORT" > port.txt')
+  await page.keyboard.press('Enter')
+  await page.getByRole('switch', { name: '10 for each worktree, between 41000 and 48999' }).click()
+  await expect(page.getByRole('switch', { name: '10 for each worktree' })).toBeChecked()
+  for (const name of ['IT-1', 'IT-2']) {
+    await start(hearthside, name)
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+    await expect(hearthside.transcript()).toContainText('Echo:')
+  }
+  await hearthside.send('port')
+  await expect(hearthside.transcript()).toContainText(/On port 4\d\d\d0/)
+  const said = await hearthside.transcript().innerText()
+  const port = Number(/On port (\d+)/.exec(said)?.[1])
+
+  await openProject(hearthside)
+  const rows = page.getByRole('listitem').filter({ hasText: /:4\d\d\d0/ })
+  await expect(rows).toHaveCount(2)
+  await expect(rows.filter({ hasText: 'IT-2' })).toContainText(`:${port}`)
+
+  await hearthside.sidebar().getByText('IT-2').first().click()
+  await hearthside.panel('Terminal')
+  const terminal = page.getByRole('region', { name: 'Terminal' })
+  await terminal.getByRole('textbox').pressSequentially('cat port.txt; echo "at-$PORT"\n')
+  await expect(terminal).toContainText(`${port} ${port}`)
+  await expect(terminal).toContainText(`at-${port}`)
+
+  // The server at its own port, and not another one that runs there too.
+  hearthside.write(
+    '../serve.cjs',
+    `const http = require('node:http')
+for (const port of [Number(process.env.PORT) + 1, 0]) http.createServer((_, answer) => answer.end('hi')).listen(port, '127.0.0.1')`,
+  )
+  await terminal.getByRole('textbox').pressSequentially(`'${process.execPath}' ../serve.cjs\n`)
+  await hearthside.panel('Preview')
+  await expect(page.getByRole('complementary', { name: 'Preview' }).getByLabel('Address')).toHaveValue(
+    `localhost:${port + 1}`,
+  )
+
+  // In the project's own folder nothing changes.
+  await hearthside.panel('Preview')
+  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+  await hearthside.send('port')
+  await expect(hearthside.transcript()).toContainText('On port of its choice')
+})
+
+test('what I did, by ticket, to copy', async ({ hearthside }) => {
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'), {
+    workedOn: {
+      opened: [
+        {
+          number: 12,
+          title: 'IT-3 Round prices',
+          url: 'https://github.com/acme/shop/pull/12',
+          headRefName: 'IT-3-prices',
+        },
+      ],
+      merged: [],
+      reviewed: [],
+    },
+  })
+  hearthside.git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  hearthside.git('config', 'user.email', 'test@example.com')
+  hearthside.git('checkout', '-qb', 'IT-3-prices')
+  const commit = (subject: string, ...options: ReadonlyArray<string>) => {
+    writeFileSync(join(hearthside.project, 'price.txt'), subject)
+    hearthside.git('add', '.')
+    hearthside.git('-c', 'user.name=T', 'commit', '-qm', subject, ...options)
+  }
+  const now = new Date()
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12)
+  commit('Look up rates', `--date=@${Math.floor(yesterday.getTime() / 1000)} +0000`)
+  commit('Round to whole cents')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  const { page } = hearthside
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
+  await hearthside.send('Fix the till')
+  await expect(hearthside.transcript()).toContainText('Echo: Fix the till')
+
+  await openProject(hearthside)
+  await page.getByLabel('Ticket address').fill(`${ADDRESS}IT-3`)
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('Ticket address')).toHaveValue(`${ADDRESS}{{TICKET}}`)
+  await command(hearthside, 'What I did')
+  const sheet = page.getByRole('dialog', { name: 'What I did' })
+  const shop = sheet.getByRole('region', { name: 'shop' })
+  await expect(shop.getByRole('listitem').filter({ hasText: 'Round to whole cents' }).first()).toContainText('IT-3')
+  await expect(shop).toContainText('IT-3 Round prices #12 opened')
+  await expect(shop).toContainText('tokens')
+  await expect(shop.getByRole('button', { name: 'Fix the till' })).toBeVisible()
+  await expect(shop).not.toContainText('Look up rates')
+  await sheet.getByRole('button', { name: 'Copy' }).click()
+  await expect(sheet.getByRole('button', { name: 'Copied' })).toBeVisible()
+  const copied = await hearthside.app.evaluate(({ clipboard }) => clipboard.readText())
+  expect(copied).toContain(
+    `**shop**\n- [IT-3](${ADDRESS}IT-3): Round to whole cents; Round prices ([#12](https://github.com/acme/shop/pull/12) opened)\n- Fix the till\n`,
+  )
+
+  await page.keyboard.press('ArrowLeft')
+  await expect(sheet).toContainText('Yesterday')
+  await expect(shop).toContainText('Look up rates')
+  await expect(shop).not.toContainText('Round to whole cents')
+  await page.keyboard.press('ArrowRight')
+  await sheet.getByRole('button', { name: 'Since' }).click()
+  await expect(shop).toContainText('Look up rates')
+  await expect(shop).toContainText('Round to whole cents')
+  await shop.getByRole('button', { name: 'Fix the till' }).click()
+  await expect(sheet).toBeHidden()
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
+  expect(gitHub.changes()).toEqual([])
+})

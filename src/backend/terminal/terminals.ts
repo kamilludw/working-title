@@ -17,6 +17,7 @@ import {
 import { Exec } from '../Exec.ts'
 import { type Env, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
+import { Ports } from '../worktrees/Ports.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
 import { endTerminal, folderOfProcess, isInForeground } from './processes.ts'
 import { commandLine, hasCommand, isInstalled, packageCommands, rootCommands } from './projectCommands.ts'
@@ -93,6 +94,7 @@ const locate = async (path: string, root: string, folder: string) => {
 export const terminalHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const exec = yield* Exec
+  const ports = yield* Ports
   const env = terminalEnv(yield* LoginEnv)
   const shell = env.SHELL ?? '/bin/zsh'
   // On a Mac, `sh` turns into `bash`.
@@ -188,12 +190,15 @@ export const terminalHandlers = Effect.gen(function* () {
     size: { readonly cols: number; readonly rows: number },
   ) {
     const { args, cwd, file } = line
+    // Commands may start in a folder of the place's.
+    const root = yield* threads.folderOf(of.place)
+    const own = yield* ports.envOf(of.place.projectId, root)
     const process = yield* Effect.try({
       try: () =>
         pty.spawn(file, args, {
           name: 'xterm-256color',
           cwd,
-          env: { ...env, ...line.env },
+          env: { ...env, ...own, ...line.env },
           cols: size.cols,
           rows: size.rows,
         }),
@@ -348,12 +353,14 @@ export const terminalHandlers = Effect.gen(function* () {
 
     WatchServers: ({ place }: { readonly place: Place }) =>
       Stream.fromEffectSchedule(
-        Effect.suspend(() => {
+        Effect.gen(function* () {
+          const port = yield* ports.portOf(place.projectId, yield* threads.folderOf(place))
           const names = new Map(SubscriptionRef.getUnsafe(list).map(({ id, name }) => [id, name]))
-          return serversOf(
+          return yield* serversOf(
             [...open.values()]
               .filter((terminal) => !terminal.ended && isSamePlace(terminal.place, place))
               .map(({ id, process }) => ({ name: names.get(id) ?? '', pid: process.pid })),
+            port,
           )
         }).pipe(Effect.provideService(Exec, exec), Effect.option),
         Schedule.spaced('2 seconds'),

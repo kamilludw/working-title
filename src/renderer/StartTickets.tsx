@@ -23,6 +23,7 @@ import { modelLists } from './modelLists.ts'
 import { lastSelection } from './selection.ts'
 import { resolve, withModel } from './settings.ts'
 import { branchPatternAtom, templatesAtom } from './startAtoms.ts'
+import { suggestAddressAtom } from './TicketLink.tsx'
 import { messageFor, titleFor } from './tickets.ts'
 import { draftsAtom, saved } from './ui.ts'
 import { useModal } from './useModal.ts'
@@ -63,6 +64,7 @@ export const StartTickets = (props: {
   const { close, dialog } = useModal(props.onClose)
   const call = useCall()
   const setDraft = useAtomSet(draftsAtom)
+  const suggestAddress = useAtomSet(suggestAddressAtom)
   const [lines, setLines] = useAtom(linesAtom)
   const [projectId, setProjectId] = useState<ProjectId>(props.project.id)
   const [chosen, setChosen] = useState<{ readonly account: Account; readonly settings: Settings } | null>(null)
@@ -93,6 +95,7 @@ export const StartTickets = (props: {
   const start = async (send: boolean) => {
     if (busy || !account || tickets.length === 0 || (send && hasBlanks)) return
     setBusy(true)
+    suggestAddress({ projectId: project.id, lines: tickets.map(({ line }) => line) })
     const made: Array<ThreadId> = []
     const failed: Array<{ readonly line: string; readonly why: string }> = []
     await call((client) =>

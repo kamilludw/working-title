@@ -3,8 +3,9 @@ import { Effect, FiberMap, Option, Queue, Semaphore, Stream } from 'effect'
 import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
 import { Exec } from '../Exec.ts'
-import { LoginEnv } from '../LoginEnv.ts'
+import { type Env, LoginEnv } from '../LoginEnv.ts'
 import { type Finished, Threads } from '../Threads.ts'
+import { Ports } from '../worktrees/Ports.ts'
 import type { CareStore } from './CareStore.ts'
 import { afterFailure, wasFixing } from './fixing.ts'
 
@@ -15,6 +16,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const threads = yield* Threads
   const exec = yield* Exec
   const env = yield* LoginEnv
+  const ports = yield* Ports
   const running = yield* FiberMap.make<ThreadId>()
   /** So that two chats in one folder never check it at the same time. */
   const folders = new Map<string, Semaphore.Semaphore>()
@@ -61,7 +63,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       )
   }, Effect.uninterruptible)
 
-  const check = Effect.fnUntraced(function* (threadId: ThreadId, cwd: string, command: string) {
+  const check = Effect.fnUntraced(function* (threadId: ThreadId, cwd: string, command: string, extra: Env) {
     const id = ItemId.make(randomUUID())
     let said = ''
     const put = (status: Item['status'], more = '') =>
@@ -81,6 +83,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     const result = yield* exec
       .run(env.SHELL ?? '/bin/zsh', ['-c', command], {
         cwd,
+        env: extra,
         timeout: (MINUTES + 1) * 60_000,
         onOutput: (text) => {
           said += text
@@ -124,7 +127,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     if (command === null) return
     const cwd = yield* threads.folderOf({ projectId, threadId })
     const outcome = yield* Effect.gen(function* () {
-      if (yield* hasChanged(finished)) return yield* turnOf(cwd).withPermit(check(threadId, cwd, command))
+      if (yield* hasChanged(finished))
+        return yield* turnOf(cwd).withPermit(check(threadId, cwd, command, yield* ports.envOf(projectId, cwd)))
       if (store.of(threadId).fixingSince !== null && wasFixing(yield* itemsOf(threadId)))
         yield* giveUp(threadId, 'the agent changed nothing')
       return null

@@ -41,10 +41,12 @@ import { HistoryRpc } from './rpc/history.ts'
 import { LanguageRpc } from './rpc/language.ts'
 import { OverviewRpc } from './rpc/overview.ts'
 import { PartsRpc } from './rpc/parts.ts'
+import { ReportRpc } from './rpc/report.ts'
 import { SchedulesRpc } from './rpc/schedules.ts'
 import { ScratchRpc } from './rpc/scratch.ts'
 import { StartRpc } from './rpc/start.ts'
 import { TerminalRpc } from './rpc/terminal.ts'
+import { TicketsRpc } from './rpc/tickets.ts'
 import { UndoRpc } from './rpc/undo.ts'
 import { UsageRpc } from './rpc/usage.ts'
 import { VersionsRpc } from './rpc/versions.ts'
@@ -138,4 +140,6 @@ export const BackendRpc = RpcGroup.make(
   PartsRpc,
   VersionsRpc,
   BringInRpc,
+  TicketsRpc,
+  ReportRpc,
 )

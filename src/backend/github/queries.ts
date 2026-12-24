@@ -7,6 +7,8 @@ import type {
   PullRequestInbox,
   PullRequestSummary,
 } from '../../shared/pullRequest.ts'
+import type { Span } from '../../shared/rpc/report.ts'
+import { ticketIn } from '../../shared/ticket.ts'
 
 const CONTEXTS = `totalCount pageInfo { hasNextPage endCursor } nodes {
   __typename
@@ -62,10 +64,21 @@ const SUMMARY = `nodes { ... on PullRequest {
   number title isDraft author { login } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 } }`
 
+const WORK = 'nodes { ... on PullRequest { number title url headRefName } }'
+
 export const INBOX = `query($toReview: String!, $mine: String!, $assigned: String!) {
   toReview: search(type: ISSUE, first: 50, query: $toReview) { ${SUMMARY} }
   mine: search(type: ISSUE, first: 50, query: $mine) { ${SUMMARY} }
   assigned: search(type: ISSUE, first: 50, query: $assigned) { ${SUMMARY} }
+}`
+
+export const WORKED_ON = `query($opened: String!, $merged: String!, $reviewed: String!) {
+  viewer { login }
+  opened: search(type: ISSUE, first: 50, query: $opened) { ${WORK} }
+  merged: search(type: ISSUE, first: 50, query: $merged) { ${WORK} }
+  reviewed: search(type: ISSUE, first: 50, query: $reviewed) { nodes { ... on PullRequest {
+    number title url headRefName reviews(last: 100) { nodes { author { login } submittedAt } }
+  } } }
 }`
 
 /** The pull requests of many branches at once, and those with a number. */
@@ -233,6 +246,14 @@ const RawSummary = Struct({
   commits: nodes(Struct({ commit: Struct({ statusCheckRollup: NullOr(Struct({ state: Text })) }) })),
 })
 export const Inbox = Struct({ toReview: nodes(RawSummary), mine: nodes(RawSummary), assigned: nodes(RawSummary) })
+
+const RawWork = Struct({ number: Int, title: Text, url: Text, headRefName: Text })
+export const WorkedOn = Struct({
+  viewer: Struct({ login: Text }),
+  opened: nodes(RawWork),
+  merged: nodes(RawWork),
+  reviewed: nodes(Struct({ ...RawWork.fields, reviews: nodes(Struct({ author: Author, submittedAt: NullOr(Text) })) })),
+})
 
 const RawBrief = Struct({
   ...RawSummary.fields,
@@ -461,4 +482,25 @@ export const toInbox = (raw: typeof Inbox.Type): PullRequestInbox => {
       return [toSummary(one)]
     })
   return { toReview: summaries(raw.toReview), mine: summaries(raw.mine), assigned: summaries(raw.assigned) }
+}
+
+/** What was done to each pull request between two moments. GitHub can't search for when a review was. */
+export const toWorkedOn = (raw: typeof WorkedOn.Type, { from, to }: Span) => {
+  const reviewed = present(raw.reviewed).filter(({ reviews }) =>
+    present(reviews).some(({ author, submittedAt }) => {
+      const at = Date.parse(submittedAt ?? '')
+      return author?.login === raw.viewer.login && at >= from && at < to
+    }),
+  )
+  const did = [
+    ...present(raw.opened).map((one) => ({ ...one, what: 'opened' as const })),
+    ...present(raw.merged).map((one) => ({ ...one, what: 'merged' as const })),
+    ...reviewed.map((one) => ({ ...one, what: 'reviewed' as const })),
+  ]
+  return [...Map.groupBy(did, ({ number }) => number).values()].flatMap((all) => {
+    const [first] = all
+    if (!first) return []
+    const { headRefName, number, title, url } = first
+    return [{ number, title, url, ticket: ticketIn(headRefName) ?? ticketIn(title), what: all.map(({ what }) => what) }]
+  })
 }

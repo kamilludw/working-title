@@ -72,6 +72,7 @@ import { Memory } from './Memory.ts'
 import { answeredItem } from './questions.ts'
 import { Store, type ThreadRow } from './Store.ts'
 import { titleFrom } from './title.ts'
+import { Ports } from './worktrees/Ports.ts'
 
 const gone = new Rejected({ message: 'This thread no longer exists.' })
 const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
@@ -108,6 +109,7 @@ interface Live {
     readonly api: Session
     readonly scope: Scope.Closeable
     readonly grants: ReadonlyArray<Grant>
+    readonly port: number | null
   } | null
   /** Stop pressed before the provider accepted the turn. */
   stopRequested: boolean
@@ -235,6 +237,7 @@ export class Threads extends Context.Service<
       const memory = yield* Memory
       const exec = yield* Exec
       const images = yield* Images
+      const ports = yield* Ports
       const scope = yield* Effect.scope
       const opening = yield* Semaphore.make(1)
       /** So that nothing is added to a project, or its folder again, while it is being deleted. */
@@ -559,14 +562,15 @@ export class Threads extends Context.Service<
 
       const connect = Effect.fnUntraced(function* (thread: Live) {
         const { grants } = SubscriptionRef.getUnsafe(workspace)
-        if (thread.session?.grants === grants) return thread.session.api
-        // It keeps what it was granted when it started.
-        yield* drop(thread)
         const { projectId, permission, providerThreadId, providerThreadOf } = thread.row
+        const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
+        const port = yield* ports.portOf(projectId, cwd)
+        if (thread.session?.grants === grants && thread.session.port === port) return thread.session.api
+        // It keeps what it was given when it started.
+        yield* drop(thread)
         // An old session could still write to the same conversation, or be on its way out of it.
         for (const { stopped, thread: owner } of [...sessions])
           if (owner === thread.row.id) yield* Deferred.await(stopped)
-        const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
         const account = yield* accounts.find(thread.row.account)
         const home = yield* accounts.home(account)
         const sessionScope = yield* Scope.fork(thread.scope)
@@ -586,13 +590,14 @@ export class Threads extends Context.Service<
             home,
             permission,
             grants,
+            env: yield* ports.envOf(projectId, cwd),
             resume: account.id === providerThreadOf ? providerThreadId : null,
           })
           .pipe(
             Scope.provide(sessionScope),
             Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
           )
-        thread.session = { api, scope: sessionScope, grants }
+        thread.session = { api, scope: sessionScope, grants, port }
         yield* patchThread(thread.row.id, { background: [] })
         /** Not after the user picked another agent. */
         const isCurrent = () => thread.session?.api === api
@@ -1304,7 +1309,7 @@ export class Threads extends Context.Service<
         }, Effect.scoped),
       })
     }),
-  )
+  ).pipe(Layer.provideMerge(Ports.layer))
 }
 
 /** A plan is never cut off: it is as far as it got. */

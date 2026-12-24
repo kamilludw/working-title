@@ -231,6 +231,7 @@ export const make = (bridges: string) =>
 
     const start = Effect.fn('ClaudeDriver.start')(function* ({
       cwd,
+      env: extra,
       grants,
       home,
       permission,
@@ -242,7 +243,7 @@ export const make = (bridges: string) =>
       const { bridge, skipped } = yield* shareSkills(cwd, home)
       const options = {
         ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers, permission, grants }),
-        env: envOf(home),
+        env: { ...envOf(home), ...extra },
         pathToClaudeCodeExecutable: binary,
       }
       const notices = [...mcp.notices, ...skipped]

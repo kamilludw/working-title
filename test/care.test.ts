@@ -18,6 +18,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
+import { Ports } from '../src/backend/worktrees/Ports.ts'
 import {
   type Errand,
   type Item,
@@ -237,6 +238,7 @@ const setup = Effect.gen(function* () {
       scope,
     )
     const threads = Context.get(context, Threads)
+    const ports = Context.get(context, Ports)
     const care = yield* careHandlers.pipe(Effect.provide(context), Scope.provide(scope))
     const { id: projectId } = yield* threads.addProject(folder)
     const itemsOf = (id: ThreadId) =>
@@ -264,7 +266,7 @@ const setup = Effect.gen(function* () {
     const state = Effect.map(Stream.runHead(care.WatchCare()), (first): Care => Option.getOrThrow(first))
     const lastly = (id: ThreadId, text: string) => until(story(id), (all) => all.at(-1)?.includes(text) === true)
     return {
-      ...{ threads, care, projectId, itemsOf, story, until, state, lastly },
+      ...{ threads, care, ports, projectId, itemsOf, story, until, state, lastly },
       newThread: Effect.map(threads.createThread(projectId), ({ id }) => id),
       idle: (id: ThreadId) => until(threads.findThread(id), (thread) => thread.state._tag === 'Idle'),
       quit: Scope.close(scope, Exit.void),
@@ -274,6 +276,27 @@ const setup = Effect.gen(function* () {
 })
 
 describe('checks after a turn', () => {
+  it.live(
+    'know the port of their worktree',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, launch } = yield* setup
+        const { care, itemsOf, lastly, newThread, ports, projectId, quit, threads } = yield* launch
+        const path = `${folder}-it7`
+        git('worktree', 'add', '-qb', 'IT-7', path)
+        yield* ports.setOn(projectId, true)
+        yield* care.SetCheckCommand({ projectId, command: 'echo "$PORT"; exit 1' })
+        const id = yield* newThread
+        yield* threads.moveThread(id, { path, base: 'basket' })
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* lastly(id, 'check failed')
+        const { content } = (yield* itemsOf(id)).at(-1) ?? {}
+        assert(content?._tag === 'Check')
+        assert.strictEqual(content.output.trim(), `${yield* ports.portOf(projectId, path)}`)
+        yield* quit
+      }),
+    30_000,
+  )
   it.live(
     'run when files changed, and tell nobody without the switch',
     () =>
