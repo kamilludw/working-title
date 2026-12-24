@@ -111,11 +111,17 @@ const withoutWorktree = (what: 'stopped' | 'was quit') =>
 
 const notMoved = 'This chat could not go to its new worktree. It works where it did unless you choose another folder.'
 
+/** Of an action only what it is: a whole diff would say no more here. The input of a tool starts with a lone brace. */
+const gist = (detail: string) => {
+  if (!detail.startsWith('{\n')) return detail.split('\n', 1)[0]
+  const input = detail.split('\n\n', 1)[0]?.replace(/\n\s*/g, ' ') ?? ''
+  return input.length > 200 ? `${input.slice(0, 200)}…` : input
+}
+
 const quitDuring = (approvals: ReadonlyArray<Approval>) => {
   if (approvals.length === 0) return 'The app was quit while the agent was working.'
-  // Of an action only what it is: a whole diff would say no more here.
   const asked = approvals.flatMap((it) =>
-    it._tag === 'Questions' ? it.questions.map(({ text }) => text) : [`${it.title} ${it.detail.split('\n', 1)[0]}`],
+    it._tag === 'Questions' ? it.questions.map(({ text }) => text) : [`${it.title} ${gist(it.detail)}`],
   )
   return ['The app was quit while this waited for your answer:', ...asked].join('\n')
 }

@@ -790,13 +790,21 @@ describe('Threads', () => {
         approval: { _tag: 'Questions', id: ApprovalId.make('1'), questions: [question] },
       })
       yield* emit({ _tag: 'ApprovalRequested', approval: { _tag: 'Action', id: ApprovalId.make('2'), ...action } })
+      const input = { url: 'https://a.example', prompt: 'x'.repeat(300) }
+      const fetch = { ...action, title: 'Allow WebFetch?', detail: `${JSON.stringify(input, null, 2)}\n\nmore` }
+      yield* emit({ _tag: 'ApprovalRequested', approval: { _tag: 'Action', id: ApprovalId.make('3'), ...fetch } })
       yield* stateIs(first.threads, id, 'AwaitingApproval')
       yield* Effect.sleep('20 millis')
       yield* first.quit
       const { threads } = yield* launch
       assert.deepStrictEqual((yield* snapshot(threads, id)).items.at(-1)?.content, {
         _tag: 'Notice',
-        text: 'The app was quit while this waited for your answer:\nWhich database?\nRun this command? make test',
+        text: [
+          'The app was quit while this waited for your answer:',
+          'Which database?',
+          'Run this command? make test',
+          `Allow WebFetch? { "url": "https://a.example", "prompt": "${'x'.repeat(159)}…`,
+        ].join('\n'),
         obstacle: { _tag: 'CutOff' },
         news: true,
       })
