@@ -2,7 +2,8 @@ import { fill, namesIn } from './placeholders.ts'
 
 /** The key of the ticket that a branch is for, as in `feature.ADPLAT-1234.fix-x`. */
 export const ticketIn = (branch: string) =>
-  /(?<![A-Za-z0-9])[A-Z][A-Z0-9]+-\d+(?![A-Za-z0-9])/.exec(branch)?.[0] ?? null
+  // Not the names of standards, such as UTF-8.
+  /(?<![A-Za-z0-9])(?!(?:AES|CVE|ISO|RFC|SHA|UTF)-)[A-Z][A-Z0-9]+-\d+(?![A-Za-z0-9])/.exec(branch)?.[0] ?? null
 
 /** Something to work on, as the user named it: by its key, its address, or in a few words. */
 export interface Ticket {

@@ -80,6 +80,9 @@ describe('worktree names', () => {
     assert.strictEqual(ticketIn('ADPLAT-1/fix'), 'ADPLAT-1')
     assert.isNull(ticketIn('upgrade-node-26'))
     assert.isNull(ticketIn('main'))
+    // Names of standards look the same.
+    assert.isNull(ticketIn('read files as UTF-8'))
+    assert.strictEqual(ticketIn('SHA-256 for ADPLAT-7'), 'ADPLAT-7')
   })
   it('names the folder after the ticket, or else the branch', () => {
     assert.strictEqual(Repo.slugOf('feature.ADPLAT-1234.fix-x'), 'adplat1234')
