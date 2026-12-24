@@ -1,49 +1,14 @@
-import { stripVTControlCharacters } from 'node:util'
-import { Effect, Queue, Schedule, Stream } from 'effect'
+import { Effect, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Commit, GitAction } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
 import { readStatus } from './changes.ts'
+import { takeSide } from './conflicts.ts'
 import { fileIn } from './diff.ts'
-import { git, tryGit } from './git.ts'
-
-/** Hooks may run a whole test suite. The user can stop them. */
-const TIMEOUT = 60 * 60_000
-/** Of a long story, the end says what went wrong. */
-const MAX_REASON = 8_000
-
-/** Runs git and emits what it and the repo's hooks print. Fails with the same. */
-const loudGit = (args: ReadonlyArray<string>, options: { readonly cwd: string; readonly input?: string }) =>
-  Stream.callback<string, Rejected, Effect.Services<ReturnType<typeof git>>>((queue) =>
-    Effect.gen(function* () {
-      let said = ''
-      const { code } = yield* tryGit(args, {
-        ...options,
-        // Unlike ours, the tools in hooks need to read more than ASCII.
-        env: { LC_ALL: 'en_US.UTF-8' },
-        timeout: TIMEOUT,
-        onOutput: (chunk) => {
-          // Progress overwrites its own line.
-          const text = stripVTControlCharacters(chunk).replace(/\r+\n?/g, '\n')
-          said = (said + text).slice(-MAX_REASON)
-          Queue.offerUnsafe(queue, text)
-        },
-      })
-      if (code !== 0) return yield* new Rejected({ message: said.trim() || `git ${args[0]} failed.` })
-      Queue.endUnsafe(queue)
-    }),
-  )
+import { git, loudGit, onPaths, tryGit } from './git.ts'
+import { abort, goOn, update } from './operations.ts'
 
 const quiet = <E, R>(effect: Effect.Effect<unknown, E, R>) => Stream.drain(Stream.fromEffect(effect))
-
-/** Runs git on exactly these files, whatever characters are in their names. */
-const onPaths = (root: string, args: ReadonlyArray<string>, paths: ReadonlyArray<string>) =>
-  git([...args, '--pathspec-from-file=-', '--pathspec-file-nul'], {
-    cwd: root,
-    input: paths.map((path) => `${path}\0`).join(''),
-    env: { GIT_LITERAL_PATHSPECS: '1' },
-    timeout: 5 * 60_000,
-  })
 
 /** What stages everything. Refuses while there are conflicts: staging a file is what tells git that its one is solved. */
 const stagingAll = Effect.fnUntraced(function* (root: string) {
@@ -183,5 +148,13 @@ export const runAction = (
       return loudGit(['pull', '--ff-only'], { cwd: root })
     case 'Fetch':
       return loudGit(['fetch'], { cwd: root })
+    case 'Update':
+      return Stream.unwrap(update(root, action))
+    case 'Continue':
+      return Stream.unwrap(goOn(root))
+    case 'Abort':
+      return Stream.unwrap(abort(root))
+    case 'TakeSide':
+      return quiet(takeSide(root, action.path, action.side))
   }
 }

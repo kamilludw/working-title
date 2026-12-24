@@ -27,7 +27,7 @@ const REASONS: Readonly<Record<string, string>> = {
   ENOSPC: 'doesn’t fit: the disk is full.',
   ENAMETOOLONG: 'is too long a name.',
 }
-const rejected = (path: string) => (error: unknown) => {
+export const rejected = (path: string) => (error: unknown) => {
   if (error instanceof Rejected) return error
   const reason = REASONS[codeOf(error) ?? '']
   return new Rejected({ message: reason ? `${path || 'The folder'} ${reason}` : (error as Error).message })

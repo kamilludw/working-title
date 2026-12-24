@@ -1,4 +1,5 @@
-import { Effect } from 'effect'
+import { stripVTControlCharacters } from 'node:util'
+import { Effect, Queue, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { Exec, type ExecOptions } from '../Exec.ts'
 
@@ -25,3 +26,40 @@ export const git = Effect.fnUntraced(function* (args: ReadonlyArray<string>, opt
   if (code === 0) return stdout
   return yield* new Rejected({ message: stderr.trim().replace(/^(fatal|error): /, '') || `git ${args[0]} failed.` })
 })
+
+/** Hooks may run a whole test suite. The user can stop them. */
+const TIMEOUT = 60 * 60_000
+/** Of a long story, the end says what went wrong. */
+const MAX_REASON = 8_000
+
+/** Runs git and emits what it and the repo's hooks print. Fails with the same. */
+export const loudGit = (args: ReadonlyArray<string>, options: { readonly cwd: string; readonly input?: string }) =>
+  Stream.callback<string, Rejected, Effect.Services<ReturnType<typeof git>>>((queue) =>
+    Effect.gen(function* () {
+      let said = ''
+      const { code } = yield* tryGit(args, {
+        ...options,
+        // Unlike ours, the tools in hooks need to read more than ASCII.
+        // Nobody could answer an editor, so messages stay as git proposes them.
+        env: { LC_ALL: 'en_US.UTF-8', GIT_EDITOR: 'true' },
+        timeout: TIMEOUT,
+        onOutput: (chunk) => {
+          // Progress overwrites its own line.
+          const text = stripVTControlCharacters(chunk).replace(/\r+\n?/g, '\n')
+          said = (said + text).slice(-MAX_REASON)
+          Queue.offerUnsafe(queue, text)
+        },
+      })
+      if (code !== 0) return yield* new Rejected({ message: said.trim() || `git ${args[0]} failed.` })
+      Queue.endUnsafe(queue)
+    }),
+  )
+
+/** Runs git on exactly these files, whatever characters are in their names. */
+export const onPaths = (root: string, args: ReadonlyArray<string>, paths: ReadonlyArray<string>) =>
+  git([...args, '--pathspec-from-file=-', '--pathspec-file-nul'], {
+    cwd: root,
+    input: paths.map((path) => `${path}\0`).join(''),
+    env: { GIT_LITERAL_PATHSPECS: '1' },
+    timeout: 5 * 60_000,
+  })

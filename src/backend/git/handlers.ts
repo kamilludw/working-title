@@ -1,6 +1,7 @@
 import { Effect, Option, Semaphore, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
+import type { FileVersion } from '../../shared/rpc/files.ts'
 import type { DiffOf, GitAction } from '../../shared/rpc/git.ts'
 import type { Desktop } from '../Desktop.ts'
 import type { Exec } from '../Exec.ts'
@@ -8,6 +9,7 @@ import { Threads } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
 import { runAction } from './actions.ts'
 import { findRoot, readChanges } from './changes.ts'
+import { readConflict, saveConflict } from './conflicts.ts'
 import { makeDiffReader } from './diff.ts'
 
 /** Rests twice as long as the last time took. An agent can change files all the time, and a big repo is slow to read. */
@@ -75,6 +77,25 @@ export const gitHandlers = Effect.gen(function* () {
           Stream.filter((diff) => diff !== null),
         )
       }).pipe(Stream.unwrap, Stream.provideContext(services)),
+    WatchConflict: ({ path, place }: { readonly place: Place; readonly path: string }) =>
+      Effect.gen(function* () {
+        const root = yield* rootOf(place)
+        const read = unhurried(readConflict(root, path))
+        return watch.changes(root).pipe(
+          Stream.mapEffect(() => read),
+          Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+        )
+      }).pipe(Stream.unwrap, Stream.provideContext(services)),
+    SaveConflict: (it: {
+      readonly place: Place
+      readonly path: string
+      readonly text: string
+      readonly version: FileVersion
+    }) =>
+      Effect.gen(function* () {
+        const root = yield* rootOf(it.place)
+        return yield* saveConflict(root, it.path, it.text, it.version).pipe(Semaphore.withPermit(turnOf(root)))
+      }).pipe(Effect.provideContext(services)),
     RunGit: ({ place, action }: { readonly place: Place; readonly action: GitAction }) =>
       Effect.gen(function* () {
         const root = yield* rootOf(place)

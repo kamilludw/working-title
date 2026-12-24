@@ -19,7 +19,8 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `ask` has questions, `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
- * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`.
+ * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
+ * which model wrote it; `crash` and `wait` anywhere in its request do what they say.
  */
 const HOUR = 3_600_000
 /** Each one adds a percent to the usage. */
@@ -60,6 +61,11 @@ const driver = (provider: Provider): ProviderDriver => ({
           { name: 'pdf:pdf', description: `Reads PDF files with ${PROVIDER_NAMES[provider]}` },
         ])
       : new ProviderError({ message: `${PROVIDER_NAMES[provider]} is not signed in. Sign in under Settings.` }),
+  draft: ({ settings, text }) => {
+    if (text.includes('crash')) return new ProviderError({ message: 'The fake agent crashed.' })
+    if (text.includes('wait')) return Effect.never
+    return Effect.succeed(`Say what changed\n\nWritten by ${settings.model}.`)
+  },
   usage: (home) => {
     if (provider === 'local') return Effect.succeed([])
     if (!isSignedIn(home)) return new ProviderError({ message: 'Not signed in.' })

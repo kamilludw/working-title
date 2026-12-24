@@ -7,7 +7,14 @@ import { Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
-import { type Home, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from '../Driver.ts'
+import {
+  type DraftRequest,
+  type Home,
+  type ProviderDriver,
+  ProviderError,
+  type ProviderEvent,
+  type Session,
+} from '../Driver.ts'
 import { imageTypeOf } from '../Images.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
@@ -15,6 +22,7 @@ import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import { askClaude } from './ask.ts'
 import { queryOptions, resolveServers } from './config.ts'
+import { writeDraft } from './draft.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
@@ -269,8 +277,14 @@ export const make = (bridges: string) =>
       const launcher = yield* makeLauncher
       return yield* readUsage({ cwd: tmpdir(), env: envOf(home), pathToClaudeCodeExecutable: binary }, launcher)
     }, Effect.scoped)
+    const draft = Effect.fn('ClaudeDriver.draft')(function* (request: DraftRequest, home: Home) {
+      const pathToClaudeCodeExecutable = yield* locate(CLAUDE, env)
+      const options = { cwd: tmpdir(), env: envOf(home), pathToClaudeCodeExecutable }
+      return yield* writeDraft(options, yield* makeLauncher, request)
+    }, Effect.scoped)
     return {
       start: (config) => Effect.provideContext(start(config), services),
+      draft: (request, home) => Effect.provideContext(draft(request, home), services),
       models: (cwd, home) => Effect.provideContext(models(cwd, home), services),
       skills: (cwd, home) => Effect.provideContext(skills(cwd, home), services),
       usage: (home) => Effect.provideContext(usage(home), services),

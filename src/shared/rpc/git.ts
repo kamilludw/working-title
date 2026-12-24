@@ -44,6 +44,22 @@ export type ChangedGroup = typeof ChangedGroup.Type
 export const Distance = Schema.Struct({ from: Schema.String, ahead: Schema.Number, behind: Schema.Number })
 export type Distance = typeof Distance.Type
 
+/** Something that git began and that waits for the user, whoever began it. */
+export const Stopped = Schema.Struct({
+  /** `apply` is for changes that were put on the files by themselves, as from a stash: git can't continue or abort that. */
+  kind: Schema.Literals(['merge', 'rebase', 'cherryPick', 'revert', 'apply']),
+  /** What the user knows the two sides of a conflict as. The first is what git calls ours: in a rebase that is the base. */
+  current: Schema.String,
+  incoming: Schema.String,
+  /** The commit it is at, except in a merge. */
+  commit: Schema.NullOr(Schema.Struct({ name: Schema.String, subject: Schema.String })),
+  /** How far a rebase is. */
+  step: Schema.NullOr(Schema.Struct({ at: Schema.Number, of: Schema.Number })),
+})
+export type Stopped = typeof Stopped.Type
+export const ConflictSide = Schema.Literals(['current', 'incoming'])
+export type ConflictSide = typeof ConflictSide.Type
+
 export const Repository = Schema.TaggedStruct('Repository', {
   /** Null when a commit is checked out instead. */
   branch: Schema.NullOr(Schema.String),
@@ -55,6 +71,7 @@ export const Repository = Schema.TaggedStruct('Repository', {
   upstream: Schema.NullOr(Distance),
   /** What the branch is meant for, null when there is nothing like it. */
   base: Schema.NullOr(Distance),
+  stopped: Schema.NullOr(Stopped),
   /** From the top folder of the repo to the folder of the place: empty, or ends with a slash. */
   prefix: Schema.String,
   groups: Schema.Array(ChangedGroup),
@@ -103,6 +120,13 @@ export const GitAction = Schema.Union([
   Schema.TaggedStruct('Push', {}),
   Schema.TaggedStruct('Pull', {}),
   Schema.TaggedStruct('Fetch', {}),
+  /** Fetches `base` when it is on a server, and brings its commits into the branch. */
+  Schema.TaggedStruct('Update', { base: Schema.String, how: Schema.Literals(['merge', 'rebase']) }),
+  /** Goes on with what is stopped, or takes all of it back. */
+  Schema.TaggedStruct('Continue', {}),
+  Schema.TaggedStruct('Abort', {}),
+  /** Solves the conflict in a whole file, which may mean that it goes. */
+  Schema.TaggedStruct('TakeSide', { path: Schema.String, side: ConflictSide }),
 ])
 export type GitAction = typeof GitAction.Type
 

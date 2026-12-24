@@ -11,6 +11,7 @@ import {
   type Distance,
 } from '../../shared/rpc/git.ts'
 import { git, tryGit } from './git.ts'
+import { readStopped } from './stopped.ts'
 
 const SUBMODULE = '160000'
 const STATUSES: Record<string, ChangedFile['status']> = { A: 'added', D: 'deleted', R: 'renamed', U: 'conflicted' }
@@ -172,6 +173,7 @@ export const readChanges = Effect.fnUntraced(function* (
   const { branch, commit, conflicted, untracked, upstream } = status
   // Of that very commit: there may be another by now.
   const message = commit === null ? '' : (yield* git(['log', '-1', '--format=%B', commit], { cwd: root })).trim()
+  const stopped = yield* readStopped(root, status)
 
   const conflicts = new Set(conflicted)
   const group = Effect.fnUntraced(function* (comparison: Comparison) {
@@ -207,7 +209,7 @@ export const readChanges = Effect.fnUntraced(function* (
         : []
   const groups = yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })
   return {
-    ...{ _tag: 'Repository', branch, commit, message, upstream, prefix },
+    ...{ _tag: 'Repository', branch, commit, message, upstream, stopped, prefix },
     base: compared?.distance ?? null,
     groups: groups.filter(({ files }) => files.length > 0),
   } satisfies Changes

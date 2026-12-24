@@ -1,18 +1,25 @@
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Effect, RcMap, Schedule, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { findClaudeSkills } from '../claude/skills.ts'
-import type { Home, ProviderDriver, ProviderError, ProviderEvent, Session } from '../Driver.ts'
+import {
+  type DraftRequest,
+  type Home,
+  type ProviderDriver,
+  ProviderError,
+  type ProviderEvent,
+  type Session,
+} from '../Driver.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import * as AppServer from './AppServer.ts'
 import { bare } from './command.ts'
-import { introFor, type ThreadParams, threadParams, translateServers } from './config.ts'
+import { draftParams, introFor, type ThreadParams, threadParams, translateServers } from './config.ts'
 import { catalogOf, type Runtime } from './localModels.ts'
 import { listModels, turnSettings } from './models.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
@@ -214,6 +221,38 @@ export const openSession = Effect.fnUntraced(function* (
   } satisfies Session
 })
 
+const Configured = Schema.Struct({
+  config: Schema.Struct({
+    mcp_servers: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+  }),
+})
+
+/** Asks once, in a thread that Codex forgets. */
+export const writeDraft = Effect.fnUntraced(function* (
+  server: AppServer.AppServer,
+  cwd: string,
+  runtime: Runtime | null,
+  { instructions, settings, text }: DraftRequest,
+) {
+  const { config } = yield* server.request('config/read', { cwd, includeLayers: false }, Configured)
+  const params = draftParams(cwd, instructions, Object.keys(config.mcp_servers ?? {}), runtime)
+  const session = yield* openSession(server, params, null, [])
+  yield* session.sendTurn(text, settings, [])
+  let written = ''
+  let failure: string | null = 'It stopped early.'
+  yield* session.events.pipe(
+    Stream.takeUntil((event) => event._tag === 'TurnEnded'),
+    Stream.runForEach((event) => {
+      if (event._tag === 'ApprovalRequested') return session.respond(event.approval.id, 'decline')
+      if (event._tag === 'TurnEnded') failure = event.failure
+      if (event._tag === 'ItemUpdated' && event.item.content._tag === 'AgentMessage') written = event.item.content.text
+      return Effect.void
+    }),
+  )
+  if (failure !== null) return yield* new ProviderError({ message: `Codex did not write a draft. ${failure}` })
+  return written
+})
+
 /** `findRuntime` is where to find models on this computer. Null: the models are OpenAI's. */
 export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runtime, ProviderError> | null) {
   const env = yield* LoginEnv
@@ -278,6 +317,10 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       const intro = introFor(context.memoryDir, permission, grants)
       return yield* openSession(server, params, resume, mcp.notices, intro)
     }),
+    draft: Effect.fn('CodexDriver.draft')(function* (request, home) {
+      const runtime = findRuntime && (yield* findRuntime)
+      return yield* writeDraft(yield* startServer(tmpdir(), home, []), tmpdir(), runtime, request)
+    }, Effect.scoped),
     status: Effect.fn('CodexDriver.status')(function* (home) {
       if (findRuntime) {
         const { models, name } = yield* findRuntime

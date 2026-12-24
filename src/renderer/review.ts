@@ -27,7 +27,7 @@ export const findQuote = (lines: ReadonlyArray<string>, { line, quote }: Pick<Re
 }
 
 /** `path` as seen from `prefix`, both from the same top folder. */
-const seenFrom = (prefix: string, path: string) => {
+export const seenFrom = (prefix: string, path: string) => {
   const folders = prefix.split('/').slice(0, -1)
   const parts = path.split('/')
   const different = folders.findIndex((folder, index) => folder !== parts[index])

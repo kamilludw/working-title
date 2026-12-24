@@ -62,6 +62,20 @@ const BUSY: Partial<GitHubState> = {
   ],
 }
 
+test('an agent writes the title and the description of a new pull request', async ({ gitHub, hearthside }) => {
+  gitHub.set({ template: '## Why\n' })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByLabel('Title').fill('Baskets')
+  await panel.getByRole('button', { name: 'Let the agent write it' }).click()
+  await expect(panel.getByLabel('Title')).toHaveValue('Say what changed')
+  await expect(panel.getByLabel('Description')).toHaveValue(/^Written by /)
+  await expect(panel.getByRole('button', { name: 'Push and create' })).toBeEnabled()
+  await panel.getByRole('button', { name: 'Back to my text' }).click()
+  await expect(panel.getByLabel('Title')).toHaveValue('Baskets')
+  await expect(panel.getByLabel('Description')).toHaveValue('## Why\n')
+})
+
 test('create a pull request from the branch, as a draft', async ({ gitHub, hearthside }) => {
   const { page } = hearthside
   gitHub.set({ template: '## Why\n' })

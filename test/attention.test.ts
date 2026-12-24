@@ -188,8 +188,10 @@ describe('what the user hears about', () => {
       yield* store.saveSetting('later', '{"a":1}')
       yield* store.saveSetting('notifications', '{"sound":true,"finished":"maybe"}')
       const next = yield* launch
-      assert.deepStrictEqual(yield* next.preferences.current, {
-        notifications: { finished: true, needsYou: true, sound: false },
+      assert.deepStrictEqual((yield* next.preferences.current).notifications, {
+        finished: true,
+        needsYou: true,
+        sound: false,
       })
       yield* store.saveSetting('notifications', '{"sound":true}')
       const last = yield* launch

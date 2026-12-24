@@ -3,6 +3,8 @@ import { useId, useState } from 'react'
 import type { Place } from '../shared/domain.ts'
 import type { Proposal } from '../shared/pullRequest.ts'
 import { useCall } from './call.ts'
+import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
+import { pullRequestDraftAtom } from './drafts.ts'
 import { creatingAtom, type Edits, editsAtom, startAsDraftAtom } from './pullRequestAtoms.ts'
 import { Switch } from './Switch.tsx'
 
@@ -23,7 +25,8 @@ export const NewPullRequest = (props: {
   /** What was just made, until GitHub's answer has it. */
   const [made, setMade] = useState<Required<Edits> | null>(null)
   const isMade = made !== null && props.refreshing
-  const busy = creating || isMade
+  const { dismiss, drafted, failure, stop, write, writing } = useDraft(pullRequestDraftAtom({ place, branch }))
+  const busy = creating || isMade || writing
   const list = useId()
   const { base, body, title } = isMade ? made : { ...proposal, ...edits }
   // For another base, only GitHub knows.
@@ -61,8 +64,21 @@ export const NewPullRequest = (props: {
           ))}
         </datalist>
         <span aria-hidden>←</span>
-        <span className="truncate font-mono">{branch}</span>
+        <span className="flex-1 truncate font-mono">{branch}</span>
+        <DraftButton
+          command="Write pull request"
+          writing={writing}
+          disabled={busy || isEmpty || base.trim() === ''}
+          onWrite={() => write(base)}
+          onStop={stop}
+          onBack={
+            drafted?.written === edits && (drafted.before.title || drafted.before.body)
+              ? () => setEdits(drafted.before)
+              : null
+          }
+        />
       </div>
+      <DraftFailure failure={failure} onDismiss={dismiss} />
       <input
         aria-label="Title"
         placeholder="Title"
@@ -92,7 +108,7 @@ export const NewPullRequest = (props: {
           disabled={busy || isEmpty || title.trim() === '' || base.trim() === ''}
           className="rounded-lg bg-accent px-4 py-1.5 text-sm text-bg disabled:opacity-40"
         >
-          {busy ? 'Creating…' : pushed ? 'Create' : 'Push and create'}
+          {busy && !writing ? 'Creating…' : pushed ? 'Create' : 'Push and create'}
         </button>
       </div>
     </form>

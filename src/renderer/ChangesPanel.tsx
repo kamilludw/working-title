@@ -1,11 +1,11 @@
 import { useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { isActive, type Place, type ThreadId } from '../shared/domain.ts'
-import type { ChangedFile, Comparison, Distance, GitAction, Repository } from '../shared/rpc/git.ts'
+import type { ChangedFile, Comparison, Distance, Repository } from '../shared/rpc/git.ts'
 import { workspaceAtom } from './backend.ts'
-import { messageOf, useCall } from './call.ts'
+import { ConflictView } from './ConflictView.tsx'
+import { messageOf } from './call.ts'
 import {
   amendAtom,
   type ChangesScope,
@@ -18,15 +18,18 @@ import {
   openKey,
   reviewAtom,
   scopeAtom,
-  slowActionAtom,
 } from './changes.ts'
 import { useAppCommands } from './commands.ts'
+import { conflictsIn, shownConflictAtom } from './conflicts.ts'
 import { DiffView, type Review } from './DiffView.tsx'
+import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
+import { commitDraftAtom } from './drafts.ts'
 import { CommitList, CommitView, Stashes } from './History.tsx'
 import { shownCommitAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
-import { addToDraft, isWritten, type ReviewComment, toMessage } from './review.ts'
-import { draftAtom, panelAtom, wideAtom } from './ui.ts'
+import { isWritten, type ReviewComment, toMessage } from './review.ts'
+import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
+import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
 
 type Group = Repository['groups'][number]
 
@@ -50,17 +53,6 @@ const useFresh = (refresh: () => void) => {
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [])
-}
-
-/** Runs git for something quick. */
-const useGit = (place: Place) => {
-  const call = useCall()
-  return (action: GitAction) => call((client) => client('RunGit', { place, action }).pipe(Stream.runDrain))
-}
-
-const useSlowAction = (place: Place) => {
-  const [result, run] = useAtom(slowActionAtom(place))
-  return { result, run, busy: result.waiting }
 }
 
 const STATUS: Record<ChangedFile['status'], { readonly letter: string; readonly color: string }> = {
@@ -378,6 +370,9 @@ const DOING = {
   Stash: 'Stashing',
   Unstash: 'Applying',
   DropStash: 'Dropping',
+  Update: 'Updating',
+  Continue: 'Continuing',
+  Abort: 'Aborting',
 } as const
 
 /** What git says while it works, and why it failed. */
@@ -429,10 +424,12 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   const taken = staged ?? groups[0]
   const files = taken ? taken.files.length + taken.unlisted : 0
   const conflicts = groups.some((group) => group.files.some(({ status }) => status === 'conflicted'))
-  const blocked = busy || conflicts || message.trim() === '' || (files === 0 && !amend)
+  const all = staged === undefined && files > 0
+  const { dismiss, drafted, failure, stop, write, writing } = useDraft(commitDraftAtom(place))
+  const blocked = busy || writing || conflicts || message.trim() === '' || (files === 0 && !amend)
   const commit = () => {
     if (blocked) return
-    run({ _tag: 'Commit', message, amend: amend?.commit ?? null, all: staged === undefined && files > 0 })
+    run({ _tag: 'Commit', message, amend: amend?.commit ?? null, all })
   }
   const toggle = () => {
     // The old message is there to change, but never in place of a new one.
@@ -450,33 +447,51 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
         commit()
       }}
     >
-      <textarea
-        aria-label="Commit message"
-        placeholder="Commit message"
-        disabled={busy}
-        className="field-sizing-content max-h-40 min-h-9 w-full resize-none rounded-lg border border-line bg-panel px-3 py-1.5 disabled:opacity-60"
-        value={message}
-        onChange={(event) => setMessage(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
-          event.preventDefault()
-          if (!event.repeat) commit()
-        }}
-      />
+      <div className="flex items-start rounded-lg border border-line bg-panel has-focus-visible:outline-2 has-focus-visible:outline-accent">
+        <textarea
+          aria-label="Commit message"
+          placeholder={writing ? 'Writing…' : 'Commit message'}
+          disabled={busy}
+          readOnly={writing}
+          className="field-sizing-content max-h-40 min-h-8.5 min-w-0 flex-1 resize-none bg-transparent py-1.5 pl-3 outline-none read-only:text-muted disabled:opacity-60"
+          value={message}
+          onChange={(event) => setMessage(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            if (!event.repeat) commit()
+          }}
+        />
+        <span className="p-1">
+          <DraftButton
+            command="Write commit message"
+            writing={writing}
+            disabled={busy || conflicts || (files === 0 && !amend)}
+            onWrite={() => write({ amend: amend?.commit ?? null, all })}
+            onStop={stop}
+            onBack={
+              drafted && drafted.before.trim() !== '' && drafted.written === message
+                ? () => setMessage(drafted.before)
+                : null
+            }
+          />
+        </span>
+      </div>
+      <DraftFailure failure={failure} onDismiss={dismiss} />
       <div className="mt-1.5 flex items-center gap-2">
         <label className={`flex items-center gap-1.5 text-xs ${amend && pushed ? 'text-warn' : 'text-muted'}`}>
           <input
             type="checkbox"
             className="accent-accent"
             checked={amend !== null}
-            disabled={busy || repository.commit === null}
+            disabled={busy || writing || repository.commit === null}
             onChange={toggle}
           />
           {amend && pushed ? 'Amend a pushed commit' : 'Amend'}
         </label>
         <button
           type="button"
-          disabled={busy || conflicts || files === 0 || amend !== null}
+          disabled={busy || writing || conflicts || files === 0 || amend !== null}
           title="Stash all changes, with the message as its name"
           className="ml-auto rounded-lg border border-line px-3 py-1 hover:bg-panel disabled:opacity-40"
           onClick={() => run({ _tag: 'Stash', name: message })}
@@ -500,18 +515,12 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
 /** The comments that wait for the agent. */
 const ReviewBar = ({ threadId, prefix }: { readonly threadId: ThreadId; readonly prefix: string }) => {
   const [all, setAll] = useAtom(reviewAtom(threadId))
-  const setDraft = useAtomSet(draftAtom(threadId))
-  const setPanel = useAtomSet(panelAtom)
-  const setWide = useAtomSet(wideAtom)
+  const hand = useHandToChat(threadId)
   const written = all.filter(isWritten)
   if (written.length === 0) return null
   const send = () => {
-    setDraft((draft) => addToDraft(draft, toMessage(written, prefix)))
+    hand(toMessage(written, prefix))
     setAll(NO_COMMENTS)
-    setWide(false)
-    // On a narrow window the panel hides the chat.
-    if (window.matchMedia('(width < 1100px)').matches) setPanel(null)
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
   }
   return (
     <div className="flex items-center gap-2 border-t border-line px-3 py-2">
@@ -525,27 +534,43 @@ const ReviewBar = ({ threadId, prefix }: { readonly threadId: ThreadId; readonly
 
 const SCOPES: Record<ChangesScope, string> = { uncommitted: 'Uncommitted', branch: 'Whole branch', history: 'History' }
 
+const withoutConflicts = (groups: ReadonlyArray<Group>) =>
+  groups
+    .map((group) => ({ ...group, files: group.files.filter(({ status }) => status !== 'conflicted') }))
+    .filter(({ files }) => files.length > 0)
+
 const ChangeList = ({
   place,
-  repository: { base, groups },
+  repository,
   scope,
 }: {
   readonly place: Place
   readonly repository: Repository
   readonly scope: ChangesScope
-}) => (
-  <>
-    {groups.map((group) => (
-      <Files key={group.comparison._tag} place={place} group={group} heading={groups.length > 1} />
-    ))}
-    {groups.length === 0 && (
-      <p className="p-5 text-center text-muted">
-        {scope === 'branch' && base === null ? 'Nothing to compare with' : 'No changes'}
-      </p>
-    )}
-    {scope === 'uncommitted' && <Stashes place={place} />}
-  </>
-)
+}) => {
+  const { base } = repository
+  const conflicts = scope === 'uncommitted' ? conflictsIn(repository) : []
+  const groups = conflicts.length > 0 ? withoutConflicts(repository.groups) : repository.groups
+  return (
+    <>
+      <ConflictList place={place} paths={conflicts} />
+      {groups.map((group) => (
+        <Files
+          key={group.comparison._tag}
+          place={place}
+          group={group}
+          heading={groups.length > 1 || conflicts.length > 0}
+        />
+      ))}
+      {groups.length + conflicts.length === 0 && (
+        <p className="p-5 text-center text-muted">
+          {scope === 'branch' && base === null ? 'Nothing to compare with' : 'No changes'}
+        </p>
+      )}
+      {scope === 'uncommitted' && <Stashes place={place} />}
+    </>
+  )
+}
 
 const RepositoryView = ({
   place,
@@ -558,11 +583,17 @@ const RepositoryView = ({
   readonly scope: ChangesScope
   readonly setScope: (scope: ChangesScope) => void
 }) => {
-  const { base, branch, commit, groups, prefix, upstream } = repository
+  const { base, branch, commit, groups, prefix, stopped, upstream } = repository
   const { busy, run } = useSlowAction(place)
   const picked = useAtomValue(shownCommitAtom(place))
   const shown = picked && scope === (picked.isStash ? 'uncommitted' : 'history') ? picked : null
   const [only] = groups
+  const conflicts = conflictsIn(repository)
+  const wanted = useAtomValue(shownConflictAtom(place))
+  const conflict =
+    scope === 'uncommitted' && stopped && wanted !== null && conflicts.includes(wanted)
+      ? { path: wanted, sides: stopped }
+      : null
   const sync = [
     { title: 'Fetch', icon: 'refresh', disabled: busy, action: { _tag: 'Fetch' } },
     { title: 'Pull', icon: 'arrowDown', disabled: busy || upstream === null, action: { _tag: 'Pull' } },
@@ -619,13 +650,28 @@ const RepositoryView = ({
             <DistanceText distance={base} />
           </>
         )}
-        {only && groups.length === 1 && scope !== 'history' && !shown && (
+        {only && groups.length === 1 && scope !== 'history' && !shown && conflicts.length === 0 && (
           <span className="ml-auto flex items-center gap-2">
             <Summary place={place} group={only} />
           </span>
         )}
       </div>
-      {shown && (
+      {stopped ? (
+        <StoppedBar place={place} stopped={stopped} repository={repository} />
+      ) : (
+        <UpdateBar place={place} repository={repository} />
+      )}
+      {conflict && (
+        <ConflictView
+          key={conflict.path}
+          place={place}
+          path={conflict.path}
+          sides={conflict.sides}
+          prefix={prefix}
+          next={conflicts.find((path) => path !== conflict.path) ?? null}
+        />
+      )}
+      {shown && !conflict && (
         <div key={shown.commit} data-scroller className="min-h-0 flex-1 overflow-y-auto">
           <CommitView place={place} shown={shown}>
             {(group, name) => <Files key={name} place={place} group={group} heading name={name} />}
@@ -633,7 +679,7 @@ const RepositoryView = ({
         </div>
       )}
       {/* Hidden and not gone, so that it is still where it was scrolled to. */}
-      <div key={scope} data-scroller className={`min-h-0 flex-1 overflow-y-auto ${shown ? 'hidden' : ''}`}>
+      <div key={scope} data-scroller className={`min-h-0 flex-1 overflow-y-auto ${shown || conflict ? 'hidden' : ''}`}>
         {scope === 'history' ? (
           <CommitList place={place} repository={repository} />
         ) : (
@@ -642,7 +688,9 @@ const RepositoryView = ({
       </div>
       {place.threadId && <ReviewBar threadId={place.threadId} prefix={prefix} />}
       <Progress place={place} />
-      {scope === 'uncommitted' && !shown && <CommitBox place={place} repository={repository} />}
+      {scope === 'uncommitted' && !shown && !conflict && (stopped === null || stopped.kind === 'apply') && (
+        <CommitBox place={place} repository={repository} />
+      )}
     </>
   )
 }

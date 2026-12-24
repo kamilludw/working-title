@@ -16,6 +16,7 @@ import { findRuntime } from './codex/localModels.ts'
 import { contextHandlers } from './context/handlers.ts'
 import { Desktop } from './Desktop.ts'
 import { Drivers } from './Driver.ts'
+import { draftHandlers } from './draft/handlers.ts'
 import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
 import { filesHandlers } from './files/files.ts'
@@ -119,6 +120,7 @@ const handlers = BackendRpc.toLayer(
       ...(yield* filesHandlers),
       ...(yield* languageHandlers),
       ...worktrees,
+      ...(yield* draftHandlers),
       ...(yield* startHandlers(worktrees.CreateWorktree)),
     }
   }),

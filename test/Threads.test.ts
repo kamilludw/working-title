@@ -100,6 +100,7 @@ const setup = Effect.gen(function* () {
           : Effect.succeed({ models: [], defaults: UNSET })
       }),
     skills: () => Effect.succeed([{ name: `${name}skill`, description: '' }]),
+    draft: () => Effect.succeed(''),
     usage: (home) =>
       Effect.sync(() => {
         calls.push(`${name}${folderOf(home)}usage`)
