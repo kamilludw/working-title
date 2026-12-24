@@ -59,12 +59,13 @@ const SendToChat = (props: {
   readonly threadId: ThreadId
   readonly view: TerminalView
   readonly selection: string
+  readonly finding: boolean
 }) => {
   const send = useSend(props.threadId)
   return (
     <button
       type="button"
-      className="absolute top-2 right-5 z-10 rounded-md border border-line bg-panel px-2 py-1 text-xs shadow-md hover:bg-line"
+      className={`absolute right-5 z-10 rounded-md border border-line bg-panel px-2 py-1 text-xs shadow-md hover:bg-line ${props.finding ? 'top-12' : 'top-2'}`}
       // Keeps the selection.
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => {
@@ -108,9 +109,14 @@ const Screen = ({ threadId, view }: { readonly view: TerminalView; readonly thre
     readonly query: string
     readonly at: number
     readonly count: number
+    /** The match itself, which is selected. */
+    readonly match: string
   } | null>(null)
+  const chosen = selection === finding?.match ? '' : selection
+  const find = (query: string, step: 1 | -1 | null) =>
+    finding && setFinding({ ...finding, query, ...view.find(query, step), match: view.selection() })
   const isHere = () => container.current?.parentElement?.contains(document.activeElement) === true
-  const ask = () => setFinding((before) => ({ query: '', at: 0, count: 0, ...before, asked: Date.now() }))
+  const ask = () => setFinding((before) => ({ query: '', at: 0, count: 0, match: '', ...before, asked: Date.now() }))
   useAppCommands([{ id: 'find', when: isHere, keysOnly: true, run: ask }])
   return (
     <div data-screen className="relative min-h-0 flex-1 py-2 pl-3">
@@ -119,18 +125,18 @@ const Screen = ({ threadId, view }: { readonly view: TerminalView; readonly thre
           key={finding.asked}
           label="Find in terminal"
           {...finding}
-          onQuery={(query) => setFinding({ ...finding, query, ...view.find(query, null) })}
-          onStep={(step) => setFinding({ ...finding, ...view.find(finding.query, step) })}
+          onQuery={(query) => find(query, null)}
+          onStep={(step) => find(finding.query, step)}
           onClose={() => {
             setFinding(null)
-            view.clearSelection()
+            if (chosen === '') view.clearSelection()
             view.focus()
           }}
         />
       )}
       <div ref={container} className="size-full" />
-      {finding === null && threadId !== null && selection.trim() !== '' && (
-        <SendToChat threadId={threadId} view={view} selection={selection} />
+      {threadId !== null && chosen.trim() !== '' && (
+        <SendToChat threadId={threadId} view={view} selection={chosen} finding={finding !== null} />
       )}
     </div>
   )

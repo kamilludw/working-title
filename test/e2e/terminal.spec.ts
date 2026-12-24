@@ -221,6 +221,34 @@ test('find across a wrap that a wide character left a gap at', async ({ hearthsi
   await expect(page.getByRole('search')).toContainText('2 of 2')
 })
 
+test('send what was selected while finding', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await enter(hearthside, 'clear; echo TypeError; echo stack')
+  const row = (text: string) =>
+    screen(hearthside)
+      .locator('> div')
+      .filter({ hasText: new RegExp(`^${text}\\s*$`) })
+  await expect(row('stack')).toBeVisible()
+  await page.keyboard.press('Meta+f')
+  const field = page.getByRole('textbox', { name: 'Find in terminal' })
+  await field.fill('typeerror')
+  const bar = page.getByRole('search')
+  await expect(bar).toContainText('1 of 1')
+  const send = page.getByRole('button', { name: 'Send to chat' })
+  await expect(send).toBeHidden()
+  await row('stack').dblclick({ position: { x: 10, y: 8 }, force: true })
+  await expect(send).toBeVisible()
+  await field.press('Escape')
+  await expect(bar).toBeHidden()
+  await expect(send).toBeVisible()
+  // A match alone goes with the bar, but not what the user selected before it.
+  await page.keyboard.press('Meta+f')
+  await send.click()
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(/^```\nstack\n```\n$/)
+})
+
 test('run what the project offers', async ({ hearthside }) => {
   const { page } = hearthside
   // Or npm asks its registry for a newer npm first.
