@@ -135,18 +135,23 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
 
   return Effect.fnUntraced(function* (id: ThreadId, number: number | null) {
     const { projectId } = yield* threads.findThread(id)
-    const { pullRequest: before } = store.of(id)
-    if (number === null) {
+    const switchOff = Effect.fnUntraced(function* (id: ThreadId) {
+      // First, as it may be remembering what it has just sent.
       yield* FiberMap.remove(watching, id)
-      if (before) yield* store.save(id, { pullRequest: { ...before, since: null } })
-      return
-    }
+      const { pullRequest } = store.of(id)
+      if (pullRequest) yield* store.save(id, { pullRequest: { ...pullRequest, since: null } })
+    })
+    if (number === null) return yield* switchOff(id)
     for (const { pullRequest, threadId } of store.lookedAfter()) {
       if (threadId === id || pullRequest?.number !== number) continue
       const other = yield* Effect.option(threads.findThread(threadId))
-      if (other._tag === 'Some' && other.value.projectId === projectId)
+      if (other._tag === 'None' || other.value.projectId !== projectId) continue
+      if (!other.value.archived)
         return yield* new Rejected({ message: `“${other.value.title}” looks after this pull request already.` })
+      yield* switchOff(threadId)
     }
+    yield* switchOff(id)
+    const { pullRequest: before } = store.of(id)
     const since = yield* Clock.currentTimeMillis
     const seen = before?.number === number ? before.seen : []
     yield* store.save(id, { pullRequest: { number, since, seen } })

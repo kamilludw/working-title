@@ -67,7 +67,7 @@ flowchart LR
 - Diffs come from git and are shown with CodeMirror (ADR 32).
 
 ## Checks and care for pull requests
-- `Threads.finished` says when a chat has nothing more to do after a good end. `src/backend/care/` then runs the project's check if files differ from the checkpoint of the first message since the chat was idle, in the user's shell as the setup command.
+- `Threads.finished` says when a chat has nothing more to do after a good end. `src/backend/care/` then runs the project's check if files differ from the checkpoint of the first message since the chat was idle, in the user's shell as the setup command, and like that one not for a pull request from a fork. It runs in `Threads.workIn`, so that a worktree is only removed once the check has stopped.
 - Pull requests are read with the panel's own query and intervals, but only while the chat is idle without queued messages (ADR 47). What was seen is stored before it is sent: after a crash, a message is lost rather than sent twice.
 
 ## Terminals
