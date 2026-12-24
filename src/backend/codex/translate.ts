@@ -113,11 +113,8 @@ const contentOf = (item: CodexItem): ItemContent => {
     case 'fileChange':
       return {
         _tag: 'FileChange',
-        changes: item.changes.map(({ path, kind, diff }) => ({
-          path,
-          kind: kind.type,
-          diff: kind.move_path ? `Moved to ${kind.move_path}\n${diff}` : diff,
-        })),
+        // For a moved file, the diff ends with where it went.
+        changes: item.changes.map(({ path, kind, diff }) => ({ path, kind: kind.type, diff })),
       }
     case 'mcpToolCall':
       return {

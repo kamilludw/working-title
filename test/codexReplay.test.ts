@@ -271,7 +271,7 @@ describe('Codex edge cases', () => {
         const ids = { threadId: 't', turnId: '1', itemId: 'patch' }
         const changes = [
           { path: '/etc/hosts', kind: { type: 'update', move_path: null }, diff: '@@ -1 +1 @@\n-a\n+b\n' },
-          { path: 'x', kind: { type: 'update', move_path: 'y' }, diff: '' },
+          { path: 'x', kind: { type: 'update', move_path: 'y' }, diff: '@@ -1 +1 @@\n-c\n+d\n\n\nMoved to: y' },
         ]
         yield* push(started)
         yield* push({
@@ -306,7 +306,7 @@ describe('Codex edge cases', () => {
           cards().map((card) => card._tag === 'Action' && [card.detail, card.item]),
           [
             [
-              'update /etc/hosts\nupdate x\n\nAllows writing to /etc\n\nupdate /etc/hosts\n@@ -1 +1 @@\n-a\n+b\n\nupdate x\nMoved to y',
+              'update /etc/hosts\nupdate x\n\nAllows writing to /etc\n\nupdate /etc/hosts\n@@ -1 +1 @@\n-a\n+b\n\nupdate x\n@@ -1 +1 @@\n-c\n+d\n\n\nMoved to: y',
               '1/patch',
             ],
             ['rm -rf build\n\nin /elsewhere', '1/patch'],
