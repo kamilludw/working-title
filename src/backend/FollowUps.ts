@@ -37,6 +37,10 @@ export class FollowUps extends Context.Service<
         sql`DELETE FROM follow_ups WHERE threadId = ${id}`.pipe(Effect.orDie, Effect.andThen(reload))
 
       const send = Effect.fnUntraced(function* ({ text, threadId }: FollowUp) {
+        const items = (yield* threads.peek(threadId))?.items ?? []
+        // The worktree failed before the chat began. Without the user, nothing works in the project folder instead.
+        if (items.at(-1)?.status === 'failed' && !items.some(({ content }) => content._tag === 'UserMessage'))
+          return yield* new Rejected({ message: 'This chat has no worktree.' })
         const { permission } = yield* threads.findThread(threadId)
         if (permission === 'full') {
           if (yield* threads.isNeeded(threadId))
@@ -60,7 +64,7 @@ export class FollowUps extends Context.Service<
           const { at, text, threadId } = followUp
           if (at > now) continue
           const thread = yield* threads.findThread(threadId)
-          if (!isFree(thread, now)) continue
+          if (!isFree(thread, now) || (yield* threads.isPreparing(threadId))) continue
           // First, so that one that can't be sent doesn't try again every time.
           yield* remove(threadId)
           // Nobody looks in the archive.

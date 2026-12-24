@@ -178,6 +178,7 @@ export class Threads extends Context.Service<
       id: ThreadId,
       make: Effect.Effect<{ readonly worktree: Worktree; readonly notices: ReadonlyArray<string> }, Rejected>,
     ) => Effect.Effect<void, Rejected>
+    readonly isPreparing: (id: ThreadId) => Effect.Effect<boolean>
     /** Stops the agents in a worktree and keeps them out during `remove`. Fails when one is working. */
     readonly vacate: (worktree: string, remove: Effect.Effect<void, Rejected>) => Effect.Effect<void, Rejected>
     /** Something else that needs a worktree, or any other folder. It is interrupted before the worktree goes. */
@@ -1293,6 +1294,8 @@ export class Threads extends Context.Service<
             Effect.forkIn(scope),
           )
         }),
+
+        isPreparing: (id) => Effect.sync(() => preparing.has(id)),
 
         vacate: Effect.fn('Threads.vacate')(function* (path, remove) {
           if (leaving.has(path)) return yield* beingRemoved

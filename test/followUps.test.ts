@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Stream } from 'effect'
+import { Deferred, Effect, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Continuations } from '../src/backend/Continuations.ts'
@@ -16,6 +16,7 @@ import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import type { ThreadId, ThreadState } from '../src/shared/domain.ts'
 import { GO_ON } from '../src/shared/limits.ts'
+import { Rejected } from '../src/shared/rejected.ts'
 
 const at = (text: string) => new Date(text).getTime()
 
@@ -206,6 +207,39 @@ describe('FollowUps', () => {
         assert.deepStrictEqual(yield* waiting, ['and here?'])
         yield* TestClock.adjust('1 minute')
         assert.strictEqual((yield* said(archived)).at(-1), 'and here?')
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('wait for a worktree that is being made, and don’t go to the project folder without it', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id, projectId } = yield* chat(dir)
+        const { id: failing } = yield* threads.createThread(projectId)
+        const { id: other } = yield* threads.createThread(projectId)
+        const made = yield* Deferred.make<void>()
+        const worktree = { path: dir, base: null }
+        yield* threads.prepareWorktree(id, Effect.as(Deferred.await(made), { worktree, notices: [] }))
+        yield* threads.prepareWorktree(
+          failing,
+          Effect.andThen(Deferred.await(made), new Rejected({ message: 'No room.' })),
+        )
+        for (const threadId of [id, failing, other])
+          yield* followUps.save({ threadId, text: 'and now?', at: at('2026-12-23T08:10') })
+        yield* TestClock.adjust('11 minutes')
+        assert.deepStrictEqual(yield* said(other), ['and now?'])
+        assert.deepStrictEqual(yield* waiting, ['and now?', 'and now?'])
+        yield* Deferred.succeed(made, undefined)
+        yield* TestClock.adjust('1 minute')
+        assert.deepStrictEqual(yield* said(id), ['and now?'])
+        assert.deepStrictEqual(yield* said(failing), [
+          '(No room.)',
+          '(This follow-up could not be sent. This chat has no worktree.\n\nand now?)',
+        ])
+        assert.deepStrictEqual(yield* waiting, [])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )
