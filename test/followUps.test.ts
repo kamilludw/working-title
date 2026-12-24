@@ -361,6 +361,10 @@ describe('FollowUps', () => {
         const [why, ...rest] = yield* said(crashed)
         assert.match(why ?? '', /before the worktree was ready/)
         assert.deepStrictEqual(rest, [refused])
+        // Nor the next one: what was said since then didn't make a worktree.
+        yield* (yield* FollowUps).save({ threadId: failed, text: 'and now?', at: at('2026-12-23T08:20') })
+        yield* pass('10 minutes')
+        assert.deepStrictEqual(yield* said(failed), ['(No room.)', refused, refused])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )

@@ -77,7 +77,7 @@ export class FollowUps extends Context.Service<
         const items = first?._tag === 'Snapshot' ? first.items : []
         // The worktree failed before the chat began. Without the user, nothing works in the project folder instead.
         const isNew = !items.some(({ content }) => content._tag === 'UserMessage')
-        if (worktree === null && isNew && items.at(-1)?.status === 'failed')
+        if (worktree === null && isNew && items.some(({ status }) => status === 'failed'))
           return yield* new Rejected({ message: 'This chat has no worktree.' })
         if (permission === 'full') {
           if (yield* threads.isNeeded(threadId))
