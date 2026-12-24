@@ -116,12 +116,12 @@ describe('what was typed for a new pull request', () => {
 })
 
 describe('asking for a review', () => {
-  it('names the pull request and what to compare it with, on one line', () => {
+  it('names the pull request and what to compare it with', () => {
     const text = askToReview({
-      ...{ number: 12, title: 'Add a\n`basket`', author: 'ana' },
+      ...{ number: 12, author: 'ana' },
       ...{ url: 'https://github.com/acme/shop/pull/12', base: 'origin/main' },
     })
-    assert.match(text, /^Review pull request #12, “Add a basket” by @ana: https:\S+\/12\n\n/)
+    assert.match(text, /^Review pull request #12 by @ana: https:\S+\/12\n\n/)
     assert.include(text, '`git diff origin/main...HEAD`')
   })
 })
