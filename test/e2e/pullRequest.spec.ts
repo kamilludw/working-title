@@ -136,7 +136,13 @@ test('hand failing checks and review comments to the agent', async ({ gitHub, he
   const thread = panel.getByRole('listitem', { name: 'src/basket.ts:3' })
   await thread.getByRole('button', { name: 'Reply' }).click()
   await thread.getByLabel('Your reply').fill('Fixed.')
-  await thread.getByLabel('Your reply').press('Meta+Enter')
+  // Typed on while it is sent, which would be lost.
+  const locked = await thread.getByLabel('Your reply').evaluate(async (box: HTMLTextAreaElement) => {
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }))
+    await Promise.resolve()
+    return box.readOnly
+  })
+  expect(locked).toBe(true)
   await expect(thread.getByText('Fixed.')).toBeVisible()
   await expect(thread.getByLabel('Your reply')).toBeHidden()
   await thread.scrollIntoViewIfNeeded()

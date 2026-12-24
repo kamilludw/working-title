@@ -197,6 +197,8 @@ const Thread = (props: {
             // biome-ignore lint/a11y/noAutofocus: the user has just asked for it.
             autoFocus
             aria-label="Your reply"
+            // Not disabled, which would lose the focus.
+            readOnly={busy}
             className="field-sizing-content max-h-60 min-h-16 w-full resize-none rounded-lg border border-line bg-panel px-3 py-2"
             value={reply}
             onChange={({ target }) => setReply(target.value)}
