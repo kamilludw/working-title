@@ -147,8 +147,8 @@ interface Live {
   workingSince: ItemId | null
 }
 
-/** Why a message goes that the user isn't sending now. */
-type Unattended = Errand | 'followUp'
+/** Why a message goes that the user isn't sending now. `later`: the user wrote it, only earlier. */
+type Unattended = Errand | 'later'
 
 /** A thread that has nothing more to do, after turns that nothing cut short. */
 export interface Finished {
@@ -916,8 +916,7 @@ export class Threads extends Context.Service<
           _tag: 'UserMessage',
           text,
           ...(images.length > 0 && { images }),
-          // The user wrote a follow-up, only earlier.
-          ...(by && by !== 'followUp' && { by }),
+          ...(by && by !== 'later' && { by }),
         } as const
         // Until the agent has it. One that never gets it is told with the next.
         yield* putItem(thread, { id, status: 'running', content })

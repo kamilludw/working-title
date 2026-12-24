@@ -206,8 +206,15 @@ describe('looking after a pull request', () => {
     assert.strictEqual(stepFor(broken, [], MESSAGES - 1)._tag, 'Ask')
     assert.strictEqual(stepFor(broken, [], MESSAGES)._tag, 'GiveUp')
     assert.strictEqual(stepFor(pullRequestOf({}), [], MESSAGES)._tag, 'Wait')
-    // A check that fails in between doesn't start it anew, or the two could go on for ever.
-    const messages = [said('pullRequest'), said(), said('pullRequest'), said('check'), said('pullRequest', 300)]
+    // What goes by itself in between doesn't start it anew, or the two could go on for ever.
+    const messages = [
+      said('pullRequest'),
+      said(),
+      said('pullRequest'),
+      said('check'),
+      said('followUp'),
+      said('pullRequest', 300),
+    ]
     assert.strictEqual(sentTo(messages, 0), 2)
     assert.strictEqual(sentTo(messages, 200), 1)
   })

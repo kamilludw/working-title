@@ -15,6 +15,7 @@ import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import type { ThreadId, ThreadState } from '../src/shared/domain.ts'
+import type { FollowUp } from '../src/shared/followUp.ts'
 import { GO_ON } from '../src/shared/limits.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 
@@ -98,6 +99,45 @@ describe('FollowUps', () => {
         const { archived, permission } = yield* threads.findThread(id)
         assert.deepStrictEqual({ archived, permission }, { archived: false, permission: 'edit' })
         assert.deepStrictEqual(yield* waiting, [])
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('are the user’s own words, but for those of an agent that the user left as they were', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id: projectId } = yield* threads.addProject(dir)
+        const due = at('2026-12-23T08:10')
+        const chatWith = Effect.fnUntraced(function* (set: (followUp: FollowUp) => Effect.Effect<void, Rejected>) {
+          const { id: threadId } = yield* threads.createThread(projectId)
+          yield* set({ threadId, text: 'and now?', at: due })
+          return threadId
+        })
+        const byAgent = (followUp: FollowUp) => followUps.save(followUp, { replaces: null })
+        const own = yield* chatWith(followUps.save)
+        const agents = yield* chatWith(byAgent)
+        const moved = yield* chatWith((followUp) =>
+          Effect.andThen(byAgent({ ...followUp, at: due + 3_600_000 }), followUps.save(followUp)),
+        )
+        const reworded = yield* chatWith((followUp) =>
+          Effect.andThen(byAgent({ ...followUp, text: 'x' }), followUps.save(followUp)),
+        )
+        yield* pass('11 minutes')
+        const sent = (id: ThreadId) =>
+          Effect.map(threads.peek(id), (transcript) =>
+            transcript?.items.flatMap(({ content }) =>
+              content._tag === 'UserMessage' ? [[content.by, content.text]] : [],
+            ),
+          )
+        const users = [[undefined, 'and now?']]
+        const itself = [['followUp', 'You set this follow-up yourself; the user agreed to it.\n\nand now?']]
+        assert.deepStrictEqual(yield* sent(own), users)
+        assert.deepStrictEqual(yield* sent(agents), itself)
+        assert.deepStrictEqual(yield* sent(moved), itself)
+        assert.deepStrictEqual(yield* sent(reworded), users)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )

@@ -284,12 +284,13 @@ export const PlanStep = Schema.Struct({
 })
 export type PlanStep = typeof PlanStep.Type
 
-/** What the app itself sends an agent a message about, when the user switched that on. */
-export const Errand = Schema.Literals(['check', 'pullRequest'])
+/** What the app itself sends an agent a message about, when the user switched that on or agreed to it. */
+export const Errand = Schema.Literals(['check', 'pullRequest', 'followUp'])
 export type Errand = typeof Errand.Type
 export const ERRANDS: Record<Errand, string> = {
   check: 'Sent the failed check to the agent',
   pullRequest: 'Sent what is new on the pull request to the agent',
+  followUp: 'Sent the agent its own follow-up',
 }
 
 export const ItemContent = Schema.Union([

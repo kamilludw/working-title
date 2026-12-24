@@ -1249,7 +1249,7 @@ describe('Threads', () => {
       withoutCare(db)
       db.exec('ALTER TABLE threads DROP COLUMN queue; DELETE FROM effect_sql_migrations WHERE migration_id IN (9, 17)')
       yield* (yield* launch).quit
-      assert.isTrue(existsSync(join(dir, 'data.db.25')))
+      assert.isTrue(existsSync(join(dir, 'data.db.27')))
       db.exec('SELECT queue FROM threads; SELECT * FROM care; SELECT checkCommand FROM projects')
       db.close()
       yield* (yield* launch).quit
@@ -2217,7 +2217,7 @@ describe('Messages', () => {
         yield* stateIs(first.threads, id, 'Idle')
       }
       // The app sends something, after Stop, a failure and a restart.
-      yield* first.threads.sendTurn(id, 'later', [], 'followUp')
+      yield* first.threads.sendTurn(id, 'later', [], 'later')
       yield* stateIs(first.threads, id, 'Running')
       yield* crash()
       yield* stateIs(first.threads, id, 'Failed')
@@ -2227,14 +2227,14 @@ describe('Messages', () => {
       yield* stateIs(first.threads, id, 'Idle')
       yield* first.quit
       const { threads } = yield* launch
-      yield* threads.sendTurn(id, 'later again', [], 'followUp')
+      yield* threads.sendTurn(id, 'later again', [], 'later')
       yield* stateIs(threads, id, 'Running')
       yield* emit(ended)
       yield* stateIs(threads, id, 'Idle')
       assert.deepStrictEqual(yield* queued(threads, id), ['b', 'c'])
 
       // The user is there.
-      yield* threads.sendTurn(id, 'later still', [], 'followUp')
+      yield* threads.sendTurn(id, 'later still', [], 'later')
       yield* stateIs(threads, id, 'Running')
       yield* threads.queueMessage(id, say('d'), 'afterTurn')
       for (const text of ['b', 'c', 'd']) {

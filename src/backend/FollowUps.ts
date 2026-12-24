@@ -17,7 +17,9 @@ import { FollowUp } from '../shared/followUp.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { Threads } from './Threads.ts'
 
-const decode = Schema.decodeUnknownEffect(Schema.Array(FollowUp))
+/** `byAgent`: the text is an agent's, which the user agreed to. */
+const Row = Schema.Struct({ ...FollowUp.fields, byAgent: Schema.BooleanFromBit })
+const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
 const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 /** Later than this its moment has passed, and an agent that starts by itself would be a surprise. */
@@ -68,7 +70,7 @@ export class FollowUps extends Context.Service<
         return now - seen < 60_000
       }
 
-      const send = Effect.fnUntraced(function* ({ text, threadId }: FollowUp) {
+      const send = Effect.fnUntraced(function* ({ byAgent, text, threadId }: typeof Row.Type) {
         const { permission, worktree } = yield* threads.findThread(threadId)
         // Opens the chat: since a start, nobody may have.
         const first = Option.getOrUndefined(yield* Stream.runHead(threads.watch(threadId)))
@@ -88,7 +90,14 @@ export class FollowUps extends Context.Service<
             'This follow-up runs with Edit files instead of Full access, as nobody may be watching.',
           )
         }
-        yield* threads.sendTurn(threadId, text, [], 'followUp')
+        yield* byAgent
+          ? threads.sendTurn(
+              threadId,
+              `You set this follow-up yourself; the user agreed to it.\n\n${text}`,
+              [],
+              'followUp',
+            )
+          : threads.sendTurn(threadId, text, [], 'later')
       })
 
       const sendDue = Effect.gen(function* () {
@@ -137,7 +146,9 @@ export class FollowUps extends Context.Service<
           const kept = current && isSameMinute(current.at, wanted.at) ? current.at : null
           if (kept === null && wanted.at <= (yield* Clock.currentTimeMillis))
             return yield* new Rejected({ message: 'That moment has passed.' })
-          const followUp = { ...wanted, at: kept ?? wanted.at }
+          // Another moment doesn't make it the user's own words.
+          const byAgent = asked !== undefined || (current?.byAgent === true && current.text === wanted.text)
+          const followUp = { ...wanted, at: kept ?? wanted.at, byAgent: Number(byAgent) }
           yield* threads.findThread(followUp.threadId)
           yield* sql`INSERT INTO follow_ups ${sql.insert(followUp)}
             ON CONFLICT (threadId) DO UPDATE SET ${sql.update(followUp, ['threadId'])}`.pipe(Effect.orDie)

@@ -245,6 +245,10 @@ const MIGRATIONS = {
       threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, text TEXT NOT NULL, at INTEGER NOT NULL
     )`
   }),
+  '0027_agents_follow_ups': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE follow_ups ADD COLUMN byAgent INTEGER NOT NULL DEFAULT 0`
+  }),
 }
 
 /**
