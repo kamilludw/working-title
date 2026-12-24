@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from './harness.ts'
 
@@ -112,4 +112,25 @@ test('shortcuts leave what is behind a dialog alone', async ({ hearthside }) => 
   await expect(page.getByRole('complementary', { name: 'Files' })).toBeHidden()
   await page.keyboard.press('Meta+b')
   await expect(hearthside.sidebar()).toBeHidden()
+})
+
+test('a long path in an error stays in the window', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const folder = join(hearthside.home, 'code', 'a-name-without-a-space'.repeat(5))
+  mkdirSync(folder)
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  }, folder)
+  await page.getByRole('button', { name: 'Add project' }).click()
+  await expect(hearthside.sidebar()).toContainText('a-name-without-a-space')
+  rmSync(folder, { recursive: true })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 400))
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(640)
+  await hearthside.sidebar().getByRole('button', { name: 'Open the folder of a-name' }).click()
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('is not there any more')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(640)
+  await expect(alert.getByRole('button', { name: 'Dismiss' })).toBeInViewport({ ratio: 1 })
+  await alert.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(alert).toBeHidden()
 })

@@ -27,6 +27,7 @@ import { DayReport } from './DayReport.tsx'
 import { ExportChat, exportedAtom } from './ExportChat.tsx'
 import { FollowUpForm, followingUpAtom } from './FollowUp.tsx'
 import { QuickOpen } from './files/QuickOpen.tsx'
+import { IconButton } from './Icon.tsx'
 import { Farewells, useDeleteThread } from './Leaving.tsx'
 import { Overview } from './overview/Overview.tsx'
 import { ProjectView } from './ProjectView.tsx'
@@ -400,10 +401,10 @@ export const App = () => {
         {/* Not in `main`, which a panel can hide. */}
         {error !== null && (
           <div role="alert" className="flex items-start gap-3 border-t border-line bg-panel px-5 py-2 text-bad">
-            <span className="flex-1">{error}</span>
-            <button type="button" onClick={() => setError(null)}>
-              Dismiss
-            </button>
+            <span className="max-h-[33vh] min-w-0 flex-1 overflow-y-auto wrap-anywhere whitespace-pre-line">
+              {error}
+            </span>
+            <IconButton icon="close" label="Dismiss" onClick={() => setError(null)} />
           </div>
         )}
         {settings === null && place && terminal && <TerminalPanel place={place} />}
