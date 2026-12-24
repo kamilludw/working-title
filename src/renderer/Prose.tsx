@@ -27,7 +27,8 @@ const components: Components = {
   // Opened by the main process in the user's browser.
   a: ({ children, href = '' }) =>
     /^(https?|mailto):/.test(href) ? (
-      <a href={href} target="_blank" rel="noreferrer">
+      // Its text may name another place.
+      <a href={href} title={href} target="_blank" rel="noreferrer">
         <InLink value>{children}</InLink>
       </a>
     ) : (

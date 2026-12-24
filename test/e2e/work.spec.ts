@@ -201,6 +201,28 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   expect(gitHub.changes()).toEqual([])
 })
 
+test('a link says where it goes, whatever its text says', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('say See [https://github.com/acme/shop](https://evil.example/login)')
+  await expect(hearthside.transcript().getByRole('link', { name: 'https://github.com/acme/shop' })).toHaveAttribute(
+    'title',
+    'https://evil.example/login',
+  )
+  await page.keyboard.press('Meta+j')
+  const screen = page.locator('.xterm-rows')
+  await expect(screen).toContainText('shop')
+  await page.keyboard.type("clear; printf '\\e]8;;https://evil.example/\\e\\\\https://github.com\\e]8;;\\e\\\\\\n'")
+  await page.keyboard.press('Enter')
+  const line = screen.locator('> div').first()
+  await expect(line).toHaveText(/^https:\/\/github\.com\s*$/)
+  const box = await line.boundingBox()
+  if (!box) throw new Error('no output')
+  await page.mouse.move(box.x + 40, box.y + 8, { steps: 3 })
+  await expect(page.getByTitle('https://evil.example/', { exact: true })).toBeVisible()
+  await page.mouse.move(box.x + 40, box.y + 60, { steps: 3 })
+  await expect(page.getByTitle('https://evil.example/', { exact: true })).toHaveCount(0)
+})
+
 test('web and mail links open outside the app, and nothing else does', async ({ hearthside }) => {
   await catchBrowser(hearthside)
   await hearthside.send('[site](https://example.com/a) [mail](mailto:team@example.com?subject=Hi) me@example.com')

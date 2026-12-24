@@ -140,8 +140,14 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
     // Programs choose colours for a dark or a light background, not for ours.
     minimumContrastRatio: 4.5,
     macOptionClickForcesSelection: true,
-    // Its own asks first with a dialog.
-    linkHandler: { activate: openLink },
+    // Its own asks first with a dialog that has the address. The text may name another one.
+    linkHandler: {
+      activate: openLink,
+      hover: (_, url) => {
+        element.title = url
+      },
+      leave: () => element.removeAttribute('title'),
+    },
   })
   const fitting = new FitAddon()
   terminal.loadAddon(fitting)
