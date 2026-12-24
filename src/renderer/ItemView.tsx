@@ -98,6 +98,13 @@ const Said = (props: {
   readonly children: ReactNode
 }) => (
   <div className="group relative">
+    {/* At the end of the first line, with the text around it. */}
+    {props.reply && props.reply.text !== '' && (
+      <span className="float-right -my-0.5 ml-2 flex opacity-75 hover:opacity-100 has-focus-visible:opacity-100">
+        <CopyButton label="Copy text" text={props.reply.text} />
+        <PassOn {...props.reply} />
+      </span>
+    )}
     {props.children}
     {props.item.at !== undefined && (
       <time
@@ -106,13 +113,6 @@ const Said = (props: {
       >
         {timeOf(props.item.at)}
       </time>
-    )}
-    {/* In the margin, where it is in nobody's way. No further, or a narrow window would scroll sideways. */}
-    {props.reply && props.reply.text !== '' && (
-      <span className="absolute top-0 -right-5 flex flex-col opacity-75 hover:opacity-100 has-focus-visible:opacity-100">
-        <CopyButton label="Copy text" text={props.reply.text} />
-        <PassOn {...props.reply} />
-      </span>
     )}
   </div>
 )

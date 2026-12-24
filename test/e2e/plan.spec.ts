@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test'
 import { expect, test } from './harness.ts'
 
 test('answer what the agent asks, also after a look elsewhere, or skip it', async ({ hearthside }) => {
@@ -74,4 +75,30 @@ test('a choice that was never sent does not answer a later question with the sam
   await hearthside.send('ask otherwise')
   await expect(card.getByRole('radio', { name: 'Redis' })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Answer' })).toBeDisabled()
+})
+
+test('the icons of a reply stay beside it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const inside = async (icon: Locator, part: Locator, room = 0) => {
+    const [it, around] = await Promise.all([icon.boundingBox(), part.boundingBox()])
+    if (!it || !around) throw new Error('Not there')
+    expect(it.y + it.height).toBeLessThanOrEqual(around.y + around.height + 8)
+    expect(it.x + it.width).toBeLessThanOrEqual(around.x + around.width - room)
+  }
+  const copyText = page.getByRole('button', { name: 'Copy text' })
+  const passOn = page.getByRole('button', { name: 'Pass on to another chat' })
+  await hearthside.send('hello')
+  const reply = hearthside.transcript().locator('[data-key]', { hasText: 'Echo: hello' })
+  await inside(passOn, reply)
+  expect((await reply.boundingBox())?.height).toBeLessThan(24)
+
+  await hearthside.send('say ```\nconst total = 1\n```')
+  const own = await page.getByRole('button', { name: 'Copy code' }).boundingBox()
+  const others = await copyText.last().boundingBox()
+  expect((own?.x ?? 0) + (own?.width ?? 0)).toBeLessThanOrEqual(others?.x ?? 0)
+
+  await page.getByLabel('Message', { exact: true }).press('Shift+Tab')
+  await hearthside.send('add search')
+  const proposal = page.getByRole('region', { name: 'Proposed plan' })
+  await inside(proposal.getByRole('button', { name: 'Pass on to another chat' }), proposal, 12)
 })

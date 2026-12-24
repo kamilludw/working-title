@@ -26,7 +26,7 @@ export const CodeBlock = ({ code, language }: { readonly code: string; readonly 
   }, [language])
   const tokens = useMemo(() => (code.length > MAX_HIGHLIGHTED ? null : highlight?.(code)), [code, highlight])
   return (
-    <div className="relative">
+    <div className="relative flow-root">
       {language === 'diff' ? (
         <Diff kind="update" diff={code} />
       ) : (
