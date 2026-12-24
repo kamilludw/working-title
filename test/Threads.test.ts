@@ -1529,7 +1529,7 @@ describe('going back', () => {
       const dir = join(home, 'repo')
       mkdirSync(dir)
       yield* Deferred.succeed(ready, undefined)
-      const file = join(dir, 'a.txt')
+      const file = join(dir, 'z.txt')
       const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
       writeFileSync(file, 'one')
       git('init', '-q')
@@ -1537,6 +1537,9 @@ describe('going back', () => {
       git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'x')
       writeFileSync(file, 'other')
       chmodSync(file, 0)
+      // Git warns about this one first.
+      git('config', 'core.autocrlf', 'input')
+      writeFileSync(join(dir, 'Before.txt'), 'one\r\n')
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
       for (const text of ['one', 'two']) {
@@ -1550,7 +1553,7 @@ describe('going back', () => {
         content._tag === 'Notice' ? [content.text] : [],
       )
       assert.lengthOf(notices, 1)
-      assert.match(notices[0] ?? '', /^No undo for this message: .*Permission denied$/)
+      assert.match(notices[0] ?? '', /^No undo for this message: .*"z.txt".*Permission denied$/)
     }),
   )
 })
@@ -1928,7 +1931,23 @@ describe('Accounts', () => {
       const { threads } = yield* launch
       const [notice] = (yield* snapshot(threads, id)).items
       assert.strictEqual(notice?.status, 'failed')
-      assert.include(notice?.content._tag === 'Notice' ? notice.content.text : '', 'works in the project folder')
+      assert.include(notice?.content._tag === 'Notice' ? notice.content.text : '', 'works where it did')
+    }),
+  )
+
+  it.live('makes a worktree also when that can’t be noted for a crash', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      db.exec("CREATE TRIGGER broken BEFORE INSERT ON settings BEGIN SELECT RAISE(FAIL, 'full'); END")
+      const made = yield* Deferred.make<void>()
+      const worktree = { path: dir, base: null }
+      yield* threads.prepareWorktree(id, Effect.as(Deferred.succeed(made, undefined), { worktree, notices: [] }))
+      yield* Deferred.await(made).pipe(Effect.timeout('5 seconds'))
+      db.exec('DROP TRIGGER broken')
+      db.close()
     }),
   )
 
@@ -1940,6 +1959,9 @@ describe('Accounts', () => {
       const worktree = { path: join(dir, 'one'), base: null }
       mkdirSync(worktree.path)
       yield* first.threads.prepareWorktree(done, Effect.succeed({ worktree, notices: [] }))
+      const moved = yield* newThread(first.threads, dir)
+      yield* first.threads.moveThread(moved, worktree)
+      yield* first.threads.prepareWorktree(moved, Effect.never)
       const started = yield* Deferred.make<void>()
       yield* first.threads.prepareWorktree(cut, Effect.andThen(Deferred.succeed(started, undefined), Effect.never))
       yield* Deferred.await(started)
@@ -1955,6 +1977,7 @@ describe('Accounts', () => {
       assert.include(notice, 'stopped before the worktree was ready')
       assert.deepStrictEqual(others, [])
       assert.deepStrictEqual(yield* noticesOf(second.threads, done), [])
+      assert.lengthOf(yield* noticesOf(second.threads, moved), 1)
       const thread = yield* second.threads.findThread(cut)
       assert.isNotNull(thread.unread)
       assert.deepStrictEqual(

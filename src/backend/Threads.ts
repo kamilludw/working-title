@@ -100,7 +100,7 @@ const IDLE = 30 * 60_000
 const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) ?? ''
 
 const withoutWorktree = (what: 'stopped' | 'was quit') =>
-  `The app ${what} before the worktree was ready. This chat works in the project folder unless you choose another.`
+  `The app ${what} before the worktree was ready. This chat works where it did unless you choose another folder.`
 
 /** The setting that has the threads with a turn, so that a crash doesn't go unnoticed. */
 const WORKING = 'working'
@@ -299,7 +299,11 @@ export class Threads extends Context.Service<
         yield* store.saveItems(row.id, [{ id: ItemId.make(randomUUID()), status: 'failed', content }])
         yield* store.saveThread({ ...row, unread: Date.now() })
       })
-      const savePreparing = Effect.suspend(() => store.saveSetting(PREPARING, JSON.stringify([...preparing.keys()])))
+      /** With the worktree each has until then. */
+      const savePreparing = Effect.suspend(() => {
+        const waiting = [...preparing.keys()].map((id) => [id, live.get(id)?.row.worktree?.path ?? null])
+        return Effect.ignoreCause(store.saveSetting(PREPARING, JSON.stringify(waiting)), { log: 'Error' })
+      })
       const saveWorking = (ids: ReadonlyArray<ThreadId>) => store.saveSetting(WORKING, JSON.stringify(ids))
       const noteWorking = Effect.suspend(() =>
         saveWorking([...live.values()].flatMap(({ row, workingSince }) => (workingSince === null ? [] : [row.id]))),
@@ -327,15 +331,15 @@ export class Threads extends Context.Service<
       )
 
       const settings = yield* store.settings
-      const idsIn = (name: string): ReadonlyArray<string> =>
-        JSON.parse(settings.find(({ key }) => key === name)?.value ?? '[]')
-      const working = idsIn(WORKING)
+      const settingOf = (name: string) => JSON.parse(settings.find(({ key }) => key === name)?.value ?? '[]')
+      const working: ReadonlyArray<string> = settingOf(WORKING)
       const crashed = (yield* store.threads).filter(({ id }) => working.includes(id))
       for (const row of crashed) yield* saveCutOff(row, 'The app stopped while the agent was working.')
       if (working.length > 0) yield* saveWorking([])
-      const waiting = idsIn(PREPARING)
+      const waiting: ReadonlyArray<readonly [string, string | null]> = settingOf(PREPARING)
       for (const row of yield* store.threads)
-        if (waiting.includes(row.id) && row.worktree === null) yield* saveCutOff(row, withoutWorktree('stopped'))
+        if (waiting.some(([id, path]) => id === row.id && path === (row.worktree?.path ?? null)))
+          yield* saveCutOff(row, withoutWorktree('stopped'))
       if (waiting.length > 0) yield* savePreparing
 
       const workspace = yield* SubscriptionRef.make<Omit<Workspace, 'accounts'>>({
@@ -823,7 +827,9 @@ export class Threads extends Context.Service<
                 orElse: () => new Rejected({ message: 'saving the files took too long' }),
               }),
               Effect.catchCause((cause) => {
-                const why = Cause.prettyErrors(cause)[0]?.message.split('\n')[0] ?? ''
+                const said = Cause.prettyErrors(cause)[0]?.message.split('\n') ?? []
+                // Git warns about other files before it says what is wrong.
+                const why = said.find((line) => !line.startsWith('warning: '))?.replace(/^(?:error|fatal): /, '') ?? ''
                 const isTold = thread.noUndo === why
                 thread.noUndo = why
                 return Effect.andThen(
@@ -1352,7 +1358,7 @@ export class Threads extends Context.Service<
             Effect.onExit((exit) => {
               preparing.delete(id)
               // Last, or a crash in between would go unnoticed.
-              return Effect.andThen(Deferred.done(ready, exit), Effect.ignoreCause(savePreparing, { log: 'Error' }))
+              return Effect.andThen(Deferred.done(ready, exit), savePreparing)
             }),
             Effect.andThen(
               // The user may have archived it meanwhile, and a message would bring it back.

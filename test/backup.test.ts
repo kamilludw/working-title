@@ -32,6 +32,8 @@ describe('a copy of the database a day', () => {
   it.effect('is whole and private, and leaves three, and those from before an upgrade alone', () =>
     Effect.gen(function* () {
       for (const last of ['7', '30']) writeFileSync(`${file}.${last}`, '')
+      // The Mac lost power in the middle of it.
+      writeFileSync(`${file}.day-2026-11-30.part`, '')
       yield* backUpDaily(file, '2026-12-01')
       const { size } = statSync(`${file}.day-2026-12-01`)
       const db = new DatabaseSync(`${file}.day-2026-12-01`, { readOnly: true })

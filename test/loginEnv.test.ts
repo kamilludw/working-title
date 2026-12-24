@@ -7,7 +7,7 @@ import { Effect, Layer, Schedule } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
-import { LoginEnv, ShellAnswered } from '../src/backend/LoginEnv.ts'
+import { LoginEnv, ShellAnswer } from '../src/backend/LoginEnv.ts'
 
 let dir: string
 const { HOME, SHELL } = process.env
@@ -50,15 +50,15 @@ describe('LoginEnv', () => {
     Effect.gen(function* () {
       const runs = shell(`until [ -e "$0.go" ]; do sleep 0.05; done; ${ANSWER}`)
       yield* Effect.gen(function* () {
-        const hasAnswered = yield* ShellAnswered
+        const answer = yield* ShellAnswer
         assert.deepStrictEqual(yield* Effect.all([fromStartup, fromStartup], { concurrency: 2 }), [
           undefined,
           undefined,
         ])
-        assert.isFalse(yield* hasAnswered)
+        assert.strictEqual(yield* answer, 'awaited')
         writeFileSync(join(dir, 'shell.go'), '')
         yield* eventually
-        assert.isTrue(yield* hasAnswered)
+        assert.strictEqual(yield* answer, 'given')
         assert.strictEqual(runs(), 1)
       }).pipe(Effect.provide(layer(60_000)))
     }),
@@ -71,6 +71,12 @@ describe('LoginEnv', () => {
         yield* Effect.suspend(() =>
           existsSync(join(dir, 'shell.failed')) ? Effect.void : Effect.fail('not yet'),
         ).pipe(Effect.retry(Schedule.spaced('20 millis')))
+        const answer = yield* ShellAnswer
+        yield* answer.pipe(
+          Effect.filterOrFail((now) => now === 'failed'),
+          Effect.retry(Schedule.spaced('20 millis')),
+          Effect.timeout('5 seconds'),
+        )
         for (let i = 0; i < 5; i++) yield* fromStartup
         assert.strictEqual(runs(), 1)
         yield* eventually
@@ -81,7 +87,8 @@ describe('LoginEnv', () => {
 })
 
 describe('a conversation that an agent can’t find', () => {
-  const lost = Effect.fnUntraced(function* (hasAnswered: boolean) {
+  type Answer = typeof ShellAnswer.Service extends Effect.Effect<infer A> ? A : never
+  const lost = Effect.fnUntraced(function* (answer: Answer, later = answer) {
     script(
       'claude',
       `[ "$1" = --version ] && { echo 99.0.0; exit; }; echo 'No conversation found with session ID: x' >&2; exit 1`,
@@ -95,6 +102,7 @@ while read line; do case "$line" in
   *thread/resume*) echo '{"id":2,"error":{"code":1,"message":"no rollout found for thread id x"}}';;
 esac; done`,
     )
+    let now = answer
     const config = { cwd: dir, home: null, resume: 'x', permission: 'ask' as const, grants: [] }
     return yield* Effect.gen(function* () {
       const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
@@ -105,8 +113,21 @@ esac; done`,
       Effect.provide(
         AgentProcesses.layer(join(dir, 'agents')).pipe(
           Layer.provideMerge(NodeServices.layer),
-          Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed({ PATH: `${dir}:/usr/bin:/bin`, HOME: dir }))),
-          Layer.provideMerge(Layer.succeed(ShellAnswered, Effect.succeed(hasAnswered))),
+          Layer.provideMerge(
+            Layer.succeed(
+              LoginEnv,
+              Effect.sync(() => {
+                now = later
+                return { PATH: `${dir}:/usr/bin:/bin`, HOME: dir }
+              }),
+            ),
+          ),
+          Layer.provideMerge(
+            Layer.succeed(
+              ShellAnswer,
+              Effect.sync(() => now),
+            ),
+          ),
         ),
       ),
     )
@@ -114,11 +135,18 @@ esac; done`,
 
   it.live('is only lost when the agent looked where the login shell says', () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(
-        (yield* lost(true)).map(({ isLost }) => isLost),
-        [true, true],
-      )
-      for (const { isLost, message } of yield* lost(false)) {
+      // Also when it answered while the agent waited for it. One that fails will never tell another folder.
+      for (const answers of [
+        ['given', 'given'],
+        ['awaited', 'given'],
+        ['failed', 'failed'],
+      ] as const)
+        assert.deepStrictEqual(
+          (yield* lost(answers[0], answers[1])).map(({ isLost }) => isLost),
+          [true, true],
+          answers.join(),
+        )
+      for (const { isLost, message } of yield* lost('awaited')) {
         assert.isUndefined(isLost)
         assert.include(message, 'login shell has not answered')
       }

@@ -24,10 +24,11 @@ export const isBasic = (name: string) => ALLOWED.has(name) || name.startsWith('L
 export const agentEnv = (env: Env, extra: ReadonlyArray<string>): Env =>
   Object.fromEntries(Object.entries(env).filter(([name]) => isBasic(name) || extra.includes(name)))
 
-/** Whether the login shell has told its environment. Until then others only get the app's own. */
-export const ShellAnswered = Context.Reference<Effect.Effect<boolean>>('hearthside/backend/ShellAnswered', {
-  defaultValue: () => Effect.succeed(true),
-})
+/** Whether the login shell has told its environment. Others only get the app's own until then, or when it fails. */
+export const ShellAnswer = Context.Reference<Effect.Effect<'awaited' | 'given' | 'failed'>>(
+  'hearthside/backend/ShellAnswer',
+  { defaultValue: () => Effect.succeed('given') },
+)
 
 /**
  * The environment of the user's login shell. Apps opened from Finder don't inherit it, notably `PATH`. It can take
@@ -73,6 +74,7 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
           )
         let told: Env | null = null
         let isAsking = false
+        let hasFailed = false
         let askedAt = Number.NEGATIVE_INFINITY
         /** Nobody waits for more than the first answer, or every use of git would with a shell that hangs. */
         const waited = yield* Deferred.make<void>()
@@ -83,7 +85,10 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
             () => 'it told no environment',
           ),
           Effect.tap((env) => Effect.sync(() => (told = { ...own, ...env }))),
-          Effect.catch((error) => Effect.logWarning('could not read the login shell environment', error)),
+          Effect.catch((error) => {
+            hasFailed = true
+            return Effect.logWarning('could not read the login shell environment', error)
+          }),
           Effect.ensuring(
             Effect.suspend(() => {
               isAsking = false
@@ -105,8 +110,8 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
         )
         return Context.make(LoginEnv, login).pipe(
           Context.add(
-            ShellAnswered,
-            Effect.sync(() => told !== null),
+            ShellAnswer,
+            Effect.sync(() => (told ? 'given' : hasFailed ? 'failed' : 'awaited')),
           ),
         )
       }),

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { chmod, readdir, rename, rm } from 'node:fs/promises'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -45,5 +45,11 @@ export const backUpBefore = Effect.fn('backUpBefore')(function* (filename: strin
 /** Copies the database once for each `day`: a damaged file is rare, but would be the end of every chat. */
 export const backUpDaily = Effect.fn('backUpDaily')(function* (filename: string, day: string) {
   if (existsSync(`${filename}.day-${day}`)) return
+  yield* Effect.promise(async () => {
+    // Of a day on which the Mac lost power: nothing else would ever remove it.
+    const isLeft = (file: string) => file.startsWith(`${basename(filename)}.day-`) && file.endsWith('.part')
+    for (const file of (await readdir(dirname(filename))).filter(isLeft))
+      await rm(join(dirname(filename), file), { force: true })
+  })
   yield* copyTo(filename, `day-${day}`, /^day-[\d-]+$/)
 })

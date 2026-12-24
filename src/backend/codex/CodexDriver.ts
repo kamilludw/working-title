@@ -14,7 +14,7 @@ import {
   type ProviderEvent,
   type Session,
 } from '../Driver.ts'
-import { agentEnv, type Env, LoginEnv, ShellAnswered } from '../LoginEnv.ts'
+import { agentEnv, type Env, LoginEnv, ShellAnswer } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
@@ -294,7 +294,7 @@ export const writeDraft = Effect.fnUntraced(function* (
 /** `findRuntime` is where to find models on this computer. Null: the models are OpenAI's. */
 export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runtime, ProviderError> | null) {
   const login = yield* LoginEnv
-  const hasAnswered = yield* ShellAnswered
+  const shellAnswer = yield* ShellAnswer
   // Not the scope this is made in, or every process would live as long as the app.
   const services = Context.pick(
     ChildProcessSpawner.ChildProcessSpawner,
@@ -357,16 +357,19 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       const skills = yield* listSkills(yield* projectServer(cwd, home), cwd)
       return skills.map(({ description, name }) => ({ name, description }))
     }, Effect.scoped),
-    start: Effect.fn('CodexDriver.start')(function* ({ cwd, env: extra, grants, home, permission, resume }) {
-      const runtime = findRuntime && (yield* findRuntime)
-      const { context, isFork, mcp } = yield* load(cwd)
-      // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
-      // and what was allowed "for this session" survive a change to a stricter permission.
-      const server = yield* startServer(cwd, home, mcp.needs, extra)
-      const params = threadParams(cwd, context, mcp, permission, grants, runtime, isFork)
-      const intro = introFor(context.memoryDir, permission, grants)
-      return yield* openSession(server, params, resume, mcp.notices, intro)
-    }, orNotRead(hasAnswered)),
+    start: Effect.fn('CodexDriver.start')(
+      function* ({ cwd, env: extra, grants, home, permission, resume }) {
+        const runtime = findRuntime && (yield* findRuntime)
+        const { context, isFork, mcp } = yield* load(cwd)
+        // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
+        // and what was allowed "for this session" survive a change to a stricter permission.
+        const server = yield* startServer(cwd, home, mcp.needs, extra)
+        const params = threadParams(cwd, context, mcp, permission, grants, runtime, isFork)
+        const intro = introFor(context.memoryDir, permission, grants)
+        return yield* openSession(server, params, resume, mcp.notices, intro)
+      },
+      orNotRead(login, shellAnswer),
+    ),
     draft: Effect.fn('CodexDriver.draft')(function* (request, home) {
       const runtime = findRuntime && (yield* findRuntime)
       return yield* writeDraft(yield* startServer(tmpdir(), home, []), tmpdir(), runtime, request)

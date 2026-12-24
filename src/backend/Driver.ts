@@ -21,7 +21,7 @@ import type {
   UsageLimit,
 } from '../shared/domain.ts'
 import type { Conversation, ConversationId } from '../shared/rpc/bringIn.ts'
-import type { Env } from './LoginEnv.ts'
+import type { Env, LoginEnv, ShellAnswer } from './LoginEnv.ts'
 
 /** `message` is shown to the user as is. */
 export class ProviderError extends Schema.TaggedError<ProviderError>()('ProviderError', {
@@ -30,13 +30,16 @@ export class ProviderError extends Schema.TaggedError<ProviderError>()('Provider
   isLost: Schema.optionalKey(Schema.Boolean),
 }) {}
 
-/** Without the login shell's environment an agent may look for its conversations in the wrong folder. */
+/**
+ * Without the login shell's environment an agent may look for its conversations in the wrong folder. `login` comes
+ * first, as that is what the agent waits for too.
+ */
 export const orNotRead =
-  (hasAnswered: Effect.Effect<boolean>) =>
+  (login: LoginEnv['Service'], shellAnswer: typeof ShellAnswer.Service) =>
   <A, R>(start: Effect.Effect<A, ProviderError, R>) =>
-    Effect.flatMap(hasAnswered, (knows) =>
+    Effect.flatMap(Effect.andThen(login, shellAnswer), (answer) =>
       Effect.mapError(start, (error) =>
-        error.isLost && !knows
+        error.isLost && answer === 'awaited'
           ? new ProviderError({ message: 'Your login shell has not answered yet. Try again.' })
           : error,
       ),
