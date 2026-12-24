@@ -114,7 +114,9 @@ test('a chat that only has a follow-up is in use', async ({ hearthside }) => {
 
 test('an agent asks to follow up', async ({ hearthside }) => {
   await hearthside.send('remind 2099-12-31T09:30 did the nightly run pass?')
-  const question = hearthside.page.getByRole('region', { name: 'Follow up Thu, 31 Dec 2099, 09:30?' })
+  const question = hearthside.page.getByRole('region', {
+    name: /^Follow up Thu, 31 Dec 2099, 09:30 \(in \d+ days\)\?$/,
+  })
   await expect(question).toContainText('did the nightly run pass?')
   await question.getByRole('button', { name: 'Allow' }).click()
   const line = hearthside.page.getByRole('region', { name: 'Follow-up' })

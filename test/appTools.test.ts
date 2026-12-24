@@ -7,7 +7,7 @@ import { Effect, Layer, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { APP_SERVER, AppTools, pastProxies } from '../src/backend/appTools/access.ts'
-import { FOLLOW_UP, followUpTool } from '../src/backend/appTools/followUp.ts'
+import { distance, FOLLOW_UP, followUpTool, timeOf } from '../src/backend/appTools/followUp.ts'
 import { layer as appTools } from '../src/backend/appTools/layer.ts'
 import { type Client, startMcpServer, type ToolResult } from '../src/backend/appTools/mcpServer.ts'
 import { queryOptions } from '../src/backend/claude/config.ts'
@@ -239,6 +239,24 @@ describe('follow_up', () => {
     return Option.getOrThrow(yield* Stream.runHead((yield* FollowUps).all)).map(({ text }) => text)
   })
 
+  it('takes a time or minutes from now', () => {
+    const now = new Date('2026-12-24T19:37:20').getTime()
+    const at = new Date('2026-12-24T22:37').getTime()
+    expect(timeOf({ at: '2026-12-24T22:37' }, now)).toBe(at)
+    expect(timeOf({ minutes: 180 }, now)).toBe(at + 20_000)
+    expect(timeOf({ at: '', minutes: 1 }, now)).toBe(now + 60_000)
+    for (const input of [{}, { at: '2026-12-24' }, { minutes: 0 }, { minutes: 1e99 }, { minutes: '5' }])
+      expect(timeOf(input, now)).toMatch(/^Error: give minutes from now/)
+    expect(timeOf({ at: '2026-12-24T22:37', minutes: 5 }, now)).toBe('Error: give at or minutes, not both.')
+    expect(timeOf({ at: '2026-12-24T19:00' }, now)).toBe('Error: that has passed. It is 2026-12-24T19:37 now.')
+  })
+  it('says how long that is', () => {
+    const minutes = [0.2, 59, 60, 179.8, 200, 47 * 60, 49 * 60, 6.4 * 24 * 60]
+    expect(minutes.map((some) => distance(some * 60_000))).toEqual([
+      ...['1 min', '59 min', '1 h', '3 h', '3 h 20 min', '47 h', '2 days', '6 days'],
+    ])
+  })
+
   effectIt.live('is asked for by the app itself, also with full access', () =>
     Effect.gen(function* () {
       const dir = yield* folder
@@ -273,6 +291,9 @@ describe('follow_up', () => {
         yield* ask('remind 2099-12-30T09:30 Another', { _tag: 'Refusal', because: 'At 10, please.' })
         assert.deepStrictEqual(yield* kept, ['Look at the run'])
         assert.include(yield* lastSaid(id), 'said: At 10, please.')
+
+        const inThreeHours = yield* ask('remind 180 Look again', 'decline')
+        assert.match(inThreeHours.title, /^Follow up .* \(in 3 h\)\?$/)
 
         yield* threads.setPermission(id, 'ask')
         const third = yield* ask('remind 2099-12-30T09:30 Another', 'accept')
@@ -342,8 +363,8 @@ describe('follow_up', () => {
         const { id: projectId } = yield* threads.addProject(dir)
         const { id } = yield* threads.createThread(projectId)
         for (const [text, error] of [
-          ['remind 2099-12-31 Look', 'has to be like'],
-          ['remind soon Look', 'has to be like'],
+          ['remind 2099-12-31 Look', 'give minutes from now'],
+          ['remind soon Look', 'give minutes from now'],
           ['remind 2099-12-31T09:30', 'message is empty'],
           ['remind 2020-12-31T09:30 Look', 'has passed'],
         ] as const) {
