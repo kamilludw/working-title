@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Layer, Stream } from 'effect'
+import { Deferred, Duration, Effect, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Continuations } from '../src/backend/Continuations.ts'
@@ -37,6 +37,15 @@ const folder = Effect.acquireRelease(
   Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'follow-ups-')))),
   (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
 )
+/** In small steps: looking at files takes real time, which the clock of the test would run ahead of. */
+const pass = Effect.fnUntraced(function* (time: Duration.Input) {
+  const all = Duration.toMillis(time)
+  const step = Math.max(5_000, all / 200)
+  for (let left = all; left > 0; left -= step) {
+    yield* TestClock.adjust(Math.min(step, left))
+    yield* Effect.promise(() => new Promise((done) => setTimeout(done, 5)))
+  }
+})
 const waiting = Effect.gen(function* () {
   const [all] = yield* Stream.runCollect(Stream.take((yield* FollowUps).all, 1))
   return all?.map(({ text }) => text)
@@ -77,10 +86,10 @@ describe('FollowUps', () => {
         yield* followUps.save({ ...followUp, text: 'first idea' })
         yield* followUps.save(followUp)
         yield* threads.archive(id, true)
-        yield* TestClock.adjust('89 minutes')
+        yield* pass('89 minutes')
         assert.deepStrictEqual(yield* waiting, ['and now?'])
         assert.deepStrictEqual(yield* said(id), [])
-        yield* TestClock.adjust('2 minutes')
+        yield* pass('2 minutes')
         assert.deepStrictEqual(yield* said(id), [
           '(This follow-up runs with Edit files instead of Full access, as nobody may be watching.)',
           'and now?',
@@ -105,11 +114,11 @@ describe('FollowUps', () => {
         yield* followUps.save({ threadId: id, text: 'and now?', at: at('2026-12-23T09:30') })
         yield* followUps.save({ threadId: other, text: 'gone', at: at('2026-12-23T09:30') })
         yield* threads.deleteThread(other)
-        yield* TestClock.adjust('2 hours')
+        yield* pass('2 hours')
         assert.deepStrictEqual(yield* said(id), ['wait'])
         assert.deepStrictEqual(yield* waiting, ['and now?'])
         yield* threads.interrupt(id)
-        yield* TestClock.adjust('1 minute')
+        yield* pass('1 minute')
         assert.deepStrictEqual(yield* said(id), ['wait', 'and now?'])
         // What waits for the user since Stop still does.
         yield* until(id, 'Idle')
@@ -138,7 +147,7 @@ describe('FollowUps', () => {
       if (!soon || !late) return assert.fail('no chats')
       yield* TestClock.setTime(at('2026-12-24T10:00'))
       yield* Effect.gen(function* () {
-        yield* TestClock.adjust('1 minute')
+        yield* pass('1 minute')
         assert.deepStrictEqual(yield* said(soon), ['just missed'])
         const [notice] = yield* said(late)
         assert.match(
@@ -168,7 +177,7 @@ describe('FollowUps', () => {
           yield* until(id, 'Idle')
           yield* followUps.save({ threadId: id, text: 'still there?', at: at('2026-12-23T08:10') })
         }
-        yield* TestClock.adjust('11 minutes')
+        yield* pass('11 minutes')
         assert.deepStrictEqual(yield* said(full), [
           'serve',
           '(This follow-up could not be sent. It runs with Edit files, and changing to that would stop what the agent left running.\n\nstill there?)',
@@ -204,13 +213,13 @@ describe('FollowUps', () => {
         yield* TestClock.setTime(next.at - 1_000)
         assert.lengthOf((yield* threads.findThread(id)).queue, 1)
         assert.deepStrictEqual(yield* waiting, ['and now?', 'and here?'])
-        yield* TestClock.adjust('10 seconds')
+        yield* pass('10 seconds')
         yield* until(id, 'Idle')
-        yield* TestClock.adjust('30 seconds')
+        yield* pass('30 seconds')
         assert.deepStrictEqual((yield* said(id)).slice(-2), [GO_ON.text, 'and now?'])
         // Nothing goes on by itself in the archive.
         assert.deepStrictEqual(yield* waiting, ['and here?'])
-        yield* TestClock.adjust('1 minute')
+        yield* pass('1 minute')
         assert.strictEqual((yield* said(archived)).at(-1), 'and here?')
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
@@ -232,9 +241,9 @@ describe('FollowUps', () => {
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
       yield* TestClock.setTime(now + 10_800_000)
       yield* Effect.gen(function* () {
-        yield* TestClock.adjust('10 seconds')
+        yield* pass('10 seconds')
         yield* until(id, 'Idle')
-        yield* TestClock.adjust('30 seconds')
+        yield* pass('30 seconds')
         assert.deepStrictEqual((yield* said(id)).slice(-2), [GO_ON.text, 'and now?'])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
@@ -259,11 +268,11 @@ describe('FollowUps', () => {
         )
         for (const threadId of [id, failing, other])
           yield* followUps.save({ threadId, text: 'and now?', at: at('2026-12-23T08:10') })
-        yield* TestClock.adjust('11 minutes')
+        yield* pass('11 minutes')
         assert.deepStrictEqual(yield* said(other), ['and now?'])
         assert.deepStrictEqual(yield* waiting, ['and now?', 'and now?'])
         yield* Deferred.succeed(made, undefined)
-        yield* TestClock.adjust('1 minute')
+        yield* pass('1 minute')
         assert.deepStrictEqual(yield* said(id), ['and now?'])
         assert.deepStrictEqual(yield* said(failing), [
           '(No room.)',
@@ -273,7 +282,7 @@ describe('FollowUps', () => {
 
         // It got one the second time.
         yield* threads.prepareWorktree(lucky, new Rejected({ message: 'No room.' }))
-        yield* TestClock.adjust('1 minute')
+        yield* pass('1 minute')
         yield* threads.prepareWorktree(lucky, Effect.succeed({ worktree, notices: [] }))
         yield* followUps.save({ threadId: lucky, text: 'and then?', at: at('2026-12-23T09:00') })
         yield* TestClock.setTime(at('2026-12-23T09:01'))
@@ -297,11 +306,11 @@ describe('FollowUps', () => {
         yield* followUps.save({ ...followUp, text: 'and then?', at: at('2026-12-23T18:00') })
         const refused = yield* Effect.flip(followUps.save({ ...followUp, at: at('2026-12-23T17:59') }))
         assert.match(refused.message, /passed/)
-        yield* TestClock.adjust('14 hours')
+        yield* pass('14 hours')
         assert.deepStrictEqual(yield* waiting, ['and then?'])
         yield* threads.interrupt(id)
         yield* until(id, 'Idle')
-        yield* TestClock.adjust('1 minute')
+        yield* pass('1 minute')
         assert.deepStrictEqual(yield* said(id), ['wait', 'and then?'])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
