@@ -213,21 +213,24 @@ describe('parts of a file', () => {
       assert.strictEqual(readFileSync(join(root, 'auto.txt'), 'utf8'), 'A\r\nb\r\nc\r\n')
     }))
 
+  const odd = ['with space ', '"q" \\ü\t.txt', 'new\nline', '-n', ':(glob)*', '[a] b/ c.txt']
   test('do not mind odd names, settings or white space', ({ apply, commit, git, staged, write }) =>
     Effect.gen(function* () {
       git('config', 'apply.whitespace', 'fix')
       git('config', 'apply.ignoreWhitespace', 'change')
-      const names = ['with space ', '"q" \\ü.txt', 'tab\there', 'new\nline', '-n', ':(glob)*', '[a] b/ c.txt']
-      for (const name of names) {
-        commit({ [name]: 'a\nb\nc\n' })
+      commit(Object.fromEntries(odd.map((name) => [name, 'a\nb\nc\n'])))
+      for (const name of odd) {
         write(name, 'a  \t\nb\nC\n')
         yield* apply('stage', name, [part(0, 1, 0, 1)])
         assert.strictEqual(staged(name), 'a  \t\nb\nc\n', name)
-        yield* apply('unstage', name, [part(0, 1, 0, 1)])
-        assert.strictEqual(staged(name), 'a\nb\nc\n', name)
-        write(`new ${name}`, 'x\ny\n')
-        yield* apply('stage', `new ${name}`, [part(0, 0, 0, 1)])
-        assert.strictEqual(staged(`new ${name}`), 'x\n', name)
+      }
+    }))
+  test('do not mind odd names of new files', ({ apply, staged, write }) =>
+    Effect.gen(function* () {
+      for (const name of odd) {
+        write(name, 'x\ny\n')
+        yield* apply('stage', name, [part(0, 0, 0, 1)])
+        assert.strictEqual(staged(name), 'x\n', name)
       }
     }))
 

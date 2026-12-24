@@ -54,7 +54,11 @@ export const makePartControls = (shown: Shown, latest: () => PartActions | null)
     const how = actions && pick(actions.ways)
     if (!how) return false
     const parts = partsIn(view.state, how)
-    if (parts.length > 0) actions.take(how, parts)
+    if (parts.length === 0) return true
+    actions.take(how, parts)
+    // What is selected would become other lines, and the next press would take those.
+    const { main } = view.state.selection
+    if (!main.empty) view.dispatch({ selection: { anchor: main.from } })
     return true
   }
   const takeSelected = (how: Taking) => run((ways) => ways.find((way) => way === how))
@@ -113,6 +117,7 @@ export const makePartControls = (shown: Shown, latest: () => PartActions | null)
         '&.cm-focused .cm-activeLine': { boxShadow: 'inset 2px 0 var(--accent)' },
         '.cm-deletedChunk .cm-chunkButtons': {
           display: 'flex',
+          gap: '4px',
           insetInlineEnd: '4px',
           zIndex: '1',
           font: '12px system-ui, sans-serif',
@@ -123,11 +128,9 @@ export const makePartControls = (shown: Shown, latest: () => PartActions | null)
           cursor: 'default',
           backgroundColor: 'var(--bg)',
           border: '1px solid var(--line)',
+          borderRadius: '4px',
+          margin: '0',
         },
-        '.cm-chunkButtons button:first-of-type': { borderRadius: '4px 0 0 4px' },
-        '.cm-chunkButtons button:last-of-type': { borderRadius: '0 4px 4px 0' },
-        '.cm-chunkButtons button:only-of-type': { borderRadius: '4px' },
-        '.cm-chunkButtons button + button': { borderLeft: '0' },
         '.cm-chunkButtons button:hover': { color: 'var(--text)', backgroundColor: 'var(--panel)' },
         '.cm-chunkButtons svg': { width: '12px', height: '12px' },
       }),
