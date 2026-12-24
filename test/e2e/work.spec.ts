@@ -107,20 +107,7 @@ test('a port for each worktree, for its terminals, setup and agent', async ({ he
   await expect(terminal).toContainText(`${port} ${port}`)
   await expect(terminal).toContainText(`at-${port}`)
 
-  // The server at its own port, and not another one that runs there too.
-  hearthside.write(
-    '../serve.cjs',
-    `const http = require('node:http')
-for (const port of [Number(process.env.PORT) + 1, 0]) http.createServer((_, answer) => answer.end('hi')).listen(port, '127.0.0.1')`,
-  )
-  await terminal.getByRole('textbox').pressSequentially(`'${process.execPath}' ../serve.cjs\n`)
-  await hearthside.panel('Preview')
-  await expect(page.getByRole('complementary', { name: 'Preview' }).getByLabel('Address')).toHaveValue(
-    `localhost:${port + 1}`,
-  )
-
   // In the project's own folder nothing changes, and neither does it elsewhere without the switch.
-  await hearthside.panel('Preview')
   await openProject(hearthside)
   await expect(rows).toHaveCount(2)
   await page.getByRole('switch', { name: '10 for each worktree' }).click()

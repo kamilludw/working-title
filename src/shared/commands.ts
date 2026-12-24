@@ -1,5 +1,3 @@
-import { isShortcut, type KeyPress } from './shortcuts.ts'
-
 interface Known {
   readonly title: string
   /** Unless the user chose others. As a Mac shows them: `⌘⇧F`, held keys in the order ⌃⌘⇧⌥. Letters are capitals. */
@@ -50,8 +48,6 @@ const GROUPS = {
     'panel-changes': { title: 'Show Changes', keys: '⌘⇧G' },
     'panel-files': { title: 'Show Files', keys: '⌘⇧E' },
     'panel-pullRequest': { title: 'Show Pull request', keys: '⌘⇧R' },
-    'panel-preview': { title: 'Show Preview', keys: '⌘⇧B' },
-    'reload-preview': { title: 'Reload the preview', keys: '⌘R' },
     terminal: { title: 'Show Terminal', keys: '⌘J' },
     'new-terminal': { title: 'New terminal', keys: '⌘⇧J' },
     'run-command': { title: 'Run a project command' },
@@ -185,7 +181,3 @@ export const problemWith = (id: CommandId, keys: string, shortcuts: Shortcuts): 
   if (/^⌃⇧?[^⌘⌥]$/u.test(keys)) return refused(`The terminal uses ${keys}.`)
   return /[⌘⌃]|F\d/.test(keys) ? null : refused(`${keys} types. Hold ⌘ too.`)
 }
-
-/** Whether these are the keys of a command that works while the preview's page has the focus. */
-export const isForPage = (press: KeyPress, shortcuts: Shortcuts) =>
-  COMMANDS.some(({ group, id }) => group === 'App' && isShortcut(press, shortcuts[id]))

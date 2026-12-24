@@ -1,6 +1,5 @@
 import type { McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk/core'
 import type { Grant, Permission } from '../../shared/domain.ts'
-import { PREVIEW_INTRO, PREVIEW_SERVER, type PreviewAccess } from '../agentPreview/access.ts'
 import type { Env } from '../LoginEnv.ts'
 import type { SharedContext } from '../SharedContext.ts'
 
@@ -33,18 +32,7 @@ export const resolveServers = (servers: SharedContext['mcpServers'], env: Env) =
   return { servers: resolved, notices }
 }
 
-const DAY = 24 * 60 * 60_000
-
 const MODES = { ask: 'default', edit: 'acceptEdits', full: 'bypassPermissions' } as const
-
-/** Like all of these, it reaches Claude over stdin. */
-const previewServer = ({ token, url }: PreviewAccess): McpServerConfig => ({
-  type: 'http',
-  url,
-  headers: { Authorization: `Bearer ${token}` },
-  // The user may take long to answer.
-  timeout: DAY,
-})
 
 export const queryOptions = (input: {
   readonly cwd: string
@@ -55,7 +43,6 @@ export const queryOptions = (input: {
   readonly permission: Permission
   readonly grants: ReadonlyArray<Grant>
   readonly isFork?: boolean
-  readonly preview?: PreviewAccess
 }) =>
   ({
     cwd: input.cwd,
@@ -71,10 +58,10 @@ export const queryOptions = (input: {
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
-      append: [input.context.instructions, input.preview && PREVIEW_INTRO].filter(Boolean).join('\n\n'),
+      append: input.context.instructions,
     },
     additionalDirectories: [input.bridge],
-    mcpServers: { ...input.mcpServers, ...(input.preview && { [PREVIEW_SERVER]: previewServer(input.preview) }) },
+    mcpServers: input.mcpServers,
     // The default puts settings on the command line, which other users of the machine can read.
     settingsDelivery: 'initialize',
     settings: {
@@ -84,8 +71,6 @@ export const queryOptions = (input: {
       permissions: {
         allow: [
           ...[input.context.skillsDir, input.bridge].map((path) => `Read(/${path}/**)`),
-          // The app asks for these itself, as only it knows what an element is called.
-          ...(input.preview ? [`mcp__${PREVIEW_SERVER}`] : []),
           // For every tool that writes files.
           ...(input.grants.includes('memory') ? [`Edit(/${input.context.memoryDir}/**)`] : []),
         ],

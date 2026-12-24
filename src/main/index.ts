@@ -23,7 +23,6 @@ import {
 } from 'electron'
 import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
 import type { Bridge, RemovedWorktree } from '../preload/index.ts'
-import type { PageRequest } from '../shared/agentPage.ts'
 import type { Appearance } from '../shared/appearance.ts'
 import { type Shortcuts, shortcutsWith } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
@@ -33,11 +32,9 @@ import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
 import { acceleratorOf } from '../shared/shortcuts.ts'
-import { makeAgentPages } from './agentPages.ts'
 import { makeAttention } from './attention.ts'
 import { type GitQuestion, wordsFor } from './gitQuestions.ts'
 import icon from './icon.png?asset'
-import { makePreview } from './preview.ts'
 import { makeQuickAsk } from './quickAsk.ts'
 import trayIcon from './trayIcon.png?asset'
 import trayIconDot from './trayIconDot.png?asset'
@@ -86,11 +83,8 @@ const startBackend = () => {
   )
   backend = child
   appendToLog(LOG_FILE, `started ${app.getVersion()}`)
-  child.on('message', async (message: DesktopRequest | PageRequest | ToMain) => {
-    if ('_tag' in message)
-      return message._tag === 'AgentPage' || message._tag === 'CloseAgentPage'
-        ? agentPages.receive(message)
-        : attention.receive(message)
+  child.on('message', async (message: DesktopRequest | ToMain) => {
+    if ('_tag' in message) return attention.receive(message)
     const { action, id, path } = message
     const error = await DESKTOP[action](path).then(
       (error) => error || null,
@@ -101,7 +95,6 @@ const startBackend = () => {
   child.on('exit', (code) => {
     backend = null
     attention.reset()
-    agentPages.closeAll()
     if (quitting) return
     appendToLog(LOG_FILE, `stopped with code ${code}`)
     quickAsk.reset()
@@ -145,8 +138,6 @@ ipcMain.on('shortcuts', (event, next: Shortcuts) => {
   // A menu that is made again closes when it is open.
   if (before !== next.settings) addMenu()
 })
-const preview = makePreview({ window: () => window, isOurs, shortcuts: () => shortcuts })
-const agentPages = makeAgentPages((reply) => backend?.postMessage(reply))
 
 const serveRenderer = async (request: Request) => {
   const { host, pathname } = new URL(request.url)
@@ -352,11 +343,8 @@ const openWindow = () => {
     opened.setFullScreen(false)
   })
   opened.on('closed', () => {
-    preview.close()
     window = null
   })
-  // A page that starts again knows nothing of the preview from before.
-  opened.webContents.on('did-start-loading', preview.close)
 }
 
 ipcMain.on('connect', (event) => {

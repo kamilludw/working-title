@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { Grant, Permission } from '../../shared/domain.ts'
-import { PREVIEW_INTRO, PREVIEW_SERVER, type PreviewAccess } from '../agentPreview/access.ts'
 import { isBasic } from '../LoginEnv.ts'
 import { type McpServer, type SharedContext, withMemory } from '../SharedContext.ts'
 import { type Runtime, runtimeConfig } from './localModels.ts'
@@ -69,22 +68,6 @@ export const translateServers = (servers: SharedContext['mcpServers'], env: Read
   return { config, needs, notices }
 }
 
-/** The variable that Codex finds the token of the app's own server in. */
-const PREVIEW_TOKEN = 'HEARTHSIDE_PREVIEW_TOKEN'
-/** Adds that server to the user's. */
-export const withPreview = <Servers extends Translated>(servers: Servers, preview: PreviewAccess | undefined) => ({
-  ...servers,
-  ...(preview && {
-    config: {
-      ...servers.config,
-      // In seconds: the user may take long to answer.
-      [PREVIEW_SERVER]: { url: preview.url, bearer_token_env_var: PREVIEW_TOKEN, tool_timeout_sec: 86_400 },
-    },
-    needs: [...servers.needs, PREVIEW_TOKEN],
-  }),
-  env: preview ? { [PREVIEW_TOKEN]: preview.token } : {},
-})
-
 /**
  * Codex needs the MCP secrets in its environment, but the commands it runs don't. This replaces any `exclude` list in
  * the user's own Codex config.
@@ -120,18 +103,12 @@ const canWriteOnlyMemory = (permission: Permission, grants: ReadonlyArray<Grant>
  * What Codex has to be told when a session starts. With `memoryOnly` it tells its model that the project can be changed
  * too, which then gives up when that fails, instead of asking. Not in the instructions: those only reach new conversations.
  */
-export const introFor = (
-  memoryDir: string,
-  permission: Permission,
-  grants: ReadonlyArray<Grant>,
-  hasPreview = false,
-) => [
+export const introFor = (memoryDir: string, permission: Permission, grants: ReadonlyArray<Grant>) => [
   ...(canWriteOnlyMemory(permission, grants)
     ? [
         `<permissions>\nOnly the shared memory in ${memoryDir} can be changed without approval. The current folder is read-only: to change anything in it, request approval, as with any other folder.\n</permissions>`,
       ]
     : []),
-  ...(hasPreview ? [`<preview>\n${PREVIEW_INTRO}\n</preview>`] : []),
 ]
 
 /** What a session has to know about its own parameters. */

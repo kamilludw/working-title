@@ -10,7 +10,6 @@ import { IconButton } from './Icon.tsx'
 import { PortsSwitch } from './Ports.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
-import { AgentsSwitch } from './preview/AgentsSwitch.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { Schedules } from './Schedules.tsx'
 import { MemoryNotes } from './SharedContext.tsx'
@@ -150,9 +149,6 @@ export const ProjectView = (props: {
                   </ul>
                 </>
               )}
-            </Row>
-            <Row name="Preview">
-              <AgentsSwitch projectId={project.id} />
             </Row>
           </Group>
           <Group name="Chats">

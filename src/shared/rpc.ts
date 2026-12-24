@@ -26,7 +26,6 @@ import {
   Workspace,
 } from './domain.ts'
 import { Rejected } from './rejected.ts'
-import { AgentPreviewRpc } from './rpc/agentPreview.ts'
 import { AttentionRpc } from './rpc/attention.ts'
 import { BranchRpc } from './rpc/branches.ts'
 import { BringInRpc } from './rpc/bringIn.ts'
@@ -148,5 +147,4 @@ export const BackendRpc = RpcGroup.make(
   BringInRpc,
   TicketsRpc,
   ReportRpc,
-  AgentPreviewRpc,
 )

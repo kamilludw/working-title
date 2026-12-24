@@ -10,7 +10,6 @@ import {
   type Obstacle,
   type TokenUse,
 } from '../../shared/domain.ts'
-import { PREVIEW_SERVER } from '../agentPreview/access.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import type { Incoming, Reply } from './AppServer.ts'
 import { bare } from './command.ts'
@@ -168,19 +167,14 @@ export const translateNotification = (method: string, params: unknown): Provider
       })
     case 'item/started':
     case 'item/completed':
-      return when(ItemEvent, params, ({ item, turnId }) =>
-        // The app shows by itself what it does in the preview.
-        item.type === 'mcpToolCall' && item.server === PREVIEW_SERVER
-          ? null
-          : {
-              _tag: 'ItemUpdated',
-              item: {
-                id: itemId(turnId, item.id),
-                status: method === 'item/started' ? 'running' : 'status' in item ? statusOf(item.status) : 'completed',
-                content: contentOf(item),
-              },
-            },
-      )
+      return when(ItemEvent, params, ({ item, turnId }) => ({
+        _tag: 'ItemUpdated',
+        item: {
+          id: itemId(turnId, item.id),
+          status: method === 'item/started' ? 'running' : 'status' in item ? statusOf(item.status) : 'completed',
+          content: contentOf(item),
+        },
+      }))
     case 'item/agentMessage/delta':
     case 'item/plan/delta':
     case 'item/reasoning/summaryTextDelta':

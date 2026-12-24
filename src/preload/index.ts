@@ -6,8 +6,6 @@ import type { Shortcuts } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import type { General, QuickAskKeys } from '../shared/general.ts'
 import type { ItemAction } from '../shared/menu.ts'
-import type { PickedElement, PreviewAction, PreviewPlace, PreviewState } from '../shared/preview.ts'
-import type { KeyPress } from '../shared/shortcuts.ts'
 
 /** Where the last right-click was, or what stands for it with the keyboard. */
 let clicked = { x: 0, y: 0 }
@@ -116,24 +114,8 @@ const bridge = {
   /** What to do with a file's unsaved text before it is closed. */
   confirmCloseFile: (name: string): Promise<'save' | 'discard' | 'cancel'> =>
     ipcRenderer.invoke('confirm-close-file', name),
-  /** The keys of the app's commands, for the menu and for while the preview's page has the focus. */
+  /** The keys of the app's commands, for the menu. */
   setShortcuts: (shortcuts: Shortcuts): void => ipcRenderer.send('shortcuts', shortcuts),
-  /** The page of a dev server, that the main process shows over ours. */
-  preview: {
-    /** `visit` comes back in what `onState` hears about it. */
-    open: (visit: string, url: string): Promise<void> => ipcRenderer.invoke('preview-open', visit, url),
-    /** Shows it there. */
-    place: (place: PreviewPlace): Promise<void> => ipcRenderer.invoke('preview-place', place),
-    /** Hides it until it is placed again. Resolves to a picture of it, as a `data:` URL. */
-    cover: (): Promise<string | null> => ipcRenderer.invoke('preview-cover'),
-    do: (action: PreviewAction): Promise<void> => ipcRenderer.invoke('preview-do', action),
-    /** Resolves when the user has clicked an element, or to null when they stopped. */
-    pick: (): Promise<PickedElement | null> => ipcRenderer.invoke('preview-pick'),
-    /** A PNG of what is visible. */
-    screenshot: (): Promise<Uint8Array<ArrayBuffer> | null> => ipcRenderer.invoke('preview-screenshot'),
-    onState: listenTo<[PreviewState]>('preview-state'),
-    onKey: listenTo<[KeyPress]>('preview-key'),
-  },
   /** The backend connection arrives as a window message, because the bridge can't pass ports. */
   connect: () => ipcRenderer.send('connect'),
 }

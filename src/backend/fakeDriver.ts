@@ -16,13 +16,12 @@ import {
   UNSET,
 } from '../shared/domain.ts'
 import type { Conversation } from '../shared/rpc/bringIn.ts'
-import type { PreviewAccess } from './agentPreview/access.ts'
 import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `ask` has questions (`ask otherwise` other ones with the same ids), `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
- * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `use look {}` calls a tool of the preview and says what came back, `busy` into a service that is, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
+ * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent.
  */
@@ -116,7 +115,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       { period: 'Week', model: 'Fable', percent: 95, resetsAt: null },
     ])
   },
-  start: ({ cwd, env, grants, permission, preview, resume }) =>
+  start: ({ cwd, env, grants, permission, resume }) =>
     Effect.gen(function* () {
       const scope = yield* Effect.scope
       const events = yield* Queue.make<ProviderEvent, ProviderError>()
@@ -182,19 +181,6 @@ const driver = (provider: Provider): ProviderDriver => ({
                 return yield* finish(JSON.stringify({ ...settings, permission, grants }))
               case 'port':
                 return yield* finish(`On port ${env?.PORT ?? 'of its choice'}`)
-              case 'use': {
-                if (!preview) return yield* finish('There is no preview.')
-                const [, name, input = '{}'] = /^use (\S+) ?(.*)$/s.exec(message) ?? []
-                const call = callPreview(preview, 'tools/call', { name, arguments: JSON.parse(input) })
-                yield* Effect.forkIn(
-                  Effect.flatMap(
-                    Effect.promise((signal) => call(signal).catch(String)),
-                    (result) => finish(typeof result === 'string' ? result : said(result)),
-                  ),
-                  scope,
-                )
-                return
-              }
               case 'write':
                 writeFileSync(join(cwd, message.split(' ')[1] ?? ''), message)
                 return yield* finish(`Wrote it. ${before.join(' ')}`)
@@ -289,33 +275,6 @@ const driver = (provider: Provider): ProviderDriver => ({
       } satisfies Session
     }),
 })
-
-interface Told {
-  readonly content: ReadonlyArray<{ readonly type: string; readonly text?: string; readonly data?: string }>
-  readonly isError: boolean
-}
-const said = ({ content, isError }: Told) =>
-  [
-    isError ? 'Error:' : 'Got:',
-    ...content.map(({ data, text }) => text ?? `[picture of ${data?.length} characters]`),
-  ].join('\n')
-/** As an agent's MCP client does it. */
-const callPreview =
-  ({ token, url }: PreviewAccess, method: string, params: object) =>
-  async (signal: AbortSignal): Promise<Told> => {
-    const response = await fetch(url, {
-      method: 'POST',
-      signal,
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    })
-    const [, data = '{}'] = /^data: (.*"result".*)$/m.exec(await response.text()) ?? []
-    return JSON.parse(data).result
-  }
 
 const QUESTIONS: ReadonlyArray<Question> = [
   {

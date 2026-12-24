@@ -108,7 +108,7 @@ describe('ports of worktrees', () => {
       yield* ports.setOn(shop, true)
       const a = yield* ports.portOf(shop, folder('a'))
       while (told < 3) yield* Effect.sleep(1)
-      // The preview asks every two seconds, also in the project's own folder.
+      // Asked again and again, also in the project's own folder.
       for (let time = 0; time < 5; time++) {
         assert.isNull(yield* ports.portOf(shop, join(dir, 'shop')))
         yield* ports.give(shop, [folder('a')])

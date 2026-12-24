@@ -4,7 +4,6 @@ import { type ILink, type ITheme, Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { Effect, Exit, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
-import { localAddress } from '../../shared/preview.ts'
 import type { TerminalEvent, TerminalId } from '../../shared/rpc/terminal.ts'
 import { isShortcut } from '../../shared/shortcuts.ts'
 import type { Call } from '../backend.ts'
@@ -99,17 +98,8 @@ export const likelySize = () =>
     rows: Math.max(5, Math.floor((innerHeight * 0.35) / 16)),
   }
 
-const makeView = (
-  terminalId: TerminalId,
-  place: Place,
-  run: Run,
-  openPreview: (address: string) => void,
-): TerminalView => {
-  const openLink = (event: MouseEvent, url: string) => {
-    const local = event.metaKey ? null : localAddress(url)
-    if (local === null) window.open(url)
-    else openPreview(local)
-  }
+const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView => {
+  const openLink = (_: MouseEvent, url: string) => void window.open(url)
   const element = document.createElement('div')
   element.className = 'size-full'
   element.dataset.ownKeys = OWN_KEYS
@@ -270,9 +260,8 @@ const makeView = (
   }
 }
 
-/** `openPreview` gets the links to servers on this computer, unless ⌘ is held. */
-export const viewOf = (terminalId: TerminalId, place: Place, run: Run, openPreview: (address: string) => void) => {
-  const view = views.get(terminalId) ?? makeView(terminalId, place, run, openPreview)
+export const viewOf = (terminalId: TerminalId, place: Place, run: Run) => {
+  const view = views.get(terminalId) ?? makeView(terminalId, place, run)
   views.set(terminalId, view)
   return view
 }

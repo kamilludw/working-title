@@ -6,7 +6,6 @@ import { ChangesPanel } from './ChangesPanel.tsx'
 import { useAppCommands, withKeys } from './commands.ts'
 import { FilesPanel } from './FilesPanel.tsx'
 import { IconButton, type IconName } from './Icon.tsx'
-import { PreviewPanel } from './PreviewPanel.tsx'
 import { PullRequestPanel } from './PullRequestPanel.tsx'
 import { useToggleTerminal } from './terminal/state.ts'
 import { type PanelId, panelAtom, terminalAtom, wideAtom } from './ui.ts'
@@ -20,7 +19,6 @@ const PANELS: Readonly<Record<PanelId, Panel>> = {
   changes: { name: 'Changes', icon: 'diff', View: ChangesPanel },
   files: { name: 'Files', icon: 'files', View: FilesPanel },
   pullRequest: { name: 'Pull request', icon: 'pullRequest', View: PullRequestPanel },
-  preview: { name: 'Preview', icon: 'globe', View: PreviewPanel },
 }
 const ALL = Object.entries(PANELS) as ReadonlyArray<[PanelId, Panel]>
 
@@ -60,8 +58,9 @@ export const PanelButtons = () => {
 export const Panel = ({ place }: { readonly place: Place }) => {
   const [panel, setPanel] = useAtom(panelAtom)
   const [wide, setWide] = useAtom(wideAtom)
-  if (panel === null) return null
-  const { name, View } = PANELS[panel]
+  const shown = panel === null ? undefined : PANELS[panel]
+  if (!shown) return null
+  const { name, View } = shown
   return (
     <aside
       data-area

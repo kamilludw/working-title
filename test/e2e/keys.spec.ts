@@ -246,7 +246,7 @@ test('every control has a name for screen readers', async ({ hearthside }) => {
   const check = async (where: string) => expect(await nameless(), where).toEqual([])
 
   await check('chat')
-  for (const panel of ['Changes', 'Files', 'Pull request', 'Preview']) {
+  for (const panel of ['Changes', 'Files', 'Pull request']) {
     await hearthside.panel(panel)
     await expect(page.getByRole('complementary', { name: panel })).toBeVisible()
     await check(panel)

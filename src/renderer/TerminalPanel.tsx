@@ -8,7 +8,6 @@ import type { Command, Terminal, TerminalId } from '../shared/rpc/terminal.ts'
 import { walkTabs } from './arrows.ts'
 import { withKeys } from './commands.ts'
 import { Icon, IconButton } from './Icon.tsx'
-import { useOpenPreview } from './preview/state.ts'
 import { addToDraft } from './review.ts'
 import {
   activeAtom,
@@ -128,8 +127,7 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
     ? result.value.filter((one) => one.place.projectId === place.projectId && one.place.threadId === place.threadId)
     : []
   const active = terminals.find(({ id }) => id === activeId) ?? terminals.at(-1)
-  const openPreview = useOpenPreview(place)
-  const view = active && viewOf(active.id, place, run, openPreview)
+  const view = active && viewOf(active.id, place, run)
 
   // Unless the user is typing somewhere else.
   useEffect(

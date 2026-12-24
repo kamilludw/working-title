@@ -6,7 +6,7 @@ import { saved } from './saved.ts'
 
 export { saved }
 
-export type PanelId = 'changes' | 'files' | 'pullRequest' | 'preview'
+export type PanelId = 'changes' | 'files' | 'pullRequest'
 
 /** The thread or project that fills the window. It may have been deleted. */
 export const openedAtom = saved<ThreadId | ProjectId | null>('opened', null)

@@ -179,7 +179,7 @@ describe('shortcuts', () => {
   })
 
   it('says why keys can’t be had', () => {
-    const why = (id: 'pin' | 'take-part' | 'terminal' | 'reload-preview', keys: string) => {
+    const why = (id: 'pin' | 'take-part' | 'terminal', keys: string) => {
       const problem = problemWith(id, keys, shortcutsWith({}))
       return problem?._tag === 'Taken' ? problem.by : (problem?.why ?? null)
     }
@@ -189,7 +189,7 @@ describe('shortcuts', () => {
     assert.isNull(why('take-part', 'X'))
     assert.isNull(why('take-part', '⌘⇧Y'))
     assert.isNull(why('terminal', '⌘J'))
-    assert.isNull(why('reload-preview', '⌘R'))
+    assert.strictEqual(why('pin', '⌘R'), 'The menu uses ⌘R.')
     assert.strictEqual(why('pin', '⌘J'), 'terminal')
     assert.strictEqual(why('pin', '⌘Q'), 'macOS uses ⌘Q.')
     for (const keys of ['⌘←', '⌥⌫', '⌘⏎', '⌘⇧↑', '⏎', '⇧⇥', '⌘⇧Space', '⌘⇧Q', '⌘⇧⌥Q', '⌘F5'])

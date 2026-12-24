@@ -44,14 +44,14 @@ const belongsToFocus = (event: KeyboardEvent) => {
   return ownKeys === 'all' || ownKeys?.split(' ').some((keys) => isShortcut(event, keys))
 }
 
-/** Runs the command that belongs to a shortcut, wherever the focus is, also in the preview's page. */
+/** Runs the command that belongs to a shortcut, wherever the focus is. */
 export const useShortcuts = (): Shortcuts => {
   const preferences = useAtomValue(preferencesAtom)
   const { changed } = AsyncResult.getOrElse(preferences, () => DEFAULT_PREFERENCES).shortcuts
   const current = useMemo(() => shortcutsWith(changed), [changed])
   // Not in an effect: what is drawn next reads it.
   shortcuts = current
-  // For the menu, and for the preview's page.
+  // For the menu.
   useEffect(() => window.bridge.setShortcuts(current), [current])
 
   useEffect(() => {
@@ -65,13 +65,7 @@ export const useShortcuts = (): Shortcuts => {
       command.run()
     }
     window.addEventListener('keydown', onKeyDown, true)
-    const forget = window.bridge.preview.onKey((press) =>
-      window.dispatchEvent(new KeyboardEvent('keydown', { ...press, cancelable: true })),
-    )
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, true)
-      forget()
-    }
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [])
   return current
 }
