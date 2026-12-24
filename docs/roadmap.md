@@ -33,7 +33,6 @@ Known limits
 - When a refused answer is retried on another model, a notice says so but the refused text stays.
 
 Still to do
-- Shared memory: what happens when two agents write `MEMORY.md` at once.
 - Signed, notarised build; updates.
 
 Not doing

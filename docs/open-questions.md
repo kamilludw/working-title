@@ -2,15 +2,14 @@
 
 ## Needs your decision
 1. **OSS or closed / paid?** Codex ChatGPT login via app-server is OK for local/OSS apps only; paid/hosted needs SIWC interest form. Commercial distribution with Claude subscription login → ask Anthropic first. Affects licence choice.
-2. **Provider strategy.** Native Claude + Codex drivers (proposed) vs ACP-only (less code, fewer features, adapter lag).
-3. **Local models scope.** Codex `--oss` only (Ollama, LM Studio) in v1, or also ACP/OpenCode for llama.cpp/vLLM? Experimental Claude Code → local toggle (unsupported by Anthropic)?
-4. **Platforms.** macOS-only v1? Linux needs node-pty source build; Windows signing and WSL unresearched; Windows symlinks (skills bridge) need Admin/Developer Mode.
-5. **Name and branding.** No "Claude", "Claude Code", "Codex", "T3" marks in product name. Provider picker: "Claude Agent".
-6. **Worktree default** on (proposed) or off (Claude desktop default)?
-7. **Memory concurrency.** Backend rebuilds `MEMORY.md` from topic files at turn end (proposed) vs file lock vs single-writer MCP tool.
+2. **Local models scope.** Codex `--oss` with Ollama and LM Studio is built. Also ACP/OpenCode for llama.cpp/vLLM?
+3. **Platforms.** macOS only so far. Linux needs node-pty source build; Windows signing and WSL unresearched; Windows symlinks (skills bridge) need Admin/Developer Mode.
+4. **Worktree default.** Off now, as in the Claude desktop app.
+5. **Notarised build.** Needs a paid Apple developer account. Without one the app only opens on the Mac that built it.
 
 ## To verify (spike)
-- Codex saves memories unprompted (it does when asked: [spike](research/spike.md)); concurrent `MEMORY.md` writes.
+- Codex saves memories unprompted (it does when asked: [spike](research/spike.md)).
+- Concurrent `MEMORY.md` writes: tried once, two Claude and two Codex chats within 7 seconds, and nothing was lost. Nothing guards it, though.
 - Agent SDK 0.3.354 against a `claude` older or newer than 2.1.354, the only one tested.
 - SDK sessions counted as "background" (memory toggle can't re-enable) (unverified).
 - SDK-injected `mcpServers` vs file-config precedence on same name (unverified).
