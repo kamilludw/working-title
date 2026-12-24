@@ -26,12 +26,25 @@ export const limitNear = (
 /** The agent's clock may be a little behind, and too early would only fail again. */
 export const continuesAt = (resetsAt: number) => resetsAt + 60_000
 
-/** What keeps a thread from going on. Null once there is a newer message. */
-export const obstacleIn = (items: ReadonlyArray<Item>): Obstacle | null => {
+/** Why the last turn failed. Null once there is a newer message. */
+const failureIn = (items: ReadonlyArray<Item>) => {
   const last = items.findLast(
     ({ content, status }) => content._tag === 'UserMessage' || (content._tag === 'Notice' && status === 'failed'),
   )
-  return last?.content._tag === 'Notice' ? (last.content.obstacle ?? null) : null
+  return last?.content._tag === 'Notice' ? last.content : null
+}
+
+/** What keeps a thread from going on. */
+export const obstacleIn = (items: ReadonlyArray<Item>): Obstacle | null => failureIn(items)?.obstacle ?? null
+
+/** The user's message that a failure kept from the agent. Not with an obstacle, which has its own ways to go on. */
+export const unsentIn = (items: ReadonlyArray<Item>): Message | null => {
+  const failure = failureIn(items)
+  if (!failure || failure.obstacle) return null
+  const last = items.findLast(({ content }) => content._tag === 'UserMessage')
+  // Once the agent has a message it is completed.
+  if (last?.status !== 'interrupted' || last.content._tag !== 'UserMessage' || last.content.by) return null
+  return { text: last.content.text, images: last.content.images ?? [] }
 }
 
 export const GO_ON: Message = { text: 'Go on where you stopped.', images: [] }

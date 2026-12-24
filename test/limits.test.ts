@@ -19,6 +19,7 @@ import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import {
   AccountId,
+  ImageId,
   type Item,
   type ItemContent,
   ItemId,
@@ -29,7 +30,7 @@ import {
   UNSET,
   type UsageLimit,
 } from '../src/shared/domain.ts'
-import { continuesAt, GO_ON, limitNear, limitReached, obstacleIn, takeOver } from '../src/shared/limits.ts'
+import { continuesAt, GO_ON, limitNear, limitReached, obstacleIn, takeOver, unsentIn } from '../src/shared/limits.ts'
 import { dayOf, lastDays, totalOf, usedSince } from '../src/shared/usage.ts'
 
 const HOUR = 3_600_000
@@ -230,6 +231,22 @@ describe('limits', () => {
     assert.deepEqual(obstacleIn([said('a'), busy, item({ _tag: 'Notice', text: 'Restored' })]), { _tag: 'Busy' })
     assert.isNull(obstacleIn([said('a'), busy, said('b')]))
     assert.isNull(obstacleIn([said('a'), busy, said('b'), item({ _tag: 'Notice', text: 'other' }, 'failed')]))
+  })
+  it('leave a message that never reached the agent to be sent again', () => {
+    const image = ImageId.make(`${'0'.repeat(36)}.png`)
+    const failed = item({ _tag: 'Notice', text: 'The agent could not start.' }, 'failed')
+    const lost = item({ _tag: 'UserMessage', text: 'a', images: [image] }, 'interrupted')
+    const message = { text: 'a', images: [image] }
+    assert.deepEqual(unsentIn([said('b'), lost, failed]), message)
+    assert.deepEqual(unsentIn([lost, failed, item({ _tag: 'Notice', text: 'Restored' })]), message)
+    assert.isNull(unsentIn([said('a'), failed]), 'the agent had it')
+    assert.isNull(unsentIn([lost]), 'the user stopped it')
+    assert.isNull(unsentIn([failed]), 'only a worktree failed')
+    assert.isNull(unsentIn([lost, failed, said('b')]), 'there is a newer one')
+    const busy = item({ _tag: 'Notice', text: 'x', obstacle: { _tag: 'Busy' } }, 'failed')
+    assert.isNull(unsentIn([lost, busy]), 'that has a card of its own')
+    const byApp = item({ _tag: 'UserMessage', text: 'a', by: 'check' }, 'interrupted')
+    assert.isNull(unsentIn([byApp, failed]), 'the app sent it')
   })
   it('make another agent go on, with the messages themselves when nothing was done', () => {
     const answered = [said('a'), item({ _tag: 'AgentMessage', text: 'b' }), said('c')]

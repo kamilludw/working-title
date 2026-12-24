@@ -17,7 +17,7 @@ import {
   type Thread,
   type ThreadId,
 } from '../shared/domain.ts'
-import { GO_ON, obstacleIn, takeOver } from '../shared/limits.ts'
+import { GO_ON, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { progressOf } from './amounts.ts'
@@ -234,6 +234,7 @@ export const ThreadView = ({
   const items = transcript?.items ?? []
   // After a switch it is no longer about this account.
   const obstacle = !active && thread.providerThreadOf === thread.account ? obstacleIn(items) : null
+  const unsent = active ? null : unsentIn(items)
   const isPlanAbove =
     active && steps?.status === 'running' && steps.content._tag === 'Plan' && steps.content.steps.length > 0
   const isLimitTold = obstacle?._tag === 'Limit' && obstacle.resetsAt !== null
@@ -325,6 +326,13 @@ export const ThreadView = ({
             onWait={() => void thenFocus(call((client) => client('ContinueAfterLimit', { threadId })))}
             onSwitch={(account, settings) => void thenFocus(continueWith(account, settings))}
           />
+        )}
+        {unsent && (
+          <div>
+            <button type="button" className={CARD_BUTTON} onClick={() => void thenFocus(send(unsent, false))}>
+              Try again
+            </button>
+          </div>
         )}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
           <p role="status" className="text-muted">

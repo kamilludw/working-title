@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test } from './harness.ts'
 
@@ -83,6 +85,21 @@ test('try again when the service is busy', async ({ hearthside }) => {
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(hearthside.transcript()).toContainText('Echo: Go on where you stopped.')
   await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden()
+})
+
+test('try again when the agent did not start', async ({ hearthside }) => {
+  const { page } = hearthside
+  const again = page.getByRole('button', { name: 'Try again' })
+  const broken = join(hearthside.home, 'no-agent')
+  writeFileSync(broken, '')
+  await hearthside.send('hello there')
+  await expect(hearthside.transcript()).toContainText('The fake agent did not start.')
+  await expect(again).toBeVisible()
+  rmSync(broken)
+  await again.press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: hello there')
+  await expect(again).toBeHidden()
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
 })
 
 test('warn when little of the plan is left', async ({ hearthside }) => {
