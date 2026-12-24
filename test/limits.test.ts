@@ -85,6 +85,9 @@ describe('what Claude says about a failed turn', () => {
     assert.deepEqual(obstacle(allowed, ...failed('rate_limit', text)), { _tag: 'Busy' })
     assert.deepEqual(obstacle(...failed('overloaded')), { _tag: 'Busy' })
     assert.deepEqual(obstacle(...failed('unknown', 'x', { api_error_status: 503 })), { _tag: 'Busy' })
+    // As without a network.
+    const offline = { api_error_status: null, api_error: 'connection_failed' }
+    assert.deepEqual(obstacle(...failed('unknown', 'Connection refused', offline)), { _tag: 'Busy' })
   })
   it('does not blame a used up plan while extra usage pays', () => {
     const paid = limits({ status: 'rejected', rateLimitType: 'five_hour', resetsAt, isUsingOverage: true })
