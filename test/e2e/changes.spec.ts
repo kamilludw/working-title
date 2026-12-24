@@ -493,3 +493,57 @@ test('a waiting comment leads to its file in a low window too', async ({ hearths
     .click()
   await expect(list).toBeInViewport({ ratio: 0.9 })
 })
+
+test('the buttons on a change cover none of its words', async ({ hearthside }) => {
+  const { page } = hearthside
+  const long = (word: string) =>
+    `export const ${word} = [${Array.from({ length: 60 }, (_, n) => `'${word}${n}'`).join(', ')}]`
+  const [first, last, old, now, added] = ['// first', '// last', long('old'), long('now'), long('added')]
+  hearthside.write('long.ts', [first, old, '', last, ''].join('\n'))
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Long')
+  hearthside.write('long.ts', [first, now, '', last, added, ''].join('\n'))
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  /** The buttons of each change, and how many lines of text lie under one. */
+  const look = async (buttons: ReadonlyArray<number>) => {
+    const diff = panel.getByLabel('Diff of long.ts')
+    await expect(diff).toContainText('added59')
+    await expect(diff.locator('.cm-deletedLine')).toContainText('old59')
+    const seen = () =>
+      diff.evaluate((content) => {
+        const words = document.createRange()
+        const lines = [...content.querySelectorAll('.cm-line, .cm-deletedLine')].flatMap((line) => {
+          words.selectNodeContents(line)
+          return [...words.getClientRects()]
+        })
+        return [...content.querySelectorAll('.cm-chunkButtons')].map((change) => {
+          const all = [...change.querySelectorAll('button')]
+            .map((button) => button.getBoundingClientRect())
+            .filter(({ width }) => width > 0)
+          const covered = all.flatMap((button) =>
+            lines.filter(
+              (line) =>
+                line.left < button.right &&
+                button.left < line.right &&
+                line.top < button.bottom &&
+                button.top < line.bottom,
+            ),
+          )
+          return { buttons: all.length, covered: covered.length }
+        })
+      })
+    await expect.poll(seen).toEqual(buttons.map((count) => ({ buttons: count, covered: 0 })))
+  }
+  await file(page, 'long.ts').click()
+  await look([3, 2])
+  await panel.getByRole('button', { name: 'Stage long.ts' }).click()
+  await file(page, 'long.ts').click()
+  await look([2, 1])
+  await panel.getByLabel('Commit message').fill('Longer')
+  await panel.getByRole('button', { name: 'Commit 1' }).click()
+  await panel.getByRole('button', { name: 'History' }).click()
+  await panel.getByRole('button', { name: /^Longer/ }).click()
+  await file(page, 'long.ts').click()
+  await look([1, 0])
+})

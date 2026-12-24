@@ -55,7 +55,10 @@ export const changeButtons = EditorView.theme({
   '.cm-deletedChunk .cm-chunkButtons': {
     display: 'flex',
     gap: '4px',
-    insetInlineEnd: '4px',
+    // The words of the change flow around them, also of the next line when nothing was removed.
+    position: 'relative',
+    float: 'inline-end',
+    margin: '0 4px',
     zIndex: '1',
     font: '12px system-ui, sans-serif',
   },
