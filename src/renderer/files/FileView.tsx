@@ -31,7 +31,8 @@ const COMMANDS = declareCommands('Files', {
   'save-file': { title: 'Save file', keys: '⌘S' },
   'next-change': { title: 'Next change', keys: '⌥F5' },
   'previous-change': { title: 'Previous change', keys: '⇧⌥F5' },
-  'wrap-lines': { title: 'Word wrap', keys: '⌥Z' },
+  // Not ⌥Z, which types a letter on some keyboards.
+  'wrap-lines': { title: 'Word wrap', keys: '⌘⌥Z' },
   'run-file-tests': { title: 'Run this file’s tests', keys: '⌘⌥T' },
 })
 
@@ -55,6 +56,7 @@ const CodeEditor = (props: {
   first.current = buffer
   const { prose, showProse } = useProse(useCallback(() => views.get(file), [file]))
   const runTests = useRunTests(place)
+  const setError = useAtomSet(errorAtom)
   const [wraps, setWraps] = useAtom(wrapAtom)
   const kind = kindOfText(path)
 
@@ -121,6 +123,7 @@ const CodeEditor = (props: {
             run: inView(({ state }) => {
               const found = testAt(state, path)
               if (found) void runTests(found)
+              else setError('There is no test at the cursor.')
             }),
           },
         ]

@@ -58,6 +58,10 @@ test('marks show what changed since the commit, and put it back', async ({ heart
   await expect(old.getByRole('button', { name: 'Put back' })).toBeVisible()
   await editor.press('Escape')
   await expect(old).toBeHidden()
+  await added.click()
+  await old.getByRole('button', { name: 'Close' }).press('Escape')
+  await expect(old).toBeHidden()
+  await expect(editor).toBeFocused()
 
   // By keyboard, around at the end.
   await page.keyboard.press('Meta+ArrowDown')
@@ -101,6 +105,19 @@ test('replace in files, on disk and in unsaved text, with one undo', async ({ he
   await panel.getByLabel('Replace in note.ts').uncheck()
   await expect(panel.getByRole('button', { name: 'Replace 3' })).toBeEnabled()
 
+  // What is left out stays that, also when it moves.
+  const list = panel.getByRole('region', { name: 'list.ts' })
+  await list.getByLabel('Replace in line 1').uncheck()
+  await editor.press('Meta+ArrowUp')
+  await page.keyboard.type('// price(q, r)\n')
+  await expect(list.getByLabel('Replace in line 2')).not.toBeChecked()
+  await expect(list.getByLabel('Replace in line 1')).toBeChecked()
+  await page.keyboard.press('Shift+ArrowUp')
+  await page.keyboard.press('Backspace')
+  await expect(list.getByRole('checkbox')).toHaveCount(3)
+  await list.getByLabel('Replace in line 1').check()
+  await expect(panel.getByRole('button', { name: 'Replace 3' })).toBeEnabled()
+
   await panel.getByLabel('Replace with').press('Meta+Enter')
   const outcome = panel.getByRole('region', { name: 'Replaced' })
   await expect(outcome).toContainText('Replaced 3 in 2 files')
@@ -141,7 +158,7 @@ test('run tests from the editor, and send a failure to the chat', async ({ heart
   chmodSync(join(project, 'node_modules/.bin/vitest'), 0o755)
   hearthside.write('cart.test.ts', "describe('cart', () => {\n  it('adds', () => {\n  })\n})\n")
   hearthside.write('cart.ts', "it('is no test file', () => {})\n")
-  const { editor, open, panel } = await setUp(hearthside)
+  const { editor, open, panel, read } = await setUp(hearthside)
   await open('cart.ts')
   await expect(editor).toContainText('is no test file')
   await expect(panel.locator('.cm-run')).toHaveCount(0)
@@ -156,6 +173,15 @@ test('run tests from the editor, and send a failure to the chat', async ({ heart
   await expect(tabs).toHaveText([/adds/])
   const send = page.getByRole('button', { name: 'Send failure to chat' })
   await expect(send).toBeHidden()
+
+  // What it tests counts as it is in the editor too.
+  await open('cart.ts')
+  await expect(editor).toBeFocused()
+  await page.keyboard.type('// new\n')
+  await page.keyboard.press('Meta+Alt+r')
+  await expect(panel.getByRole('tab', { name: 'cart.ts', exact: true })).toBeVisible()
+  expect(read('cart.ts')).toContain('// new')
+  await open('cart.test.ts')
 
   // As it is in the editor, so saved first. The next one takes the tab.
   await editor.click()
@@ -184,7 +210,7 @@ test('fold, wrap and the list of shortcuts', async ({ hearthside }) => {
 
   await expect(editor).not.toHaveClass(/cm-lineWrapping/)
   await editor.click()
-  await page.keyboard.press('Alt+z')
+  await page.keyboard.press('Meta+Alt+z')
   await expect(editor).toHaveClass(/cm-lineWrapping/)
   await page.reload()
   await expect(editor).toHaveClass(/cm-lineWrapping/)

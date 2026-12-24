@@ -5,7 +5,7 @@ import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { Change } from '../../shared/edits.ts'
-import { inverseOf, matcherFor, replaceableIn, replacementFor } from '../../shared/replace.ts'
+import { inverseOf, MAX_MATCHES, replacementFor } from '../../shared/replace.ts'
 import type { FileVersion, Replaceable, ReplaceResult } from '../../shared/rpc/files.ts'
 import { Backend } from '../backend.ts'
 import { useCall } from '../call.ts'
@@ -29,31 +29,50 @@ const onDiskAtom = Atom.family((place: Place) =>
     get(folderAtom(place))
     const payload = { place, query: get(queryAtom), options: get(optionsAtom) }
     return Effect.delay(
+      Backend.use((client) => client('FindReplaceable', payload)),
+      '150 millis',
+    )
+  }),
+)
+/** Not the buffer, which is another one whenever the cursor moves. */
+const docAtom = Atom.family((file: string) => Atom.make((get) => get(bufferAtom(file))?.doc ?? null))
+const inEditorAtom = Atom.family((file: string) =>
+  Backend.runtime.atom((get) => {
+    const doc = get(docAtom(file))
+    const payload = { text: doc?.toString() ?? '', query: get(queryAtom), options: get(optionsAtom) }
+    return Effect.delay(
       Effect.map(
-        Backend.use((client) => client('FindReplaceable', payload)),
-        // What it was found with belongs to the answer: the next search may be on its way.
-        (found) => ({ ...found, ...payload }),
+        Backend.use((client) => client('FindInText', payload)),
+        (matches) => ({ doc, matches }),
       ),
       '150 millis',
     )
   }),
 )
+const NOT_YET = AsyncResult.success({ doc: null, matches: [] }, { waiting: true })
 /** Everything that can be replaced. `found` is another object after each search, also when nothing is different. */
 export const planAtom = Atom.family((place: Place) =>
   Atom.make((get) => {
     const folder = get(folderAtom(place))
-    return AsyncResult.map(get(onDiskAtom(place)), (found) => {
-      const unsaved = get(tabsAtom(folder)).open.filter((path) => get(unsavedAtom(`${folder}/${path}`)))
-      const inEditors = unsaved.flatMap((path): ReadonlyArray<PlannedFile> => {
-        const doc = get(bufferAtom(`${folder}/${path}`))?.doc
-        if (!doc || found.query === '') return []
-        const matches = replaceableIn(doc.toString(), matcherFor(found.query, found.options), null)
-        return matches.length === 0 ? [] : [{ path, source: { _tag: 'Editor', doc }, matches }]
+    const unsaved = get(tabsAtom(folder)).open.filter((path) => get(unsavedAtom(`${folder}/${path}`)))
+    const editors = AsyncResult.all(
+      unsaved.map((path) => {
+        const result = get(inEditorAtom(`${folder}/${path}`))
+        // The rest of the list stays when the user starts to type in one more file.
+        return AsyncResult.isInitial(result) ? NOT_YET : result
+      }),
+    )
+    return AsyncResult.map(AsyncResult.all([get(onDiskAtom(place)), editors]), ([found, editors]) => {
+      const inEditors = editors.flatMap(({ doc, matches }, index): ReadonlyArray<PlannedFile> => {
+        const path = unsaved[index]
+        if (!doc || path === undefined || matches.length === 0) return []
+        return [{ path, source: { _tag: 'Editor', doc }, matches }]
       })
       const onDisk = found.files
         .filter(({ path }) => !unsaved.includes(path))
         .map(({ matches, path, version }): PlannedFile => ({ path, source: { _tag: 'Disk', version }, matches }))
-      return { found, capped: found.capped, files: [...inEditors, ...onDisk] }
+      const capped = found.capped || inEditors.some(({ matches }) => matches.length === MAX_MATCHES)
+      return { found, capped, files: [...inEditors, ...onDisk] }
     })
   }),
 )
@@ -134,7 +153,7 @@ export const useReplace = (place: Place, buffers: Buffers) => {
     for (const step of steps) {
       const { changes, path, source } = step
       if (source._tag === 'Disk') continue
-      if (docOf(path) !== source.doc) {
+      if (!docOf(path)?.eq(source.doc)) {
         refused.push({ path, why: `${path} has changed since.` })
         continue
       }

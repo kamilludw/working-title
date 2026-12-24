@@ -1,10 +1,48 @@
+import { createContext, Script } from 'node:vm'
 import { Effect } from 'effect'
 import { applyChanges } from '../../shared/edits.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import { matcherFor, replaceableIn } from '../../shared/replace.ts'
-import type { FileChanges, ReplaceableFiles, ReplaceResult, SearchOptions } from '../../shared/rpc/files.ts'
+import { MAX_MATCHES, matcherFor, replaceableIn } from '../../shared/replace.ts'
+import type {
+  FileChanges,
+  Replaceable,
+  ReplaceableFiles,
+  ReplaceResult,
+  SearchOptions,
+} from '../../shared/rpc/files.ts'
 import { readContent, saveText } from './files.ts'
 import { search } from './search.ts'
+
+/** How long expressions may take in all, in milliseconds: nothing else happens here meanwhile. */
+const LONGEST = 1_000
+const work = new Script('work()')
+
+/** Finds in one text after another. Only another context can stop an expression that takes for ever. */
+const makeFinder = (query: string, options: SearchOptions) => {
+  const context = createContext({})
+  let left = LONGEST
+  return (text: string, only: ReadonlySet<number> | null) =>
+    Effect.try({
+      try: (): ReadonlyArray<Replaceable> => {
+        const started = performance.now()
+        context.work = () => replaceableIn(text, matcherFor(query, options), only)
+        const found = work.runInContext(context, { timeout: Math.max(1, Math.ceil(left)) })
+        left -= performance.now() - started
+        return found
+      },
+      catch: (error) =>
+        new Rejected({
+          message:
+            (error as NodeJS.ErrnoException).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT'
+              ? 'This expression takes too long.'
+              : (error as Error).message,
+        }),
+    })
+}
+
+/** In a text that isn't on disk. */
+export const findInText = (text: string, query: string, options: SearchOptions) =>
+  makeFinder(query, options)(text, null)
 
 /** What the search finds, exactly, with the version of each file it was found in. */
 export const findReplaceable = Effect.fn('files.findReplaceable')(function* (
@@ -13,23 +51,18 @@ export const findReplaceable = Effect.fn('files.findReplaceable')(function* (
   options: SearchOptions,
 ) {
   const { capped, matches } = yield* search(root, query, options)
-  const matcher = yield* Effect.try({
-    try: () => matcherFor(query, options),
-    catch: (error) => new Rejected({ message: (error as Error).message }),
-  })
-  const files = yield* Effect.forEach(
-    Map.groupBy(matches, ({ path }) => path),
-    ([path, matches]) =>
-      Effect.promise(async () => {
-        const content = await readContent(root, path).catch(() => null)
-        if (content?._tag !== 'Text') return null
-        // Only where git found something: it stops when an expression takes too long, and we can't.
-        const lines = new Set(matches.map(({ line }) => line))
-        return { path, version: content.version, matches: replaceableIn(content.text, matcher, lines) }
-      }),
-    { concurrency: 8 },
-  )
-  return { files: files.filter((file) => file !== null && file.matches.length > 0), capped } as ReplaceableFiles
+  const find = makeFinder(query, options)
+  const files: Array<ReplaceableFiles['files'][number]> = []
+  let left = MAX_MATCHES
+  for (const [path, lines] of Map.groupBy(matches, ({ path }) => path)) {
+    const content = yield* Effect.promise(() => readContent(root, path).catch(() => null))
+    if (content?._tag !== 'Text') continue
+    const found = (yield* find(content.text, new Set(lines.map(({ line }) => line)))).slice(0, left)
+    if (found.length > 0) files.push({ path, version: content.version, matches: found })
+    left -= found.length
+    if (left === 0) break
+  }
+  return { files, capped: capped || left === 0 } satisfies ReplaceableFiles
 })
 
 /** Changes each file that is still as it was. The others stay as they are. */

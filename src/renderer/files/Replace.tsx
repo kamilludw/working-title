@@ -7,7 +7,15 @@ import type { Replaceable } from '../../shared/rpc/files.ts'
 import { messageOf } from '../call.ts'
 import { Icon, IconButton } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
-import { type Outcome, outcomeAtom, planAtom, replacementAtom, stepFor, useReplace } from './replacing.ts'
+import {
+  type Outcome,
+  outcomeAtom,
+  type PlannedFile,
+  planAtom,
+  replacementAtom,
+  stepFor,
+  useReplace,
+} from './replacing.ts'
 import { folderAtom, optionsAtom } from './state.ts'
 import { nameOf, parentOf } from './tabs.ts'
 import type { Buffers } from './useBuffers.ts'
@@ -18,7 +26,16 @@ const inFiles = (count: number, files: number, capped = false) =>
 /** Longer ones are cut: this is only to see what will happen. */
 const shortened = (text: string) => (text.length > 200 ? `${text.slice(0, 200)}…` : text)
 
-const keyOf = (path: string, index: number) => `${path}\0${index}`
+/** By what is around each match, so that it stays the same when an unsaved text changes elsewhere. */
+const keysOf = ({ matches, path }: PlannedFile) => {
+  const seen = new Map<string, number>()
+  return matches.map(({ after, before, old }) => {
+    const key = [path, before, old, after].join('\0')
+    const nth = seen.get(key) ?? 0
+    seen.set(key, nth + 1)
+    return `${key}\0${nth}`
+  })
+}
 
 const MatchRow = (props: {
   readonly match: Replaceable
@@ -79,10 +96,10 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
     setChoice({ of: plan?.found, out })
   }
 
-  const files = plan?.files ?? []
+  const files = (plan?.files ?? []).map((file) => ({ ...file, keys: keysOf(file) }))
   const all = files.reduce((sum, { matches }) => sum + matches.length, 0)
   const steps = files
-    .map((file) => stepFor(file, replacement, regex, (index) => leftOut.has(keyOf(file.path, index))))
+    .map((file) => stepFor(file, replacement, regex, (index) => leftOut.has(file.keys[index] ?? '')))
     .filter(({ changes }) => changes.length > 0)
   const chosen = steps.reduce((sum, { changes }) => sum + changes.length, 0)
   const isReady = chosen > 0 && !busy && !result.waiting
@@ -126,8 +143,7 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
           <p role="status" className="px-3 py-1 text-muted">
             {plan === null ? 'Searching…' : all === 0 ? 'Nothing found.' : inFiles(all, files.length, plan.capped)}
           </p>
-          {files.map(({ matches, path, source }) => {
-            const keys = matches.map((_, index) => keyOf(path, index))
+          {files.map(({ keys, matches, path, source }) => {
             const out = keys.filter((key) => leftOut.has(key)).length
             return (
               <section
@@ -152,16 +168,19 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
                   )}
                   <span className="min-w-8 shrink-[99] truncate text-muted">{parentOf(path)}</span>
                 </h3>
-                {matches.map((match, index) => (
-                  <MatchRow
-                    key={match.from}
-                    match={match}
-                    replacement={replacementFor(match, replacement, regex)}
-                    included={!leftOut.has(keyOf(path, index))}
-                    onInclude={(included) => include([keyOf(path, index)], included)}
-                    onOpen={() => openFile(place, path, match.line)}
-                  />
-                ))}
+                {matches.map((match, index) => {
+                  const key = keys[index] ?? ''
+                  return (
+                    <MatchRow
+                      key={key}
+                      match={match}
+                      replacement={replacementFor(match, replacement, regex)}
+                      included={!leftOut.has(key)}
+                      onInclude={(included) => include([key], included)}
+                      onOpen={() => openFile(place, path, match.line)}
+                    />
+                  )
+                })}
               </section>
             )
           })}

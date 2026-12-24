@@ -125,6 +125,12 @@ export const FilesRpc = RpcGroup.make(
     success: ReplaceableFiles,
     error: Rejected,
   }),
+  /** The same in text that isn't saved. Not in the window: that couldn't stop an expression that takes for ever. */
+  Rpc.make('FindInText', {
+    payload: { text: Schema.String, query: Schema.String, options: SearchOptions },
+    success: Schema.Array(Replaceable),
+    error: Rejected,
+  }),
   /** Leaves out the files that somebody changed meanwhile. */
   Rpc.make('ReplaceInFiles', {
     payload: { place: Place, files: Schema.Array(FileChanges) },

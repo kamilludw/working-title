@@ -115,8 +115,8 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Language servers stay small | They start with the first file they are for, stop after 5 idle minutes, and only four run at once while others are idle. The bar says which run, and why one failed, with Restart | Dozens of worktrees on one laptop | The one unused for longest goes first; those of open files are never stopped |
 | Change marks | What was added, changed or removed since the last commit, next to the lines. Click for the old lines and Put back; ⌥F5 and ⇧⌥F5 go through them | See and undo your own steps while you type | Compared in the editor, so unsaved text counts; follows commits made elsewhere. Files that git ignores have none |
 | Replace in files | ⌘⇧H, with old and new for each match, `$1` for groups, and lines or files left out | One change everywhere | Unsaved text changes in the editor, the rest on disk. A file that changed since the search is left alone, and one Undo takes all of it back |
-| Run tests | An icon next to each test or group: Vitest, Jest, Playwright, node:test, pytest and Go. ⌘⌥T runs the file, ⌘⌥R the last one again | From a line to its result in one click | Found with the editor’s syntax tree; runs with the project’s own runner in the terminal. Saves the file first, and runs nothing without a click |
-| Folding and word wrap | Fold next to the line numbers, wrap with ⌥Z | Long files and long lines | Wrap is remembered, for prose and code apart |
+| Run tests | An icon next to each test or group: Vitest, Jest, Playwright, node:test, pytest and Go. ⌘⌥T runs the file, ⌘⌥R the last one again | From a line to its result in one click | Found with the editor’s syntax tree; runs with the project’s own runner in the terminal. Saves open files first, and runs nothing without a click |
+| Folding and word wrap | Fold next to the line numbers, wrap with ⌘⌥Z | Long files and long lines | Wrap is remembered, for prose and code apart |
 
 ## GitHub
 

@@ -66,13 +66,40 @@ describe('replacing', () => {
 const Tools = Exec.layer.pipe(Layer.provideMerge(Layer.sync(LoginEnv, () => process.env as Env)))
 
 describe('replacing in files', () => {
+  const setup = Effect.acquireRelease(
+    Effect.sync(() => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'replace-')))
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      return root
+    }),
+    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+  )
+
+  it.live('stops an expression that would take for ever', () =>
+    Effect.gen(function* () {
+      const root = yield* setup
+      // Git finds the call and is done; what comes after it takes JavaScript ages.
+      writeFileSync(join(root, 'a.ts'), `run(); ${'some words '.repeat(6)}\n`)
+      const slow = { ...PLAIN, regex: true }
+      const { message } = yield* Effect.flip(findReplaceable(root, '(\\w+\\s*)+\\(', slow))
+      assert.strictEqual(message, 'This expression takes too long.')
+    }).pipe(Effect.scoped, Effect.provide(Tools)),
+  )
+
+  it.live('finds no more than can be shown', () =>
+    Effect.gen(function* () {
+      const root = yield* setup
+      // One line for git.
+      writeFileSync(join(root, 'a.js'), 'e'.repeat(5_000))
+      const { capped, files } = yield* findReplaceable(root, 'e', PLAIN)
+      assert.isTrue(capped)
+      assert.strictEqual(files[0]?.matches.length, 2_000)
+    }).pipe(Effect.scoped, Effect.provide(Tools)),
+  )
+
   it.live('changes those that are as they were found', () =>
     Effect.gen(function* () {
-      const root = yield* Effect.acquireRelease(
-        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'replace-')))),
-        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
-      )
-      execFileSync('git', ['init', '-q'], { cwd: root })
+      const root = yield* setup
       const write = (path: string, text: string) => writeFileSync(join(root, path), text)
       const read = (path: string) => readFileSync(join(root, path), 'utf8')
       write('.gitignore', 'ignored\n')

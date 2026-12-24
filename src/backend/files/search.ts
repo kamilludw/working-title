@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
+import { MAX_MATCHES } from '../../shared/replace.ts'
 import type { SearchMatch, SearchOptions, SearchResult } from '../../shared/rpc/files.ts'
 import { tryGit } from '../git/git.ts'
 import { LoginEnv } from '../LoginEnv.ts'
 
-const MAX_MATCHES = 2_000
 const MAX_TEXT = 300
 /** How much of a long line is shown before its first match. */
 const LEAD = 40

@@ -139,6 +139,8 @@ class OldLines extends WidgetType {
     const dom = document.createElement('section')
     dom.className = 'cm-old'
     dom.setAttribute('aria-label', 'Before this change')
+    // The editor hears nothing from in here.
+    dom.onkeydown = ({ key }) => key === 'Escape' && hide(view)
     const bar = dom.appendChild(document.createElement('div'))
     const button = (label: string, icon: IconName | null, title: string, run: () => unknown) => {
       const made = bar.appendChild(document.createElement('button'))

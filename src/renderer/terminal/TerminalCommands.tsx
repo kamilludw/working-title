@@ -2,7 +2,7 @@ import { useAtom, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import type { Place } from '../../shared/domain.ts'
 import { messageOf } from '../call.ts'
-import { useAppCommands } from '../commands.ts'
+import { declareCommands, useAppCommands } from '../commands.ts'
 import { best } from '../fuzzy.ts'
 import { Icon } from '../Icon.tsx'
 import { Palette } from '../Palette.tsx'
@@ -42,6 +42,8 @@ const ProjectCommands = ({ place, onClose }: { readonly place: Place; readonly o
   )
 }
 
+const COMMANDS = declareCommands('App', { 'last-tests': { title: 'Run the last test again', keys: '⌘⌥R' } })
+
 /** The commands for terminals that work whether or not one is shown. */
 export const TerminalCommands = ({ place }: { readonly place: Place }) => {
   const [choosing, setChoosing] = useAtom(commandsOpenAtom)
@@ -51,12 +53,7 @@ export const TerminalCommands = ({ place }: { readonly place: Place }) => {
   useAppCommands([
     { id: 'new-terminal', title: 'New terminal', keys: '⌘⇧J', run: () => void open(null) },
     { id: 'run-command', title: 'Run a project command', run: () => setChoosing(true) },
-    {
-      id: 'last-tests',
-      title: 'Run the last test again',
-      keys: '⌘⌥R',
-      run: () => lastTests && void runTests(lastTests),
-    },
+    ...(lastTests ? [{ ...COMMANDS['last-tests'], run: () => void runTests(lastTests) }] : []),
   ])
   return choosing && <ProjectCommands place={place} onClose={() => setChoosing(false)} />
 }

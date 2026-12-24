@@ -14,7 +14,10 @@ export const matcherFor = (query: string, { matchCase, regex, wholeWord }: Searc
   return new RegExp(source, matchCase ? 'gu' : 'giu')
 }
 
-/** What can be replaced in a text, first to last. `only`: the lines to look at, from 1. */
+/** More than anybody looks through, or a window can show. */
+export const MAX_MATCHES = 2_000
+
+/** What can be replaced in a text, first to last, up to `MAX_MATCHES`. `only`: the lines to look at, from 1. */
 export const replaceableIn = (
   text: string,
   matcher: RegExp,
@@ -28,6 +31,7 @@ export const replaceableIn = (
     for (const match of matches) {
       const [old, ...groups] = match
       if (old === '') continue
+      if (found.length === MAX_MATCHES) return found
       const end = match.index + old.length
       const before = line.slice(0, match.index).trimStart()
       found.push({
