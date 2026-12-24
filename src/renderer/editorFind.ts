@@ -3,6 +3,7 @@ import {
   findNext,
   findPrevious,
   getSearchQuery,
+  openSearchPanel,
   replaceAll,
   replaceNext,
   SearchQuery,
@@ -10,7 +11,7 @@ import {
   setSearchQuery,
 } from '@codemirror/search'
 import type { EditorState } from '@codemirror/state'
-import { type EditorView, type Panel, runScopeHandlers } from '@codemirror/view'
+import { type Command, type EditorView, type Panel, runScopeHandlers } from '@codemirror/view'
 import { buttonLook, drawIcon, type IconName, SEARCH_SWITCHES } from './Icon.tsx'
 
 const MOST = 1_000
@@ -67,6 +68,32 @@ const textButton = (label: string, run: () => void) => {
   return button
 }
 
+const changed = (query: SearchQuery, change: Partial<ConstructorParameters<typeof SearchQuery>[0]>) => {
+  const { caseSensitive, literal, regexp, replace, search, wholeWord } = query
+  return new SearchQuery({ caseSensitive, literal, regexp, replace, search, wholeWord, ...change })
+}
+
+/**
+ * CodeMirror goes to the field with the selection as the new search, without what the user wants in its place, so that
+ * `Replace all` would delete. And of a pattern, the selection is only one match.
+ */
+const keeping =
+  (command: Command): Command =>
+  (view) => {
+    const { regexp, replace, search } = getSearchQuery(view.state)
+    const isDone = command(view)
+    const now = getSearchQuery(view.state)
+    const kept = changed(now, { replace, search: regexp ? search : now.search })
+    if (!kept.eq(now)) {
+      view.dispatch({ effects: setSearchQuery.of(kept) })
+      view.dom.querySelector<HTMLInputElement>('[main-field]')?.select()
+    }
+    return isDone
+  }
+export const openFind = keeping(openSearchPanel)
+const replaceOne = keeping(replaceNext)
+const replaceEach = keeping(replaceAll)
+
 /** Like the bar that chats have, but Enter goes down: a file is read from the top. */
 const createPanel = (view: EditorView): Panel => {
   let query = getSearchQuery(view.state)
@@ -77,14 +104,8 @@ const createPanel = (view: EditorView): Panel => {
   const status = element('span', 'px-1 text-muted tabular-nums')
   status.role = 'status'
 
-  const ask = (change: Partial<ConstructorParameters<typeof SearchQuery>[0]>) => {
-    const { caseSensitive, literal, regexp, replace, search, wholeWord } = query
-    view.dispatch({
-      effects: setSearchQuery.of(
-        new SearchQuery({ caseSensitive, literal, regexp, replace, search, wholeWord, ...change }),
-      ),
-    })
-  }
+  const ask = (change: Parameters<typeof changed>[1]) =>
+    view.dispatch({ effects: setSearchQuery.of(changed(query, change)) })
   field.oninput = () => ask({ search: field.value })
   replacement.oninput = () => ask({ replace: replacement.value })
   const switches = SEARCH_SWITCHES.map(([name, icon, label]) => {
@@ -95,8 +116,8 @@ const createPanel = (view: EditorView): Panel => {
   const replacing = element('div', 'flex items-center gap-1')
   replacing.append(
     replacement,
-    textButton('Replace', () => replaceNext(view)),
-    textButton('Replace all', () => replaceAll(view)),
+    textButton('Replace', () => replaceOne(view)),
+    textButton('Replace all', () => replaceEach(view)),
   )
   const showReplacing = (on: boolean) => {
     replacing.hidden = !on
@@ -133,7 +154,7 @@ const createPanel = (view: EditorView): Panel => {
     if (event.isComposing) return
     if (runScopeHandlers(view, event, 'search-panel')) event.preventDefault()
     else if (event.key === 'Enter' && event.target === field) (event.shiftKey ? findPrevious : findNext)(view)
-    else if (event.key === 'Enter' && event.target === replacement) replaceNext(view)
+    else if (event.key === 'Enter' && event.target === replacement) replaceOne(view)
     else return
     event.preventDefault()
   }

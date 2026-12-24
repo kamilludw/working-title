@@ -29,7 +29,6 @@ import { languages } from '@codemirror/language-data'
 import {
   gotoLine,
   highlightSelectionMatches,
-  openSearchPanel,
   searchKeymap,
   selectNextOccurrence,
   selectSelectionMatches,
@@ -49,7 +48,7 @@ import {
   rectangularSelection,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
-import { editorFind } from './editorFind.ts'
+import { editorFind, openFind } from './editorFind.ts'
 import { drawIcon } from './Icon.tsx'
 
 const colours = HighlightStyle.define([
@@ -136,6 +135,7 @@ export const codeLook: Extension = [look, syntaxHighlighting(colours)]
 const KEYS: ReadonlyArray<KeyBinding> = [
   { key: 'Ctrl-g', run: gotoLine },
   ...closeBracketsKeymap,
+  { key: 'Mod-f', run: openFind, scope: 'editor search-panel' },
   ...searchKeymap,
   ...foldKeymap,
   ...historyKeymap,
@@ -144,7 +144,7 @@ const KEYS: ReadonlyArray<KeyBinding> = [
 ]
 /** Those worth knowing. Which keys they have is looked up. */
 const NAMES: ReadonlyArray<readonly [KeyBinding['run'], string]> = [
-  [openSearchPanel, 'Find and replace'],
+  [openFind, 'Find and replace'],
   [gotoLine, 'Go to line'],
   [selectNextOccurrence, 'Cursor at the next match'],
   [selectSelectionMatches, 'Cursors at all matches'],
