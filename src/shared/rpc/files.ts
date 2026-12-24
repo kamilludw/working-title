@@ -62,6 +62,41 @@ export const SearchResult = Schema.Struct({
 })
 export type SearchResult = typeof SearchResult.Type
 
+/** A match with all that is needed to replace it. */
+export const Replaceable = Schema.Struct({
+  /** From 1. */
+  line: Schema.Number,
+  /** Where it starts in the file's text. */
+  from: Schema.Number,
+  old: Schema.String,
+  /** Of a regular expression, from `$1`. */
+  groups: Schema.Array(Schema.String),
+  /** What is around it on its line, to show. */
+  before: Schema.String,
+  after: Schema.String,
+})
+export type Replaceable = typeof Replaceable.Type
+export const ReplaceableFiles = Schema.Struct({
+  files: Schema.Array(Schema.Struct({ path: Schema.String, version: FileVersion, matches: Schema.Array(Replaceable) })),
+  /** There are more. */
+  capped: Schema.Boolean,
+})
+export type ReplaceableFiles = typeof ReplaceableFiles.Type
+
+/** What to change in the text of a file with that version, first to last. */
+export const FileChanges = Schema.Struct({
+  path: Schema.String,
+  version: FileVersion,
+  changes: Schema.Array(Schema.Struct({ from: Schema.Number, to: Schema.Number, insert: Schema.String })),
+})
+export type FileChanges = typeof FileChanges.Type
+export const ReplaceResult = Schema.Struct({
+  /** With the versions they have now. */
+  done: Schema.Array(Schema.Struct({ path: Schema.String, version: FileVersion })),
+  refused: Schema.Array(Schema.Struct({ path: Schema.String, why: Schema.String })),
+})
+export type ReplaceResult = typeof ReplaceResult.Type
+
 /** The files of a place. */
 export const FilesRpc = RpcGroup.make(
   /** What is in a folder, folders first, now and whenever that changes. */
@@ -83,6 +118,23 @@ export const FilesRpc = RpcGroup.make(
   Rpc.make('SearchFiles', {
     payload: { place: Place, query: Schema.String, options: SearchOptions },
     success: SearchResult,
+    error: Rejected,
+  }),
+  Rpc.make('FindReplaceable', {
+    payload: { place: Place, query: Schema.String, options: SearchOptions },
+    success: ReplaceableFiles,
+    error: Rejected,
+  }),
+  /** The same in text that isn't saved. Not in the window: that couldn't stop an expression that takes for ever. */
+  Rpc.make('FindInText', {
+    payload: { text: Schema.String, query: Schema.String, options: SearchOptions },
+    success: Schema.Array(Replaceable),
+    error: Rejected,
+  }),
+  /** Leaves out the files that somebody changed meanwhile. */
+  Rpc.make('ReplaceInFiles', {
+    payload: { place: Place, files: Schema.Array(FileChanges) },
+    success: ReplaceResult,
     error: Rejected,
   }),
 )

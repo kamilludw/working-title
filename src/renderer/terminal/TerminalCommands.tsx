@@ -2,10 +2,11 @@ import { useAtom, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import type { Place } from '../../shared/domain.ts'
 import { messageOf } from '../call.ts'
-import { useAppCommands } from '../commands.ts'
+import { declareCommands, useAppCommands } from '../commands.ts'
 import { best } from '../fuzzy.ts'
 import { Icon } from '../Icon.tsx'
 import { Palette } from '../Palette.tsx'
+import { lastTestsAtom, useRunTests } from '../tests/useRunTests.ts'
 import { commandsOpenAtom, packageCommandsAtom, rootCommandsAtom, useOpenTerminal } from './state.ts'
 
 /** What the project offers to run: its own commands at once, those of its packages as soon as they are found. */
@@ -41,13 +42,18 @@ const ProjectCommands = ({ place, onClose }: { readonly place: Place; readonly o
   )
 }
 
+const COMMANDS = declareCommands('App', { 'last-tests': { title: 'Run the last test again', keys: '⌘⌥R' } })
+
 /** The commands for terminals that work whether or not one is shown. */
 export const TerminalCommands = ({ place }: { readonly place: Place }) => {
   const [choosing, setChoosing] = useAtom(commandsOpenAtom)
   const open = useOpenTerminal(place)
+  const lastTests = useAtomValue(lastTestsAtom(place))
+  const runTests = useRunTests(place)
   useAppCommands([
     { id: 'new-terminal', title: 'New terminal', keys: '⌘⇧J', run: () => void open(null) },
     { id: 'run-command', title: 'Run a project command', run: () => setChoosing(true) },
+    ...(lastTests ? [{ ...COMMANDS['last-tests'], run: () => void runTests(lastTests) }] : []),
   ])
   return choosing && <ProjectCommands place={place} onClose={() => setChoosing(false)} />
 }

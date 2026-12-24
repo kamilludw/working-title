@@ -12,8 +12,9 @@ import {
 } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import type { FileVersion } from '../../shared/rpc/files.ts'
-import { editorSetup, indentationOf, indentWith } from '../editor.ts'
+import { editorSetup, folding, indentationOf, indentWith } from '../editor.ts'
 import { blameSlot } from './blame.ts'
+import { changeMarks } from './changeMarks.ts'
 
 /** A file as it is on disk. Without a version it isn't there. */
 export interface Disk {
@@ -36,14 +37,12 @@ const baseField = StateField.define<Base>({
   update: (base, { effects }) => effects.findLast((effect) => effect.is(setBase))?.value ?? base,
 })
 const nameSlot = new Compartment()
+const wrapSlot = new Compartment()
 const languageSlot = new Compartment()
 const helpSlot = new Compartment()
 
-const textOf = (text: string) => Text.of(text.split('\n'))
-const forName = (name: string): Extension => [
-  EditorView.contentAttributes.of({ 'aria-label': name }),
-  /\.(md|markdown|txt)$/i.test(name) ? EditorView.lineWrapping : [],
-]
+export const textOf = (text: string) => Text.of(text.split('\n'))
+const forName = (name: string): Extension => EditorView.contentAttributes.of({ 'aria-label': name })
 
 const create = (name: string, text: string, base: Base) =>
   EditorState.create({
@@ -51,6 +50,9 @@ const create = (name: string, text: string, base: Base) =>
     extensions: [
       blameSlot.of([]),
       editorSetup,
+      changeMarks,
+      folding,
+      wrapSlot.of([]),
       indentWith(indentationOf(text)),
       nameSlot.of(forName(name)),
       languageSlot.of([]),
@@ -73,6 +75,10 @@ export const isUnsaved = (buffer: EditorState) => {
 }
 
 export const withLanguage = (language: Extension): TransactionSpec => ({ effects: languageSlot.reconfigure(language) })
+/** Whether lines that are too long go on below. */
+export const withWrap = (on: boolean): TransactionSpec => ({
+  effects: wrapSlot.reconfigure(on ? EditorView.lineWrapping : []),
+})
 /** What only works while the editor is on screen, such as completions. */
 export const withHelp = (help: Extension): TransactionSpec => ({ effects: helpSlot.reconfigure(help) })
 export const renamed = (buffer: EditorState, name: string) =>

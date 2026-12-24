@@ -6,6 +6,7 @@ import type { SearchMatch, SearchOptions } from '../../shared/rpc/files.ts'
 import { messageOf } from '../call.ts'
 import { Icon, IconButton, type IconName } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
+import { replacingAtom } from './replacing.ts'
 import { optionsAtom, queryAtom, searchAtom, searchWantedAtom } from './state.ts'
 import { nameOf, parentOf } from './tabs.ts'
 
@@ -20,6 +21,7 @@ export const SearchBox = () => {
   const [query, setQuery] = useAtom(queryAtom)
   const [options, setOptions] = useAtom(optionsAtom)
   const [wanted, setWanted] = useAtom(searchWantedAtom)
+  const [replacing, setReplacing] = useAtom(replacingAtom)
   useEffect(() => {
     if (!wanted) return
     setWanted(false)
@@ -56,6 +58,15 @@ export const SearchBox = () => {
             onClick={() => setOptions({ ...options, [option]: !options[option] })}
           />
         ))}
+      {query !== '' && (
+        <IconButton
+          icon="replace"
+          label="Replace"
+          title="Replace ⌘⇧H"
+          aria-pressed={replacing}
+          onClick={() => setReplacing(!replacing)}
+        />
+      )}
     </search>
   )
 }

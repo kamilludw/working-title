@@ -11,6 +11,7 @@ import { Threads } from '../Threads.ts'
 import { contentOf, encode, tooLarge, versionOf } from './content.ts'
 import { listFiles, listFolder } from './list.ts'
 import { toChange, toRead, toWrite } from './paths.ts'
+import { findInText, findReplaceable, replaceIn } from './replace.ts'
 import { search } from './search.ts'
 import { concerns, Watcher } from './Watcher.ts'
 
@@ -169,5 +170,12 @@ export const filesHandlers = Effect.gen(function* () {
       ),
     SearchFiles: ({ options, place, query }) =>
       inFolder(place, (root) => search(root, query, options)).pipe(Effect.provideContext(context)),
+    FindReplaceable: ({ options, place, query }) =>
+      inFolder(place, (root) => findReplaceable(root, query, options)).pipe(Effect.provideContext(context)),
+    FindInText: ({ options, query, text }) => findInText(text, query, options),
+    ReplaceInFiles: ({ files, place }) =>
+      inFolder(place, (root) =>
+        Effect.promise(() => replaceIn(root, files, (path, error) => rejected(path)(error).message)),
+      ),
   })
 })

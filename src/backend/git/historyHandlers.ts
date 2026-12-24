@@ -7,6 +7,7 @@ import { Threads } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
 import { makeBlameReader } from './blame.ts'
 import { findRoot } from './changes.ts'
+import { makeCommittedReader } from './committed.ts'
 import { fileIn } from './diff.ts'
 import { unhurried } from './handlers.ts'
 import { listCommits, listStashes, readCommit } from './history.ts'
@@ -65,6 +66,16 @@ export const historyHandlers = Effect.gen(function* () {
         return watch.changes(at?.root ?? folder).pipe(
           Stream.mapEffect(() => read),
           Stream.filter((blame) => blame !== null),
+        )
+      }).pipe(Stream.unwrap, Stream.provideContext(services)),
+    WatchCommitted: ({ path, place }: { readonly place: Place; readonly path: string }) =>
+      Effect.gen(function* () {
+        const folder = yield* threads.folderOf(place)
+        const at = yield* findRoot(folder)
+        const read = unhurried(makeCommittedReader(folder, path))
+        return watch.changes(at?.root ?? folder).pipe(
+          Stream.mapEffect(() => read),
+          Stream.changesWith((a, b) => a === b),
         )
       }).pipe(Stream.unwrap, Stream.provideContext(services)),
   }

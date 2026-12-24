@@ -1,0 +1,28 @@
+import { Effect } from 'effect'
+import { contentOf } from '../files/content.ts'
+import { MAX_FILE_SIZE } from './changes.ts'
+import { fileIn } from './diff.ts'
+import { tryGit } from './git.ts'
+
+/**
+ * Reads again and again what the last commit has for a file, as the editor would show it. Null when that is no text, or
+ * nothing: a new or ignored file, or a folder without git.
+ */
+export const makeCommittedReader = (folder: string, path: string) => {
+  let last: { readonly blob: string; readonly text: string | null } | null = null
+  return Effect.gen(function* () {
+    yield* fileIn(folder, path)
+    const { stdout } = yield* tryGit(['ls-tree', '-z', '-l', 'HEAD', '--', path], {
+      cwd: folder,
+      env: { GIT_LITERAL_PATHSPECS: '1' },
+    })
+    // Of a link, git only has where it points to.
+    const [, blob, size] = /^100\d+ blob (\w+) +(\d+)\t/.exec(stdout) ?? []
+    if (blob === undefined || Number(size) > MAX_FILE_SIZE) return null
+    if (last?.blob === blob) return last.text
+    const { code, stdout: raw } = yield* tryGit(['cat-file', 'blob', blob], { cwd: folder })
+    const content = code === 0 ? contentOf(path, Buffer.from(raw)) : null
+    last = { blob, text: content?._tag === 'Text' ? content.text : null }
+    return last.text
+  })
+}

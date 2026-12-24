@@ -12,6 +12,7 @@ import { Palette } from '../Palette.tsx'
 import { openedAtom, panelAtom, terminalTallAtom } from '../ui.ts'
 import { makeFinder, parseLocation } from './find.ts'
 import { relativeTo } from './links.ts'
+import { replacingAtom } from './replacing.ts'
 import {
   browsingAtom,
   expandedAtom,
@@ -98,7 +99,8 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
   })
   useEffect(() => setOpener(showing), [showing])
 
-  const searchFiles = () => {
+  const searchFiles = (replacing: boolean) => {
+    registry.set(replacingAtom, replacing)
     const selected = window.getSelection()?.toString() ?? ''
     if (selected.trim() !== '' && selected.length < 200 && !selected.includes('\n')) registry.set(queryAtom, selected)
     registry.set(browsingAtom, true)
@@ -107,7 +109,8 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
   }
   useAppCommands([
     { id: 'open-file', title: 'Open file', keys: '⌘P', run: () => setQuick('') },
-    { id: 'search-files', title: 'Search in files', keys: '⌘⇧F', run: searchFiles },
+    { id: 'search-files', title: 'Search in files', keys: '⌘⇧F', run: () => searchFiles(false) },
+    { id: 'replace-in-files', title: 'Replace in files', keys: '⌘⇧H', run: () => searchFiles(true) },
   ])
   return quick === null ? null : <FileFinder place={place} initial={quick} onClose={() => setQuick(null)} />
 }

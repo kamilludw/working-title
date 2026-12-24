@@ -95,6 +95,10 @@ export const isOpenAtom = Atom.family((file: string) => Atom.make((get) => get(b
 /** Whether a file is drawn, as Markdown or a picture, instead of edited. */
 export const previewAtom = Atom.family((_file: string) => Atom.make(false).pipe(Atom.keepAlive))
 
+/** Whether long lines are wrapped, in prose and in code. */
+export const wrapAtom = saved('word-wrap', { prose: true, code: false })
+export const kindOfText = (path: string) => (/\.(md|markdown|txt)$/i.test(path) ? 'prose' : 'code')
+
 /** Where to go in a file, once that is shown. */
 export const goToAtom = Atom.make<{
   readonly file: string

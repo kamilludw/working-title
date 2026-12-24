@@ -1,15 +1,40 @@
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import {
+  copyLineDown,
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentLess,
+  indentMore,
+  indentWithTab,
+  moveLineDown,
+  moveLineUp,
+  toggleComment,
+} from '@codemirror/commands'
 import {
   bracketMatching,
+  foldAll,
+  foldCode,
+  foldGutter,
+  foldKeymap,
   HighlightStyle,
   indentOnInput,
   indentUnit,
   LanguageDescription,
   syntaxHighlighting,
+  unfoldAll,
+  unfoldCode,
 } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import { gotoLine, highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
+import {
+  gotoLine,
+  highlightSelectionMatches,
+  openSearchPanel,
+  search,
+  searchKeymap,
+  selectNextOccurrence,
+  selectSelectionMatches,
+} from '@codemirror/search'
 import { EditorState, type Extension } from '@codemirror/state'
 import {
   crosshairCursor,
@@ -19,11 +44,13 @@ import {
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
+  type KeyBinding,
   keymap,
   lineNumbers,
   rectangularSelection,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
+import { drawIcon } from './Icon.tsx'
 
 const colours = HighlightStyle.define([
   { tag: [tags.comment, tags.meta], color: 'var(--muted)' },
@@ -106,6 +133,80 @@ const look = EditorView.theme({
 /** How every text with code in it looks, in light and dark. */
 export const codeLook: Extension = [look, syntaxHighlighting(colours)]
 
+const KEYS: ReadonlyArray<KeyBinding> = [
+  { key: 'Ctrl-g', run: gotoLine },
+  ...closeBracketsKeymap,
+  ...searchKeymap,
+  ...foldKeymap,
+  ...historyKeymap,
+  ...defaultKeymap,
+  indentWithTab,
+]
+/** Those worth knowing. Which keys they have is looked up. */
+const NAMES: ReadonlyArray<readonly [KeyBinding['run'], string]> = [
+  [openSearchPanel, 'Find and replace'],
+  [gotoLine, 'Go to line'],
+  [selectNextOccurrence, 'Cursor at the next match'],
+  [selectSelectionMatches, 'Cursors at all matches'],
+  [toggleComment, 'Toggle comment'],
+  [moveLineUp, 'Move the line up'],
+  [moveLineDown, 'Move the line down'],
+  [copyLineDown, 'Copy the line down'],
+  [indentMore, 'Indent more'],
+  [indentLess, 'Indent less'],
+  [foldCode, 'Fold'],
+  [unfoldCode, 'Unfold'],
+  [foldAll, 'Fold all'],
+  [unfoldAll, 'Unfold all'],
+]
+const SIGNS: Record<string, string> = {
+  Ctrl: '⌃',
+  Mod: '⌘',
+  Cmd: '⌘',
+  Shift: '⇧',
+  Alt: '⌥',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+}
+const inSigns = ({ key, mac = key }: KeyBinding) => {
+  const parts = (mac ?? '').split('-')
+  const last = parts.pop() ?? ''
+  const held = parts.map((part) => SIGNS[part] ?? part).sort((a, b) => '⌃⌘⇧⌥'.indexOf(a) - '⌃⌘⇧⌥'.indexOf(b))
+  return held.join('') + (SIGNS[last] ?? last.toUpperCase())
+}
+/** What the editor's own keys do. */
+export const editorShortcuts = NAMES.flatMap(([run, title]) => {
+  const binding = KEYS.find((binding) => binding.run === run)
+  return binding ? [{ id: title, title, keys: inSigns(binding) }] : []
+})
+
+/** Folds what goes on below a line. */
+export const folding: Extension = [
+  foldGutter({
+    markerDOM: (open) => {
+      const element = document.createElement('div')
+      element.className = open ? 'cm-fold' : 'cm-fold cm-folded'
+      element.title = open ? 'Fold' : 'Unfold'
+      element.append(drawIcon('chevron'))
+      return element
+    },
+  }),
+  EditorView.theme({
+    '.cm-foldGutter .cm-gutterElement': { width: '14px' },
+    '.cm-fold': { display: 'grid', placeItems: 'center', height: '100%', cursor: 'pointer', opacity: '0.35' },
+    '.cm-fold svg': { width: '11px', height: '11px', transform: 'rotate(90deg)' },
+    '.cm-folded svg': { transform: 'none' },
+    '.cm-fold:hover, .cm-folded': { opacity: '1' },
+    '.cm-foldPlaceholder': {
+      backgroundColor: 'var(--panel)',
+      border: '1px solid var(--line)',
+      color: 'var(--muted)',
+      margin: '0 2px',
+      padding: '0 4px',
+    },
+  }),
+]
+
 /** Everything an editor has here. Lines end with `\n` only, so that a file with other endings in it keeps them. */
 export const editorSetup: Extension = [
   codeLook,
@@ -137,14 +238,7 @@ export const editorSetup: Extension = [
   bracketMatching(),
   closeBrackets(),
   search({ top: true }),
-  keymap.of([
-    { key: 'Ctrl-g', run: gotoLine },
-    ...closeBracketsKeymap,
-    ...searchKeymap,
-    ...historyKeymap,
-    ...defaultKeymap,
-    indentWithTab,
-  ]),
+  keymap.of(KEYS),
 ]
 
 const describe = (path: string) => LanguageDescription.matchFilename(languages, path.slice(path.lastIndexOf('/') + 1))

@@ -15,6 +15,7 @@ import { ProjectView } from './ProjectView.tsx'
 import { PullRequestInbox } from './PullRequestInbox.tsx'
 import { Panel } from './panels.tsx'
 import { Settings, type SettingsSection, SettingsSidebar } from './Settings.tsx'
+import { Shortcuts } from './Shortcuts.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { StartTickets } from './StartTickets.tsx'
 import { comparedAtom, twinAtom } from './startAtoms.ts'
@@ -46,6 +47,7 @@ export const App = () => {
   const [palette, setPalette] = useState(false)
   const [searching, setSearching] = useState(false)
   const [ticketing, setTicketing] = useState(false)
+  const [helping, setHelping] = useState(false)
   const [compared, setCompared] = useAtom(comparedAtom)
   const openedThread = useAtomValue(openedThreadAtom)
   const twin = useAtomValue(twinAtom(openedThread?.id ?? null))
@@ -63,10 +65,11 @@ export const App = () => {
   useEffect(() => window.bridge.onOpenSettings(() => setSettings((section) => section ?? 'codex')), [])
 
   /** One at a time. */
-  const showPalette = (which: 'commands' | 'search' | 'tickets') => {
+  const showPalette = (which: 'commands' | 'search' | 'tickets' | 'shortcuts') => {
     setPalette(which === 'commands')
     setSearching(which === 'search')
     setTicketing(which === 'tickets')
+    setHelping(which === 'shortcuts')
   }
   const show = (id: ProjectId | ThreadId) => {
     // Whatever would cover it.
@@ -74,6 +77,7 @@ export const App = () => {
     setPalette(false)
     setSearching(false)
     setTicketing(false)
+    setHelping(false)
     setOpened(id)
   }
   const openThread = (id: ThreadId | undefined) => id !== undefined && show(id)
@@ -138,6 +142,7 @@ export const App = () => {
       ? [{ id: 'tickets', title: 'Start from a ticket', keys: '⌘⇧N', run: () => showPalette('tickets') }]
       : []),
     { id: 'add-project', title: 'Add project', keys: '⌘⇧O', run: () => void addProject() },
+    { id: 'shortcuts', title: 'Keyboard shortcuts', keys: '⌘⇧?', run: () => showPalette('shortcuts') },
     { id: 'search-chats', title: 'Search all chats', keys: '⌘⇧K', run: () => showPalette('search') },
     {
       id: 'next-needing',
@@ -289,6 +294,7 @@ export const App = () => {
           onClose={() => setTicketing(false)}
         />
       )}
+      {helping && <Shortcuts onClose={() => setHelping(false)} />}
       {searching && (
         <ChatSearch
           onOpen={(threadId: ThreadId, itemId: ItemId) => {

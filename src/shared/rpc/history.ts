@@ -83,4 +83,11 @@ export const HistoryRpc = RpcGroup.make(
     error: Rejected,
     stream: true,
   }),
+  /** The text of a file in the last commit, now and after every commit that changes it. Null when it has none. */
+  Rpc.make('WatchCommitted', {
+    payload: { place: Place, path: Schema.String },
+    success: Schema.NullOr(Schema.String),
+    error: Rejected,
+    stream: true,
+  }),
 )
