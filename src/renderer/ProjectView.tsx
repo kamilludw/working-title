@@ -97,7 +97,7 @@ export const ProjectView = (props: {
                     <span className="shrink-0">{accountLabel(account, accounts)}</span>
                     <span className="min-w-0 flex-1 truncate text-muted">{modelOf(account.id)}</span>
                     <span className="shrink-0 text-muted">
-                      {count(threads.filter((thread) => thread.account === account.id).length, 'thread')}
+                      {count(threads.filter((thread) => thread.account === account.id).length, 'chat')}
                     </span>
                   </li>
                 ))}

@@ -242,22 +242,22 @@ test('filter many chats, and search in all of them', async ({ hearthside }) => {
   const filter = page.getByLabel('Filter chats')
   await expect(filter).toBeHidden()
   for (let count = 2; count <= 16; count++) {
-    await page.getByRole('button', { name: 'New thread in' }).click()
-    await expect(row(hearthside, 'New thread')).toHaveCount(count - 1)
+    await page.getByRole('button', { name: 'New chat in' }).click()
+    await expect(row(hearthside, 'New chat')).toHaveCount(count - 1)
   }
   await hearthside.send('the last one, with a longer name')
   await expect(row(hearthside, 'the last one')).toBeVisible()
   const width = async () => (await hearthside.sidebar().boundingBox())?.width
   const before = await width()
   await filter.fill('adplat')
-  await expect(row(hearthside, 'New thread')).toHaveCount(0)
+  await expect(row(hearthside, 'New chat')).toHaveCount(0)
   await expect(row(hearthside, 'About ADPLAT-1234')).toBeVisible()
   expect(await width()).toBe(before)
   await filter.fill('nothing like it')
   await expect(hearthside.sidebar()).toContainText('Nothing found.')
   await filter.press('Escape')
   await expect(filter).toHaveValue('')
-  await expect(row(hearthside, 'New thread')).toHaveCount(14)
+  await expect(row(hearthside, 'New chat')).toHaveCount(14)
 
   await page.keyboard.press('Meta+Shift+k')
   const search = page.getByRole('dialog', { name: 'Search all chats' })

@@ -76,7 +76,7 @@ import { titleFrom } from './title.ts'
 import { isFromFork } from './worktrees/head.ts'
 import { Ports } from './worktrees/Ports.ts'
 
-const gone = new Rejected({ message: 'This thread no longer exists.' })
+const gone = new Rejected({ message: 'This chat no longer exists.' })
 const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
 const beingRemoved = new Rejected({ message: 'This worktree is being removed.' })
 const inSettings = new Rejected({ message: 'This account is being signed in or removed in Settings.' })
@@ -758,7 +758,7 @@ export class Threads extends Context.Service<
         yield* accounts.find(thread.row.account)
         if (held.has(thread.row.account)) return yield* inSettings
         if (thread.row.worktree && leaving.has(thread.row.worktree.path)) return yield* beingRemoved
-        if (!(yield* claim(id))) return yield* new Rejected({ message: 'This thread is still working.' })
+        if (!(yield* claim(id))) return yield* new Rejected({ message: 'This chat is still working.' })
       })
 
       /** For a thread that is `Starting`. */
@@ -822,7 +822,7 @@ export class Threads extends Context.Service<
         >,
       ) =>
         Effect.gen(function* () {
-          if (isActive(stateOf(thread.row.id))) return yield* new Rejected({ message: 'This thread is still working.' })
+          if (isActive(stateOf(thread.row.id))) return yield* new Rejected({ message: 'This chat is still working.' })
           const old = thread.row
           // Another model has room for more or less. For another account, the old one's stays, in case the user goes back.
           const resized =
@@ -859,7 +859,7 @@ export class Threads extends Context.Service<
             if (held.has(id)) return inSettings
             const { threads } = SubscriptionRef.getUnsafe(workspace)
             if (threads.some((thread) => thread.account === id && isActive(thread.state)))
-              return new Rejected({ message: 'A thread is still working on this account.' })
+              return new Rejected({ message: 'A chat is still working on this account.' })
             held.set(id, over)
             return Effect.void
           }),
@@ -985,7 +985,7 @@ export class Threads extends Context.Service<
             )
               return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
           const before = stateOf(id)
-          if (!(yield* claim(id))) return yield* new Rejected({ message: 'This thread is still working.' })
+          if (!(yield* claim(id))) return yield* new Rejected({ message: 'This chat is still working.' })
           thread.stopped = false
           const waiting = new Set(thread.row.queue.map(({ id }) => id))
           const undo = ItemId.make(randomUUID())
@@ -1391,7 +1391,7 @@ export class Threads extends Context.Service<
 
         continueAfterLimit: Effect.fn('Threads.continueAfterLimit')(function* (id) {
           const thread = yield* open(id)
-          if (isActive(stateOf(id))) return yield* new Rejected({ message: 'This thread is still working.' })
+          if (isActive(stateOf(id))) return yield* new Rejected({ message: 'This chat is still working.' })
           const obstacle = obstacleIn(thread.transcript.items)
           if (obstacle?._tag !== 'Limit' || obstacle.resetsAt === null)
             return yield* new Rejected({ message: 'It is not known when this chat can go on.' })

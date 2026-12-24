@@ -9,7 +9,7 @@ test('open panels, the palette and chats with the keyboard, and find them back a
   await hearthside.send('buy milk')
   await expect(hearthside.transcript()).toContainText('Echo: buy milk')
   await page.keyboard.press('Meta+n')
-  await expect(page.getByRole('heading', { level: 1, name: 'New thread' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
 
   await page.keyboard.press('Meta+Shift+e')
   await expect(page.getByRole('complementary', { name: 'Files' })).toBeVisible()
@@ -74,7 +74,7 @@ test('a panel that fills the window makes way for what is opened', async ({ hear
   await hearthside.panel('Files')
   await fill.click()
   await expect(chat).toBeHidden()
-  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+  await hearthside.sidebar().getByText('New chat', { exact: true }).click()
   await expect(chat).toBeVisible()
   await fill.click()
   await expect(chat).toBeHidden()

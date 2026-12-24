@@ -392,7 +392,7 @@ ipcMain.handle('confirm-delete', async (event, name: string, path: string) => {
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
     message: `Delete the project “${name}”?`,
-    detail: `This deletes all its threads and stops any that are working. The folder stays as it is:\n${path}`,
+    detail: `This deletes all its chats and stops any that are working. The folder stays as it is:\n${path}`,
     buttons: ['Delete', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
@@ -443,7 +443,7 @@ ipcMain.handle('confirm-remove-account', async (event, name: string) => {
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
     message: `Remove the account “${name}”?`,
-    detail: 'This signs it out here and deletes its settings and conversations. Your threads stay.',
+    detail: 'This signs it out here and deletes its settings and conversations. Your chats stay.',
     buttons: ['Remove', 'Cancel'],
     defaultId: 1,
     cancelId: 1,

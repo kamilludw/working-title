@@ -153,7 +153,7 @@ test('show a page exactly in the panel, never over anything else', async ({ hear
   await page.keyboard.press('Meta+n')
   await expect.poll(() => view(hearthside)).toBeNull()
   await page.keyboard.press('Meta+b')
-  await hearthside.sidebar().getByText('New thread', { exact: true }).last().click()
+  await hearthside.sidebar().getByText('New chat', { exact: true }).last().click()
   await expect.poll(() => isShown(hearthside)).toBe(true)
   await hearthside.panel('Files')
   await expect.poll(() => view(hearthside)).toBeNull()

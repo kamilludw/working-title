@@ -33,7 +33,7 @@ test('keep prompts as templates, and fill in their blanks', async ({ hearthside 
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByText('Tidy up')).toBeVisible()
   await expect(page.getByText('Fix a ticket')).toBeHidden()
-  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+  await hearthside.sidebar().getByText('New chat', { exact: true }).click()
 
   await hearthside.send('take the red one')
   await expect(hearthside.transcript()).toContainText('Echo: take the red one')
@@ -165,7 +165,7 @@ test('close the window for tickets while the chats are being made', async ({ hea
   await page.keyboard.press('Escape')
   writeFileSync(go, '')
   await expect(hearthside.sidebar().getByText('#12 Fix the price')).toHaveCount(1)
-  await expect(page.getByRole('heading', { level: 1, name: 'New thread' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
   await page.keyboard.press('ControlOrMeta+Shift+N')
   await expect(dialog(hearthside).getByLabel('Tickets')).toHaveValue('')
 })
@@ -176,7 +176,7 @@ test('compare says why an agent can’t start, and ends when one is deleted', as
   // Git can't have this branch next to `main`.
   await page.getByLabel('Ticket branches').fill('main/{{slug}}')
   await page.keyboard.press('Enter')
-  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+  await hearthside.sidebar().getByText('New chat', { exact: true }).click()
   await box(hearthside).fill('Fix it')
   await page.getByRole('button', { name: 'Ask both' }).click()
   for (const name of ['Claude', 'Codex'])
@@ -184,7 +184,7 @@ test('compare says why an agent can’t start, and ends when one is deleted', as
 
   await page.getByRole('button', { name: 'Open the chat with Claude' }).click()
   await expect(page.getByRole('button', { name: 'Compare' })).toBeVisible()
-  const deleting = hearthside.sidebar().getByRole('button', { name: 'Delete New thread' })
+  const deleting = hearthside.sidebar().getByRole('button', { name: 'Delete New chat' })
   await deleting.first().press('Enter')
   await expect(deleting).toHaveCount(1)
   await expect(page.getByRole('button', { name: 'Compare' })).toBeHidden()

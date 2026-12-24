@@ -29,7 +29,7 @@ test('put files back, undo that, and start a new thread from an earlier message'
   await question.getByRole('button', { name: 'Put back 1 file' }).click()
   await expect.poll(() => existsSync(file)).toBe(false)
 
-  await page.getByRole('button', { name: 'New thread from here' }).last().click()
+  await page.getByRole('button', { name: 'New chat from here' }).last().click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/· fork$/)
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue('write a.txt second')
   await expect(hearthside.transcript()).toContainText('write a.txt first')

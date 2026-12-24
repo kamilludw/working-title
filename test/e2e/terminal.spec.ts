@@ -84,7 +84,7 @@ test('several terminals, named after what runs, that ask before a program is sto
   await page.keyboard.press('Meta+n')
   await expect(page.getByRole('button', { name: 'New terminal' }).last()).toBeVisible()
   await expect(tabs(hearthside)).toHaveCount(0)
-  await hearthside.sidebar().getByText('New thread', { exact: true }).last().click()
+  await hearthside.sidebar().getByText('New chat', { exact: true }).last().click()
   await expect(tabs(hearthside)).toHaveText(['deep'])
 
   await click(hearthside)
@@ -253,7 +253,7 @@ test('closing a tab shows the next one, and problems show when the terminal fill
   await expect(message).toBeHidden()
   await page.keyboard.press('Meta+n')
   await expect(message).toBeVisible()
-  await hearthside.sidebar().getByText('New thread', { exact: true }).last().click()
+  await hearthside.sidebar().getByText('New chat', { exact: true }).last().click()
   await expect(message).toBeHidden()
   rmSync(hearthside.project, { recursive: true })
   await page.keyboard.press('Meta+Shift+j')

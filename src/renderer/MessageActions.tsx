@@ -50,7 +50,7 @@ export const MessageActions = (props: {
           disabled={working}
           onClick={() => void preview()}
         />
-        {message !== null && <IconButton icon="fork" label="New thread from here" onClick={() => void fork()} />}
+        {message !== null && <IconButton icon="fork" label="New chat from here" onClick={() => void fork()} />}
         {message !== null && message.text !== '' && (
           <IconButton icon="bookmark" label="Save as template" onClick={() => setSaving(true)} />
         )}

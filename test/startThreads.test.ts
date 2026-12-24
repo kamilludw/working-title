@@ -250,7 +250,7 @@ describe('asking both', () => {
       writeFileSync(join(shop, '.worktreeinclude'), '.env\n')
       writeFileSync(join(shop, '.env'), 'KEY=1\n')
       const one = yield* start.StartThread({
-        ...{ projectId, accountId: CLAUDE, settings: UNSET, title: 'New thread', branch: 'theirs', text: null },
+        ...{ projectId, accountId: CLAUDE, settings: UNSET, title: 'New chat', branch: 'theirs', text: null },
       })
       const { worktree } = yield* until(one, ({ worktree }) => worktree !== null)
       assert.isTrue(existsSync(join(worktree?.path ?? '', '.env')))
@@ -303,7 +303,7 @@ describe('asking both', () => {
       const { id: projectId } = yield* threads.addProject(shop)
       const settings = UNSET
       const one = yield* start.StartThread({
-        ...{ projectId, accountId: CLAUDE, settings, title: 'New thread', branch: 'mine', text: null },
+        ...{ projectId, accountId: CLAUDE, settings, title: 'New chat', branch: 'mine', text: null },
       })
       const { worktree } = yield* until(one, ({ worktree }) => worktree !== null)
       git(worktree?.path ?? '', 'commit', '-q', '--allow-empty', '-m', 'Second')

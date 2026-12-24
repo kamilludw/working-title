@@ -48,8 +48,8 @@ const sidebar = () => page.getByRole('navigation')
 /** Not its Delete button. */
 const row = (title: string) => sidebar().getByRole('button', { name: new RegExp(`^(Claude|Codex) ${title}`) })
 const newThread = async () => {
-  await page.getByRole('button', { name: 'New thread in' }).click()
-  await expect(page.getByRole('heading', { level: 1, name: 'New thread' })).toBeVisible()
+  await page.getByRole('button', { name: 'New chat in' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
 }
 
 test.beforeEach(async () => {
@@ -295,9 +295,9 @@ test('see the details of a project', async () => {
   await expect(details).toContainText(dir)
   const agents = details.getByRole('listitem')
   await expect(agents).toHaveText([
-    /^ClaudeOpus 5.6.*1 thread$/,
-    /^CodexGPT-6-Sol.*0 threads$/,
-    /^Localqwen3.8:27b0 threads$/,
+    /^ClaudeOpus 5.6.*1 chat$/,
+    /^CodexGPT-6-Sol.*0 chats$/,
+    /^Localqwen3.8:27b0 chats$/,
   ])
   await expect(details).toContainText('InstructionsAGENTS.md')
   await expect(details).toContainText('Skillstidy')
@@ -342,7 +342,7 @@ test('add a second account, use it in a chat, and remove it', async () => {
 
   await page.getByRole('button', { name: 'Settings' }).click()
   // The sections take the place of the threads.
-  await expect(page.getByRole('navigation', { name: 'Threads' })).toBeHidden()
+  await expect(page.getByRole('navigation', { name: 'Chats' })).toBeHidden()
   await expect(sections.getByRole('button', { name: 'OpenAI' })).toHaveAttribute('aria-current', 'true')
   await expect(page.getByRole('region', { name: 'OpenAI' })).toBeVisible()
   await sections.getByRole('button', { name: 'Local models' }).click()
@@ -497,7 +497,7 @@ test('collapse a project, delete threads and then the project', async () => {
   await page.mouse.move(600, 300)
   await expect(sidebar().getByRole('button', { name: 'Delete third' })).toHaveCSS('opacity', '1')
   const icons = sidebar().locator('header button[aria-label]:not([aria-expanded])')
-  await expect(icons.first()).toHaveAccessibleName(/^New thread in/)
+  await expect(icons.first()).toHaveAccessibleName(/^New chat in/)
   await expect(icons.nth(1)).toHaveAccessibleName(/^Open the folder/)
   await expect(icons.nth(2)).toHaveAccessibleName(/^Rename/)
   await expect(icons.last()).toHaveAccessibleName(/^Delete/)
@@ -525,7 +525,7 @@ test('collapse a project, delete threads and then the project', async () => {
   await expect(row('third')).toBeVisible()
   await sidebar().getByRole('button', { name: 'Delete third' }).press('Enter')
   await expect(row('third')).toBeHidden()
-  await expect(sidebar().getByRole('button', { name: 'New thread in' })).toBeFocused()
+  await expect(sidebar().getByRole('button', { name: 'New chat in' })).toBeFocused()
 
   const answer = (response: number) =>
     app.evaluate(({ dialog }, response) => {
@@ -832,12 +832,12 @@ test('a click that ends a rename still counts when the sidebar shrinks', async (
   const wide = await width()
   await sidebar().getByRole('button', { name: 'Rename a name of' }).click()
   await page.keyboard.type('short')
-  await page.getByRole('button', { name: 'New thread in' }).hover()
+  await page.getByRole('button', { name: 'New chat in' }).hover()
   await page.mouse.down()
   // Longer than saving a name takes.
   await page.waitForTimeout(300)
   await page.mouse.up()
-  await expect(row('New thread')).toBeVisible()
+  await expect(row('New chat')).toBeVisible()
   await expect(row('short')).toBeVisible()
   await expect.poll(width).toBeLessThan(wide)
 })
@@ -877,8 +877,8 @@ test('only the list scrolls when there are many threads', async () => {
   await pickFolder(dir, true)
   await newThread()
   for (let count = 2; count <= 30; count++) {
-    await page.getByRole('button', { name: 'New thread in' }).click()
-    await expect(row('New thread')).toHaveCount(count)
+    await page.getByRole('button', { name: 'New chat in' }).click()
+    await expect(row('New chat')).toHaveCount(count)
   }
   expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0)
 })

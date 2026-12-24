@@ -50,8 +50,8 @@ export class Hearthside {
     await this.page.getByRole('button', { name: 'Add project' }).click()
   }
   async newThread() {
-    await this.page.getByRole('button', { name: 'New thread in' }).click()
-    await expect(this.page.getByRole('heading', { level: 1, name: 'New thread' })).toBeVisible()
+    await this.page.getByRole('button', { name: 'New chat in' }).click()
+    await expect(this.page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
   }
   async send(text: string) {
     await this.page.getByLabel('Message', { exact: true }).fill(text)

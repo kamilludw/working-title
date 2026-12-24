@@ -223,7 +223,7 @@ const ProjectHeader = (props: {
       <button
         type="button"
         aria-expanded={open}
-        aria-label={`Threads of ${project.name}`}
+        aria-label={`Chats of ${project.name}`}
         className="shrink-0 rounded py-1.5 pl-2 text-muted hover:text-text"
         onClick={props.onToggle}
       >
@@ -248,7 +248,7 @@ const ProjectHeader = (props: {
           </div>
         )}
       </h2>
-      <IconButton icon="plus" label={`New thread in ${project.name}`} data-new-thread onClick={props.onCreateThread} />
+      <IconButton icon="plus" label={`New chat in ${project.name}`} data-new-thread onClick={props.onCreateThread} />
       <IconButton icon="folder" label={`Open the folder of ${project.name}`} onClick={props.onOpenFolder} />
       {isOwn && (
         <>
@@ -323,7 +323,7 @@ export const Sidebar = (props: {
   return (
     <SidebarFrame
       ref={frame}
-      aria-label="Threads"
+      aria-label="Chats"
       style={width === null ? undefined : { minWidth: `min(${width}px, 40vw)` }}
       // Deleting moves the focus, so a key held down too long would press the next button.
       onKeyDown={(event) => event.repeat && event.key === 'Enter' && event.preventDefault()}

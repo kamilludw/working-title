@@ -1,6 +1,6 @@
 # Hearthside
 
-A minimal IDE for agentic dev, built with Electron, TypeScript and Effect. One window, many threads, each driving Claude, Codex or a local model in its own git worktree, with diffs, approvals and per-turn undo. Inspired by [t3code](https://github.com/pingdotgg/t3code), but a fraction of its size, with local models treated as first-class.
+A minimal IDE for agentic dev, built with Electron, TypeScript and Effect. One window, many chats, each with Claude, Codex or a local model in its own git worktree, with diffs, approvals and per-turn undo. Inspired by [t3code](https://github.com/pingdotgg/t3code), but a fraction of its size, with local models treated as first-class.
 
 ## Run
 
@@ -17,7 +17,7 @@ pnpm dev
 
 Checks: `pnpm check`, then `pnpm test:e2e`. `HEARTHSIDE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
 
-Each thread has a permission, below the message box:
+Each chat has a permission, below the message box:
 
 | | Claude | Codex |
 |---|---|---|
@@ -25,7 +25,7 @@ Each thread has a permission, below the message box:
 | **Edit files** | edits the project; asks before other commands | works freely in the project; asks to leave its sandbox |
 | **Full access** | never asks | never asks, no sandbox |
 
-Your own Claude settings can allow more. A new thread never starts with full access. Settings → Permissions → Memory lets agents change the shared memory without asking, in every thread.
+Your own Claude settings can allow more. A new chat never starts with full access. Settings → Permissions → Memory lets agents change the shared memory without asking, in every chat.
 
 ## Use
 
@@ -54,8 +54,8 @@ Good to know:
 ## Goals
 
 - Drive the user's installed `claude` (Agent SDK) and `codex` (`codex app-server`) in the background, plus local models (Ollama / LM Studio), behind one adapter contract.
-- Projects → threads sidebar; streaming transcript; inline approvals.
-- Worktree per thread when you want one, diffs, undo via hidden git refs.
+- Projects → chats sidebar; streaming transcript; inline approvals.
+- Worktree per chat when you want one, diffs, undo via hidden git refs.
 - Local SQLite. No account, no telemetry.
 - Small.
 - Policy-clean auth: user signs in to each CLI; we never read, store or relay tokens.

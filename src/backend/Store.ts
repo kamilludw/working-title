@@ -229,6 +229,11 @@ const MIGRATIONS = {
     // Or finding the chats of a day would read every message there is.
     yield* sql`CREATE INDEX items_by_time ON items (at, threadId)`
   }),
+  '0023_newChat': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // One without a name is known by this title, and gets its own with the first message.
+    yield* sql`UPDATE threads SET title = 'New chat' WHERE title = 'New thread'`
+  }),
 }
 
 /**

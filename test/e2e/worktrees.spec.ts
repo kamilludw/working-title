@@ -41,7 +41,7 @@ test('make a worktree for a chat, and send the message when it is ready', async 
   await openProject(hearthside)
   await page.getByLabel('Setup command').fill('sleep 1; touch ready; echo broken; exit 3')
   await page.keyboard.press('Enter')
-  await page.getByRole('navigation').getByText('New thread', { exact: true }).click()
+  await page.getByRole('navigation').getByText('New chat', { exact: true }).click()
 
   await expect(where(hearthside)).toHaveText('Project foldermain')
   await where(hearthside).click()
@@ -87,7 +87,7 @@ test('make a worktree for a chat, and send the message when it is ready', async 
   await expect(menu(hearthside).getByRole('button')).toHaveText(['New chat here', 'Open the folder'])
   await expect(menu(hearthside)).toContainText('shop-adplat1234')
   await menu(hearthside).getByRole('button', { name: 'New chat here' }).click()
-  await expect(page.getByRole('heading', { level: 1, name: 'New thread' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
   await expect(where(hearthside)).toHaveText('other')
   await where(hearthside).click()
   await menu(hearthside).getByRole('button', { name: 'Project folder' }).click()
@@ -205,7 +205,7 @@ test('ask GitHub what is merged, and stay out of folders without a repo', async 
   const shipped = hearthside.page.getByRole('main').getByRole('listitem').filter({ hasText: 'shipped' })
   await expect(shipped).toContainText('merged')
   // It is asked once per commit, not at every look.
-  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+  await hearthside.sidebar().getByText('New chat', { exact: true }).click()
   await openProject(hearthside)
   await expect(shipped).toContainText('merged')
   expect(readFileSync(join(home, 'asked'), 'utf8').match(/--head=shipped/g)).toHaveLength(1)

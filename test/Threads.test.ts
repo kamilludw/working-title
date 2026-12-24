@@ -1161,7 +1161,7 @@ describe('Threads', () => {
       withoutCare(db)
       db.exec('ALTER TABLE threads DROP COLUMN queue; DELETE FROM effect_sql_migrations WHERE migration_id IN (9, 17)')
       yield* (yield* launch).quit
-      assert.isTrue(existsSync(join(dir, 'data.db.22')))
+      assert.isTrue(existsSync(join(dir, 'data.db.23')))
       db.exec('SELECT queue FROM threads; SELECT * FROM care; SELECT checkCommand FROM projects')
       db.close()
       yield* (yield* launch).quit

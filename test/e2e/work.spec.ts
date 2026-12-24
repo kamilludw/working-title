@@ -121,7 +121,7 @@ for (const port of [Number(process.env.PORT) + 1, 0]) http.createServer((_, answ
 
   // In the project's own folder nothing changes.
   await hearthside.panel('Preview')
-  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+  await hearthside.sidebar().getByText('New chat', { exact: true }).click()
   await hearthside.send('port')
   await expect(hearthside.transcript()).toContainText('On port of its choice')
 })

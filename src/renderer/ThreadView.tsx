@@ -255,7 +255,7 @@ export const ThreadView = ({
         working={active}
         onFound={() => input.current?.focus()}
       >
-        {AsyncResult.isFailure(result) && <p className="text-bad">Could not load this thread. Restart the app.</p>}
+        {AsyncResult.isFailure(result) && <p className="text-bad">Could not load this chat. Restart the app.</p>}
         {transcript?.approvals.map((approval) => (
           <ApprovalView
             key={approval.id}

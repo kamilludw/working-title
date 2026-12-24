@@ -84,7 +84,7 @@ test('choose other shortcuts, and take them from other commands', async ({ heart
   }
   await check(page)
   await page.keyboard.press('Meta+j')
-  await expect(page.getByRole('navigation').getByRole('button', { name: 'Unpin New thread' })).toBeVisible()
+  await expect(page.getByRole('navigation').getByRole('button', { name: 'Unpin New chat' })).toBeVisible()
   await hearthside.restart()
   await expect.poll(() => menuKeys(hearthside)).toContainEqual({ label: 'Settings…', keys: 'CmdOrCtrl+Shift+S' })
   await check(hearthside.page)
@@ -147,21 +147,21 @@ test('go through the window without a mouse', async ({ hearthside }) => {
   await page.keyboard.press('F6')
   await expect(file('a')).toBeFocused()
   await page.keyboard.press('F6')
-  await expect(page.getByRole('navigation').locator(':focus')).toHaveText('New thread')
+  await expect(page.getByRole('navigation').locator(':focus')).toHaveText('New chat')
   await page.keyboard.press('F6')
   await expect(message).toBeFocused()
   await page.keyboard.press('Shift+F6')
-  await expect(page.getByRole('navigation').locator(':focus')).toHaveText('New thread')
+  await expect(page.getByRole('navigation').locator(':focus')).toHaveText('New chat')
 
   // Rows with the arrows, and what is in a row.
   await page.keyboard.press('ArrowUp')
   await expect(focused).toHaveText('shop')
   await page.keyboard.press('ArrowRight')
-  await expect(focused).toHaveAccessibleName('New thread in shop')
+  await expect(focused).toHaveAccessibleName('New chat in shop')
   await page.keyboard.press('Home')
   await expect(focused).toHaveText('Overview')
   await page.keyboard.press('End')
-  await expect(focused).toHaveAccessibleName(/New thread$/)
+  await expect(focused).toHaveAccessibleName(/New chat$/)
 
   // A row that goes away leaves the next one.
   await page.keyboard.press('Shift+F6')

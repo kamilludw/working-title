@@ -75,7 +75,7 @@ export const worktreeHandlers = Effect.gen(function* () {
     const thread = (yield* workspace).threads.find(({ id }) => id === threadId)
     return thread
       ? yield* threads.findProject(thread.projectId)
-      : yield* new Rejected({ message: 'This thread no longer exists.' })
+      : yield* new Rejected({ message: 'This chat no longer exists.' })
   })
 
   /** Kept, or every look at a project would cost a request per branch, of a quota that the agents need too. */
