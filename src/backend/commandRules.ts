@@ -113,6 +113,10 @@ interface Part {
   readonly piped: boolean
 }
 
+/** Where options end, or -1. Right after an option, `--` may be the value of that, and more of them follow. */
+const endOfOptions = (words: ReadonlyArray<string>) =>
+  words.findIndex((word, index) => word === '--' && !words[index - 1]?.startsWith('-'))
+
 /** The commands in a line, or null when it has anything that isn't plain: then nobody can tell what it does. */
 export const partsOf = (line: string): ReadonlyArray<Part> | null => {
   const parts: Array<{ words: Array<string>; piped: boolean }> = [{ words: [], piped: false }]
@@ -128,7 +132,7 @@ export const partsOf = (line: string): ReadonlyArray<Part> | null => {
     else if (silenced === undefined && word !== undefined) {
       const words = parts.at(-1)?.words ?? []
       const meant = word.replace(/'([^']*)'|"([^"]*)"/g, (_, single, double) => single ?? double)
-      const isPath = words[0] === 'git' && words.includes('--')
+      const isPath = words[0] === 'git' && endOfOptions(words) !== -1
       if (!isPath && isWild(word, meant)) return null
       words.push(meant)
     }
@@ -163,7 +167,7 @@ const isRisky = (tool: string, args: ReadonlyArray<string>) => {
   // From anywhere but a remote that the project has, it is somebody else's code.
   if (name === 'git' && /^(fetch|pull)$/.test(args[0] ?? '') && args.some((arg) => /:|^[./~]/.test(arg))) return true
   if (TASKS.has(name) && args.some((arg) => GRAVE.test(arg))) return true
-  const end = ENDS_OPTIONS.has(name) ? args.indexOf('--') : -1
+  const end = ENDS_OPTIONS.has(name) ? endOfOptions(args) : -1
   const options = end === -1 ? args : args.slice(0, end)
   return options.some((arg) => RISKY.get(name)?.test(arg))
 }
