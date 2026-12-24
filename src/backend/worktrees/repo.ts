@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
+import { realpath, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
@@ -344,20 +344,24 @@ const checkOut = Effect.fnUntraced(function* (
     worktrees.map((other) => other.path),
   )
   const what = from ? [...from.options, '-b', branch, '--', path, from.start] : ['--', path, branch]
-  // Git takes the folder away again when it fails, unless it is killed. It locks the folder until all files are there.
+  // Git keeps it locked until all files are there. When stopped, it deletes what it knows of it first, then the files.
+  const isComplete = Effect.promise(async () => {
+    const dir = await gitDirOf(path).catch(() => null)
+    return dir !== null && existsSync(join(dir, 'HEAD')) && !existsSync(join(dir, 'locked'))
+  })
+  // Git takes the folder away again when it fails, but has no time for that when it is killed.
   const tidy = Effect.gen(function* () {
-    const dir = yield* Effect.promise(() => gitDirOf(path).catch(() => null))
-    if (dir !== null && existsSync(join(dir, 'locked')))
-      yield* tryGit(['worktree', 'remove', '--force', '--force', '--', path], { cwd, timeout: FOLDER_TIMEOUT })
+    if (yield* isComplete) return
+    yield* Effect.tryPromise(() => rm(path, { recursive: true, force: true, maxRetries: 3 }))
+    yield* tryGit(['worktree', 'remove', '--force', '--force', '--', path], { cwd })
   }).pipe(Effect.ignore)
   const problem = yield* tryGit([...before, 'worktree', 'add', ...what], { cwd, timeout: FOLDER_TIMEOUT }).pipe(
+    Effect.onError(() => tidy),
     Effect.map(({ code, stderr }) => (code === 0 ? null : { hook: 'failed.\n', why: stderr.trim() })),
     Effect.catch(({ message }) => Effect.succeed({ hook: 'did not finish. ', why: message })),
-    Effect.onInterrupt(() => tidy),
   )
-  if (problem !== null) yield* tidy
-  // What is still there has all files: only the repo's checkout hook went wrong.
-  if (problem !== null && !existsSync(path))
+  // With all files there, only the repo's checkout hook went wrong.
+  if (problem !== null && !(yield* isComplete))
     return yield* new Rejected({ message: problem.why || 'git worktree add failed.' })
   return {
     path: yield* Effect.promise(() => realpath(path)),

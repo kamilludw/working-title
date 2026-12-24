@@ -350,12 +350,15 @@ describe('worktrees', () => {
       const { add, commit, dir, git, shop, tools } = yield* setup
       commit(shop, { '.gitattributes': 'big.txt filter=big\n', 'big.txt': '1\n' })
       git(shop, 'push', '-q', 'origin', 'main')
-      // Git can't tidy up after itself then.
-      git(shop, 'config', 'filter.big.smudge', 'kill -9 $(ps -o pgid= -p $$)')
+      const kill = 'kill -9 $(ps -o pgid= -p $$)'
       yield* Effect.gen(function* () {
-        yield* Effect.flip(add('two'))
-        assert.isFalse(existsSync(join(dir, 'shop-two')))
-        assert.lengthOf(yield* Repo.listWorktrees(shop, []), 1)
+        // Git can't tidy up after itself then, or only its own folder, which it does first.
+        for (const smudge of [kill, `rm -r '${shop}/.git/worktrees/shop-two'; ${kill}`]) {
+          git(shop, 'config', 'filter.big.smudge', smudge)
+          yield* Effect.flip(add('two'))
+          assert.isFalse(existsSync(join(dir, 'shop-two')))
+          assert.lengthOf(yield* Repo.listWorktrees(shop, []), 1)
+        }
         git(shop, 'config', '--unset', 'filter.big.smudge')
         assert.strictEqual(yield* add('two'), join(dir, 'shop-two'))
       }).pipe(Effect.provide(tools))
