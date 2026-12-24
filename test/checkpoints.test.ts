@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -19,7 +20,7 @@ import { Effect, Layer } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
 import { forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from '../src/backend/git/checkpoints.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { ItemId, ThreadId } from '../src/shared/domain.ts'
+import { ItemId, type PathChange, ThreadId } from '../src/shared/domain.ts'
 
 const layer = Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))
 const thread = ThreadId.make('t1')
@@ -175,6 +176,26 @@ describe('checkpoints', () => {
       yield* restoreCheckpoint(dir, thread, first, undo)
       assert.isFalse(lstatSync(join(dir, 'src')).isSymbolicLink())
       assert.deepStrictEqual([read('src/deep/a.txt'), read('lib/deep/a.txt')], ['a\n', null])
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('can be undone when putting files back failed halfway', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* repo
+      yield* saveCheckpoint(dir, thread, first)
+      write('a new.txt', 'new\n')
+      write('fixed/new.txt', 'new\n')
+      const told: Array<string> = []
+      const tell = (changes: ReadonlyArray<PathChange>) =>
+        Effect.sync(() => void told.push(...changes.map(({ path }) => path)))
+      chmodSync(join(dir, 'fixed'), 0o555)
+      const error = yield* Effect.flip(restoreCheckpoint(dir, thread, first, undo, tell))
+      chmodSync(join(dir, 'fixed'), 0o755)
+      assert.include(error.message, 'fixed/new.txt')
+      assert.deepStrictEqual(told, ['a new.txt', 'fixed/new.txt'])
+      assert.isNull(read('a new.txt'))
+      yield* restoreCheckpoint(dir, thread, undo, second)
+      assert.strictEqual(read('a new.txt'), 'new\n')
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 

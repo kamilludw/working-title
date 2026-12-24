@@ -149,28 +149,32 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
   thread: ThreadId,
   message: ItemId,
   undo: ItemId,
-  /** Runs before the first file changes, so that it can be undone when it fails halfway. */
-  onStart: (changes: ReadonlyArray<PathChange>) => Effect.Effect<void, E, R> = () => Effect.void,
+  /** Also runs when it failed halfway, as that can be undone too. */
+  onChanged: (changes: ReadonlyArray<PathChange>) => Effect.Effect<void, E, R> = () => Effect.void,
 ) {
   const { commit, root } = yield* find(cwd, thread, message)
   return yield* Effect.gen(function* () {
     const now = yield* snapshot(root)
     yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
     const changes = yield* planRestore(root, now, commit)
-    yield* onStart(changes)
     const env = yield* ownIndex(root)
     yield* git([...QUIET, 'read-tree', commit], { cwd: root, env })
-    // First, as a folder may have to make way for a file.
-    for (const { kind, path } of changes)
-      if (kind === 'delete')
-        yield* Effect.tryPromise({
+    const deleted = Effect.forEach(
+      changes.filter(({ kind }) => kind === 'delete'),
+      ({ path }) =>
+        Effect.tryPromise({
           try: () => rm(join(root, path), { force: true }),
           catch: () => new Rejected({ message: `${path} could not be deleted.` }),
-        })
+        }),
+    )
     const input = changes.flatMap(({ kind, path }) => (kind === 'delete' ? [] : [`${path}\0`])).join('')
     // A sparse checkout would skip what is outside of it without a word.
     const args = ['checkout-index', '-f', '--ignore-skip-worktree-bits', '-z', '--stdin']
-    yield* git([...QUIET, ...args], { cwd: root, env, input })
+    const written = git([...QUIET, ...args], { cwd: root, env, input })
+    // Deleted first, as a folder may have to make way for a file.
+    const exit = yield* Effect.exit(Effect.andThen(deleted, written))
+    yield* onChanged(changes)
+    yield* exit
     return changes
   }).pipe(Effect.scoped, Semaphore.withPermit(turnOf(root)))
 }, Effect.uninterruptible)
