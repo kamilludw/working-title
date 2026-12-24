@@ -103,6 +103,8 @@ export const QuestionCard = (props: {
   return (
     <form
       aria-label="Questions"
+      data-waiting={id}
+      tabIndex={-1}
       className="space-y-3 rounded-lg border border-warn p-3"
       onSubmit={(event) => {
         event.preventDefault()

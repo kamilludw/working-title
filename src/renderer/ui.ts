@@ -51,6 +51,9 @@ export const targetAtom = Atom.make<{ readonly threadId: ThreadId; readonly item
   Atom.keepAlive,
 )
 
+/** The chat whose question gets the focus as soon as it is there, instead of the message box. */
+export const answeringAtom = Atom.make<ThreadId | null>(null).pipe(Atom.keepAlive)
+
 const NONE: ReadonlyArray<ProjectId> = []
 /** Projects whose threads the sidebar hides, and those whose archived ones it shows. */
 export const closedProjectsAtom = saved('collapsed-projects', NONE)

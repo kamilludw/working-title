@@ -44,6 +44,7 @@ import { TerminalCommands } from './terminal/TerminalCommands.tsx'
 import { goAlong, type Stop, type Trail, visit } from './trail.ts'
 import { UsageRefresh } from './Usage.tsx'
 import {
+  answeringAtom,
   draftAtom,
   draftImagesAtom,
   groupsAtom,
@@ -79,6 +80,7 @@ export const App = () => {
   const twin = useAtomValue(twinAtom(openedThread?.id ?? null))
   const groups = useAtomValue(groupsAtom)
   const setTarget = useAtomSet(targetAtom)
+  const setAnswering = useAtomSet(answeringAtom)
   const [error, setError] = useAtom(errorAtom)
   const place = useAtomValue(placeAtom)
   const [panel, setPanel] = useAtom(panelAtom)
@@ -116,6 +118,7 @@ export const App = () => {
     setTicketing(false)
     setHelping(false)
     reveal(undefined)
+    setAnswering(null)
     setOpened(stop)
   }
   const openThread = (id: ThreadId | undefined) => id !== undefined && show(id)
@@ -242,7 +245,13 @@ export const App = () => {
     { id: 'search-chats', run: () => showPalette('search') },
     {
       id: 'next-needing',
-      run: () => openThread(nextNeeding(AsyncResult.isSuccess(workspace) ? workspace.value.threads : [], opened)),
+      run: () => {
+        const isWaiting = (id: ThreadId) =>
+          chats.some((chat) => chat.id === id && chat.state._tag === 'AwaitingApproval')
+        const next = nextNeeding(chats, opened) ?? [openedThread?.id].find((id) => id && isWaiting(id))
+        openThread(next)
+        if (next && isWaiting(next)) setAnswering(next)
+      },
     },
     {
       id: 'next-chat',

@@ -1,4 +1,4 @@
-import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
@@ -37,7 +37,7 @@ import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
 import { NearLimit } from './Usage.tsx'
-import { draftsAtom, openedAtom } from './ui.ts'
+import { answeringAtom, draftsAtom, openedAtom } from './ui.ts'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
 const DECISIONS: Record<Decision, string> = {
@@ -71,7 +71,12 @@ const ApprovalCard = (props: {
     if (!(await props.onDecide(decision))) setBusy(false)
   }
   return (
-    <section aria-label={approval.title} className="space-y-2 rounded-lg border border-warn p-3">
+    <section
+      aria-label={approval.title}
+      data-waiting={approval.id}
+      tabIndex={-1}
+      className="space-y-2 rounded-lg border border-warn p-3"
+    >
       <h3 className="font-semibold">{approval.title}</h3>
       {approval.detail && (
         <pre className="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap">
@@ -99,6 +104,10 @@ const ApprovalCard = (props: {
     </section>
   )
 }
+
+/** The card itself, not a button: a key that was meant for something else must not answer. */
+const nextCard = (answered?: ApprovalId) =>
+  [...document.querySelectorAll<HTMLElement>('[data-waiting]')].find(({ dataset }) => dataset.waiting !== answered)
 
 /** Whatever the agent waits for. */
 export const ApprovalView = (props: {
@@ -148,6 +157,22 @@ export const ThreadView = ({
   const compare = useAtomSet(comparedAtom)
   const steps = transcript?.items.findLast(({ content }) => content._tag === 'Plan')
   useEffect(() => input.current?.focus(), [])
+  const [answering, setAnswering] = useAtom(answeringAtom)
+  const isLoaded = transcript !== null
+  useEffect(() => {
+    if (answering !== threadId) return
+    const done = () => setAnswering(null)
+    if (isLoaded) {
+      nextCard()?.focus()
+      return done()
+    }
+    // Whoever does something meanwhile keeps the focus.
+    const events = ['keydown', 'pointerdown'] as const
+    for (const event of events) window.addEventListener(event, done)
+    return () => {
+      for (const event of events) window.removeEventListener(event, done)
+    }
+  }, [answering, isLoaded])
 
   const save = (choice: NonNullable<typeof chosen>, request: Call) => {
     setChosen({ ...chosen, ...choice })
@@ -217,7 +242,7 @@ export const ThreadView = ({
   const respond = async (approvalId: ApprovalId, answer: Answer) => {
     const done = await call((client) => client('Respond', { threadId, approvalId, answer }))
     // The button that had the focus is gone now.
-    if (done) input.current?.focus()
+    if (done) (nextCard(approvalId) ?? input.current)?.focus()
     return done
   }
 

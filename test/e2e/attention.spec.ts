@@ -281,3 +281,41 @@ test('filter many chats, and search in all of them', async ({ hearthside }) => {
   await expect(heading(page, 'the last one, with a longer name')).toBeVisible()
   await expect(search).toBeHidden()
 })
+
+test('the shortcut for the next chat that waits lands on what it asks', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  const approval = page.getByRole('region', { name: 'Run this command?' })
+  await hearthside.send('approve this')
+  // It came while the user was there to type.
+  await expect(approval).toBeVisible()
+  await expect(message).toBeFocused()
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(approval).toBeFocused()
+  await hearthside.newThread()
+  await hearthside.send('ask that')
+  const questions = page.getByRole('form', { name: 'Questions' })
+  await expect(questions).toBeVisible()
+
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(approval).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Space')
+  await expect(hearthside.transcript()).not.toContainText('You chose')
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(questions).toBeFocused()
+  // Any other way in is for typing.
+  await row(hearthside, 'approve this').click()
+  await expect(heading(page, 'approve this')).toBeVisible()
+  await expect(message).toBeFocused()
+
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(questions).toBeFocused()
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(approval).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(approval.getByRole('button', { name: 'Allow once' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(hearthside.transcript()).toContainText('You chose accept')
+  await expect(message).toBeFocused()
+})
