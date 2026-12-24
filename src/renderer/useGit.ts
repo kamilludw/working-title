@@ -6,7 +6,7 @@ import { useUndisturbed } from './branches.ts'
 import { useCall } from './call.ts'
 import { type SlowAction, slowActionAtom } from './changes.ts'
 import { addToDraft } from './review.ts'
-import { draftAtom, panelAtom, wideAtom } from './ui.ts'
+import { draftAtom, revealAtom } from './ui.ts'
 
 /** Runs git for something quick. */
 export const useGit = (place: Place) => {
@@ -31,13 +31,10 @@ export const useSlowAction = (place: Place) => {
 /** Puts something from a panel in the message box, and shows that. */
 export const useHandToChat = (threadId: ThreadId) => {
   const setDraft = useAtomSet(draftAtom(threadId))
-  const setPanel = useAtomSet(panelAtom)
-  const setWide = useAtomSet(wideAtom)
+  const reveal = useAtomSet(revealAtom)
   return (text: string) => {
     setDraft((draft) => addToDraft(draft, text))
-    setWide(false)
-    // On a narrow window the panel hides the chat.
-    if (window.matchMedia('(width < 1100px)').matches) setPanel(null)
+    reveal(undefined)
     requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
   }
 }

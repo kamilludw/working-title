@@ -6,7 +6,7 @@ import { askToReviewChanges } from '../shared/asks.ts'
 import { type Place, PROVIDER_NAMES, UNSET } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
-import { draftsAtom, openedAtom } from './ui.ts'
+import { draftsAtom, openedAtom, revealAtom } from './ui.ts'
 
 /**
  * Has the other agent look at the changes in a chat's folder: a new chat there, with the request in its message box.
@@ -35,6 +35,7 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null) => {
         yield* client('ConfigureThread', { threadId: id, accountId: account.id, settings })
         registry.set(draftsAtom, { id, message: { text: askToReviewChanges(base), images: [] } })
         registry.set(openedAtom, id)
+        registry.set(revealAtom, undefined)
       }),
     )
   return { ask, name: PROVIDER_NAMES[account.provider] }

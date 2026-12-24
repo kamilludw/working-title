@@ -9,7 +9,7 @@ import { NewPullRequest } from './NewPullRequest.tsx'
 import { PullRequestView } from './PullRequestView.tsx'
 import { chosenPullRequestAtom, numberedPullRequestAtom, pullRequestAtom } from './pullRequestAtoms.ts'
 import { withMore } from './pullRequests.ts'
-import { draftAtom, terminalAtom, wideAtom } from './ui.ts'
+import { draftAtom, revealAtom, terminalAtom } from './ui.ts'
 import { useFresh } from './useFresh.ts'
 
 const NO_DRAFT = Atom.writable(
@@ -19,11 +19,11 @@ const NO_DRAFT = Atom.writable(
 /** Puts text in the message box of the place's chat. Null when the place has no chat. */
 const useAskAgent = ({ threadId }: Place) => {
   const setDraft = useAtomSet(threadId === null ? NO_DRAFT : draftAtom(threadId))
-  const setWide = useAtomSet(wideAtom)
+  const reveal = useAtomSet(revealAtom)
   if (threadId === null) return null
   return (text: string) => {
     setDraft((draft) => withMore(draft, text))
-    setWide(false)
+    reveal(undefined)
   }
 }
 

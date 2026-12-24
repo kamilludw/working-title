@@ -75,6 +75,8 @@ export const Panel = ({ place }: { readonly place: Place }) => {
         <IconButton
           icon={wide ? 'shrink' : 'expand'}
           label={wide ? 'Show the chat too' : 'Fill the window'}
+          // There it fills the window anyway.
+          className="max-[1100px]:hidden"
           onClick={() => setWide(!wide)}
         />
         <IconButton icon="close" label={`Close ${name}`} onClick={() => setPanel(null)} />

@@ -51,6 +51,7 @@ import {
   openedThreadAtom,
   panelAtom,
   placeAtom,
+  revealAtom,
   sidebarAtom,
   targetAtom,
   terminalAtom,
@@ -78,7 +79,8 @@ export const App = () => {
   const [error, setError] = useAtom(errorAtom)
   const place = useAtomValue(placeAtom)
   const [panel, setPanel] = useAtom(panelAtom)
-  const [wide, setWide] = useAtom(wideAtom)
+  const wide = useAtomValue(wideAtom)
+  const reveal = useAtomSet(revealAtom)
   const terminal = useAtomValue(terminalAtom)
   const tall = useAtomValue(terminalTallAtom)
   const [sidebar, setSidebar] = useAtom(sidebarAtom)
@@ -109,7 +111,7 @@ export const App = () => {
     setSearching(false)
     setTicketing(false)
     setHelping(false)
-    setWide(false)
+    reveal(undefined)
     setOpened(stop)
   }
   const openThread = (id: ThreadId | undefined) => id !== undefined && show(id)
@@ -131,8 +133,11 @@ export const App = () => {
 
   const addProject = async () => {
     const path = await window.bridge.pickFolder()
-    if (path !== null) await call((client) => client('AddProject', { path }))
+    if (path !== null) await openProject(path)
   }
+  /** Adds it, unless it is there already. */
+  const openProject = (path: string) =>
+    call((client) => client('AddProject', { path }).pipe(Effect.tap(({ id }) => Effect.sync(() => show(id)))))
   const known = AsyncResult.isSuccess(workspace) ? workspace.value.projects : null
   useEffect(() => {
     if (known === null) return
@@ -140,7 +145,7 @@ export const App = () => {
       const project = known.find((project) => project.path === path)
       if (project) return show(project.id)
       if (!(await window.bridge.trustFolder(path))) return
-      await call((client) => client('AddProject', { path }).pipe(Effect.tap(({ id }) => Effect.sync(() => show(id)))))
+      await openProject(path)
     })
   }, [known])
   const registry = useContext(RegistryContext)
@@ -197,6 +202,12 @@ export const App = () => {
   /** Tickets need a repo. */
   const ticketed = AsyncResult.isSuccess(workspace) ? workspace.value.projects.filter(({ id }) => id !== SCRATCH) : []
   const anyProject = ticketed.find(({ id }) => id === openedProject?.id) ?? ticketed[0]
+  /** Where a new chat goes: on the overview, to where the newest one is. */
+  const newChatIn =
+    place?.projectId ??
+    AsyncResult.getOrElse(workspace, () => ({ threads: [] })).threads[0]?.projectId ??
+    ticketed[0]?.id ??
+    null
 
   const isSettings = settings !== null
   // What had the focus may have been closed.
@@ -218,7 +229,7 @@ export const App = () => {
     { id: 'previous-area', run: () => goToArea(-1) },
     { id: 'context-menu', when: hasMenuFocus, run: openMenu },
     { id: 'settings', run: () => setSettings('codex') },
-    ...(place ? [{ id: 'new-thread' as const, run: () => void createThread(place.projectId) }] : []),
+    ...(known ? [{ id: 'new-thread' as const, run: () => void createThread(newChatIn) }] : []),
     { id: 'new-scratch', run: () => void createThread(null) },
     ...(anyProject ? [{ id: 'tickets' as const, run: () => showPalette('tickets') }] : []),
     { id: 'add-project', run: () => void addProject() },
@@ -344,8 +355,8 @@ export const App = () => {
               <Overview
                 projects={projects}
                 onOpen={(id, panel) => {
-                  if (panel) setPanel(panel)
                   openThread(id)
+                  if (panel) setPanel(panel)
                 }}
                 onPin={pinThread}
                 onArchive={archiveThread}

@@ -20,7 +20,7 @@ import {
   useToggleTerminal,
 } from './terminal/state.ts'
 import { type TerminalView, viewOf } from './terminal/view.ts'
-import { draftAtom, terminalTallAtom } from './ui.ts'
+import { draftAtom, revealAtom, terminalTallAtom } from './ui.ts'
 
 export const focusMessage = () => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus()
 
@@ -45,9 +45,11 @@ const State = ({ command, state }: Terminal) => {
 const useSend = (threadId: ThreadId) => {
   const setDraft = useAtomSet(draftAtom(threadId))
   const setTall = useAtomSet(terminalTallAtom)
+  const reveal = useAtomSet(revealAtom)
   return (text: string) => {
     setDraft((draft) => addToDraft(draft, text))
     setTall(false)
+    reveal(undefined)
     // The chat may have been hidden until now.
     setTimeout(focusMessage)
   }

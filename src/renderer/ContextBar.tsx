@@ -59,7 +59,7 @@ export const ContextBar = (props: {
         className="order-last ml-auto flex items-center gap-2 rounded py-1 tabular-nums hover:text-text"
         title={`${tokens(used)} of ${tokens(size)} tokens of context used`}
       >
-        <Meter label="Context used" percent={percent} className="w-20" />
+        <Meter label="Context used" percent={percent} className="w-8" />
         {Math.round(percent)}%
       </button>
       <div

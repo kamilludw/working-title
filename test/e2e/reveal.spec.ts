@@ -1,0 +1,114 @@
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const resize = ({ app }: Hearthside, width: number) =>
+  app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 760), width)
+const box = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
+const panel = ({ page }: Hearthside, name: string) => page.getByRole('complementary', { name })
+
+test('a chat that is chosen or made is shown, also where a panel hides it', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('new.txt', 'new\n')
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await resize(hearthside, 900)
+  await hearthside.panel('Changes')
+  await expect(box(hearthside)).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Fill the window' })).toBeHidden()
+  await page.getByRole('button', { name: 'New chat in' }).click()
+  await expect(box(hearthside)).toBeVisible()
+
+  await hearthside.panel('Changes')
+  await hearthside.sidebar().getByText('hello', { exact: true }).click()
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+
+  await hearthside.panel('Changes')
+  await page.getByRole('button', { name: 'Review with Codex' }).click()
+  await expect(box(hearthside)).toHaveValue(/^Review the changes/)
+  await expect(box(hearthside)).toBeVisible()
+
+  await resize(hearthside, 1400)
+  await hearthside.panel('Changes')
+  await page.getByRole('button', { name: 'Fill the window' }).click()
+  await page.getByRole('button', { name: 'Review with Claude' }).click()
+  await expect(box(hearthside)).toBeVisible()
+  await expect(panel(hearthside, 'Changes')).toBeVisible()
+})
+
+test('what the terminal sends to the chat can be seen there', async ({ hearthside }) => {
+  const { page } = hearthside
+  writeFileSync(join(hearthside.home, '.zshrc'), 'PROMPT="%1~ $ "\nunsetopt PROMPT_SP\n')
+  await resize(hearthside, 900)
+  await page.keyboard.press('Meta+j')
+  await expect(page.locator('.xterm-rows')).toContainText('shop $')
+  await hearthside.panel('Files')
+  await expect(box(hearthside)).toBeHidden()
+  await page.locator('.xterm-screen').dblclick({ position: { x: 12, y: 8 } })
+  await page.getByRole('button', { name: 'Send to chat' }).click()
+  await expect(box(hearthside)).toHaveValue(/shop/)
+  await expect(box(hearthside)).toBeFocused()
+})
+
+test('a new chat from the overview, and a project that is added is shown', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const heading = (name: string) => page.getByRole('heading', { level: 1, name, exact: true })
+  await hearthside.send('hello')
+  await expect(heading('hello')).toBeVisible()
+  await page.keyboard.press('Meta+Shift+d')
+  await expect(heading('Overview')).toBeVisible()
+  await page.keyboard.press('Meta+n')
+  await expect(heading('New chat')).toBeVisible()
+  await expect(hearthside.sidebar().getByRole('region', { name: 'shop' })).toContainText('New chat')
+
+  const blog = join(hearthside.home, 'code', 'blog')
+  mkdirSync(blog)
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  }, blog)
+  await page.getByRole('button', { name: 'Add project' }).click()
+  await expect(heading('blog')).toBeVisible()
+  await page.keyboard.press('Meta+Shift+d')
+  await expect(heading('Overview')).toBeVisible()
+  await page.getByRole('button', { name: 'Add project' }).click()
+  await expect(heading('blog')).toBeVisible()
+})
+
+test('Changes says that it waits for git', async ({ hearthside }) => {
+  await hearthside.app.close()
+  const bin = join(hearthside.home, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nsleep 2\nexec /usr/bin/git "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
+  await hearthside.panel('Changes')
+  await expect(panel(hearthside, 'Changes').getByRole('status')).toHaveText('Loading…')
+  await expect(panel(hearthside, 'Changes').getByRole('button', { name: 'Uncommitted' })).toBeVisible({
+    timeout: 30_000,
+  })
+})
+
+test('the message box stays where it is when the context bar comes', async ({ hearthside }) => {
+  const top = async () => (await box(hearthside).boundingBox())?.y
+  await expect(hearthside.page.getByRole('switch', { name: 'Ultracode' })).toBeVisible()
+  const before = await top()
+  await hearthside.send('hello')
+  await expect(hearthside.page.getByRole('button', { name: 'Context and tokens' })).toBeVisible()
+  await expect(box(hearthside)).toHaveValue('')
+  expect(await top()).toBe(before)
+})
+
+test('the plan and a used-up plan are told once', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('work')
+  const plan = page.getByText('2 of 3:')
+  await expect(plan).toBeVisible()
+  await expect(plan).toHaveCount(1)
+  await expect(hearthside.transcript().getByText('2 of 3:')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(hearthside.transcript().getByText('2 of 3:')).toBeVisible()
+
+  await hearthside.send('limit 3600')
+  await expect(page.getByRole('region', { name: 'Plan limit' })).toBeVisible()
+  await expect(hearthside.transcript()).not.toContainText('You’ve hit your session limit.')
+})

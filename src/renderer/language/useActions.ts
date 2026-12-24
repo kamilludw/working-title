@@ -15,7 +15,7 @@ import { browsingAtom, bufferAtom, folderAtom, formatOnSaveAtom, unsavedAtom } f
 import { type Buffers, views } from '../files/useBuffers.ts'
 import { openFile } from '../openFile.ts'
 import { addToDraft } from '../review.ts'
-import { draftAtom, panelAtom, wideAtom } from '../ui.ts'
+import { draftAtom, revealAtom } from '../ui.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
 import { problemsIn } from './extension.ts'
 import { fixesAtom, foundAtom, noteAtom, startsAtom } from './state.ts'
@@ -168,9 +168,7 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
       if (place.threadId === null) return say('Open a chat first.')
       const draft = draftAtom(place.threadId)
       registry.set(draft, addToDraft(registry.get(draft), text))
-      registry.set(wideAtom, false)
-      // On a narrow window the panel hides the chat.
-      if (window.matchMedia('(width < 1100px)').matches) registry.set(panelAtom, null)
+      registry.set(revealAtom, undefined)
       requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
     }
 
