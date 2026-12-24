@@ -635,7 +635,7 @@ test('rename threads and projects', async () => {
 
   const header = page.getByRole('main').locator('header')
   await expect(header.getByRole('img', { name: 'Claude' })).toBeVisible()
-  await expect(header).toHaveText('Renamed')
+  await expect(header).toHaveText('RenamedOur project')
   const pencil = page.getByRole('main').getByRole('button', { name: 'Rename' })
   // Or a click would drag the window.
   await expect(pencil).toHaveCSS('-webkit-app-region', 'no-drag')
