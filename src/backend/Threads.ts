@@ -124,6 +124,8 @@ interface Live {
   stopRequested: boolean
   /** The user stopped the turn, so what is queued waits. */
   stopped: boolean
+  /** The turn began without the user while messages were queued, so those go on waiting for the user. */
+  held: boolean
   /** The user stopped the last turn and hasn't written since. */
   halted: boolean
   /** The agent has begun the turn for the newest message, so that is in its conversation. */
@@ -137,6 +139,9 @@ interface Live {
   /** The message after which it has been working without a pause. Null while it is idle. */
   workingSince: ItemId | null
 }
+
+/** Why a message goes that the user isn't sending now. */
+type Unattended = Errand | 'followUp'
 
 /** A thread that has nothing more to do, after turns that nothing cut short. */
 export interface Finished {
@@ -228,7 +233,7 @@ export class Threads extends Context.Service<
       id: ThreadId,
       text: string,
       images?: ReadonlyArray<ImageId>,
-      by?: Errand,
+      by?: Unattended,
     ) => Effect.Effect<void, Rejected>
     /** Sends a message when the turn ends, or stops the turn for it. At once when there is none. */
     readonly queueMessage: (id: ThreadId, message: Message, when: 'afterTurn' | 'now') => Effect.Effect<void, Rejected>
@@ -399,6 +404,7 @@ export class Threads extends Context.Service<
           session: null,
           stopRequested: false,
           stopped: false,
+          held: false,
           halted: false,
           begun: false,
           steering: 0,
@@ -498,7 +504,7 @@ export class Threads extends Context.Service<
         thread.halted ||= stopped
         thread.endedAt = yield* Clock.currentTimeMillis
         const [next] = thread.row.queue
-        if (next && (steering > 0 || (failure === null && !stopped))) {
+        if (next && (steering > 0 || (failure === null && !stopped && !thread.held))) {
           // Never idle in between: nothing else may start a turn, and nobody has to be told that this one is done.
           yield* setState(id, { _tag: 'Starting' })
           return yield* beginQueued(thread, next)
@@ -578,6 +584,7 @@ export class Threads extends Context.Service<
               const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
               thread.workingSince = message?.id ?? null
               thread.startedAt = Date.now()
+              thread.held = thread.row.queue.length > 0
               yield* noteWorking
             }
             return yield* refreshRunning(thread)
@@ -803,8 +810,9 @@ export class Threads extends Context.Service<
       })
 
       /** For a thread that is `Starting`. */
-      const beginTurn = Effect.fnUntraced(function* (thread: Live, message: Message, by?: Errand) {
+      const beginTurn = Effect.fnUntraced(function* (thread: Live, message: Message, by?: Unattended) {
         const { images, text } = message
+        thread.held = by !== undefined && thread.row.queue.length > 0
         thread.stopRequested = thread.stopped = thread.halted = thread.begun = false
         thread.steering = 0
         thread.startedAt = Date.now()
@@ -817,7 +825,13 @@ export class Threads extends Context.Service<
         const isIdle = thread.workingSince === null
         thread.workingSince ??= id
         if (isIdle) yield* noteWorking
-        const content = { _tag: 'UserMessage', text, ...(images.length > 0 && { images }), ...(by && { by }) } as const
+        const content = {
+          _tag: 'UserMessage',
+          text,
+          ...(images.length > 0 && { images }),
+          // The user wrote a follow-up, only earlier.
+          ...(by && by !== 'followUp' && { by }),
+        } as const
         // Until the agent has it. One that never gets it is told with the next.
         yield* putItem(thread, { id, status: 'running', content })
         // The thread goes on now, so nothing has to do that later.
@@ -930,7 +944,7 @@ export class Threads extends Context.Service<
         id: ThreadId,
         text: string,
         images: ReadonlyArray<ImageId> = [],
-        by?: Errand,
+        by?: Unattended,
       ) {
         const message = { text, images }
         if (isEmpty(message)) return yield* nothingToSend
@@ -1378,6 +1392,7 @@ export class Threads extends Context.Service<
           const making = preparing.has(id)
           if (!isActive(stateOf(id)) && !making) return yield* sendTurn(id, message.text, message.images)
           if (isEmpty(message)) return yield* nothingToSend
+          thread.held = false
           const at = when === 'now' ? thread.steering : thread.row.queue.length
           yield* setQueue(thread, thread.row.queue.toSpliced(at, 0, { id: QueuedId.make(randomUUID()), ...message }))
           if (when === 'afterTurn' || making) return

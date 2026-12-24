@@ -1960,6 +1960,60 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('keeps a queue that waits for the user through turns that began by themselves', () =>
+    Effect.gen(function* () {
+      const { calls, crash, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      for (const text of ['b', 'c']) yield* first.threads.queueMessage(id, say(text), 'afterTurn')
+      yield* first.threads.interrupt(id)
+      yield* emit(ended)
+      yield* stateIs(first.threads, id, 'Idle')
+
+      // The agent wakes, twice.
+      for (const _ of [1, 2]) {
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* stateIs(first.threads, id, 'Running')
+        yield* emit(ended)
+        yield* stateIs(first.threads, id, 'Idle')
+      }
+      // The app sends something, after Stop, a failure and a restart.
+      yield* first.threads.sendTurn(id, 'later', [], 'followUp')
+      yield* stateIs(first.threads, id, 'Running')
+      yield* crash()
+      yield* stateIs(first.threads, id, 'Failed')
+      yield* first.threads.sendTurn(id, 'checked', [], 'check')
+      yield* stateIs(first.threads, id, 'Running')
+      yield* emit(ended)
+      yield* stateIs(first.threads, id, 'Idle')
+      yield* first.quit
+      const { threads } = yield* launch
+      yield* threads.sendTurn(id, 'later again', [], 'followUp')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      assert.deepStrictEqual(yield* queued(threads, id), ['b', 'c'])
+
+      // The user is there.
+      yield* threads.sendTurn(id, 'later still', [], 'followUp')
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.queueMessage(id, say('d'), 'afterTurn')
+      for (const text of ['b', 'c', 'd']) {
+        yield* emit(ended)
+        yield* turnIs(calls, text)
+      }
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      const by = (yield* snapshot(threads, id)).items.flatMap(({ content }) =>
+        content._tag === 'UserMessage' && content.by ? [content.by] : [],
+      )
+      assert.deepStrictEqual(by, ['check'])
+    }),
+  )
+
   it.live('counts a turn that the agent began itself as work, which can be finished or cut off', () =>
     Effect.gen(function* () {
       const { dir, emit, launch, ready } = yield* setup

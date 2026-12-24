@@ -13,7 +13,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import type { ThreadId } from '../src/shared/domain.ts'
+import type { ThreadId, ThreadState } from '../src/shared/domain.ts'
 
 const at = (text: string) => new Date(text).getTime()
 
@@ -43,6 +43,12 @@ const said = (id: ThreadId) =>
       content._tag === 'UserMessage' ? [content.text] : content._tag === 'Notice' ? [`(${content.text})`] : [],
     )
   })
+const until = Effect.fnUntraced(function* (id: ThreadId, tag: ThreadState['_tag']) {
+  yield* (yield* Threads).workspace.pipe(
+    Stream.takeUntil(({ threads }) => threads.find((thread) => thread.id === id)?.state._tag === tag),
+    Stream.runDrain,
+  )
+})
 const chat = (dir: string) =>
   Effect.gen(function* () {
     const threads = yield* Threads
@@ -90,6 +96,7 @@ describe('FollowUps', () => {
         const { id, projectId } = yield* chat(dir)
         const { id: other } = yield* threads.createThread(projectId)
         yield* threads.sendTurn(id, 'wait')
+        yield* threads.queueMessage(id, { text: 'if it passed', images: [] }, 'afterTurn')
         yield* followUps.save({ threadId: id, text: 'and now?', at: at('2026-12-23T09:30') })
         yield* followUps.save({ threadId: other, text: 'gone', at: at('2026-12-23T09:30') })
         yield* threads.deleteThread(other)
@@ -98,7 +105,14 @@ describe('FollowUps', () => {
         assert.deepStrictEqual(yield* waiting, ['and now?'])
         yield* threads.interrupt(id)
         yield* TestClock.adjust('1 minute')
-        assert.include(yield* said(id), 'and now?')
+        assert.deepStrictEqual(yield* said(id), ['wait', 'and now?'])
+        // What waits for the user since Stop still does.
+        yield* until(id, 'Idle')
+        const { queue } = yield* threads.findThread(id)
+        assert.deepStrictEqual(
+          queue.map(({ text }) => text),
+          ['if it passed'],
+        )
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )

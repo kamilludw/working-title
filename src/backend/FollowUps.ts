@@ -41,7 +41,7 @@ export class FollowUps extends Context.Service<
             'This follow-up runs with Edit files instead of Full access, as nobody may be watching.',
           )
         }
-        yield* threads.sendTurn(threadId, text)
+        yield* threads.sendTurn(threadId, text, [], 'followUp')
       })
 
       const sendDue = Effect.gen(function* () {
