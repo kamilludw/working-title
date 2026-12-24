@@ -37,9 +37,10 @@ test('scratch chats belong to no project', async ({ hearthside }) => {
   const { page } = hearthside
   await expect(hearthside.sidebar()).not.toContainText('Scratch')
   await command(hearthside, 'New scratch chat')
+  // Until it is there, the message box is the other chat's.
+  await expect(hearthside.sidebar()).toContainText('Scratch')
   await hearthside.send('what is a monad')
   await expect(hearthside.transcript()).toContainText('Echo: what is a monad')
-  await expect(hearthside.sidebar()).toContainText('Scratch')
   await expect(page.getByRole('button', { name: 'Delete Scratch' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Rename Scratch' })).toHaveCount(0)
 

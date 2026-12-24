@@ -6,6 +6,7 @@ import { Diff } from './Diff.tsx'
 import { FileLink, ShortPaths } from './files/FileLink.tsx'
 import { Icon, IconButton } from './Icon.tsx'
 import { MessageActions } from './MessageActions.tsx'
+import { PassOn } from './PassOn.tsx'
 import { Picture } from './Picture.tsx'
 import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
@@ -68,7 +69,13 @@ const earlier = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSt
 const timeOf = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? today : earlier).format(at)
 
 /** Something that was said, with when that was while the pointer is on it. */
-const Said = (props: { readonly item: Item; readonly text: string; readonly children: ReactNode }) => (
+/** `from` when it may be passed on to another chat. */
+const Said = (props: {
+  readonly item: Item
+  readonly text: string
+  readonly from?: ThreadId
+  readonly children: ReactNode
+}) => (
   <div className="group relative">
     {props.children}
     {props.item.at !== undefined && (
@@ -81,8 +88,9 @@ const Said = (props: { readonly item: Item; readonly text: string; readonly chil
     )}
     {/* In the margin, where it is in nobody's way. No further, or a narrow window would scroll sideways. */}
     {props.text !== '' && (
-      <span className="absolute top-0 -right-5 opacity-60 hover:opacity-100 has-focus-visible:opacity-100">
+      <span className="absolute top-0 -right-5 flex flex-col opacity-60 hover:opacity-100 has-focus-visible:opacity-100">
         <CopyButton label="Copy text" text={props.text} />
+        {props.from && <PassOn from={props.from} text={props.text} />}
       </span>
     )}
   </div>
@@ -176,7 +184,7 @@ const ItemView = ({
       )
     case 'AgentMessage':
       return (
-        <Said item={item} text={content.text}>
+        <Said item={item} text={content.text} from={threadId}>
           <Prose text={content.text} />
         </Said>
       )
@@ -191,7 +199,7 @@ const ItemView = ({
     case 'Proposal':
       return (
         <section aria-label="Proposed plan" className="rounded-lg border border-line px-4 py-3">
-          <Said item={item} text={content.text}>
+          <Said item={item} text={content.text} from={threadId}>
             <Prose text={content.text} />
           </Said>
         </section>

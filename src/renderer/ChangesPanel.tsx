@@ -34,6 +34,7 @@ import { Icon, IconButton } from './Icon.tsx'
 import { isWritten, type ReviewComment, toMessage } from './review.ts'
 import { Squash, SquashButton } from './Squash.tsx'
 import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
+import { useSecondOpinion } from './secondOpinion.ts'
 import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
 import { usePartActions } from './usePartActions.ts'
 
@@ -585,6 +586,15 @@ const ChangeList = ({
   )
 }
 
+/** Has the other agent review what is shown. */
+const SecondOpinion = ({ place, base }: { readonly place: Place; readonly base: string | null }) => {
+  const opinion = useSecondOpinion(place, base)
+  const label = `Review with ${opinion?.name}`
+  useAppCommands(opinion ? [{ id: 'second-opinion', title: label, run: () => void opinion.ask() }] : [])
+  if (!opinion) return null
+  return <IconButton icon="review" label={label} title={label} onClick={() => void opinion.ask()} />
+}
+
 const RepositoryView = ({
   place,
   repository,
@@ -662,9 +672,10 @@ const RepositoryView = ({
           </>
         )}
         {scope === 'history' && !shown && <SquashButton place={place} repository={repository} />}
-        {only && groups.length === 1 && scope !== 'history' && !shown && conflicts.length === 0 && (
+        {only && scope !== 'history' && !shown && conflicts.length === 0 && (
           <span className="ml-auto flex items-center gap-2">
-            <Summary place={place} group={only} />
+            {groups.length === 1 && <Summary place={place} group={only} />}
+            <SecondOpinion place={place} base={scope === 'branch' ? (base?.from ?? null) : null} />
           </span>
         )}
       </div>

@@ -29,6 +29,15 @@ export const askToReview = (pullRequest: {
     `It is checked out in this folder; \`git diff ${pullRequest.base}...HEAD\` shows its changes. Look for bugs, missed cases and missing tests. List what you find with file and line, the worst first. Change nothing, and post nothing on GitHub.`,
   ].join('\n\n')
 
+/** Asks an agent for a review of what another one did in the same folder. `base` is null for what isn't committed yet. */
+export const askToReviewChanges = (base: string | null) =>
+  [
+    base === null
+      ? 'Review the changes in this folder that aren’t committed yet: `git diff HEAD`, and the new files that `git status` lists.'
+      : `Review what this branch changes: \`git diff ${base}...HEAD\`, and what isn’t committed yet.`,
+    'Look for bugs, missed cases and missing tests. List what you find with file and line, the worst first. Change nothing.',
+  ].join(' ')
+
 /** Asks an agent to deal with review comments. */
 export const askToAddress = ({ number }: PullRequest, threads: ReadonlyArray<ReviewThread>) =>
   [

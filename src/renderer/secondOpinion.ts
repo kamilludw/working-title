@@ -1,0 +1,41 @@
+import { RegistryContext, useAtomValue } from '@effect/atom-react'
+import { Effect } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { useContext } from 'react'
+import { askToReviewChanges } from '../shared/asks.ts'
+import { type Place, PROVIDER_NAMES, UNSET } from '../shared/domain.ts'
+import { workspaceAtom } from './backend.ts'
+import { useCall } from './call.ts'
+import { draftsAtom, openedAtom } from './ui.ts'
+
+/**
+ * Has the other agent look at the changes in a chat's folder: a new chat there, with the request in its message box.
+ * Null without another agent. `base` is what a whole branch is compared with.
+ */
+export const useSecondOpinion = ({ threadId }: Place, base: string | null) => {
+  const workspace = useAtomValue(workspaceAtom)
+  const registry = useContext(RegistryContext)
+  const call = useCall()
+  if (!AsyncResult.isSuccess(workspace)) return null
+  const { accounts, threads } = workspace.value
+  const thread = threads.find(({ id }) => id === threadId)
+  const others = accounts.filter(({ provider }) => provider !== 'local' && provider !== thread?.provider)
+  // The one that was used last, as it was used.
+  const latest = threads.find(({ account }) => others.some(({ id }) => id === account))
+  const account = others.find(({ id }) => id === latest?.account) ?? others[0]
+  if (!thread || !account) return null
+  const { projectId, worktree } = thread
+  const settings = { ...(latest?.settings ?? UNSET), speed: null, ultracode: null }
+  const ask = () =>
+    call((client) =>
+      Effect.gen(function* () {
+        const { id } = yield* worktree
+          ? client('CreateThreadIn', { projectId, path: worktree.path })
+          : client('CreateThread', { projectId })
+        yield* client('ConfigureThread', { threadId: id, accountId: account.id, settings })
+        registry.set(draftsAtom, { id, message: { text: askToReviewChanges(base), images: [] } })
+        registry.set(openedAtom, id)
+      }),
+    )
+  return { ask, name: PROVIDER_NAMES[account.provider] }
+}
