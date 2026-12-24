@@ -15,6 +15,7 @@ import {
   PROVIDER_NAMES,
   type Settings,
   type Thread,
+  type ThreadId,
 } from '../shared/domain.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
@@ -76,11 +77,12 @@ const ApprovalCard = (props: {
 
 /** Whatever the agent waits for. */
 export const ApprovalView = (props: {
+  readonly threadId: ThreadId
   readonly approval: Approval
   readonly onAnswer: (answer: Answer) => Promise<boolean>
 }) =>
   props.approval._tag === 'Questions' ? (
-    <QuestionCard approval={props.approval} onAnswer={props.onAnswer} />
+    <QuestionCard threadId={props.threadId} approval={props.approval} onAnswer={props.onAnswer} />
   ) : (
     <ApprovalCard approval={props.approval} onDecide={props.onAnswer} />
   )
@@ -220,7 +222,12 @@ export const ThreadView = ({
       >
         {AsyncResult.isFailure(result) && <p className="text-bad">Could not load this thread. Restart the app.</p>}
         {transcript?.approvals.map((approval) => (
-          <ApprovalView key={approval.id} approval={approval} onAnswer={(answer) => respond(approval.id, answer)} />
+          <ApprovalView
+            key={approval.id}
+            threadId={threadId}
+            approval={approval}
+            onAnswer={(answer) => respond(approval.id, answer)}
+          />
         ))}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
           <p role="status" className="text-muted">

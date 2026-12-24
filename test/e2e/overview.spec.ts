@@ -47,6 +47,20 @@ test('see what every chat does, and answer it there', async ({ hearthside }) => 
   await expect(chat(hearthside, 'one')).toContainText('1 file+2−0')
 })
 
+test('questions with the same id in two chats have their own answers', async ({ hearthside }) => {
+  await hearthside.send('ask one')
+  await expect(heading(hearthside, 'ask one')).toBeVisible()
+  await hearthside.newThread()
+  await hearthside.send('ask two')
+  await expect(heading(hearthside, 'ask two')).toBeVisible()
+  await show(hearthside)
+  await expect(group(hearthside, 'Needs you').getByRole('listitem')).toHaveCount(2)
+  const answers = (title: string) => chat(hearthside, title).getByRole('textbox')
+  await answers('ask one').first().fill('mine')
+  await expect(answers('ask one').first()).toHaveValue('mine')
+  await expect(answers('ask two').first()).toHaveValue('')
+})
+
 test('go through the chats with the keyboard', async ({ hearthside }) => {
   const { page } = hearthside
   for (const title of ['one', 'two', 'three']) {
@@ -81,14 +95,33 @@ test('the pull requests of all branches, with one question', async ({ hearthside
   await hearthside.app.close()
   await hearthside.launch({ PATH: gitHub.path })
   await hearthside.newThread()
+  await hearthside.page.getByRole('button', { name: /^Works in/ }).click()
+  await hearthside.page.getByRole('button', { name: 'New worktree…' }).click()
+  await hearthside.page.keyboard.type('prices')
+  await hearthside.page.keyboard.press('Enter')
+  await hearthside.send('two')
+  await expect(hearthside.transcript()).toContainText('Echo: two')
   await show(hearthside)
   const button = chat(hearthside, 'one').getByRole('button', { name: 'Pull request 12, checks fail' })
   await expect(button).toBeVisible()
-  const asked = gitHub.calls().filter(({ input }) => input.includes('fragment Brief'))
-  expect(asked).toHaveLength(1)
+  const asks = () => gitHub.calls().filter(({ input }) => input.includes('fragment Brief'))
+  expect(asks()).toHaveLength(1)
+  // As a rebase does.
+  hearthside.git('checkout', '-q', '--detach')
+  await expect(button).toBeHidden()
+  hearthside.git('checkout', '-q', 'basket')
+  await expect(button).toBeVisible()
+  await expect(open(hearthside, 'two')).toContainText('shop · prices')
+  expect(asks()).toHaveLength(1)
   await button.click()
   await expect(hearthside.page.getByRole('complementary', { name: 'Pull request' })).toBeVisible()
   await expect(heading(hearthside, 'one')).toBeVisible()
+  // After a while elsewhere the old answer is there at once, and is asked for again.
+  await hearthside.send('slow')
+  await expect(hearthside.transcript()).toContainText('Done at last.')
+  await show(hearthside)
+  await expect(button).toBeVisible()
+  await expect.poll(() => asks().length).toBe(2)
 })
 
 test('stay fast with 200 chats', async ({ hearthside }) => {
@@ -131,16 +164,25 @@ test('export a chat to a file and to the clipboard', async ({ hearthside }) => {
   await hearthside.send('one')
   await expect(hearthside.transcript()).toContainText('Echo: one')
   const file = join(home, 'one.md')
-  await app.evaluate(({ dialog }, file) => {
-    dialog.showSaveDialog = async (...args: ReadonlyArray<unknown>) => {
-      const seen = args.at(-1) as { defaultPath: string }
-      return { canceled: false, filePath: seen.defaultPath === 'one.md' ? file : '' }
-    }
-  }, file)
+  const saveTo = (file: string) =>
+    app.evaluate(({ dialog }, file) => {
+      dialog.showSaveDialog = async (...args: ReadonlyArray<unknown>) => {
+        const seen = args.at(-1) as { defaultPath: string }
+        return { canceled: false, filePath: seen.defaultPath === 'one.md' ? file : '' }
+      }
+      dialog.showErrorBox = (title) => {
+        Object.assign(globalThis, { told: title })
+      }
+    }, file)
   const dialog = page.getByRole('dialog', { name: 'Export this chat' })
   await page.keyboard.press('Meta+k')
   await page.keyboard.type('export this')
   await page.keyboard.press('Enter')
+  // It can't be written there: the user can choose another place.
+  await saveTo(join(home, 'nowhere', 'one.md'))
+  await dialog.getByRole('button', { name: 'Save…' }).click()
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { told?: string }).told)).toBe('Not saved')
+  await saveTo(file)
   await dialog.getByRole('button', { name: 'Save…' }).click()
   await expect(dialog).toBeHidden()
   await expect
@@ -180,7 +222,16 @@ test('go back and forward, but indent in the editor', async ({ hearthside }) => 
   await page.keyboard.press('Meta+]')
   await expect(heading(hearthside, 'shop')).toBeVisible()
 
+  // What is behind a dialog stays.
+  await page.keyboard.press('Meta+k')
+  await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Meta+[')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(heading(hearthside, 'shop')).toBeVisible()
+
+  await page.keyboard.press('Meta+[')
+  await expect(heading(hearthside, 'two')).toBeVisible()
   await hearthside.panel('Files')
   const panel = page.getByRole('complementary', { name: 'Files' })
   await panel.getByRole('treeitem', { name: 'README.md' }).click()

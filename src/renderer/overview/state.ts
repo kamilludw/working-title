@@ -62,20 +62,20 @@ const placesAtom = Atom.make((get) => {
 /** All of them, to notice when there is another. */
 export const branchesAtom = Atom.make((get) => [...get(placesAtom).keys()].sort().join('\n'))
 
-const NOTHING_ASKED = { found: [], problems: [], branches: '', at: 0 }
+const NOTHING_FOUND: BranchPullRequests = { found: [], problems: [] }
 /** Whoever shows it decides when to ask: it depends on nothing, so that GitHub is left alone while the page is closed. */
 export const branchPullRequestsAtom = Backend.runtime
   .atom((get) => {
-    const branches = get.once(branchesAtom)
-    const places = [...get.once(placesAtom).values()]
-    if (places.length === 0) {
+    const places = get.once(placesAtom)
+    if (places.size === 0) {
       const before = Option.flatMap(get.self<AsyncResult.AsyncResult<Asked, unknown>>(), AsyncResult.value)
-      return Effect.succeed(Option.getOrElse(before, (): Asked => NOTHING_ASKED))
+      // To show until the branches are known. Then it is time to ask again.
+      return Effect.succeed({ ...Option.getOrElse(before, () => NOTHING_FOUND), branches: [] })
     }
-    return Backend.use((client) => client('ReadBranchPullRequests', { places })).pipe(
-      Effect.map((answer): Asked => ({ ...answer, branches, at: Date.now() })),
+    return Backend.use((client) => client('ReadBranchPullRequests', { places: [...places.values()] })).pipe(
+      Effect.map((answer): Asked => ({ ...answer, branches: [...places.keys()] })),
     )
   })
   .pipe(Atom.keepAlive)
-/** An answer, with when and about which branches it was asked. */
-type Asked = BranchPullRequests & { readonly branches: string; readonly at: number }
+/** An answer, with the branches that it is about. */
+type Asked = BranchPullRequests & { readonly branches: ReadonlyArray<string> }

@@ -41,17 +41,21 @@ const useNow = () => {
   return now
 }
 
+const NONE: ReadonlyArray<BranchPullRequest> = []
+
 /** The pull requests of all branches, for as long as the page is visible. */
 const usePullRequests = () => {
   const [result, refresh] = useFresh(branchPullRequestsAtom, allGoodFor)
   const branches = useAtomValue(branchesAtom)
   const answer = Option.getOrNull(AsyncResult.value(result))
   useEffect(() => {
-    const isKnown = answer?.branches === branches && Date.now() - answer.at < 30_000
-    if (branches !== '' && !isKnown && document.visibilityState === 'visible') refresh()
-  }, [branches])
+    // One question at a time. After a failure `useFresh` decides when to try again.
+    if (result.waiting || !AsyncResult.isSuccess(result) || document.visibilityState !== 'visible') return
+    const asked = new Set(result.value.branches)
+    if (branches.split('\n').some((branch) => branch !== '' && !asked.has(branch))) refresh()
+  }, [branches, result])
   const problem = AsyncResult.isFailure(result) ? (Cause.squash(result.cause) as Error).message : answer?.problems[0]
-  return { found: answer?.found ?? [], problem }
+  return { found: answer?.found ?? NONE, problem }
 }
 
 /** Whether it is on screen, and not only on the way past it. */
@@ -235,6 +239,7 @@ const Approvals = (props: {
         {approvals.map((approval) => (
           <ApprovalView
             key={approval.id}
+            threadId={threadId}
             approval={approval}
             onAnswer={async (answer) => {
               const done = await call((client) => client('Respond', { threadId, approvalId: approval.id, answer }))

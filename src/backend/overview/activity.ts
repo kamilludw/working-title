@@ -50,6 +50,7 @@ export const activityOf = (
   }
   const start = items.findLastIndex(({ content }) => content._tag === 'UserMessage')
   const turn = items.slice(start + 1)
-  const line = planned(turn) ?? turn.map(textOf).findLast((text) => text !== '') ?? ''
+  const step = turn.findLast((item) => textOf(item) !== '')
+  const line = planned(turn) ?? (step ? textOf(step) : '')
   return { threadId, line, failed: false, startedAt: items[start]?.at ?? null, at, approvals: [] }
 }

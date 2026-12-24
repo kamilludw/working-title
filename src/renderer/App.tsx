@@ -23,7 +23,7 @@ import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
 import { TerminalCommands } from './terminal/TerminalCommands.tsx'
-import { goAlong, type Trail, visit } from './trail.ts'
+import { goAlong, type Stop, type Trail, visit } from './trail.ts'
 import { UsageRefresh } from './Usage.tsx'
 import {
   groupsAtom,
@@ -76,15 +76,16 @@ export const App = () => {
     setSearching(which === 'search')
     setTicketing(which === 'tickets')
   }
-  const openThread = (id: ThreadId | undefined) => {
-    if (id === undefined) return
+  /** Null for the overview. */
+  const show = (stop: Stop) => {
     // Whatever would cover it.
     setSettings(null)
     setPalette(false)
     setSearching(false)
     setTicketing(false)
-    setOpened(id)
+    setOpened(stop)
   }
+  const openThread = (id: ThreadId | undefined) => id !== undefined && show(id)
   useEffect(() => window.bridge.onOpenThread(openThread), [])
   /** The one beside the opened thread, when they are compared. */
   const rival = openedThread && compared === openedThread.id ? twin : null
@@ -120,8 +121,7 @@ export const App = () => {
   const showOverview = () => {
     // The page takes the focus when nothing has it.
     if (settings !== null || openedProject) (document.activeElement as HTMLElement | null)?.blur()
-    setSettings(null)
-    setOpened(null)
+    show(null)
   }
   const go = (direction: 'back' | 'forward') => {
     if (settings !== null) return direction === 'back' && setSettings(null)
@@ -135,6 +135,8 @@ export const App = () => {
     if (next.now === null) showOverview()
     else setOpened(next.now)
   }
+  /** What is behind a dialog doesn't change. */
+  const isUncovered = () => document.querySelector('dialog[open]') === null
   const anyProject = openedProject ?? (AsyncResult.isSuccess(workspace) ? workspace.value.projects[0] : undefined)
 
   useShortcuts()
@@ -147,8 +149,8 @@ export const App = () => {
       run: () => setSidebar(!sidebar),
     },
     { id: 'overview', title: 'Overview', keys: '⌘⇧H', run: showOverview },
-    { id: 'back', title: 'Back', keys: '⌘[', run: () => go('back') },
-    { id: 'forward', title: 'Forward', keys: '⌘]', run: () => go('forward') },
+    { id: 'back', title: 'Back', keys: '⌘[', when: isUncovered, run: () => go('back') },
+    { id: 'forward', title: 'Forward', keys: '⌘]', when: isUncovered, run: () => go('forward') },
     { id: 'settings', title: 'Settings', keys: '⌘,', run: () => setSettings('codex') },
     ...(place
       ? [{ id: 'new-thread', title: 'New chat', keys: '⌘N', run: () => void createThread(place.projectId) }]

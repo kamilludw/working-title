@@ -1,7 +1,7 @@
 import { useAtom } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
 import { useState } from 'react'
-import type { Answer, Approval, ApprovalId, Question } from '../shared/domain.ts'
+import type { Answer, Approval, Question, ThreadId } from '../shared/domain.ts'
 
 interface Choice {
   readonly labels: ReadonlyArray<string>
@@ -11,8 +11,8 @@ interface Choice {
 }
 const NOTHING: Choice = { labels: [], own: '', isOwn: false }
 
-/** Kept while the user looks something up in another chat. */
-const choicesAtom = Atom.family((_: ApprovalId) => Atom.make<Readonly<Record<string, Choice>>>({}).pipe(Atom.keepAlive))
+/** Kept while the user looks something up in another chat. By chat and question: agents count their questions from 0. */
+const choicesAtom = Atom.family((_: string) => Atom.make<Readonly<Record<string, Choice>>>({}).pipe(Atom.keepAlive))
 
 const answersOf = ({ isOwn, labels, own }: Choice) => [...labels, ...(isOwn && own.trim() !== '' ? [own.trim()] : [])]
 
@@ -83,17 +83,19 @@ const QuestionField = (props: {
 
 /** What the agent wants to know before it goes on. */
 export const QuestionCard = (props: {
+  readonly threadId: ThreadId
   readonly approval: Extract<Approval, { _tag: 'Questions' }>
   readonly onAnswer: (answer: Answer) => Promise<boolean>
 }) => {
   const { id, questions } = props.approval
-  const [choices, setChoices] = useAtom(choicesAtom(id))
+  const [choices, setChoices] = useAtom(choicesAtom(`${props.threadId}/${id}`))
   const [busy, setBusy] = useState(false)
   const answers = questions.map((question) => [question.id, answersOf(choices[question.id] ?? NOTHING)] as const)
   const isReady = answers.every(([, given]) => given.length > 0)
   const answer = async (answer: Answer) => {
     setBusy(true)
-    if (!(await props.onAnswer(answer))) setBusy(false)
+    if (await props.onAnswer(answer)) setChoices({})
+    else setBusy(false)
   }
   return (
     <form
