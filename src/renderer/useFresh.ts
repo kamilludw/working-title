@@ -6,13 +6,19 @@ import { backOff } from '../shared/pullRequestPace.ts'
 
 type Failure = { readonly _tag: string; readonly message: string }
 
+const errorIn = <A, E extends Failure>(result: AsyncResult.AsyncResult<A, E>) =>
+  AsyncResult.isFailure(result) ? (Cause.squash(result.cause) as Partial<Failure & { reason: 'limited' }>) : null
+/** Then GitHub is left alone until it is time. */
+const isLimited = <A, E extends Failure>(result: AsyncResult.AsyncResult<A, E>) => errorIn(result)?.reason === 'limited'
+
 /**
  * Keeps an answer of GitHub up to date for as long as it is shown and the window is visible. `goodFor` tells how long
- * one is good for, in milliseconds.
+ * one is good for, in milliseconds. It is also asked again when `moment` changes, which is null while that isn't known.
  */
 export const useFresh = <A, E extends Failure>(
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
   goodFor: (answer: A | null) => number,
+  moment: string | null = null,
 ) => {
   const result = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)
@@ -28,9 +34,7 @@ export const useFresh = <A, E extends Failure>(
   useEffect(() => {
     if (result.waiting || AsyncResult.isInitial(result)) return
     isDue.current = false
-    const error = AsyncResult.isFailure(result)
-      ? (Cause.squash(result.cause) as Partial<Failure & { reason: 'limited' }>)
-      : null
+    const error = errorIn(result)
     failures.current = error ? failures.current + 1 : 0
     const wait = error
       ? backOff(failures.current, error.reason ?? null)
@@ -47,7 +51,7 @@ export const useFresh = <A, E extends Failure>(
     // Coming back from GitHub in the browser is when it has most likely changed.
     const onFocus = () => {
       if (document.visibilityState !== 'visible') return
-      if (isDue.current || (error?.reason !== 'limited' && Date.now() - answered > 10_000)) ask()
+      if (isDue.current || (!isLimited(result) && Date.now() - answered > 10_000)) ask()
     }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onFocus)
@@ -57,6 +61,15 @@ export const useFresh = <A, E extends Failure>(
       document.removeEventListener('visibilitychange', onFocus)
     }
   }, [result])
+
+  const last = useRef(moment)
+  useEffect(() => {
+    const before = last.current
+    last.current = moment
+    if (before === null || moment === null || before === moment || isLimited(result)) return
+    if (document.visibilityState === 'visible') refresh()
+    else isDue.current = true
+  }, [moment])
 
   return [result, refresh] as const
 }

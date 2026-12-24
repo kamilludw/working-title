@@ -1,9 +1,11 @@
-import { useAtom, useAtomSet } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Cause, Option } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import type { Place } from '../shared/domain.ts'
+import { isActive, type Place } from '../shared/domain.ts'
 import type { PullRequestAnswer } from '../shared/pullRequest.ts'
 import { goodFor } from '../shared/pullRequestPace.ts'
+import { workspaceAtom } from './backend.ts'
+import { useChangesAtom } from './changes.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { NewPullRequest } from './NewPullRequest.tsx'
 import { PullRequestView } from './PullRequestView.tsx'
@@ -47,11 +49,23 @@ const Problem = (props: { readonly cause: Cause.Cause<unknown> }) => {
   )
 }
 
+/** Changes with what the chat does that GitHub may know of: a turn, a commit, a push. Null while that isn't known. */
+const useMoment = (place: Place) => {
+  const workspace = useAtomValue(workspaceAtom)
+  const changes = useAtomValue(useChangesAtom(place, 'uncommitted'))
+  if (!AsyncResult.isSuccess(workspace) || !AsyncResult.isSuccess(changes)) return null
+  if (changes.value._tag !== 'Repository') return null
+  const { branch, commit, unpushed, upstream } = changes.value
+  const thread = workspace.value.threads.find(({ id }) => id === place.threadId)
+  return JSON.stringify([thread && isActive(thread.state), branch, commit, unpushed, upstream])
+}
+
 export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
   const [chosen, setChosen] = useAtom(chosenPullRequestAtom(place))
   const [result, refresh] = useFresh(
     chosen === null ? pullRequestAtom(place) : numberedPullRequestAtom({ place, number: chosen }),
     goodFor,
+    useMoment(place),
   )
   const askAgent = useAskAgent(place)
   const answer: PullRequestAnswer | null = Option.getOrNull(AsyncResult.value(result))

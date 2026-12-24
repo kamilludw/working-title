@@ -350,6 +350,22 @@ test('go from a pull request that is behind to updating its branch', async ({ gi
   await expect(changes.getByRole('button', { name: 'Update', exact: true })).toBeVisible()
 })
 
+test('follow what the chat next to it commits and opens', async ({ gitHub, hearthside }) => {
+  hearthside.git('reset', '-q', '--hard', 'main')
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByText('Nothing is committed yet that main lacks.')).toBeVisible()
+  hearthside.git('commit', '-q', '--allow-empty', '-m', 'Add a basket')
+  await expect(panel.getByRole('button', { name: 'Push and create' })).toBeEnabled()
+  await expect(panel.getByLabel('Title')).toHaveValue('Add a basket')
+  hearthside.git('push', '-q', 'origin', 'basket')
+  await expect(panel.getByRole('button', { name: 'Create', exact: true })).toBeEnabled()
+
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  await hearthside.send('open a pull request')
+  await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
+})
+
 test('go from the last commit to its pull request', async ({ gitHub: _, hearthside }) => {
   const { page } = hearthside
   await hearthside.panel('Changes')
