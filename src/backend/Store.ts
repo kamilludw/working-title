@@ -368,13 +368,18 @@ export class Store extends Context.Service<
           ),
         lastWord: (threadId) =>
           // Only the newest are read: they can be big, and this is asked for every thread. The index has the inner part.
+          // A check that failed counts until the next message or check.
           sql<{ json: string; at: number | null }>`SELECT json, (
               SELECT at FROM items WHERE seq = (SELECT max(seq) FROM items WHERE threadId = ${threadId})
             ) AS at
-            FROM items
+            FROM items AS item
             WHERE seq IN (SELECT seq FROM items WHERE threadId = ${threadId} ORDER BY seq DESC LIMIT 50) AND (
               json ->> '$.content._tag' IN ('AgentMessage', 'Proposal')
               OR (json ->> '$.content._tag' = 'Notice' AND json ->> '$.status' = 'failed')
+              OR (json ->> '$.content._tag' = 'Check' AND json ->> '$.status' = 'failed' AND NOT EXISTS (
+                SELECT 1 FROM items WHERE threadId = ${threadId} AND seq > item.seq
+                  AND json ->> '$.content._tag' IN ('UserMessage', 'Check')
+              ))
             )
             ORDER BY seq DESC LIMIT 1`.pipe(
             Effect.flatMap(

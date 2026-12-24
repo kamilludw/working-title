@@ -1,7 +1,7 @@
 import { Effect, Layer, Option, Stream } from 'effect'
 import type { Thread, ThreadId, Workspace } from '../shared/domain.ts'
 import type { Answer, BusyChat, ToMain } from '../shared/host.ts'
-import type { Transcript } from '../shared/transcript.ts'
+import { checkIn, type Transcript } from '../shared/transcript.ts'
 import { Preferences } from './Preferences.ts'
 import { Threads } from './Threads.ts'
 
@@ -21,6 +21,8 @@ export const lastWords = (markdown: string) => {
   const end = text.slice(-LONGEST)
   return `…${end.slice(end.indexOf(' ') + 1)}`
 }
+
+export const checkFailed = (command: string) => `Check failed: ${command}`
 
 const cut = (text: string) => (text.length <= LONGEST ? text : `${text.slice(0, LONGEST)}…`)
 
@@ -59,10 +61,21 @@ export const notification = (thread: Thread, { approvals, items }: Transcript, s
     const isAnswerable = options.includes('accept') && options.includes('decline')
     return { ...about, body: question, approvalId: isAnswerable ? id : null }
   }
+  const check = checkIn(items)
   const last = items.findLast(
-    ({ content }) => content._tag === 'AgentMessage' || (content._tag === 'Notice' && content.news),
+    ({ content, id }) =>
+      content._tag === 'AgentMessage' ||
+      (content._tag === 'Notice' && content.news) ||
+      (check?.status === 'failed' && id === check.id),
   )?.content
-  const said = last?._tag === 'AgentMessage' ? lastWords(last.text) : last?._tag === 'Notice' ? last.text : ''
+  const said =
+    last?._tag === 'AgentMessage'
+      ? lastWords(last.text)
+      : last?._tag === 'Notice'
+        ? last.text
+        : last?._tag === 'Check'
+          ? cut(checkFailed(last.command))
+          : ''
   return { ...about, body: state._tag === 'Failed' ? state.reason : said || 'Finished.', approvalId: null }
 }
 

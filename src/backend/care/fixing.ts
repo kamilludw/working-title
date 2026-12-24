@@ -1,4 +1,5 @@
 import type { Item, ItemContent } from '../../shared/domain.ts'
+import { checkIn } from '../../shared/transcript.ts'
 
 /** How often in a row an agent gets a check that fails. */
 export const TRIES = 3
@@ -29,8 +30,8 @@ export type AfterFailure =
 
 /** What to do about a check that failed. Null when the last thing in a thread is no such check. */
 export const afterFailure = (items: ReadonlyArray<Item>, since: number): AfterFailure | null => {
-  const last = items.findLast(({ content }) => content._tag === 'UserMessage' || content._tag === 'Check')
-  if (last?.content._tag !== 'Check' || last.status !== 'failed') return null
+  const last = checkIn(items)
+  if (last?.status !== 'failed') return null
   const { command, output } = last.content
   const rounds = roundsOf(items, since)
   const isRepeated = rounds.some(

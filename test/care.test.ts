@@ -377,6 +377,46 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'are news when they fail and nobody deals with it',
+    () =>
+      Effect.gen(function* () {
+        const { care, idle, lastly, newThread, projectId, quit, story, threads, until } = yield* (yield* setup).launch
+        const unread = (id: ThreadId) => Effect.map(threads.findThread(id), (thread) => thread.unread)
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 1; exit 1' })
+        const id = yield* newThread
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* idle(id)
+        // Read what the agent said, then went elsewhere.
+        yield* threads.look([id])
+        yield* threads.look([])
+        yield* lastly(id, 'check failed')
+        yield* until(unread(id), (at) => at !== null)
+
+        yield* threads.look([id])
+        yield* threads.sendTurn(id, 'write b.txt')
+        yield* until(story(id), (all) => all.filter((what) => what === 'check failed').length === 2)
+        yield* Effect.promise(() => setTimeout(200))
+        assert.isNull(yield* unread(id))
+
+        // Queued messages wait for the user, so the agent doesn't get it.
+        const queued = yield* newThread
+        yield* care.SetFixing({ threadId: queued, on: true })
+        yield* threads.sendTurn(queued, 'wait')
+        yield* threads.queueMessage(queued, { text: 'later', images: [] }, 'afterTurn')
+        yield* threads.interrupt(queued)
+        yield* idle(queued)
+        yield* threads.sendTurn(queued, 'write c.txt', [], 'pullRequest')
+        yield* idle(queued)
+        yield* threads.look([queued])
+        yield* threads.look([])
+        assert.deepStrictEqual(yield* lastly(queued, 'check failed'), ['user', 'pullRequest', 'check failed'])
+        yield* until(unread(queued), (at) => at !== null)
+        yield* quit
+      }),
+    30_000,
+  )
+
+  it.live(
     'go to the agent until they pass',
     () =>
       Effect.gen(function* () {
@@ -522,6 +562,22 @@ describe('checks after a turn', () => {
         yield* TestClock.adjust('15 minutes')
         const story = yield* lastly(id, 'Stopped fixing: the check took more than 15 minutes.')
         assert.deepStrictEqual(story.slice(0, 2), ['user', 'check interrupted'])
+        yield* quit
+      }),
+    30_000,
+  )
+
+  it.effect(
+    'are news when they take that long, also without the switch',
+    () =>
+      Effect.gen(function* () {
+        const { care, lastly, newThread, projectId, quit, threads } = yield* (yield* setup).launch
+        const id = yield* newThread
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* lastly(id, 'check running')
+        yield* TestClock.adjust('15 minutes')
+        yield* lastly(id, 'The check took more than 15 minutes.')
         yield* quit
       }),
     30_000,

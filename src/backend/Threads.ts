@@ -246,6 +246,8 @@ export class Threads extends Context.Service<
       id: ThreadId,
       question: { readonly title: string; readonly detail: string; readonly reason: string | null },
     ) => Effect.Effect<'accept' | 'decline' | Refusal | null, Rejected>
+    /** For what the user should hear about in an idle thread, unless they look at it. */
+    readonly markUnread: (id: ThreadId) => Effect.Effect<void, Rejected>
     /** Says something in an idle thread that the user should hear about wherever they are. */
     readonly tell: (id: ThreadId, text: string) => Effect.Effect<void, Rejected>
     /** Only while the thread is idle. `by` when it isn't the user who sends it. */
@@ -906,6 +908,14 @@ export class Threads extends Context.Service<
       const setQueue = (thread: Live, queue: ReadonlyArray<QueuedMessage>, save = saveRow) =>
         Effect.andThen(save(thread, { queue }), patchThread(thread.row.id, { queue }))
 
+      const markUnread = Effect.fnUntraced(function* (id: ThreadId) {
+        const thread = yield* open(id)
+        if (thread.row.archived || lookedAt.includes(id)) return
+        const unread = Date.now()
+        yield* saveRow(thread, { unread })
+        yield* patchThread(id, { unread })
+      })
+
       /** Keeps everything else from starting a turn, or says why there can't be one now. */
       const claimTurn = Effect.fnUntraced(function* (thread: Live) {
         const { id, projectId } = thread.row
@@ -1473,13 +1483,10 @@ export class Threads extends Context.Service<
         putItem: (id, item) => Effect.flatMap(open(id), (thread) => putItem(thread, item)),
         appendText: (id, itemId, text) =>
           Effect.flatMap(open(id), (thread) => emit(thread, { _tag: 'ItemDelta', itemId, text })),
+        markUnread,
         tell: Effect.fn('Threads.tell')(function* (id, text) {
-          const thread = yield* open(id)
-          yield* addItem(thread, { _tag: 'Notice', text, news: true })
-          if (thread.row.archived || lookedAt.includes(id)) return
-          const unread = Date.now()
-          yield* saveRow(thread, { unread })
-          yield* patchThread(id, { unread })
+          yield* addItem(yield* open(id), { _tag: 'Notice', text, news: true })
+          yield* markUnread(id)
         }),
 
         listModels: Effect.fn('Threads.listModels')(function* (projectId, account) {

@@ -63,6 +63,12 @@ export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
   }
 }
 
+/** The check of what the newest message led to. Null while there is none. */
+export const checkIn = (items: ReadonlyArray<Item>) => {
+  const last = items.findLast(({ content }) => content._tag === 'UserMessage' || content._tag === 'Check')
+  return last?.content._tag === 'Check' ? { ...last, content: last.content } : null
+}
+
 /** The notice after which an agent has forgotten the messages before it, because the user asked for that. */
 export const CLEARED = 'Claude no longer sees the messages above.'
 /** The end of the notice after which an agent only knows what `handOver` told it of what was before. */

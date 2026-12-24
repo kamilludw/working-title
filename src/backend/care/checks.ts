@@ -79,20 +79,22 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
 
   const giveUp = (id: ThreadId, why: string) => threads.tell(id, `Stopped fixing: ${why}.`)
 
-  /** Hands a check that failed to the agent, or says why not. */
+  /** Hands a check that failed to the agent, or says why it gives up. False when it did neither. */
   const fix = Effect.fnUntraced(function* (id: ThreadId) {
     const { fixingSince } = store.of(id)
     // Queued messages wait for the user, and would go with it.
-    if (fixingSince === null || (yield* threads.findThread(id)).queue.length > 0) return
+    if (fixingSince === null || (yield* threads.findThread(id)).queue.length > 0) return false
     const next = afterFailure(yield* itemsOf(id), fixingSince)
-    if (next?._tag === 'GiveUp') return yield* giveUp(id, next.why)
-    if (next?._tag === 'Fix')
+    if (next === null) return false
+    if (next._tag === 'GiveUp') yield* giveUp(id, next.why)
+    else
       yield* threads.sendTurn(
         id,
         `${failureAsText(`The check \`${next.command}\``, next.output)}\nFix what it found.`,
         [],
         'check',
       )
+    return true
   }, Effect.uninterruptible)
 
   const check = Effect.fnUntraced(function* (threadId: ThreadId, cwd: string, command: string, extra: Env) {
@@ -139,7 +141,9 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       return result.value
     }
     yield* put('interrupted', `\nStopped after ${MINUTES} minutes.`)
-    if (store.of(threadId).fixingSince !== null) yield* giveUp(threadId, `the check took more than ${MINUTES} minutes`)
+    const why = `check took more than ${MINUTES} minutes`
+    if (store.of(threadId).fixingSince !== null) yield* giveUp(threadId, `the ${why}`)
+    else yield* threads.tell(threadId, `The ${why}.`)
     return 'interrupted'
   })
 
@@ -189,7 +193,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         yield* giveUp(threadId, 'the agent changed nothing')
       return null
     }).pipe(Effect.raceFirst(goesOn(threadId)))
-    if (outcome === 'failed') yield* fix(threadId)
+    if (outcome === 'failed' && !(yield* fix(threadId))) yield* threads.markUnread(threadId)
   })
 
   yield* threads.finished.pipe(

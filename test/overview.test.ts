@@ -83,6 +83,17 @@ describe('what a chat does right now', () => {
     const notice = item({ _tag: 'Notice', text: 'Claude takes over' })
     assert.strictEqual(lineOf(idle, ...done, notice), 'Done, see a.ts.')
   })
+  it('is that the check failed, until something newer is said', () => {
+    const check = (status: Item['status']) => item({ _tag: 'Check', command: 'pnpm test', output: 'no' }, status)
+    const failed = [asked(), said('All good.'), check('failed')]
+    const activity = activityOf({ id, state: idle }, { items: failed, approvals: [] })
+    assert.deepInclude(activity, { line: 'Check failed: pnpm test', failed: true })
+    assert.strictEqual(lineOf(idle, ...failed, said('It was the network.')), 'It was the network.')
+    // The next turn said nothing.
+    assert.strictEqual(lineOf(idle, ...failed, asked(), check('completed')), 'All good.')
+    for (const status of ['completed', 'running', 'interrupted'] as const)
+      assert.strictEqual(lineOf(idle, asked(), said('All good.'), check(status)), 'All good.')
+  })
 })
 
 describe('the overview', () => {
@@ -193,12 +204,27 @@ describe('asked of the backend', () => {
           yield* threads.respond(id, approvals[0]?.id ?? ApprovalId.make(''), 'accept')
           const done = yield* until(({ line }) => line === 'You chose accept')
           assert.isNotNull(done.at)
-          return { id, projectId, at: done.at }
+          const failing = yield* threads.createThread(projectId)
+          const check = (name: string, status: Item['status']): Item => ({
+            id: ItemId.make(name),
+            status,
+            content: { _tag: 'Check', command: 'pnpm test', output: '' },
+          })
+          yield* threads.putItem(failing.id, check('first', 'failed'))
+          const passing = yield* threads.createThread(projectId)
+          yield* threads.putItem(passing.id, check('second', 'failed'))
+          yield* threads.putItem(passing.id, check('third', 'completed'))
+          return { id, projectId, at: done.at, failing: failing.id, passing: passing.id }
         }),
       )
       const context = yield* launch()
       const overview = yield* overviewHandlers.pipe(Effect.provide(context))
-      const [again] = Option.getOrThrow(yield* Stream.runHead(overview.WatchActivity()))
+      const all = Option.getOrThrow(yield* Stream.runHead(overview.WatchActivity()))
+      const [again, failing, passing] = [chat.id, chat.failing, chat.passing].map((id) =>
+        all.find(({ threadId }) => threadId === id),
+      )
+      assert.deepInclude(failing, { line: 'Check failed: pnpm test', failed: true })
+      assert.deepInclude(passing, { line: '', failed: false })
       assert.deepInclude(again, { threadId: chat.id, line: 'You chose accept', approvals: [] })
       // Reading it didn't load the chat.
       assert.isNull(yield* Context.get(context, Threads).peek(chat.id))

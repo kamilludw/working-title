@@ -1,13 +1,10 @@
 import { type Approval, type Item, isActive, type Thread } from '../../shared/domain.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
-import { lastWords } from '../Announcements.ts'
+import { checkIn } from '../../shared/transcript.ts'
+import { checkFailed, lastWords } from '../Announcements.ts'
 
 const LONGEST = 300
 const oneLine = (text: string) => text.slice(0, LONGEST).replace(/\s+/g, ' ').trim()
-
-/** What tells how a chat stands while it is idle: the last thing said, or why it went no further. */
-export const isLastWord = ({ content, status }: Item) =>
-  content._tag === 'AgentMessage' || content._tag === 'Proposal' || (content._tag === 'Notice' && status === 'failed')
 
 const textOf = ({ content }: Item): string => {
   switch (content._tag) {
@@ -16,6 +13,8 @@ const textOf = ({ content }: Item): string => {
       return lastWords(content.text)
     case 'Notice':
       return oneLine(content.text)
+    case 'Check':
+      return oneLine(checkFailed(content.command))
     case 'Command':
       return oneLine(content.command)
     case 'Tool':
@@ -27,6 +26,17 @@ const textOf = ({ content }: Item): string => {
     default:
       return ''
   }
+}
+
+/** What tells how a chat stands while it is idle: the last thing said, why it went no further, or a check that failed. */
+const lastWordIn = (items: ReadonlyArray<Item>) => {
+  const check = checkIn(items)
+  const isOne = ({ content, id, status }: Item) =>
+    content._tag === 'AgentMessage' ||
+    content._tag === 'Proposal' ||
+    (content._tag === 'Notice' && status === 'failed') ||
+    (check?.status === 'failed' && id === check.id)
+  return items.findLast((item) => isOne(item) && textOf(item) !== '')
 }
 
 /** Its plan says more than each of the many steps on the way, and is calmer to look at. */
@@ -44,8 +54,8 @@ export const activityOf = (
 ): Activity => {
   const at = items.findLast((item) => item.at !== undefined)?.at ?? null
   if (!isActive(state) || state._tag === 'AwaitingApproval') {
-    const last = items.findLast((item) => isLastWord(item) && textOf(item) !== '')
-    const failed = last?.content._tag === 'Notice'
+    const last = lastWordIn(items)
+    const failed = last?.content._tag === 'Notice' || last?.content._tag === 'Check'
     return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals }
   }
   const start = items.findLastIndex(({ content }) => content._tag === 'UserMessage')

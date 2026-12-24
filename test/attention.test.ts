@@ -15,7 +15,7 @@ import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { snippetOf, wordsIn } from '../src/backend/search.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { ApprovalId, type Thread, ThreadId, type Workspace } from '../src/shared/domain.ts'
+import { ApprovalId, type Item, ItemId, type Thread, ThreadId, type Workspace } from '../src/shared/domain.ts'
 import type { Answer, ToMain } from '../src/shared/host.ts'
 
 const setup = Effect.gen(function* () {
@@ -268,6 +268,22 @@ describe('what the user hears about', () => {
       yield* quit
     }),
   )
+
+  it('is that the check failed, rather than what the agent said before it', () => {
+    const item = (content: Item['content'], status: Item['status']): Item => ({ id: ItemId.make('i'), status, content })
+    const bodyOf = (...items: ReadonlyArray<Item>) => {
+      const thread = { id: ThreadId.make('t'), title: 't', state: { _tag: 'Idle' } } as Thread
+      const told = Announcements.notification(thread, { items, approvals: [] }, false)
+      return told._tag === 'Notify' && told.body
+    }
+    const said = item({ _tag: 'AgentMessage', text: 'All tests pass.' }, 'completed')
+    const check = (status: Item['status']) => item({ _tag: 'Check', command: 'pnpm test', output: '' }, status)
+    assert.strictEqual(bodyOf(said, check('failed')), 'Check failed: pnpm test')
+    assert.strictEqual(bodyOf(said, check('completed')), 'All tests pass.')
+    assert.strictEqual(bodyOf(check('failed'), said), 'All tests pass.')
+    const gaveUp = item({ _tag: 'Notice', text: 'Stopped fixing: no.', news: true }, 'completed')
+    assert.strictEqual(bodyOf(said, check('failed'), gaveUp), 'Stopped fixing: no.')
+  })
 
   it('can only be answered there when all of the question is', () => {
     const approvalId = ApprovalId.make('a')
