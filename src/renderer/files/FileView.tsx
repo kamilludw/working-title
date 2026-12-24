@@ -107,6 +107,8 @@ const CodeEditor = (props: {
     const help = languageHelp(file, { showProse, goToDefinition: onDefinition })
     view.dispatch(withHelp([oneHistory(file), help, testGutter(path, runTests)]))
     view.dispatch(setDiagnostics(view.state, []))
+    // It may have been turned off while another file was shown.
+    if (!registry.get(blamingAtom)) view.dispatch(withBlame(null))
     openDocuments.get(file)?.shown()
     void loadLanguage(file).then(
       (language) => own.current === view && view.dispatch(withLanguage(language)),

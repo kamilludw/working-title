@@ -1,8 +1,9 @@
 import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { DocumentState } from '../../shared/rpc/language.ts'
 import { declareCommands } from '../commands.ts'
-import { useHalfCommands } from '../files/half.ts'
+import { ActiveHalf, useHalfCommands } from '../files/half.ts'
 import { bufferAtom, folderAtom, quickOpenAtom } from '../files/state.ts'
 import { views } from '../files/useBuffers.ts'
 import { best } from '../fuzzy.ts'
@@ -58,6 +59,7 @@ const Fixes = () => {
 /** Below the editor: what the language servers do, and what they say about the file. */
 export const LanguageBar = (props: { readonly place: Place; readonly path: string; readonly actions: Actions }) => {
   const { actions, path, place } = props
+  const isActive = useContext(ActiveHalf)
   const file = `${useAtomValue(folderAtom(place))}/${path}`
   const state = useAtomValue(documentStateAtom(file))
   const buffer = useAtomValue(bufferAtom(file))
@@ -122,7 +124,7 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
           )}
         </span>
       )}
-      <Fixes />
+      {isActive && <Fixes />}
     </section>
   )
 }
