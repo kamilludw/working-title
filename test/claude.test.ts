@@ -482,6 +482,17 @@ describe('Claude requests', () => {
       detail: 'ls\n\nClaude asked to run this outside the sandbox, if one is on.',
     })
   })
+  it('leaves a command to the user when a part of it has another reason than that nobody allowed it', () => {
+    const suggestions = [
+      { ...edits, type: 'addRules' as const, behavior: 'allow' as const, rules: [{ toolName: 'Bash' }] },
+    ]
+    const commandOf = (options: Parameters<typeof ask>[2]) => ask('Bash', { command: 'a && b' }, options).command
+    const parts = { decisionReasonType: 'subcommandResults' }
+    expect(commandOf({ ...parts, suggestions })).toEqual({ line: 'a && b', cwd: null })
+    // Claude suggests nothing when the user's own settings say that it has to ask for one of them.
+    expect(commandOf(parts)).toBeNull()
+    expect(commandOf({ ...parts, suggestions, decisionReason: 'It writes to .git' })).toBeNull()
+  })
   it('shows the change and the arguments', () => {
     const edit = { file_path: '/r/a', old_string: 'a', new_string: 'b', replace_all: true }
     const { approval } = ask('Edit', edit, { suggestions: [edits], decisionReason: 'why' })

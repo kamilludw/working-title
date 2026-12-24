@@ -37,15 +37,17 @@ const TASKS = new Set('make just rake gradle gradlew mvn mvnw turbo nx'.split(' 
 const NODE = /^(-C|--(scr|pref|node-o|user|glob|dir|cwd))/
 /** Options that run another program, write or work anywhere, or lose something. Many tools accept them shortened. */
 const RISKY: ReadonlyMap<string, RegExp> = new Map([
-  ['git', /^(-[a-zA-Z]*O|-f$|--(op|ou|upl|ex(?![acip])|forc))/],
-  ['go', /^--?(exec|toolexec|vettool|overlay|modfile|o|C)(=|$)/],
+  // A plus before a branch is `--force` for that one.
+  ['git', /^(\+|-[a-zA-Z]*(O|f$)|--(op|ou|upl|ex(?![acip])|forc|f(or?)?$))/],
+  ['go', /^--?(exec|toolexec|vettool|overlay|modfile|o|C|(test\.)?(\w+profile|trace|outputdir))(=|$)|-ext(ld|ar)/],
   ['make', /^-[^-]*[fCIE]|^--(e|f|ma|di|inc)|=/],
   ['cargo', /^--(config|manifest-path)/],
   ['docker', /^(-v|-o|--volumes|--output)/],
   ['npm', NODE],
   ['pnpm', NODE],
   ['yarn', NODE],
-  ['bun', NODE],
+  ['bun', new RegExp(`${NODE.source}|^-[cr]|^--(config|preload|require|import)`)],
+  ['rake', /^-[^-]*[eEfgGIpRr]|^--(e|l|ra|re|sy)/],
 ])
 /** Options of the tools that do one thing with which they load code or settings from any file, or write to one. */
 const LOOSE: ReadonlyMap<string, RegExp> = new Map([
@@ -56,8 +58,14 @@ const LOOSE: ReadonlyMap<string, RegExp> = new Map([
   ['prettier', /^--(config|plugin|cachelocation)/],
   // It also reads its options from a file.
   ['tsc', /^@|^--(out|declarationdir|tsbuildinfofile|generatetrace|generatecpuprofile)/],
-  ['vitest', /^-[a-z]*[cr]|^--(config|root|dir|globalsetup|setupfiles|reporter|outputfile|coverage.reportsd)/],
-  ['jest', /^-[a-z]*c|^--(config|root|globalsetup|globalteardown|setupfiles|reporters|outputfile|coveraged)/],
+  [
+    'vitest',
+    /^-[a-z]*[cr]|^--(config|root|dir|globalsetup|setupfiles|reporter|outputfile|coverage.reportsd|coverage.custom|environment$|pool$|.*execargv|sequence.sequencer|typecheck.checker|browser.provider|diff$|attachmentsdir|fsmodulecachepath)/,
+  ],
+  [
+    'jest',
+    /^-[a-z]*c|^--(config|root|globalsetup|globalteardown|setupfiles|reporters|outputfile|coveraged|env$|testenvironment$|runner|testrunner|transform$|resolver|preset|testsequencer|snapshotserializers|watchplugins|testresultsproc|cachedir)/,
+  ],
   ['playwright', /^-[a-z]*[co]|^--(config|reporter|output)/],
   ['pytest', /^-[a-z]*[pco]|^--(rootdir|confcutdir|junit|overrideini|basetemp|logfile|pastebin)/],
   ['ruff', /^-[a-z]*o|^--(config|outputfile)/],
@@ -91,6 +99,14 @@ const isPlain = (word: string) =>
   /^[\w@./:+=-]+$/.test(word) && !word.startsWith('-') && !word.split('/').includes('..')
 const isScript = (word: string) => word.includes('/') && !isAbsolute(word)
 
+/**
+ * Whether a shell could turn a word into an option, or a path out of the folder: the names of files are the project's,
+ * and `*` also stands for one called `--output=x`. `=zsh` is where that program is.
+ */
+const isWild = (written: string, word: string) =>
+  written.startsWith('=') ||
+  (/[*?[]/.test(written.replace(/'[^']*'|"[^"]*"/g, '')) && /^([-@*?[]|\w+=)|(^|\/)\.{1,2}[*?[]/.test(word))
+
 interface Part {
   readonly words: ReadonlyArray<string>
   /** Whether it reads what the part before it prints. */
@@ -102,14 +118,20 @@ export const partsOf = (line: string): ReadonlyArray<Part> | null => {
   const parts: Array<{ words: Array<string>; piped: boolean }> = [{ words: [], piped: false }]
   const token =
     /\s*(?:(2>&1|2>\/dev\/null)(?=[\s|;]|$)|(&&|\|\||[|;])|((?:'[^']*'|"[^"$`\\!]*"|[^\s'"$`\\!(){}<>#~;&|])+))[ \t]*/y
-  const text = line.trim()
-  if (text.includes('\n')) return null
+  const text = line.replace(/^[ \t\n]+|[ \t\n]+$/g, '')
+  // Any other space is part of a word for a shell, and so of the name of what runs.
+  if (/[^\S \t]/.test(text)) return null
   while (token.lastIndex < text.length) {
     const [found, silenced, separator, word] = token.exec(text) ?? []
     if (found === undefined) return null
     if (separator !== undefined) parts.push({ words: [], piped: separator === '|' })
-    else if (silenced === undefined && word !== undefined)
-      parts.at(-1)?.words.push(word.replace(/'([^']*)'|"([^"]*)"/g, (_, single, double) => single ?? double))
+    else if (silenced === undefined && word !== undefined) {
+      const words = parts.at(-1)?.words ?? []
+      const meant = word.replace(/'([^']*)'|"([^"]*)"/g, (_, single, double) => single ?? double)
+      const isPath = words[0] === 'git' && words.includes('--')
+      if (!isPath && isWild(word, meant)) return null
+      words.push(meant)
+    }
   }
   return parts.every(({ words }) => words.length > 0) ? parts : null
 }
@@ -138,6 +160,8 @@ export const foldersOf = (line: string, at: string) => [
 const runsAnything = (word: string) => RUNS_ANYTHING.has(basename(word).replace(/(?<=.)@.*/, ''))
 const isRisky = (tool: string, args: ReadonlyArray<string>) => {
   const name = basename(tool)
+  // From anywhere but a remote that the project has, it is somebody else's code.
+  if (name === 'git' && /^(fetch|pull)$/.test(args[0] ?? '') && args.some((arg) => /:|^[./~]/.test(arg))) return true
   if (TASKS.has(name) && args.some((arg) => GRAVE.test(arg))) return true
   const end = ENDS_OPTIONS.has(name) ? args.indexOf('--') : -1
   const options = end === -1 ? args : args.slice(0, end)
@@ -158,7 +182,8 @@ const isLoose = (tool: string, args: ReadonlyArray<string>) => {
     const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : (args[index + 1] ?? '')
     if (/^(-c|--config(-file|uration)?)(=|$)/.test(arg)) return !USUAL.test(value)
     if (/^--cache-/.test(arg)) return !CACHES.test(value)
-    if (/^(-f|--(format|reporters?|plugin))(=|$)/.test(arg)) return !/^[a-z][\w-]*$/i.test(value)
+    if (/^(-f|--(format|reporters?|plugin|pool|env(ironment)?|test-?[eE]nvironment|preset))(=|$)/.test(arg))
+      return !/^[a-z][\w-]*$/i.test(value)
     return !(arg === '-p' && value.startsWith('no:'))
   })
 }
@@ -168,8 +193,8 @@ const leaves = (arg: string, folder: string) =>
     (path) =>
       /^(~|file:)/i.test(path) || path.split('/').includes('..') || (isAbsolute(path) && !isInside(folder, path)),
   )
-/** Git and the others that reach further have tables of their own. */
-const REACH = new Set(['git', 'gh', 'docker'])
+/** Those that reach further have tables of their own. */
+const REACH = new Set(['git', 'gh'])
 
 /** The first words of a command that say what it does, or null when saying yes to those would say yes to anything. */
 const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
@@ -207,6 +232,8 @@ export const missingRules = (
 ): ReadonlyArray<string> | null => {
   const parts = partsOf(line)
   if (parts === null || (at !== null && !isInside(folder, at))) return null
+  // Its config can run programs, and a folder that came with a commit can have one.
+  if (at === null && parts.some(({ words: [tool] }) => tool === 'git')) return null
   const cds = parts.filter(({ words: [tool] }) => tool === 'cd').slice(1)
   // Where that goes depends on the one before.
   if (cds.some(({ words: [, to = ''] }) => !isAbsolute(to))) return null

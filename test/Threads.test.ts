@@ -568,7 +568,8 @@ describe('Threads', () => {
       symlinkSync(tmpdir(), join(dir, 'away/out'))
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
-      const ask = (n: string, line: string, cwd: string | null = null) =>
+      const root = realpathSync(dir)
+      const ask = (n: string, line: string, cwd: string | null = root) =>
         emit({
           _tag: 'ApprovalRequested',
           approval: {
@@ -589,8 +590,9 @@ describe('Threads', () => {
       yield* ask('7', 'git status', join(realpathSync(dir), 'docs/trap'))
       yield* ask('8', 'cd away/out && git status')
       yield* ask('9', 'cd docs/linked && git status')
+      yield* ask('10', 'git status', null)
       yield* Stream.fromEffectSchedule(snapshot(threads, id), Schedule.spaced('20 millis')).pipe(
-        Stream.takeUntil(({ approvals }) => approvals.length === 5),
+        Stream.takeUntil(({ approvals }) => approvals.length === 6),
         Stream.runDrain,
         soon,
       )

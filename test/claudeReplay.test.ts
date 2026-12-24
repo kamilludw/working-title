@@ -387,7 +387,7 @@ describe('Claude edge cases', () => {
       const { launcher, say, sent } = scripted()
       const session = yield* openSession(OPTIONS, launcher, null, [])
       yield* listen(session)
-      const [, callback_id] = /"hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+      const [, callback_id] = /"Stop":\[\{"hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
       const endWith = (session_crons?: ReadonlyArray<object>) => {
         const input = { hook_event_name: 'Stop', stop_hook_active: false, session_crons }
         say({
@@ -620,6 +620,35 @@ describe('Claude edge cases', () => {
       yield* session.sendTurn('three', UNSET, [])
       yield* settle
       assert.deepStrictEqual(modes(), ['plan', OPTIONS.permissionMode ?? 'default'])
+    }),
+  )
+
+  it.effect('says in which folder a command would run, as far as Claude told', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      const [, callback_id] =
+        /"PreToolUse":\[\{"matcher":"Bash","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+      const hook = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'a', cwd: '/r/docs' }
+      const ask = (tool_use_id: string) => ({
+        type: 'control_request',
+        request_id: tool_use_id,
+        request: {
+          ...{ subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'git status' }, tool_use_id },
+          decision_reason_type: 'other',
+        },
+      })
+      say(running)
+      say({ type: 'control_request', request_id: 'h', request: { subtype: 'hook_callback', callback_id, input: hook } })
+      yield* settle
+      say(ask('a'))
+      say(ask('b'))
+      yield* settle
+      assert.deepStrictEqual(
+        events.flatMap((event) => (event._tag === 'ApprovalRequested' ? [event.command] : [])),
+        ['/r/docs', null].map((cwd) => ({ line: 'git status', cwd })),
+      )
     }),
   )
 

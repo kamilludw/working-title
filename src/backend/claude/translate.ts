@@ -594,7 +594,13 @@ export const PLAN_SHOWN: PermissionResult = {
 type Action = Extract<Approval, { _tag: 'Action' }>
 
 /** What Claude asks before it uses a tool. */
-export const translateAction = (name: string, input: Record<string, unknown>, options: AskOptions, cwd: string) => {
+export const translateAction = (
+  name: string,
+  input: Record<string, unknown>,
+  options: AskOptions,
+  cwd: string,
+  shellAt: string | null = null,
+) => {
   const content = contentOf(name, input)
   const grant = sessionGrant(cwd, content, options)
   const ask = (title: string, ...detail: ReadonlyArray<string | undefined | false>): Action => ({
@@ -642,14 +648,18 @@ export const translateAction = (name: string, input: Record<string, unknown>, op
     }
   }
   // Claude has other reasons too: a rule or hook of the user, a path outside the project, the sandbox.
+  // Of a line with several commands it doesn't name them, but then it has one to tell, or no rule to suggest.
+  const isUnasked =
+    options.decisionReasonType === 'subcommandResults'
+      ? !options.decisionReason && options.suggestions?.some(({ type }) => type === 'addRules')
+      : options.decisionReasonType === 'other'
   const isOrdinary =
-    /^(other|subcommandResults)$/.test(options.decisionReasonType ?? '') &&
+    isUnasked &&
     options.blockedPath === undefined &&
     !options.suppressAlwaysAllowRule &&
     input.dangerouslyDisableSandbox !== true
   return {
-    // Its shell stays in the folder of an earlier `cd`, and it doesn't say which that is.
-    command: content._tag === 'Command' && isOrdinary ? { line: content.command, cwd: null } : null,
+    command: content._tag === 'Command' && isOrdinary ? { line: content.command, cwd: shellAt } : null,
     approval: describe(),
     answer: (answer: Answer): PermissionResult =>
       answer !== 'accept' && answer !== 'acceptForSession'
@@ -663,9 +673,15 @@ export const translateAction = (name: string, input: Record<string, unknown>, op
   }
 }
 
-export const translateAsk = (name: string, input: Record<string, unknown>, options: AskOptions, cwd: string): Ask => {
+export const translateAsk = (
+  name: string,
+  input: Record<string, unknown>,
+  options: AskOptions,
+  cwd: string,
+  shellAt?: string,
+): Ask => {
   const asked = name === ASK ? askInput(input) : null
-  if (!asked) return translateAction(name, input, options, cwd)
+  if (!asked) return translateAction(name, input, options, cwd, shellAt)
   return {
     approval: {
       _tag: 'Questions',

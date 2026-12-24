@@ -73,6 +73,8 @@ export const openSession = Effect.fnUntraced(function* (
 
   /** Turned on by the call that sets one. What Claude says at the end of a turn is the truth. */
   let hasTimer = false
+  /** Where its shell is, which stays in the folder of an earlier `cd`. By call, as only the hook before it tells. */
+  const folders = new Map<string, string>()
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly resolve: (result: PermissionResult) => void }>()
   const input = yield* Queue.make<SDKUserMessage>()
   const claude = query({
@@ -84,6 +86,17 @@ export const openSession = Effect.fnUntraced(function* (
       ...(resume === null ? { sessionId } : { resume }),
       spawnClaudeCodeProcess: launcher.spawn,
       hooks: {
+        PreToolUse: [
+          {
+            matcher: 'Bash',
+            hooks: [
+              async (told) => {
+                if (told.hook_event_name === 'PreToolUse') folders.set(told.tool_use_id, told.cwd)
+                return {}
+              },
+            ],
+          },
+        ],
         Stop: [
           {
             hooks: [
@@ -103,7 +116,7 @@ export const openSession = Effect.fnUntraced(function* (
             emit([proposal])
             return resolve(PLAN_SHOWN)
           }
-          const ask = translateAsk(name, toolInput, details, options.cwd)
+          const ask = translateAsk(name, toolInput, details, options.cwd, folders.get(details.toolUseID))
           const { id } = ask.approval
           asks.set(id, { ask, resolve })
           details.signal.addEventListener('abort', () => {
@@ -175,7 +188,10 @@ export const openSession = Effect.fnUntraced(function* (
         const told = received.findLast((event) => event._tag === 'ContextUsed')
         if (told) context = told.context
         if (told?.context) yield* Effect.forkIn(tellParts(told.context), scope)
-        if (received.some((event) => event._tag === 'TurnEnded')) sent = stopWanted = false
+        if (received.some((event) => event._tag === 'TurnEnded')) {
+          sent = stopWanted = false
+          folders.clear()
+        }
         // Again: Claude accepts an interrupt before this message, but then runs the turn anyway.
         else if (stopWanted && message.type === 'system' && message.subtype === 'init')
           yield* Effect.forkIn(stop, scope)

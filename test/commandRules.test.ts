@@ -34,8 +34,36 @@ describe('partsOf', () => {
       'npm test &&',
       '| npm test',
       '',
+      // Part of a word for a shell.
+      './run.sh\u00a0x',
+      './run.sh\u00a0',
+      'npm test\rx',
+      'npm test 2>&1\u00a0x',
     ])
       expect(partsOf(line), line).toBeNull()
+  })
+  it('gives up on a pattern that a file can turn into an option or a way out', () => {
+    for (const line of [
+      'git diff *',
+      'tsc ?options.txt',
+      'eslint [-]c src',
+      'eslint --rulesdir=*',
+      'make test SHELL=*',
+      'prettier --write .?/other/x.ts',
+      'prettier --write src/.*/x.ts',
+      'prettier --write =zsh',
+      `eslint "-"*`,
+    ])
+      expect(partsOf(line), line).toBeNull()
+    for (const line of [
+      'eslint src/*.ts',
+      `eslint "**/*.ts" '*.js'`,
+      'git add -- *.md',
+      'git add .github/*',
+      'pytest tests/a.py::test[x]',
+      'git log main..x',
+    ])
+      expect(partsOf(line), line).not.toBeNull()
   })
 })
 
@@ -170,6 +198,24 @@ describe('missingRules', () => {
       ['npm test --script-shell=./evil', 'npm test'],
       ['npm test --prefix ../other', 'npm test'],
       ['docker compose down -v', 'docker compose down'],
+      ['docker cp web:/x /home/.zshrc', 'docker cp'],
+      ['docker compose cp web:/x /home/x', 'docker compose cp'],
+      ['git fetch . +old:main', 'git fetch'],
+      ['git fetch -qf origin main', 'git fetch'],
+      ['git fetch --fo origin main', 'git fetch'],
+      ['git mv --f a b', 'git mv'],
+      ['git pull https://evil.example/x', 'git pull'],
+      ['git fetch --depth 5 evil:repo', 'git fetch'],
+      ['git pull ../evil', 'git pull'],
+      ['go build "-ldflags=-extld=./evil -linkmode=external" .', 'go build'],
+      ['go test -coverprofile=main.go', 'go test'],
+      ['bun test --preload ./docs/e.ts', 'bun test'],
+      ['bun test -r ./docs/e.ts', 'bun test'],
+      ['bun test --config=docs/b.toml', 'bun test'],
+      ['rake test -f docs/evil.rake', 'rake test'],
+      ['rake test -r./docs/e.rb', 'rake test'],
+      ["rake test -e 'x'", 'rake test'],
+      ['rake test --rakefile docs/evil.rake', 'rake test'],
     ] as const)
       expect(missing(line, rule), line).toBeNull()
   })
@@ -184,6 +230,13 @@ describe('missingRules', () => {
       ['npm test -- --prefix x', 'npm test'],
       ['npx vitest run api', 'npx vitest'],
       ['pnpm exec tsc --pretty', 'pnpm exec tsc'],
+      ['git pull --rebase origin feature/x', 'git pull'],
+      ['git fetch --all --prune', 'git fetch'],
+      ['git diff --function-context --format=x', 'git diff'],
+      ['go build -ldflags "-X main.version=1" ./...', 'go build'],
+      ['bun test --bail src', 'bun test'],
+      ['rake test --trace', 'rake test'],
+      ['docker compose logs web --tail=5', 'docker compose logs'],
     ] as const)
       expect(missing(line, rule), line).toEqual([])
   })
@@ -215,6 +268,14 @@ describe('missingRules', () => {
       ['vitest run --reporter=./e.ts', 'vitest'],
       ['vitest run --outputFile.junit=src/a.ts', 'vitest'],
       ['vitest run --coverage.reportsDirectory=src', 'vitest'],
+      ['vitest run --environment ./docs/e.mjs', 'vitest'],
+      ['vitest run --pool=./docs/e.mjs', 'vitest'],
+      ['vitest run --execArgv=--import=./docs/e.mjs', 'vitest'],
+      ['vitest run --sequence.sequencer=./docs/e.mjs', 'vitest'],
+      ['vitest run --coverage.custom-provider-module=./docs/e.mjs', 'vitest'],
+      ['vitest run --diff ./docs/e.mjs', 'vitest'],
+      ['jest --testRunner=./docs/e.js', 'jest'],
+      ['jest --env ./docs/e.js', 'jest'],
       ['playwright test --output src', 'playwright'],
       ['ruff check --output-file x', 'ruff'],
       ['mypy --python-exec ./evil src', 'mypy'],
@@ -243,6 +304,8 @@ describe('missingRules', () => {
       ['prettier -c src --plugin=prettier-plugin-tailwindcss', 'prettier'],
       ['vitest run test/a.test.ts -t "some name" --reporter=verbose --coverage', 'vitest'],
       ['npx vitest run --config ./vitest.config.ts --reporter dot', 'npx vitest'],
+      ['vitest run --environment jsdom --pool=forks --poolOptions.forks.singleFork', 'vitest'],
+      ['jest --env=jsdom', 'jest'],
       ['jest --config=jest.config.js -i --coverage src/a.test.js', 'jest'],
       ['npx playwright test a.spec.ts -g "opens /home" --workers=1 --reporter=line', 'npx playwright'],
       ['pytest -q tests/test_a.py::test_b', 'pytest'],
@@ -266,9 +329,11 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(line, rule), line).toEqual([])
   })
-  it('asks for a script when nobody says in which folder it would run', () => {
+  it('asks for a script or git when nobody says in which folder it would run', () => {
     expect(missingRules('./run.sh', ['./run.sh'], '/repo', null)).toBeNull()
     expect(missingRules('node scripts/x.js', ['node scripts/x.js'], '/repo', null)).toBeNull()
     expect(missingRules('npm test', ['npm test'], '/repo', null)).toEqual([])
+    // Git runs what the config of the folder it is in says.
+    expect(missingRules('git status', ['git status'], '/repo', null)).toBeNull()
   })
 })
