@@ -20,7 +20,7 @@ As of 2026-12-21. `@anthropic-ai/claude-agent-sdk` **0.3.353** (2026-12-18). Doc
 - Messages: ~47 `SDK*` types. Key: `system/init` (feature-detect on `capabilities`), `assistant`, `stream_event` (`includePartialMessages`), `result` (`total_cost_usd`, `usage`, `modelUsage`).
 - Cost: `total_cost_usd`/`modelUsage` = client-side estimates, running totals (read latest, don't sum); per-step `output_tokens` is a placeholder; dedupe assistant usage by message id; `maxBudgetUsd` caps spend. [cost docs](https://code.claude.com/docs/en/agent-sdk/cost-tracking)
 - Bash sandbox (macOS/Linux/WSL2, off by default) is "not a security boundary"; Read/Edit tools, hooks and MCP run outside it. [docs](https://code.claude.com/docs/en/sandboxing)
-- Interrupt: `interrupt()` returns `still_queued`; SIGTERM leaves turn unfinished (exit 143).
+- Interrupt: `interrupt()` returns `still_queued`; SIGTERM leaves turn unfinished (exit 143). It ends background subagents but not background shells, also without `perTaskStopAffordance` (tried with 2.1.354).
 - `settingSources` default = user+project+local (same as CLI). `[]` = isolation. Project hooks/MCP load **without a trust prompt**: pass `[]` for untrusted repos.
 - Direct `claude -p --output-format stream-json` is the same protocol; rebuilding permissions/interrupt is not worth it (opinion).
 
