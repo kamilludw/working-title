@@ -221,13 +221,16 @@ const readOnce = Effect.fnUntraced(function* (folder: string, base: string | nul
       base: compared?.distance ?? null,
       groups: groups.filter(({ files }) => files.length > 0),
     } satisfies Changes,
-    settled: commit === null || head === commit,
+    settled:
+      (commit === null || head === commit) &&
+      // Both the status and the lists name the conflicts.
+      groups.every(({ files }) => files.every(({ path, status }) => status !== 'conflicted' || conflicts.has(path))),
   }
 })
 
 /** The state of the repo at `folder`. `base` is what the user's branch is meant for, if anybody said. */
 export const readChanges = Effect.fnUntraced(function* (...asked: Parameters<typeof readOnce>) {
   const first = yield* readOnce(...asked)
-  // Somebody committed meanwhile. Only once more: a rebase goes on for long, and is heard of again when it is done.
+  // Somebody committed or merged meanwhile. Only once more: a rebase goes on for long, and is heard of again when it is done.
   return first.settled ? first.changes : (yield* readOnce(...asked)).changes
 })

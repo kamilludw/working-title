@@ -409,6 +409,22 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'still run when the next message comes at once',
+    () =>
+      Effect.gen(function* () {
+        const { care, idle, lastly, newThread, projectId, quit, threads } = yield* (yield* setup).launch
+        const id = yield* newThread
+        yield* care.SetCheckCommand({ projectId, command: 'true' })
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* idle(id)
+        yield* threads.sendTurn(id, 'hello')
+        assert.deepStrictEqual(yield* lastly(id, 'check completed'), ['user', 'user', 'check completed'])
+        yield* quit
+      }),
+    30_000,
+  )
+
+  it.live(
     'stop when asked, and when the user goes on',
     () =>
       Effect.gen(function* () {

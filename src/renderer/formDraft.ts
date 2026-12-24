@@ -30,6 +30,8 @@ export const useFormDraft = (key: string | null) => {
     /** Saved or cancelled. */
     finish: () => {
       finished.current = true
+      // The form may be gone already.
+      if (key !== null) keep(null)
     },
   }
 }

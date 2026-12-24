@@ -952,7 +952,8 @@ export class Threads extends Context.Service<
             context: null,
             worktree,
             queue: [],
-            title: NEW_THREAD,
+            // So that it isn't taken for one to start something else in.
+            title: aside ? 'Review' : NEW_THREAD,
             pinned: false,
             archived: false,
             unread: null,

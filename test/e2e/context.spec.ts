@@ -33,6 +33,23 @@ test('edit what both agents know: instructions, MCP servers, skills and memory',
   await expect(page.getByRole('button', { name: 'Save' })).toBeHidden()
   expect(readFileSync(join(agents, 'AGENTS.md'), 'utf8')).toBe('Be kind. And brief.')
 
+  // Saved while typing in the middle: the text from before never comes back, and the caret stays.
+  const seen = await instructions.evaluate(async (box: HTMLTextAreaElement) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'Be very kind. And brief.')
+    box.setSelectionRange(7, 7)
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+    const values = new Set<string>()
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true }))
+    const start = performance.now()
+    while (performance.now() - start < 500) {
+      await new Promise(requestAnimationFrame)
+      values.add(`${box.value} ${box.selectionStart}`)
+    }
+    return [...values]
+  })
+  expect(seen).toEqual(['Be very kind. And brief. 7'])
+  await expect(page.getByRole('button', { name: 'Save' })).toBeHidden()
+
   // An agent writes it while the user does.
   await instructions.fill('Be very brief.')
   writeFileSync(join(agents, 'AGENTS.md'), 'Agent was here.')

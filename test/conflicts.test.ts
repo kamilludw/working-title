@@ -10,6 +10,7 @@ import { runAction } from '../src/backend/git/actions.ts'
 import { readChanges } from '../src/backend/git/changes.ts'
 import { readConflict, saveConflict } from '../src/backend/git/conflicts.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { conflictsIn } from '../src/renderer/conflicts.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
 import type { GitAction, Repository } from '../src/shared/rpc/git.ts'
 
@@ -88,6 +89,37 @@ const test = (
 ) => it.live(name, () => setup.pipe(Effect.flatMap(body), Effect.scoped, Effect.provide(Tools)), 30_000)
 
 describe('updating a branch', () => {
+  it.effect('are all listed when git finds them while the files are being read', () =>
+    Effect.gen(function* () {
+      const { commit, git, read, root, tryTo, write } = yield* setup
+      commit('Mine', { 'a.txt': 'mine\n', 'gone.txt': 'more\n' })
+      git('checkout', '-q', 'main')
+      commit('Theirs', { 'a.txt': 'theirs\n', 'gone.txt': null })
+      const exec = yield* Exec
+      // Git writes the files first, and then what it knows about them.
+      write('gone.txt', 'more\n')
+      let isFirst = true
+      const changes = yield* read.pipe(
+        Effect.provideService(Exec, {
+          ...exec,
+          run: (command, args, options) =>
+            exec.run(command, args, options).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (!isFirst || !args.includes('status')) return
+                  isFirst = false
+                  rmSync(join(root, 'gone.txt'))
+                  tryTo('merge', 'feature')
+                }),
+              ),
+            ),
+        }),
+      )
+      assert.deepStrictEqual(conflictsIn(changes), ['a.txt', 'gone.txt'])
+      assert.strictEqual(changes.stopped?.kind, 'merge')
+    }).pipe(Effect.scoped, Effect.provide(Tools)),
+  )
+
   test('fetches and merges, or rebases', ({ commit, git, read, run, text, theirs }) =>
     Effect.gen(function* () {
       commit('Mine', { 'other.txt': 'mine\n' })

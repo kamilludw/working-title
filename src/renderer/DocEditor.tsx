@@ -1,6 +1,6 @@
 import { RegistryContext, useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
-import { AsyncResult, Atom } from 'effect/reactivity'
+import { AsyncResult, Atom, AtomRegistry } from 'effect/reactivity'
 import { type KeyboardEvent, useContext } from 'react'
 import type { SharedDoc } from '../shared/rpc/context.ts'
 import { docAtom } from './backend.ts'
@@ -35,14 +35,17 @@ export const DocEditor = (props: {
     const sent = registry.get(unsaved)
     if (!sent) return
     const saved = await call((client) =>
-      Effect.map(client('SaveDoc', { doc: props.doc, ...sent }), ({ version }) =>
+      Effect.gen(function* () {
+        const { text, version } = yield* client('SaveDoc', { doc: props.doc, ...sent })
         // What was typed meanwhile stays.
-        registry.update(unsaved, (now) => (now === null || now === sent ? null : { ...now, version })),
-      ),
+        registry.update(unsaved, (now) => now && { ...now, version })
+        registry.refresh(atom)
+        // Until then it has the text from before.
+        yield* Effect.ignore(AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }))
+        registry.update(unsaved, (now) => (now?.text === text ? null : now))
+      }),
     )
-    if (!saved) return
-    reload()
-    props.onSaved?.()
+    if (saved) props.onSaved?.()
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 's' || !(event.metaKey || event.ctrlKey)) return

@@ -25,8 +25,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const login = yield* LoginEnv
   const ports = yield* Ports
   const running = yield* FiberMap.make<ThreadId>()
-  /** Whose check gave way to another turn: what it was for is still unchecked. */
-  const owed = new Set<ThreadId>()
+  /** Since which message a thread's changes are unchecked: a check gives way to the next turn. */
+  const owed = new Map<ThreadId, ItemId>()
   /** So that two chats in one folder never check it at the same time. */
   const folders = new Map<string, Semaphore.Semaphore>()
   const turnOf = (folder: string) => {
@@ -149,14 +149,20 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     if (command === null) return
     const cwd = yield* threads.folderOf({ projectId, threadId })
     const outcome = yield* Effect.gen(function* () {
-      if (owed.has(threadId) || (yield* hasChanged(finished))) {
+      const since = owed.get(threadId) ?? finished.since
+      // First, as finding out takes a while too.
+      owed.set(threadId, since)
+      // The earlier message may be gone since, with what came after it.
+      const changed =
+        (yield* hasChanged({ threadId, since })) || (since !== finished.since && (yield* hasChanged(finished)))
+      if (changed) {
         if (!(yield* isStrange(cwd))) {
-          owed.add(threadId)
           const env = yield* ports.envOf(projectId, cwd)
           const outcome = yield* threads.workIn(cwd, turnOf(cwd).withPermit(check(threadId, cwd, command, env)))
           owed.delete(threadId)
           return outcome
         }
+        owed.delete(threadId)
         const isSaid = ({ content }: Item) => content._tag === 'Notice' && content.text === STRANGE
         if (!(yield* itemsOf(threadId)).some(isSaid))
           yield* threads.putItem(threadId, {
@@ -166,6 +172,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
           })
         return null
       }
+      owed.delete(threadId)
       if (store.of(threadId).fixingSince !== null && wasFixing(yield* itemsOf(threadId)))
         yield* giveUp(threadId, 'the agent changed nothing')
       return null

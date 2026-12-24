@@ -60,6 +60,7 @@ import {
 } from './ui.ts'
 import { useLooking } from './useLooking.ts'
 import { Welcome } from './Welcome.tsx'
+import { makingsAtom } from './worktrees.ts'
 
 export const App = () => {
   const workspace = useAtomValue(workspaceAtom)
@@ -158,6 +159,7 @@ export const App = () => {
         !thread.archived &&
         !thread.pinned &&
         thread.worktree === null &&
+        !registry.get(makingsAtom)?.some(({ threadId }) => threadId === thread.id) &&
         registry.get(draftAtom(thread.id)).trim() === '' &&
         registry.get(draftImagesAtom(thread.id)).length === 0,
     )

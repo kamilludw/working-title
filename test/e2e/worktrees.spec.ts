@@ -54,6 +54,10 @@ test('make a worktree for a chat, and send the message when it is ready', async 
   await page.getByLabel('Branch', { exact: true }).fill('feature.ADPLAT-1234.fix-x')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('main').getByRole('status')).toContainText('feature.ADPLAT-1234.fix-x')
+  // It is no longer an empty chat to go back to.
+  await page.keyboard.press('Meta+n')
+  await expect(hearthside.sidebar().getByText('New chat', { exact: true })).toHaveCount(2)
+  await hearthside.sidebar().getByText('New chat', { exact: true }).last().click()
   await hearthside.send('buy milk')
   // It waits for the folder.
   await expect(page.getByLabel('Queue', { exact: true })).toContainText('buy milk')
