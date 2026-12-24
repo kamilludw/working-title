@@ -1,7 +1,7 @@
 import { Effect, Option } from 'effect'
 import { NEW_REVIEW, NEW_THREAD, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { Threads } from '../Threads.ts'
-import { titleFrom } from '../title.ts'
+import { nameFrom, titleFrom } from '../title.ts'
 import { titleRequest } from './prompt.ts'
 import { makeWriter } from './write.ts'
 
@@ -34,7 +34,7 @@ export const makeNamer = Effect.gen(function* () {
       if (!writer) return
       const place = { projectId: writer.projectId, threadId: writer.id }
       const [name = ''] = (yield* write(place, titleRequest(message))).split('\n')
-      const better = titleFrom(name)
+      const better = nameFrom(name)
       if (better !== '') yield* Effect.forEach(yield* unnamed, ({ id }) => threads.renameThread(id, better))
     },
     // The first words will do then.

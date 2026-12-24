@@ -16,3 +16,12 @@ export const titleFrom = (message: string) => {
   }
   return title.replace(/[\s,.;:–-]+$/, '')
 }
+
+/** The end of the last whole part of a name, unless next to nothing is before it. */
+const LAST_PART = /^(.{12,})(?:,|\s(?:and|or|then|with|for|from|to|in|on|at|of|when|while|after|before)\s)/i
+
+/** The same for a name that an agent gave. One that is too long is not cut in the middle of a phrase. */
+export const nameFrom = (answer: string) => {
+  const name = titleFrom(answer)
+  return answer.trim().length <= LONGEST ? name : (LAST_PART.exec(name)?.[1] ?? name)
+}

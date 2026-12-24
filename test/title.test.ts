@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { titleFrom } from '../src/backend/title.ts'
+import { nameFrom, titleFrom } from '../src/backend/title.ts'
 
 describe('titles of chats', () => {
   it.each([
@@ -14,4 +14,17 @@ describe('titles of chats', () => {
     ['x'.repeat(100), 'x'.repeat(40)],
     ['  ', ''],
   ])('%s', (message, title) => expect(titleFrom(message)).toBe(title))
+})
+
+describe('names that an agent gave', () => {
+  it.each([
+    ['Fix the login test', 'Fix the login test'],
+    ['Rename the id in the store.', 'Rename the id in the store'],
+    ['Run tests, touch made.txt, write hi to hello.txt', 'Run tests, touch made.txt'],
+    ['Rename the provider thread id in the store and its tests', 'Rename the provider thread id'],
+    ['Exchange rates and the nightly fetch job retries', 'Exchange rates'],
+    // Nothing is left of these, or there is no such place.
+    ['Fix, the extraordinarily complicated login test', 'Fix, the extraordinarily complicated'],
+    ['Prüfe die Anmeldung der neuen Benutzer morgen', 'Prüfe die Anmeldung der neuen Benutzer'],
+  ])('%s', (answer, name) => expect(nameFrom(answer)).toBe(name))
 })
