@@ -1,3 +1,5 @@
+import type { Comparison } from '../shared/rpc/git.ts'
+
 /** What the user says about lines of a changed file. */
 export interface ReviewComment {
   readonly id: string
@@ -5,6 +7,8 @@ export interface ReviewComment {
   readonly path: string
   /** Set when it is about what a commit did, and not about the files as they are. */
   readonly commit?: string
+  /** The list of changes it was made in. */
+  readonly madeOn?: Comparison['_tag']
   /** Set when it is about lines that are gone: `line` and `quote` are of the file as it was before. */
   readonly removed?: true
   /** The first line, counted from 1. */

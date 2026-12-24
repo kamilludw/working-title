@@ -65,6 +65,7 @@ export const reviewThread = (changes: Record<string, unknown> = {}) => ({
   id: 'PRRT_1',
   isResolved: false,
   isOutdated: false,
+  diffSide: 'RIGHT',
   path: 'src/basket.ts',
   line: 3,
   originalLine: 3,

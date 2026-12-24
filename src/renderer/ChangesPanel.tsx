@@ -114,8 +114,9 @@ const without = (comments: ReadonlyArray<ReviewComment>, id: string) => {
   return others.length === 0 ? NO_COMMENTS : others
 }
 
-/** `commit` is null for the files as they are. */
-const useReview = (threadId: ThreadId | null, path: string, commit: string | null): Review | null => {
+const useReview = (threadId: ThreadId | null, path: string, comparison: Comparison): Review | null => {
+  // Null for the files as they are.
+  const commit = comparison._tag === 'InCommit' ? comparison.commit : null
   const atom = useMemo(() => (threadId === null ? Atom.make(NO_COMMENTS) : reviewAtom(threadId)), [threadId])
   const [all, setAll] = useAtom(atom as Atom.Writable<ReadonlyArray<ReviewComment>>)
   if (threadId === null) return null
@@ -125,7 +126,14 @@ const useReview = (threadId: ThreadId | null, path: string, commit: string | nul
     add: (comment) =>
       setAll((now) => [
         ...now,
-        { ...comment, path, ...(commit !== null && { commit }), id: crypto.randomUUID(), text: '' },
+        {
+          ...comment,
+          path,
+          ...(commit !== null && { commit }),
+          madeOn: comparison._tag,
+          id: crypto.randomUUID(),
+          text: '',
+        },
       ]),
     change: (id, change) => setAll((now) => now.map((it) => (it.id === id ? { ...it, ...change } : it))),
     remove: (id) => setAll((now) => without(now, id)),
@@ -181,7 +189,7 @@ const FileDiff = ({
   const atom = diffAtom(diffKey(place, { comparison, from, path, submodule }))
   const result = useAtomValue(atom)
   useFresh(useAtomRefresh(atom))
-  const review = useReview(place.threadId, path, comparison._tag === 'InCommit' ? comparison.commit : null)
+  const review = useReview(place.threadId, path, comparison)
   const { actions, ref } = usePartActions(place, comparison, file, AsyncResult.isSuccess(result) ? result.value : null)
   const key = openKey(comparison, path)
   const leave = useContext(Stepping)
@@ -671,8 +679,8 @@ const WaitingComments = ({
   const setConflict = useAtomSet(shownConflictAtom(place))
   const setScope = useAtomSet(scopeAtom)
   const setAsked = useAtomSet(askedFileAtom(place))
-  const placeOfComment = ({ commit, path }: ReviewComment) => {
-    if (commit === undefined) return listWith(path, lists)
+  const placeOfComment = ({ commit, madeOn, path }: ReviewComment) => {
+    if (commit === undefined) return listWith(path, lists, madeOn)
     const isStash = stashes.some((stash) => stash.commit === commit)
     const shown = { commit: Commit.make(commit), isStash }
     return { scope: isStash ? 'uncommitted' : 'history', key: `${commit} ${path}`, shown } as const
@@ -680,7 +688,8 @@ const WaitingComments = ({
   return (
     <ul aria-label="Comments" className="max-h-40 overflow-y-auto pb-1">
       {comments.map((comment) => {
-        const { id, line, path, text } = comment
+        const { id, path, removed, text } = comment
+        const line = `${comment.line}${removed ? ' (removed)' : ''}`
         const at = placeOfComment(comment)
         const name = `${nameOf(path)}:${line}`
         const about = (

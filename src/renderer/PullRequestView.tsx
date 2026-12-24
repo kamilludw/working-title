@@ -190,7 +190,8 @@ const Thread = (props: {
   readonly act: (action: PullRequestAction) => Promise<boolean>
 }) => {
   const { thread } = props
-  const where = thread.line === null ? thread.path : `${thread.path}:${thread.line}`
+  const where =
+    thread.line === null ? thread.path : `${thread.path}:${thread.line}${thread.removed ? ' (removed)' : ''}`
   const [reply, setReply] = useAtom(replyAtom(thread.id))
   const [busy, setBusy] = useState(false)
   const act = async (action: PullRequestAction) => {
@@ -214,7 +215,7 @@ const Thread = (props: {
     <li aria-label={where} className="rounded-lg border border-line">
       <div className="flex min-h-9 items-center gap-2 border-b border-line px-3 text-xs">
         <code className="min-w-0 truncate font-mono" title={where}>
-          {props.isHere && !thread.outdated ? <FileLink text={where}>{where}</FileLink> : where}
+          {props.isHere && !thread.outdated && !thread.removed ? <FileLink text={where}>{where}</FileLink> : where}
         </code>
         <span className="flex-1 text-muted">{thread.outdated && 'outdated'}</span>
         {props.address && <AskButton label="Address" name={`Address ${where}`} ask={props.address} />}

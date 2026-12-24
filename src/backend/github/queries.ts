@@ -32,7 +32,7 @@ const PULL_REQUEST = `fragment All on PullRequest {
   labels(first: 20) { nodes { name } }
   comments(last: 50) { totalCount nodes { id author { __typename login } authorAssociation viewerDidAuthor body createdAt isMinimized } }
   reviewThreads(last: 100) { nodes {
-    id isResolved isOutdated path line originalLine viewerCanReply viewerCanResolve
+    id isResolved isOutdated path line originalLine diffSide viewerCanReply viewerCanResolve
     comments(first: 30) { nodes { id author { __typename login } authorAssociation viewerDidAuthor body createdAt diffHunk } }
   } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { ${CONTEXTS} } } } } }
@@ -213,6 +213,7 @@ const RawPullRequest = Struct({
       path: Text,
       line: NullOr(Int),
       originalLine: NullOr(Int),
+      diffSide: Text,
       viewerCanReply: Flag,
       viewerCanResolve: Flag,
       comments: nodes(Struct({ ...Written.fields, createdAt: Text, diffHunk: Text })),
@@ -441,6 +442,7 @@ export const toPullRequest = (
         id: thread.id,
         path: thread.path,
         line: thread.line ?? thread.originalLine,
+        removed: thread.diffSide === 'LEFT',
         outdated: thread.isOutdated,
         code: (present(thread.comments)[0]?.diffHunk ?? '')
           .split('\n')

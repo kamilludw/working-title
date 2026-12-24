@@ -46,6 +46,8 @@ export const ReviewThread = Schema.Struct({
   path: Schema.String,
   /** Null when it is about the whole file. */
   line: Schema.NullOr(Schema.Int),
+  /** Whether it is about a line that the pull request removes. */
+  removed: Schema.Boolean,
   /** Whether the code has changed since. */
   outdated: Schema.Boolean,
   /** The end of the diff it is about, one line of it per line. */

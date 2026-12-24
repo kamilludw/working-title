@@ -47,6 +47,15 @@ describe('review comments', () => {
     expect(listWith('c.ts', lists)).toEqual({ scope: 'branch', key: 'SinceBase c.ts' })
     expect(listWith('gone.ts', lists)).toBeNull()
   })
+  it('open the changes they were made on, when the file is still among those', () => {
+    const lists = [
+      { scope: 'uncommitted', groups: [group(staged, file('a.ts')), group(unstaged, file('a.ts'))] },
+      { scope: 'branch', groups: [group({ _tag: 'SinceBase', commit }, file('a.ts'))] },
+    ] as const
+    expect(listWith('a.ts', lists, 'Unstaged')).toEqual({ scope: 'uncommitted', key: 'Unstaged a.ts' })
+    expect(listWith('a.ts', lists, 'SinceBase')).toEqual({ scope: 'branch', key: 'SinceBase a.ts' })
+    expect(listWith('a.ts', lists, 'SinceMessage')).toEqual({ scope: 'uncommitted', key: 'Staged a.ts' })
+  })
   it('are counted by file, the files as they are apart from those in a commit, once something is written', () => {
     const comment = { id: 'x', path: 'a.ts', line: 1, quote: 'a', text: 'Why?' }
     const counts = countComments([comment, comment, { ...comment, commit }, { ...comment, path: 'b.ts', text: ' ' }])

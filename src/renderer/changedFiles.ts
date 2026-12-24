@@ -30,15 +30,22 @@ export const spotIn = (groups: ReadonlyArray<ChangedGroup>, spot: Spot | null): 
   return next === undefined ? null : { key: next, offset: 0 }
 }
 
-/** The key of the first of the lists that has the file of a comment on the files as they are, and which list that is. */
+/**
+ * Where to show a comment on the files as they are: the list it was made in, if that still has the file, or else the
+ * first that does. The key is that of the file in it.
+ */
 export const listWith = (
   path: string,
   lists: ReadonlyArray<{ readonly scope: ChangesScope; readonly groups: ReadonlyArray<ChangedGroup> }>,
+  madeOn?: Comparison['_tag'],
 ) => {
-  for (const { groups, scope } of lists)
-    for (const { comparison, files } of groups)
-      if (files.some((file) => file.path === path)) return { scope, key: openKey(comparison, path) }
-  return null
+  const found = lists.flatMap(({ groups, scope }) =>
+    groups
+      .filter(({ files }) => files.some((file) => file.path === path))
+      .map(({ comparison }) => ({ scope, comparison })),
+  )
+  const best = found.find(({ comparison }) => comparison._tag === madeOn) ?? found[0]
+  return best ? { scope: best.scope, key: openKey(best.comparison, path) } : null
 }
 
 const commentsKey = (path: string, commit: string | null) => `${commit ?? ''} ${path}`
