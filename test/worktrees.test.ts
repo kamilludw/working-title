@@ -203,7 +203,7 @@ describe('worktrees', () => {
           {
             ahead: 1,
             behind: 4,
-            loss: { files: 0, commits: 0 },
+            loss: { files: 0, commits: 0, repositories: 0 },
             merged: false,
           },
         )
@@ -226,7 +226,7 @@ describe('worktrees', () => {
         if (!dirty || !detached || !gone) return
         git(shop, 'config', 'status.showUntrackedFiles', 'no')
         write(dirty, { 'a.txt': 'changed', 'new.txt': '' })
-        assert.deepStrictEqual((yield* stateOf(dirty)).loss, { files: 2, commits: 0 })
+        assert.deepStrictEqual((yield* stateOf(dirty)).loss, { files: 2, commits: 0, repositories: 0 })
         yield* Effect.flip(Repo.removeWorktree(shop, dirty, false))
         assert.isTrue(existsSync(dirty))
         yield* Repo.removeWorktree(shop, dirty, true)
@@ -235,10 +235,10 @@ describe('worktrees', () => {
 
         git(detached, 'checkout', '-q', '--detach')
         commit(detached, { 'd.txt': '' })
-        assert.deepStrictEqual((yield* stateOf(detached)).loss, { files: 0, commits: 1 })
+        assert.deepStrictEqual((yield* stateOf(detached)).loss, { files: 0, commits: 1, repositories: 0 })
 
         rmSync(gone, { recursive: true })
-        assert.deepStrictEqual((yield* stateOf(gone)).loss, { files: 0, commits: 0 })
+        assert.deepStrictEqual((yield* stateOf(gone)).loss, { files: 0, commits: 0, repositories: 0 })
         yield* Repo.removeWorktree(shop, gone, false)
         assert.strictEqual((yield* Repo.listWorktrees(shop, [])).length, 2)
       }).pipe(Effect.provide(tools))
@@ -330,6 +330,36 @@ describe('worktrees', () => {
         const path = yield* add('x')
         write(path, { 'new/a': '', 'new/b': '', 'new/c': '' })
         assert.strictEqual((yield* stateOf(path)).loss.files, 3)
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('tells of repos inside, and removes clean submodules', () =>
+    Effect.gen(function* () {
+      const { add, commit, dir, git, shop, stateOf, tools } = yield* setup
+      yield* Effect.gen(function* () {
+        const path = yield* add('x')
+        git(path, 'init', '-q', 'my tool')
+        commit(join(path, 'my tool'), { a: '' })
+        assert.deepStrictEqual((yield* stateOf(path)).loss, { files: 0, commits: 0, repositories: 1 })
+
+        git(dir, 'config', '--global', 'protocol.file.allow', 'always')
+        git(shop, 'submodule', 'add', '-q', join(dir, 'remote.git'), 'lib')
+        git(shop, 'commit', '-qm', 'Submodule')
+        const other = join(dir, 'other')
+        git(shop, 'worktree', 'add', '-q', '-b', 'other', other)
+        git(other, 'submodule', '--quiet', 'update', '--init')
+        const clean = { files: 0, commits: 0, repositories: 0 }
+        assert.deepStrictEqual((yield* stateOf(other)).loss, clean)
+        // On a branch there, so that the worktree itself doesn't look changed.
+        const was = git(join(other, 'lib'), 'rev-parse', 'HEAD')
+        git(join(other, 'lib'), 'checkout', '-qb', 'mine')
+        commit(join(other, 'lib'), { b: '' })
+        git(join(other, 'lib'), 'checkout', '-q', was)
+        assert.deepStrictEqual((yield* stateOf(other)).loss, { ...clean, repositories: 1 })
+        git(join(other, 'lib'), 'branch', '-qD', 'mine')
+        yield* Repo.removeWorktree(shop, other, false)
+        assert.isFalse(existsSync(other))
       }).pipe(Effect.provide(tools))
     }),
   )

@@ -170,6 +170,20 @@ const isMerged = Effect.fnUntraced(function* (
   return base.startsWith('origin/') && (yield* onGitHub({ branch, commit, base: base.slice('origin/'.length) }))
 })
 
+const hasSubmodules = (path: string) => existsSync(join(path, '.gitmodules'))
+/** Prints a line for a submodule with changes, or with commits or stashes that no server had, or that can’t be read. Git runs it in a shell. */
+const TELL_WORK =
+  'said=$(git status --porcelain --untracked-files=all && git rev-list --max-count=1 --all --not --remotes --tags) && test -z "$said" || echo work'
+/** Those with work that goes with the worktree, as their repos do. */
+const countSubmodules = Effect.fnUntraced(function* (path: string) {
+  if (!hasSubmodules(path)) return 0
+  const said = yield* git(['submodule', '--quiet', 'foreach', '--recursive', TELL_WORK], {
+    cwd: path,
+    timeout: STATUS_TIMEOUT,
+  })
+  return said.split('\n').filter((line) => line !== '').length
+})
+
 /** `cwd` is another folder of the repo, as this one may be gone. */
 export const inspect = Effect.fnUntraced(function* (
   cwd: string,
@@ -181,14 +195,21 @@ export const inspect = Effect.fnUntraced(function* (
   // Said explicitly: a setting can hide new files, and by default a new folder counts as one. The user has to know what goes.
   const status = gone
     ? ''
-    : yield* git(['status', '--porcelain', '--untracked-files=all'], { cwd: path, timeout: STATUS_TIMEOUT })
-  const files = status.split('\n').filter((line) => line !== '').length
+    : yield* git(['status', '--porcelain', '--untracked-files=all', '--ignore-submodules=dirty'], {
+        cwd: path,
+        timeout: STATUS_TIMEOUT,
+      })
+  const entries = status.split('\n').filter((line) => line !== '')
+  // Git names the folder of a repo inside, but nothing in it.
+  const nested = entries.filter((line) => /\/"?$/.test(line)).length
+  const files = entries.length - nested
   const empty = /^0*$/.test(commit)
   const commits =
     branch !== null || empty
       ? 0
       : Number(yield* git(['rev-list', '--count', commit, '--not', '--branches', '--tags', '--remotes'], { cwd }))
-  const loss = { files, commits }
+  const repositories = nested + (gone ? 0 : yield* countSubmodules(path))
+  const loss = { files, commits, repositories }
   if (empty) return { loss, ahead: null, behind: null, merged: false, committedAt: null } satisfies WorktreeState
   const committedAt = Number(yield* git(['log', '-1', '--format=%ct', commit, '--'], { cwd })) * 1000
   if (base === null) return { loss, ahead: null, behind: null, merged: false, committedAt } satisfies WorktreeState
@@ -397,8 +418,12 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
   }
 })
 
+/** What `inspect` found must be known to the user. With submodules git wants force, also when they are clean. */
 export const removeWorktree = (cwd: string, path: string, force: boolean) =>
-  git(['worktree', 'remove', ...(force ? ['--force'] : []), '--', path], { cwd, timeout: FOLDER_TIMEOUT })
+  git(['worktree', 'remove', ...(force || hasSubmodules(path) ? ['--force'] : []), '--', path], {
+    cwd,
+    timeout: FOLDER_TIMEOUT,
+  })
 
 /** Forced, as git doesn't see that a squashed branch is merged. */
 export const deleteBranch = (cwd: string, branch: string) => git(['branch', '-D', '--', branch], { cwd })

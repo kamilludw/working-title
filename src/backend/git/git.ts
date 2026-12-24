@@ -11,10 +11,13 @@ const ENV = {
   LC_ALL: 'C',
 }
 
+/** What a program can read, whatever the user prefers to see. */
+const PLAIN = ['-c', 'core.quotePath=false', '-c', 'log.showSignature=false']
+
 /** Runs git and returns whatever it says and how it ended. */
 export const tryGit = Effect.fnUntraced(function* (args: ReadonlyArray<string>, options: ExecOptions) {
   const exec = yield* Exec
-  return yield* exec.run('git', ['--no-pager', '-c', 'core.quotePath=false', ...args], {
+  return yield* exec.run('git', ['--no-pager', ...PLAIN, ...args], {
     ...options,
     env: { ...ENV, ...options.env },
   })

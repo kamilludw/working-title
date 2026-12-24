@@ -46,6 +46,8 @@ export const Loss = Schema.Struct({
   files: Schema.Number,
   /** Commits on no branch or tag. */
   commits: Schema.Number,
+  /** Repos inside with work of their own: submodules, and those that git doesn't know. */
+  repositories: Schema.Number,
 })
 export type Loss = typeof Loss.Type
 

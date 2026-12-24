@@ -247,9 +247,9 @@ export const worktreeHandlers = Effect.gen(function* () {
           // Only a branch that goes too has to be merged.
           const onGitHub = deleteBranch ? yield* askGitHub(cwd) : () => Effect.succeed(false)
           const { loss, merged } = yield* Repo.inspect(cwd, worktree, base, onGitHub)
-          if (!same(loss, { files: losing.files, commits: losing.commits }))
+          if (!same(loss, { files: losing.files, commits: losing.commits, repositories: losing.repositories }))
             return yield* new Rejected({ message: `${path} has changed meanwhile. Nothing was removed.` })
-          yield* Repo.removeWorktree(cwd, path, loss.files > 0)
+          yield* Repo.removeWorktree(cwd, path, loss.files + loss.repositories > 0)
           if (deleteBranch && merged && worktree.branch !== null) yield* Repo.deleteBranch(cwd, worktree.branch)
         })
         // First the agents: they could still change something.

@@ -16,9 +16,10 @@ const stagingAll = Effect.fnUntraced(function* (root: string) {
   if (conflicted.length > 0)
     return yield* new Rejected({ message: `Solve and stage the conflicts first: ${conflicted.join(', ')}` })
   return Effect.gen(function* () {
-    yield* git(['add', '-u', '--', '.'], { cwd: root, timeout: 5 * 60_000 })
+    // With a path, git refuses while it has no files yet.
+    yield* git(['add', '-u'], { cwd: root, timeout: 5 * 60_000 })
     // Not `git add -A`, which also takes repos inside this one, such as other worktrees.
-    if (untracked.length > 0) yield* onPaths(root, ['add'], untracked)
+    if (untracked.length > 0) yield* onPaths(root, ['add', '--sparse'], untracked)
   })
 })
 
@@ -72,10 +73,8 @@ export const dropStash = Effect.fnUntraced(function* (root: string, commit: Comm
 })
 
 const push = Effect.fnUntraced(function* (root: string) {
-  const { stdout } = yield* tryGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: root })
-  const branch = stdout.trim()
-  if (branch === '') return yield* new Rejected({ message: 'Check out a branch first: this is a loose commit.' })
-  const { upstream } = yield* readStatus(root)
+  const { branch, upstream } = yield* readStatus(root)
+  if (branch === null) return yield* new Rejected({ message: 'Check out a branch first: this is a loose commit.' })
   const setting = (name: string) =>
     Effect.map(tryGit(['config', '--get', name], { cwd: root }), ({ stdout }) => stdout.trim())
   const target = yield* setting(`branch.${branch}.merge`)
@@ -102,7 +101,9 @@ export const runAction = (
   switch (action._tag) {
     case 'Stage':
       return quiet(
-        action.paths === null ? Effect.flatten(stagingAll(root)) : onPaths(root, ['add', '-A'], action.paths),
+        action.paths === null
+          ? Effect.flatten(stagingAll(root))
+          : onPaths(root, ['add', '-A', '--sparse'], action.paths),
       )
     case 'Unstage':
       return quiet(onPaths(root, ['reset', '-q'], action.paths))
@@ -135,8 +136,15 @@ export const runAction = (
           findStash(root, action.commit),
           Stream.concat(
             // By its hash, which stays the same whatever other worktrees do meanwhile.
-            loudGit(['stash', 'apply', action.commit], { cwd: root }),
+            loudGit(['stash', 'apply', '--index', action.commit], { cwd: root }),
             action.drop ? quiet(dropStash(root, action.commit)) : Stream.empty,
+          ).pipe(
+            // Git did nothing yet. The stash stays, as only that still knows what was staged.
+            Stream.catch((error) =>
+              error.message.includes('Try without --index')
+                ? loudGit(['stash', 'apply', action.commit], { cwd: root })
+                : Stream.fail(error),
+            ),
           ),
         ),
       )

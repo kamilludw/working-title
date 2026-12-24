@@ -65,7 +65,7 @@ import { Accounts } from './Accounts.ts'
 import { missingRules } from './commandRules.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
-import { forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
+import { findRoot, forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
 import { handOver, restoredSince } from './handOver.ts'
 import { Images } from './Images.ts'
 import { Memory } from './Memory.ts'
@@ -899,20 +899,27 @@ export class Threads extends Context.Service<
           const item = thread.transcript.items.find((item) => item.id === message)
           if (item?.content._tag !== 'UserMessage' && item?.content._tag !== 'FilesRestored') return yield* gone
           const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: id })
+          // All of the repo is put back, also what is outside of this folder.
+          const topOf = (folder: string) =>
+            findRoot(folder).pipe(
+              Effect.provideService(Exec, exec),
+              Effect.orElseSucceed(() => null),
+              Effect.map((root) => root ?? folder),
+            )
+          const top = yield* topOf(cwd)
           for (const other of SubscriptionRef.getUnsafe(workspace).threads)
-            if (isActive(other.state) && (yield* folderOf({ projectId: other.projectId, threadId: other.id })) === cwd)
+            if (
+              isActive(other.state) &&
+              (yield* topOf(yield* folderOf({ projectId: other.projectId, threadId: other.id }))) === top
+            )
               return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
           const before = stateOf(id)
           if (!(yield* claim(id))) return yield* new Rejected({ message: 'This thread is still working.' })
           const undo = ItemId.make(randomUUID())
-          yield* restoreCheckpoint(cwd, id, message, undo).pipe(
-            Effect.provideService(Exec, exec),
-            Effect.flatMap((changes) => {
-              const to = item.content._tag === 'UserMessage' ? firstLine(item.content.text) || NEW_THREAD : null
-              return putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } })
-            }),
-            Effect.ensuring(setState(id, before)),
-          )
+          const to = item.content._tag === 'UserMessage' ? firstLine(item.content.text) || NEW_THREAD : null
+          yield* restoreCheckpoint(cwd, id, message, undo, (changes) =>
+            putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } }),
+          ).pipe(Effect.provideService(Exec, exec), Effect.ensuring(setState(id, before)))
         }),
 
         forkThread: Effect.fn('Threads.forkThread')(function* (id, message) {

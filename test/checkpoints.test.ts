@@ -1,11 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -128,6 +131,86 @@ describe('checkpoints', () => {
       write('kept.txt', 'three\n')
       yield* restoreCheckpoint(dir, thread, second, undo)
       assert.strictEqual(read('kept.txt'), 'two\n')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('leave alone what they could not bring back: files that grew big or are ignored by now', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      write('data.db', 'small')
+      write('.env', 'old')
+      write('out', 'a file')
+      write('Case.txt', 'case')
+      yield* saveCheckpoint(dir, thread, first)
+      const big = 'x'.repeat(11 * 1024 * 1024)
+      write('data.db', big)
+      write('.env', 'keys')
+      write('.git/info/exclude', '.env\nout/built\n')
+      rmSync(join(dir, 'out'))
+      write('out/built', 'built')
+      write('out/new', 'new')
+      renameSync(join(dir, 'Case.txt'), join(dir, 'case.txt'))
+      write('kept.txt', 'two\n')
+
+      const preview = yield* previewRestore(dir, thread, first)
+      assert.sameMembers(
+        preview.filter(({ path }) => !/case/i.test(path)).map(({ kind, path }) => `${kind} ${path}`),
+        ['update kept.txt', 'delete out/new'],
+      )
+      assert.deepStrictEqual(yield* restoreCheckpoint(dir, thread, first, undo), preview)
+      assert.deepStrictEqual([read('.env'), read('out/built'), read('Case.txt')], ['keys', 'built', 'case'])
+      assert.strictEqual(read('data.db')?.length, big.length)
+      yield* restoreCheckpoint(dir, thread, undo, second)
+      assert.deepStrictEqual([read('.env'), read('out/new'), read('kept.txt')], ['keys', 'new', 'two\n'])
+      assert.strictEqual(git('ls-files', 'case.txt', 'Case.txt'), '')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('put a folder back that a link to another one took the place of', () =>
+    Effect.gen(function* () {
+      const { dir, read } = yield* repo
+      yield* saveCheckpoint(dir, thread, first)
+      renameSync(join(dir, 'src'), join(dir, 'lib'))
+      symlinkSync('lib', join(dir, 'src'))
+      yield* restoreCheckpoint(dir, thread, first, undo)
+      assert.isFalse(lstatSync(join(dir, 'src')).isSymbolicLink())
+      assert.deepStrictEqual([read('src/deep/a.txt'), read('lib/deep/a.txt')], ['a\n', null])
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('leave repos inside the repo out', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      git('init', '-q', 'empty repo')
+      yield* saveCheckpoint(dir, thread, first)
+      git('worktree', 'add', '-q', '.claude/worktrees/w')
+      write('kept.txt', 'two\n')
+      write('z.txt', 'new\n')
+      const changes = yield* restoreCheckpoint(dir, thread, first, undo)
+      assert.deepStrictEqual(
+        changes.map(({ path }) => path),
+        ['kept.txt', 'z.txt'],
+      )
+      assert.strictEqual(read('kept.txt'), 'one\n')
+      assert.strictEqual(read('.claude/worktrees/w/kept.txt'), 'one\n')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('work in a sparse checkout, also outside of what it has', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      write('other/tracked.txt', 'far\n')
+      git('add', '.')
+      git('commit', '-qm', 'Other')
+      git('sparse-checkout', 'set', 'src')
+      write('other/new.txt', 'one\n')
+      yield* saveCheckpoint(dir, thread, first)
+      rmSync(join(dir, 'other'), { recursive: true })
+      assert.deepStrictEqual(yield* restoreCheckpoint(dir, thread, first, undo), [
+        { path: 'other/new.txt', kind: 'add' },
+      ])
+      assert.strictEqual(read('other/new.txt'), 'one\n')
+      assert.isNull(read('other/tracked.txt'))
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 

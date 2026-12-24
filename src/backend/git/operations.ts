@@ -1,9 +1,12 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { Effect, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { GitAction, Stopped } from '../../shared/rpc/git.ts'
 import { readStatus } from './changes.ts'
+import { ownIndex, QUIET } from './checkpoints.ts'
 import { git, loudGit, tryGit } from './git.ts'
-import { readStopped } from './stopped.ts'
+import { readNote, readStopped } from './stopped.ts'
 
 const COMMANDS = { merge: 'merge', rebase: 'rebase', cherryPick: 'cherry-pick', revert: 'revert' } as const
 
@@ -50,8 +53,8 @@ export const update = Effect.fnUntraced(function* (
   const { fetch, kind, ref } = yield* findBranch(root, base)
   // As git words it, which would have the whole path of the reference in it.
   const message = `Merge ${kind} '${base}' into ${status.branch}`
-  const join = untilConflicts(root, how === 'merge' ? ['merge', '-m', message, ref] : ['rebase', ref])
-  return fetch ? Stream.concat(loudGit(fetch, { cwd: root }), join) : join
+  const joined = untilConflicts(root, how === 'merge' ? ['merge', '-m', message, ref] : ['rebase', ref])
+  return fetch ? Stream.concat(loudGit(fetch, { cwd: root }), joined) : joined
 })
 
 const stoppedAt = Effect.fnUntraced(function* (root: string) {
@@ -62,6 +65,27 @@ const stoppedAt = Effect.fnUntraced(function* (root: string) {
   return { kind: stopped.kind, conflicted: status.conflicted }
 })
 
+/** The commit that is being repeated, by the name git gives it meanwhile. */
+const PICKED = { rebase: 'REBASE_HEAD', cherryPick: 'CHERRY_PICK_HEAD' } as const
+
+/**
+ * Commits what was solved with the message it had, if that has lines with `#`: when git goes on by itself, it takes
+ * those for comments. Null when there is no need, or when the message was changed, as in a squash.
+ */
+const commitSolved = Effect.fnUntraced(function* (root: string, kind: keyof typeof PICKED) {
+  const picked = yield* tryGit(['log', '-1', '--format=%B', PICKED[kind], '--'], { cwd: root })
+  const message = picked.stdout.trim()
+  if (picked.code !== 0 || !/^#/m.test(message)) return null
+  const gitDir = (yield* git(['rev-parse', '--absolute-git-dir'], { cwd: root })).trim()
+  const proposed = (yield* readNote(gitDir, 'MERGE_MSG'))?.replace(/\n+# Conflicts:(\n#\t.*)+$/, '')
+  if (proposed !== message) return null
+  // As git does it: a rebase runs no hooks for what was committed before.
+  const options = ['--cleanup=whitespace', ...(kind === 'rebase' ? ['--no-verify'] : [])]
+  // After a single pick there is nothing left to continue.
+  const isDone = Effect.sync(() => kind === 'cherryPick' && !existsSync(join(gitDir, 'sequencer')))
+  return { commit: loudGit(['commit', ...options, '-C', PICKED[kind]], { cwd: root }), isDone }
+})
+
 export const goOn = Effect.fnUntraced(function* (root: string) {
   const { conflicted, kind } = yield* stoppedAt(root)
   if (conflicted.length > 0)
@@ -69,10 +93,39 @@ export const goOn = Effect.fnUntraced(function* (root: string) {
   const { code } = yield* tryGit(['diff', '--cached', '--quiet', 'HEAD', '--'], { cwd: root })
   // When the solution is what was there already, a pick has nothing left to commit, and git asks what to do.
   const isEmpty = code === 0 && (kind === 'cherryPick' || kind === 'revert')
-  return untilConflicts(root, [COMMANDS[kind], isEmpty ? '--skip' : '--continue'])
+  const rest = untilConflicts(root, [COMMANDS[kind], isEmpty ? '--skip' : '--continue'])
+  const solved = code !== 0 && (kind === 'rebase' || kind === 'cherryPick') ? yield* commitSolved(root, kind) : null
+  if (solved === null) return rest
+  return Stream.concat(
+    solved.commit,
+    Stream.unwrap(Effect.map(solved.isDone, (isDone) => (isDone ? Stream.empty : rest))),
+  )
 })
 
+/** Aborting a rebase also resets files it has nothing to do with. What was changed in those goes to the stashes. */
+const stashOthers = Effect.fnUntraced(function* (root: string, conflicted: ReadonlyArray<string>) {
+  const names = ['--name-only', '--no-renames', '-z']
+  const changed = yield* git(['diff', ...names, '--ignore-submodules=all', 'HEAD', '--'], { cwd: root })
+  const picked = yield* tryGit(['diff-tree', '-r', '--root', '--no-commit-id', ...names, 'REBASE_HEAD', '--'], {
+    cwd: root,
+  })
+  const own = new Set([...conflicted, ...picked.stdout.split('\0')])
+  const others = changed.split('\0').filter((path) => path !== '' && !own.has(path))
+  if (others.length === 0) return
+  // `git stash` refuses while there are conflicts.
+  const env = { ...(yield* ownIndex(root)), GIT_LITERAL_PATHSPECS: '1' }
+  const run = (args: ReadonlyArray<string>, input = '') =>
+    Effect.map(git([...QUIET, ...args], { cwd: root, env, input }), (said) => said.trim())
+  yield* run(['read-tree', 'HEAD'])
+  yield* run(['add', '-A', '--force', '--sparse', '--pathspec-from-file=-', '--pathspec-file-nul'], others.join('\0'))
+  const message = 'Before aborting the rebase'
+  const commit = ['commit-tree', yield* run(['write-tree']), '-m', message, '-p', 'HEAD']
+  // A stash has what was staged as its second parent.
+  yield* run(['stash', 'store', `--message=${message}`, yield* run([...commit, '-p', yield* run(commit)])])
+}, Effect.scoped)
+
 export const abort = Effect.fnUntraced(function* (root: string) {
-  const { kind } = yield* stoppedAt(root)
+  const { conflicted, kind } = yield* stoppedAt(root)
+  if (kind === 'rebase') yield* stashOthers(root, conflicted)
   return loudGit([COMMANDS[kind], '--abort'], { cwd: root })
 })

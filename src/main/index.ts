@@ -385,11 +385,14 @@ const count = (number: number, one: string, more = `${one}s`) => `${number} ${nu
 ipcMain.handle('confirm-remove-worktrees', async (event, worktrees: ReadonlyArray<RemovedWorktree>) => {
   const [first] = worktrees
   if (!isOurs(event) || !window || !first) return null
-  const sum = (of: 'files' | 'commits' | 'chats') => worktrees.reduce((all, worktree) => all + worktree[of], 0)
+  const sum = (of: 'files' | 'commits' | 'repositories' | 'chats') =>
+    worktrees.reduce((all, worktree) => all + worktree[of], 0)
   const [files, commits, chats] = [sum('files'), sum('commits'), sum('chats')]
+  const repositories = sum('repositories')
   const lost = [
     ...(files > 0 ? [count(files, 'changed file')] : []),
     ...(commits > 0 ? [`${count(commits, 'commit')} that no branch has`] : []),
+    ...(repositories > 0 ? [`${count(repositories, 'repository', 'repositories')} inside, commits and all`] : []),
   ].join(' and ')
   const merged = worktrees.flatMap(({ mergedBranch }) => mergedBranch ?? [])
   const shown = worktrees.slice(0, 20).map(({ name }) => name)
@@ -471,7 +474,7 @@ ipcMain.handle('confirm-abort', async (event, operation: string) => {
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
     message: `Abort the ${operation}?`,
-    detail: 'Everything goes back to how it was before. What was solved so far can’t be brought back.',
+    detail: `Everything goes back to how it was before. What was solved so far can’t be brought back.${operation === 'rebase' ? ' Changes to other files go to the stashes.' : ''}`,
     buttons: ['Abort', 'Cancel'],
     defaultId: 1,
     cancelId: 1,

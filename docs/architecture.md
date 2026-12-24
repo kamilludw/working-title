@@ -63,7 +63,7 @@ flowchart LR
 - Made in the backend, so that it goes on without the window. `Threads` holds messages back until it is there.
 - Heads are read from `.git` files every 2 s for all folders in use; asking git would cost a process each.
 - Merged = in the default branch's history, or merging would change nothing (`git merge-tree`), or a merged pull request has the commit (`gh`). A branch without commits of its own is new, not merged.
-- Checkpoint per message (`src/backend/git/checkpoints.ts`): a copy of the index as `GIT_INDEX_FILE` → `write-tree` → `commit-tree` → `refs/hearthside/<thread>/<message>`. The user's index, branch and hooks are never touched. New files over 10 MB are left out.
+- Checkpoint per message (`src/backend/git/checkpoints.ts`): a copy of the index as `GIT_INDEX_FILE` → `write-tree` → `commit-tree` → `refs/hearthside/<thread>/<message>`. The user's index, branch and hooks are never touched. New files over 10 MB and repos inside are left out. A restore never writes over a file that the snapshot before it left out.
 - Undo puts the files back, after showing what it would change, and is itself undoable. The conversation stays, and the agent is told with the next message.
 - Diffs come from git and are shown with CodeMirror (ADR 32).
 

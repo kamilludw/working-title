@@ -249,6 +249,57 @@ describe('diffs', () => {
 })
 
 describe('git actions', () => {
+  test('make the first commit of a repo from everything', ({ git, refusal, root, run, write }) =>
+    Effect.gen(function* () {
+      rmSync(join(root, '.git'), { recursive: true })
+      git('init', '-qb', 'main')
+      git('config', 'user.name', 'T')
+      git('config', 'user.email', 't@e')
+      write('.git/hooks/pre-commit', '#!/bin/sh\nexit 1\n')
+      chmodSync(join(root, '.git/hooks/pre-commit'), 0o755)
+      const first = { _tag: 'Commit', message: 'First', amend: null, all: true } as const
+      yield* refusal(first)
+      assert.strictEqual(git('ls-files'), '')
+      rmSync(join(root, '.git/hooks/pre-commit'))
+      yield* run(first)
+      assert.strictEqual(git('status', '--porcelain'), '')
+      assert.strictEqual(git('ls-files').split('\n').length, 4)
+    }))
+
+  test('stage what is outside of a sparse checkout too', ({ git, run, write }) =>
+    Effect.gen(function* () {
+      git('sparse-checkout', 'set', 'x')
+      write('y/new', 'new\n')
+      write('y/newer', 'new\n')
+      yield* run({ _tag: 'Stage', paths: ['y/new'] })
+      assert.strictEqual(git('diff', '--cached', '--name-only'), 'y/new')
+      yield* run({ _tag: 'Stage', paths: null })
+      assert.strictEqual(git('diff', '--cached', '--name-only'), 'y/new\ny/newer')
+    }))
+
+  test('push a branch that has the name of a tag', ({ folder, git, run }) =>
+    Effect.gen(function* () {
+      execFileSync('git', ['init', '-q', '--bare', join(folder, 'server.git')])
+      git('remote', 'add', 'origin', join(folder, 'server.git'))
+      git('checkout', '-qb', 'v2')
+      git('tag', 'v2')
+      yield* run({ _tag: 'Push' })
+      git('commit', '-q', '--allow-empty', '-m', 'More')
+      yield* run({ _tag: 'Push' })
+      assert.strictEqual(git('rev-parse', 'refs/remotes/origin/v2'), git('rev-parse', 'HEAD'))
+    }))
+
+  test('read messages without what git says about signatures', ({ git, read, root }) =>
+    Effect.gen(function* () {
+      const key = join(root, '.git/key')
+      execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key])
+      git('config', 'gpg.format', 'ssh')
+      git('config', 'user.signingKey', key)
+      git('commit', '-q', '-S', '--allow-empty', '-m', 'Signed')
+      git('config', 'log.showSignature', 'true')
+      assert.strictEqual((yield* read()).message, 'Signed')
+    }))
+
   test('stage, unstage, restore and trash exactly the file they get', ({ git, read, refusal, root, run, write }) =>
     Effect.gen(function* () {
       for (const name of ['*', 'b.txt', '-f']) write(name, 'x\n')

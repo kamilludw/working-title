@@ -1,10 +1,11 @@
-import { cp, mkdtemp, rm, stat } from 'node:fs/promises'
+import { cp, lstat, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Effect } from 'effect'
+import { Effect, Semaphore } from 'effect'
 import type { ItemId, PathChange, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { git, tryGit } from './git.ts'
+import { turnOf } from './turns.ts'
 
 const refsOf = (thread: ThreadId) => `refs/hearthside/${thread}`
 /** Item ids come from agents too, so they may hold anything. */
@@ -23,7 +24,7 @@ export const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=fa
 const paths = (output: string) => output.split('\0').filter((path) => path !== '')
 
 /** The top folder of the repo around `cwd`, or null without one or before its first commit. */
-const findRoot = Effect.fnUntraced(function* (cwd: string) {
+export const findRoot = Effect.fnUntraced(function* (cwd: string) {
   const { code, stdout } = yield* tryGit(['rev-parse', '--show-toplevel', 'HEAD'], { cwd })
   return code === 0 ? (stdout.split('\n')[0] ?? null) : null
 })
@@ -43,7 +44,7 @@ export const ownIndex = (root: string) =>
     return { GIT_INDEX_FILE: index, ...WHO }
   })
 
-/** Commits everything in the folder, except what git ignores, without the user's branch or index noticing. */
+/** Commits everything in the folder, except what git ignores and repos inside, without the user's branch or index noticing. */
 const snapshot = Effect.fnUntraced(function* (root: string) {
   const env = yield* ownIndex(root)
   const untracked = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }))
@@ -51,7 +52,9 @@ const snapshot = Effect.fnUntraced(function* (root: string) {
     const sizes = await Promise.all(untracked.map((path) => stat(join(root, path)).catch(() => null)))
     return untracked.filter((_, index) => (sizes[index]?.size ?? 0) > MAX_NEW_FILE)
   })
-  yield* git([...QUIET, 'add', '-A', '--', ':/', ...large.map((path) => `:(top,exclude,literal)${path}`)], {
+  const without = [...large, ...untracked.filter((path) => path.endsWith('/'))]
+  const pathspecs = [':/', ...without.map((path) => `:(top,exclude,literal)${path}`)]
+  yield* git([...QUIET, 'add', '-A', '--sparse', '--', ...pathspecs], {
     cwd: root,
     env,
     timeout: 20_000,
@@ -80,45 +83,96 @@ const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message
   return { root, commit: stdout.trim() }
 })
 
+/** Of what `git diff --raw` says about a path. */
+const SUBMODULE = /^:(\d+ )?160000 /
 const KINDS: Readonly<Record<string, PathChange['kind']>> = { A: 'add', D: 'delete' }
 const changesBetween = Effect.fnUntraced(function* (root: string, from: string, to: string) {
-  const fields = paths(yield* git(['diff', '--no-renames', '--name-status', '-z', from, to], { cwd: root }))
-  return fields.flatMap((path, index) =>
-    index % 2 === 0 ? [] : [{ path, kind: KINDS[fields[index - 1] ?? ''] ?? ('update' as const) }],
+  const fields = paths(yield* git(['diff', '--no-renames', '--raw', '-z', from, to], { cwd: root }))
+  return fields.flatMap((path, index) => {
+    const about = fields[index - 1] ?? ''
+    // A repo of its own, whose files are not in here.
+    if (index % 2 === 0 || SUBMODULE.test(about)) return []
+    return [{ path, kind: KINDS[about.slice(-1)] ?? ('update' as const) }]
+  })
+})
+
+const look = (path: string) => lstat(path).catch(() => null)
+/** Whether there is a file at `path`, or in the folder that is there, other than those in `known`, by their `ino`. */
+const hasOther = async (path: string, known: ReadonlySet<number>): Promise<boolean> => {
+  const there = await look(path)
+  if (!there?.isDirectory()) return there !== null && !known.has(there.ino)
+  for (const name of await readdir(path)) if (await hasOther(join(path, name), known)) return true
+  return false
+}
+/** Whether writing `path` would replace a file that is not in `known`. */
+const isTaken = async (root: string, path: string, known: ReadonlySet<number>) => {
+  // From the top, as a link to another folder would show what is there.
+  for (let end = path.indexOf('/'); end !== -1; end = path.indexOf('/', end + 1)) {
+    const above = await look(join(root, path.slice(0, end)))
+    if (above === null) return false
+    if (!above.isDirectory()) return !known.has(above.ino)
+  }
+  return hasOther(join(root, path), known)
+}
+
+/**
+ * What to do to get from the snapshot `now` to `commit`. Files that one of them left out stay as they are: nobody
+ * could bring them back.
+ */
+const planRestore = Effect.fnUntraced(function* (root: string, now: string, commit: string) {
+  const leftOut = new Set(paths((yield* git(['log', '-1', '--format=%B', commit], { cwd: root })).trimEnd()))
+  const changes = (yield* changesBetween(root, now, commit)).filter(
+    ({ kind, path }) => kind !== 'delete' || !leftOut.has(path),
   )
+  return yield* Effect.promise(async () => {
+    const going = changes.filter(({ kind }) => kind === 'delete')
+    const known = new Set(
+      (await Promise.all(going.map(({ path }) => look(join(root, path))))).map((it) => it?.ino ?? 0),
+    )
+    const taken = await Promise.all(changes.map(({ kind, path }) => kind === 'add' && isTaken(root, path, known)))
+    return changes.filter((_, index) => !taken[index])
+  })
 })
 
 /** What going back to before a message would do to the files. */
 export const previewRestore = Effect.fn('previewRestore')(function* (cwd: string, thread: ThreadId, message: ItemId) {
   const { commit, root } = yield* find(cwd, thread, message)
-  return yield* changesBetween(root, yield* snapshot(root), commit)
+  return yield* planRestore(root, yield* snapshot(root), commit)
 })
 
 /**
  * Puts the files back as they were before a message: also those that somebody else changed since. The branch, its
  * commits and what is staged stay. How the files are now is kept as `undo`, to go back to.
  */
-export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* (
+export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = never, R = never>(
   cwd: string,
   thread: ThreadId,
   message: ItemId,
   undo: ItemId,
+  /** Runs before the first file changes, so that it can be undone when it fails halfway. */
+  onStart: (changes: ReadonlyArray<PathChange>) => Effect.Effect<void, E, R> = () => Effect.void,
 ) {
   const { commit, root } = yield* find(cwd, thread, message)
-  const now = yield* snapshot(root)
-  yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
-  const changes = yield* changesBetween(root, now, commit)
-  const leftOut = new Set(paths((yield* git(['log', '-1', '--format=%B', commit], { cwd: root })).trimEnd()))
-  yield* Effect.gen(function* () {
+  return yield* Effect.gen(function* () {
+    const now = yield* snapshot(root)
+    yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
+    const changes = yield* planRestore(root, now, commit)
+    yield* onStart(changes)
     const env = yield* ownIndex(root)
     yield* git([...QUIET, 'read-tree', commit], { cwd: root, env })
     // First, as a folder may have to make way for a file.
     for (const { kind, path } of changes)
-      if (kind === 'delete' && !leftOut.has(path)) yield* Effect.promise(() => rm(join(root, path), { force: true }))
+      if (kind === 'delete')
+        yield* Effect.tryPromise({
+          try: () => rm(join(root, path), { force: true }),
+          catch: () => new Rejected({ message: `${path} could not be deleted.` }),
+        })
     const input = changes.flatMap(({ kind, path }) => (kind === 'delete' ? [] : [`${path}\0`])).join('')
-    yield* git([...QUIET, 'checkout-index', '-f', '-z', '--stdin'], { cwd: root, env, input })
-  }).pipe(Effect.scoped)
-  return changes
+    // A sparse checkout would skip what is outside of it without a word.
+    const args = ['checkout-index', '-f', '--ignore-skip-worktree-bits', '-z', '--stdin']
+    yield* git([...QUIET, ...args], { cwd: root, env, input })
+    return changes
+  }).pipe(Effect.scoped, Semaphore.withPermit(turnOf(root)))
 }, Effect.uninterruptible)
 
 /** Lets git clean up everything that was kept for a thread. */

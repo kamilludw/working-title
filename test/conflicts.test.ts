@@ -174,6 +174,74 @@ describe('updating a branch', () => {
       assert.strictEqual(git('rev-parse', 'feature'), last)
       assert.strictEqual(text('a.txt'), 'one\nmine too\nthree\n')
     }))
+
+  test('keeps lines that start with # in the messages of a rebase and a cherry-pick', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, read, run, theirs, tryTo, write } = repo
+      const amend = (message: string) => {
+        git('commit', '-q', '--amend', '--cleanup=verbatim', '--author=Other <o@e>', '-m', message)
+        return git('rev-parse', 'HEAD')
+      }
+      const solve = Effect.fnUntraced(function* (content: string) {
+        write('a.txt', content)
+        yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+        yield* run({ _tag: 'Continue' })
+      })
+      commit('x', { 'a.txt': 'one\nmine\nthree\n' })
+      const first = amend('#123 Fix the thing\n\n#45 also\nbody')
+      commit('x', { 'a.txt': 'one\nmine too\nthree\n' })
+      const second = amend('#9 Only this')
+      theirs({ 'a.txt': 'one\ntheirs\nthree\n' })
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      yield* solve('one\nsolved\nthree\n')
+      assert.deepStrictEqual((yield* read).stopped?.step, { at: 2, of: 2 })
+      yield* solve('one\nsolved too\nthree\n')
+      assert.strictEqual((yield* read).stopped, null)
+      assert.strictEqual(git('log', '-1', '--format=%an %B', 'HEAD^'), 'Other #123 Fix the thing\n\n#45 also\nbody')
+      assert.strictEqual(git('log', '-1', '--format=%an %B'), 'Other #9 Only this')
+
+      git('checkout', '-q', '-B', 'picks', 'origin/main')
+      tryTo('cherry-pick', second)
+      yield* solve('one\npicked\nthree\n')
+      assert.deepStrictEqual([(yield* read).stopped, git('log', '-1', '--format=%B')], [null, '#9 Only this'])
+
+      git('checkout', '-q', '-B', 'picks', 'origin/main')
+      tryTo('cherry-pick', first, second)
+      yield* solve('one\npicked\nthree\n')
+      assert.strictEqual((yield* read).stopped?.kind, 'cherryPick')
+      yield* solve('one\npicked too\nthree\n')
+      assert.strictEqual((yield* read).stopped, null)
+      assert.strictEqual(git('log', '-2', '--format=%s'), '#9 Only this\n#123 Fix the thing')
+    }))
+
+  test('puts other changes that were made during a rebase in a stash when it is aborted', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, run, text, theirs, write } = repo
+      commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+      theirs({ 'a.txt': 'one\ntheirs\nthree\n' })
+      const update = run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      yield* update
+      write('a.txt', 'half solved\n')
+      yield* run({ _tag: 'Abort' })
+      assert.strictEqual(git('stash', 'list'), '')
+
+      yield* update
+      write('other.txt', 'an agent’s\n')
+      write('added.txt', 'new\n')
+      write('.git/info/exclude', 'ignored.txt\n')
+      write('ignored.txt', 'new\n')
+      write('gone again.txt', '')
+      git('add', '-f', 'added.txt', 'ignored.txt', 'gone again.txt')
+      rmSync(join(repo.root, 'gone again.txt'))
+      yield* run({ _tag: 'Abort' })
+      assert.strictEqual(text('other.txt'), 'o\n')
+      assert.match(git('stash', 'list'), /Before aborting the rebase$/)
+      git('stash', 'pop')
+      assert.deepStrictEqual(
+        [text('other.txt'), text('added.txt'), text('ignored.txt'), text('a.txt')],
+        ['an agent’s\n', 'new\n', 'new\n', 'one\nmine\nthree\n'],
+      )
+    }))
 })
 
 describe('what stopped halfway', () => {

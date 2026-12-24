@@ -1185,6 +1185,23 @@ describe('going back', () => {
 
         yield* threads.sendTurn(id, 'busy')
         assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id))).message, 'Wait until')
+        // Also from another project in the same repo, as that goes back too.
+        mkdirSync(join(dir, 'apps'))
+        const inside = yield* newThread(threads, join(dir, 'apps'))
+        const notice = yield* threads
+          .sendTurn(inside, 'here')
+          .pipe(
+            Effect.andThen(
+              snapshot(threads, inside).pipe(
+                Effect.flatMap(({ items }) =>
+                  Effect.fromNullishOr(items.find(({ content }) => content._tag === 'UserMessage')),
+                ),
+              ),
+            ),
+          )
+        yield* threads.interrupt(inside)
+        yield* stateIs(threads, inside, 'Idle')
+        assert.include((yield* Effect.flip(threads.restoreFiles(inside, notice.id))).message, 'Wait until')
         yield* threads.deleteThread(id)
         yield* Effect.suspend(() =>
           git('for-each-ref', 'refs/hearthside') === '' ? Effect.void : Effect.fail('kept'),
