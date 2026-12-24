@@ -5,6 +5,7 @@ import { MAX_MATCHES } from '../../shared/replace.ts'
 import type { SearchMatch, SearchOptions, SearchResult } from '../../shared/rpc/files.ts'
 import { tryGit } from '../git/git.ts'
 import { LoginEnv } from '../LoginEnv.ts'
+import { realGit } from '../realGit.ts'
 
 const MAX_TEXT = 300
 /** How much of a long line is shown before its first match. */
@@ -62,7 +63,7 @@ export const search = Effect.fn('files.search')(function* (cwd: string, query: s
   ]
   // In C, git takes a letter such as `ø` for two, and doesn't know its capital.
   return yield* Effect.callback<SearchResult, Rejected>((resume) => {
-    const child = spawn('git', args, { cwd, env: { ...env, LC_ALL: 'en_US.UTF-8' }, timeout: 60_000 })
+    const child = spawn(realGit(env), args, { cwd, env: { ...env, LC_ALL: 'en_US.UTF-8' }, timeout: 60_000 })
     const matches: Array<SearchMatch> = []
     let [rest, said] = ['', '']
     const finish = (result: Effect.Effect<SearchResult, Rejected>) => {

@@ -4,6 +4,7 @@ import { Context, Effect, Layer } from 'effect'
 import { Rejected } from '../shared/rejected.ts'
 import { signalGroup } from './AgentProcesses.ts'
 import { LoginEnv } from './LoginEnv.ts'
+import { realGit } from './realGit.ts'
 
 export interface Output {
   readonly code: number
@@ -49,10 +50,11 @@ export class Exec extends Context.Service<
       return Exec.of({
         run: Effect.fnUntraced(function* (command, args, { cwd, env: extra, input, onOutput, timeout = 30_000 }) {
           const env = yield* login
+          const program = command === 'git' ? realGit(env) : command
           return yield* Effect.callback<Output, Rejected>((resume) => {
             // In a group of its own, so that stopping it also stops what it started, such as a hook's tools.
             // Without pipes when the system is out of them, which is an error below.
-            const child: ChildProcess = spawn(command, args, { cwd, env: { ...env, ...extra }, detached: true })
+            const child: ChildProcess = spawn(program, args, { cwd, env: { ...env, ...extra }, detached: true })
             const output = { stdout: '', stderr: '' }
             let stopped = false
             const stop = async () => {
