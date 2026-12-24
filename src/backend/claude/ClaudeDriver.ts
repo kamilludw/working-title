@@ -260,7 +260,9 @@ export const make = (bridges: string) =>
     const services = Context.pick(
       ChildProcessSpawner.ChildProcessSpawner,
       AgentProcesses,
-    )(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>())
+    )(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>()).pipe(
+      Context.add(ShellAnswer, shellAnswer),
+    )
 
     const envOf = (env: Env, home: Home) => ({
       ...agentEnv(env, []),

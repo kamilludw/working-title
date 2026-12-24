@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Effect, Layer, Schedule } from 'effect'
+import { Effect, Layer, Schedule, type Scope } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
+import type { ProviderError } from '../src/backend/Driver.ts'
 import { LoginEnv, ShellAnswer } from '../src/backend/LoginEnv.ts'
 
 let dir: string
@@ -86,8 +87,49 @@ describe('LoginEnv', () => {
   )
 })
 
+type Answer = typeof ShellAnswer.Service extends Effect.Effect<infer A> ? A : never
+
+describe('an agent that is not found', () => {
+  it.live('is not to be installed when the login shell has not told where to look', () =>
+    Effect.gen(function* () {
+      const told = Effect.fnUntraced(function* (answer: Answer) {
+        const config = { cwd: dir, home: null, resume: null, permission: 'ask' as const, grants: [], tools: null }
+        return yield* Effect.gen(function* () {
+          const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
+          const errors = [claude.start(config), claude.status(null), claude.models(dir, null)].map((asked) =>
+            Effect.map(
+              Effect.flip(Effect.scoped<unknown, ProviderError, Scope.Scope>(asked)),
+              ({ message }) => message,
+            ),
+          )
+          return [...new Set(yield* Effect.all(errors))]
+        }).pipe(
+          Effect.provide(
+            AgentProcesses.layer(join(dir, 'agents')).pipe(
+              Layer.provideMerge(NodeServices.layer),
+              Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed({ PATH: dir, HOME: dir }))),
+              Layer.provideMerge(Layer.succeed(ShellAnswer, Effect.succeed(answer))),
+            ),
+          ),
+        )
+      })
+      assert.deepStrictEqual(yield* told('given'), [
+        'Claude was not found. Install Claude Code or the Claude desktop app, then try again.',
+      ])
+      const awaited = 'Claude was not found yet, as your login shell has not answered. Try again in a moment.'
+      assert.deepStrictEqual(yield* told('awaited'), [awaited])
+      assert.deepStrictEqual(yield* told('failed'), [
+        'Claude was not found, and your login shell did not tell its PATH. Try again, or see Settings → Health.',
+      ])
+      // The shell may know a newer one, unless it failed.
+      script('claude', 'echo 1.0.0')
+      assert.deepStrictEqual(yield* told('awaited'), [awaited])
+      assert.include((yield* told('failed'))[0], 'Claude is too old')
+    }),
+  )
+})
+
 describe('a conversation that an agent can’t find', () => {
-  type Answer = typeof ShellAnswer.Service extends Effect.Effect<infer A> ? A : never
   const lost = Effect.fnUntraced(function* (answer: Answer, later = answer) {
     script(
       'claude',

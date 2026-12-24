@@ -4,7 +4,7 @@ import { delimiter, join } from 'node:path'
 import { Effect } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { ProviderError } from './Driver.ts'
-import { agentEnv, type Env } from './LoginEnv.ts'
+import { agentEnv, type Env, ShellAnswer } from './LoginEnv.ts'
 
 export const parseVersion = (output: string) => /\d+\.\d+\.\d+(?:-[\w.]+)?/.exec(output)?.[0] ?? null
 
@@ -111,14 +111,24 @@ export const lookFor = Effect.fn('lookFor')(function* (cli: Cli, env: Env) {
   return { found: null, tooOld }
 })
 
-/** The path of the copy to run. */
+/** The path of the copy to run. `env` should be the login shell's, so an error says when that isn't there. */
 export const locate = Effect.fn('locate')(function* (cli: Cli, env: Env) {
+  const answer = yield* yield* ShellAnswer
   const { found, tooOld } = yield* lookFor(cli, env)
   if (found) return found.path
+  const { minimum, name } = cli
+  if (answer === 'awaited')
+    return yield* new ProviderError({
+      message: `${name} was not found yet, as your login shell has not answered. Try again in a moment.`,
+    })
+  if (tooOld.length > 0)
+    return yield* new ProviderError({
+      message: `${name} is too old: ${tooOld.map(({ path, version }) => `${path} is ${version}`).join(', ')}. Version ${minimum} or newer is needed.`,
+    })
   return yield* new ProviderError({
     message:
-      tooOld.length > 0
-        ? `${cli.name} is too old: ${tooOld.map(({ path, version }) => `${path} is ${version}`).join(', ')}. Version ${cli.minimum} or newer is needed.`
-        : `${cli.name} was not found. ${cli.install}, then try again.`,
+      answer === 'failed'
+        ? `${name} was not found, and your login shell did not tell its PATH. Try again, or see Settings → Health.`
+        : `${name} was not found. ${cli.install}, then try again.`,
   })
 })
