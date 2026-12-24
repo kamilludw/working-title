@@ -206,6 +206,21 @@ test('find in what a terminal printed, and go on typing', async ({ hearthside })
   await expect(screen(hearthside)).toContainText('42shop $')
 })
 
+test('find across a wrap that a wide character left a gap at', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  // One of them has the gap, whether the number of columns is odd or even.
+  await enter(
+    hearthside,
+    "clear; printf '漢%.0s' {1..200}; echo; echo -n x; printf '漢%.0s' {1..200}; echo $(( 40 + 2 ))",
+  )
+  await expect(screen(hearthside)).toContainText('漢42')
+  await page.keyboard.press('Meta+f')
+  await page.getByRole('textbox', { name: 'Find in terminal' }).fill('漢'.repeat(200))
+  await expect(page.getByRole('search')).toContainText('2 of 2')
+})
+
 test('run what the project offers', async ({ hearthside }) => {
   const { page } = hearthside
   // Or npm asks its registry for a newer npm first.

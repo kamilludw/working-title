@@ -89,6 +89,16 @@ const lineAt = (terminal: Terminal, row: number) => {
   return { text, cells }
 }
 
+/** What was printed in a row, whether it goes on in the next or not. */
+const textOf = (buffer: IBuffer, row: number) => {
+  const [line, next] = [buffer.getLine(row), buffer.getLine(row + 1)]
+  if (!line || !next?.isWrapped) return line?.translateToString(true) ?? ''
+  // A wide character that didn't fit in the last column leaves that empty.
+  const last = line.getCell(line.length - 1)
+  const hasGap = next.getCell(0)?.getWidth() === 2 && last?.getWidth() === 1 && last.getChars() === ''
+  return line.translateToString(false, 0, line.length - (hasGap ? 1 : 0))
+}
+
 /** The column of a character in a row: wide ones take two. */
 const columnOf = (buffer: IBuffer, { at, row }: { readonly row: number; readonly at: number }) => {
   const line = buffer.getLine(row)
@@ -262,10 +272,10 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
     clearSelection: () => terminal.clearSelection(),
     find: (query, step) => {
       const buffer = terminal.buffer.active
-      const rows = Array.from({ length: buffer.length }, (_, row) => {
-        const line = buffer.getLine(row)
-        return { text: line?.translateToString() ?? '', continues: line?.isWrapped ?? false }
-      })
+      const rows = Array.from({ length: buffer.length }, (_, row) => ({
+        text: textOf(buffer, row),
+        continues: buffer.getLine(row)?.isWrapped ?? false,
+      }))
       const places = placesIn(rows, query)
       // Not remembered: rows move up when the oldest are dropped, and the selection with them.
       const from = terminal.getSelectionPosition()?.start
@@ -289,9 +299,8 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
       const buffer = terminal.buffer.normal
       const lines: Array<string> = []
       for (let row = 0; row < buffer.length; row++) {
-        const line = buffer.getLine(row)
-        const text = line?.translateToString(!buffer.getLine(row + 1)?.isWrapped) ?? ''
-        if (line?.isWrapped) lines.push((lines.pop() ?? '') + text)
+        const text = textOf(buffer, row)
+        if (buffer.getLine(row)?.isWrapped) lines.push((lines.pop() ?? '') + text)
         else lines.push(text)
       }
       return lines.join('\n').trimEnd()
