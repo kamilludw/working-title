@@ -140,6 +140,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       const id = (name: string) => ItemId.make(`${resume === null ? 'new' : 'resumed'}-${Date.now()}-${turn}/${name}`)
       const emit = (...all: ReadonlyArray<ProviderEvent>) => Queue.offerAll(events, all)
       let wakeUp: Effect.Effect<void> = Effect.void
+      let isServing = false
       let command: Item = {
         id: id('command'),
         status: 'running',
@@ -193,6 +194,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                 yield* Effect.forkIn(Effect.delay(finish('Done at last.'), '1 second'), scope)
                 return
               case 'serve':
+                isServing = true
                 yield* emit({ _tag: 'BackgroundChanged', tasks: [{ id: 'server', name: 'pnpm dev' }] })
                 return yield* finish('It runs.')
               case 'work':
@@ -313,8 +315,12 @@ const driver = (provider: Provider): ProviderDriver => ({
             }
           }),
         interrupt: Effect.asVoid(emit({ _tag: 'TurnEnded', failure: null })),
-        stopTask: () => Effect.andThen(emit({ _tag: 'BackgroundChanged', tasks: [] }), wakeUp),
-        isNeeded: Effect.succeed(false),
+        stopTask: () =>
+          Effect.suspend(() => {
+            isServing = false
+            return Effect.andThen(emit({ _tag: 'BackgroundChanged', tasks: [] }), wakeUp)
+          }),
+        isNeeded: Effect.sync(() => isServing),
         respond: (_, decision) =>
           Effect.gen(function* () {
             if (command.content._tag === 'Command' && command.content.command === '')

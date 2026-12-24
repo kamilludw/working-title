@@ -35,6 +35,10 @@ export class FollowUps extends Context.Service<
       const send = Effect.fnUntraced(function* ({ text, threadId }: FollowUp) {
         const { permission } = yield* threads.findThread(threadId)
         if (permission === 'full') {
+          if (yield* threads.isNeeded(threadId))
+            return yield* new Rejected({
+              message: 'It runs with Edit files, and changing to that would stop what the agent left running.',
+            })
           yield* threads.setPermission(threadId, 'edit')
           yield* threads.tell(
             threadId,

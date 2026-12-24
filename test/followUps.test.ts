@@ -144,4 +144,33 @@ describe('FollowUps', () => {
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )
+
+  it.effect('leave alone what the agent has running, which another permission would stop', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id: full, projectId } = yield* chat(dir)
+        const { id: edit } = yield* threads.createThread(projectId)
+        yield* threads.setPermission(full, 'full')
+        yield* threads.setPermission(edit, 'edit')
+        for (const id of [full, edit]) {
+          yield* threads.sendTurn(id, 'serve')
+          yield* until(id, 'Idle')
+          yield* followUps.save({ threadId: id, text: 'still there?', at: at('2026-12-23T08:10') })
+        }
+        yield* TestClock.adjust('11 minutes')
+        assert.deepStrictEqual(yield* said(full), [
+          'serve',
+          '(This follow-up could not be sent. It runs with Edit files, and changing to that would stop what the agent left running.\n\nstill there?)',
+        ])
+        assert.deepStrictEqual(yield* said(edit), ['serve', 'still there?'])
+        for (const id of [full, edit]) assert.lengthOf((yield* threads.findThread(id)).background, 1)
+        const { permission, unread } = yield* threads.findThread(full)
+        assert.strictEqual(permission, 'full')
+        assert.isNumber(unread)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
 })

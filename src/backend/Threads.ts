@@ -215,6 +215,8 @@ export class Threads extends Context.Service<
     readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
     readonly watch: (id: ThreadId) => Stream.Stream<ThreadEvent, Rejected>
     readonly findThread: (id: ThreadId) => Effect.Effect<Thread, Rejected>
+    /** Whether its agent has left something running, or a timer, that would end with it. */
+    readonly isNeeded: (id: ThreadId) => Effect.Effect<boolean>
     /** What a thread has now, if it has been opened since launch. */
     readonly peek: (id: ThreadId) => Effect.Effect<Transcript.Transcript | null>
     /** Every thread in which something happens, but for text that is streamed. */
@@ -1323,6 +1325,7 @@ export class Threads extends Context.Service<
         findProject,
         findThread,
         folderOf,
+        isNeeded: (id) => Effect.suspend(() => live.get(id)?.session?.api.isNeeded ?? Effect.succeed(false)),
         peek: (id) => Effect.sync(() => live.get(id)?.transcript ?? null),
         touched: Stream.fromPubSub(touched),
         finished: Stream.fromPubSub(finished),
