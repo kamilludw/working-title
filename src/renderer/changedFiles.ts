@@ -1,5 +1,6 @@
 import type { ChangedFile, ChangedGroup, Comparison } from '../shared/rpc/git.ts'
-import { seenFrom } from './review.ts'
+import type { ChangesScope } from './changes.ts'
+import { isWritten, type ReviewComment, seenFrom } from './review.ts'
 
 export const openKey = (comparison: Comparison, path: string) =>
   `${comparison._tag === 'InCommit' ? comparison.commit : comparison._tag} ${path}`
@@ -27,3 +28,25 @@ export const spotIn = (groups: ReadonlyArray<ChangedGroup>, spot: Spot | null): 
   const next = keys.find((key) => key.startsWith(group) && key > spot.key)
   return next === undefined ? null : { key: next, offset: 0 }
 }
+
+/** The key of the first of the lists that has the file of a comment on the files as they are, and which list that is. */
+export const listWith = (
+  path: string,
+  lists: ReadonlyArray<{ readonly scope: ChangesScope; readonly groups: ReadonlyArray<ChangedGroup> }>,
+) => {
+  for (const { groups, scope } of lists)
+    for (const { comparison, files } of groups)
+      if (files.some((file) => file.path === path)) return { scope, key: openKey(comparison, path) }
+  return null
+}
+
+const commentsKey = (path: string, commit: string | null) => `${commit ?? ''} ${path}`
+/** How many comments each file has. */
+export const countComments = (comments: ReadonlyArray<ReviewComment>) => {
+  const counts: Record<string, number> = {}
+  for (const { commit = null, path } of comments.filter(isWritten))
+    counts[commentsKey(path, commit)] = (counts[commentsKey(path, commit)] ?? 0) + 1
+  return counts
+}
+export const countIn = (counts: Readonly<Record<string, number>>, comparison: Comparison, path: string) =>
+  counts[commentsKey(path, comparison._tag === 'InCommit' ? comparison.commit : null)] ?? 0

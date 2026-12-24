@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { editable, spotIn } from '../src/renderer/changedFiles.ts'
+import { countComments, countIn, editable, listWith, spotIn } from '../src/renderer/changedFiles.ts'
 import { type ChangedFile, Commit, type Comparison } from '../src/shared/rpc/git.ts'
 
 const file = (path: string, value: Partial<ChangedFile> = {}): ChangedFile => ({
@@ -33,5 +33,25 @@ describe('the place in a list of files', () => {
     expect(spotIn(groups, { key: 'Unstaged c.ts', offset: 40 })).toEqual({ key: 'Unstaged d.ts', offset: 0 })
     expect(spotIn(groups, { key: 'Unstaged e.ts', offset: 40 })).toBeNull()
     expect(spotIn([], { key: 'Unstaged b.ts', offset: 40 })).toBeNull()
+  })
+})
+
+describe('review comments', () => {
+  const inHead = { _tag: 'InCommit', commit, parent: null } as const
+  it('are shown in the first list that has their file', () => {
+    const lists = [
+      { scope: 'uncommitted', groups: [group(staged, file('a.ts')), group(unstaged, file('b.ts'))] },
+      { scope: 'branch', groups: [group({ _tag: 'SinceBase', commit }, file('b.ts'), file('c.ts'))] },
+    ] as const
+    expect(listWith('b.ts', lists)).toEqual({ scope: 'uncommitted', key: 'Unstaged b.ts' })
+    expect(listWith('c.ts', lists)).toEqual({ scope: 'branch', key: 'SinceBase c.ts' })
+    expect(listWith('gone.ts', lists)).toBeNull()
+  })
+  it('are counted by file, the files as they are apart from those in a commit, once something is written', () => {
+    const comment = { id: 'x', path: 'a.ts', line: 1, quote: 'a', text: 'Why?' }
+    const counts = countComments([comment, comment, { ...comment, commit }, { ...comment, path: 'b.ts', text: ' ' }])
+    expect(countIn(counts, unstaged, 'a.ts')).toBe(2)
+    expect(countIn(counts, inHead, 'a.ts')).toBe(1)
+    expect(countIn(counts, unstaged, 'b.ts')).toBe(0)
   })
 })

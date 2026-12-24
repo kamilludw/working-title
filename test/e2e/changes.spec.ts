@@ -287,3 +287,40 @@ test('go from a diff to the same line in the editor, and come back to the same p
     })
     .toBeLessThan(2)
 })
+
+test('find the comments that wait, and delete one whose file is in no list any more', async ({ hearthside }) => {
+  const { page } = hearthside
+  prepare(hearthside)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'cart.ts').click()
+  await panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: /^30$/ }).click()
+  await page.keyboard.type('Add them up')
+  await expect(panel.getByTitle('1 comment')).toBeVisible()
+  await panel.getByRole('button', { name: '1 comment', expanded: false }).last().click()
+  const comments = panel.getByRole('list', { name: 'Comments' })
+  await expect(comments).toHaveText('cart.ts:30Add them up')
+
+  // From History, with the diff closed.
+  await panel.getByRole('button', { name: 'cart.ts', expanded: true }).click()
+  await panel.getByRole('button', { name: 'History' }).click()
+  await comments.getByRole('button', { name: 'cart.ts:30' }).first().click()
+  await expect(panel.getByRole('button', { name: 'Uncommitted' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(panel.getByRole('textbox', { name: 'Comment', exact: true })).toHaveValue('Add them up')
+
+  // On what a commit did.
+  await panel.getByRole('button', { name: 'History' }).click()
+  await panel.getByRole('button', { name: 'Second' }).click()
+  await file(page, 'old.txt').click()
+  await panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: /^1$/ }).click()
+  await page.keyboard.type('Needed?')
+  await panel.getByRole('button', { name: 'Uncommitted' }).click()
+  await comments.getByRole('button', { name: 'old.txt:1' }).first().click()
+  await expect(panel.getByRole('article', { name: 'Commit' })).toContainText('Second')
+  await expect(panel.getByRole('textbox', { name: 'Comment', exact: true })).toHaveValue('Needed?')
+
+  hearthside.git('checkout', 'src/cart.ts')
+  await expect(comments.getByRole('button', { name: 'cart.ts:30' })).toHaveCount(1)
+  await comments.getByRole('button', { name: 'Delete comment on cart.ts:30' }).click()
+  await expect(comments).toHaveText('old.txt:1Needed?')
+})

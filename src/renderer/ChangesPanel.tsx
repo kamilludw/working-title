@@ -1,4 +1,5 @@
 import { RegistryContext, useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Option } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import {
   createContext,
@@ -12,7 +13,14 @@ import {
   useState,
 } from 'react'
 import { isActive, type Place, type ThreadId } from '../shared/domain.ts'
-import { type ChangedFile, type Comparison, type Distance, endsInFiles, type Repository } from '../shared/rpc/git.ts'
+import {
+  type ChangedFile,
+  Commit,
+  type Comparison,
+  type Distance,
+  endsInFiles,
+  type Repository,
+} from '../shared/rpc/git.ts'
 import { BlockedBar, DivergedBar, UndoBar } from './BranchBars.tsx'
 import { BranchMenu } from './BranchMenu.tsx'
 import { workspaceAtom } from './backend.ts'
@@ -20,11 +28,13 @@ import { BRANCH_DOING, squashingAtom } from './branches.ts'
 import { CommitActions } from './CommitActions.tsx'
 import { ConflictView } from './ConflictView.tsx'
 import { messageOf } from './call.ts'
-import { editable, openKey, spotIn } from './changedFiles.ts'
+import { countIn, editable, listWith, openKey, type Spot, spotIn } from './changedFiles.ts'
 import {
   amendAtom,
+  askedFileAtom,
   type ChangesScope,
   changesAtoms,
+  commentCountsAtom,
   diffAtom,
   diffKey,
   messageAtom,
@@ -41,7 +51,7 @@ import { DiffView, type Review } from './DiffView.tsx'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { commitDraftAtom } from './drafts.ts'
 import { CommitList, CommitView, Stashes } from './History.tsx'
-import { shownCommitAtom } from './history.ts'
+import { commitAtom, type ShownCommit, shownCommitAtom, stashesAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { openFile } from './openFile.ts'
 import { isWritten, type ReviewComment, toMessage } from './review.ts'
@@ -50,6 +60,7 @@ import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
 import { useSecondOpinion } from './secondOpinion.ts'
 import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
 import { usePartActions } from './usePartActions.ts'
+import { nameOf } from './worktrees.ts'
 
 type Group = Repository['groups'][number]
 
@@ -95,6 +106,11 @@ const Note = ({ children }: { readonly children: ReactNode }) => (
   <p className="px-3 py-2 text-xs text-muted">{children}</p>
 )
 
+const without = (comments: ReadonlyArray<ReviewComment>, id: string) => {
+  const others = comments.filter((it) => it.id !== id)
+  return others.length === 0 ? NO_COMMENTS : others
+}
+
 /** `commit` is null for the files as they are. */
 const useReview = (threadId: ThreadId | null, path: string, commit: string | null): Review | null => {
   const atom = useMemo(() => (threadId === null ? Atom.make(NO_COMMENTS) : reviewAtom(threadId)), [threadId])
@@ -109,8 +125,7 @@ const useReview = (threadId: ThreadId | null, path: string, commit: string | nul
         { ...comment, path, ...(commit !== null && { commit }), id: crypto.randomUUID(), text: '' },
       ]),
     change: (id, change) => setAll((now) => now.map((it) => (it.id === id ? { ...it, ...change } : it))),
-    remove: (id) =>
-      setAll((now) => (now.length === 1 && now[0]?.id === id ? NO_COMMENTS : now.filter((it) => it.id !== id))),
+    remove: (id) => setAll((now) => without(now, id)),
   }
 }
 
@@ -177,6 +192,7 @@ const FileRow = memo(
     comparison,
     file,
     prefix,
+    comments,
     open,
     busy,
   }: {
@@ -184,6 +200,8 @@ const FileRow = memo(
     readonly comparison: Comparison
     readonly file: ChangedFile
     readonly prefix: string
+    /** How many wait. */
+    readonly comments: number
     readonly open: boolean
     /** While git is at something else, which can take minutes. */
     readonly busy: boolean
@@ -230,6 +248,15 @@ const FileRow = memo(
               <span className="max-w-full shrink-0 truncate">{path.slice(slash)}</span>
               <span className="truncate text-xs text-muted">{path.slice(0, Math.max(0, slash - 1))}</span>
             </span>
+            {comments > 0 && (
+              <span
+                title={count(comments, 'comment')}
+                className="flex shrink-0 items-center gap-0.5 text-xs text-accent"
+              >
+                <Icon name="chat" />
+                {comments}
+              </span>
+            )}
             {lines && <Lines {...lines} />}
           </button>
           {local && (
@@ -277,6 +304,7 @@ const FileRow = memo(
     a.open === b.open &&
     a.busy === b.busy &&
     a.prefix === b.prefix &&
+    a.comments === b.comments &&
     JSON.stringify([a.comparison, a.file]) === JSON.stringify([b.comparison, b.file]),
 )
 
@@ -296,10 +324,11 @@ const Rows = ({
   readonly place: Place
   readonly comparison: Comparison
   readonly prefix: string
+  readonly counts: Readonly<Record<string, number>>
   readonly opened: ReadonlySet<string>
   readonly busy: boolean
 }) => {
-  const { busy, comparison, opened, place, prefix } = of
+  const { busy, comparison, counts, opened, place, prefix } = of
   const [near, setNear] = useState(first)
   const wanted = useContext(Wanted)
   if (!near && files.some(({ path }) => openKey(comparison, path) === wanted)) setNear(true)
@@ -321,6 +350,7 @@ const Rows = ({
       comparison={comparison}
       file={file}
       prefix={prefix}
+      comments={countIn(counts, comparison, file.path)}
       open={opened.has(openKey(comparison, file.path))}
       busy={busy}
     />
@@ -386,6 +416,8 @@ const Files = ({
   readonly name?: string
 }) => {
   const opened = useAtomValue(openFilesAtom(place))
+  const commentCounts = useAtomValue(commentCountsAtom(place.threadId))
+  const counts = useMemo(() => JSON.parse(commentCounts), [commentCounts])
   const { busy } = useSlowAction(place)
   const { comparison, files, unlisted } = group
   const parts = Array.from({ length: Math.ceil(files.length / ROWS_AT_ONCE) }, (_, part) =>
@@ -408,6 +440,7 @@ const Files = ({
             place={place}
             comparison={comparison}
             prefix={prefix}
+            counts={counts}
             opened={opened}
             busy={busy}
           />
@@ -580,8 +613,96 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   )
 }
 
+/** The comments, each with where it is shown, also when its file is in no list any more. */
+const WaitingComments = ({
+  place,
+  scope,
+  comments,
+  onRemove,
+}: {
+  readonly place: Place
+  readonly scope: ChangesScope
+  readonly comments: ReadonlyArray<ReviewComment>
+  readonly onRemove: (id: string) => void
+}) => {
+  const results = [
+    [scope, useAtomValue(changesAtoms[scope](place))],
+    ['uncommitted', useAtomValue(changesAtoms.uncommitted(place))],
+    ['branch', useAtomValue(changesAtoms.branch(place))],
+  ] as const
+  const lists = results.flatMap(([scope, result]) => {
+    const value = Option.getOrNull(AsyncResult.value(result))
+    return scope !== 'history' && value?._tag === 'Repository' ? [{ scope, groups: listed(value, scope) }] : []
+  })
+  const stashes = Option.getOrNull(AsyncResult.value(useAtomValue(stashesAtom(place)))) ?? []
+  const setOpen = useAtomSet(openFilesAtom(place))
+  const setShown = useAtomSet(shownCommitAtom(place))
+  const setConflict = useAtomSet(shownConflictAtom(place))
+  const setScope = useAtomSet(scopeAtom)
+  const setAsked = useAtomSet(askedFileAtom(place))
+  const placeOfComment = ({ commit, path }: ReviewComment) => {
+    if (commit === undefined) return listWith(path, lists)
+    const isStash = stashes.some((stash) => stash.commit === commit)
+    const shown = { commit: Commit.make(commit), isStash }
+    return { scope: isStash ? 'uncommitted' : 'history', key: `${commit} ${path}`, shown } as const
+  }
+  return (
+    <ul aria-label="Comments" className="max-h-40 overflow-y-auto pb-1">
+      {comments.map((comment) => {
+        const { id, line, path, text } = comment
+        const at = placeOfComment(comment)
+        const name = `${nameOf(path)}:${line}`
+        const about = (
+          <>
+            <span className="max-w-1/2 shrink-0 truncate">{name}</span>
+            <span className="truncate text-muted">{text.trim().split('\n')[0]}</span>
+          </>
+        )
+        const look = {
+          title: `${path}:${line}\n${text.trim()}`,
+          className: 'flex h-full min-w-0 flex-1 items-center gap-2',
+        }
+        return (
+          <li key={id} data-row className="flex h-7 items-center pr-3 pl-8 text-xs hover:bg-panel">
+            {at ? (
+              <button
+                type="button"
+                data-main
+                {...look}
+                onClick={() => {
+                  setOpen((now) => new Set(now).add(at.key))
+                  setShown('shown' in at ? at.shown : null)
+                  setConflict(null)
+                  setScope(at.scope)
+                  setAsked(at.key)
+                }}
+              >
+                {about}
+              </button>
+            ) : (
+              <span {...look}>{about}</span>
+            )}
+            <IconButton icon="trash" label={`Delete comment on ${name}`} title="Delete" onClick={() => onRemove(id)} />
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /** The comments that wait for the agent. */
-const ReviewBar = ({ threadId, prefix }: { readonly threadId: ThreadId; readonly prefix: string }) => {
+const ReviewBar = ({
+  place,
+  threadId,
+  prefix,
+  scope,
+}: {
+  readonly place: Place
+  readonly threadId: ThreadId
+  readonly prefix: string
+  readonly scope: ChangesScope
+}) => {
+  const [open, setOpen] = useState(false)
   const [all, setAll] = useAtom(reviewAtom(threadId))
   const hand = useHandToChat(threadId)
   const written = all.filter(isWritten)
@@ -591,11 +712,29 @@ const ReviewBar = ({ threadId, prefix }: { readonly threadId: ThreadId; readonly
     setAll(NO_COMMENTS)
   }
   return (
-    <div className="flex items-center gap-2 border-t border-line px-3 py-2">
-      <span className="flex-1 text-xs text-muted">{count(written.length, 'comment')}</span>
-      <button type="button" className="rounded border border-line px-2 py-0.5 text-xs hover:bg-panel" onClick={send}>
-        Send to chat
-      </button>
+    <div className="border-t border-line">
+      <div data-row className="flex items-center gap-2 px-3 py-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          className="flex flex-1 items-center gap-2 text-left text-xs text-muted"
+          onClick={() => setOpen(!open)}
+        >
+          <Icon name="chevron" className={open ? 'rotate-90' : ''} />
+          {count(written.length, 'comment')}
+        </button>
+        <button type="button" className="rounded border border-line px-2 py-0.5 text-xs hover:bg-panel" onClick={send}>
+          Send to chat
+        </button>
+      </div>
+      {open && (
+        <WaitingComments
+          place={place}
+          scope={scope}
+          comments={written}
+          onRemove={(id) => setAll((now) => without(now, id))}
+        />
+      )}
     </div>
   )
 }
@@ -607,10 +746,13 @@ const SCOPES: Record<ChangesScope, { readonly name: string; readonly about?: str
   history: { name: 'History' },
 }
 
-const withoutConflicts = (groups: ReadonlyArray<Group>) =>
-  groups
-    .map((group) => ({ ...group, files: group.files.filter(({ status }) => status !== 'conflicted') }))
-    .filter(({ files }) => files.length > 0)
+/** What is in the list of a scope. Files with conflicts that wait for the user are above it. */
+const listed = (repository: Repository, scope: ChangesScope) =>
+  scope !== 'uncommitted' || conflictsIn(repository).length === 0
+    ? repository.groups
+    : repository.groups
+        .map((group) => ({ ...group, files: group.files.filter(({ status }) => status !== 'conflicted') }))
+        .filter(({ files }) => files.length > 0)
 
 /** Says so when what is shown may not all be this chat's work. */
 const OthersHere = ({ place }: { readonly place: Place }) => {
@@ -633,7 +775,7 @@ const ChangeList = ({
 }) => {
   const { base } = repository
   const conflicts = scope === 'uncommitted' ? conflictsIn(repository) : []
-  const groups = conflicts.length > 0 ? withoutConflicts(repository.groups) : repository.groups
+  const groups = listed(repository, scope)
   return (
     <>
       <ConflictList place={place} paths={conflicts} />
@@ -664,28 +806,32 @@ const ChangeList = ({
 /** What else moves while diffs are read, at most. */
 const SETTLING = 3_000
 
-/** What a scope shows. It starts where the user left it. */
+/** What has files in it. It goes to one that is asked for. */
 const Scroller = ({
   place,
   scope,
-  repository,
-  hidden,
+  groups,
+  hidden = false,
+  children,
 }: {
   readonly place: Place
-  readonly scope: ChangesScope
-  readonly repository: Repository
-  readonly hidden: boolean
+  /** Where to start from where the user left it. Null for a commit, which starts at the top. */
+  readonly scope: ChangesScope | null
+  readonly groups: ReadonlyArray<Group>
+  readonly hidden?: boolean
+  readonly children: ReactNode
 }) => {
   const registry = useContext(RegistryContext)
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
-  const [left] = useState(() => registry.get(spotsAtom(place))[scope] ?? null)
+  const [aim, setAim] = useState<Spot | null>(() => (scope && registry.get(spotsAtom(place))[scope]) ?? null)
   // The first list can still be the one from before.
-  const target = spotIn(repository.groups, left)
+  const target = spotIn(groups, aim)
   const latest = useRef(target)
   latest.current = target
   /** Whether it is still on the way there. */
-  const going = useRef(left !== null)
+  const going = useRef(aim !== null)
+  const go = useRef(() => {})
   const stop = () => {
     going.current = false
   }
@@ -694,25 +840,37 @@ const Scroller = ({
     if (!list || !inside) return
     const rows = () => [...list.querySelectorAll<HTMLElement>('[data-file]')]
     const above = (row: HTMLElement) => list.getBoundingClientRect().top - row.getBoundingClientRect().top
-    const observer = new ResizeObserver(() => {
+    go.current = () => {
       const target = latest.current
       const row = going.current && target && rows().find((row) => row.dataset.file === target.key)
       if (row) list.scrollTop += target.offset - above(row)
-    })
+    }
+    const observer = new ResizeObserver(() => go.current())
     observer.observe(inside)
-    const timer = setTimeout(stop, SETTLING)
     // Never against the user.
     for (const by of ['wheel', 'pointerdown', 'keydown']) list.addEventListener(by, stop, { passive: true })
     return () => {
       observer.disconnect()
-      clearTimeout(timer)
       // Behind a commit or a tall terminal nothing has a place.
-      if (list.clientHeight === 0) return
+      if (scope === null || list.clientHeight === 0) return
       const row = rows().findLast((row) => above(row) >= 0) ?? rows()[0]
       const here = list.scrollTop > 0 && row?.dataset.file ? { key: row.dataset.file, offset: above(row) } : null
       registry.update(spotsAtom(place), (spots) => ({ ...spots, [scope]: going.current ? latest.current : here }))
     }
   }, [])
+  useLayoutEffect(() => {
+    if (aim === null) return
+    going.current = true
+    go.current()
+    const timer = setTimeout(stop, SETTLING)
+    return () => clearTimeout(timer)
+  }, [aim])
+  const [asked, setAsked] = useAtom(askedFileAtom(place))
+  useEffect(() => {
+    if (asked === null || hidden) return
+    setAsked(null)
+    setAim({ key: asked, offset: 0 })
+  }, [asked, hidden])
   return (
     <div
       ref={scroller}
@@ -721,15 +879,34 @@ const Scroller = ({
       className={`min-h-0 flex-1 overflow-y-auto ${hidden ? 'hidden' : ''}`}
     >
       <div ref={content}>
-        <Wanted value={target?.key ?? null}>
-          {scope === 'history' ? (
-            <CommitList place={place} repository={repository} />
-          ) : (
-            <ChangeList place={place} repository={repository} scope={scope} />
-          )}
-        </Wanted>
+        <Wanted value={target?.key ?? null}>{children}</Wanted>
       </div>
     </div>
+  )
+}
+
+const CommitFiles = ({
+  place,
+  shown,
+  repository,
+}: {
+  readonly place: Place
+  readonly shown: ShownCommit
+  readonly repository: Repository
+}) => {
+  const result = useAtomValue(commitAtom(place, shown))
+  return (
+    <Scroller place={place} scope={null} groups={AsyncResult.isSuccess(result) ? result.value.groups : []}>
+      <CommitView
+        place={place}
+        shown={shown}
+        actions={<CommitActions place={place} commit={shown.commit} repository={repository} />}
+      >
+        {(group, name) => (
+          <Files key={name} place={place} group={group} prefix={repository.prefix} heading name={name} />
+        )}
+      </CommitView>
+    </Scroller>
   )
 }
 
@@ -849,26 +1026,22 @@ const RepositoryView = ({
           next={conflicts.find((path) => path !== conflict.path) ?? null}
         />
       )}
-      {shown && !conflict && (
-        <div key={shown.commit} data-scroller className="min-h-0 flex-1 overflow-y-auto">
-          <CommitView
-            place={place}
-            shown={shown}
-            actions={<CommitActions place={place} commit={shown.commit} repository={repository} />}
-          >
-            {(group, name) => <Files key={name} place={place} group={group} prefix={prefix} heading name={name} />}
-          </CommitView>
-        </div>
-      )}
+      {shown && !conflict && <CommitFiles key={shown.commit} place={place} shown={shown} repository={repository} />}
       {isSquashing && <Squash place={place} repository={repository} />}
       <Scroller
         key={scope}
         place={place}
         scope={scope}
-        repository={repository}
+        groups={listed(repository, scope)}
         hidden={shown !== null || conflict !== null || isSquashing}
-      />
-      {place.threadId && <ReviewBar threadId={place.threadId} prefix={prefix} />}
+      >
+        {scope === 'history' ? (
+          <CommitList place={place} repository={repository} />
+        ) : (
+          <ChangeList place={place} repository={repository} scope={scope} />
+        )}
+      </Scroller>
+      {place.threadId && <ReviewBar place={place} threadId={place.threadId} prefix={prefix} scope={scope} />}
       <UndoBar place={place} repository={repository} />
       <BlockedBar place={place} />
       <Progress place={place} />

@@ -5,7 +5,7 @@ import type { BranchAction } from '../shared/rpc/branches.ts'
 import type { DiffOf, GitAction, Repository } from '../shared/rpc/git.ts'
 import { Backend } from './backend.ts'
 import { isBranchAction, runBranchAction } from './branches.ts'
-import type { Spot } from './changedFiles.ts'
+import { countComments, type Spot } from './changedFiles.ts'
 import type { ReviewComment } from './review.ts'
 import { placeOf, saved } from './ui.ts'
 
@@ -47,6 +47,9 @@ export const openFilesAtom = Atom.family((_: Place) => Atom.make(NOTHING_OPEN).p
 export const spotsAtom = Atom.family((_: Place) =>
   Atom.make<Readonly<Partial<Record<ChangesScope, Spot | null>>>>({}).pipe(Atom.keepAlive),
 )
+
+/** The `openKey` of a file that the list goes to as soon as it is there. */
+export const askedFileAtom = Atom.family((_: Place) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
 
 /** The message of the next commit. */
 export const messageAtom = Atom.family(({ projectId, threadId }: Place) => saved(`commit-${projectId}/${threadId}`, ''))
@@ -91,3 +94,7 @@ export const slowActionAtom = Atom.family((place: Place) =>
 export const NO_COMMENTS: ReadonlyArray<ReviewComment> = []
 /** The comments that the agent hasn't got yet. */
 export const reviewAtom = Atom.family((threadId: ThreadId) => saved(`review-${threadId}`, NO_COMMENTS))
+/** As text, so that it stays the same while one of them is typed. */
+export const commentCountsAtom = Atom.family((threadId: ThreadId | null) =>
+  Atom.make((get) => JSON.stringify(countComments(threadId === null ? NO_COMMENTS : get(reviewAtom(threadId))))),
+)
