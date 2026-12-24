@@ -8,7 +8,7 @@ import type { Tool, ToolResult } from './mcpServer.ts'
 export const FOLLOW_UP: Tool = {
   name: 'follow_up',
   description:
-    'Sends you a message in this chat at a set time, so that you can check something then. The user has to agree, and can change it. A chat has one at most: another replaces it.',
+    'Sends you a message in this chat at a set time, so that you can check something then. The user has to agree, and can change it. A chat has one at most: another replaces it. Only sent if the app runs then or within 12 hours.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -49,16 +49,22 @@ export const followUpTool = Layer.effectDiscard(
       if (time <= now) return `Error: that has passed. It is ${localTime(now)} now.`
       const all = Option.getOrThrow(yield* Stream.runHead(followUps.all))
       const other = all.find((followUp) => followUp.threadId === threadId)
+      const isLowered = (yield* threads.findThread(threadId)).permission === 'full'
+      const reasons = [
+        ...(isLowered ? ['Runs with Edit files, not Full access.'] : []),
+        ...(other ? [`Replaces the one of ${moment.format(other.at)}: ${other.text}`] : []),
+      ]
       const answer = yield* threads.askUser(threadId, {
         title: `Follow up ${moment.format(time)}?`,
         detail: text,
-        reason: other ? `Replaces the one of ${moment.format(other.at)}: ${other.text}` : null,
+        reason: reasons.join('\n') || null,
       })
       if (answer === null)
         return 'Error: the user was not asked, as this chat’s turn had ended. Say in your report that a follow-up is still wanted.'
       if (answer !== 'accept') return 'The user said no. Don’t ask again unless they want it.'
       yield* followUps.save({ threadId, at: time, text })
-      return `You get that message on ${localTime(time)}. Until then there is nothing to wait for.`
+      const limits = isLowered ? ' It runs with Edit files, not Full access, so commands may wait for the user.' : ''
+      return `You get that message on ${localTime(time)}. Until then there is nothing to wait for.${limits}`
     })
 
     serve([FOLLOW_UP], (threadId) => (name, input, stopped) => {

@@ -256,15 +256,22 @@ describe('follow_up', () => {
         })
 
         const { detail, options, reason, title } = yield* ask('remind 2099-12-31T09:30 Look at the run', 'accept')
-        assert.deepStrictEqual([detail, reason, options], ['Look at the run', null, ['accept', 'decline']])
+        const lowered = 'Runs with Edit files, not Full access.'
+        assert.deepStrictEqual([detail, reason, options], ['Look at the run', lowered, ['accept', 'decline']])
         assert.match(title, /^Follow up .*31.*09:30/)
         assert.deepStrictEqual(yield* kept, ['Look at the run'])
         assert.include(yield* lastSaid(id), '2099-12-31T09:30')
+        assert.include(yield* lastSaid(id), 'not Full access')
 
         const second = yield* ask('remind 2099-12-30T09:30 Another', 'decline')
-        assert.include(second.reason, 'Look at the run')
+        assert.match(second.reason ?? '', /not Full access\.\nReplaces the one of .*: Look at the run$/)
         assert.deepStrictEqual(yield* kept, ['Look at the run'])
         assert.include(yield* lastSaid(id), 'said no')
+
+        yield* threads.setPermission(id, 'ask')
+        const third = yield* ask('remind 2099-12-30T09:30 Another', 'accept')
+        assert.match(third.reason ?? '', /^Replaces the one of/)
+        assert.notInclude(yield* lastSaid(id), 'Full access')
       }).pipe(Effect.provide(layerOn(dir)))
     }).pipe(Effect.scoped),
   )
