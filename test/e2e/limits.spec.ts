@@ -103,6 +103,29 @@ test('warn while another chat keeps the account busy', async ({ hearthside }) =>
   await expect(page.getByText(/^Plan limit \(5 hours\): 6% left/)).toBeVisible()
 })
 
+test('show what takes the space in the context', async ({ hearthside }) => {
+  const { page } = hearthside
+  const open = () => page.getByRole('button', { name: 'Context and tokens' }).click()
+  const parts = page.getByRole('list', { name: 'What takes the space' })
+  await hearthside.send('hello')
+  await open()
+  await expect(page.getByRole('region', { name: 'Context' })).toContainText(/40k of 200k/i)
+  await expect(parts.getByRole('listitem')).toHaveText([/Conversation.*25k.*63%/i, /System prompt.*15k.*38%/i])
+  await parts.getByRole('button', { name: /Conversation/ }).click()
+  await expect(parts.getByRole('list', { name: 'Conversation' })).toHaveText(/Read.*20k.*Your messages.*5k/i)
+  await page.keyboard.press('Escape')
+
+  // Codex only tells how much it is in all.
+  await page.getByRole('button', { name: /^Model:/ }).click()
+  await page.getByRole('menuitem', { name: 'Sol' }).click()
+  await page.getByRole('menuitemradio').first().click()
+  await hearthside.send('hello again')
+  await expect(hearthside.transcript()).toContainText(/Echo: .*hello again/s)
+  await open()
+  await expect(parts).toContainText('Instructions, tools and thinking')
+  await expect(page.getByText('Estimated from the chat')).toBeVisible()
+})
+
 test('show the tokens of a chat and of the last days', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.send('hello')

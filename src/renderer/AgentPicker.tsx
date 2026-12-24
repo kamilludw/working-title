@@ -87,11 +87,14 @@ export const AgentPicker = ({
         current={id}
         label={account ? (hasTwo ? `${model} · ${account.name}` : model) : 'Account removed'}
         disabled={disabled}
-        lists={modelLists(accounts, results)}
+        lists={modelLists(accounts, results, thread.account)}
         onPick={pick}
       />
       {efforts.length > 0 && (
-        <span className="relative flex items-center has-enabled:hover:text-text">
+        <span
+          className="relative flex items-center has-enabled:hover:text-text"
+          title="How long it thinks. More gives better answers, but slower, and uses more of your plan."
+        >
           <select
             aria-label="Effort"
             value={shown.effort ?? ''}
@@ -162,7 +165,7 @@ export const AgentPicker = ({
         </select>
         <Icon name="chevron" className="pointer-events-none absolute right-0 rotate-90" />
       </span>
-      {context && <ContextBar context={context} threadId={thread.id} accounts={accounts} />}
+      {context && <ContextBar context={context} threadId={thread.id} provider={provider} accounts={accounts} />}
     </div>
   )
 }

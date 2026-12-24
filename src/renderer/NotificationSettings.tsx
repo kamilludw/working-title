@@ -2,13 +2,18 @@ import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useState } from 'react'
 import type { NotificationPreferences } from '../shared/preferences.ts'
+import { About } from './About.tsx'
 import { type Call, preferencesAtom } from './backend.ts'
 import { Switch } from './Switch.tsx'
 
-const SWITCHES: ReadonlyArray<{ readonly key: keyof NotificationPreferences; readonly label: string }> = [
-  { key: 'finished', label: 'Finished' },
-  { key: 'needsYou', label: 'Needs you' },
-  { key: 'sound', label: 'Sound' },
+const SWITCHES: ReadonlyArray<{
+  readonly key: keyof NotificationPreferences
+  readonly label: string
+  readonly about: string
+}> = [
+  { key: 'finished', label: 'Finished', about: 'When an agent is done with what you asked, or failed.' },
+  { key: 'needsYou', label: 'Needs you', about: 'When an agent waits for a permission or an answer.' },
+  { key: 'sound', label: 'Sound', about: 'Plays the sound of macOS with either of these. Without it they are silent.' },
 ]
 
 export const NotificationSettings = ({ call }: { readonly call: (request: Call) => Promise<boolean> }) => {
@@ -23,16 +28,20 @@ export const NotificationSettings = ({ call }: { readonly call: (request: Call) 
   }
   return (
     <>
-      <p className="pb-2 text-muted">About chats you aren’t looking at.</p>
-      <div className="grid w-40 gap-2 [&>label]:justify-between">
-        {SWITCHES.map(({ key, label }) => (
-          <Switch
-            key={key}
-            label={label}
-            checked={notifications[key]}
-            disabled={saving}
-            onChange={(on) => set({ [key]: on })}
-          />
+      <p className="pb-2 text-muted">What macOS notifies you of. Only about chats that you aren’t looking at.</p>
+      <div className="space-y-3">
+        {SWITCHES.map(({ about, key, label }) => (
+          <div key={key}>
+            <div className="w-32 [&>label]:justify-between">
+              <Switch
+                label={label}
+                checked={notifications[key]}
+                disabled={saving}
+                onChange={(on) => set({ [key]: on })}
+              />
+            </div>
+            <About>{about}</About>
+          </div>
         ))}
       </div>
     </>

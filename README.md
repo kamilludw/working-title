@@ -37,7 +37,7 @@ Every feature, and why it is there: [FEATURES.md](FEATURES.md). The main keys:
 | ⌘P | open a file; `name:line`, `@symbol`, `#symbol` |
 | ⌘⇧F | search in files |
 | ⌘N, ⌘⇧N | new chat, new chat from a ticket |
-| ⌘⇧E, ⌘⇧G, ⌘⇧R, ⌘⇧B, ⌘J | files, changes, pull request, preview, terminal of the open chat |
+| ⌘⇧E, ⌘⇧G, ⌘⇧R, ⌘J | files, changes, pull request, terminal of the open chat |
 | ⌘⇧P | all pull requests that wait for you |
 | F6, ⇧F6 | next and previous part of the window |
 | ⌘, | settings, where you can change these |

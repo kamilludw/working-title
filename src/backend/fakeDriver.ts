@@ -38,6 +38,17 @@ const keptBy = (provider: Provider, folders: ReadonlyArray<string>) => {
   const all: Partial<Record<Provider, ReadonlyArray<Conversation>>> = JSON.parse(readFileSync(file, 'utf8'))
   return (all[provider] ?? []).filter(({ cwd }) => folders.includes(cwd))
 }
+const partsAt = (turn: number) => [
+  {
+    name: 'Conversation',
+    tokens: 40_000 * turn - 15_000,
+    inside: [
+      { name: 'Read', tokens: 20_000 },
+      { name: 'Your messages', tokens: 40_000 * turn - 35_000 },
+    ],
+  },
+  { name: 'System prompt', tokens: 15_000, inside: [] },
+]
 const driver = (provider: Provider): ProviderDriver => ({
   conversations: (folders, home) =>
     process.env.HEARTHSIDE_CONVERSATIONS && !isSignedIn(home)
@@ -139,7 +150,10 @@ const driver = (provider: Provider): ProviderDriver => ({
           item('running', ''),
           ...text.split(/(?<= )/).map((word): ProviderEvent => ({ _tag: 'ItemDelta', itemId: reply, text: word })),
           item('completed', text),
-          { _tag: 'ContextUsed', context: { used: 40_000 * turn, size: 200_000 } },
+          {
+            _tag: 'ContextUsed',
+            context: { used: 40_000 * turn, size: 200_000, ...(provider === 'claude' && { parts: partsAt(turn) }) },
+          },
           tokensUsed(turn),
           { _tag: 'TurnEnded', failure: null },
         )

@@ -13,7 +13,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Always allow in a project | A third answer on the card: `npm test`, whatever follows it, runs without asking in all chats of the project, with either agent. The project page lists them, with a bin | A small task asked nine times for the same tests | Checked by the app, so both agents get the same. Only lines it fully understands; never for `node -e`, `rm`, `git push`, installs, or anything else that could be anything, can't be undone or reaches others |
 | Permission per chat | Ask first, Edit files or Full access | Give trust per task | A new chat never starts with full access |
 | Agent, model, effort, speed, Ultracode per chat | Picked below the message box, from what each CLI reports | The right model for the job | Nothing to maintain when models change |
-| Local models | Models in Ollama or LM Studio, picked like any other. They run through Codex | Free, private or offline work | No agent of our own to build. It has its own folder without a login, so it can't use your plan by mistake |
+| Local models | Models in Ollama or LM Studio, picked like any other once there are any. They run through Codex | Free, private or offline work | No agent of our own to build. It has its own folder without a login, so it can't use your plan by mistake |
 | Undo per message | An arrow at each message puts the files back as before it, after showing which. It can be undone, and the agent is told | Let an agent try things without fear | Kept as hidden git refs: no commits, and your branch and staged files stay as they are. So do files it keeps no copy of: ignored ones, new ones over 10 MB, and repos inside. Works in git projects only |
 | New chat from a message | Copies what came before it, with the message as a draft | Ask differently, or try another agent, without losing the first answer | The files stay as they are now |
 | Switch agent halfway | The new agent gets the earlier messages | Get a second opinion without starting over | Neither CLI can read the other's history |
@@ -23,7 +23,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | `/` menu | The app's commands and the agent's installed skills | See what is installed without remembering it | Asked from the agent itself, so it is what will really run |
 | Unread | A chat that finished while you looked elsewhere has a dot and a bold title until you open it | See at a glance what is new | Kept over a restart: an agent may finish while you are away |
 | Pin and archive | Pin, right-click or ⌘K. Pinned chats stay on top of their project; archived ones fold away under it, with their agent stopped. The next message brings one back | A short list without losing anything | Chats never move by themselves: you know where they are |
-| Context bar | How full the agent's context is | Know when to start a new chat | Quality drops before the agent says so |
+| Context bar | How full the agent's context is. A click shows what takes the space: conversation, tools, MCP servers, skills, instructions, and what is in each | Know when to start a new chat, and what to switch off | Quality drops before the agent says so. Claude tells the parts itself. Codex only tells the total, so there they are estimated from the chat, and it says so |
 | Left running | Above the message box: what the agent has running in the background, such as a dev server, with a Stop for each | See what an agent left behind, and end it without asking the agent | It's the agents' own list, so nothing is guessed from processes |
 | Idle agents stop | After half an hour without a message a chat's agent is stopped; your next message brings it back where it was | Open as many chats as you like: each agent takes some 250 MB | Not while it has a command or a timer running. What you allowed "for this session" is asked again |
 | Schedules | On a project's page: a chat that starts by itself on chosen days, or once on a date. Can be run by hand too | Morning checks, and "look again next week" | One missed by less than 12 hours starts when the app does; an older one has lost its point. Never with full access, as nobody is watching. One that can't start says why in its chat |
@@ -64,6 +64,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Edit the shared context | Settings → Shared context: instructions, MCP servers and skills. A project's page has its memory notes | Teach and correct agents without hunting for files | A save never overwrites what an agent wrote meanwhile. MCP servers take the names of secrets, never the secrets |
 | Claude's earlier memory | A button on a project's page copies the notes Claude took about it outside the app | Start with what Claude already knows, in Codex too | A copy, and only on your click: Claude's own notes stay as they are, and notes already here are never replaced |
 | Memory permission | A tick in Settings lets agents write memory without asking | Fewer interruptions | Enforced by the agents' own rules, and only for that folder |
+| Explained settings | Every setting says below it what it does, in Settings and on a project's page | Know what to switch on without trying it | |
 
 ## Accounts
 
@@ -191,21 +192,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Asks before stopping | Closing a tab in which a program or script runs asks first | No lost work by a stray click | An idle shell closes at once |
 | Project commands | ▷ lists package.json scripts, make targets and just recipes, then the scripts of every other package; searchable | Run without remembering names | Read from the files, and run with the package manager of the nearest lockfile |
 | Command tabs | A command's tab shows if it runs, succeeded or failed, and has Run again | See the result at a glance | A second run takes the same tab; one that still runs is shown instead of started twice |
-| Links | Web links open in the browser, those to this computer in the preview (with ⌘ in the browser too), and paths such as `src/app.ts:12` in the app | From an error to the line in a click | Only files that exist in the chat's folder become links |
+| Links | Web links open in your default browser, those to a dev server on this computer too, and paths such as `src/app.ts:12` in the app | From an error to the line in a click | Only files that exist in the chat's folder become links |
 | Send to chat | A selection goes to the message box as a code block | Show the agent what you see | Nothing is sent until you do |
 | Send failure to chat | For a command that failed: the end of its output, marked as output | The agent sees what you see | You send it, after reading |
 | A port per worktree | A switch per project: each worktree gets ten ports of its own, and `PORT` and `HEARTHSIDE_PORT` say the first in its terminals, commands, setup, check and chats. The list of worktrees shows it | Run the dev servers of several worktrees at once | Off by default. Between 41000 and 48999, the same until the worktree is gone, never shared between projects, and none that are in use. The project's own folder keeps its defaults |
-
-## Preview
-
-| Feature | What it is | Purpose | Rationale |
-|---|---|---|---|
-| Preview panel (⌘⇧B) | The web app you are building, next to the chat, with back, forward, reload (⌘R), developer tools and "Open in the browser" | See what the agent made without leaving | Only pages of this computer: `localhost`, `127.0.0.1`, `[::1]`, `*.localhost` and `*.test`. All else opens in your browser, which is made for the internet |
-| Finds your server | Opens the server on the worktree's own port, whoever started it, or the one that runs in the chat's terminals; with several, you choose. Each chat remembers its last address | No port to look up | Looks every two seconds, and only while the panel is visible |
-| Comes back by itself | Loads again when the server was restarted. Without one it says that nothing is listening, and offers the project's commands | No reloading by hand | A new process on the same port is a restart, however quick |
-| Tablet and phone | One button goes from full size to 768 and 390 pixels wide | Check a layout | Made smaller where the panel is narrower, so that the page still gets that width |
-| Pick element | Click something in the page: its selector, HTML, React component with its file, and a picture go to the message box | "This button" without describing it | Marked as data for the agent. The file is only known in development builds |
-| Screenshot | What the page shows, as an image in the message box | Show instead of describe | |
-| Console | Errors, warnings and failed requests, with their count on the button; Send to chat | The agent gets the facts | Of the current page only, and the newest hundred |
-| Agents use the preview | Claude, Codex and local models can open a page of this computer, look at it (full, tablet or phone), read it with its console, click, type and press keys | The agent checks what it just changed, instead of asking you | Looking never asks. The rest follows the chat: Ask first asks “Click ‘Pay’ on localhost:5173?”. What a page says is marked as data. A switch per project, on by default |
-| A page of its own | Each chat's agent has its own page, never on the screen. The panel says where it is while it works, with Go there. Its pictures are in the transcript | It works with the panel, chat or window closed, and never moves what you have open | It shares the preview's sign-ins and limits. The newest 40 pictures of a chat are kept. Its dialogs are answered with OK |

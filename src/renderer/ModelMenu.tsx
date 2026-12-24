@@ -120,6 +120,7 @@ export const ModelMenu = (props: {
         popoverTarget={id}
         aria-haspopup="menu"
         aria-label={`Model: ${props.label}`}
+        title="Which agent and model answer the next message"
         disabled={props.disabled}
         className="flex items-center gap-2 rounded py-1 enabled:hover:text-text"
         onKeyDown={ignoreHeldEnter}

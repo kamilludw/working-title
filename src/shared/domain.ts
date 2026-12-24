@@ -70,8 +70,17 @@ export type Permission = typeof Permission.Type
 export const Grant = Schema.Literals(['memory'])
 export type Grant = typeof Grant.Type
 
+const Named = Schema.Struct({ name: Schema.String, tokens: Schema.Number })
+/** Something that takes space in a context, and what that consists of, if that is known. */
+export const ContextPart = Schema.Struct({ ...Named.fields, inside: Schema.Array(Named) })
+export type ContextPart = typeof ContextPart.Type
 /** How full an agent's conversation is, in tokens. */
-export const ContextUse = Schema.Struct({ used: Schema.Number, size: Schema.Number })
+export const ContextUse = Schema.Struct({
+  used: Schema.Number,
+  size: Schema.Number,
+  /** What `used` consists of. Not there when the agent doesn't tell. */
+  parts: Schema.optionalKey(Schema.Array(ContextPart)),
+})
 export type ContextUse = typeof ContextUse.Type
 
 /** A limit of the plan that an account is on. */

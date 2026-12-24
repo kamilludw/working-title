@@ -4,6 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { Shortcuts } from '../shared/commands.ts'
 import { type Account, AccountId, type Grant, type HostedProvider, type Provider } from '../shared/domain.ts'
+import { About } from './About.tsx'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
 import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
 import { GeneralSettings } from './GeneralSettings.tsx'
@@ -336,10 +337,16 @@ const LocalModels = () => {
         Look again
       </button>
       <p className="text-muted">
-        Models in Ollama or LM Studio, used through Codex. Give the model a context of 64k or more, or it loses track.
+        Models that run on this Mac in Ollama or LM Studio, used through Codex. Nothing leaves the computer. They are
+        among the models of a chat once there are any. Give a model a context of 64k or more, or it loses track.
       </p>
     </div>
   )
+}
+
+const ACCOUNTS: Record<HostedProvider, string> = {
+  codex: 'The logins that Codex runs with here, and how much of their plans is used.',
+  claude: 'The logins that Claude runs with here, and how much of their plans is used.',
 }
 
 const Accounts = (props: {
@@ -353,6 +360,7 @@ const Accounts = (props: {
   const [own] = accounts
   return (
     <>
+      <p className="pb-2 text-muted">{ACCOUNTS[provider]}</p>
       <ul>
         {own &&
           accounts.map((account) => (
@@ -379,6 +387,12 @@ const Accounts = (props: {
           Add account
         </button>
       )}
+      {accounts.length < 2 && (
+        <About>
+          A second login, say for work. You choose between them where you choose the model of a chat. Its usage and
+          settings are its own.
+        </About>
+      )}
     </>
   )
 }
@@ -397,7 +411,10 @@ const Permissions = (props: {
     <>
       <p className="pb-2 text-muted">What agents may do without asking, in every chat. Counts from the next message.</p>
       <Switch label="Memory" checked={props.grants.includes('memory')} disabled={saving} onChange={set} />
-      <p className="text-muted">Change the shared memory of the chat’s project.</p>
+      <About>
+        Agents may write down what they learn about a project, for all later chats, without asking you each time. They
+        keep asking for everything else, as far as the chat’s own permission says.
+      </About>
     </>
   )
 }
@@ -427,7 +444,14 @@ export const Settings = (props: {
           ) : section === 'context' ? (
             <SharedContext />
           ) : section === 'templates' ? (
-            <Templates projectId={null} />
+            <>
+              <p className="pb-2 text-muted">
+                Messages that you send often. Type / in a message to choose one: it fills the box, and you send it.{' '}
+                {'{{ticket}}'}, {'{{branch}}'}, {'{{selection}}'} and {'{{clipboard}}'} are filled in. These are for
+                every project; a project’s page has its own.
+              </p>
+              <Templates projectId={null} />
+            </>
           ) : section === 'usage' ? (
             <UsagePage />
           ) : section === 'permissions' ? (

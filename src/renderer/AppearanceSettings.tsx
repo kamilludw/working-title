@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { type Appearance, THEMES, ZOOMS } from '../shared/appearance.ts'
+import { About } from './About.tsx'
 import { Segments } from './Switch.tsx'
 
 const NAMES: Record<Appearance['theme'], string> = { system: 'System', light: 'Light', dark: 'Dark' }
@@ -20,7 +21,7 @@ export const AppearanceSettings = () => {
     void window.bridge.setAppearance(next)
   }
   return (
-    <div className="grid w-fit grid-cols-[auto_auto] items-center justify-items-start gap-x-4 gap-y-3">
+    <div className="grid w-fit grid-cols-[auto_auto] items-center justify-items-start gap-x-4 gap-y-1">
       <span>Theme</span>
       <Segments
         label="Theme"
@@ -29,6 +30,8 @@ export const AppearanceSettings = () => {
         disabled={false}
         onChange={(id) => set({ theme: THEMES.find((theme) => theme === id) ?? 'system' })}
       />
+      <span />
+      <About>The colours of the app. System goes along with macOS, also when that changes in the evening.</About>
       <span>Size</span>
       <Segments
         label="Size"
@@ -37,6 +40,8 @@ export const AppearanceSettings = () => {
         disabled={false}
         onChange={(id) => set({ zoom: Number(id) })}
       />
+      <span />
+      <About>How large text and everything else is. The same as ⌘+ and ⌘−; ⌘0 goes back to 100%.</About>
     </div>
   )
 }

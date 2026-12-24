@@ -65,6 +65,11 @@ export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
 
 /** The notice after which an agent has forgotten the messages before it, because the user asked for that. */
 export const CLEARED = 'Claude no longer sees the messages above.'
+/** The notices after which an agent only has a summary of what was before. */
+export const SUMMARISED = {
+  claude: 'Claude summarised the conversation so far to free up space.',
+  codex: 'Codex summarised the conversation so far to free up space.',
+} as const
 
 /** What an agent that joins a thread has to be told about. Empty when no agent has done anything yet. */
 export const toHandOver = (items: ReadonlyArray<Item>) => {

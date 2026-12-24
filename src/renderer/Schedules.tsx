@@ -4,10 +4,11 @@ import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, useState } from 'react'
 import { type Account, accountLabel, type ProjectId } from '../shared/domain.ts'
 import { nextRun, type Schedule, type When } from '../shared/schedule.ts'
-import { schedulesAtom } from './backend.ts'
+import { catalogsAtom, schedulesAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { useEditing, useFormDraft } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
+import { usable } from './modelLists.ts'
 import { Switch } from './Switch.tsx'
 import { openedAtom } from './ui.ts'
 
@@ -42,6 +43,7 @@ const ScheduleForm = (props: {
     props.onClose()
   }
   const [once, setOnce] = useState(kept ? kept.repeat === 'once' : schedule.when._tag === 'Once')
+  const catalogs = useAtomValue(catalogsAtom(schedule.projectId))
   const [days, setDays] = useState<ReadonlyArray<Day>>(() => {
     if (kept) return DAYS.filter((day) => kept.days?.includes(String(day)))
     return schedule.when._tag === 'Weekly' ? schedule.when.days : [1, 2, 3, 4, 5]
@@ -137,7 +139,7 @@ const ScheduleForm = (props: {
           </>
         )}
         <select name="account" aria-label="Agent" defaultValue={kept?.account ?? schedule.account} className={FIELD}>
-          {props.accounts.map((account) => (
+          {usable(props.accounts, catalogs, schedule.account).map((account) => (
             <option key={account.id} value={account.id}>
               {accountLabel(account, props.accounts)}
             </option>

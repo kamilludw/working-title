@@ -24,7 +24,7 @@ import {
   type Obstacle,
   type TokenUse,
 } from '../../shared/domain.ts'
-import { CLEARED } from '../../shared/transcript.ts'
+import { CLEARED, SUMMARISED } from '../../shared/transcript.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { withStep } from '../subagents.ts'
 import { isPlanTool, makePlan } from './plan.ts'
@@ -387,7 +387,7 @@ export const makeConversation = (
       case 'compact_boundary':
         used = message.compact_metadata.post_tokens ?? null
         return [
-          notice('Claude summarised the conversation so far to free up space.'),
+          notice(SUMMARISED.claude),
           ...(used === null ? [{ _tag: 'ContextUsed', context: null } as const] : contextUsed()),
         ]
       case 'model_refusal_fallback':

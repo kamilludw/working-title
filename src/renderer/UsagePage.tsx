@@ -4,6 +4,7 @@ import { type ReactNode, useEffect } from 'react'
 import { PROVIDER_NAMES, type Provider, type TokenUse } from '../shared/domain.ts'
 import { type DayUse, USAGE_DAYS } from '../shared/rpc/usage.ts'
 import { dayOf, lastDays, totalOf } from '../shared/usage.ts'
+import { About } from './About.tsx'
 import { newTokens, roundUp, tokens, worth } from './amounts.ts'
 import { dailyUsageAtom, workspaceAtom } from './backend.ts'
 
@@ -141,7 +142,13 @@ export const UsagePage = () => {
   const byProject = Map.groupBy(uses, ({ projectId }) => projects.find(({ id }) => id === projectId))
   return (
     <div className="space-y-6">
-      <h2 className="text-muted">Last {USAGE_DAYS} days, in this app</h2>
+      <div>
+        <h2>Last {USAGE_DAYS} days, in this app</h2>
+        <About>
+          How many tokens your chats here used. What you do in a terminal or in the agents’ own apps isn’t in it. How
+          much of your plan is left is with the accounts, under Providers.
+        </About>
+      </div>
       <Chart days={lastDays(new Date(), USAGE_DAYS)} uses={uses} />
       <Table
         of="Agent"

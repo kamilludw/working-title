@@ -3,6 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import type { ProjectId } from '../shared/domain.ts'
 import type { SharedDoc } from '../shared/rpc/context.ts'
+import { About } from './About.tsx'
 import { claudeNotesAtom, mcpServersAtom, memoryAtom, sharedSkillsAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
 import { DocEditor } from './DocEditor.tsx'
@@ -222,9 +223,12 @@ const Skills = () => {
   )
 }
 
-const Block = (props: { readonly title: string; readonly children: ReactNode }) => (
+const Block = (props: { readonly title: string; readonly about: string; readonly children: ReactNode }) => (
   <section aria-label={props.title} className="border-t border-line py-4 first:border-t-0 first:pt-0">
-    <h2 className="pb-2 font-semibold">{props.title}</h2>
+    <h2 className="font-semibold">{props.title}</h2>
+    <div className="pb-2">
+      <About>{props.about}</About>
+    </div>
     {props.children}
   </section>
 )
@@ -232,13 +236,22 @@ const Block = (props: { readonly title: string; readonly children: ReactNode }) 
 /** Everything in `~/.agents`. Memory belongs to a project, so it is on the project's page. */
 export const SharedContext = () => (
   <>
-    <Block title="Instructions">
+    <Block
+      title="Instructions"
+      about="What every agent is told at the start of every chat, in every project: how you like to work, for example. What only matters to one project belongs in its own AGENTS.md. In ~/.agents/AGENTS.md."
+    >
       <DocEditor doc={INSTRUCTIONS} label="Instructions" placeholder="For every agent, in every project" />
     </Block>
-    <Block title="MCP servers">
+    <Block
+      title="MCP servers"
+      about="Programs and services that give agents more tools, such as Jira or a database. Claude and Codex both get them. Each one takes some of the context of every chat."
+    >
       <McpServers />
     </Block>
-    <Block title="Skills">
+    <Block
+      title="Skills"
+      about="Ways of working that agents look up when they need them, and that you start with / in a message. In ~/.agents/skills."
+    >
       <Skills />
     </Block>
     <p className="text-muted">Chats that are open get this when the app starts again.</p>

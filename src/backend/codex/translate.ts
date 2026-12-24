@@ -10,6 +10,7 @@ import {
   type Obstacle,
   type TokenUse,
 } from '../../shared/domain.ts'
+import { SUMMARISED } from '../../shared/transcript.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import type { Incoming, Reply } from './AppServer.ts'
 import { bare } from './command.ts'
@@ -44,6 +45,7 @@ const CodexItem = Schema.Union([
     error: nullable(Struct({ message: Str })),
   }),
   Struct({ type: Literal('webSearch'), id: Str, query: Str }),
+  Struct({ type: Literal('contextCompaction'), id: Str }),
 ])
 type CodexItem = typeof CodexItem.Type
 
@@ -108,6 +110,8 @@ const contentOf = (item: CodexItem): ItemContent => {
       }
     case 'webSearch':
       return { _tag: 'Tool', name: 'Web search', input: item.query, output: '' }
+    case 'contextCompaction':
+      return { _tag: 'Notice', text: SUMMARISED.codex }
   }
 }
 

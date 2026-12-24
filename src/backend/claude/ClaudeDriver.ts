@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { type Options, type PermissionResult, query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk/core'
 import { Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
-import { type ApprovalId, UNSET } from '../../shared/domain.ts'
+import { type ApprovalId, type ContextUse, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import {
   type DraftRequest,
@@ -24,6 +24,7 @@ import { isFromFork } from '../worktrees/head.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
 import { queryOptions, resolveServers } from './config.ts'
+import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
@@ -104,12 +105,31 @@ export const openSession = Effect.fnUntraced(function* (
     Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => launcher.kill }),
   )
 
+  /** Claude tells this from what it has at hand, without a request to its service. */
+  let context: ContextUse | null = null
+  const tellParts = (asked: ContextUse) =>
+    Effect.tryPromise(() => claude.getContextUsage({ detail: 'summary' })).pipe(
+      Effect.timeout('5 seconds'),
+      Effect.tap((usage) =>
+        Effect.sync(() => {
+          // Cleared or used further meanwhile.
+          if (context !== asked) return
+          const { size } = asked
+          emit([{ _tag: 'ContextUsed', context: { used: usage.totalTokens, size, parts: partsOf(usage) } }])
+        }),
+      ),
+      Effect.ignore,
+    )
+
   yield* Stream.fromAsyncIterable(claude, failed).pipe(
     Stream.runForEach((message) =>
       Effect.gen(function* () {
         const received = conversation.receive(message)
         hasTimer ||= received.some(setsTimer)
         emit(received)
+        const told = received.findLast((event) => event._tag === 'ContextUsed')
+        if (told) context = told.context
+        if (told?.context) yield* Effect.forkIn(tellParts(told.context), scope)
         if (received.some((event) => event._tag === 'TurnEnded')) sent = stopWanted = false
         // Again: Claude accepts an interrupt before this message, but then runs the turn anyway.
         else if (stopWanted && message.type === 'system' && message.subtype === 'init')

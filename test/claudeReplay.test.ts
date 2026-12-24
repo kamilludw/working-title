@@ -90,6 +90,11 @@ const replay = (file: string) => {
   const ids = new Map<string, string>()
   let next = 0
   return fakeClaude((sent, say) => {
+    // Asked beside the conversation, and not in the recordings: a Claude that doesn't know it.
+    if (sent.request?.subtype === 'get_context_usage') {
+      say({ type: 'control_response', response: { subtype: 'error', request_id: sent.request_id, error: 'Unknown' } })
+      return
+    }
     const recorded = parse(log[next++])
     const { request_id: actual, ...message } = sent
     const { request_id: old, ...expected } = recorded
@@ -345,6 +350,31 @@ describe('Claude edge cases', () => {
       yield* TestClock.adjust('6 seconds')
       yield* Fiber.join(stop)
       assert.strictEqual((yield* Fiber.join(ended))._tag, 'Failure')
+    }),
+  )
+
+  it.effect('asks Claude what fills the context, and drops the answer when it was cleared meanwhile', () =>
+    Effect.gen(function* () {
+      const usage = { totalTokens: 12, categories: [], mcpTools: [], memoryFiles: [] }
+      const { launcher, say } = scripted(undefined, '', { get_context_usage: () => usage })
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      const contexts = () => events.flatMap((event) => (event._tag === 'ContextUsed' ? [event.context] : []))
+      const says = (event: object) => ({ type: 'stream_event', session_id: 's', uuid: 'u', event })
+      say(
+        system('init', { mcp_servers: [], model: 'big' }),
+        says({ type: 'message_start', message: { id: 'm', usage: { input_tokens: 10 } } }),
+        says({ type: 'message_delta', usage: { output_tokens: 1 } }),
+        { type: 'result', subtype: 'success', session_id: 's', modelUsage: { big: { contextWindow: 200 } } },
+      )
+      yield* settle
+      assert.deepStrictEqual(contexts(), [
+        { used: 11, size: 200 },
+        { used: 12, size: 200, parts: [] },
+      ])
+      say(says({ type: 'message_delta', usage: { output_tokens: 1 } }), { type: 'conversation_reset', session_id: 's' })
+      yield* settle
+      assert.deepStrictEqual(contexts().slice(2), [{ used: 12, size: 200 }, null])
     }),
   )
 

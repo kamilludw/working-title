@@ -1,5 +1,5 @@
 // Loaded before the app: nothing else gives a test the icon in the menu bar and the notifications.
-const { globalShortcut, Notification, Tray } = require('electron')
+const { app, globalShortcut, Notification, Tray } = require('electron')
 
 const { on } = Tray.prototype
 Tray.prototype.on = function (...args) {
@@ -29,4 +29,14 @@ Notification.prototype.show = function () {
 }
 Notification.prototype.close = function () {
   globalThis.notifications = globalThis.notifications.filter((other) => other !== this)
+}
+
+// Nor do the windows, unless somebody wants to look at them.
+if (!process.env.HEARTHSIDE_SHOW_TESTS) {
+  app.setActivationPolicy('prohibited')
+  app.dock.show = async () => {}
+  app.on('browser-window-created', (_, window) => {
+    window.setOpacity(0)
+    window.setIgnoreMouseEvents(true)
+  })
 }

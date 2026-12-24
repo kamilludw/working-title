@@ -6,7 +6,7 @@ Minimal by construction: one backend writer, small typed wire, thin per-provider
 ```mermaid
 flowchart LR
   R[Renderer<br/>React + atom-react] -- MessagePort<br/>Effect RPC --> B
-  M[Main<br/>windows, menus,<br/>dialogs, preview] -- forks + hands port --> B
+  M[Main<br/>windows, menus,<br/>dialogs] -- forks + hands port --> B
   R -. tiny preload bridge .- M
   subgraph B[Backend utilityProcess]
     S[Thread service] --> DB[(SQLite<br/>node:sqlite)]
@@ -15,7 +15,6 @@ flowchart LR
     S --> D{ProviderDriver}
     L[Language servers]
   end
-  M -- WebContentsView --> PV[Preview of a<br/>dev server]
   D -- stdio JSON-RPC --> CX[user's codex<br/>app-server]
   D -- Agent SDK query --> CL[user's claude<br/>binary]
   CX -. modelProvider .-> LM[Ollama / LM Studio]
@@ -23,9 +22,9 @@ flowchart LR
 
 | Process | Owns | Why |
 |---|---|---|
-| Main | windows (the app's, and Quick ask's with a page of its own), menus, the menu bar, native dialogs, notifications, the preview | thin; no native modules on startup path |
+| Main | windows (the app's, and Quick ask's with a page of its own), menus, the menu bar, native dialogs, notifications | thin; no native modules on startup path |
 | Renderer | UI only, sandboxed, CSP | standard Electron security baseline |
-| Backend (`utilityProcess`) | threads, SQLite, git, files, PTYs, language servers, driver lifecycles | single writer; crash isolated from UI; no open port but the agents' (ADR 55); `runAsNode` fuse stays off |
+| Backend (`utilityProcess`) | threads, SQLite, git, files, PTYs, language servers, driver lifecycles | single writer; crash isolated from UI; no open port; `runAsNode` fuse stays off |
 | Agent processes | `codex app-server`, `claude` | one per thread in use, owned by an Effect `Scope` |
 
 `node:sqlite` and node-pty work in `utilityProcess` ([spike](research/spike.md)).
@@ -45,7 +44,7 @@ flowchart LR
 - One Effect `RpcGroup` per area in `src/shared/rpc/`, merged in `src/shared/rpc.ts`. Streams for what changes: threads, files, git, terminal output.
 - A `Place` (project, or chat) says which folder a call is about. Only the backend turns it into a path, so the page can't name folders of its own.
 - Transport: Effect's own worker protocol over `MessagePort`; the backend only adapts Electron's port.
-- The preload bridge (`src/preload/index.ts`) has only what needs the main process: the port, native dialogs and menus, the clipboard, appearance, the preview.
+- The preload bridge (`src/preload/index.ts`) has only what needs the main process: the port, native dialogs and menus, the clipboard, appearance.
 - Why: typed end to end, streaming, no port/token/Origin handling.
 - Beside that, a few plain messages between backend and main (`src/shared/host.ts`): what the menu bar, the Dock and notifications show, and the answer given in a notification.
 
@@ -85,13 +84,6 @@ flowchart LR
 - The editor sends the whole text, in order, and gets a number for it. Problems say which text they are about, and the editor moves them along with what was typed since, so none is ever drawn at a wrong place.
 - What the watcher sees is passed on to servers that asked for it: agents write files that no editor has open.
 - Changes from a server are data: the backend refuses paths outside the folder or in packages, and files that changed after it was asked. A server can't change files by itself (`workspace/applyEdit` is refused).
-
-## Preview
-- Main owns the view (`src/main/preview.ts`), and there is at most one: it is closed with the panel, the chat or a reload of our page. The renderer sends its place in the window and actions, and gets its state; nothing of the page itself gets into the renderer but text and PNGs.
-- Servers: `ps` for the processes of the place's terminals, `lsof` for what those listen on.
-- Picking uses Chromium's inspector through `webContents.debugger`, attached only meanwhile: the page doesn't get the click, and disabled elements work too. `describeElement` then runs in the page's own world, as React's data on elements can't be seen from an isolated one. So its answer is the page's word.
-- Agents use pages of their own (`src/main/agentPages.ts`), one per session of a chat, with the same session and limits (`localPage.ts`). They are `WebContentsView`s that no window has. `Emulation.setDeviceMetricsOverride` makes such a page draw, and input and pictures go through the DevTools protocol, as `capturePage` and `sendInputEvent` need a window. `inPage.ts` runs in an isolated world: it writes the visible text, gives elements their numbers and finds them again. A page that gives no answer for 10 seconds is closed, unless it is the server that takes long.
-- Way of a call: agent → MCP over HTTP (`agentPreview/mcpServer.ts`) → `tools.ts` (switch, approval, transcript, picture) → `AgentPage` message → main. The approval is the app's (`Threads.askUser`); both agents are told not to ask as well, and their own report of the call is left out of the transcript.
 
 ## Permissions and approvals
 - App modes mapped to provider-native modes; expose only what the provider enforces.

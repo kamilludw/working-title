@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
+import { About } from './About.tsx'
 import { Segments, Switch } from './Switch.tsx'
 
 export const GeneralSettings = () => {
@@ -33,7 +34,10 @@ export const GeneralSettings = () => {
             macOS or another app uses {quickAsk.keys} already. Choose another one.
           </p>
         ) : (
-          <p className="pt-1 text-muted">Asks an agent from any app. Also in the menu bar.</p>
+          <About>
+            These keys open a small window over whatever app you are in, to ask an agent something without coming here.
+            Also in the menu bar.
+          </About>
         )}
       </div>
       <div>
@@ -45,6 +49,7 @@ export const GeneralSettings = () => {
             onChange={(on) => void window.bridge.setOpenAtLogin(on).then(setGeneral)}
           />
         </div>
+        <About>Starts Hearthside when you log in to this Mac, so that schedules and Quick ask work from then on.</About>
         {openAtLogin === null && <p className="pt-1 text-muted">Only in the packaged app.</p>}
         {openAtLogin === 'needsApproval' && (
           <p className="pt-1 text-warn">Allow it in System Settings → General → Login Items.</p>

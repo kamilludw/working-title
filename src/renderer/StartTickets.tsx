@@ -223,7 +223,7 @@ export const StartTickets = (props: {
               current={now?.shown.model ?? settings.model}
               label={now?.model?.name ?? settings.model ?? accountLabel(account, accounts)}
               disabled={busy}
-              lists={modelLists(accounts, catalogs)}
+              lists={modelLists(accounts, catalogs, account.id)}
               onPick={(next, model) => {
                 const base = next.id === account.id ? (now?.shown ?? settings) : UNSET
                 setChosen({ account: next, settings: withModel(base, model) })
