@@ -5,7 +5,7 @@ import type { Stopped } from '../../shared/rpc/git.ts'
 import { git, tryGit } from './git.ts'
 
 /** What git notes down while it is at something. Null when it isn't there. */
-const readNote = (gitDir: string, name: string) =>
+export const readNote = (gitDir: string, name: string) =>
   Effect.promise(() =>
     readFile(join(gitDir, name), 'utf8').then(
       (text) => text.trim(),

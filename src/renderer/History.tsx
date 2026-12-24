@@ -8,7 +8,6 @@ import type { LoggedCommit, Ref, Stash } from '../shared/rpc/history.ts'
 import { age, dateOf } from './ages.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { messageOf } from './call.ts'
-import { slowActionAtom } from './changes.ts'
 import { useFileActions } from './files/useFileActions.ts'
 import {
   commitAtom,
@@ -22,6 +21,7 @@ import {
   useShowCommit,
 } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { useSlowAction } from './useGit.ts'
 import { nameOf } from './worktrees.ts'
 
 const Note = ({ children }: { readonly children: ReactNode }) => (
@@ -138,7 +138,7 @@ export const CommitList = ({ place, repository }: { readonly place: Place; reado
 
 /** Brings a stash back or drops it. */
 const StashActions = ({ place, stash }: { readonly place: Place; readonly stash: ShownCommit & { name: string } }) => {
-  const [{ waiting }, run] = useAtom(slowActionAtom(place))
+  const { busy: waiting, run } = useSlowAction(place)
   const setShown = useAtomSet(shownCommitAtom(place))
   const { commit, name } = stash
   const unstash = (drop: boolean) => {

@@ -209,6 +209,10 @@ test('changes are not stashed under an agent without asking', async ({ hearthsid
   await expect
     .poll(() => hearthside.app.evaluate(() => (globalThis as { messages?: ReadonlyArray<string> }).messages))
     .toEqual(['An agent is working in this folder.'])
+  await panel.getByRole('button', { name: 'Stash', exact: true }).click()
+  await expect
+    .poll(() => hearthside.app.evaluate(() => (globalThis as { messages?: ReadonlyArray<string> }).messages?.length))
+    .toBe(2)
   expect(hearthside.git('stash', 'list')).toBe('')
   expect(branch(hearthside)).toBe('main')
 })

@@ -248,6 +248,33 @@ describe('stashes', () => {
       assert.deepStrictEqual(yield* listStashes(root), [])
     }))
 
+  test('come back with what was staged, or stay when that no longer fits', ({ commit, git, root, run, write }) =>
+    Effect.gen(function* () {
+      commit('First', { 'a.ts': '1\n2\n3\n4\n5\n6\n7\n8\n9\n' })
+      const stash = Effect.gen(function* () {
+        write('a.ts', 'staged\n2\n3\n4\n5\n6\n7\n8\n9\n')
+        git('add', 'a.ts')
+        write('a.ts', 'staged\n2\n3\n4\n5\n6\n7\n8\nlater\n')
+        yield* run({ _tag: 'Stash', name: '' })
+        const [stash] = yield* listStashes(root)
+        assert(stash)
+        return stash.commit
+      })
+      yield* run({ _tag: 'Unstash', commit: yield* stash, drop: true })
+      assert.match(git('show', ':a.ts'), /^staged[\s\S]*9$/)
+      assert.match(readFileSync(join(root, 'a.ts'), 'utf8'), /^staged[\s\S]*later\n$/)
+      assert.deepStrictEqual(yield* listStashes(root), [])
+
+      git('reset', '-q', '--hard')
+      const again = yield* stash
+      write('b.ts', '')
+      git('mv', 'a.ts', 'c.ts')
+      git('commit', '-qm', 'Moved')
+      yield* run({ _tag: 'Unstash', commit: again, drop: true })
+      assert.match(readFileSync(join(root, 'c.ts'), 'utf8'), /^staged[\s\S]*later\n$/)
+      assert.strictEqual((yield* listStashes(root)).length, 1)
+    }))
+
   test('are only dropped if they are the one', ({ commit, git, root, write }) =>
     Effect.gen(function* () {
       commit('First', { 'a.ts': 'one\n' })

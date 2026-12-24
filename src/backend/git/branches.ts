@@ -33,8 +33,9 @@ const commitAt = (root: string, name: string) =>
   )
 const readBranch = (root: string) =>
   Effect.map(
-    tryGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: root }),
-    ({ stdout }) => stdout.trim() || null,
+    // Not `--short`: that says `heads/x` when there is a tag `x` too.
+    tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: root }),
+    ({ stdout }) => stdout.trim().replace(/^refs\/heads\//, '') || null,
   )
 const setting = (root: string, name: string) =>
   Effect.map(tryGit(['config', '--get', name], { cwd: root }), ({ stdout }) => stdout.trim())

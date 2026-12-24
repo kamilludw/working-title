@@ -291,6 +291,8 @@ describe('a forced push', () => {
       git('push', '-qu', 'origin', 'feature')
       assert.match(yield* refusal(readReplaced(root)), /hasn’t parted/)
       git('commit', '-q', '--amend', '-m', 'Two, better')
+      // Git then calls the branch `heads/feature`.
+      git('tag', 'feature')
       const replaced = yield* readReplaced(root)
       assert.deepStrictEqual(replaced, {
         ...{ branch: 'feature', from: 'origin/feature', tip: tip(), seen: old, unlisted: 0 },
