@@ -176,10 +176,12 @@ const FileRow = memo(
     return (
       <li>
         <div
+          data-row
           className={`flex h-7 items-center pr-3 hover:bg-panel ${open ? 'sticky top-0 z-10 border-b border-line bg-bg' : ''}`}
         >
           <button
             type="button"
+            data-main
             aria-expanded={open}
             title={`${status[0]?.toUpperCase()}${status.slice(1)}: ${from === null ? '' : `${from} → `}${path}`}
             className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left"
@@ -465,9 +467,9 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
         <textarea
           aria-label="Commit message"
           placeholder={writing ? 'Writing…' : 'Commit message'}
-          disabled={busy}
-          readOnly={writing}
-          className="field-sizing-content max-h-40 min-h-8.5 min-w-0 flex-1 resize-none bg-transparent py-1.5 pl-3 outline-none read-only:text-muted disabled:opacity-60"
+          // Not disabled, which would lose the focus.
+          readOnly={busy || writing}
+          className="field-sizing-content max-h-40 min-h-8.5 min-w-0 flex-1 resize-none bg-transparent py-1.5 pl-3 outline-none read-only:text-muted"
           value={message}
           onChange={(event) => setMessage(event.target.value)}
           onKeyDown={(event) => {
@@ -515,7 +517,7 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
         <button
           type="submit"
           disabled={blocked}
-          title={conflicts ? 'Solve and stage the conflicts first' : 'Commit ⌘↩'}
+          title={conflicts ? 'Solve and stage the conflicts first' : 'Commit ⌘⏎'}
           className="rounded-lg bg-accent px-3 py-1 text-bg disabled:opacity-40"
         >
           {amend ? 'Amend' : 'Commit'}
@@ -630,7 +632,7 @@ const RepositoryView = ({
   ] as const
   useAppCommands(
     sync.flatMap(({ action, disabled, title }) =>
-      disabled ? [] : [{ id: `git-${title}`, title, run: () => run(action) }],
+      disabled ? [] : [{ id: `git-${title}` as const, run: () => run(action) }],
     ),
   )
   return (

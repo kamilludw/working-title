@@ -30,7 +30,7 @@ export const codeTheme = [
       { tag: [t.comment, t.meta], color: 'var(--muted)', fontStyle: 'italic' },
       {
         tag: [t.function(t.variableName), t.function(t.propertyName), t.definition(t.function(t.variableName))],
-        color: 'light-dark(#1f5fd0, #86b0ff)',
+        color: 'light-dark(#1e5dcc, #86b0ff)',
       },
       { tag: [t.typeName, t.className, t.namespace, t.tagName], color: 'light-dark(#0b6e75, #7fd0d6)' },
       { tag: [t.propertyName, t.attributeName, t.labelName], color: 'light-dark(#7a4a00, #d9c08a)' },

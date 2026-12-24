@@ -81,7 +81,7 @@ export const PullRequestInbox = (props: { readonly place: Place; readonly onChoo
   const setChosen = useAtomSet(chosenPullRequestAtom(props.place))
   const setPanel = useAtomSet(panelAtom)
   const review = useReviewInNewChat(props.place.projectId)
-  useAppCommands([{ id: 'pull-requests', title: 'Pull requests', keys: '⌘⇧P', run: () => setOpen(true) }])
+  useAppCommands([{ id: 'pull-requests', run: () => setOpen(true) }])
   if (!open) return null
   return (
     <InboxPalette

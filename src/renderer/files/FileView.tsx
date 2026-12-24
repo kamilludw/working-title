@@ -19,7 +19,6 @@ import type { Place } from '../../shared/domain.ts'
 import { opensOutside } from '../../shared/rpc/files.ts'
 import { Backend } from '../backend.ts'
 import { errorAtom, messageOf, useCall } from '../call.ts'
-import { declareCommands } from '../commands.ts'
 import { loadLanguage } from '../editor.ts'
 import { blamingAtom, useShowCommit } from '../history.ts'
 import { Icon } from '../Icon.tsx'
@@ -58,16 +57,6 @@ import { TableView } from './TableView.tsx'
 import { nameOf, parentOf, type Side } from './tabs.ts'
 import { oneHistory, openEditor } from './twins.ts'
 import { type Buffers, views } from './useBuffers.ts'
-
-const COMMANDS = declareCommands('Files', {
-  'save-file': { title: 'Save file', keys: '⌘S' },
-  'next-change': { title: 'Next change', keys: '⌥F5' },
-  'previous-change': { title: 'Previous change', keys: '⇧⌥F5' },
-  // Not ⌥Z, which types a letter on some keyboards.
-  'wrap-lines': { title: 'Word wrap', keys: '⌘⌥Z' },
-  'edit-here': { title: 'Change with the agent', keys: '⌘I' },
-  'run-file-tests': { title: 'Run this file’s tests', keys: '⌘⌥T' },
-})
 
 /** Where each file was scrolled to when it was last on screen. By `inHalf`. */
 const scrolled = new Map<string, ReturnType<EditorView['scrollSnapshot']>>()
@@ -150,24 +139,23 @@ const CodeEditor = (props: {
 
   const inView = (work: (view: EditorView) => unknown) => () => void (own.current && work(own.current))
   useHalfCommands([
-    { ...COMMANDS['next-change'], run: inView((view) => stepChange(view, 1)) },
-    { ...COMMANDS['previous-change'], run: inView((view) => stepChange(view, -1)) },
-    { id: 'show-change', title: 'Show what this line was before', run: inView(toggleChange) },
+    { id: 'next-change', run: inView((view) => stepChange(view, 1)) },
+    { id: 'previous-change', run: inView((view) => stepChange(view, -1)) },
+    { id: 'show-change', run: inView(toggleChange) },
     {
-      ...COMMANDS['edit-here'],
+      id: 'edit-here',
       run: inView((view) => {
         // While it is read-only, the agent works on the lines that are marked.
         if (!wishBox.current?.readOnly) view.dispatch(begin(view.state))
         wishBox.current?.focus()
       }),
     },
-    { ...COMMANDS['wrap-lines'], run: () => setWraps({ ...wraps, [kind]: !wraps[kind] }) },
+    { id: 'wrap-lines', run: () => setWraps({ ...wraps, [kind]: !wraps[kind] }) },
     ...(isTestFile(path)
       ? [
-          { ...COMMANDS['run-file-tests'], run: inView(({ state }) => runTests(allTests(state, path))) },
+          { id: 'run-file-tests' as const, run: inView(({ state }) => runTests(allTests(state, path))) },
           {
-            id: 'run-test',
-            title: 'Run the test at the cursor',
+            id: 'run-test' as const,
             run: inView(({ state }) => {
               const found = testAt(state, path)
               if (found) void runTests(found)
@@ -251,7 +239,6 @@ const Blame = ({ file, own, path, place }: InEditor & { readonly file: string })
   useHalfCommands([
     {
       id: 'blame-line',
-      title: 'Show the commit of this line',
       run: () => {
         const found = own.current && commitAt(own.current.state)
         if (found) onPick(found)
@@ -362,7 +349,7 @@ export const FileView = (props: {
     if (content) buffers.read(path, content)
   }, [content, buffers, path])
   const actions = useActions(place, path, buffers)
-  useHalfCommands([{ ...COMMANDS['save-file'], run: () => void actions.save() }])
+  useHalfCommands([{ id: 'save-file', run: () => void actions.save() }])
 
   const missing = theirs?.version === null
   if (isOpen)

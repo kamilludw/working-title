@@ -105,7 +105,7 @@ const CheckRow = (props: { readonly check: Check; readonly fix: (() => Promise<b
   const { className, icon } = CHECK[state]
   const took = startedAt === null ? null : completedAt === null ? null : completedAt - startedAt
   return (
-    <li className="flex min-h-7 items-center gap-2">
+    <li data-row className="flex min-h-7 items-center gap-2">
       <Icon name={icon} className={className} />
       {url === null ? (
         <span className="min-w-0 flex-1 truncate">{name}</span>

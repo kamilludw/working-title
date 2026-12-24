@@ -1,9 +1,10 @@
 import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
+import { commandOf } from '../shared/commands.ts'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
 import { shownProjects } from './chats.ts'
-import { appCommands } from './commands.ts'
+import { appCommands, keysOf, titleOf } from './commands.ts'
 import { best } from './fuzzy.ts'
 import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
@@ -20,8 +21,14 @@ export const CommandPalette = (props: {
   const { projects, threads } = workspace.value
   const choices: ReadonlyArray<Choice> = [
     ...appCommands()
-      .filter(({ hidden }) => !hidden)
-      .map(({ id, keys, run, title }) => ({ id, title, keys, run, icon: <Icon name="chevron" /> })),
+      .filter(({ id }) => !commandOf(id).hidden)
+      .map((command) => ({
+        id: command.id,
+        title: titleOf(command),
+        keys: keysOf(command.id),
+        run: command.run,
+        icon: <Icon name="chevron" />,
+      })),
     ...threads.map((thread) => ({
       id: thread.id,
       title: thread.title,

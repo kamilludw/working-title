@@ -19,6 +19,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from '@codemirror/view'
+import { withKeys } from '../commands.ts'
 import { drawIcon, type IconName } from '../Icon.tsx'
 
 /** Typing has to stay smooth, also in a file that has little in common with the commit. */
@@ -155,8 +156,8 @@ class OldLines extends WidgetType {
       if (spec) view.dispatch(spec)
       view.focus()
     })
-    button('Previous change', 'arrowUp', 'Previous change ⇧⌥F5', () => stepChange(view, -1))
-    button('Next change', 'arrowDown', 'Next change ⌥F5', () => stepChange(view, 1))
+    button('Previous change', 'arrowUp', withKeys('Previous change', 'previous-change'), () => stepChange(view, -1))
+    button('Next change', 'arrowDown', withKeys('Next change', 'next-change'), () => stepChange(view, 1))
     button('Close', 'close', 'Close', () => hide(view))
     if (this.text !== null) dom.appendChild(document.createElement('pre')).textContent = this.text
     return dom

@@ -11,6 +11,8 @@ import {
   type ThreadId,
   type Workspace,
 } from '../shared/domain.ts'
+import { goToArea, keepFocus, useLostRows } from './areas.ts'
+import { walkRows } from './arrows.ts'
 import { BackendStopped } from './BackendStopped.tsx'
 import { BringIn } from './BringIn.tsx'
 import { workspaceAtom } from './backend.ts'
@@ -20,6 +22,7 @@ import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
 import { inOrder, neighbour, nextNeeding, shownProjects } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
+import { hasMenuFocus, openMenu } from './contextMenu.ts'
 import { DayReport } from './DayReport.tsx'
 import { ExportChat, exportedAtom } from './ExportChat.tsx'
 import { QuickOpen } from './files/QuickOpen.tsx'
@@ -172,100 +175,61 @@ export const App = () => {
   const ticketed = AsyncResult.isSuccess(workspace) ? workspace.value.projects.filter(({ id }) => id !== SCRATCH) : []
   const anyProject = ticketed.find(({ id }) => id === openedProject?.id) ?? ticketed[0]
 
-  useShortcuts()
+  const isSettings = settings !== null
+  // What had the focus may have been closed.
+  useEffect(() => keepFocus(isSettings ? 'nav' : 'main'), [isSettings, panel, sidebar, terminal])
+
+  useLostRows()
+  const shortcuts = useShortcuts()
   useAppCommands([
-    {
-      id: 'palette',
-      title: 'Commands and chats',
-      keys: '⌘K',
-      hidden: true,
-      overDialog: true,
-      run: () => showPalette('commands'),
-    },
+    { id: 'palette', run: () => showPalette('commands') },
     {
       id: 'sidebar',
       title: sidebar ? 'Hide the sidebar' : 'Show the sidebar',
-      keys: '⌘B',
       run: () => setSidebar(!sidebar),
     },
-    { id: 'overview', title: 'Overview', keys: '⌘⇧D', overDialog: true, run: showOverview },
-    { id: 'back', title: 'Back', keys: '⌘[', run: () => go('back') },
-    { id: 'forward', title: 'Forward', keys: '⌘]', run: () => go('forward') },
-    { id: 'settings', title: 'Settings', keys: '⌘,', run: () => setSettings('codex') },
-    ...(place
-      ? [
-          {
-            id: 'new-thread',
-            title: 'New chat',
-            keys: '⌘N',
-            overDialog: true,
-            run: () => void createThread(place.projectId),
-          },
-        ]
-      : []),
-    { id: 'new-scratch', title: 'New scratch chat', run: () => void createThread(null) },
-    ...(anyProject
-      ? [
-          {
-            id: 'tickets',
-            title: 'Start from a ticket',
-            keys: '⌘⇧N',
-            overDialog: true,
-            run: () => showPalette('tickets'),
-          },
-        ]
-      : []),
-    { id: 'add-project', title: 'Add project', run: () => void addProject() },
-    {
-      id: 'shortcuts',
-      title: 'Keyboard shortcuts',
-      keys: '⌘⇧?',
-      overDialog: true,
-      run: () => showPalette('shortcuts'),
-    },
-    { id: 'search-chats', title: 'Search all chats', keys: '⌘⇧K', overDialog: true, run: () => showPalette('search') },
+    { id: 'overview', run: showOverview },
+    { id: 'back', run: () => go('back') },
+    { id: 'forward', run: () => go('forward') },
+    { id: 'next-area', run: () => goToArea(1) },
+    { id: 'previous-area', run: () => goToArea(-1) },
+    { id: 'context-menu', when: hasMenuFocus, run: openMenu },
+    { id: 'settings', run: () => setSettings('codex') },
+    ...(place ? [{ id: 'new-thread' as const, run: () => void createThread(place.projectId) }] : []),
+    { id: 'new-scratch', run: () => void createThread(null) },
+    ...(anyProject ? [{ id: 'tickets' as const, run: () => showPalette('tickets') }] : []),
+    { id: 'add-project', run: () => void addProject() },
+    { id: 'shortcuts', run: () => showPalette('shortcuts') },
+    { id: 'search-chats', run: () => showPalette('search') },
     {
       id: 'next-needing',
-      title: 'Next chat that needs you',
-      keys: '⌘⇧A',
-      overDialog: true,
       run: () => openThread(nextNeeding(AsyncResult.isSuccess(workspace) ? workspace.value.threads : [], opened)),
     },
     {
       id: 'next-chat',
-      title: 'Next chat',
-      keys: '⌘⌥↓',
-      overDialog: true,
       run: () => openThread(neighbour(inOrder(groups), opened, 1)?.id),
     },
     {
       id: 'previous-chat',
-      title: 'Previous chat',
-      keys: '⌘⌥↑',
-      overDialog: true,
       run: () => openThread(neighbour(inOrder(groups), opened, -1)?.id),
     },
-    ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((nth) => ({
-      id: `chat-${nth}`,
-      title: `Chat ${nth}`,
-      keys: `⌘${nth}`,
-      overDialog: true,
-      hidden: true,
+    ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((nth) => ({
+      id: `chat-${nth}` as const,
       run: () => openThread(inOrder(groups)[nth - 1]?.id),
     })),
     ...(openedThread
       ? [
           {
-            id: 'pin',
+            id: 'pin' as const,
             title: openedThread.pinned ? 'Unpin this chat' : 'Pin this chat',
             run: () => pinThread(openedThread.id, !openedThread.pinned),
           },
           {
-            id: 'archive',
+            id: 'archive' as const,
             title: openedThread.archived ? 'Bring this chat back' : 'Archive this chat',
             run: () => archiveThread(openedThread.id, !openedThread.archived),
           },
-          { id: 'export', title: 'Export this chat', run: () => setExported(openedThread.id) },
+          { id: 'export' as const, run: () => setExported(openedThread.id) },
         ]
       : []),
   ])
@@ -326,10 +290,12 @@ export const App = () => {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className={`min-h-0 flex-1 ${terminal && tall && settings === null && place ? 'hidden' : 'flex'}`}>
           <main
+            data-area
+            onKeyDown={walkRows}
             className={`flex min-w-0 flex-1 flex-col ${panel !== null && settings === null && place ? (wide ? 'hidden' : 'max-[1100px]:hidden') : ''}`}
           >
             {settings !== null ? (
-              <Settings section={settings} accounts={accounts} grants={grants} call={call} />
+              <Settings section={settings} accounts={accounts} grants={grants} shortcuts={shortcuts} call={call} />
             ) : thread && rival ? (
               <CompareView sides={[thread, rival]} threads={threads} />
             ) : thread ? (
@@ -395,7 +361,7 @@ export const App = () => {
           onClose={() => setTicketing(false)}
         />
       )}
-      {helping && <Shortcuts onClose={() => setHelping(false)} />}
+      {helping && <Shortcuts onChange={() => setSettings('shortcuts')} onClose={() => setHelping(false)} />}
       {searching && (
         <ChatSearch
           onOpen={(threadId: ThreadId, itemId: ItemId) => {

@@ -177,6 +177,7 @@ export const FileTree = (props: {
   return (
     <div
       ref={tree}
+      data-start
       role="tree"
       aria-label="Files"
       aria-activedescendant={isThere ? `${id}-${at}` : undefined}
@@ -222,7 +223,7 @@ export const FileTree = (props: {
               {naming?._tag === 'Rename' && naming.path === path ? (
                 field(name)
               ) : (
-                <span className={`truncate ${ignored ? 'text-muted opacity-60' : ''}`}>{name}</span>
+                <span className={`truncate ${ignored ? 'text-muted' : ''}`}>{name}</span>
               )}
             </div>
             {naming?._tag === 'New' && naming.folder === path && newRow(level + 1)}

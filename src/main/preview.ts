@@ -9,10 +9,9 @@ import {
   shell,
   type WebContentsView,
 } from 'electron'
+import { isForPage, type Shortcuts } from '../shared/commands.ts'
 import {
   isLocalPage,
-  isShortcut,
-  type KeyPress,
   type PickedElement,
   type PreviewAction,
   type PreviewPlace,
@@ -22,6 +21,7 @@ import {
   VIEWPORTS,
   withProblem,
 } from '../shared/preview.ts'
+import { isShortcut, type KeyPress } from '../shared/shortcuts.ts'
 import { describeElement } from './describeElement.ts'
 import { ABORTED, makeLocalPage, NOTHING_LISTENS } from './localPage.ts'
 
@@ -68,13 +68,14 @@ interface Page {
 export const makePreview = (app: {
   readonly window: () => BrowserWindow | null
   readonly isOurs: (event: IpcMainInvokeEvent) => boolean
+  /** Of the app's commands, also while the page has the focus. */
+  readonly shortcuts: () => Shortcuts
 }) => {
   let current: Page | null = null
   let place: PreviewPlace | null = null
   /** Whether nothing of the window is over it. */
   let uncovered = false
   let state: PreviewState | null = null
-  let shortcuts: ReadonlyArray<string> = []
   let retry: ReturnType<typeof setTimeout> | undefined
   let news: ReturnType<typeof setTimeout> | undefined
   let stopPicking: (() => void) | null = null
@@ -149,8 +150,8 @@ export const makePreview = (app: {
     }
     if (input.key === 'Escape' && stopPicking) stopPicking()
     // The menu's own ⌘R would reload the whole window.
-    else if (isShortcut(press, ['⌘R'])) reload()
-    else if (isShortcut(press, shortcuts)) {
+    else if (['⌘R', app.shortcuts()['reload-preview']].some((keys) => isShortcut(press, keys))) reload()
+    else if (isForPage(press, app.shortcuts())) {
       // What it opens needs the keyboard.
       window.webContents.focus()
       window.webContents.send('preview-key', press)
@@ -233,10 +234,9 @@ export const makePreview = (app: {
     closed.view.webContents.close()
   }
 
-  const open = (visit: string, url: string, keys: ReadonlyArray<string>) => {
+  const open = (visit: string, url: string) => {
     const window = app.window()
     if (!window || !isLocalPage(url)) return
-    shortcuts = keys
     clearTimeout(retry)
     const before = state
     state = {
@@ -377,8 +377,8 @@ export const makePreview = (app: {
     close,
   }
 
-  ipcMain.handle('preview-open', (event, visit: string, url: string, keys: ReadonlyArray<string>) => {
-    if (app.isOurs(event)) open(visit, url, keys)
+  ipcMain.handle('preview-open', (event, visit: string, url: string) => {
+    if (app.isOurs(event)) open(visit, url)
   })
   ipcMain.handle('preview-place', (event, next: PreviewPlace) => {
     if (!app.isOurs(event) || !Object.hasOwn(VIEWPORTS, next.viewport)) return

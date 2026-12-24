@@ -88,7 +88,7 @@ const Said = (props: {
     )}
     {/* In the margin, where it is in nobody's way. No further, or a narrow window would scroll sideways. */}
     {props.text !== '' && (
-      <span className="absolute top-0 -right-5 flex flex-col opacity-60 hover:opacity-100 has-focus-visible:opacity-100">
+      <span className="absolute top-0 -right-5 flex flex-col opacity-75 hover:opacity-100 has-focus-visible:opacity-100">
         <CopyButton label="Copy text" text={props.text} />
         {props.from && <PassOn from={props.from} text={props.text} />}
       </span>

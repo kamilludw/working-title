@@ -4,6 +4,7 @@ import { type KeyboardEvent, useEffect, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { SearchMatch, SearchOptions } from '../../shared/rpc/files.ts'
 import { messageOf } from '../call.ts'
+import { withKeys } from '../commands.ts'
 import { Icon, IconButton, type IconName } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
 import { replacingAtom } from './replacing.ts'
@@ -35,7 +36,7 @@ export const SearchBox = () => {
         ref={input}
         aria-label="Search in files"
         placeholder="Search"
-        title="Search in files ⌘⇧F"
+        title={withKeys('Search in files', 'search-files')}
         className="min-w-0 flex-1 bg-transparent px-1.5 py-1 text-[13px]"
         // The box around it shows the focus.
         style={{ outline: 'none' }}
@@ -62,7 +63,7 @@ export const SearchBox = () => {
         <IconButton
           icon="replace"
           label="Replace"
-          title="Replace ⌘⇧H"
+          title={withKeys('Replace', 'replace-in-files')}
           aria-pressed={replacing}
           onClick={() => setReplacing(!replacing)}
         />

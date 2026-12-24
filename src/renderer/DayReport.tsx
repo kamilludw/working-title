@@ -212,6 +212,6 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
 /** What the user did on a day, for a stand-up or a time sheet. */
 export const DayReport = (props: { readonly onOpen: (id: ThreadId) => void }) => {
   const [open, setOpen] = useState(false)
-  useAppCommands([{ id: 'day-report', title: 'What I did', run: () => setOpen(true) }])
+  useAppCommands([{ id: 'day-report', run: () => setOpen(true) }])
   return open && <Sheet onOpen={props.onOpen} onClose={() => setOpen(false)} />
 }

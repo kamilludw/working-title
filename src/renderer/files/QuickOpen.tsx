@@ -122,9 +122,9 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
     setPanel('files')
   }
   useAppCommands([
-    { id: 'open-file', title: 'Open file', keys: '⌘P', run: () => setQuick('') },
-    { id: 'search-files', title: 'Search in files', keys: '⌘⇧F', run: () => searchFiles(false) },
-    { id: 'replace-in-files', title: 'Replace in files', keys: '⌘⇧H', run: () => searchFiles(true) },
+    { id: 'open-file', run: () => setQuick('') },
+    { id: 'search-files', run: () => searchFiles(false) },
+    { id: 'replace-in-files', run: () => searchFiles(true) },
   ])
   if (quick === null && choosing === null) return null
   const close = () => {

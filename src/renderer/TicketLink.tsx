@@ -79,8 +79,8 @@ export const TicketCommands = () => {
     ticket === null
       ? []
       : [
-          { id: 'open-ticket', title: 'Open the ticket', run: () => void window.open(ticket.url) },
-          { id: 'copy-ticket', title: 'Copy the ticket’s key', run: () => void window.bridge.copy(ticket.key) },
+          { id: 'open-ticket', run: () => void window.open(ticket.url) },
+          { id: 'copy-ticket', run: () => void window.bridge.copy(ticket.key) },
         ],
   )
   return null

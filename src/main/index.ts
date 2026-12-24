@@ -25,12 +25,14 @@ import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
 import type { Bridge, RemovedWorktree } from '../preload/index.ts'
 import type { PageRequest } from '../shared/agentPage.ts'
 import type { Appearance } from '../shared/appearance.ts'
+import { type Shortcuts, shortcutsWith } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
 import type { ToMain } from '../shared/host.ts'
 import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
+import { acceleratorOf } from '../shared/shortcuts.ts'
 import { makeAgentPages } from './agentPages.ts'
 import { makeAttention } from './attention.ts'
 import { type GitQuestion, wordsFor } from './gitQuestions.ts'
@@ -134,7 +136,16 @@ const isFrom = (event: IpcMainEvent | IpcMainInvokeEvent, window: BrowserWindow 
   event.senderFrame.url.startsWith(page)
 const isOurs = (event: IpcMainEvent | IpcMainInvokeEvent) => isFrom(event, window, PAGE)
 
-const preview = makePreview({ window: () => window, isOurs })
+/** The user's, as soon as the page has read them. */
+let shortcuts = shortcutsWith({})
+ipcMain.on('shortcuts', (event, next: Shortcuts) => {
+  if (!isOurs(event) || !Object.values(next).every((keys) => typeof keys === 'string')) return
+  const before = shortcuts.settings
+  shortcuts = next
+  // A menu that is made again closes when it is open.
+  if (before !== next.settings) addMenu()
+})
+const preview = makePreview({ window: () => window, isOurs, shortcuts: () => shortcuts })
 const agentPages = makeAgentPages((reply) => backend?.postMessage(reply))
 
 const serveRenderer = async (request: Request) => {
@@ -185,7 +196,10 @@ const showPage = (channel: 'open-folder' | 'open-settings' | 'open-thread', ...a
   else page?.send(channel, ...args)
 }
 const showSettings = () => showPage('open-settings')
-const SETTINGS = { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: showSettings }
+const settingsItem = (): MenuItemConstructorOptions => {
+  const accelerator = acceleratorOf(shortcuts.settings)
+  return { label: 'Settings…', click: showSettings, ...(accelerator !== null && { accelerator }) }
+}
 
 let waiting = 0
 /** On the Dock icon and the one in the menu bar. */
@@ -227,7 +241,7 @@ const addTray = () => {
         ...attention.menu(),
         { label: 'Open', click: showWindow },
         quickAsk.menuItem(),
-        SETTINGS,
+        settingsItem(),
         { type: 'separator' },
         {
           label: 'Close Window',
@@ -254,7 +268,7 @@ const addMenu = () =>
               submenu: [
                 { role: 'about' },
                 { type: 'separator' },
-                SETTINGS,
+                settingsItem(),
                 { type: 'separator' },
                 { role: 'services' },
                 { type: 'separator' },
@@ -270,7 +284,7 @@ const addMenu = () =>
         : [
             {
               label: 'File',
-              submenu: [SETTINGS, { type: 'separator' }, { role: 'quit' }],
+              submenu: [settingsItem(), { type: 'separator' }, { role: 'quit' }],
             } satisfies MenuItemConstructorOptions,
           ]),
       { role: 'editMenu' },
@@ -598,13 +612,24 @@ ipcMain.handle('open-folder', async (event, path: string) => {
   return (await shell.openPath(folder)) || null
 })
 
-ipcMain.handle('item-menu', (event, actions: ReadonlyArray<ItemAction>) => {
+/** In a page's own pixels. */
+interface Point {
+  readonly x: number
+  readonly y: number
+}
+const inWindow = ({ x, y }: Point, { webContents }: BrowserWindow) => ({
+  x: Math.round(x * webContents.getZoomFactor()),
+  y: Math.round(y * webContents.getZoomFactor()),
+})
+
+ipcMain.handle('item-menu', (event, actions: ReadonlyArray<ItemAction>, at: Point) => {
   const parent = window
   if (!isOurs(event) || !parent) return null
   return new Promise<ItemAction | null>((resolve) => {
     const items = actions.map((action) => ({ label: ITEM_ACTIONS[action], click: () => resolve(action) }))
     Menu.buildFromTemplate(items).popup({
       window: parent,
+      ...inWindow(at, parent),
       // Not at once: where the menu closes before the click is reported, that would lose the choice.
       callback: () => setTimeout(resolve, 100, null),
     })
@@ -627,7 +652,7 @@ export type FileAction = keyof typeof FILE_MENU
 /** What was clicked: `root` is the folder that holds everything, which can't be renamed or removed. */
 export type FileMenuOf = 'root' | 'folder' | 'file' | 'tab'
 
-ipcMain.handle('file-menu', (event, of: FileMenuOf) => {
+ipcMain.handle('file-menu', (event, of: FileMenuOf, at: Point) => {
   const parent = window
   if (!isOurs(event) || !parent) return null
   return new Promise<FileAction | null>((resolve) => {
@@ -643,7 +668,7 @@ ipcMain.handle('file-menu', (event, of: FileMenuOf) => {
       item('reveal'),
       ...(of === 'root' ? [] : [item('copyPath')]),
       ...(of === 'root' || of === 'tab' ? [] : [line, item('rename'), item('trash')]),
-    ]).popup({ window: parent, callback: () => setTimeout(resolve, 100, null) })
+    ]).popup({ window: parent, ...inWindow(at, parent), callback: () => setTimeout(resolve, 100, null) })
   })
 })
 

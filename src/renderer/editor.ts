@@ -179,6 +179,11 @@ export const editorShortcuts = NAMES.flatMap(([run, title]) => {
   const binding = KEYS.find((binding) => binding.run === run)
   return binding ? [{ id: title, title, keys: inSigns(binding) }] : []
 })
+/** What some keys do in the editor, or null. */
+export const editorUse = (keys: string) =>
+  KEYS.some((binding) => inSigns(binding) === keys)
+    ? `The editor uses ${keys}${editorShortcuts.find((one) => one.keys === keys)?.title.replace(/^/, ': ') ?? ''}.`
+    : null
 
 /** Folds what goes on below a line. */
 export const folding: Extension = [

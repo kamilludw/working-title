@@ -313,6 +313,7 @@ export const Composer = (props: {
           )}
           <textarea
             ref={input}
+            data-start
             aria-label="Message"
             aria-autocomplete="list"
             aria-controls={completions.length > 0 ? menu : undefined}

@@ -1,6 +1,7 @@
 import { assert, describe, it } from '@effect/vitest'
 import { askAboutElement, askAboutProblems } from '../src/renderer/preview/text.ts'
-import { isLocalPage, isShortcut, localAddress, portOf } from '../src/shared/preview.ts'
+import { isForPage, shortcutsWith } from '../src/shared/commands.ts'
+import { isLocalPage, localAddress, portOf } from '../src/shared/preview.ts'
 
 describe('local addresses', () => {
   it('reads what a user types and what servers print', () => {
@@ -53,15 +54,18 @@ describe('shortcuts pressed in the page', () => {
     ...Object.fromEntries(held.map((name) => [name, true])),
   })
   it('are those of the app, whatever character they make', () => {
-    const keys = ['⌘K', '⌘⇧G', '⌘⌥↓', '⌘,', '⌘1']
-    assert.isTrue(isShortcut(press('k', 'KeyK', ['metaKey']), keys))
-    assert.isTrue(isShortcut(press('G', 'KeyG', ['metaKey', 'shiftKey']), keys))
-    assert.isTrue(isShortcut(press('ArrowDown', 'ArrowDown', ['metaKey', 'altKey']), keys))
-    assert.isTrue(isShortcut(press(',', 'Comma', ['metaKey']), keys))
-    assert.isTrue(isShortcut(press('1', 'Digit1', ['metaKey']), keys))
-    assert.isFalse(isShortcut(press('k', 'KeyK', []), keys))
-    assert.isFalse(isShortcut(press('c', 'KeyC', ['metaKey']), keys))
-    assert.isFalse(isShortcut(press('K', 'KeyK', ['metaKey', 'shiftKey']), keys))
+    const keys = shortcutsWith({ sidebar: '⌘⇧Y' })
+    assert.isTrue(isForPage(press('k', 'KeyK', ['metaKey']), keys))
+    assert.isTrue(isForPage(press('G', 'KeyG', ['metaKey', 'shiftKey']), keys))
+    assert.isTrue(isForPage(press('ArrowDown', 'ArrowDown', ['metaKey', 'altKey']), keys))
+    assert.isTrue(isForPage(press(',', 'Comma', ['metaKey']), keys))
+    assert.isTrue(isForPage(press('1', 'Digit1', ['metaKey']), keys))
+    assert.isFalse(isForPage(press('k', 'KeyK', []), keys))
+    assert.isFalse(isForPage(press('c', 'KeyC', ['metaKey']), keys))
+    assert.isFalse(isForPage(press('B', 'KeyB', ['metaKey']), keys))
+    assert.isTrue(isForPage(press('Y', 'KeyY', ['metaKey', 'shiftKey']), keys))
+    // Only while a file is open.
+    assert.isFalse(isForPage(press('F2', 'F2', []), keys))
   })
 })
 
