@@ -264,7 +264,7 @@ export const WorktreeList = ({
 }
 
 /** Saves when the user leaves it, or on Enter. */
-const SavedInput = (props: {
+export const SavedInput = (props: {
   readonly label: string
   readonly placeholder: string
   readonly value: string

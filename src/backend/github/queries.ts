@@ -1,5 +1,12 @@
 import { Schema } from 'effect'
-import type { Check, MergeMethod, PullRequest, PullRequestInbox, PullRequestSummary } from '../../shared/pullRequest.ts'
+import type {
+  Check,
+  Comment,
+  MergeMethod,
+  PullRequest,
+  PullRequestInbox,
+  PullRequestSummary,
+} from '../../shared/pullRequest.ts'
 
 const CONTEXTS = `totalCount pageInfo { hasNextPage endCursor } nodes {
   __typename
@@ -19,12 +26,12 @@ const PULL_REQUEST = `fragment All on PullRequest {
     ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name }
   } } }
   latestOpinionatedReviews(first: 20) { nodes { author { login } state } }
-  reviews(last: 50) { nodes { id author { login } body state submittedAt } }
+  reviews(last: 50) { nodes { id author { __typename login } authorAssociation viewerDidAuthor body state submittedAt } }
   labels(first: 20) { nodes { name } }
-  comments(last: 50) { totalCount nodes { id author { login } body createdAt isMinimized } }
+  comments(last: 50) { totalCount nodes { id author { __typename login } authorAssociation viewerDidAuthor body createdAt isMinimized } }
   reviewThreads(last: 100) { nodes {
     id isResolved isOutdated path line originalLine viewerCanReply viewerCanResolve
-    comments(first: 30) { nodes { id author { login } body createdAt diffHunk } }
+    comments(first: 30) { nodes { id author { __typename login } authorAssociation viewerDidAuthor body createdAt diffHunk } }
   } }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { ${CONTEXTS} } } } } }
 }`
@@ -101,6 +108,14 @@ const { Array: List, Boolean: Flag, Int, NullOr, String: Text, Struct } = Schema
 const nodes = <A>(node: Schema.Decoder<A>) => Struct({ nodes: List(NullOr(node)) })
 /** Null for an account that was deleted. */
 const Author = NullOr(Struct({ login: Text }))
+/** Who wrote a comment. Whoever it isn't known of is a stranger. */
+const Written = Struct({
+  id: Text,
+  body: Text,
+  author: NullOr(Struct({ login: Text, __typename: Schema.optional(Text) })),
+  authorAssociation: Schema.optional(Text),
+  viewerDidAuthor: Schema.optional(Flag),
+})
 
 const CheckRun = Struct({
   __typename: Schema.Literal('CheckRun'),
@@ -171,11 +186,11 @@ const RawPullRequest = Struct({
     ),
   ),
   latestOpinionatedReviews: NullOr(nodes(Struct({ author: Author, state: Text }))),
-  reviews: NullOr(nodes(Struct({ id: Text, author: Author, body: Text, state: Text, submittedAt: NullOr(Text) }))),
+  reviews: NullOr(nodes(Struct({ ...Written.fields, state: Text, submittedAt: NullOr(Text) }))),
   labels: NullOr(nodes(Struct({ name: Text }))),
   comments: Struct({
     totalCount: Int,
-    nodes: List(NullOr(Struct({ id: Text, author: Author, body: Text, createdAt: Text, isMinimized: Flag }))),
+    nodes: List(NullOr(Struct({ ...Written.fields, createdAt: Text, isMinimized: Flag }))),
   }),
   reviewThreads: nodes(
     Struct({
@@ -187,7 +202,7 @@ const RawPullRequest = Struct({
       originalLine: NullOr(Int),
       viewerCanReply: Flag,
       viewerCanResolve: Flag,
-      comments: nodes(Struct({ id: Text, author: Author, body: Text, createdAt: Text, diffHunk: Text })),
+      comments: nodes(Struct({ ...Written.fields, createdAt: Text, diffHunk: Text })),
     }),
   ),
   commits: Commits,
@@ -236,12 +251,25 @@ export const briefsIn = ({ repository }: typeof ByBranches.Type): ReadonlyArray<
 const present = <A>(list: { readonly nodes: ReadonlyArray<A | null> } | null) =>
   (list?.nodes ?? []).filter((node) => node !== null)
 const nameOf = (author: typeof Author.Type) => author?.login ?? 'ghost'
+const TEAM = ['OWNER', 'MEMBER', 'COLLABORATOR']
+const commentOf = (raw: typeof Written.Type, at: string): Comment => ({
+  id: raw.id,
+  author: nameOf(raw.author),
+  body: raw.body,
+  at: Date.parse(at),
+  from: raw.viewerDidAuthor
+    ? 'user'
+    : raw.author?.__typename === 'User' && TEAM.includes(raw.authorAssociation ?? '')
+      ? 'team'
+      : 'other',
+})
 /** Links are opened in the user's browser. */
 const webLink = (url: string | null) => (url !== null && /^https?:\/\//.test(url) ? url : null)
 
 const PASSED = ['SUCCESS']
 const SKIPPED = ['SKIPPED', 'NEUTRAL']
-const FAILED = ['ERROR', 'FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']
+const BROKEN = ['ERROR', 'FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE']
+const FAILED = [...BROKEN, 'CANCELLED', 'ACTION_REQUIRED']
 const checkState = (outcome: string | null): Check['state'] => {
   if (outcome === null) return 'running'
   if (PASSED.includes(outcome)) return 'passed'
@@ -267,6 +295,7 @@ const toCheck = (raw: RawCheck): Check => {
       startedAt: Date.parse(raw.createdAt),
       completedAt: null,
       url: webLink(raw.targetUrl),
+      isFixable: BROKEN.includes(raw.state),
       action: null,
     }
   const run = raw.checkSuite?.workflowRun
@@ -278,6 +307,7 @@ const toCheck = (raw: RawCheck): Check => {
     startedAt: raw.startedAt === null ? null : Date.parse(raw.startedAt),
     completedAt: raw.completedAt === null || !isDone ? null : Date.parse(raw.completedAt),
     url: webLink(raw.detailsUrl),
+    isFixable: isDone && BROKEN.includes(raw.conclusion ?? ''),
     action:
       run && raw.checkSuite?.app?.slug === 'github-actions' ? { jobId: raw.databaseId, runId: run.databaseId } : null,
   }
@@ -396,38 +426,19 @@ export const toPullRequest = (
           .filter((line) => !line.startsWith('@@'))
           .slice(-CODE_LINES)
           .join('\n'),
-        comments: present(thread.comments).map(({ author, body, createdAt, id }) => ({
-          id,
-          author: nameOf(author),
-          body,
-          at: Date.parse(createdAt),
-        })),
+        comments: present(thread.comments).map((comment) => commentOf(comment, comment.createdAt)),
         canReply: thread.viewerCanReply,
         canResolve: thread.viewerCanResolve,
       })),
     comments: [
       ...comments
         .filter(({ isMinimized }) => !isMinimized)
-        .map(({ author, body, createdAt, id }) => ({
-          id,
-          author: nameOf(author),
-          body,
-          at: Date.parse(createdAt),
-          verdict: null,
-        })),
-      ...present(raw.reviews).flatMap(({ author, body, id, state, submittedAt }) =>
+        .map((comment) => ({ ...commentOf(comment, comment.createdAt), verdict: null })),
+      ...present(raw.reviews).flatMap((review) =>
         // One without a date is the user's own and not sent yet.
-        body.trim() === '' || submittedAt === null
+        review.body.trim() === '' || review.submittedAt === null
           ? []
-          : [
-              {
-                id,
-                author: nameOf(author),
-                body,
-                at: Date.parse(submittedAt),
-                verdict: VERDICT[state] ?? ('commented' as const),
-              },
-            ],
+          : [{ ...commentOf(review, review.submittedAt), verdict: VERDICT[review.state] ?? ('commented' as const) }],
       ),
     ].sort((a, b) => a.at - b.at),
     olderComments: raw.comments.totalCount - comments.length,

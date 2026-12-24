@@ -18,11 +18,13 @@ const lineFor = ({ content, status }: Item): string | null => {
   const outcome = status === 'completed' ? '' : ` (${status})`
   switch (content._tag) {
     case 'UserMessage':
-      return `User: ${[content.text, content.images && `[images: ${content.images.length}, not included]`].filter(Boolean).join('\n')}`
+      return `${content.by === undefined ? 'User' : 'The app'}: ${[content.text, content.images && `[images: ${content.images.length}, not included]`].filter(Boolean).join('\n')}`
     case 'AgentMessage':
       return content.text && `Agent: ${content.text}`
     case 'Command':
       return `Agent ran${outcome}: ${content.command}`
+    case 'Check':
+      return `The app checked with ${content.command}: ${status === 'completed' ? 'passed' : status}`
     case 'FileChange':
       return `Agent changed${outcome}: ${content.changes.map(({ path }) => path).join(', ')}`
     case 'Tool':

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect, Layer, Queue, Stream } from 'effect'
@@ -20,7 +20,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `ask` has questions, `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
- * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `nearly` uses up most of the plan. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
+ * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say.
  */
 const HOUR = 3_600_000
@@ -207,6 +207,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                 )
                 return
               default:
+                if (message.endsWith('Fix what it found.')) appendFileSync(join(cwd, 'fixes.txt'), 'one\n')
                 yield* finish(`${resume === null ? 'Echo' : 'Resumed echo'}: ${text}`)
             }
           }),

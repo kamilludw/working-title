@@ -20,6 +20,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
     case 'Proposal':
       return { ...content, text: content.text + delta }
     case 'Command':
+    case 'Check':
     case 'Tool':
       return { ...content, output: clip(content.output + delta) }
     case 'FileChange':
@@ -33,6 +34,7 @@ const append = (content: ItemContent, delta: string): ItemContent => {
 
 /** A finished command may omit the output that was already streamed, so an empty one never erases it. */
 const merge = (previous: Item | undefined, next: Item): Item => {
+  if (next.content._tag === 'Check') return { ...next, content: { ...next.content, output: clip(next.content.output) } }
   if (next.content._tag !== 'Command') return next
   const streamed = previous?.content._tag === 'Command' ? previous.content.output : ''
   return { ...next, content: { ...next.content, output: clip(next.content.output || streamed) } }

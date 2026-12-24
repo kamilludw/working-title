@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Cause } from 'effect'
 import { AsyncResult, type Atom } from 'effect/reactivity'
 import { useEffect, useRef } from 'react'
-import { backOff } from './pullRequests.ts'
+import { backOff } from '../shared/pullRequestPace.ts'
 
 type Failure = { readonly _tag: string; readonly message: string }
 

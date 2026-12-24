@@ -79,6 +79,19 @@ Thanks
     assert.include(text, '- Ran `cat a.ts`\n\n  ````text\n  one\n  ```\n  two\n  ````\n\n- Used')
     assert.include(text, '  ```diff\n  -1\n  +2\n  ```')
   })
+  it('tells what the app sent and checked from what the user said', () => {
+    const items = [
+      item({ _tag: 'Check', command: 'make test', output: 'broken' }, 'failed'),
+      item({ _tag: 'UserMessage', text: 'Fix it', by: 'check' }),
+      item({ _tag: 'Check', command: 'make test', output: '' }),
+    ]
+    const text = toMarkdown({ title: 'x', items }, { full: false })
+    assert.notInclude(text, '## You')
+    assert.include(text, 'Checked with `make test` (failed)')
+    assert.include(text, 'Sent the failed check to the agent')
+    assert.include(text, 'Checked with `make test` (passed)')
+    assert.include(toMarkdown({ title: 'x', items }, { full: true }), 'Fix it')
+  })
   it('has plans and answers, but never a secret one', () => {
     const question = { options: [], many: false, open: true }
     const answers = answeredItem(

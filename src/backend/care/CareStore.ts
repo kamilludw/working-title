@@ -1,0 +1,80 @@
+import { Effect, Schema, Stream, SubscriptionRef } from 'effect'
+import { SqlClient } from 'effect/sql'
+import { ProjectId, ThreadId } from '../../shared/domain.ts'
+import type { Care } from '../../shared/rpc/care.ts'
+
+const LookedAfter = Schema.Struct({
+  number: Schema.Int,
+  /** When the user switched it on. Null while it is off: what was seen stays seen. */
+  since: Schema.NullOr(Schema.Number),
+  /** What the agent or the user has been told, as `nextStep` names it. */
+  seen: Schema.Array(Schema.String),
+})
+export type LookedAfter = typeof LookedAfter.Type
+
+const Row = Schema.Struct({
+  threadId: ThreadId,
+  /** When the user switched it on. */
+  fixingSince: Schema.NullOr(Schema.Number),
+  pullRequest: Schema.NullOr(Schema.fromJsonString(LookedAfter)),
+})
+type Row = typeof Row.Type
+const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row))
+const encodeRow = Schema.encodeEffect(Row)
+const decodeCommands = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ id: ProjectId, checkCommand: Schema.String })),
+)
+
+/** What the user switched on, kept in the database. */
+export const makeCareStore = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const rows = yield* sql`SELECT * FROM care`.pipe(Effect.flatMap(decodeRows), Effect.orDie)
+  const projects = yield* sql`SELECT id, checkCommand FROM projects WHERE checkCommand IS NOT NULL`.pipe(
+    Effect.flatMap(decodeCommands),
+    Effect.orDie,
+  )
+  const all = yield* SubscriptionRef.make({
+    commands: new Map(projects.map(({ checkCommand, id }) => [id, checkCommand])),
+    rows: new Map(rows.map((row) => [row.threadId, row])),
+  })
+  const of = (threadId: ThreadId): Row =>
+    SubscriptionRef.getUnsafe(all).rows.get(threadId) ?? { threadId, fixingSince: null, pullRequest: null }
+
+  return {
+    changes: SubscriptionRef.changes(all).pipe(
+      Stream.map(
+        ({ commands, rows }): Care => ({
+          commands: Object.fromEntries(commands),
+          threads: Object.fromEntries(
+            [...rows].map(([id, { fixingSince, pullRequest }]) => [
+              id,
+              { fixing: fixingSince !== null, pullRequest: pullRequest?.since == null ? null : pullRequest.number },
+            ]),
+          ),
+        }),
+      ),
+    ),
+    of,
+    lookedAfter: () =>
+      [...SubscriptionRef.getUnsafe(all).rows.values()].filter((row) => row.pullRequest?.since != null),
+    commandOf: (id: ProjectId) => SubscriptionRef.getUnsafe(all).commands.get(id) ?? null,
+    setCommand: Effect.fnUntraced(function* (id: ProjectId, command: string | null) {
+      yield* sql`UPDATE projects SET checkCommand = ${command} WHERE id = ${id}`.pipe(Effect.orDie)
+      yield* SubscriptionRef.update(all, ({ commands, rows }) => {
+        const others = [...commands].filter(([other]) => other !== id)
+        return { rows, commands: new Map(command === null ? others : [...others, [id, command]]) }
+      })
+    }),
+    save: Effect.fnUntraced(function* (threadId: ThreadId, patch: Partial<Omit<Row, 'threadId'>>) {
+      const row = { ...of(threadId), ...patch }
+      const encoded = yield* Effect.orDie(encodeRow(row))
+      yield* sql`INSERT INTO care ${sql.insert(encoded)}
+        ON CONFLICT (threadId) DO UPDATE SET ${sql.update(encoded, ['threadId'])}`.pipe(Effect.orDie)
+      yield* SubscriptionRef.update(all, ({ commands, rows }) => ({
+        commands,
+        rows: new Map(rows).set(threadId, row),
+      }))
+    }),
+  }
+})
+export type CareStore = Effect.Success<typeof makeCareStore>

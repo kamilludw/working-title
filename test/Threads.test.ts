@@ -225,6 +225,9 @@ const withoutStart = (db: DatabaseSync) =>
 const withoutUsage = (db: DatabaseSync) =>
   db.exec('DROP TABLE token_usage; DROP TABLE token_totals; ALTER TABLE projects DROP COLUMN allowed')
 
+/** The same for migration 17. */
+const withoutCare = (db: DatabaseSync) => db.exec('DROP TABLE care; ALTER TABLE projects DROP COLUMN checkCommand')
+
 describe('Threads', () => {
   it.live('rejects bad input with a message', () =>
     Effect.gen(function* () {
@@ -525,6 +528,7 @@ describe('Threads', () => {
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
       withoutUsage(old)
+      withoutCare(old)
       withoutStart(old)
       withoutSearch(old)
       old.exec("DELETE FROM effect_sql_migrations WHERE migration_id > 1; UPDATE threads SET providerThreadId = 'old'")
@@ -1113,6 +1117,7 @@ describe('Threads', () => {
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
       old.exec('ALTER TABLE projects DROP COLUMN setup')
       withoutUsage(old)
+      withoutCare(old)
       withoutStart(old)
       for (const column of ['pinned', 'archived', 'unread']) old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       withoutSearch(old)

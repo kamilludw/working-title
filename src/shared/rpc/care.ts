@@ -1,0 +1,32 @@
+import { Schema } from 'effect'
+import { Rpc, RpcGroup } from 'effect/rpc'
+import { ProjectId, ThreadId } from '../domain.ts'
+import { Rejected } from '../rejected.ts'
+
+/** What the app does by itself after an agent's turn. All of it is off until the user switches it on. */
+export const Care = Schema.Struct({
+  /** By project: the command that checks its work. */
+  commands: Schema.Record(Schema.String, Schema.String),
+  /** By thread, for those that something was ever switched on for. */
+  threads: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      /** Whether its agent gets checks that fail. */
+      fixing: Schema.Boolean,
+      /** The number of the pull request that is looked after. */
+      pullRequest: Schema.NullOr(Schema.Int),
+    }),
+  ),
+})
+export type Care = typeof Care.Type
+
+export const CareRpc = RpcGroup.make(
+  Rpc.make('WatchCare', { success: Care, stream: true }),
+  /** An empty command means no checks. */
+  Rpc.make('SetCheckCommand', { payload: { projectId: ProjectId, command: Schema.String }, error: Rejected }),
+  /** A check that has just failed goes to the agent at once. */
+  Rpc.make('SetFixing', { payload: { threadId: ThreadId, on: Schema.Boolean }, error: Rejected }),
+  Rpc.make('StopCheck', { payload: { threadId: ThreadId } }),
+  /** Looks after a pull request of the thread's branch until it is merged or closed. Null ends that. */
+  Rpc.make('LookAfter', { payload: { threadId: ThreadId, pullRequest: Schema.NullOr(Schema.Int) }, error: Rejected }),
+)

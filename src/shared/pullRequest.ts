@@ -21,6 +21,8 @@ export const Check = Schema.Struct({
   startedAt: Schema.NullOr(Time),
   completedAt: Schema.NullOr(Time),
   url: Schema.NullOr(Schema.String),
+  /** Whether it failed because of what it checked: it wasn't cancelled, and doesn't wait for somebody. */
+  isFixable: Schema.Boolean,
   /** Null when something else than GitHub Actions ran it: then there is no log, and no running it again. */
   action: Schema.NullOr(Schema.Struct({ jobId: Schema.Int, runId: Schema.Int })),
 })
@@ -31,6 +33,8 @@ export const Comment = Schema.Struct({
   author: Schema.String,
   body: Schema.String,
   at: Time,
+  /** `team`: people who can change the repo, or are in its organisation. `other`: everybody else, and bots. */
+  from: Schema.Literals(['user', 'team', 'other']),
 })
 export type Comment = typeof Comment.Type
 

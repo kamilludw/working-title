@@ -263,11 +263,26 @@ export const PlanStep = Schema.Struct({
 })
 export type PlanStep = typeof PlanStep.Type
 
+/** What the app itself sends an agent a message about, when the user switched that on. */
+export const Errand = Schema.Literals(['check', 'pullRequest'])
+export type Errand = typeof Errand.Type
+export const ERRANDS: Record<Errand, string> = {
+  check: 'Sent the failed check to the agent',
+  pullRequest: 'Sent what is new on the pull request to the agent',
+}
+
 export const ItemContent = Schema.Union([
-  Schema.TaggedStruct('UserMessage', { text: Schema.String, images: Schema.optionalKey(Schema.Array(ImageId)) }),
+  Schema.TaggedStruct('UserMessage', {
+    text: Schema.String,
+    images: Schema.optionalKey(Schema.Array(ImageId)),
+    /** Not there when the user sent it. */
+    by: Schema.optionalKey(Errand),
+  }),
   Schema.TaggedStruct('AgentMessage', { text: Schema.String }),
   Schema.TaggedStruct('Reasoning', { text: Schema.String }),
   Schema.TaggedStruct('Command', { command: Schema.String, output: Schema.String }),
+  /** The project's check command, which the app ran after a turn. `completed` when it passed. */
+  Schema.TaggedStruct('Check', { command: Schema.String, output: Schema.String }),
   Schema.TaggedStruct('FileChange', { changes: Schema.Array(FileChange) }),
   Schema.TaggedStruct('Tool', { name: Schema.String, input: Schema.String, output: Schema.String }),
   /** Runs for as long as its turn. */
@@ -285,7 +300,12 @@ export const ItemContent = Schema.Union([
   Schema.TaggedStruct('Answers', {
     answers: Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.NullOr(Schema.String) })),
   }),
-  Schema.TaggedStruct('Notice', { text: Schema.String, obstacle: Schema.optionalKey(Obstacle) }),
+  Schema.TaggedStruct('Notice', {
+    text: Schema.String,
+    obstacle: Schema.optionalKey(Obstacle),
+    /** Set when the user should also hear about it elsewhere. */
+    news: Schema.optionalKey(Schema.Literal(true)),
+  }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {
     to: Schema.NullOr(Schema.String),

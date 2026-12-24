@@ -3,6 +3,7 @@ import { Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { Place, ThreadId } from '../shared/domain.ts'
+import { failureAsText, inCodeBlock } from '../shared/failure.ts'
 import type { Command, Terminal, TerminalId } from '../shared/rpc/terminal.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { useOpenPreview } from './preview/state.ts'
@@ -16,7 +17,6 @@ import {
   useRun,
   useToggleTerminal,
 } from './terminal/state.ts'
-import { failureAsText, inCodeBlock } from './terminal/text.ts'
 import { type TerminalView, viewOf } from './terminal/view.ts'
 import { draftAtom, terminalTallAtom } from './ui.ts'
 

@@ -59,8 +59,10 @@ export const notification = (thread: Thread, { approvals, items }: Transcript, s
     const isAnswerable = options.includes('accept') && options.includes('decline')
     return { ...about, body: question, approvalId: isAnswerable ? id : null }
   }
-  const reply = items.findLast(({ content }) => content._tag === 'AgentMessage')?.content
-  const said = reply?._tag === 'AgentMessage' ? lastWords(reply.text) : ''
+  const last = items.findLast(
+    ({ content }) => content._tag === 'AgentMessage' || (content._tag === 'Notice' && content.news),
+  )?.content
+  const said = last?._tag === 'AgentMessage' ? lastWords(last.text) : last?._tag === 'Notice' ? last.text : ''
   return { ...about, body: state._tag === 'Failed' ? state.reason : said || 'Finished.', approvalId: null }
 }
 

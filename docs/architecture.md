@@ -50,7 +50,7 @@ flowchart LR
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
-- Tables: `accounts`, `grants`, `projects` (setup command and branch names for new worktrees), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`), `schedules`, `templates`, `pairs` (the two chats of Ask both), `token_usage` (per turn and account; stays when the thread is deleted) and `token_totals` (the last running total of each conversation). Images of messages are files next to it, in `images/<thread>/`.
+- Tables: `accounts`, `grants`, `projects` (setup command and branch names for new worktrees, check command), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`), `schedules`, `templates`, `pairs` (the two chats of Ask both), `care` (what is switched on per chat, and what it was told of its pull request), `token_usage` (per turn and account; stays when the thread is deleted) and `token_totals` (the last running total of each conversation). Images of messages are files next to it, in `images/<thread>/`.
 - The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
 - Before a migration the database is copied to `data.db.<last migration>`; the newest three stay (`src/backend/backup.ts`).
 - Main keeps what it needs before the backend is there (window place, zoom, theme) in `window.json`.
@@ -65,6 +65,10 @@ flowchart LR
 - Checkpoint per message (`src/backend/git/checkpoints.ts`): a copy of the index as `GIT_INDEX_FILE` → `write-tree` → `commit-tree` → `refs/hearthside/<thread>/<message>`. The user's index, branch and hooks are never touched. New files over 10 MB are left out.
 - Undo puts the files back, after showing what it would change, and is itself undoable. The conversation stays, and the agent is told with the next message.
 - Diffs come from git and are shown with CodeMirror (ADR 32).
+
+## Checks and care for pull requests
+- `Threads.finished` says when a chat has nothing more to do after a good end. `src/backend/care/` then runs the project's check if files differ from the checkpoint of the first message since the chat was idle, in the user's shell as the setup command.
+- Pull requests are read with the panel's own query and intervals, but only while the chat is idle without queued messages (ADR 47). What was seen is stored before it is sent: after a crash, a message is lost rather than sent twice.
 
 ## Terminals
 - node-pty in the backend, xterm in the renderer. A place (chat or project) owns its terminals; they end with it or with the app.

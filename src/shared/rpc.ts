@@ -27,6 +27,7 @@ import {
 } from './domain.ts'
 import { Rejected } from './rejected.ts'
 import { AttentionRpc } from './rpc/attention.ts'
+import { CareRpc } from './rpc/care.ts'
 import { ConflictRpc } from './rpc/conflicts.ts'
 import { ContextRpc } from './rpc/context.ts'
 import { DraftRpc } from './rpc/draft.ts'
@@ -128,4 +129,5 @@ export const BackendRpc = RpcGroup.make(
   ConflictRpc,
   ScratchRpc,
   HealthRpc,
+  CareRpc,
 )
