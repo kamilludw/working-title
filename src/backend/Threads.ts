@@ -72,7 +72,7 @@ import { missedBefore } from './handOver.ts'
 import { Images } from './Images.ts'
 import { Memory } from './Memory.ts'
 import { answeredItem } from './questions.ts'
-import { Store, type ThreadRow } from './Store.ts'
+import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
 import { isFromFork, mayHideRepo } from './worktrees/head.ts'
 import { Ports } from './worktrees/Ports.ts'
@@ -484,7 +484,51 @@ export class Threads extends Context.Service<
         return { reason, obstacle: { _tag: 'Limit', limit: { period, model }, resetsAt } } satisfies Failure
       })
 
-      const endTurn = Effect.fnUntraced(function* (thread: Live, reported: Failure | null) {
+      /** Takes the session from a thread, so that its next turn starts a new one. The agent stops in the background. */
+      const drop = (thread: Live) => {
+        const { session } = thread
+        thread.session = null
+        if (!session) return Effect.void
+        return Effect.andThen(
+          patchThread(thread.row.id, { background: [] }),
+          Effect.forkIn(Scope.close(session.scope, Exit.void), scope),
+        )
+      }
+
+      /** Ends the turn of a thread that can't be saved, or it would seem to work for ever. */
+      const giveUp = Effect.fnUntraced(function* (thread: Live, cause: Cause.Cause<unknown>) {
+        yield* Effect.logError('gave up a turn', cause)
+        const { id } = thread.row
+        const reason = whyFailed(cause)
+        yield* drop(thread)
+        // For a turn that is still starting.
+        thread.stopRequested = thread.stopped = true
+        thread.steering = 0
+        thread.workingSince = null
+        for (const approval of thread.transcript.approvals)
+          yield* emit(thread, { _tag: 'ApprovalRemoved', id: approval.id })
+        for (const item of thread.transcript.items)
+          if (item.status === 'running') yield* emit(thread, { _tag: 'ItemUpserted', item: interruptIfRunning(item) })
+        const last = thread.transcript.items.at(-1)?.content
+        if (last?._tag !== 'Notice' || last.text !== reason) {
+          const content = { _tag: 'Notice', text: reason } as const
+          yield* emit(thread, {
+            _tag: 'ItemUpserted',
+            item: { id: ItemId.make(randomUUID()), status: 'failed', content, at: yield* Clock.currentTimeMillis },
+          })
+        }
+        yield* patchThread(id, { queue: thread.row.queue, state: { _tag: 'Failed', reason } })
+        yield* Effect.ignoreCause(noteWorking)
+        return reason
+      })
+      const orGiveUp = <A, E>(thread: Live, effect: Effect.Effect<A, E>) =>
+        Effect.catchCauseIf(effect, Cause.hasDies, (cause) =>
+          Effect.flatMap(giveUp(thread, cause), (message) => new Rejected({ message })),
+        )
+
+      const endTurn = (thread: Live, reported: Failure | null) =>
+        Effect.ignore(orGiveUp(thread, finishTurn(thread, reported)))
+      const finishTurn = Effect.fnUntraced(function* (thread: Live, reported: Failure | null) {
         const failure = reported && (yield* withLimit(thread.row.account, reported))
         for (const approval of thread.transcript.approvals)
           yield* emit(thread, { _tag: 'ApprovalRemoved', id: approval.id })
@@ -636,17 +680,6 @@ export class Threads extends Context.Service<
         }
       })
 
-      /** Takes the session from a thread, so that its next turn starts a new one. The agent stops in the background. */
-      const drop = (thread: Live) => {
-        const { session } = thread
-        thread.session = null
-        if (!session) return Effect.void
-        return Effect.andThen(
-          patchThread(thread.row.id, { background: [] }),
-          Effect.forkIn(Scope.close(session.scope, Exit.void), scope),
-        )
-      }
-
       const stopIdle = Effect.fnUntraced(function* (thread: Live) {
         const { endedAt, session } = thread
         if (session === null) return
@@ -716,8 +749,16 @@ export class Threads extends Context.Service<
             const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
             // Taken but never begun, so the next agent has to be told.
             const lost = message && !thread.begun ? putItem(thread, { ...message, status: 'interrupted' }) : Effect.void
-            return Effect.andThen(lost, endTurn(thread, { reason: error.message }))
+            return Effect.andThen(
+              Effect.ignoreCause(lost, { log: 'Error' }),
+              endTurn(thread, { reason: error.message }),
+            )
           }),
+          Effect.catchCauseIf(Cause.hasDies, (cause) =>
+            isCurrent() && isActive(stateOf(thread.row.id))
+              ? giveUp(thread, cause)
+              : Effect.logError('stopped listening to an agent', cause),
+          ),
           Effect.andThen(
             Effect.suspend(() => {
               if (isCurrent()) thread.session = null
@@ -787,12 +828,12 @@ export class Threads extends Context.Service<
             Cause.hasInterruptsOnly(cause)
               ? Effect.void
               : Effect.logError('turn failed to start', cause).pipe(
+                  // The agent may have the message by now.
+                  Effect.andThen(Cause.hasDies(cause) ? drop(thread) : Effect.void),
                   // The event stream may have reported the same failure already.
                   Effect.andThen(
                     Effect.suspend(() =>
-                      isActive(stateOf(thread.row.id))
-                        ? endTurn(thread, { reason: Cause.prettyErrors(cause)[0]?.message ?? 'Unknown error' })
-                        : Effect.void,
+                      isActive(stateOf(thread.row.id)) ? endTurn(thread, { reason: whyFailed(cause) }) : Effect.void,
                     ),
                   ),
                 ),
@@ -860,7 +901,7 @@ export class Threads extends Context.Service<
       const sendFirst = Effect.fnUntraced(function* (thread: Live) {
         yield* claimTurn(thread)
         const [next] = thread.row.queue
-        yield* next ? beginQueued(thread, next) : setState(thread.row.id, { _tag: 'Idle' })
+        yield* next ? orGiveUp(thread, beginQueued(thread, next)) : setState(thread.row.id, { _tag: 'Idle' })
       })
 
       const stopTurn = Effect.fnUntraced(function* (thread: Live) {
@@ -955,7 +996,7 @@ export class Threads extends Context.Service<
         if (isEmpty(message)) return yield* nothingToSend
         const thread = yield* open(id)
         yield* claimTurn(thread)
-        yield* beginTurn(thread, message, by)
+        yield* orGiveUp(thread, beginTurn(thread, message, by))
       })
 
       return Threads.of({

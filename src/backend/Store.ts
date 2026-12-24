@@ -1,6 +1,6 @@
 import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node'
-import { Clock, Context, Effect, Layer, Schema } from 'effect'
-import { SqlClient } from 'effect/sql'
+import { Cause, Clock, Context, Effect, Layer, Schema } from 'effect'
+import { SqlClient, SqlError } from 'effect/sql'
 import {
   Account,
   AccountId,
@@ -269,6 +269,17 @@ const fillGaps = Effect.gen(function* () {
 const isLong = (word: string) => [...word].length >= 3
 
 /** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */
+/** What to tell the user when something ended in `cause`, which may be that the database takes nothing. */
+export const whyFailed = (cause: Cause.Cause<unknown>) => {
+  const error = Cause.squash(cause)
+  if (!(error instanceof SqlError.SqlError)) return Cause.prettyErrors(cause)[0]?.message ?? 'Unknown error'
+  const { cause: origin } = error.reason
+  const message = origin instanceof Error ? origin.message : error.message
+  return message.includes('database or disk is full')
+    ? 'The disk is full. Free some space, then send again.'
+    : `This chat could not be saved. ${message}`
+}
+
 export class Store extends Context.Service<
   Store,
   {

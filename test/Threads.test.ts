@@ -1293,6 +1293,96 @@ describe('Threads', () => {
     }),
   )
 
+  /** As on a full disk, or whatever else keeps the database from being written. */
+  const breaking = (dir: string) => {
+    const db = new DatabaseSync(join(dir, 'data.db'))
+    return {
+      fail: (table: 'items' | 'threads', why = 'database or disk is full') =>
+        db.exec(`CREATE TRIGGER broken BEFORE INSERT ON ${table} BEGIN SELECT RAISE(FAIL, '${why}'); END`),
+      mend: () => db.exec('DROP TRIGGER broken'),
+    }
+  }
+  const stateNow = (threads: Service, id: ThreadId) => Effect.map(threads.findThread(id), ({ state }) => state)
+
+  it.live('ends the turn when the chat can’t be saved, and goes on with the next message', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const disk = breaking(dir)
+      const full = { _tag: 'Failed', reason: 'The disk is full. Free some space, then send again.' } as const
+
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      const approval = {
+        _tag: 'Action',
+        id: ApprovalId.make('1'),
+        title: 'x',
+        detail: '',
+        reason: null,
+        options: [],
+      } as const
+      yield* emit({ _tag: 'ApprovalRequested', approval })
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      disk.fail('items')
+      yield* emit({ _tag: 'ItemUpdated', item: reply('running', 'half') })
+      yield* stateIs(threads, id, 'Failed')
+      assert.deepStrictEqual(yield* stateNow(threads, id), full)
+      const { approvals, items } = yield* snapshot(threads, id)
+      assert.deepStrictEqual(approvals, [])
+      assert.isFalse(items.some(({ status }) => status === 'running'))
+      const notices = items.filter(({ content }) => content._tag === 'Notice')
+      assert.lengthOf(notices, 1)
+      yield* Effect.suspend(() => (calls.includes('closed') ? Effect.void : Effect.fail('open'))).pipe(
+        Effect.retry(Schedule.spaced('10 millis')),
+        Effect.timeout('5 seconds'),
+      )
+
+      // The message can't be saved either.
+      assert.include((yield* Effect.flip(threads.sendTurn(id, 'b'))).message, 'The disk is full')
+      assert.deepStrictEqual(yield* stateNow(threads, id), full)
+      disk.mend()
+      disk.fail('threads', 'odd')
+      assert.include((yield* Effect.flip(threads.sendTurn(id, 'c'))).message, 'could not be saved. odd')
+      disk.mend()
+
+      yield* threads.sendTurn(id, 'd')
+      yield* stateIs(threads, id, 'Running')
+      assert.include(calls.at(-1), ' d')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+    }),
+  )
+
+  it.live('ends the turn when the chat can’t be saved while it starts or ends', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const disk = breaking(dir)
+      yield* threads.sendTurn(id, 'a')
+      disk.fail('items')
+      yield* Deferred.succeed(ready, undefined)
+      yield* stateIs(threads, id, 'Failed')
+      disk.mend()
+
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.queueMessage(id, { text: 'c', images: [] }, 'afterTurn')
+      disk.fail('items')
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Failed')
+      disk.mend()
+      yield* threads.sendQueued(id)
+      yield* stateIs(threads, id, 'Running')
+      assert.include(calls.at(-1), ' c')
+      assert.deepStrictEqual((yield* threads.findThread(id)).queue, [])
+    }),
+  )
+
   it.live('gives threads from before accounts the account of their agent', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

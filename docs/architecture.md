@@ -223,7 +223,7 @@ flowchart LR
 - No CI: `pnpm check` and `pnpm test:e2e` run locally.
 
 ## Error handling (Effect)
-- Few error types, each for someone who acts on it: `ProviderError` (from an agent), `Rejected` (the user asked for something that can't be), `GitHubError`. Their messages are shown as they are, so they are written for the user. A broken database is a defect: nothing useful is left to do.
+- Few error types, each for someone who acts on it: `ProviderError` (from an agent), `Rejected` (the user asked for something that can't be), `GitHubError`. Their messages are shown as they are, so they are written for the user. A failed write to the database is a defect. In a chat it ends the turn, with the reason shown but not saved (`giveUp` in `Threads.ts`); the next message starts the agent again.
 - Parse at the edge (driver decode, RPC decode); core trusts types.
 - An agent that crashes fails its thread's turn with a reason; the next message starts it again.
 - `logs/backend.log` in the app's folder has what the backend logs (`log.ts`), and when main started it and it stopped.
