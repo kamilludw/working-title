@@ -77,7 +77,9 @@ export class FollowUps extends Context.Service<
         const first = Option.getOrUndefined(yield* Stream.runHead(threads.watch(threadId)))
         const items = first?._tag === 'Snapshot' ? first.items : []
         const isNew = !items.some(({ content }) => content._tag === 'UserMessage')
-        return worktree === null && isNew && items.some(({ status }) => status === 'failed')
+        // Not just anything that failed: a chat that was brought in may have none of the user’s messages.
+        const hasFailed = items.some(({ content, status }) => content._tag === 'Notice' && status === 'failed')
+        return worktree === null && isNew && hasFailed
       })
 
       const send = Effect.fnUntraced(function* ({ byAgent, text, threadId }: typeof Row.Type) {

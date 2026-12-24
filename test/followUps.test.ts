@@ -14,7 +14,7 @@ import { Images } from '../src/backend/Images.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import type { ThreadId, ThreadState, Workspace } from '../src/shared/domain.ts'
+import { AccountId, ItemId, type ThreadId, type ThreadState, type Workspace } from '../src/shared/domain.ts'
 import type { FollowUp } from '../src/shared/followUp.ts'
 import { GO_ON } from '../src/shared/limits.ts'
 import { Rejected } from '../src/shared/rejected.ts'
@@ -381,6 +381,37 @@ describe('FollowUps', () => {
         // The fake agent takes its time.
         yield* pass('1 minute')
         yield* followUps.save(next)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('go to a brought-in chat without a message of the user, and to its fork, though a command failed', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id: projectId } = yield* threads.addProject(dir)
+        const content = { _tag: 'Command', command: 'make lint', output: 'No rule' } as const
+        const last = ItemId.make('last')
+        const { id } = yield* threads.adoptThread(
+          projectId,
+          { id: AccountId.make('claude'), provider: 'claude', kind: 'own', name: 'Claude' },
+          {
+            providerThreadId: 'theirs',
+            title: 'A long run',
+            worktree: null,
+            items: [
+              { id: ItemId.make('broken'), status: 'failed', content },
+              { id: last, status: 'completed', content },
+            ],
+          },
+        )
+        const { id: fork } = yield* threads.forkThread(id, last)
+        for (const threadId of [id, fork])
+          yield* followUps.save({ threadId, text: 'and now?', at: at('2026-12-23T08:10') })
+        yield* pass('11 minutes')
+        for (const threadId of [id, fork]) assert.include(yield* said(threadId), 'and now?')
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )
