@@ -122,14 +122,15 @@ export const terminalHandlers = Effect.gen(function* () {
 
   // Nobody could find them any more.
   yield* threads.workspace.pipe(
-    Stream.runForEach(({ projects, threads }) =>
+    Stream.runForEach(() =>
       Effect.forEach(
-        [...open.values()].filter(({ place }) =>
-          place.threadId === null
-            ? !projects.some(({ id }) => id === place.projectId)
-            : !threads.some(({ id }) => id === place.threadId),
-        ),
-        ({ id }) => close(id),
+        open.values(),
+        // Not from what the stream tells: that may be older than the chat of a new terminal.
+        ({ id, place }) => {
+          const owner: Effect.Effect<unknown, Rejected> =
+            place.threadId === null ? threads.findProject(place.projectId) : threads.findThread(place.threadId)
+          return Effect.catch(owner, () => close(id))
+        },
         { concurrency: 'unbounded', discard: true },
       ),
     ),

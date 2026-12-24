@@ -43,7 +43,7 @@ export const groupsOf = (first: number, all: ReadonlyArray<Process>) => {
 /** Ends all of it: politely first, then for certain. */
 export const endTerminal = Effect.fnUntraced(function* (first: number) {
   const exec = yield* Exec
-  const listed = yield* exec.run('/bin/ps', ['-Ao', 'pid=,ppid=,pgid=,tty='], { cwd: '/', timeout: 3_000 }).pipe(
+  const listed = yield* exec.run('/bin/ps', ['-Ao', 'pid=,ppid=,pgid=,tty='], { cwd: '/', timeout: 5_000 }).pipe(
     Effect.map(({ stdout }) => groupsOf(first, parseProcesses(stdout))),
     // Without the list, at least the first one's own group.
     Effect.orElseSucceed(() => [first]),
@@ -53,9 +53,14 @@ export const endTerminal = Effect.fnUntraced(function* (first: number) {
     // A stopped process can't act on the first signal.
     signalGroup(group, 'SIGCONT')
   }
-  for (let waited = 0; waited < 1_000 && listed.some((group) => signalGroup(group, 0)); waited += 50)
-    yield* Effect.sleep('50 millis')
+  // On a busy Mac a killed program too can take a moment, and its folder may be about to go. Quitting waits 8 s for all.
+  const areGone = Effect.gen(function* () {
+    for (let waited = 0; waited < 1_000 && listed.some((group) => signalGroup(group, 0)); waited += 50)
+      yield* Effect.sleep('50 millis')
+  })
+  yield* areGone
   for (const group of listed) signalGroup(group, 'SIGKILL')
+  yield* areGone
 })
 
 /** Whether a terminal's first process has the keyboard, and not something it started. */

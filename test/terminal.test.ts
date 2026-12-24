@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import {
   existsSync,
   mkdirSync,
@@ -15,6 +16,7 @@ import { NodeServices } from '@effect/platform-node'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Fiber, Layer, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
 import { Accounts } from '../src/backend/Accounts.ts'
+import { signalGroup } from '../src/backend/AgentProcesses.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
@@ -23,7 +25,7 @@ import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { makeOutputLog } from '../src/backend/terminal/outputLog.ts'
-import { groupsOf, parseProcesses } from '../src/backend/terminal/processes.ts'
+import { endTerminal, groupsOf, parseProcesses } from '../src/backend/terminal/processes.ts'
 import { commandLine, justRecipes, makeTargets } from '../src/backend/terminal/projectCommands.ts'
 import { terminalEnv, terminalHandlers } from '../src/backend/terminal/terminals.ts'
 import { Ports } from '../src/backend/worktrees/Ports.ts'
@@ -203,6 +205,20 @@ const until = <A>(what: () => A | undefined | false | null) =>
     return found ? Effect.succeed(found) : Effect.fail('not yet')
   }).pipe(Effect.retry(Schedule.spaced('20 millis')), Effect.timeout('30 seconds'))
 
+it.live('waits until a program that ignores the polite signal is gone', () =>
+  Effect.gen(function* () {
+    const program = spawn('/bin/sh', ['-c', 'trap "" HUP; echo; while :; do sleep 0.1; done'], { detached: true })
+    yield* Effect.promise(() => once(program.stdout, 'data'))
+    const pid = program.pid ?? 0
+    yield* endTerminal(pid)
+    // Its group: the program itself is listed until we, its parent, have noticed.
+    assert.isFalse(signalGroup(pid, 0))
+  }).pipe(
+    Effect.provide(Exec.layer),
+    Effect.provide(Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin' }))),
+  ),
+)
+
 const projectId = ProjectId.make('shop')
 const PLACE: Place = { projectId, threadId: ThreadId.make('chat') }
 
@@ -216,6 +232,11 @@ const setup = Effect.fnUntraced(function* (files: Readonly<Record<string, string
   const threads = {
     workspace: SubscriptionRef.changes(workspace),
     folderOf: () => Effect.succeed(root),
+    findThread: (wanted: ThreadId) =>
+      Effect.suspend(() => {
+        const thread = SubscriptionRef.getUnsafe(workspace).threads.find(({ id }) => id === wanted)
+        return thread ? Effect.succeed(thread) : Effect.fail('gone')
+      }),
     workIn: <A, E>(_: string, work: Effect.Effect<A, E>) => work,
   }
   const scope = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
@@ -257,6 +278,19 @@ const setup = Effect.fnUntraced(function* (files: Readonly<Record<string, string
 })
 const live = (name: string, test: () => Effect.Effect<void, unknown, Scope.Scope>) =>
   it.live(name, () => test().pipe(Effect.scoped, Effect.provide(NodeServices.layer)), 20_000)
+
+const realThreads = (root: string) =>
+  Threads.layer.pipe(
+    Layer.provide(Accounts.layer(join(root, 'accounts'))),
+    Layer.provide(fakeDriver.layer),
+    Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+    Layer.provide(Images.layer(join(root, 'images'))),
+    Layer.provideMerge(Exec.layer),
+    Layer.provideMerge(
+      Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin', HOME: root, SHELL: '/bin/sh' })),
+    ),
+    Layer.provideMerge(Store.layer(join(root, 'data.db'))),
+  )
 
 describe('terminals', () => {
   live('run the shell in the folder, named after what runs in it, and replay for a new page', () =>
@@ -355,17 +389,6 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
   live('end with their worktree, and none starts there meanwhile', () =>
     Effect.gen(function* () {
       const root = yield* inFolder({ 'shop/a.txt': '', 'two/a.txt': '' })
-      const backend = Threads.layer.pipe(
-        Layer.provide(Accounts.layer(join(root, 'accounts'))),
-        Layer.provide(fakeDriver.layer),
-        Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
-        Layer.provide(Images.layer(join(root, 'images'))),
-        Layer.provideMerge(Exec.layer),
-        Layer.provideMerge(
-          Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin', HOME: root, SHELL: '/bin/sh' })),
-        ),
-        Layer.provideMerge(Store.layer(join(root, 'data.db'))),
-      )
       yield* Effect.gen(function* () {
         const threads = yield* Threads
         const api = yield* terminalHandlers
@@ -392,7 +415,29 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
           left?.map((one) => one.id),
           [stays],
         )
-      }).pipe(Effect.provide(backend))
+      }).pipe(Effect.provide(realThreads(root)))
+    }),
+  )
+
+  live('stay open in a chat that is only just there', () =>
+    Effect.gen(function* () {
+      const root = yield* inFolder({ 'shop/a.txt': '' })
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const api = yield* terminalHandlers
+        const { id: projectId } = yield* threads.addProject(join(root, 'shop'))
+        const opened = yield* Effect.forEach(Array.from({ length: 10 }), () =>
+          Effect.flatMap(threads.createThread(projectId), ({ id: threadId }) =>
+            api.OpenTerminal({ place: { projectId, threadId }, command: null, ...SIZE }),
+          ),
+        )
+        yield* Effect.sleep('200 millis')
+        const [left] = yield* Stream.runCollect(Stream.take(api.WatchTerminals(), 1))
+        assert.deepStrictEqual(
+          left?.map(({ id }) => id),
+          opened,
+        )
+      }).pipe(Effect.provide(realThreads(root)))
     }),
   )
 
