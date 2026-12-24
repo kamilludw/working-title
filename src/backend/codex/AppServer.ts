@@ -128,12 +128,22 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
         const answer = yield* Deferred.await(waiting).pipe(
           Effect.timeoutOrElse({
             duration: '60 seconds',
-            orElse: () => new ProviderError({ message: `Codex did not answer ${method}.` }),
+            orElse: () =>
+              Effect.andThen(
+                Effect.logWarning(`Codex did not answer ${method}`),
+                new ProviderError({ message: 'Codex didn’t answer. Try again.' }),
+              ),
           }),
           Effect.ensuring(Effect.sync(() => pending.delete(id))),
         )
         return yield* Schema.decodeUnknownEffect(result)(answer).pipe(
-          Effect.mapError(() => new ProviderError({ message: `Codex gave an unexpected answer to ${method}.` })),
+          Effect.tapError(() => Effect.logWarning(`Codex gave an unexpected answer to ${method}`)),
+          Effect.mapError(
+            () =>
+              new ProviderError({
+                message: 'Codex gave an answer that Hearthside can’t read. Update Codex or Hearthside.',
+              }),
+          ),
         )
       }),
     subscribe: (threadId) =>

@@ -189,7 +189,7 @@ export const reasonOf = (result: SDKResultMessage) => {
   // The types are those of one version. Nothing else says that the turn failed, so what is new here must not throw.
   if (!result.is_error || String(result.terminal_reason).startsWith('aborted')) return null
   const said: ReadonlyArray<unknown> = [result.subtype === 'success' ? result.result : result.errors].flat()
-  return said.filter((it) => typeof it === 'string').join('\n') || 'The turn failed.'
+  return said.filter((it) => typeof it === 'string').join('\n') || 'Claude stopped without saying why. Try again.'
 }
 
 /** Follows one conversation and turns what Claude says into events. */

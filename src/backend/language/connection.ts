@@ -14,7 +14,8 @@ const frameIn = (buffer: Buffer) => {
   const header = buffer.indexOf('\r\n\r\n')
   if (header < 0) return null
   const length = Number(/^content-length: *(\d+)/im.exec(buffer.toString('latin1', 0, header))?.[1])
-  if (Number.isNaN(length)) throw new Error('It doesn’t speak the language server protocol.')
+  if (Number.isNaN(length))
+    throw new Error('It doesn’t answer as a language server should. Update it, then restart it.')
   return { start: header + 4, end: header + 4 + length }
 }
 

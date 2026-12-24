@@ -110,7 +110,7 @@ export class Schedules extends Context.Service<
           yield* threads.folderOf({ projectId: schedule.projectId, threadId: null })
           const since = yield* Clock.currentTimeMillis
           if (schedule.on && nextRun(schedule.when, since) === null)
-            return yield* new Rejected({ message: 'That moment has passed.' })
+            return yield* new Rejected({ message: 'That time has passed. Choose a later one.' })
           yield* write({ ...schedule, name, id: id ?? ScheduleId.make(randomUUID()), since })
         }),
         remove: (id) => sql`DELETE FROM schedules WHERE id = ${id}`.pipe(Effect.orDie, Effect.andThen(reload)),

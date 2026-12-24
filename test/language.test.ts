@@ -144,7 +144,7 @@ describe('connection', () => {
     const { output, told } = pair()
     output.write('Usage: something\r\n\r\n')
     await until(() => told.length === 1)
-    assert.match(String(told[0]), /protocol/)
+    assert.match(String(told[0]), /language server/)
   })
 })
 

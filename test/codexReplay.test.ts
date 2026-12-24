@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Fiber, Option, Queue, Scope, Stream } from 'effect'
+import { Effect, Exit, Fiber, Option, Queue, Schema, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
 import { openSession, writeDraft } from '../src/backend/codex/CodexDriver.ts'
@@ -862,3 +862,14 @@ describe('a draft of Codex', () => {
     }),
   )
 })
+
+it.effect('an answer that stays away or can’t be read is told without the names of the protocol', () =>
+  Effect.gen(function* () {
+    const { server } = yield* scripted({ odd: 1, silent: SILENCE })
+    const odd = yield* Effect.flip(server.request('odd', {}, Schema.String))
+    assert.strictEqual(odd.message, 'Codex gave an answer that Hearthside can’t read. Update Codex or Hearthside.')
+    const silent = yield* Effect.forkScoped(Effect.flip(server.request('silent', {}, Schema.String)))
+    yield* TestClock.adjust('60 seconds')
+    assert.strictEqual((yield* Fiber.join(silent)).message, 'Codex didn’t answer. Try again.')
+  }),
+)

@@ -185,7 +185,7 @@ export const translateNotification = (
           const obstacle = obstacleOf(error?.codexErrorInfo)
           return {
             _tag: 'TurnEnded',
-            failure: { reason: error?.message ?? 'The turn failed.', ...(obstacle && { obstacle }) },
+            failure: { reason: error?.message ?? 'Codex stopped without saying why. Try again.', ...(obstacle && { obstacle }) },
           }
           // Skipped, it would leave the chat working for ever.
         }) ?? { _tag: 'TurnEnded', failure: { reason: 'The turn ended, but Hearthside could not read how.' } }
@@ -399,7 +399,12 @@ export const translateRequest = (
             ['accept', 'decline'],
           ),
         ),
-        Option.getOrElse(() => refuse('Declined a form from an MCP server: not supported yet.', decline)),
+        Option.getOrElse(() =>
+          refuse(
+            'An MCP server asked for something that Hearthside can’t show, such as a form. It was declined.',
+            decline,
+          ),
+        ),
       )
     }
     case 'item/permissions/requestApproval':

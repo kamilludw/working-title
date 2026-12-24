@@ -192,7 +192,7 @@ export const openSession = Effect.fnUntraced(function* (
   }).pipe(
     Effect.timeoutOrElse({
       duration: '60 seconds',
-      orElse: () => new ProviderError({ message: 'Claude did not start in time.' }),
+      orElse: () => new ProviderError({ message: 'Claude didn’t start in time. Try again.' }),
     }),
   )
   yield* requireSignIn(account)
@@ -209,7 +209,8 @@ export const openSession = Effect.fnUntraced(function* (
           yield* Effect.tryPromise({ try: () => claude.applyFlagSettings(flags), catch: failed }).pipe(
             Effect.timeoutOrElse({
               duration: '10 seconds',
-              orElse: () => new ProviderError({ message: 'Claude did not accept the model settings in time.' }),
+              orElse: () =>
+                new ProviderError({ message: 'Claude didn’t take the new model settings in time. Try again.' }),
             }),
           )
           applied = JSON.stringify(flags)
@@ -219,7 +220,8 @@ export const openSession = Effect.fnUntraced(function* (
           yield* Effect.tryPromise({ try: () => claude.setPermissionMode(mode), catch: failed }).pipe(
             Effect.timeoutOrElse({
               duration: '10 seconds',
-              orElse: () => new ProviderError({ message: 'Claude did not change its mode in time.' }),
+              orElse: () =>
+                new ProviderError({ message: 'Claude didn’t switch Plan first on or off in time. Try again.' }),
             }),
           )
           isPlanning = planning

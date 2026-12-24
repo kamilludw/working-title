@@ -146,7 +146,7 @@ export class FollowUps extends Context.Service<
           // One that waits for its chat can still be corrected.
           const kept = current && isSameMinute(current.at, wanted.at) ? current.at : null
           if (kept === null && wanted.at <= (yield* Clock.currentTimeMillis))
-            return yield* new Rejected({ message: 'That moment has passed.' })
+            return yield* new Rejected({ message: 'That time has passed. Choose a later one.' })
           // Another moment doesn't make it the user's own words.
           const byAgent = asked !== undefined || (current?.byAgent === true && current.text === wanted.text)
           const followUp = { ...wanted, at: kept ?? wanted.at, byAgent: Number(byAgent) }
