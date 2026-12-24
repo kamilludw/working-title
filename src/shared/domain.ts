@@ -38,7 +38,8 @@ export const accountLabel = ({ id, name, provider }: Account, accounts: Readonly
     : PROVIDER_NAMES[provider]
 
 export const AccountStatus = Schema.Union([
-  Schema.TaggedStruct('SignedOut', {}),
+  /** `command`: what signs the user's own login in, in a terminal. Null for an added account, which the app can sign in. */
+  Schema.TaggedStruct('SignedOut', { command: Schema.NullOr(Schema.String) }),
   /** `as`: whatever the agent tells about the login, for the user to recognise it. */
   Schema.TaggedStruct('SignedIn', { as: Schema.NullOr(Schema.String) }),
 ])

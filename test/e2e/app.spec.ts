@@ -61,6 +61,23 @@ test.afterEach(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+test('the first page has the command that signs an agent in', async () => {
+  const agents = page.getByRole('region', { name: 'Welcome' }).getByRole('listitem')
+  await expect(agents.first()).toContainText('Signed in')
+  await expect(page.getByText('in a terminal')).toHaveCount(0)
+  writeFileSync(join(dir, 'signed-out'), '')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  const claude = agents.filter({ hasText: 'Claude' })
+  await expect(claude).toContainText('Not signed in')
+  await expect(claude).toContainText('Run claude login in a terminal.')
+  await claude.getByRole('button', { name: 'Copy the command' }).click()
+  await expect(claude.getByRole('button', { name: 'Copied' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Anthropic' }).click()
+  await expect(page.getByText('Run claude login in a terminal.')).toBeVisible()
+})
+
 test('add a project, chat, and pick up after a restart', async () => {
   await expect(page.getByText('Add a project folder to start.')).toBeVisible()
   await pickFolder(dir, false)

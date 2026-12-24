@@ -17,6 +17,7 @@ import {
 } from '../Driver.ts'
 import { agentEnv, type Env, LoginEnv, ShellAnswer } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
+import { tellSignIn, withSignIn } from '../ownSignIn.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import { isFromFork } from '../worktrees/head.ts'
@@ -351,11 +352,20 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     return yield* RcMap.get(servers, JSON.stringify([cwd, home, [...new Set(mcp.needs)].sort()]))
   })
 
+  const orSignIn =
+    (home: Home) =>
+    <A, R>(effect: Effect.Effect<A, ProviderError, R>) =>
+      effect.pipe(tellSignIn(CODEX, login, home), Effect.provideContext(services))
+
   return {
-    models: Effect.fn('CodexDriver.models')(function* (cwd, home) {
-      if (findRuntime) return catalogOf(yield* findRuntime)
-      return yield* listModels(yield* projectServer(cwd, home), cwd)
-    }, Effect.scoped),
+    models: Effect.fn('CodexDriver.models')(
+      function* (cwd, home) {
+        if (findRuntime) return catalogOf(yield* findRuntime)
+        return yield* listModels(yield* projectServer(cwd, home), cwd)
+      },
+      Effect.scoped,
+      (models, _, home) => orSignIn(home)(models),
+    ),
     skills: Effect.fn('CodexDriver.skills')(function* (cwd, home) {
       const skills = yield* listSkills(yield* projectServer(cwd, home), cwd)
       return skills.map(({ description, name }) => ({ name, description }))
@@ -378,11 +388,16 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
         return yield* openSession(server, params, resume, mcp.notices, intro)
       },
       orNotRead(login, shellAnswer),
+      (session, { home }) => orSignIn(home)(session),
     ),
-    draft: Effect.fn('CodexDriver.draft')(function* (request, home) {
-      const runtime = findRuntime && (yield* findRuntime)
-      return yield* writeDraft(yield* startServer(tmpdir(), home, []), tmpdir(), runtime, request)
-    }, Effect.scoped),
+    draft: Effect.fn('CodexDriver.draft')(
+      function* (request, home) {
+        const runtime = findRuntime && (yield* findRuntime)
+        return yield* writeDraft(yield* startServer(tmpdir(), home, []), tmpdir(), runtime, request)
+      },
+      Effect.scoped,
+      (draft, _, home) => orSignIn(home)(draft),
+    ),
     conversations: Effect.fn('CodexDriver.conversations')(function* (folders, home) {
       if (findRuntime) return []
       return yield* listConversations(yield* RcMap.get(servers, accountKey(home)), folders)
@@ -400,7 +415,8 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
         const { models, name } = yield* findRuntime
         return { _tag: 'SignedIn', as: `${name}: ${models.join(', ')}` } as const
       }
-      return yield* readStatus(yield* RcMap.get(servers, accountKey(home)))
+      const status = yield* readStatus(yield* RcMap.get(servers, accountKey(home)))
+      return yield* Effect.provideContext(withSignIn(CODEX, login, home, status), services)
     }, Effect.scoped),
     usage: Effect.fn('CodexDriver.usage')(function* (home) {
       if (findRuntime) return []

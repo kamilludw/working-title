@@ -7,6 +7,7 @@ import { type Account, AccountId, type Grant, type HostedProvider, type Provider
 import { About } from './About.tsx'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
 import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
+import { CopyButton } from './CopyButton.tsx'
 import { GeneralSettings } from './GeneralSettings.tsx'
 import { HealthPage } from './HealthPage.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
@@ -99,10 +100,14 @@ const SignIn = (props: {
 }
 
 /** How to sign the user's own login in, which the app never does. */
-export const OWN_SIGN_IN: Record<HostedProvider, string> = {
-  codex: 'Sign in with the ChatGPT app, or run `codex login` in a terminal.',
-  claude: 'Sign in with the Claude app, or run `claude auth login` in a terminal.',
-}
+export const OwnSignIn = ({ command }: { readonly command: string }) => (
+  <div className="flex items-center gap-1 text-muted">
+    <p className="min-w-0 break-words">
+      Run <code>{command}</code> in a terminal.
+    </p>
+    <CopyButton label="Copy the command" text={command} />
+  </div>
+)
 
 const AccountRow = (props: {
   readonly account: Account
@@ -192,9 +197,7 @@ const AccountRow = (props: {
           </>
         )}
       </div>
-      {account.kind === 'own' && account.provider !== 'local' && value?._tag === 'SignedOut' && (
-        <p className="text-muted">{OWN_SIGN_IN[account.provider]}</p>
-      )}
+      {value?._tag === 'SignedOut' && value.command !== null && <OwnSignIn command={value.command} />}
       {failure !== null && <p className="text-bad">{failure}</p>}
       {login && !signingIn && !removing && <UsageDetails account={account} />}
       {same && <p className="text-warn">Both accounts use the same login. Sign in again to change this one.</p>}

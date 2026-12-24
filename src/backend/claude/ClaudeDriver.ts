@@ -20,6 +20,7 @@ import {
 import { imageTypeOf } from '../Images.ts'
 import { agentEnv, type Env, LoginEnv, ShellAnswer } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
+import { tellSignIn, withSignIn } from '../ownSignIn.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import { isFromFork } from '../worktrees/head.ts'
@@ -313,10 +314,11 @@ export const make = (bridges: string) =>
       }
       const notices = [...mcp.notices, ...skipped]
       return yield* openSession(options, yield* makeLauncher, resume, notices).pipe(
-        Effect.mapError(({ message }) => {
-          const isLost = resume !== null && message.startsWith('No conversation found')
-          return new ProviderError({ message, isLost })
-        }),
+        Effect.mapError((error) =>
+          resume !== null && error.message.startsWith('No conversation found')
+            ? new ProviderError({ message: error.message, isLost: true })
+            : error,
+        ),
       )
     })
     const models = Effect.fn('ClaudeDriver.models')(function* (cwd: string, home: Home) {
@@ -347,16 +349,19 @@ export const make = (bridges: string) =>
       const options = { cwd: tmpdir(), env: envOf(env, home), pathToClaudeCodeExecutable }
       return yield* writeDraft(options, yield* makeLauncher, request)
     }, Effect.scoped)
+    const orSignIn = (home: Home) => tellSignIn(CLAUDE, login, home)
     return {
-      start: (config) => start(config).pipe(orNotRead(login, shellAnswer), Effect.provideContext(services)),
-      draft: (request, home) => Effect.provideContext(draft(request, home), services),
-      models: (cwd, home) => Effect.provideContext(models(cwd, home), services),
-      skills: (cwd, home) => Effect.provideContext(skills(cwd, home), services),
-      usage: (home) => Effect.provideContext(usage(home), services),
+      start: (config) =>
+        start(config).pipe(orNotRead(login, shellAnswer), orSignIn(config.home), Effect.provideContext(services)),
+      draft: (request, home) => draft(request, home).pipe(orSignIn(home), Effect.provideContext(services)),
+      models: (cwd, home) => models(cwd, home).pipe(orSignIn(home), Effect.provideContext(services)),
+      skills: (cwd, home) => skills(cwd, home).pipe(orSignIn(home), Effect.provideContext(services)),
+      usage: (home) => usage(home).pipe(orSignIn(home), Effect.provideContext(services)),
       status: (home) =>
         Effect.gen(function* () {
           const env = yield* login
-          return yield* readStatus(yield* locate(CLAUDE, env), envOf(env, home))
+          const status = yield* readStatus(yield* locate(CLAUDE, env), envOf(env, home))
+          return yield* withSignIn(CLAUDE, login, home, status)
         }).pipe(Effect.provideContext(services)),
       conversations: (folders, home) =>
         Effect.flatMap(login, (env) => History.listConversations(folders, envOf(env, home))),

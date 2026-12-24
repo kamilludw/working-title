@@ -7,7 +7,7 @@ import type { Env } from '../LoginEnv.ts'
 
 export const requireSignIn = (account: AccountInfo) =>
   account.tokenSource === 'none' && !account.apiKeySource
-    ? new ProviderError({ message: 'Claude is not signed in. Sign in under Settings.' })
+    ? new ProviderError({ message: 'Claude is not signed in. Sign in under Settings.', isSignedOut: true })
     : Effect.void
 
 const Optional = Schema.optionalKey(Schema.NullOr(Schema.String))
@@ -23,7 +23,7 @@ export const readStatus = Effect.fnUntraced(
       ChildProcess.make(binary, ['auth', 'status', '--json'], { env, forceKillAfter: '3 seconds' }),
     )
     const { email, loggedIn, orgName, subscriptionType } = yield* Schema.decodeUnknownEffect(Status)(output)
-    if (!loggedIn) return { _tag: 'SignedOut' } satisfies AccountStatus
+    if (!loggedIn) return { _tag: 'SignedOut', command: null } satisfies AccountStatus
     const as = [email, orgName, subscriptionType].filter(Boolean).join(' · ') || null
     return { _tag: 'SignedIn', as } satisfies AccountStatus
   },

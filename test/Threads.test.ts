@@ -82,7 +82,7 @@ const setup = Effect.gen(function* () {
   /** Whether listing models works. */
   const listing = { fails: false, isEmpty: false }
   /** What the agent says about its sign-in, and whether it can sign out. */
-  const login = { status: { _tag: 'SignedOut' } as AccountStatus, stuck: false }
+  const login = { status: { _tag: 'SignedOut', command: null } as AccountStatus, stuck: false }
   /** Empty for the user's own account. */
   const folderOf = (home: string | null) => {
     if (home === null) return ''
@@ -1699,7 +1699,7 @@ describe('Accounts', () => {
       assert.include(yield* messageOf(accounts.submitCode(work, 'late')), 'no longer')
 
       // Ends without a sign-in.
-      login.status = { _tag: 'SignedOut' }
+      login.status = { _tag: 'SignedOut', command: null }
       const { id: claude } = yield* accounts.add('claude')
       const failing = yield* Effect.forkChild(messageOf(Stream.runDrain(threads.signIn(claude))))
       yield* Effect.sleep('50 millis')

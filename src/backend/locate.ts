@@ -42,16 +42,22 @@ export interface Cli {
   readonly install: string
 }
 
-export const CODEX: Cli = {
+export interface AgentCli extends Cli {
+  /** The subcommand that signs the user's own login in. */
+  readonly signIn: string
+}
+
+export const CODEX: AgentCli = {
   name: 'Codex',
   command: 'codex',
   // The build inside ChatGPT.app when v0 was written; every feature we use was checked against it.
   minimum: '0.171.0-alpha.13',
   bundled: async () => ['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'],
   install: 'Install the Codex CLI or the ChatGPT desktop app',
+  signIn: 'login',
 }
 
-export const CLAUDE: Cli = {
+export const CLAUDE: AgentCli = {
   name: 'Claude',
   command: 'claude',
   // The first that takes its settings over stdin instead of the command line.
@@ -68,6 +74,7 @@ export const CLAUDE: Cli = {
     return builds.flat().map((build) => join(build, 'claude.app/Contents/MacOS/claude'))
   },
   install: 'Install Claude Code or the Claude desktop app',
+  signIn: 'auth login',
 }
 
 interface Copy {
@@ -75,22 +82,29 @@ interface Copy {
   readonly version: string
 }
 
-/** The first copy that is new enough: on the login shell's `PATH`, then in the desktop app. And those that aren't. */
-export const lookFor = Effect.fn('lookFor')(function* (cli: Cli, env: Env) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const onPath = (env.PATH ?? '')
+const isExecutable = (path: string) =>
+  access(path, constants.X_OK).then(
+    () => true,
+    () => false,
+  )
+const onPath = (cli: Cli, env: Env) =>
+  (env.PATH ?? '')
     .split(delimiter)
     .filter(Boolean)
     .map((dir) => join(dir, cli.command))
+
+/** What runs when the user types the command in a terminal. */
+export const firstOnPath = Effect.fnUntraced(function* (cli: Cli, env: Env) {
+  for (const path of onPath(cli, env)) if (yield* Effect.promise(() => isExecutable(path))) return path
+  return null
+})
+
+/** The first copy that is new enough: on the login shell's `PATH`, then in the desktop app. And those that aren't. */
+export const lookFor = Effect.fn('lookFor')(function* (cli: Cli, env: Env) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const tooOld: Array<Copy> = []
-  for (const path of new Set([...onPath, ...(yield* Effect.promise(() => cli.bundled(env)))])) {
-    const executable = yield* Effect.promise(() =>
-      access(path, constants.X_OK).then(
-        () => true,
-        () => false,
-      ),
-    )
-    if (!executable) continue
+  for (const path of new Set([...onPath(cli, env), ...(yield* Effect.promise(() => cli.bundled(env)))])) {
+    if (!(yield* Effect.promise(() => isExecutable(path)))) continue
     const output = yield* spawner
       .string(
         ChildProcess.make(path, ['--version'], {

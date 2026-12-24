@@ -6,7 +6,7 @@ import { statusAtom } from './backend.ts'
 import { messageOf } from './call.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
-import { OWN_SIGN_IN } from './Settings.tsx'
+import { OwnSignIn } from './Settings.tsx'
 
 const Agent = ({ id, provider }: { readonly id: Account['id']; readonly provider: HostedProvider }) => {
   const status = useAtomValue(statusAtom(id))
@@ -16,12 +16,9 @@ const Agent = ({ id, provider }: { readonly id: Account['id']; readonly provider
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
   }, [refresh])
-  const isSignedIn = AsyncResult.isSuccess(status) && status.value._tag === 'SignedIn'
-  const advice = AsyncResult.isFailure(status)
-    ? messageOf(status.cause)
-    : AsyncResult.isSuccess(status) && !isSignedIn
-      ? OWN_SIGN_IN[provider]
-      : null
+  const value = AsyncResult.isSuccess(status) ? status.value : null
+  const isSignedIn = value?._tag === 'SignedIn'
+  const command = value?._tag === 'SignedOut' ? value.command : null
   return (
     <li className="py-2">
       <div className="flex items-center gap-2">
@@ -38,7 +35,10 @@ const Agent = ({ id, provider }: { readonly id: Account['id']; readonly provider
                 : 'Not signed in'}
         </span>
       </div>
-      {advice !== null && <p className="pl-6 text-xs text-muted">{advice}</p>}
+      <div className="pl-6 text-xs text-muted">
+        {command !== null && <OwnSignIn command={command} />}
+        {AsyncResult.isFailure(status) && messageOf(status.cause)}
+      </div>
     </li>
   )
 }

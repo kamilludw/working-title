@@ -13,12 +13,12 @@ const readAccount = (server: AppServer) => server.request('account/read', { refr
 export const requireSignIn = Effect.fnUntraced(function* (server: AppServer) {
   const { account, requiresOpenaiAuth } = yield* readAccount(server)
   if (account === null && requiresOpenaiAuth)
-    return yield* new ProviderError({ message: 'Codex is not signed in. Sign in under Settings.' })
+    return yield* new ProviderError({ message: 'Codex is not signed in. Sign in under Settings.', isSignedOut: true })
 })
 
 export const readStatus = Effect.fnUntraced(function* (server: AppServer) {
   const { account, requiresOpenaiAuth } = yield* readAccount(server)
-  if (account === null && requiresOpenaiAuth) return { _tag: 'SignedOut' } satisfies AccountStatus
+  if (account === null && requiresOpenaiAuth) return { _tag: 'SignedOut', command: null } satisfies AccountStatus
   const as = [account?.email, account?.workspaceName, account?.planType].filter(Boolean).join(' · ') || null
   return { _tag: 'SignedIn', as } satisfies AccountStatus
 })

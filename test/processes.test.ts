@@ -347,7 +347,7 @@ esac`,
       mkdirSync(home)
       const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
       assert.deepStrictEqual(yield* claude.status(null), { _tag: 'SignedIn', as: 'me@home · max' })
-      assert.deepStrictEqual(yield* claude.status(home), { _tag: 'SignedOut' })
+      assert.deepStrictEqual(yield* claude.status(home), { _tag: 'SignedOut', command: null })
       const codes = yield* Queue.make<string>()
       const steps = yield* claude.signIn(home, Stream.fromQueue(codes)).pipe(
         Stream.tap((step) => Queue.offer(codes, step._tag === 'Link' ? 'bad' : 'good')),
@@ -364,6 +364,53 @@ esac`,
       assert.strictEqual(own, 'auth status --json [] [] []')
       assert.lengthOf(added, 5)
       for (const line of added) assert.include(line, ` [${home}] [${home}/anthropic] []`)
+    }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
+  it.live('says what to type to sign the own login in, and leaves the others to Settings', () =>
+    Effect.gen(function* () {
+      const home = join(dir, 'work')
+      mkdirSync(home)
+      script(
+        'codex',
+        `[ "$1" = --version ] && { echo 99.0.0; exit; }
+while read line; do case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *account/read*) echo '{"id":1,"result":{"account":null,"requiresOpenaiAuth":true}}';;
+esac; done`,
+      )
+      const codex = yield* CodexDriver.make(null)
+      assert.deepStrictEqual(yield* codex.status(null), { _tag: 'SignedOut', command: 'codex login' })
+      assert.deepStrictEqual(yield* codex.status(home), { _tag: 'SignedOut', command: null })
+      const config = { cwd: dir, resume: null, permission: 'ask' as const, grants: [], tools: null }
+      const start = (home: string | null) =>
+        Effect.map(Effect.flip(Effect.scoped(codex.start({ ...config, home }))), ({ message }) => message)
+      assert.strictEqual(yield* start(null), 'Codex is not signed in. Run `codex login` in a terminal.')
+      assert.strictEqual(yield* start(home), 'Codex is not signed in. Sign in under Settings.')
+
+      // An older one on PATH is what a terminal would run, not the one of the app.
+      script('claude', 'echo 1.0.0')
+      const app = 'Library/Application Support/Claude/claude-code/99.0.0/hash/claude.app/Contents/MacOS'
+      mkdirSync(join(dir, app), { recursive: true })
+      const path = join(dir, app, 'claude')
+      writeFileSync(
+        path,
+        `#!${process.execPath}
+if (process.argv[2] === '--version') console.log('99.0.0')
+else if (process.argv[2] === 'auth') console.log('{"loggedIn":false}')
+else require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { request_id } = JSON.parse(line)
+  const response = { account: { tokenSource: 'none' }, commands: [], models: [], settings_applied: true }
+  console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id, response } }))
+})`,
+      )
+      chmodSync(path, 0o755)
+      const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
+      const command = `'${path}' auth login`
+      assert.deepStrictEqual(yield* claude.status(null), { _tag: 'SignedOut', command })
+      const models = (home: string | null) => Effect.map(Effect.flip(claude.models(dir, home)), (it) => it.message)
+      assert.strictEqual(yield* models(null), `Claude is not signed in. Run \`${command}\` in a terminal.`)
+      assert.strictEqual(yield* models(home), 'Claude is not signed in. Sign in under Settings.')
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 
