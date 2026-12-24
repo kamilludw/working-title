@@ -19,7 +19,8 @@
     "test": "vitest run",
     "test:e2e": "electron-vite build && playwright test",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
-    "package": "pnpm run postinstall && electron-vite build && electron-builder --mac dir"
+    "package": "pnpm run postinstall && electron-vite build && electron-builder --mac dir",
+    "install-app": "pnpm run package && sh scripts/install.sh"
   },
   "dependencies": {
     "node-pty": "1.1.0"

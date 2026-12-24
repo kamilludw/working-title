@@ -13,7 +13,7 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm run package` makes `dist/mac-arm64/Hearthside.app`, which you can move to Applications. It is signed for this Mac only, and uses the same data as `pnpm dev`, so run one at a time.
+`pnpm run install-app` builds the app and puts it in Applications; run it again after a `git pull` to update. It is signed for this Mac only, and uses the same data as `pnpm dev`, so run one at a time.
 
 Checks: `pnpm check`, then `pnpm test:e2e`. `HEARTHSIDE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
 
