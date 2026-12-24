@@ -23,6 +23,7 @@ describe('names that an agent gave', () => {
     ['Run tests, touch made.txt, write hi to hello.txt', 'Run tests, touch made.txt'],
     ['Rename the provider thread id in the store and its tests', 'Rename the provider thread id'],
     ['Exchange rates and the nightly fetch job retries', 'Exchange rates'],
+    ['Raise the limit to 10,000 requests per minute', 'Raise the limit'],
     // Nothing is left of these, or there is no such place.
     ['Fix, the extraordinarily complicated login test', 'Fix, the extraordinarily complicated'],
     ['Prüfe die Anmeldung der neuen Benutzer morgen', 'Prüfe die Anmeldung der neuen Benutzer'],
