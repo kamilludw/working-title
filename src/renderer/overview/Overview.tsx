@@ -24,7 +24,9 @@ import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
 import { age, dateOf } from '../ages.ts'
 import { progressOf } from '../amounts.ts'
 import { useCall } from '../call.ts'
+import { finishing } from '../chats.ts'
 import { useAppCommands } from '../commands.ts'
+import { aboutFinishing, useFinishChat } from '../FinishChat.tsx'
 import { PlaceContext, ShortPaths } from '../files/FileLink.tsx'
 import { folderAtom } from '../files/state.ts'
 import { Icon, IconButton } from '../Icon.tsx'
@@ -134,7 +136,7 @@ const PullRequestButton = (props: {
   )
 }
 
-type Action = 'open' | 'openPullRequest' | 'pin' | 'archive' | 'menu' | 'mark'
+type Action = 'open' | 'openPullRequest' | 'pin' | 'archive' | 'finish' | 'menu' | 'mark'
 
 /** Only what it shows, so that one chat that goes on doesn't draw all of them again. */
 const Row = memo(
@@ -154,6 +156,9 @@ const Row = memo(
     readonly since: number | null
     readonly marked: boolean
     readonly pullRequests: ReadonlyArray<BranchPullRequest>
+    /** What finishing it would do. Null while it can't be. */
+    readonly finishing: string | null
+    readonly isFinishing: boolean
     readonly act: (id: ThreadId, action: Action) => void
     readonly children?: ReactNode
   }) => {
@@ -166,6 +171,12 @@ const Row = memo(
     const line = making ? `${making.step}…` : props.line
     // One stop for Tab per page, not three for each chat.
     const tabIndex = props.marked ? 0 : -1
+    const finishing = pullRequest?.state === 'merged' && !making ? props.finishing : null
+    useAppCommands(
+      props.marked && finishing !== null && !props.isFinishing
+        ? [{ id: 'finish', title: `Finish “${title}”`, run: () => act(id, 'finish') }]
+        : [],
+    )
     return (
       <li ref={ref} data-chat={id} className="rounded hover:bg-panel focus-within:bg-panel">
         <div className="flex items-center gap-3 pr-1 text-xs">
@@ -203,6 +214,19 @@ const Row = memo(
               tabIndex={tabIndex}
               onClick={() => act(id, 'openPullRequest')}
             />
+          )}
+          {finishing !== null && (
+            <button
+              type="button"
+              tabIndex={tabIndex}
+              aria-label={`Finish ${title}`}
+              title={finishing}
+              disabled={props.isFinishing}
+              className="shrink-0 rounded border border-line px-2 py-0.5 hover:bg-line disabled:opacity-50"
+              onClick={() => act(id, 'finish')}
+            >
+              Finish
+            </button>
           )}
           <time
             className="w-12 shrink-0 text-right text-muted tabular-nums"
@@ -305,6 +329,11 @@ export const Overview = (props: {
     rowOf(id)?.focus()
   }
 
+  const neighbourOf = (id: ThreadId) => {
+    const at = chats.findIndex((chat) => chat.thread.id === id)
+    return (chats[at + 1] ?? chats[at - 1])?.thread.id
+  }
+  const { finish, isBusy: isFinishing } = useFinishChat()
   const step = (by: number) => {
     const at = chats.findIndex(({ thread }) => thread.id === current)
     const next = chats[Math.max(0, Math.min(at + by, chats.length - 1))]
@@ -326,10 +355,15 @@ export const Overview = (props: {
       case 'pin':
         return props.onPin(id, !thread.pinned)
       case 'archive': {
-        const at = chats.findIndex((chat) => chat.thread.id === id)
-        const next = chats[at + 1] ?? chats[at - 1]
-        if (next) focus(next.thread.id)
+        const next = neighbourOf(id)
+        if (next) focus(next)
         return props.onArchive(id, true)
+      }
+      case 'finish': {
+        const next = neighbourOf(id)
+        // It takes a while, and the user may be elsewhere by then.
+        if ((await finish(id)) && next && document.activeElement === document.body) focus(next)
+        return
       }
       case 'menu': {
         const chosen = await window.bridge.itemMenu([thread.pinned ? 'unpin' : 'pin', 'archive', 'export'])
@@ -386,6 +420,10 @@ export const Overview = (props: {
     const { activity, since, thread } = chat
     const { id, projectId, state } = thread
     const place = folderOf(thread)
+    const how = finishing(
+      thread,
+      chats.map((chat) => chat.thread),
+    )
     const approvals = state._tag === 'AwaitingApproval' ? (activity?.approvals ?? []) : []
     return (
       <PlaceContext key={id} value={place}>
@@ -405,6 +443,8 @@ export const Overview = (props: {
           since={since}
           marked={id === current}
           pullRequests={found}
+          finishing={how && aboutFinishing(how)}
+          isFinishing={isFinishing}
           act={act}
         >
           {approvals.length > 0 && (

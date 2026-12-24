@@ -668,6 +668,8 @@ describe('a chat that looks after its pull request', () => {
         gitHub.set({ pullRequests: [rawPullRequest({ state: 'MERGED' })] })
         yield* next.care.LookAfter({ threadId: id, pullRequest: 12 })
         const story = yield* next.lastly(id, '#12 was merged')
+        // The user may not have been there when it was.
+        yield* next.until(next.threads.findThread(id), ({ unread }) => unread !== null)
         assert.strictEqual(story.filter((what) => what === 'pullRequest').length, 1)
         assert.isNull((yield* next.state).threads[id]?.pullRequest)
         assert.deepStrictEqual(gitHub.changes(), [])

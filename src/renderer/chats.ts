@@ -1,4 +1,12 @@
-import { NEW_THREAD, type Project, type ProjectId, SCRATCH, type Thread, type ThreadId } from '../shared/domain.ts'
+import {
+  isActive,
+  NEW_THREAD,
+  type Project,
+  type ProjectId,
+  SCRATCH,
+  type Thread,
+  type ThreadId,
+} from '../shared/domain.ts'
 
 /** A project as the sidebar shows it. */
 export interface Group {
@@ -19,8 +27,23 @@ export const sharing = (threads: ReadonlyArray<Thread>, id: ThreadId) => {
   const own = threads.find((thread) => thread.id === id)
   return threads.filter(
     ({ id, projectId, worktree }) =>
-      own !== undefined && id !== own.id && projectId === own.projectId && worktree?.path === own.worktree?.path,
+      own !== undefined &&
+      id !== own.id &&
+      worktree?.path === own.worktree?.path &&
+      (worktree !== null || projectId === own.projectId),
   )
+}
+
+/** How a chat is put away for good: with its worktree, or without when it has none or another chat needs it too. */
+export type Finishing =
+  { readonly _tag: 'Remove'; readonly path: string } | { readonly _tag: 'Archive'; readonly shared: boolean }
+/** Null while it isn't done yet. */
+export const finishing = (thread: Thread, threads: ReadonlyArray<Thread>): Finishing | null => {
+  const { archived, id, queue, state, worktree } = thread
+  if (archived || isActive(state) || queue.length > 0) return null
+  if (worktree === null) return { _tag: 'Archive', shared: false }
+  const isShared = sharing(threads, id).some(({ archived }) => !archived)
+  return isShared ? { _tag: 'Archive', shared: true } : { _tag: 'Remove', path: worktree.path }
 }
 
 /** With fewer chats, looking is faster than typing. */

@@ -1,9 +1,9 @@
 import { globSync, readFileSync } from 'node:fs'
 import { assert, describe, it } from '@effect/vitest'
-import { arrange, inOrder, neighbour, nextNeeding, shownProjects } from '../src/renderer/chats.ts'
+import { arrange, finishing, inOrder, neighbour, nextNeeding, shownProjects } from '../src/renderer/chats.ts'
 import { best, score } from '../src/renderer/fuzzy.ts'
 import { type ChangedKeys, COMMANDS, changeKeys, problemWith, shortcutsWith } from '../src/shared/commands.ts'
-import { ApprovalId, ProjectId, SCRATCH, type Thread, ThreadId } from '../src/shared/domain.ts'
+import { ApprovalId, ProjectId, QueuedId, SCRATCH, type Thread, ThreadId } from '../src/shared/domain.ts'
 import { acceleratorOf, isShortcut, written } from '../src/shared/shortcuts.ts'
 
 describe('fuzzy', () => {
@@ -104,6 +104,30 @@ describe('chats', () => {
     assert.strictEqual(nextNeeding(read, null), 'v')
     assert.strictEqual(nextNeeding(read, 'v'), 'u')
     assert.isUndefined(nextNeeding([chat('a')], null))
+  })
+
+  describe('that are finished', () => {
+    const at = (path: string) => ({ worktree: { path, base: 'main' }, queue: [] })
+    const home = chat('home', { worktree: null, queue: [] })
+    const own = chat('own', at('/w'))
+    it('lose their worktree, unless another chat needs it', () => {
+      const removed = { _tag: 'Remove', path: '/w' } as const
+      assert.deepStrictEqual(finishing(own, [own, home, chat('other', at('/x'))]), removed)
+      assert.deepStrictEqual(finishing(own, [own, chat('old', { ...at('/w'), archived: true })]), removed)
+      assert.deepStrictEqual(finishing(own, [own, chat('other', at('/w'))]), { _tag: 'Archive', shared: true })
+      assert.deepStrictEqual(finishing(home, [home, own]), { _tag: 'Archive', shared: false })
+    })
+    it('are not working, and have nothing left to send', () => {
+      const busy = chat('busy', { ...at('/w'), state: { _tag: 'Starting' } })
+      const queued = chat('queued', {
+        ...at('/w'),
+        queue: [{ id: QueuedId.make('q'), text: 'more', images: [] }],
+      })
+      assert.deepStrictEqual(
+        [busy, queued].map((it) => finishing(it, [it])),
+        [null, null],
+      )
+    })
   })
 })
 

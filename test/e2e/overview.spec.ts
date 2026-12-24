@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { checkRun, checksOf, FakeGh, rawPullRequest } from '../fakeGh.ts'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -130,6 +130,67 @@ test('the pull requests of all branches, with one question', async ({ hearthside
   await show(hearthside)
   await expect(button).toBeVisible()
   await expect.poll(() => asks().length).toBe(2)
+})
+
+test('finish a chat whose pull request was merged', async ({ hearthside }) => {
+  const { app, home, project } = hearthside
+  await hearthside.send('one')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  await hearthside.newThread()
+  await hearthside.page.getByRole('button', { name: /^Works in/ }).click()
+  await hearthside.page.getByRole('button', { name: 'New worktree…' }).click()
+  await hearthside.page.keyboard.type('prices')
+  await hearthside.page.keyboard.press('Enter')
+  await hearthside.send('write two.txt')
+  await expect(hearthside.transcript()).toContainText('Wrote it.')
+  const folder = join(dirname(project), 'shop-prices')
+  hearthside.git('-C', folder, 'add', '.')
+  hearthside.git('-C', folder, 'commit', '-qm', 'Prices')
+  hearthside.git('merge', '-q', '--squash', 'prices')
+  hearthside.git('commit', '-qm', 'Prices (#12)')
+  hearthside.git('checkout', '-qb', 'basket')
+  hearthside.git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  const merged = (headRefName: string, number: number) => rawPullRequest({ headRefName, number, state: 'MERGED' })
+  const gitHub = new FakeGh(join(home, 'bin'), { pullRequests: [merged('prices', 12), merged('basket', 13)] })
+  await app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  // Until then, shortcuts do nothing.
+  await expect(hearthside.page.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
+  const answer = (response: number) =>
+    hearthside.app.evaluate(({ dialog }, response) => {
+      dialog.showMessageBox = async (...args: ReadonlyArray<unknown>) => {
+        const asked = args.at(-1) as Electron.MessageBoxOptions
+        Object.assign(globalThis, { asked })
+        return { response, checkboxChecked: asked.checkboxChecked ?? false }
+      }
+    }, response)
+  const asked = () =>
+    hearthside.app.evaluate(() => (globalThis as unknown as { asked?: Electron.MessageBoxOptions }).asked)
+  await show(hearthside)
+  const finish = chat(hearthside, 'write two.txt').getByRole('button', { name: 'Finish write two.txt' })
+  await answer(1)
+  await finish.click()
+  await expect.poll(async () => (await asked())?.message).toBe('Finish “write two.txt”?')
+  expect((await asked())?.detail).toContain('removes its worktree “shop-prices”')
+  expect((await asked())?.checkboxLabel).toBe('Delete the merged branch prices')
+  await expect(finish).toBeEnabled()
+  expect(existsSync(folder)).toBe(true)
+
+  await answer(0)
+  await finish.click()
+  await expect(chat(hearthside, 'write two.txt')).toBeHidden()
+  expect(existsSync(folder)).toBe(false)
+  expect(hearthside.git('branch', '--list', 'prices')).toBe('')
+  await expect(open(hearthside, 'one')).toBeFocused()
+
+  // In the project folder there is nothing to ask, here from the panel.
+  await answer(1)
+  await chat(hearthside, 'one').getByRole('button', { name: 'Pull request 13, merged' }).click()
+  const panel = hearthside.page.getByRole('complementary', { name: 'Pull request' })
+  await panel.getByRole('button', { name: 'Finish' }).click()
+  await expect(page(hearthside).getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
+  await expect(page(hearthside)).toContainText('No chats yet.')
+  expect(existsSync(project)).toBe(true)
 })
 
 test('stay fast with 200 chats', async ({ hearthside }) => {

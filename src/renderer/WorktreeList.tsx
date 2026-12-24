@@ -130,7 +130,9 @@ export const WorktreeList = ({
     })
     return Effect.fnUntraced(function* (client) {
       const paths = wanted.map(({ worktree }) => worktree.path)
-      const problems = yield* removeWorktrees(client, projectId, wanted, (done) => setRemoving({ paths, done }))
+      const problems = yield* removeWorktrees(client, projectId, wanted, {
+        onRemove: (done) => setRemoving({ paths, done }),
+      })
       if (problems === null) return
       setTicked(null)
       setRemoving(null)

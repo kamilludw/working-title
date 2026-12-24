@@ -1,4 +1,4 @@
-import { useAtom } from '@effect/atom-react'
+import { useAtom, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { type KeyboardEvent, type ReactNode, useState } from 'react'
 import { askToAddress, askToFix } from '../shared/asks.ts'
@@ -13,12 +13,14 @@ import type {
 } from '../shared/pullRequest.ts'
 import { LookAfter } from './Care.tsx'
 import { useCall } from './call.ts'
+import { FinishChat } from './FinishChat.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
 import { replyAtom } from './pullRequestAtoms.ts'
 import { ago, duration, textOfHtml } from './pullRequests.ts'
 import { useReviewInNewChat } from './reviewInNewChat.ts'
 import { TicketLink } from './TicketLink.tsx'
+import { openedThreadAtom } from './ui.ts'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-50'
 const HTML = [textOfHtml]
@@ -307,11 +309,14 @@ export const PullRequestView = (props: {
   readonly refreshing: boolean
   /** Puts text in the message box of a chat that works on this branch. Null when there is none. */
   readonly askAgent: ((text: string) => void) | null
+  /** Whether it is what the place's branch has, and not one that was looked up. */
+  readonly isOwn: boolean
   readonly onRefresh: () => void
 }) => {
   const { askAgent, place, pullRequest } = props
   const { autoMerge, canUpdate, mergeability, methods, number, state, threads } = pullRequest
   const call = useCall()
+  const thread = useAtomValue(openedThreadAtom)
   const reviewInNewChat = useReviewInNewChat(place.projectId)
   const [busy, setBusy] = useState(false)
   const [picked, setPicked] = useState<MergeMethod | null>(null)
@@ -460,6 +465,7 @@ export const PullRequestView = (props: {
             {note !== null && <span className={mergeability === 'conflicts' ? 'text-bad' : 'text-muted'}>{note}</span>}
           </div>
         )}
+        {state === 'merged' && props.isOwn && thread && <FinishChat className={BUTTON} thread={thread} />}
         {isOpen && askAgent && place.threadId !== null && <LookAfter number={number} threadId={place.threadId} />}
       </div>
       <Checks

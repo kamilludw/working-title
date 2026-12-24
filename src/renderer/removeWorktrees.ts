@@ -16,8 +16,15 @@ export const removeWorktrees = Effect.fnUntraced(function* (
   client: Backend['Service'],
   projectId: ProjectId,
   unwanted: ReadonlyArray<Unwanted>,
-  /** Runs before each one. */
-  onRemove: (index: number) => void = () => {},
+  {
+    finishing = null,
+    onRemove = () => {},
+  }: {
+    /** The title of the chat that is put away with its worktree. */
+    readonly finishing?: string | null
+    /** Runs before each one. */
+    readonly onRemove?: (index: number) => void
+  } = {},
 ) {
   const open = Option.getOrElse(yield* Stream.runHead(client('WatchTerminals', undefined)), () => [])
   const answer = yield* Effect.promise(() =>
@@ -29,6 +36,7 @@ export const removeWorktrees = Effect.fnUntraced(function* (
         chats: chats.length,
         terminals: open.filter(({ root }) => root === path).length,
       })),
+      finishing,
     ),
   )
   if (answer === null) return null

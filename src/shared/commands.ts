@@ -45,6 +45,7 @@ const GROUPS = {
     pin: { title: 'Pin or unpin this chat' },
     'follow-up': { title: 'Follow up…' },
     archive: { title: 'Archive this chat' },
+    finish: { title: 'Finish this chat' },
     export: { title: 'Export this chat' },
     'panel-changes': { title: 'Show Changes', keys: '⌘⇧G' },
     'panel-files': { title: 'Show Files', keys: '⌘⇧E' },

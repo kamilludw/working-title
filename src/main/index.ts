@@ -391,41 +391,52 @@ ipcMain.handle('confirm-delete', async (event, name: string, path: string) => {
 const count = (number: number, one: string, more = `${one}s`) => `${number} ${number === 1 ? one : more}`
 
 /** Null when the user keeps them, or else whether their merged branches go too. */
-ipcMain.handle('confirm-remove-worktrees', async (event, worktrees: ReadonlyArray<RemovedWorktree>) => {
-  const [first] = worktrees
-  if (!isOurs(event) || !window || !first) return null
-  const sum = (of: 'files' | 'commits' | 'repositories' | 'chats' | 'terminals') =>
-    worktrees.reduce((all, worktree) => all + worktree[of], 0)
-  const [files, commits, chats] = [sum('files'), sum('commits'), sum('chats')]
-  const [repositories, terminals] = [sum('repositories'), sum('terminals')]
-  const lost = [
-    ...(files > 0 ? [count(files, 'changed file')] : []),
-    ...(commits > 0 ? [`${count(commits, 'commit')} that no branch has`] : []),
-    ...(repositories > 0 ? [`${count(repositories, 'repository', 'repositories')} inside, commits and all`] : []),
-  ].join(' and ')
-  const merged = worktrees.flatMap(({ mergedBranch }) => mergedBranch ?? [])
-  const shown = worktrees.slice(0, 20).map(({ name }) => name)
-  const { checkboxChecked, response } = await dialog.showMessageBox(window, {
-    type: 'warning',
-    message: worktrees.length === 1 ? `Remove the worktree “${first.name}”?` : `Remove ${worktrees.length} worktrees?`,
-    detail: [
-      ...(worktrees.length === 1 ? [] : [shown.join('\n')]),
-      ...(worktrees.length > shown.length ? [`And ${worktrees.length - shown.length} more that you ticked.`] : []),
-      ...(lost === '' ? [] : [`You lose ${lost}. This can’t be undone.`]),
-      ...(chats === 0 ? [] : [`${count(chats, 'chat works', 'chats work')} there and will need another folder.`]),
-      ...(terminals === 0 ? [] : [`${count(terminals, 'terminal')} there will be closed.`]),
-      'Ignored files, such as node_modules, go too. Branches stay unless you tick them.',
-    ].join('\n\n'),
-    ...(merged.length > 0 && {
-      checkboxLabel:
-        merged.length === 1 ? `Delete the merged branch ${merged[0]}` : `Delete the ${merged.length} merged branches`,
-    }),
-    buttons: [lost === '' ? 'Remove' : 'Lose Them and Remove', 'Cancel'],
-    defaultId: 1,
-    cancelId: 1,
-  })
-  return response === 0 ? { deleteBranches: checkboxChecked } : null
-})
+ipcMain.handle(
+  'confirm-remove-worktrees',
+  async (event, worktrees: ReadonlyArray<RemovedWorktree>, finishing: string | null) => {
+    const [first] = worktrees
+    if (!isOurs(event) || !window || !first) return null
+    const sum = (of: 'files' | 'commits' | 'repositories' | 'chats' | 'terminals') =>
+      worktrees.reduce((all, worktree) => all + worktree[of], 0)
+    const [files, commits, chats] = [sum('files'), sum('commits'), sum('chats')]
+    const [repositories, terminals] = [sum('repositories'), sum('terminals')]
+    const lost = [
+      ...(files > 0 ? [count(files, 'changed file')] : []),
+      ...(commits > 0 ? [`${count(commits, 'commit')} that no branch has`] : []),
+      ...(repositories > 0 ? [`${count(repositories, 'repository', 'repositories')} inside, commits and all`] : []),
+    ].join(' and ')
+    const merged = worktrees.flatMap(({ mergedBranch }) => mergedBranch ?? [])
+    const shown = worktrees.slice(0, 20).map(({ name }) => name)
+    const remove = finishing === null ? 'Remove' : 'Finish'
+    const { checkboxChecked, response } = await dialog.showMessageBox(window, {
+      type: 'warning',
+      message:
+        finishing !== null
+          ? `Finish “${finishing}”?`
+          : worktrees.length === 1
+            ? `Remove the worktree “${first.name}”?`
+            : `Remove ${worktrees.length} worktrees?`,
+      detail: [
+        ...(finishing === null ? [] : [`This archives the chat and removes its worktree “${first.name}”.`]),
+        ...(worktrees.length === 1 ? [] : [shown.join('\n')]),
+        ...(worktrees.length > shown.length ? [`And ${worktrees.length - shown.length} more that you ticked.`] : []),
+        ...(lost === '' ? [] : [`You lose ${lost}. This can’t be undone.`]),
+        ...(chats === 0 ? [] : [`${count(chats, 'chat works', 'chats work')} there and will need another folder.`]),
+        ...(terminals === 0 ? [] : [`${count(terminals, 'terminal')} there will be closed.`]),
+        'Ignored files, such as node_modules, go too. Branches stay unless you tick them.',
+      ].join('\n\n'),
+      ...(merged.length > 0 && {
+        checkboxLabel:
+          merged.length === 1 ? `Delete the merged branch ${merged[0]}` : `Delete the ${merged.length} merged branches`,
+        checkboxChecked: finishing !== null,
+      }),
+      buttons: [lost === '' ? remove : `Lose Them and ${remove}`, 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+    })
+    return response === 0 ? { deleteBranches: checkboxChecked } : null
+  },
+)
 
 ipcMain.handle('confirm-remove-account', async (event, name: string) => {
   if (!isOurs(event) || !window) return false

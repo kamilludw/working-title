@@ -57,10 +57,12 @@ const bridge = {
   /** Asks for a folder and for trust in it. Null when the user cancels either. */
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-folder'),
   confirmDelete: (name: string, path: string): Promise<boolean> => ipcRenderer.invoke('confirm-delete', name, path),
-  /** Says what goes and what would be lost. Null when the user keeps them. */
+  /** Says what goes and what would be lost. Null when the user keeps them. `finishing`: the chat that is archived with its worktree. */
   confirmRemoveWorktrees: (
     worktrees: ReadonlyArray<RemovedWorktree>,
-  ): Promise<{ readonly deleteBranches: boolean } | null> => ipcRenderer.invoke('confirm-remove-worktrees', worktrees),
+    finishing: string | null,
+  ): Promise<{ readonly deleteBranches: boolean } | null> =>
+    ipcRenderer.invoke('confirm-remove-worktrees', worktrees, finishing),
   confirmDeleteForGood: (what: 'template' | 'schedule' | 'MCP server', name: string): Promise<boolean> =>
     ipcRenderer.invoke('confirm-delete-for-good', what, name),
   confirmRemoveAccount: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-remove-account', name),

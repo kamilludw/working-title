@@ -84,15 +84,20 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
         yield* switchOff
         yield* threads.tell(id, `${name} is no longer looked after: ${MESSAGES} messages, and it still isn’t done.`)
         return false
-      case 'Over':
+      case 'Over': {
         yield* switchOff
+        const text = `${name} was ${step.state}, so it is no longer looked after.`
+        // Then the chat can be finished.
+        if (step.state === 'merged') yield* threads.tell(id, text)
         // Quietly: it may well be the user who did that.
-        yield* threads.putItem(id, {
-          id: ItemId.make(randomUUID()),
-          status: 'completed',
-          content: { _tag: 'Notice', text: `${name} was ${step.state}, so it is no longer looked after.` },
-        })
+        else
+          yield* threads.putItem(id, {
+            id: ItemId.make(randomUUID()),
+            status: 'completed',
+            content: { _tag: 'Notice', text },
+          })
         return false
+      }
     }
   })
 

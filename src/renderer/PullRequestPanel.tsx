@@ -97,6 +97,7 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
           refreshing={result.waiting}
           // The files in the chat's folder belong to another branch.
           askAgent={answer.pullRequest.isHere ? askAgent : null}
+          isOwn={chosen === null && answer.pullRequest.isHere}
           onRefresh={refresh}
         />
       )}
