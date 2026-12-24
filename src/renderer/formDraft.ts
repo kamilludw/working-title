@@ -7,6 +7,9 @@ type Fields = Readonly<Record<string, string>>
 const fieldsAtom = Atom.family((_: string) => Atom.make<Fields | null>(null).pipe(Atom.keepAlive))
 const editingAtom = Atom.family((_: string) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
 
+const fieldsOf = (form: HTMLFormElement): Fields =>
+  Object.fromEntries([...new FormData(form)].map(([name, value]) => [name, String(value)]))
+
 /**
  * What is typed in a form, kept while the user looks elsewhere. `kept` has the fields by name when it comes back.
  * Without a key nothing is kept.
@@ -18,10 +21,13 @@ export const useFormDraft = (key: string | null) => {
   // A layout effect, as the form still has its fields when that one ends.
   useLayoutEffect(() => {
     const { current } = form
+    if (key === null || !current) return
+    const shown = JSON.stringify(fieldsOf(current))
     return () => {
-      if (key === null || !current) return
-      const fields = [...new FormData(current)].map(([name, value]) => [name, String(value)])
-      keep(finished.current ? null : Object.fromEntries(fields))
+      const fields = fieldsOf(current)
+      if (finished.current) keep(null)
+      // What the form began with isn't the user's, and may be out of date by the next time.
+      else if (JSON.stringify(fields) !== shown) keep(fields)
     }
   }, [key, keep])
   return {

@@ -1,6 +1,6 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import type { FormEvent } from 'react'
+import { type FormEvent, useState } from 'react'
 import type { Thread, ThreadId } from '../shared/domain.ts'
 import { dayMomentOf, localTime } from './amounts.ts'
 import { followUpsAtom } from './backend.ts'
@@ -28,8 +28,12 @@ const tomorrow = () => {
 export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; readonly onClose: () => void }) => {
   const { close, dialog } = useModal(onClose)
   const call = useCall()
-  const current = useFollowUp(thread.id)
-  const { finish, form, kept } = useFormDraft(`follow-up/${thread.id}`)
+  // As it was when the form opened: it may be sent meanwhile.
+  const [current] = useState(useFollowUp(thread.id))
+  // What was typed about one that has gone isn't about the next.
+  const { finish, form, kept } = useFormDraft(`follow-up/${thread.id}/${current?.at ?? 'new'}`)
+  const now = Date.now()
+  const keptAt = kept?.at && new Date(kept.at).getTime() > now ? kept.at : null
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
@@ -66,7 +70,8 @@ export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; rea
             type="datetime-local"
             name="at"
             aria-label="Date and time"
-            defaultValue={kept?.at ?? localTime(current?.at ?? tomorrow())}
+            min={localTime(Math.min(now, current?.at ?? now))}
+            defaultValue={keptAt ?? localTime(current?.at ?? tomorrow())}
             className={FIELD}
           />
           <button type="submit" className="ml-auto rounded bg-accent px-3 py-1 text-bg">
