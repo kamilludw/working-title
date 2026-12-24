@@ -161,11 +161,22 @@ export const foldersOf = (line: string, at: string) => [
   ...(partsOf(line) ?? []).flatMap(({ words: [tool, to = ''] }) => (tool === 'cd' ? [resolve(at, to)] : [])),
 ]
 
+/** Options of `git fetch` and `git pull` that are sure not to take the next word as their value. */
+const FLAG = /^(-[apqtv]+|--(all|rebase|ff|ff-only|prune|tags|quiet|verbose|autostash|no-[\w-]+|[\w-]+=.*))$/
+/** Whether git gets code from anywhere but `origin`: any other word may be a folder that came with a commit. */
+const isForeign = ([command = '', ...args]: ReadonlyArray<string>) => {
+  if (!/^(fetch|pull)$/.test(command)) return false
+  const from = args.findIndex((arg) => !arg.startsWith('-'))
+  if (from === -1) return false
+  return (
+    args[from] !== 'origin' || !args.slice(0, from).every((arg) => FLAG.test(arg)) || args.some((arg) => /:/.test(arg))
+  )
+}
+
 const runsAnything = (word: string) => RUNS_ANYTHING.has(basename(word).replace(/(?<=.)@.*/, ''))
 const isRisky = (tool: string, args: ReadonlyArray<string>) => {
   const name = basename(tool)
-  // From anywhere but a remote that the project has, it is somebody else's code.
-  if (name === 'git' && /^(fetch|pull)$/.test(args[0] ?? '') && args.some((arg) => /:|^[./~]/.test(arg))) return true
+  if (name === 'git' && isForeign(args)) return true
   if (TASKS.has(name) && args.some((arg) => GRAVE.test(arg))) return true
   const end = ENDS_OPTIONS.has(name) ? endOfOptions(args) : -1
   const options = end === -1 ? args : args.slice(0, end)
