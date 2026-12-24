@@ -3,7 +3,7 @@ import { useId, useState } from 'react'
 import type { Place } from '../shared/domain.ts'
 import type { Proposal } from '../shared/pullRequest.ts'
 import { useCall } from './call.ts'
-import { DraftButton, useDraft } from './DraftButton.tsx'
+import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { pullRequestDraftAtom } from './drafts.ts'
 import { creatingAtom, type Edits, editsAtom, startAsDraftAtom } from './pullRequestAtoms.ts'
 import { Switch } from './Switch.tsx'
@@ -25,7 +25,7 @@ export const NewPullRequest = (props: {
   /** What was just made, until GitHub's answer has it. */
   const [made, setMade] = useState<Required<Edits> | null>(null)
   const isMade = made !== null && props.refreshing
-  const { drafted, failure, stop, write, writing } = useDraft(pullRequestDraftAtom({ place, branch }))
+  const { dismiss, drafted, failure, stop, write, writing } = useDraft(pullRequestDraftAtom({ place, branch }))
   const busy = creating || isMade || writing
   const list = useId()
   const { base, body, title } = isMade ? made : { ...proposal, ...edits }
@@ -78,7 +78,7 @@ export const NewPullRequest = (props: {
           }
         />
       </div>
-      {failure !== null && <p className="text-xs text-bad">{failure}</p>}
+      <DraftFailure failure={failure} onDismiss={dismiss} />
       <input
         aria-label="Title"
         placeholder="Title"

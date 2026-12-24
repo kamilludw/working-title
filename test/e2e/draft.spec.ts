@@ -22,6 +22,9 @@ test('an agent writes the commit message, and the user commits', async ({ hearth
   await draft.click()
   await expect(message).not.toBeEditable()
   await expect(panel.getByRole('button', { name: /^Commit all/ })).toBeDisabled()
+  // Both would change the message under the agent's hands.
+  await expect(panel.getByRole('button', { name: 'Stash', exact: true })).toBeDisabled()
+  await expect(panel.getByRole('checkbox', { name: 'Amend' })).toBeDisabled()
   await hearthside.panel('Changes')
   await hearthside.panel('Changes')
   await panel.getByRole('button', { name: 'Stop writing' }).click()
@@ -32,6 +35,8 @@ test('an agent writes the commit message, and the user commits', async ({ hearth
   await draft.click()
   await expect(panel).toContainText('The fake agent crashed.')
   await expect(message).toHaveValue('crash')
+  await panel.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(panel).not.toContainText('The fake agent crashed.')
 
   await message.fill('')
   await page.keyboard.press('Meta+k')

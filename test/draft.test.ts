@@ -46,7 +46,15 @@ describe('the model for a draft', () => {
 describe('what an agent gets to read', () => {
   it('leaves out lockfiles, generated files and secrets', () => {
     const quiet = ['pnpm-lock.yaml', 'a/Cargo.lock', 'web/dist/x.js', 'x.min.js', 'a/__snapshots__/b.snap']
-    const secret = ['.env', 'app/.env.local', 'keys/server.pem', '.npmrc', 'config/secrets.yaml', 'prod.tfvars']
+    const secret = [
+      '.env',
+      'app/.env.local',
+      'keys/server.pem',
+      '.npmrc',
+      'config/secrets.yaml',
+      'prod.tfvars',
+      'gcp/credentials.json',
+    ]
     for (const path of [...quiet, ...secret]) assert.isFalse(isTelling(path), path)
     for (const path of ['src/lock.ts', 'src/build.ts', 'src/environment.ts', 'src/keyboard.ts', 'distance.ts'])
       assert.isTrue(isTelling(path), path)
@@ -76,6 +84,7 @@ describe('the answer of an agent', () => {
     assert.strictEqual(clean('```text\nFix `a`\n\nBecause\n```\n'), 'Fix `a`\n\nBecause')
     assert.strictEqual(clean('"Fix it"'), 'Fix it')
     assert.strictEqual(clean(' `a` and `b` \r\n\r\nMore'), '`a` and `b` \n\nMore')
+    assert.strictEqual(clean('`a` replaces `b`'), '`a` replaces `b`')
     assert.strictEqual(clean('Fix\n\n```\ncode\n```'), 'Fix\n\n```\ncode\n```')
   })
   it('has a title and a body', () => {

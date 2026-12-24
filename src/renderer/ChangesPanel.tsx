@@ -22,7 +22,7 @@ import {
 import { useAppCommands } from './commands.ts'
 import { conflictsIn, shownConflictAtom } from './conflicts.ts'
 import { DiffView, type Review } from './DiffView.tsx'
-import { DraftButton, useDraft } from './DraftButton.tsx'
+import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { commitDraftAtom } from './drafts.ts'
 import { CommitList, CommitView, Stashes } from './History.tsx'
 import { shownCommitAtom } from './history.ts'
@@ -425,7 +425,7 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   const files = taken ? taken.files.length + taken.unlisted : 0
   const conflicts = groups.some((group) => group.files.some(({ status }) => status === 'conflicted'))
   const all = staged === undefined && files > 0
-  const { drafted, failure, stop, write, writing } = useDraft(commitDraftAtom(place))
+  const { dismiss, drafted, failure, stop, write, writing } = useDraft(commitDraftAtom(place))
   const blocked = busy || writing || conflicts || message.trim() === '' || (files === 0 && !amend)
   const commit = () => {
     if (blocked) return
@@ -477,21 +477,21 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
           />
         </span>
       </div>
-      {failure !== null && <p className="mt-1 text-xs text-bad">{failure}</p>}
+      <DraftFailure failure={failure} onDismiss={dismiss} />
       <div className="mt-1.5 flex items-center gap-2">
         <label className={`flex items-center gap-1.5 text-xs ${amend && pushed ? 'text-warn' : 'text-muted'}`}>
           <input
             type="checkbox"
             className="accent-accent"
             checked={amend !== null}
-            disabled={busy || repository.commit === null}
+            disabled={busy || writing || repository.commit === null}
             onChange={toggle}
           />
           {amend && pushed ? 'Amend a pushed commit' : 'Amend'}
         </label>
         <button
           type="button"
-          disabled={busy || conflicts || files === 0 || amend !== null}
+          disabled={busy || writing || conflicts || files === 0 || amend !== null}
           title="Stash all changes, with the message as its name"
           className="ml-auto rounded-lg border border-line px-3 py-1 hover:bg-panel disabled:opacity-40"
           onClick={() => run({ _tag: 'Stash', name: message })}
@@ -590,7 +590,10 @@ const RepositoryView = ({
   const [only] = groups
   const conflicts = conflictsIn(repository)
   const wanted = useAtomValue(shownConflictAtom(place))
-  const conflict = stopped && wanted !== null && conflicts.includes(wanted) ? { path: wanted, sides: stopped } : null
+  const conflict =
+    scope === 'uncommitted' && stopped && wanted !== null && conflicts.includes(wanted)
+      ? { path: wanted, sides: stopped }
+      : null
   const sync = [
     { title: 'Fetch', icon: 'refresh', disabled: busy, action: { _tag: 'Fetch' } },
     { title: 'Pull', icon: 'arrowDown', disabled: busy || upstream === null, action: { _tag: 'Pull' } },
@@ -664,6 +667,7 @@ const RepositoryView = ({
           place={place}
           path={conflict.path}
           sides={conflict.sides}
+          prefix={prefix}
           next={conflicts.find((path) => path !== conflict.path) ?? null}
         />
       )}

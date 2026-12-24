@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -117,4 +117,49 @@ test('a rebase from elsewhere is seen, handed to the agent and taken back', asyn
   expect(hearthside.git('rev-parse', 'HEAD')).toBe(before)
   await expect(panel).toContainText('1 behind origin/main')
   await expect(panel.getByRole('radio', { name: 'Rebase' })).toBeChecked()
+})
+
+test('what the user wrote stays when it can’t be saved, also after a restart', async ({ hearthside }) => {
+  disagree(hearthside)
+  expect(() => hearthside.git('merge', 'origin/main')).toThrow()
+  const file = join(hearthside.project, 'src/prices.ts')
+  const open = async () => {
+    const panel = hearthside.page.getByRole('complementary', { name: 'Changes' })
+    await panel.getByRole('button', { name: 'prices.ts', exact: false }).first().click()
+    return panel.getByRole('region', { name: 'Conflicts in src/prices.ts' })
+  }
+  await hearthside.panel('Changes')
+  let view = await open()
+  // The other lists are still there to be looked at meanwhile.
+  await hearthside.page.getByRole('button', { name: 'History', exact: true }).click()
+  await expect(view).toHaveCount(0)
+  await hearthside.page.getByRole('button', { name: 'Uncommitted', exact: true }).click()
+
+  chmodSync(file, 0o444)
+  await view.getByText('eggs = 3.5').click()
+  await hearthside.page.keyboard.press('End')
+  await hearthside.page.keyboard.type(' // each')
+  await expect(hearthside.page.getByText('is not yours to change')).toBeVisible()
+  chmodSync(file, 0o644)
+  writeFileSync(file, read(hearthside, 'src/prices.ts').replace('1.5', '1.7'))
+  await expect(view.getByRole('alert')).toContainText('The file changed meanwhile')
+  await view.getByRole('button', { name: 'Back to the changes' }).click()
+  await hearthside.restart()
+
+  view = await open()
+  await expect(view).toContainText('eggs = 3.5 // each')
+  await view.getByRole('button', { name: 'Keep mine' }).click()
+  await expect.poll(() => read(hearthside, 'src/prices.ts')).toContain('eggs = 3.5 // each')
+  expect(read(hearthside, 'src/prices.ts')).toContain('milk = 1.5')
+
+  // Somebody else solves it while the user has text that isn't in the file: then the Files panel has that.
+  chmodSync(file, 0o444)
+  await view.getByText('eggs = 3.5').click()
+  await hearthside.page.keyboard.press('End')
+  await hearthside.page.keyboard.type('00')
+  await expect(hearthside.page.getByText('is not yours to change')).toBeVisible()
+  hearthside.git('add', 'src/prices.ts')
+  await expect(view).toHaveCount(0)
+  await hearthside.panel('Files')
+  await expect(hearthside.page.getByRole('complementary', { name: 'Files' })).toContainText('eggs = 3.5 // each00')
 })

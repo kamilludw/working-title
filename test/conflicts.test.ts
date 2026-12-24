@@ -10,6 +10,7 @@ import { runAction } from '../src/backend/git/actions.ts'
 import { readChanges } from '../src/backend/git/changes.ts'
 import { readConflict, saveConflict } from '../src/backend/git/conflicts.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { FileVersion } from '../src/shared/rpc/files.ts'
 import type { GitAction, Repository } from '../src/shared/rpc/git.ts'
 
 const trashed: Array<string> = []
@@ -137,11 +138,15 @@ describe('updating a branch', () => {
       assert.strictEqual(late._tag, 'Changed')
       yield* run({ _tag: 'Stage', paths: ['a.txt'] })
       assert.deepStrictEqual(yield* readConflict(root, 'a.txt'), { _tag: 'Solved' })
-      assert.include((yield* Effect.flip(saveConflict(root, 'a.txt', '', conflict.version))).message, 'no conflict')
+      // An agent may stage it while the user is still typing.
+      const solved = saved._tag === 'Saved' ? saved.version : conflict.version
+      assert.strictEqual((yield* saveConflict(root, 'a.txt', 'one\nall\nthree\n', solved))._tag, 'Saved')
+      assert.strictEqual(text('a.txt'), 'one\nall\nthree\n')
+      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
       assert.strictEqual((yield* read).stopped?.kind, 'merge')
       yield* run({ _tag: 'Continue' })
       assert.strictEqual((yield* read).stopped, null)
-      assert.strictEqual(text('a.txt'), 'one\nboth\nthree\n')
+      assert.strictEqual(text('a.txt'), 'one\nall\nthree\n')
       assert.strictEqual(git('rev-list', '--count', '--merges', 'HEAD'), '1')
       assert.include(yield* refusal({ _tag: 'Continue' }), 'nothing to continue')
     }))
@@ -251,9 +256,31 @@ describe('a side of a file', () => {
       assert.strictEqual((yield* read).stopped, null)
     }))
 
+  test('is taken when the repo says that git may not merge it', ({ commit, git, read, root, run, text, tryTo }) =>
+    Effect.gen(function* () {
+      git('checkout', '-q', 'main')
+      commit('Rules', { '.gitattributes': '*.lock -merge\n*.cfg merge=binary\n', 'a.lock': 'x\n', 'a.cfg': 'x\n' })
+      git('checkout', '-qB', 'feature')
+      commit('Mine', { 'a.lock': 'mine\n', 'a.cfg': 'mine\n' })
+      git('checkout', '-q', 'main')
+      commit('Theirs', { 'a.lock': 'theirs\n', 'a.cfg': 'theirs\n' })
+      git('checkout', '-q', 'feature')
+      tryTo('merge', 'main')
+      // Nothing is marked in them, so they would look solved.
+      for (const path of ['a.lock', 'a.cfg']) {
+        assert.deepStrictEqual(yield* readConflict(root, path), { _tag: 'Sides', current: true, incoming: true })
+        yield* run({ _tag: 'TakeSide', path, side: 'incoming' })
+        assert.strictEqual(text(path), 'theirs\n')
+      }
+      yield* run({ _tag: 'Continue' })
+      assert.strictEqual((yield* read).stopped, null)
+    }))
+
   test('never comes from outside the repo', ({ refusal, root }) =>
     Effect.gen(function* () {
+      const version = FileVersion.make('')
       for (const path of ['../server.git/config', '.git/config']) {
+        assert.isNotEmpty((yield* Effect.flip(saveConflict(root, path, 'x', version))).message)
         assert.include((yield* Effect.flip(readConflict(root, path))).message, 'not a file of this repository')
         assert.isNotEmpty(yield* refusal({ _tag: 'TakeSide', path, side: 'current' }))
       }

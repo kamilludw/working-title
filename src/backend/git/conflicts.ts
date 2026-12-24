@@ -5,7 +5,7 @@ import type { Conflict } from '../../shared/rpc/conflicts.ts'
 import type { FileVersion } from '../../shared/rpc/files.ts'
 import type { ConflictSide } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
-import { readContent, saveText } from '../files/files.ts'
+import { readContent, rejected, saveText } from '../files/files.ts'
 import { fileIn } from './diff.ts'
 import { git, onPaths } from './git.ts'
 
@@ -26,9 +26,6 @@ const readCopies = Effect.fnUntraced(function* (root: string, path: string) {
   return { isOpen: copies.length > 0, current: at(STAGES.current), incoming: at(STAGES.incoming) }
 })
 
-const failed = (error: unknown) =>
-  error instanceof Rejected ? error : new Rejected({ message: error instanceof Error ? error.message : String(error) })
-
 export const readConflict = Effect.fnUntraced(function* (root: string, path: string) {
   yield* fileIn(root, path)
   const { current, incoming, isOpen } = yield* readCopies(root, path)
@@ -37,21 +34,17 @@ export const readConflict = Effect.fnUntraced(function* (root: string, path: str
   if (modes.includes(SUBMODULE)) return { _tag: 'Submodule' } satisfies Conflict
   const sides: Conflict = { _tag: 'Sides', current: current !== undefined, incoming: incoming !== undefined }
   if (!current || !incoming || modes.includes(LINK)) return sides
-  const content = yield* Effect.tryPromise({ try: () => readContent(root, path), catch: failed })
+  // The repo can say that git may not merge a file, as is usual for lockfiles. Then nothing is marked in it either.
+  const [, , merge = ''] = (yield* git(['check-attr', '-z', 'merge', '--', path], { cwd: root })).split('\0')
+  if (['unset', 'binary'].includes(merge)) return sides
+  const content = yield* Effect.tryPromise({ try: () => readContent(root, path), catch: rejected(path) })
   // Git can't mark anything in a binary file: it leaves the first side there.
   return content._tag === 'Text' ? content : sides
 })
 
-export const saveConflict = Effect.fnUntraced(function* (
-  root: string,
-  path: string,
-  text: string,
-  version: FileVersion,
-) {
-  if (!(yield* readCopies(root, path)).isOpen)
-    return yield* new Rejected({ message: `${path} has no conflict by now.` })
-  return yield* Effect.tryPromise({ try: () => saveText(root, path, text, version), catch: failed })
-})
+/** Also when somebody staged the file meanwhile: what the user typed last has to go somewhere. */
+export const saveConflict = (root: string, path: string, text: string, version: FileVersion) =>
+  Effect.tryPromise({ try: () => saveText(root, path, text, version), catch: rejected(path) })
 
 /** Whether somebody changed the file since git put a copy there. */
 const isEdited = Effect.fnUntraced(function* (root: string, path: string, copies: ReadonlyArray<string | undefined>) {

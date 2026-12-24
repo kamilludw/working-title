@@ -1,16 +1,10 @@
-import { Effect, Stream } from 'effect'
 import { Atom } from 'effect/reactivity'
 import type { Place } from '../shared/domain.ts'
 import type { Repository, Stopped } from '../shared/rpc/git.ts'
-import { Backend } from './backend.ts'
 import { seenFrom } from './review.ts'
 
 /** The file whose conflicts the Changes panel shows instead of a list. */
 export const shownConflictAtom = Atom.family((_: Place) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
-
-export const conflictAtom = Atom.family((of: { readonly place: Place; readonly path: string }) =>
-  Backend.runtime.atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchConflict', of))))),
-)
 
 /** The files that git waits for. */
 export const conflictsIn = ({ groups }: Repository) => [

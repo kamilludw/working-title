@@ -24,7 +24,7 @@ const GENERATED =
   /(^|\/)(dist|build|out|vendor|node_modules|__snapshots__|__generated__|generated)\/|\.(min\.(js|css)|map|snap|pb\.go)$|\.(generated|gen)\.\w+$|_pb2\.py$/i
 /** Files that tend to hold secrets. Their names say enough. */
 const SECRET =
-  /(^|\/)(\.env(\.[^/]*)?|\.envrc|\.npmrc|\.netrc|\.pgpass|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|credentials|[^/]*secrets?(\.[^/]+)?|[^/]+\.(pem|key|p12|pfx|jks|keystore|tfvars|tfstate|kdbx))$/i
+  /(^|\/)(\.env(\.[^/]*)?|\.envrc|\.npmrc|\.netrc|\.pgpass|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|[^/]*(secrets?|credentials?)(\.[^/]+)?|[^/]+\.(pem|key|p12|pfx|jks|keystore|tfvars|tfstate|kdbx))$/i
 /** Whether the content of a file helps to say what changed, and may leave for that. */
 export const isTelling = (path: string) => ![LOCKFILES, GENERATED, SECRET].some((pattern) => pattern.test(path))
 
@@ -131,7 +131,7 @@ export const clean = (answer: string) => {
   const text = answer.replace(/\r\n/g, '\n').trim()
   const [, fenced] = /^(`{3,})[^\n`]*\n([\s\S]*)\n\1$/.exec(text)?.slice(1) ?? []
   const bare = (fenced ?? text).trim()
-  const [, quoted] = /^(["'`])([^\n]*)\1$/.exec(bare)?.slice(1) ?? []
+  const [, quoted] = /^(["'`])((?:(?!\1).)*)\1$/.exec(bare)?.slice(1) ?? []
   return (quoted ?? bare).trim()
 }
 

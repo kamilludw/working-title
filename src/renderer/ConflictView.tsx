@@ -1,16 +1,17 @@
-import { StateEffect, type TransactionSpec } from '@codemirror/state'
+import type { EditorState, TransactionSpec } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { useAtomSet, useAtomValue } from '@effect/atom-react'
-import { Effect } from 'effect'
+import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { Place } from '../shared/domain.ts'
 import type { Conflict } from '../shared/rpc/conflicts.ts'
 import type { ConflictSide } from '../shared/rpc/git.ts'
+import { Backend } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
 import { conflictMarks, goToNext, type Sides, takeAll } from './conflictEditor.ts'
 import { findConflicts } from './conflictMarks.ts'
-import { conflictAtom, shownConflictAtom } from './conflicts.ts'
+import { shownConflictAtom } from './conflicts.ts'
 import { loadLanguage } from './editor.ts'
 import {
   baseOf,
@@ -21,9 +22,14 @@ import {
   meet,
   saved,
   takeTheirs,
+  withHelp,
   withLanguage,
 } from './files/buffer.ts'
+import { bufferAtom, folderAtom, tabsAtom } from './files/state.ts'
+import { show } from './files/tabs.ts'
+import { views } from './files/useBuffers.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { seenFrom } from './review.ts'
 import { useGit, useSlowAction } from './useGit.ts'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-40'
@@ -32,47 +38,50 @@ const BUTTON = 'rounded border border-line px-2 py-0.5 text-xs hover:bg-panel di
 const REST = 400
 
 /**
- * An editor that keeps its text in the file, marks and all, so that it is never only here. What somebody else writes
- * there shows up, or waits for the user when both changed it.
+ * An editor that keeps its text in the file, marks and all. What somebody else writes there shows up, or waits for the
+ * user when both changed it. Its buffer is that of the Files panel, so what can't be saved is still there afterwards.
  */
-const useConflictEditor = (place: Place, path: string, disk: Disk, sides: Sides) => {
+const useConflictEditor = (place: Place, prefix: string, path: string, disk: Disk, sides: Sides) => {
   const call = useCall()
+  const registry = useContext(RegistryContext)
+  const folder = useAtomValue(folderAtom(place))
+  const local = seenFrom(prefix, path)
+  const file = `${folder}/${local}`
+  const buffer = bufferAtom(file)
   const parent = useRef<HTMLDivElement>(null)
-  const view = useRef<EditorView>(null)
-  const [state, setState] = useState(
-    () => bufferOf(path, disk).update({ effects: StateEffect.appendConfig.of(conflictMarks(sides)) }).state,
-  )
-  /** Goes on without the view, for a last save after it is closed. */
-  const latest = useRef(state)
+  const [first] = useState(() => registry.get(buffer) ?? bufferOf(path, disk))
+  const state = useAtomValue(buffer) ?? first
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const lastSave = useRef<Promise<unknown>>(Promise.resolve())
   /** While saving, what is read may be from before that. */
   const isSaving = useRef(false)
   const readMeanwhile = useRef<Disk | null>(null)
 
-  const apply = (change: TransactionSpec | null) => {
-    if (change === null) return
-    if (view.current) view.current.dispatch(change)
-    else latest.current = latest.current.update(change).state
+  /** Also works without the view, for a last save after it is closed. */
+  const change = (make: (state: EditorState) => TransactionSpec | null) => {
+    const now = registry.get(buffer)
+    const spec = now && make(now)
+    if (!spec) return
+    const view = views.get(file)
+    if (view) view.dispatch(spec)
+    else registry.set(buffer, now.update(spec).state)
   }
   const read = (now: Disk) => {
     if (isSaving.current) readMeanwhile.current = now
-    else apply(meet(latest.current, now))
+    else change((state) => meet(state, now))
   }
   const write = async () => {
     clearTimeout(timer.current)
-    const { doc } = latest.current
-    const { theirs, version } = baseOf(latest.current)
+    const now = registry.get(buffer)
+    if (now === null || !isUnsaved(now)) return true
+    const { theirs, version } = baseOf(now)
     if (theirs || version === null) return false
-    if (!isUnsaved(latest.current)) return true
     isSaving.current = true
-    let isSaved = false
     await call((client) =>
-      client('SaveConflict', { place, path, text: doc.toString(), version }).pipe(
+      client('SaveConflict', { place, path, text: now.doc.toString(), version }).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
-            isSaved = result._tag === 'Saved'
-            if (result._tag === 'Saved') apply(saved(doc, result.version))
+            if (result._tag === 'Saved') change(() => saved(now.doc, result.version))
             else if (result.now._tag === 'Text') readMeanwhile.current = result.now
           }),
         ),
@@ -81,7 +90,8 @@ const useConflictEditor = (place: Place, path: string, disk: Disk, sides: Sides)
     isSaving.current = false
     if (readMeanwhile.current) read(readMeanwhile.current)
     readMeanwhile.current = null
-    return isSaved && !isUnsaved(latest.current)
+    const after = registry.get(buffer)
+    return after === null || !isUnsaved(after)
   }
   /** Whether the file has everything now. One after the other, or the second would be refused. */
   const save = () => {
@@ -89,55 +99,70 @@ const useConflictEditor = (place: Place, path: string, disk: Disk, sides: Sides)
     lastSave.current = saving
     return saving
   }
+  const leave = async () => {
+    const isSaved = await save()
+    if (views.has(file)) return
+    const tabs = tabsAtom(folder)
+    if (!isSaved) {
+      // The conflict may be gone by now, so the Files panel has to show the text. It only has what is in its folder.
+      if (!local.startsWith('../')) registry.update(tabs, (tabs) => show(tabs, local))
+    } else if (!registry.get(tabs).open.includes(local)) registry.set(buffer, null)
+  }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: made once for each file, and `read` follows the disk.
   useEffect(() => {
     if (!parent.current) return
     const editor = new EditorView({
       parent: parent.current,
-      state: latest.current,
+      state: (registry.get(buffer) ?? first).update(withHelp(conflictMarks(sides))).state,
       dispatchTransactions: (transactions, editor) => {
         editor.update(transactions)
-        latest.current = editor.state
-        setState(editor.state)
+        registry.set(buffer, editor.state)
         if (!transactions.some(({ docChanged }) => docChanged)) return
         clearTimeout(timer.current)
         timer.current = setTimeout(save, REST)
       },
     })
-    view.current = editor
+    views.set(file, editor)
+    registry.set(buffer, editor.state)
+    read(disk)
     goToNext(editor)
     void loadLanguage(path).then(
-      (language) => view.current === editor && editor.dispatch(withLanguage(language)),
+      (language) => views.get(file) === editor && editor.dispatch(withLanguage(language)),
       () => {},
     )
     return () => {
-      view.current = null
+      views.delete(file)
       editor.destroy()
-      void save()
+      void leave()
     }
   }, [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: only when the disk has something new.
   useEffect(() => read(disk), [disk])
 
-  return { parent, view, state, save }
+  return { parent, state, save, view: () => views.get(file) }
 }
 
 const TextConflict = (props: {
   readonly place: Place
+  readonly prefix: string
   readonly path: string
   readonly disk: Disk
   readonly sides: Sides
   readonly onSolved: () => void
 }) => {
-  const { disk, onSolved, path, place, sides } = props
+  const { disk, onSolved, path, place, prefix, sides } = props
   const git = useGit(place)
   const { busy } = useSlowAction(place)
-  const { parent, save, state, view } = useConflictEditor(place, path, disk, sides)
+  const { parent, save, state, view } = useConflictEditor(place, prefix, path, disk, sides)
   const [solving, setSolving] = useState(false)
   const { conflicts, loose } = findConflicts(state.doc.toString())
   const { theirs } = baseOf(state)
   const left = conflicts.length
+  const onView = (run: (view: EditorView) => void) => {
+    const editor = view()
+    if (editor) run(editor)
+  }
   const solve = async () => {
     setSolving(true)
     if ((await save()) && (await git({ _tag: 'Stage', paths: [path] }))) onSolved()
@@ -148,14 +173,14 @@ const TextConflict = (props: {
       {theirs && (
         <div role="alert" className="flex items-center gap-2 border-b border-line bg-panel px-3 py-1.5 text-xs">
           <span className="flex-1 text-warn">The file changed meanwhile</span>
-          <button type="button" className={BUTTON} onClick={() => view.current?.dispatch(takeTheirs(state, theirs))}>
+          <button type="button" className={BUTTON} onClick={() => view()?.dispatch(takeTheirs(state, theirs))}>
             Load it
           </button>
           <button
             type="button"
             className={BUTTON}
             onClick={() => {
-              view.current?.dispatch(keepMine(theirs))
+              view()?.dispatch(keepMine(theirs))
               void save()
             }}
           >
@@ -174,12 +199,7 @@ const TextConflict = (props: {
         </span>
         {left > 1 && (
           <>
-            <IconButton
-              icon="arrowDown"
-              label="Next conflict"
-              title="Next conflict"
-              onClick={() => view.current && goToNext(view.current)}
-            />
+            <IconButton icon="arrowDown" label="Next conflict" title="Next conflict" onClick={() => onView(goToNext)} />
             <span className="shrink-0 text-muted">Take all</span>
             {(['current', 'incoming'] as const).map((side) => (
               <button
@@ -187,7 +207,7 @@ const TextConflict = (props: {
                 type="button"
                 title={sides[side]}
                 className={`${BUTTON} min-w-0 truncate`}
-                onClick={() => view.current && takeAll(view.current, side)}
+                onClick={() => onView((view) => takeAll(view, side))}
               >
                 {sides[side]}
               </button>
@@ -271,10 +291,21 @@ export const ConflictView = (props: {
   readonly path: string
   readonly sides: Sides
   readonly next: string | null
+  /** Of the repository. */
+  readonly prefix: string
 }) => {
-  const { next, path, place, sides } = props
+  const { next, path, place, prefix, sides } = props
   const setShown = useAtomSet(shownConflictAtom(place))
-  const result = useAtomValue(conflictAtom({ place, path }))
+  // A new one each time: what an earlier one read may be older than what was saved since.
+  const result = useAtomValue(
+    useMemo(
+      () =>
+        Backend.runtime.atom(
+          Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchConflict', { place, path })))),
+        ),
+      [place, path],
+    ),
+  )
   const back = useRef<HTMLButtonElement>(null)
   useEffect(() => back.current?.focus(), [])
   const conflict = AsyncResult.isSuccess(result) ? result.value : null
@@ -296,7 +327,7 @@ export const ConflictView = (props: {
         </button>
       </div>
       {AsyncResult.isFailure(result) && <Note>{messageOf(result.cause)}</Note>}
-      {conflict?._tag === 'Text' && <TextConflict disk={conflict} {...of} />}
+      {conflict?._tag === 'Text' && <TextConflict disk={conflict} prefix={prefix} {...of} />}
       {conflict?._tag === 'Sides' && <WholeFile has={conflict} {...of} />}
       {conflict?._tag === 'Submodule' && <Note>Check out the right commit in this submodule, then stage it</Note>}
       {conflict?._tag === 'Solved' && <Note>Solved</Note>}

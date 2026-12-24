@@ -18,8 +18,18 @@ export const useDraft = <A, I>(atom: Atom.AtomResultFn<I, Drafted<A>, { readonly
         : null,
     write: (input: I) => run(input),
     stop: () => run(Atom.Interrupt),
+    dismiss: () => run(Atom.Reset),
   }
 }
+
+/** Why nothing was written, until the user has seen it. */
+export const DraftFailure = (props: { readonly failure: string | null; readonly onDismiss: () => void }) =>
+  props.failure !== null && (
+    <div role="alert" className="mt-1 flex items-start gap-2 text-xs text-bad">
+      <p className="min-w-0 flex-1 py-1 wrap-anywhere">{props.failure}</p>
+      <IconButton icon="close" label="Dismiss" onClick={props.onDismiss} />
+    </div>
+  )
 
 /** Starts the agent and stops it, here and in the palette. `onBack` is there while its text can be taken back. */
 export const DraftButton = (props: {

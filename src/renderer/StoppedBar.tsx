@@ -147,11 +147,16 @@ export const UpdateBar = ({ place, repository }: { readonly place: Place; readon
   const update = () => base && run({ _tag: 'Update', base: base.from, how })
   useAppCommands(isBehind && !busy ? [{ id: 'git-Update', title: `Update from ${base.from}`, run: update }] : [])
   if (!isBehind) return null
+  // Those would get other hashes, so that pushing again needs force.
+  const rewrites = how === 'rebase' && upstream !== null && base.ahead > upstream.ahead
   const others = rebasing.filter((id) => id !== projectId)
   return (
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3 text-xs text-muted">
-      <span className="min-w-0 flex-1 truncate" title={`${base.behind} behind ${base.from}`}>
-        {base.behind.toLocaleString('en')} behind {base.from}
+      <span
+        className={`min-w-0 flex-1 truncate ${rewrites ? 'text-warn' : ''}`}
+        title={`${base.behind} behind ${base.from}${rewrites ? '. Pushing after this needs force' : ''}`}
+      >
+        {rewrites ? 'Rebases pushed commits' : `${base.behind.toLocaleString('en')} behind ${base.from}`}
       </span>
       <Segments
         label="How to update"
