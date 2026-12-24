@@ -131,6 +131,34 @@ describe('what was done on a day', () => {
     }),
   )
 
+  it.live('takes no ticket from a branch that only began after a commit', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, gitIn, layer } = yield* setup
+      commit('Tidy up', at(9))
+      const it7 = join(dir, 'shop-it7')
+      git('worktree', 'add', '-qb', 'IT-7-prices', it7)
+      commit('Tidy up more', at(10))
+      commit('Round prices', at(11), { cwd: it7 })
+      // In the same second, as agents do.
+      commit('And again', at(11), { cwd: it7 })
+      yield* Effect.gen(function* () {
+        const api = yield* reportHandlers
+        const tickets = Effect.map(api.ReadWork(spanOf(DAY)), ({ projects }) =>
+          projects[0]?.commits.map(({ subject, ticket }) => [subject, ticket]),
+        )
+        const expected = [
+          ['Tidy up', null],
+          ['Tidy up more', null],
+          ['Round prices', 'IT-7'],
+          ['And again', 'IT-7'],
+        ] as unknown as never
+        assert.deepStrictEqual(yield* tickets, expected)
+        gitIn(join(dir, 'shop'), ['merge', '-q', '--no-ff', '-m', 'Merge it', 'IT-7-prices'])
+        assert.deepStrictEqual(yield* tickets, expected)
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
   it.live('has chats and tokens, and says nothing of what isn’t a repo', () =>
     Effect.gen(function* () {
       const { dir, git, layer } = yield* setup

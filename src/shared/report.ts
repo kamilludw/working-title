@@ -49,7 +49,7 @@ export const byTicket = (
 }
 
 /** `ADPLAT-1: Add a basket` is `Add a basket`, where the key is written already. */
-const withoutKey = (text: string, key: string | null) =>
+export const withoutKey = (text: string, key: string | null) =>
   key !== null && text.replace(/^\[/, '').startsWith(key)
     ? text.slice(text.indexOf(key) + key.length).replace(/^[\]:\s–-]+/, '') || text
     : text
