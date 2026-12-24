@@ -298,8 +298,11 @@ const ItemView = ({
             </Code>
           }
         >
-          <Output>{content.input}</Output>
+          {content.input && <Output>{content.input}</Output>}
           {content.output && <Output>{content.output}</Output>}
+          {content.images?.map((id) => (
+            <Picture key={id} threadId={threadId} id={id} className="max-h-80 min-h-16 min-w-16 max-w-full" />
+          ))}
         </Details>
       )
   }

@@ -6,10 +6,8 @@ import {
   type IpcMainInvokeEvent,
   ipcMain,
   type Rectangle,
-  type Session,
-  session,
   shell,
-  WebContentsView,
+  type WebContentsView,
 } from 'electron'
 import {
   isLocalPage,
@@ -19,30 +17,20 @@ import {
   type PreviewAction,
   type PreviewPlace,
   type PreviewState,
-  type Problem,
   portOf,
+  shorten,
   VIEWPORTS,
+  withProblem,
 } from '../shared/preview.ts'
 import { describeElement } from './describeElement.ts'
+import { ABORTED, makeLocalPage, NOTHING_LISTENS } from './localPage.ts'
 
-/** What Chromium says when there is no server: refused, no such name, unreachable, too slow. */
-const NOTHING_LISTENS = [-102, -105, -109, -118]
-/** What it says of a load that something else replaced. */
-const ABORTED = -3
 const RETRY = 1_000
-/** How many different problems are kept, and how much of each. */
-const PROBLEMS = 100
-const PROBLEM_LENGTH = 1_000
 const HTML_LENGTH = 2_000
 /** Around a picked element in its picture, in pixels. */
 const MARGIN = 12
 /** A dialog must not wait any longer for the page to be hidden, in milliseconds. */
 const HIDE_WITHIN = 400
-
-const shorten = (text: unknown, length: number) => {
-  const all = String(text)
-  return all.length > length ? `${all.slice(0, length)}…` : all
-}
 
 const isListening = (address: string) =>
   new Promise<boolean>((resolve) => {
@@ -69,17 +57,13 @@ const openOutside = (url: string) => {
 
 interface Page {
   readonly view: WebContentsView
-  readonly report: (kind: Problem['kind'], text: string) => void
 }
 
 /**
  * The page of a dev server, next to a chat. It is a `WebContentsView` and not an `<iframe>` or `<webview>`: those would
  * have to be allowed in our own page's CSP, and `<webview>` in its preferences too. This way the page is in another
- * process and session, without a preload, and our page only ever says where on the screen it goes.
- *
- * What it loads is untrusted: a dev server also runs what others wrote. So only addresses of this computer load as the
- * page itself, checked here for every navigation and redirect, or the window would be a browser without a browser's
- * protections. Everything else opens in the user's browser.
+ * process and session, without a preload, and our page only ever says where on the screen it goes. What isn't of this
+ * computer opens in the user's browser.
  */
 export const makePreview = (app: {
   readonly window: () => BrowserWindow | null
@@ -150,33 +134,6 @@ export const makePreview = (app: {
     }, RETRY)
   }
 
-  let own: Session | null = null
-  const sessionOfPages = () => {
-    if (own) return own
-    // Kept between runs, so that the user stays signed in to their own app.
-    own = session.fromPartition('persist:preview')
-    own.setPermissionRequestHandler((_, __, allow) => allow(false))
-    own.setPermissionCheckHandler(() => false)
-    own.setDevicePermissionHandler(() => false)
-    own.on('will-download', (event, item) => {
-      event.preventDefault()
-      current?.report('warning', `Downloads only work in the browser: ${item.getURL()}`)
-    })
-    // The page's own navigations are stopped before this. It is here for whatever they miss. The developer tools are a
-    // page of the same session.
-    own.webRequest.onBeforeRequest({ urls: ['<all_urls>'], types: ['mainFrame'] }, ({ url }, answer) =>
-      answer({ cancel: !isLocalPage(url) && !url.startsWith('devtools://') }),
-    )
-    own.webRequest.onCompleted(({ method, statusCode, url }) => {
-      if (statusCode >= 400) current?.report('request', `${method} ${url} ${statusCode}`)
-    })
-    own.webRequest.onErrorOccurred(({ error, method, resourceType, url }) => {
-      if (error !== 'net::ERR_ABORTED' && resourceType !== 'mainFrame')
-        current?.report('request', `${method} ${url} ${error.replace('net::', '')}`)
-    })
-    return own
-  }
-
   const onKey = (event: { preventDefault: () => void }, input: Input) => {
     const contents = current?.view.webContents
     const window = app.window()
@@ -202,31 +159,17 @@ export const makePreview = (app: {
   }
 
   const makePage = (): Page => {
-    const view = new WebContentsView({
-      webPreferences: {
-        session: sessionOfPages(),
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        safeDialogs: true,
-        // The user may be writing a message.
-        focusOnNavigation: false,
+    const view = makeLocalPage(
+      {
+        report: (kind, text) => {
+          if (state && current === page) change({ problems: withProblem(state.problems, kind, text) })
+        },
+        leave: openOutside,
       },
-    })
+      { safeDialogs: true },
+    )
     const contents = view.webContents
-    const page: Page = {
-      view,
-      report: (kind, text) => {
-        if (!state || current !== page) return
-        const problem = { kind, text: shorten(text, PROBLEM_LENGTH), times: 1 }
-        const last = state.problems.at(-1)
-        const problems =
-          last?.kind === kind && last.text === problem.text
-            ? [...state.problems.slice(0, -1), { ...last, times: last.times + 1 }]
-            : [...state.problems, problem].slice(-PROBLEMS)
-        change({ problems })
-      },
-    }
+    const page: Page = { view }
     /** Ignores what a closed page still says. */
     const update = (next: () => Partial<PreviewState>) => {
       if (current === page && !contents.isDestroyed()) change(next())
@@ -236,26 +179,7 @@ export const makePreview = (app: {
       canGoForward: contents.navigationHistory.canGoForward(),
     })
 
-    const keepLocal = (event: { preventDefault: () => void; url: string; isMainFrame: boolean }) => {
-      if (!event.isMainFrame || isLocalPage(event.url)) return
-      event.preventDefault()
-      openOutside(event.url)
-    }
-    contents.on('will-navigate', keepLocal)
-    contents.on('will-redirect', keepLocal)
-    contents.setWindowOpenHandler(({ url }) => {
-      if (isLocalPage(url)) void contents.loadURL(url).catch(() => {})
-      else openOutside(url)
-      return { action: 'deny' }
-    })
-    // Or a page could refuse to be left, and nothing would say so.
-    contents.on('will-prevent-unload', (event) => event.preventDefault())
     contents.on('before-input-event', onKey)
-    // Electron would send the first one in the user's keychain to whoever asks.
-    contents.on('select-client-certificate', (event, _, __, answer) => {
-      event.preventDefault()
-      ;(answer as () => void)()
-    })
 
     contents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
       if (isMainFrame && !isSameDocument) update(() => ({ problems: [] }))
@@ -290,12 +214,6 @@ export const makePreview = (app: {
       if (nothing && current === page) waitForServer()
     })
     contents.on('render-process-gone', () => update(() => ({ failure: { _tag: 'Failed', why: 'The page crashed' } })))
-    contents.on('console-message', ({ level, lineNumber, message, sourceId }) => {
-      if (level !== 'error' && level !== 'warning') return
-      // Failed requests are reported with more than that. The other is Electron's, and not in the packaged app.
-      if (/^Failed to load resource:|^(?:%c)?Electron Security Warning/.test(message)) return
-      page.report(level, sourceId === '' ? message : `${message}\n${sourceId}:${lineNumber}`)
-    })
     return page
   }
 

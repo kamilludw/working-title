@@ -7,6 +7,7 @@ import { Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
+import { pastProxies } from '../agentPreview/access.ts'
 import {
   type DraftRequest,
   type Home,
@@ -236,6 +237,7 @@ export const make = (bridges: string) =>
       grants,
       home,
       permission,
+      preview,
       resume,
     }: Parameters<ProviderDriver['start']>[0]) {
       const env = yield* login
@@ -245,8 +247,17 @@ export const make = (bridges: string) =>
       const { bridge, skipped } = yield* shareSkills(env, cwd, home)
       const isFork = yield* Effect.promise(() => isFromFork(cwd))
       const options = {
-        ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers, permission, grants, isFork }),
-        env: { ...envOf(env, home), ...extra },
+        ...queryOptions({
+          cwd,
+          context,
+          bridge,
+          mcpServers: mcp.servers,
+          permission,
+          grants,
+          isFork,
+          ...(preview && { preview }),
+        }),
+        env: { ...envOf(env, home), ...extra, ...(preview && pastProxies(env)) },
         pathToClaudeCodeExecutable: binary,
       }
       const notices = [...mcp.notices, ...skipped]

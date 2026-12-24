@@ -20,7 +20,7 @@ const extensionOf = (bytes: Buffer): ImageExtension | null => {
 export const imageTypeOf = (path: string): ImageType =>
   IMAGE_TYPES[path.slice(path.lastIndexOf('.') + 1) as ImageExtension]
 
-/** The images in the user's messages, sent or not. Each thread has a folder of its own, which goes when it goes. */
+/** The images in the user's messages, sent or not, and what agents saw in their preview. Each thread has a folder of its own, which goes when it goes. */
 export class Images extends Context.Service<
   Images,
   {
@@ -28,6 +28,7 @@ export class Images extends Context.Service<
     /** As a `data:` URL. */
     readonly read: (thread: ThreadId, id: ImageId) => Effect.Effect<string, Rejected>
     readonly pathOf: (thread: ThreadId, id: ImageId) => string
+    readonly remove: (thread: ThreadId, id: ImageId) => Effect.Effect<void>
     /** For a fork: its messages show the same images. */
     readonly copyAll: (from: ThreadId, to: ThreadId) => Effect.Effect<void>
     readonly deleteAll: (thread: ThreadId) => Effect.Effect<void>
@@ -58,6 +59,7 @@ export class Images extends Context.Service<
         return `data:${imageTypeOf(id)};base64,${bytes.toString('base64')}`
       }),
       pathOf: (thread, id) => join(folder, thread, id),
+      remove: (thread, id) => Effect.promise(() => rm(join(folder, thread, id), { force: true }).catch(() => {})),
       copyAll: (from, to) =>
         Effect.promise(async () => {
           if (existsSync(join(folder, from))) await cp(join(folder, from), join(folder, to), { recursive: true })

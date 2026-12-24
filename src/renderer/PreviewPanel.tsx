@@ -9,6 +9,7 @@ import { appCommands, declareCommands, useAppCommands } from './commands.ts'
 import { folderAtom } from './files/state.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { usePorts } from './Ports.tsx'
+import { AgentAt } from './preview/AgentAt.tsx'
 import { PageFrame } from './preview/PageFrame.tsx'
 import {
   addressAtom,
@@ -327,6 +328,7 @@ const Preview = ({ place }: { readonly place: Place }) => {
           onClick={() => void preview.do('browser')}
         />
       </div>
+      {place.threadId !== null && <AgentAt threadId={place.threadId} onVisit={visit} />}
       {servers?.some((server) => server.port !== port) && (address !== null || servers.length > 1) && (
         <div className="shrink-0 border-b border-line px-3 py-1">
           <Servers servers={servers} port={port} onVisit={visit} />

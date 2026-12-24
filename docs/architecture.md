@@ -25,7 +25,7 @@ flowchart LR
 |---|---|---|
 | Main | windows (the app's, and Quick ask's with a page of its own), menus, the menu bar, native dialogs, notifications, the preview | thin; no native modules on startup path |
 | Renderer | UI only, sandboxed, CSP | standard Electron security baseline |
-| Backend (`utilityProcess`) | threads, SQLite, git, files, PTYs, language servers, driver lifecycles | single writer; crash isolated from UI; no open port; `runAsNode` fuse stays off |
+| Backend (`utilityProcess`) | threads, SQLite, git, files, PTYs, language servers, driver lifecycles | single writer; crash isolated from UI; no open port but the agents' (ADR 55); `runAsNode` fuse stays off |
 | Agent processes | `codex app-server`, `claude` | one per thread in use, owned by an Effect `Scope` |
 
 `node:sqlite` and node-pty work in `utilityProcess` ([spike](research/spike.md)).
@@ -90,6 +90,8 @@ flowchart LR
 - Main owns the view (`src/main/preview.ts`), and there is at most one: it is closed with the panel, the chat or a reload of our page. The renderer sends its place in the window and actions, and gets its state; nothing of the page itself gets into the renderer but text and PNGs.
 - Servers: `ps` for the processes of the place's terminals, `lsof` for what those listen on.
 - Picking uses Chromium's inspector through `webContents.debugger`, attached only meanwhile: the page doesn't get the click, and disabled elements work too. `describeElement` then runs in the page's own world, as React's data on elements can't be seen from an isolated one. So its answer is the page's word.
+- Agents use pages of their own (`src/main/agentPages.ts`), one per session of a chat, with the same session and limits (`localPage.ts`). They are `WebContentsView`s that no window has. `Emulation.setDeviceMetricsOverride` makes such a page draw, and input and pictures go through the DevTools protocol, as `capturePage` and `sendInputEvent` need a window. `inPage.ts` runs in an isolated world: it writes the visible text, gives elements their numbers and finds them again.
+- Way of a call: agent → MCP over HTTP (`agentPreview/mcpServer.ts`) → `tools.ts` (switch, approval, transcript, picture) → `AgentPage` message → main. The approval is the app's (`Threads.askUser`); both agents are told not to ask as well, and their own report of the call is left out of the transcript.
 
 ## Permissions and approvals
 - App modes mapped to provider-native modes; expose only what the provider enforces.

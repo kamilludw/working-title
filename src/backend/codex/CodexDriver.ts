@@ -4,6 +4,7 @@ import { Context, Effect, RcMap, Schedule, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
+import { pastProxies } from '../agentPreview/access.ts'
 import { findClaudeSkills } from '../claude/skills.ts'
 import {
   type DraftRequest,
@@ -21,7 +22,7 @@ import { isFromFork } from '../worktrees/head.ts'
 import * as AppServer from './AppServer.ts'
 import { skippedInstructions } from './claudeMd.ts'
 import { bare } from './command.ts'
-import { draftParams, introFor, type ThreadParams, threadParams, translateServers } from './config.ts'
+import { draftParams, introFor, type ThreadParams, threadParams, translateServers, withPreview } from './config.ts'
 import { forkConversation, listConversations, readConversation } from './history.ts'
 import { catalogOf, type Runtime } from './localModels.ts'
 import { listModels, turnSettings } from './models.ts'
@@ -339,14 +340,20 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       const skills = yield* listSkills(yield* projectServer(cwd, home), cwd)
       return skills.map(({ description, name }) => ({ name, description }))
     }, Effect.scoped),
-    start: Effect.fn('CodexDriver.start')(function* ({ cwd, env: extra, grants, home, permission, resume }) {
+    start: Effect.fn('CodexDriver.start')(function* ({ cwd, env: extra, grants, home, permission, preview, resume }) {
+      const env = yield* login
       const runtime = findRuntime && (yield* findRuntime)
-      const { context, isFork, mcp } = yield* load(cwd)
+      const { context, isFork, mcp: servers } = yield* load(cwd)
+      const mcp = withPreview(servers, preview)
       // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
       // and what was allowed "for this session" survive a change to a stricter permission.
-      const server = yield* startServer(cwd, home, mcp.needs, extra)
+      const server = yield* startServer(cwd, home, mcp.needs, {
+        ...extra,
+        ...mcp.env,
+        ...(preview && pastProxies(env)),
+      })
       const params = threadParams(cwd, context, mcp, permission, grants, runtime, isFork)
-      const intro = introFor(context.memoryDir, permission, grants)
+      const intro = introFor(context.memoryDir, permission, grants, preview !== undefined)
       return yield* openSession(server, params, resume, mcp.notices, intro)
     }),
     draft: Effect.fn('CodexDriver.draft')(function* (request, home) {

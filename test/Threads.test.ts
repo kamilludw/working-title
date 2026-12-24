@@ -1161,7 +1161,7 @@ describe('Threads', () => {
       withoutCare(db)
       db.exec('ALTER TABLE threads DROP COLUMN queue; DELETE FROM effect_sql_migrations WHERE migration_id IN (9, 17)')
       yield* (yield* launch).quit
-      assert.isTrue(existsSync(join(dir, 'data.db.20')))
+      assert.isTrue(existsSync(join(dir, 'data.db.22')))
       db.exec('SELECT queue FROM threads; SELECT * FROM care; SELECT checkCommand FROM projects')
       db.close()
       yield* (yield* launch).quit
@@ -1985,6 +1985,43 @@ describe('Messages', () => {
       yield* stateIs(threads, id, 'Idle')
       const last = (yield* snapshot(threads, id)).items.at(-1)
       assert.deepStrictEqual([last?.status, last?.content], ['completed', plan])
+    }),
+  )
+
+  it.live('asks for the agent itself, until the turn ends', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      assert.isNull(yield* threads.askUser(id, 'Click?', ''))
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const ask = Effect.gen(function* () {
+        const asking = yield* Effect.forkChild(threads.askUser(id, 'Click?', 'more'))
+        yield* stateIs(threads, id, 'AwaitingApproval')
+        const [approval] = (yield* snapshot(threads, id)).approvals
+        if (approval?._tag !== 'Action') return assert.fail('no approval')
+        assert.deepStrictEqual([approval.title, approval.detail], ['Click?', 'more'])
+        return { asking, approval }
+      })
+
+      const first = yield* ask
+      yield* threads.respond(id, first.approval.id, 'acceptForSession')
+      assert.strictEqual(yield* Fiber.join(first.asking), 'acceptForSession')
+      yield* stateIs(threads, id, 'Running')
+      assert.isFalse(calls.some((call) => call.startsWith('respond')))
+
+      // The agent gave up on it.
+      const second = yield* ask
+      yield* Fiber.interrupt(second.asking)
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual((yield* snapshot(threads, id)).approvals, [])
+
+      const third = yield* ask
+      yield* emit(ended)
+      assert.isNull(yield* Fiber.join(third.asking))
+      yield* stateIs(threads, id, 'Idle')
     }),
   )
 })

@@ -284,7 +284,13 @@ export const ItemContent = Schema.Union([
   /** The project's check command, which the app ran after a turn. `completed` when it passed. */
   Schema.TaggedStruct('Check', { command: Schema.String, output: Schema.String }),
   Schema.TaggedStruct('FileChange', { changes: Schema.Array(FileChange) }),
-  Schema.TaggedStruct('Tool', { name: Schema.String, input: Schema.String, output: Schema.String }),
+  Schema.TaggedStruct('Tool', {
+    name: Schema.String,
+    input: Schema.String,
+    output: Schema.String,
+    /** What the agent saw. The oldest ones of a chat are deleted. */
+    images: Schema.optionalKey(Schema.Array(ImageId)),
+  }),
   /** Runs for as long as its turn. */
   Schema.TaggedStruct('Plan', { steps: Schema.Array(PlanStep) }),
   /** An agent that the agent has started. The steps are one line each, the newest last. */

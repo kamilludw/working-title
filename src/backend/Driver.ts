@@ -20,6 +20,7 @@ import type {
   UsageLimit,
 } from '../shared/domain.ts'
 import type { Conversation, ConversationId } from '../shared/rpc/bringIn.ts'
+import type { PreviewAccess } from './agentPreview/access.ts'
 import type { Env } from './LoginEnv.ts'
 
 /** `message` is shown to the user as is. */
@@ -94,6 +95,8 @@ export interface SessionConfig {
   readonly grants: ReadonlyArray<Grant>
   /** Variables for this folder only. */
   readonly env?: Env
+  /** Not there when the agent may not use the preview. */
+  readonly preview?: PreviewAccess
 }
 
 /** Something to write that belongs to no conversation. */

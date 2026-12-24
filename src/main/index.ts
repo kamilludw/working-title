@@ -23,6 +23,7 @@ import {
 } from 'electron'
 import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
 import type { Bridge, RemovedWorktree } from '../preload/index.ts'
+import type { PageRequest } from '../shared/agentPage.ts'
 import type { Appearance } from '../shared/appearance.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
@@ -30,6 +31,7 @@ import type { ToMain } from '../shared/host.ts'
 import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
+import { makeAgentPages } from './agentPages.ts'
 import { makeAttention } from './attention.ts'
 import { type GitQuestion, wordsFor } from './gitQuestions.ts'
 import icon from './icon.png?asset'
@@ -82,8 +84,11 @@ const startBackend = () => {
   )
   backend = child
   appendToLog(LOG_FILE, `started ${app.getVersion()}`)
-  child.on('message', async (message: DesktopRequest | ToMain) => {
-    if ('_tag' in message) return attention.receive(message)
+  child.on('message', async (message: DesktopRequest | PageRequest | ToMain) => {
+    if ('_tag' in message)
+      return message._tag === 'AgentPage' || message._tag === 'CloseAgentPage'
+        ? agentPages.receive(message)
+        : attention.receive(message)
     const { action, id, path } = message
     const error = await DESKTOP[action](path).then(
       (error) => error || null,
@@ -94,6 +99,7 @@ const startBackend = () => {
   child.on('exit', (code) => {
     backend = null
     attention.reset()
+    agentPages.closeAll()
     if (quitting) return
     appendToLog(LOG_FILE, `stopped with code ${code}`)
     quickAsk.reset()
@@ -129,6 +135,7 @@ const isFrom = (event: IpcMainEvent | IpcMainInvokeEvent, window: BrowserWindow 
 const isOurs = (event: IpcMainEvent | IpcMainInvokeEvent) => isFrom(event, window, PAGE)
 
 const preview = makePreview({ window: () => window, isOurs })
+const agentPages = makeAgentPages((reply) => backend?.postMessage(reply))
 
 const serveRenderer = async (request: Request) => {
   const { host, pathname } = new URL(request.url)
