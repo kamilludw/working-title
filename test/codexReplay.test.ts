@@ -282,12 +282,18 @@ describe('Codex edge cases', () => {
         yield* push({
           id: 2,
           method: 'item/commandExecution/requestApproval',
-          params: { ...ids, command: 'rm -rf build', cwd: '/elsewhere' },
+          params: { ...ids, command: "/bin/zsh -lc 'rm -rf build'", cwd: '/elsewhere' },
         })
         yield* push({
           id: 3,
           method: 'mcpServer/elicitation/request',
           params: { threadId: 't', mode: 'form', serverName: 's', message: 'm', _meta: 'odd' },
+        })
+        // Not a shell that is known, so it says which.
+        yield* push({
+          id: 5,
+          method: 'item/commandExecution/requestApproval',
+          params: { ...ids, command: "/repo/bash -lc 'git status'" },
         })
         // The command itself may be running by then.
         yield* push({
@@ -305,6 +311,7 @@ describe('Codex edge cases', () => {
             ],
             ['rm -rf build\n\nin /elsewhere', '1/patch'],
             ['m', undefined],
+            ["/repo/bash -lc 'git status'", '1/patch'],
             ['x', undefined],
           ],
         )
@@ -313,6 +320,7 @@ describe('Codex edge cases', () => {
           { id: 1, result: { decision } },
           { id: 2, result: { decision } },
           { id: 3, result: { action: decision, content: decision === 'accept' ? {} : null, _meta: null } },
+          { id: 5, result: { decision } },
           { id: 4, result: { decision } },
         ])
       }),

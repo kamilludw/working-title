@@ -371,7 +371,7 @@ export const translateRequest = (
                 { title: 'Allow network access?', detail: networkApprovalContext.host, reason: reason ?? null }
               : {
                   title: 'Run this command?',
-                  detail: lines(command, cwd && `in ${cwd}`),
+                  detail: lines(command && bare(command), cwd && `in ${cwd}`),
                   reason: reason ?? null,
                   item: itemId(turnId, item),
                 },
