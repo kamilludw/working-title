@@ -153,7 +153,7 @@ test('run tests from the editor, and send a failure to the chat', async ({ heart
   hearthside.write('package.json', '{"devDependencies":{"vitest":"1"}}')
   hearthside.write(
     'node_modules/.bin/vitest',
-    '#!/bin/sh\nprintf "%s\\n" "ran $*"\ngrep -q BROKEN cart.test.ts && exit 1\nexit 0\n',
+    '#!/bin/sh\necho >> node_modules/runs\nprintf "%s\\n" "ran $*" "time $(grep -c "" node_modules/runs)"\ngrep -q BROKEN cart.test.ts && exit 1\nexit 0\n',
   )
   chmodSync(join(project, 'node_modules/.bin/vitest'), 0o755)
   hearthside.write('cart.test.ts', "describe('cart', () => {\n  it('adds', () => {\n  })\n})\n")
@@ -181,7 +181,8 @@ test('run tests from the editor, and send a failure to the chat', async ({ heart
   await page.keyboard.press('Meta+Alt+r')
   await expect(panel.getByRole('tab', { name: 'cart.ts', exact: true })).toBeVisible()
   expect(read('cart.ts')).toContain('// new')
-  // One that still runs keeps its tab.
+  // One that still runs keeps its tab, so this waits for the end of the second.
+  await expect(output).toContainText('time 2')
   await expect(tabs).toHaveText([/^Succeeded.*adds/])
   await open('cart.test.ts')
 
