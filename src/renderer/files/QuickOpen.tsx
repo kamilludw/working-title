@@ -1,6 +1,6 @@
 import { RegistryContext, useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Cause } from 'effect'
-import { AsyncResult } from 'effect/reactivity'
+import { AsyncResult, type Atom } from 'effect/reactivity'
 import { useContext, useEffect, useMemo, useState } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { errorAtom } from '../call.ts'
@@ -15,20 +15,29 @@ import { relativeTo } from './links.ts'
 import { replacingAtom } from './replacing.ts'
 import {
   browsingAtom,
+  choosingAtom,
+  comparedAtom,
   expandedAtom,
   fileListAtom,
   folderAtom,
   goToAtom,
+  inHalf,
   previewAtom,
   queryAtom,
   quickOpenAtom,
   searchWantedAtom,
   tabsAtom,
 } from './state.ts'
-import { foldersAbove, nameOf, parentOf, show } from './tabs.ts'
+import { foldersAbove, nameOf, parentOf, show, sideOf } from './tabs.ts'
 
-const FileFinder = (props: { readonly place: Place; readonly initial: string; readonly onClose: () => void }) => {
-  const { place } = props
+const FileFinder = (props: {
+  readonly place: Place
+  readonly initial: string
+  /** What to choose a file for, if not to open it. */
+  readonly choosing: Atom.Type<typeof choosingAtom>
+  readonly onClose: () => void
+}) => {
+  const { choosing, place } = props
   const result = useAtomValue(fileListAtom(place))
   const refresh = useAtomRefresh(fileListAtom(place))
   const { recent } = useAtomValue(tabsAtom(useAtomValue(folderAtom(place))))
@@ -47,7 +56,7 @@ const FileFinder = (props: { readonly place: Place; readonly initial: string; re
         title: nameOf(path),
         detail: parentOf(path),
         icon: <Icon name="files" />,
-        run: () => openFile(place, path, line),
+        run: () => (choosing ? choosing.choose(path) : openFile(place, path, line)),
       }))
     }
     // The palette asks on every render, also when only the mark moves.
@@ -55,9 +64,9 @@ const FileFinder = (props: { readonly place: Place; readonly initial: string; re
       if (last?.query !== query) last = { query, choices: toChoices(query) }
       return last.choices
     }
-  }, [files, recent, place])
+  }, [files, recent, place, choosing])
   const [query, setQuery] = useState(props.initial)
-  const symbols = useSymbols(place, query)
+  const symbols = useSymbols(place, choosing ? '' : query)
   const note = files
     ? null
     : AsyncResult.isFailure(result)
@@ -65,8 +74,8 @@ const FileFinder = (props: { readonly place: Place; readonly initial: string; re
       : 'Loading files…'
   return (
     <Palette
-      label="Open file"
-      placeholder="File, name:line, @symbol here or #symbol anywhere"
+      label={choosing?.title ?? 'Open file'}
+      placeholder={choosing?.title ?? 'File, name:line, @symbol here or #symbol anywhere'}
       initial={props.initial}
       choicesFor={symbols ? () => symbols.choices : choicesFor}
       note={symbols ? symbols.note : note}
@@ -80,6 +89,7 @@ const FileFinder = (props: { readonly place: Place; readonly initial: string; re
 export const QuickOpen = ({ place }: { readonly place: Place }) => {
   const registry = useContext(RegistryContext)
   const [quick, setQuick] = useAtom(quickOpenAtom)
+  const [choosing, setChoosing] = useAtom(choosingAtom)
   const setPanel = useAtomSet(panelAtom)
   const [showing] = useState(() => (place: Place, path: string, line?: number, column?: number) => {
     const folder = registry.get(folderAtom(place))
@@ -88,10 +98,14 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
     const file = `${folder}/${relative}`
     registry.set(openedAtom, place.threadId ?? place.projectId)
     registry.update(tabsAtom(folder), (tabs) => show(tabs, relative))
+    const shown = inHalf(sideOf(registry.get(tabsAtom(folder))), file)
     registry.update(expandedAtom(folder), (expanded) => [...new Set([...expanded, ...foldersAbove(relative)])])
     registry.set(browsingAtom, false)
     // A line can only be shown in the text itself.
-    if (line !== undefined) registry.set(previewAtom(file), false)
+    if (line !== undefined) {
+      registry.set(previewAtom(shown), false)
+      registry.set(comparedAtom(shown), null)
+    }
     registry.set(goToAtom, { file, line, column })
     registry.set(panelAtom, 'files')
     // It would hide the file.
@@ -112,5 +126,18 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
     { id: 'search-files', title: 'Search in files', keys: '⌘⇧F', run: () => searchFiles(false) },
     { id: 'replace-in-files', title: 'Replace in files', keys: '⌘⇧H', run: () => searchFiles(true) },
   ])
-  return quick === null ? null : <FileFinder place={place} initial={quick} onClose={() => setQuick(null)} />
+  if (quick === null && choosing === null) return null
+  const close = () => {
+    setQuick(null)
+    setChoosing(null)
+  }
+  return (
+    <FileFinder
+      key={choosing?.title}
+      place={place}
+      initial={choosing ? '' : (quick ?? '')}
+      choosing={choosing}
+      onClose={close}
+    />
+  )
 }

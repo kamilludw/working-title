@@ -14,7 +14,19 @@ import {
 } from '../src/renderer/files/buffer.ts'
 import { makeFinder, parseLocation } from '../src/renderer/files/find.ts'
 import { candidates, fileIn, relativeTo, shorten } from '../src/renderer/files/links.ts'
-import { close, foldersAbove, move, NO_TABS, show } from '../src/renderer/files/tabs.ts'
+import {
+  allOpen,
+  close,
+  foldersAbove,
+  forget,
+  halvesOf,
+  move,
+  NO_TABS,
+  show,
+  showBeside,
+  switchHalf,
+  type Tabs,
+} from '../src/renderer/files/tabs.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
 
 const v = (text: string) => FileVersion.make(text)
@@ -96,6 +108,45 @@ it('tabs open, close and follow a rename', () => {
   assert.deepStrictEqual(move(three, 'src', 'lib').open, ['lib/a', 'lib/b', 'c'])
   assert.deepStrictEqual(move(three, 'c', 'src/a').open, ['src/a', 'src/b'])
   assert.deepStrictEqual(foldersAbove('a/b/c.ts'), ['a', 'a/b'])
+})
+
+describe('two halves', () => {
+  /** Say `a b* | c`: the shown file of each half, and a star at the half that the user works in. */
+  const drawn = (tabs: Tabs) =>
+    halvesOf(tabs)
+      .map(({ isActive, open, shown }) => `${open.join(' ')}: ${shown}${isActive ? '*' : ''}`)
+      .join(' | ')
+  const two = ['a', 'b'].reduce(show, NO_TABS)
+
+  it('open on the right, and what opens next goes where the user is', () => {
+    const split = showBeside(two, 'b')
+    assert.strictEqual(drawn(split), 'a b: b | b: b*')
+    assert.strictEqual(drawn(show(split, 'c')), 'a b: b | b c: c*')
+    assert.strictEqual(drawn(show(switchHalf(split), 'c')), 'a b c: c* | b: b')
+    // From the right half, beside is the left one.
+    assert.strictEqual(drawn(showBeside(split, 'a')), 'a b: a* | b: b')
+    assert.deepStrictEqual(allOpen(split), ['b', 'a'])
+    assert.strictEqual(drawn(showBeside(NO_TABS, 'a')), 'a: a*')
+    assert.strictEqual(switchHalf(two), two)
+  })
+
+  it('end with the last file of one', () => {
+    const split = showBeside(two, 'c')
+    assert.strictEqual(drawn(close(split, 'c')), 'a b: b*')
+    const right = close(close(switchHalf(split), 'a'), 'b')
+    assert.strictEqual(drawn(right), 'c: c*')
+    // It is still the same half, so that nothing in it starts again.
+    assert.strictEqual(halvesOf(right)[0]?.side, 'right')
+    assert.strictEqual(drawn(showBeside(right, 'd')), 'c: c | d: d*')
+    assert.deepStrictEqual(halvesOf(close(right, 'c')), [])
+  })
+
+  it('both follow a file that moves or goes', () => {
+    const split = showBeside(['src/a', 'b'].reduce(show, NO_TABS), 'src/a')
+    assert.strictEqual(drawn(move(split, 'src', 'lib')), 'lib/a b: b | lib/a: lib/a*')
+    assert.strictEqual(drawn(forget(split, 'src/a')), 'b: b*')
+    assert.strictEqual(drawn(forget(showBeside(two, 'c'), 'b')), 'a: a | c: c*')
+  })
 })
 
 describe('finding files', () => {

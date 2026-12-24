@@ -28,6 +28,7 @@ import { Watcher } from './files/Watcher.ts'
 import { branchHandlers } from './git/branchHandlers.ts'
 import { gitHandlers } from './git/handlers.ts'
 import { historyHandlers } from './git/historyHandlers.ts'
+import { versionHandlers } from './git/versions.ts'
 import { gitHubHandlers } from './github/handlers.ts'
 import { healthHandlers } from './health.ts'
 import { Images } from './Images.ts'
@@ -100,6 +101,7 @@ const handlers = BackendRpc.toLayer(
       ...(yield* gitHandlers),
       ...(yield* historyHandlers),
       ...(yield* branchHandlers),
+      ...(yield* versionHandlers),
       ...(yield* attentionHandlers),
       ...(yield* usageHandlers),
       ...(yield* gitHubHandlers),

@@ -51,6 +51,8 @@ const PATHS = {
   minus: 'M3 8h10',
   /** Three dots. */
   more: 'M3.5 8h.01M8 8h.01M12.5 8h.01',
+  /** Headings, some further in than others. */
+  outline: 'M2.5 3.5h9M5.5 6.5h8M5.5 9.5h6M2.5 12.5h9',
   /** A list with a mark at each line. */
   overview: 'M2.5 4h.1M5.5 4h8M2.5 8h.1M5.5 8h8M2.5 12h.1M5.5 12h8',
   pencil: 'M10.8 2.7l2.5 2.5-7.8 7.8-3.2.7.7-3.2zM9.2 4.3l2.5 2.5',
@@ -80,6 +82,7 @@ const PATHS = {
   /** Braces. */
   symbol:
     'M6 2.5c-1.6 0-2 .6-2 2v1.7C4 7.4 3.5 8 2.5 8c1 0 1.5.6 1.5 1.8v1.7c0 1.4.4 2 2 2M10 2.5c1.6 0 2 .6 2 2v1.7c0 1.2.5 1.8 1.5 1.8-1 0-1.5.6-1.5 1.8v1.7c0 1.4-.4 2-2 2',
+  table: 'M2 3h12v10H2zM2 6.3h12M2 9.6h12M6.2 3v10',
   tablet: 'M3 1.8h10v12.4H3zM7.3 12h1.4',
   terminal: 'M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10h3',
   /** Out of a box. */

@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { GitQuestion } from '../main/gitQuestions.ts'
-import type { FileAction } from '../main/index.ts'
+import type { FileAction, FileMenuOf } from '../main/index.ts'
 import type { Appearance } from '../shared/appearance.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import type { General, QuickAskKeys } from '../shared/general.ts'
@@ -98,8 +98,8 @@ const bridge = {
     ipcRenderer.invoke('item-menu', actions),
   /** In Finder, or whatever the system uses. Resolves to what went wrong, or null. */
   openFolder: (path: string): Promise<string | null> => ipcRenderer.invoke('open-folder', path),
-  /** Shows the right-click menu of a file or folder at the pointer; `root` for the folder that holds everything. */
-  fileMenu: (root: boolean): Promise<FileAction | null> => ipcRenderer.invoke('file-menu', root),
+  /** Shows the right-click menu of a file or folder at the pointer. */
+  fileMenu: (of: FileMenuOf): Promise<FileAction | null> => ipcRenderer.invoke('file-menu', of),
   /** What to do with a file's unsaved text before it is closed. */
   confirmCloseFile: (name: string): Promise<'save' | 'discard' | 'cancel'> =>
     ipcRenderer.invoke('confirm-close-file', name),

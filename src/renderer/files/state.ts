@@ -3,10 +3,15 @@ import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { Place, Workspace } from '../../shared/domain.ts'
 import type { FileKind, SearchOptions } from '../../shared/rpc/files.ts'
+import type { VersionOf } from '../../shared/rpc/versions.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
 import { saved } from '../ui.ts'
 import { baseOf, type Disk, isUnsaved, restored } from './buffer.ts'
-import { NO_TABS, nameOf, type Tabs, within } from './tabs.ts'
+import { NO_TABS, nameOf, type Side, type Tabs, within } from './tabs.ts'
+
+/** What a file can be compared with. */
+export type Against =
+  { readonly _tag: 'File'; readonly path: string } | { readonly _tag: 'Clipboard'; readonly text: string } | VersionOf
 
 const folderIn = ({ projects, threads }: Workspace, { projectId, threadId }: Place) =>
   threads.find(({ id }) => id === threadId)?.worktree?.path ?? projects.find(({ id }) => id === projectId)?.path
@@ -92,8 +97,13 @@ export const theirsAtom = Atom.family((file: string) =>
   }),
 )
 export const isOpenAtom = Atom.family((file: string) => Atom.make((get) => get(bufferAtom(file)) !== null))
-/** Whether a file is drawn, as Markdown or a picture, instead of edited. */
-export const previewAtom = Atom.family((_file: string) => Atom.make(false).pipe(Atom.keepAlive))
+/** A file in one half of the editor: next to its text can be what that looks like. */
+export const inHalf = (side: Side, file: string) => `${side}-${file}`
+export const isTable = (path: string) => /\.(csv|tsv)$/i.test(path)
+/** Whether a file is drawn, as Markdown, a picture or a table, instead of edited. By `inHalf`. */
+export const previewAtom = Atom.family((key: string) => saved(`drawn-${key}`, isTable(key)))
+/** What a file is compared with there, instead of edited. */
+export const comparedAtom = Atom.family((_: string) => Atom.make<Against | null>(null).pipe(Atom.keepAlive))
 
 /** Whether long lines are wrapped, in prose and in code. */
 export const wrapAtom = saved('word-wrap', { prose: true, code: false })
@@ -174,3 +184,7 @@ export const fileListAtom = Atom.family((place: Place) =>
 )
 /** What quick open starts with. Null while it is closed. */
 export const quickOpenAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** Set to let the user choose a file for something else than opening it. */
+export const choosingAtom = Atom.make<{ readonly title: string; readonly choose: (path: string) => void } | null>(
+  null,
+).pipe(Atom.keepAlive)

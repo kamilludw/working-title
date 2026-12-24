@@ -26,7 +26,11 @@ import type { ChangedFile, Comparison, GitAction, Repository } from '../src/shar
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
   Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => process.env as Env))),
-  Layer.succeed(Desktop, { trash: (path) => Effect.sync(() => void trashed.push(path)), reveal: () => Effect.void }),
+  Layer.succeed(Desktop, {
+    trash: (path) => Effect.sync(() => void trashed.push(path)),
+    reveal: () => Effect.void,
+    open: () => Effect.void,
+  }),
 )
 
 /** A repo with one commit on `main`, and what a test does to it. */

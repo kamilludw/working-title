@@ -46,6 +46,7 @@ import { StartRpc } from './rpc/start.ts'
 import { TerminalRpc } from './rpc/terminal.ts'
 import { UndoRpc } from './rpc/undo.ts'
 import { UsageRpc } from './rpc/usage.ts'
+import { VersionsRpc } from './rpc/versions.ts'
 import { WorktreesRpc } from './rpc/worktrees.ts'
 
 /** A name the user typed. */
@@ -134,4 +135,5 @@ export const BackendRpc = RpcGroup.make(
   CareRpc,
   BranchRpc,
   PartsRpc,
+  VersionsRpc,
 )

@@ -1,7 +1,8 @@
 import { useAtom, useAtomValue } from '@effect/atom-react'
 import type { Place } from '../../shared/domain.ts'
 import type { DocumentState } from '../../shared/rpc/language.ts'
-import { declareCommands, useAppCommands } from '../commands.ts'
+import { declareCommands } from '../commands.ts'
+import { useHalfCommands } from '../files/half.ts'
 import { bufferAtom, folderAtom, quickOpenAtom } from '../files/state.ts'
 import { views } from '../files/useBuffers.ts'
 import { best } from '../fuzzy.ts'
@@ -64,7 +65,7 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
   const [, setQuickOpen] = useAtom(quickOpenAtom)
   const isFocused = () => views.get(file)?.dom.contains(document.activeElement) ?? false
   const inEditor = { when: isFocused }
-  useAppCommands([
+  useHalfCommands([
     { ...COMMANDS.definition, ...inEditor, run: actions.goToDefinitionHere },
     { ...COMMANDS.references, ...inEditor, run: actions.findReferences },
     { ...COMMANDS['rename-symbol'], ...inEditor, run: actions.rename },

@@ -10,6 +10,7 @@ import type { FileVersion, Replaceable, ReplaceResult } from '../../shared/rpc/f
 import { Backend } from '../backend.ts'
 import { useCall } from '../call.ts'
 import { bufferAtom, folderAtom, optionsAtom, queryAtom, tabsAtom, unsavedAtom } from './state.ts'
+import { allOpen } from './tabs.ts'
 import type { Buffers } from './useBuffers.ts'
 
 /** Whether the search in files replaces, and with what. */
@@ -54,7 +55,7 @@ const NOT_YET = AsyncResult.success({ doc: null, matches: [] }, { waiting: true 
 export const planAtom = Atom.family((place: Place) =>
   Atom.make((get) => {
     const folder = get(folderAtom(place))
-    const unsaved = get(tabsAtom(folder)).open.filter((path) => get(unsavedAtom(`${folder}/${path}`)))
+    const unsaved = allOpen(get(tabsAtom(folder))).filter((path) => get(unsavedAtom(`${folder}/${path}`)))
     const editors = AsyncResult.all(
       unsaved.map((path) => {
         const result = get(inEditorAtom(`${folder}/${path}`))

@@ -276,7 +276,7 @@ describe('watching', () => {
       Effect.provide(Watcher.layer),
       Effect.provide(tools),
       Effect.provideService(Threads, { folderOf: () => Effect.succeed(root) } as unknown as Threads['Service']),
-      Effect.provideService(Desktop, { trash: () => Effect.void, reveal: () => Effect.void }),
+      Effect.provideService(Desktop, { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }),
     ),
   )
 })

@@ -1,18 +1,19 @@
 import { Effect } from 'effect'
+import type { Commit } from '../../shared/rpc/git.ts'
 import { contentOf } from '../files/content.ts'
 import { MAX_FILE_SIZE } from './changes.ts'
 import { fileIn } from './diff.ts'
 import { tryGit } from './git.ts'
 
 /**
- * Reads again and again what the last commit has for a file, as the editor would show it. Null when that is no text, or
- * nothing: a new or ignored file, or a folder without git.
+ * Reads again and again what a commit, by default the last one, has for a file, as the editor would show it. Null when
+ * that is no text, or nothing: a new or ignored file, or a folder without git.
  */
-export const makeCommittedReader = (folder: string, path: string) => {
+export const makeCommittedReader = (folder: string, path: string, commit: Commit | 'HEAD' = 'HEAD') => {
   let last: { readonly blob: string; readonly text: string | null } | null = null
   return Effect.gen(function* () {
     yield* fileIn(folder, path)
-    const { stdout } = yield* tryGit(['ls-tree', '-z', '-l', 'HEAD', '--', path], {
+    const { stdout } = yield* tryGit(['ls-tree', '-z', '-l', commit, '--', path], {
       cwd: folder,
       env: { GIT_LITERAL_PATHSPECS: '1' },
     })

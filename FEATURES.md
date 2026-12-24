@@ -49,6 +49,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Scratch chats | ⌘K “New scratch chat”, for questions that belong to no repo. They share one folder of the app's, shown last in the sidebar once used | Ask something small without picking a project | An ordinary project underneath, so files, terminal and search just work |
 | Check after a turn | One command per project (its page), such as `pnpm lint && pnpm test`. It runs in the chat's folder when a turn that changed files is done, as a line in the chat: running, passed or failed, with its output | Know at once if it still works | Only you can set the command, never the repo. One check per folder at a time; it stops when the chat goes on, by its button, or after 15 minutes |
 | Fix until it passes | A switch per chat below the message box: a failed check goes back to the agent by itself, with the end of its output marked as data | The agent finishes without you as messenger | Off by default. Stops after three tries, when the output stays the same, when nothing was changed, and at once when you write or press Stop. The chat's permission still applies |
+| Diagrams | ` ```mermaid ` blocks in messages and Markdown previews are drawn, in the colours of the theme, with their code one click away and a button to enlarge | Read a flow instead of its source | Only a picture, that can't run or load anything. A broken one shows its code and the reason |
 
 ## Shared between agents
 
@@ -147,6 +148,11 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Replace in files | ⌘⇧H, with old and new for each match, `$1` for groups, and lines or files left out | One change everywhere | Unsaved text changes in the editor, the rest on disk. A file that changed since the search is left alone, and one Undo takes all of it back |
 | Run tests | An icon next to each test or group: Vitest, Jest, Playwright, node:test, pytest and Go. ⌘⌥T runs the file, ⌘⌥R the last one again | From a line to its result in one click | Found with the editor’s syntax tree; runs with the project’s own runner in the terminal. Saves open files first, and runs nothing without a click |
 | Folding and word wrap | Fold next to the line numbers, wrap with ⌘⌥Z | Long files and long lines | Wrap is remembered, for prose and code apart |
+| Side by side | “Open Beside” in the menu of a tab or file, or ⌘\\ for the open one: two halves, each with its tabs. What opens next goes where you are; closing the last tab of a half ends it | Code next to its test, or a text next to its preview | Remembered. The same file twice has one text and one undo history |
+| Compare | Right-click a tab or file, or ⌘K: with another file, the clipboard or the base branch. In a file's history, with the file as it is now | See what differs without committing or a terminal | Includes what you haven't saved, and follows changes to the files |
+| Tables | CSV and TSV as a table: click a column to sort, type to filter. A button goes to the text | Read data as data | Only the rows in sight are drawn. To change something, use the text |
+| Outline | A button, or `@` in ⌘P: the headings of a Markdown file, or the symbols of a code file | Find your way in a long file | Goes to the heading in the preview too. Code needs its language server |
+| Open elsewhere | A PDF, office document, video or other file that isn't shown here opens in its own app | No dead ends | Only documents: a script or app would run. The window's rules leave no room for a PDF viewer |
 
 ## GitHub
 

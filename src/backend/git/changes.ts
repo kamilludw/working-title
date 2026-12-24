@@ -84,8 +84,11 @@ export const findRoot = Effect.fnUntraced(function* (folder: string) {
 
 const DEFAULTS = ['remotes/origin/HEAD', 'remotes/origin/main', 'remotes/origin/master', 'heads/main', 'heads/master']
 
-/** What the branch is compared with, and the last commit that both have. */
-const findBase = Effect.fnUntraced(function* (root: string, wanted: string | null) {
+const nameOfRef = (ref: string) =>
+  /^[0-9a-f]{40,}$/.test(ref) ? ref.slice(0, 7) : ref.replace(/^refs\/(heads|remotes)\//, '')
+
+/** What the branch is meant for: `wanted`, or else the repo's main branch. Null when there is no such thing. */
+export const findBaseRef = Effect.fnUntraced(function* (root: string, wanted: string | null) {
   const resolves = (name: string) =>
     tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`], { cwd: root })
   const known = wanted !== null && (yield* resolves(wanted)).code === 0
@@ -96,8 +99,15 @@ const findBase = Effect.fnUntraced(function* (root: string, wanted: string | nul
       })).split('\n')
   const found = DEFAULTS.map((name) => refs.find((ref) => ref.startsWith(`refs/${name} `))).find(Boolean)
   const [name, target] = found?.split(' ') ?? []
-  const base = known ? wanted : target || name
-  if (!base) return null
+  const ref = known ? wanted : target || name
+  return ref ? { ref, name: nameOfRef(ref) } : null
+})
+
+/** What the branch is compared with, and the last commit that both have. */
+const findBase = Effect.fnUntraced(function* (root: string, wanted: string | null) {
+  const found = yield* findBaseRef(root, wanted)
+  if (!found) return null
+  const { name: from, ref: base } = found
   // Also fails when `base` is a remote's default branch that was never fetched.
   const shared = yield* tryGit(['merge-base', '--end-of-options', base, 'HEAD'], { cwd: root })
   if (shared.code !== 0) return null
@@ -105,7 +115,6 @@ const findBase = Effect.fnUntraced(function* (root: string, wanted: string | nul
     cwd: root,
   })
   const [behind, ahead] = counts.split('\t').map(Number)
-  const from = /^[0-9a-f]{40,}$/.test(base) ? base.slice(0, 7) : base.replace(/^refs\/(heads|remotes)\//, '')
   const distance: Distance = { from, ahead: ahead ?? 0, behind: behind ?? 0 }
   return { commit: Commit.make(shared.stdout.trim()), distance }
 })

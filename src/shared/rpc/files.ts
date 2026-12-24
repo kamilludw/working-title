@@ -17,6 +17,12 @@ export const FolderEntry = Schema.Struct({
 })
 export type FolderEntry = typeof FolderEntry.Type
 
+/** Whether a file is a document that another app shows. Opening any other kind could run it. */
+export const opensOutside = (path: string) =>
+  /\.(pdf|csv|tsv|docx?|xlsx?|pptx?|pages|numbers|key|rtf|epub|png|jpe?g|gif|webp|avif|heic|tiff?|bmp|ico|psd|mp[34]|m4[av]|mov|webm|wav|aiff?|flac)$/i.test(
+    path,
+  )
+
 /** Stands for the exact bytes of a file. */
 export const FileVersion = Schema.String.pipe(Schema.brand('FileVersion'))
 export type FileVersion = typeof FileVersion.Type
@@ -113,6 +119,8 @@ export const FilesRpc = RpcGroup.make(
   /** Files and folders. They can be put back from the Trash. */
   Rpc.make('TrashFile', { payload: at, error: Rejected }),
   Rpc.make('RevealFile', { payload: at, error: Rejected }),
+  /** In the app that the system has for it. Only for `opensOutside`. */
+  Rpc.make('OpenOutside', { payload: at, error: Rejected }),
   /** Every file that git doesn't ignore, separated by `\0`: as one text, tens of thousands arrive at once. */
   Rpc.make('ListFiles', { payload: { place: Place }, success: Schema.String, error: Rejected }),
   Rpc.make('SearchFiles', {

@@ -1,15 +1,27 @@
 import { setDiagnostics } from '@codemirror/lint'
 import { EditorView } from '@codemirror/view'
-import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react'
 import type { Place } from '../../shared/domain.ts'
+import { opensOutside } from '../../shared/rpc/files.ts'
 import { Backend } from '../backend.ts'
-import { errorAtom, messageOf } from '../call.ts'
-import { declareCommands, useAppCommands } from '../commands.ts'
+import { errorAtom, messageOf, useCall } from '../call.ts'
+import { declareCommands } from '../commands.ts'
 import { loadLanguage } from '../editor.ts'
 import { blamingAtom, useShowCommit } from '../history.ts'
+import { Icon } from '../Icon.tsx'
 import { openDocuments } from '../language/documents.ts'
 import { languageHelp } from '../language/extension.ts'
 import { LanguageBar } from '../language/LanguageBar.tsx'
@@ -21,10 +33,27 @@ import { allTests, isTestFile, testAt } from '../tests/testsIn.ts'
 import { useRunTests } from '../tests/useRunTests.ts'
 import { type Blaming, commitAt, withBlame } from './blame.ts'
 import { baseOf, textOf, withHelp, withLanguage, withWrap } from './buffer.ts'
+import { Compared } from './Compared.tsx'
 import { stepChange, toggleChange, withCommitted } from './changeMarks.ts'
 import { LinkBase } from './FileLink.tsx'
-import { bufferAtom, folderAtom, goToAtom, isOpenAtom, kindOfText, previewAtom, theirsAtom, wrapAtom } from './state.ts'
-import { nameOf, parentOf } from './tabs.ts'
+import { ActiveHalf, useHalfCommands } from './half.ts'
+import { headingsIn, isMarkdown } from './headings.ts'
+import {
+  bufferAtom,
+  comparedAtom,
+  folderAtom,
+  goToAtom,
+  inHalf,
+  isOpenAtom,
+  isTable,
+  kindOfText,
+  previewAtom,
+  theirsAtom,
+  wrapAtom,
+} from './state.ts'
+import { TableView } from './TableView.tsx'
+import { nameOf, parentOf, type Side } from './tabs.ts'
+import { oneHistory, openEditor } from './twins.ts'
 import { type Buffers, views } from './useBuffers.ts'
 
 const COMMANDS = declareCommands('Files', {
@@ -36,25 +65,29 @@ const COMMANDS = declareCommands('Files', {
   'run-file-tests': { title: 'Run this file’s tests', keys: '⌘⌥T' },
 })
 
-/** Where each file was scrolled to when it was last on screen. */
+/** Where each file was scrolled to when it was last on screen. By `inHalf`. */
 const scrolled = new Map<string, ReturnType<EditorView['scrollSnapshot']>>()
 
 /** The editor of an open file. Its text lives in the file's buffer, so that nothing is lost when this goes away. */
 const CodeEditor = (props: {
   readonly file: string
+  readonly side: Side
   readonly path: string
   readonly place: Place
   readonly onDefinition: (at: number) => void
+  /** Has the editor for as long as this is shown. */
+  readonly own: RefObject<EditorView | null>
 }) => {
-  const { file, onDefinition, path, place } = props
+  const { file, onDefinition, own, path, place, side } = props
+  const registry = useContext(RegistryContext)
+  const isActive = useContext(ActiveHalf)
   const parent = useRef<HTMLDivElement>(null)
   const buffer = useAtomValue(bufferAtom(file))
-  const setBuffer = useAtomSet(bufferAtom(file))
   const goTo = useAtomValue(goToAtom)
   const setGoTo = useAtomSet(goToAtom)
   const first = useRef(buffer)
   first.current = buffer
-  const { prose, showProse } = useProse(useCallback(() => views.get(file), [file]))
+  const { prose, showProse } = useProse(useCallback(() => own.current ?? undefined, [own]))
   const runTests = useRunTests(place)
   const setError = useAtomSet(errorAtom)
   const [wraps, setWraps] = useAtom(wrapAtom)
@@ -62,40 +95,40 @@ const CodeEditor = (props: {
 
   useLayoutEffect(() => {
     if (!parent.current || !first.current) return
-    const scrollTo = scrolled.get(file)
-    const view = new EditorView({
-      state: first.current,
-      parent: parent.current,
-      ...(scrollTo && { scrollTo }),
-      dispatchTransactions: (transactions, view) => {
-        view.update(transactions)
-        setBuffer(view.state)
-      },
-    })
-    views.set(file, view)
+    const scrollTo = scrolled.get(inHalf(side, file))
+    const { close, view } = openEditor(
+      file,
+      { state: first.current, parent: parent.current, ...(scrollTo && { scrollTo }) },
+      // A closed file stays closed, whatever its editor still does.
+      (state) => registry.get(bufferAtom(file)) !== null && registry.set(bufferAtom(file), state),
+    )
+    own.current = view
     // What was known before may be about another text by now.
     const help = languageHelp(file, { showProse, goToDefinition: onDefinition })
-    view.dispatch(withHelp([help, testGutter(path, runTests)]))
+    view.dispatch(withHelp([oneHistory(file), help, testGutter(path, runTests)]))
     view.dispatch(setDiagnostics(view.state, []))
     openDocuments.get(file)?.shown()
     void loadLanguage(file).then(
-      (language) => views.get(file) === view && view.dispatch(withLanguage(language)),
+      (language) => own.current === view && view.dispatch(withLanguage(language)),
       // Plain text will do.
       () => {},
     )
     return () => {
-      scrolled.set(file, view.scrollSnapshot())
-      views.delete(file)
-      view.destroy()
+      scrolled.set(inHalf(side, file), view.scrollSnapshot())
+      own.current = null
+      close()
     }
-  }, [file, path, setBuffer, showProse, onDefinition, runTests])
+  }, [file, path, side, own, registry, showProse, onDefinition, runTests])
   useLayoutEffect(() => {
-    views.get(file)?.dispatch(withWrap(wraps[kind]))
-  }, [file, wraps, kind])
+    if (isActive && own.current) views.set(file, own.current)
+  }, [file, isActive, own])
+  useLayoutEffect(() => {
+    own.current?.dispatch(withWrap(wraps[kind]))
+  }, [own, wraps, kind])
 
   useEffect(() => {
-    const view = views.get(file)
-    if (goTo?.file !== file || !view) return
+    const view = own.current
+    if (goTo?.file !== file || !isActive || !view) return
     setGoTo(null)
     if (goTo.line !== undefined) {
       const { from, to } = view.state.doc.line(Math.max(1, Math.min(goTo.line, view.state.doc.lines)))
@@ -103,13 +136,10 @@ const CodeEditor = (props: {
       view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
     }
     view.focus()
-  }, [file, goTo, setGoTo])
+  }, [file, isActive, own, goTo, setGoTo])
 
-  const inView = (work: (view: EditorView) => unknown) => () => {
-    const view = views.get(file)
-    if (view) work(view)
-  }
-  useAppCommands([
+  const inView = (work: (view: EditorView) => unknown) => () => void (own.current && work(own.current))
+  useHalfCommands([
     { ...COMMANDS['next-change'], run: inView((view) => stepChange(view, 1)) },
     { ...COMMANDS['previous-change'], run: inView((view) => stepChange(view, -1)) },
     { id: 'show-change', title: 'Show what this line was before', run: inView(toggleChange) },
@@ -138,8 +168,14 @@ const CodeEditor = (props: {
   )
 }
 
+interface InEditor {
+  readonly own: RefObject<EditorView | null>
+  readonly path: string
+  readonly place: Place
+}
+
 /** Keeps the marks of an open file about the last commit, whoever makes that. */
-const Committed = ({ file, path, place }: { readonly file: string; readonly path: string; readonly place: Place }) => {
+const Committed = ({ own, path, place }: InEditor) => {
   const result = useAtomValue(
     useMemo(
       () =>
@@ -153,13 +189,13 @@ const Committed = ({ file, path, place }: { readonly file: string; readonly path
     // Until it is known, what was there before is less wrong.
     if (AsyncResult.isInitial(result)) return
     const text = AsyncResult.isSuccess(result) ? result.value : null
-    views.get(file)?.dispatch(withCommitted(text === null ? null : textOf(text)))
-  }, [file, result])
+    own.current?.dispatch(withCommitted(text === null ? null : textOf(text)))
+  }, [own, result])
   return null
 }
 
 /** Keeps who changed each line next to an open file, for as long as this is shown. */
-const Blame = ({ file, path, place }: { readonly file: string; readonly path: string; readonly place: Place }) => {
+const Blame = ({ file, own, path, place }: InEditor & { readonly file: string }) => {
   const result = useAtomValue(
     useMemo(
       () =>
@@ -178,28 +214,27 @@ const Blame = ({ file, path, place }: { readonly file: string; readonly path: st
   const base = buffer && baseOf(buffer)
   // It says who wrote what is on disk. Until the editor has that text too, what was there before is less wrong.
   const text = blame && base?.version === blame.version ? base.text : null
-  const onPick: Blaming['onPick'] = ({ commit, path }) => latest.current(commit, path)
+  const onPick: Blaming['onPick'] = ({ commit, path: earlier }) => latest.current(commit, { path, earlier })
   useEffect(() => {
-    const view = views.get(file)
+    const view = own.current
     if (view && blame && text) view.dispatch(withBlame({ blame, text, now: view.state.doc, onPick }))
-  }, [file, blame, text])
+  }, [own, blame, text])
   useEffect(
     () => () => {
-      views.get(file)?.dispatch(withBlame(null))
+      own.current?.dispatch(withBlame(null))
     },
-    [file],
+    [own],
   )
   const problem = AsyncResult.isFailure(result) ? messageOf(result.cause) : null
   useEffect(() => {
     if (problem !== null) setError(problem)
   }, [problem, setError])
-  useAppCommands([
+  useHalfCommands([
     {
       id: 'blame-line',
       title: 'Show the commit of this line',
       run: () => {
-        const view = views.get(file)
-        const found = view && commitAt(view.state)
+        const found = own.current && commitAt(own.current.state)
         if (found) onPick(found)
       },
     },
@@ -208,14 +243,39 @@ const Blame = ({ file, path, place }: { readonly file: string; readonly path: st
 }
 
 const Preview = ({ file, path }: { readonly file: string; readonly path: string }) => {
-  const text = useAtomValue(bufferAtom(file))?.doc.toString() ?? ''
-  if (/\.svg$/i.test(path))
-    return <Picture url={`data:image/svg+xml,${encodeURIComponent(text)}`} name={nameOf(path)} />
+  // Later than the keys that are typed in the other half, and not again when only the cursor moves there.
+  const doc = useDeferredValue(useAtomValue(bufferAtom(file))?.doc)
+  const text = useMemo(() => doc?.toString() ?? '', [doc])
+  const prose = useMemo(() => <Prose text={text} />, [text])
+  const box = useRef<HTMLDivElement>(null)
+  const isActive = useContext(ActiveHalf)
+  const [goTo, setGoTo] = useAtom(goToAtom)
+  useEffect(() => {
+    if (goTo?.file !== file || !isActive) return
+    const { line } = goTo
+    setGoTo(null)
+    box.current?.focus({ preventScroll: true })
+    if (line === undefined || !isMarkdown(path)) return
+    void headingsIn(text).then((headings) => {
+      const at = headings.findLastIndex((heading) => heading.line <= line)
+      const drawn = box.current?.querySelectorAll(':is(h1, h2, h3, h4, h5, h6):not(#footnote-label)')
+      // What is before the text can be drawn as headings too, but is not among them. Nor is that of the footnotes.
+      drawn?.[drawn.length - headings.length + at]?.scrollIntoView({ block: 'start' })
+    })
+  }, [file, goTo, isActive, path, setGoTo, text])
+  const isPicture = /\.svg$/i.test(path)
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [&_h1]:text-xl [&_h2]:text-lg">
-      <LinkBase value={parentOf(path)}>
-        <Prose text={text} />
-      </LinkBase>
+    // Has the focus itself, so that keys go to this half.
+    <div ref={box} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none!">
+      {isTable(path) ? (
+        <TableView path={path} text={text} />
+      ) : isPicture ? (
+        <Picture url={`data:image/svg+xml,${encodeURIComponent(text)}`} name={nameOf(path)} />
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [&_h1]:text-xl [&_h2]:text-lg">
+          <LinkBase value={parentOf(path)}>{prose}</LinkBase>
+        </div>
+      )}
     </div>
   )
 }
@@ -232,9 +292,37 @@ const Note = ({ children }: { readonly children: ReactNode }) => (
   </p>
 )
 
-export const FileView = (props: { readonly place: Place; readonly path: string; readonly buffers: Buffers }) => {
-  const { buffers, path, place } = props
+/** Why there is nothing to see, and where it can be seen. */
+const Elsewhere = ({ path, place, why }: { readonly place: Place; readonly path: string; readonly why: string }) => {
+  const call = useCall()
+  const [title, request] = opensOutside(path)
+    ? (['Open in the default app', 'OpenOutside'] as const)
+    : (['Reveal in Finder', 'RevealFile'] as const)
+  return (
+    <div className="space-y-3 p-5 text-muted">
+      <p role="status">{why}</p>
+      <button
+        type="button"
+        className="flex items-center gap-1.5 rounded border border-line px-2 py-1 text-xs text-text hover:bg-panel"
+        onClick={() => void call((client) => client(request, { place, path }))}
+      >
+        <Icon name="external" />
+        {title}
+      </button>
+    </div>
+  )
+}
+
+/** An open file in one half of the editor. */
+export const FileView = (props: {
+  readonly place: Place
+  readonly path: string
+  readonly side: Side
+  readonly buffers: Buffers
+}) => {
+  const { buffers, path, place, side } = props
   const file = `${useAtomValue(folderAtom(place))}/${path}`
+  const own = useRef<EditorView>(null)
   // A new one each time: what an earlier one read may be older than what was saved since.
   const disk = useAtomValue(
     useMemo(
@@ -248,12 +336,13 @@ export const FileView = (props: { readonly place: Place; readonly path: string; 
   const content = AsyncResult.isSuccess(disk) ? disk.value : null
   const isOpen = useAtomValue(isOpenAtom(file))
   const theirs = useAtomValue(theirsAtom(file))
-  const preview = useAtomValue(previewAtom(file))
+  const preview = useAtomValue(previewAtom(inHalf(side, file)))
+  const [against, setAgainst] = useAtom(comparedAtom(inHalf(side, file)))
   const blaming = useAtomValue(blamingAtom)
   useEffect(() => {
     if (content) buffers.read(path, content)
   }, [content, buffers, path])
-  useAppCommands([{ ...COMMANDS['save-file'], run: () => void buffers.save(path) }])
+  useHalfCommands([{ ...COMMANDS['save-file'], run: () => void buffers.save(path) }])
 
   const actions = useActions(place, path, buffers)
 
@@ -272,14 +361,24 @@ export const FileView = (props: { readonly place: Place; readonly path: string; 
             </button>
           </div>
         )}
-        {preview ? (
+        {against ? (
+          <Compared place={place} path={path} against={against} onClose={() => setAgainst(null)} />
+        ) : preview ? (
           <Preview file={file} path={path} />
         ) : (
           <>
-            <CodeEditor key={file} file={file} path={path} place={place} onDefinition={actions.goToDefinition} />
+            <CodeEditor
+              key={file}
+              file={file}
+              side={side}
+              path={path}
+              place={place}
+              own={own}
+              onDefinition={actions.goToDefinition}
+            />
             {/* After the editor, which has to be there first. */}
-            <Committed key={`committed ${file}`} file={file} path={path} place={place} />
-            {blaming && <Blame key={`blame ${file}`} file={file} path={path} place={place} />}
+            <Committed key={`committed ${file}`} own={own} path={path} place={place} />
+            {blaming && <Blame key={`blame ${file}`} file={file} own={own} path={path} place={place} />}
             <LanguageBar place={place} path={path} actions={actions} />
           </>
         )}
@@ -290,7 +389,7 @@ export const FileView = (props: { readonly place: Place; readonly path: string; 
     case 'Image':
       return <Picture url={content.url} name={nameOf(path)} />
     case 'Unreadable':
-      return <Note>{content.why}</Note>
+      return <Elsewhere place={place} path={path} why={content.why} />
     case 'Missing':
       return <Note>This file is not there.</Note>
     default:

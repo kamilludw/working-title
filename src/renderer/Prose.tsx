@@ -1,6 +1,7 @@
 import Markdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { CodeBlock } from './CodeBlock.tsx'
+import { Diagram } from './Diagram.tsx'
 import { FileLink, InLink } from './files/FileLink.tsx'
 
 const plugins = [remarkGfm]
@@ -39,7 +40,8 @@ const components: Components = {
     if (code?.type !== 'element' || code.tagName !== 'code') return <pre>{children}</pre>
     const text = code.children.map((child) => (child.type === 'text' ? child.value : '')).join('')
     const [name = ''] = [code.properties.className].flat()
-    return <CodeBlock language={String(name).replace(/^language-/, '')} code={text.replace(/\n$/, '')} />
+    const block = { language: String(name).replace(/^language-/, ''), code: text.replace(/\n$/, '') }
+    return block.language === 'mermaid' ? <Diagram code={block.code} /> : <CodeBlock {...block} />
   },
 }
 
