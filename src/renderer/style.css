@@ -83,7 +83,7 @@ body {
   -webkit-app-region: drag;
 }
 
-/* Without the sidebar, the window's own buttons are over whatever is on the left. */
+/* Without the sidebar, the window's own buttons are over whatever is on the left, except in full screen. */
 [data-bare="true"]
   :is(main > header, main.hidden + aside > header, .hidden + section > header, .hidden + [role="alert"]) {
   padding-left: 84px;

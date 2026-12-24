@@ -53,6 +53,8 @@ const bridge = {
   onOpenThread: listenTo<[ThreadId]>('open-thread'),
   /** The same for a folder, dropped on the app or opened with it. */
   onOpenFolder: listenTo<[string]>('open-folder'),
+  /** Whether the window fills the screen, where macOS hides its buttons. */
+  onFullScreen: listenTo<[boolean]>('full-screen'),
   trustFolder: (path: string): Promise<boolean> => ipcRenderer.invoke('trust-folder', path),
   /** Asks for a folder and for trust in it. Null when the user cancels either. */
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-folder'),

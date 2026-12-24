@@ -352,6 +352,10 @@ const openWindow = () => {
     opened.once('leave-full-screen', () => hideWindow(opened))
     opened.setFullScreen(false)
   })
+  const tellFullScreen = () => opened.webContents.send('full-screen', opened.isFullScreen())
+  opened.on('enter-full-screen', tellFullScreen)
+  opened.on('leave-full-screen', tellFullScreen)
+  opened.webContents.on('did-finish-load', tellFullScreen)
   opened.on('closed', () => {
     window = null
   })

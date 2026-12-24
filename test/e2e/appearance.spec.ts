@@ -51,3 +51,24 @@ test('a panel leaves room for the window’s buttons when nothing else is on the
   await resize(1300)
   await expect(header).toHaveCSS('padding-left', '20px')
 })
+
+test('in full screen, where macOS hides the window’s buttons, nothing leaves room for them', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const header = page.getByRole('main').locator('> header')
+  await page.keyboard.press('Meta+b')
+  await expect(header).toHaveCSS('padding-left', '84px')
+  // Said, not done: macOS refuses it while the screen is locked.
+  const fill = (on: boolean) =>
+    app.evaluate(({ BrowserWindow }, on) => {
+      const [window] = BrowserWindow.getAllWindows()
+      if (!window) return
+      window.isFullScreen = () => on
+      window.emit(on ? 'enter-full-screen' : 'leave-full-screen')
+    }, on)
+  await fill(true)
+  await expect(header).toHaveCSS('padding-left', '20px')
+  await page.reload()
+  await expect(header).toHaveCSS('padding-left', '20px')
+  await fill(false)
+  await expect(header).toHaveCSS('padding-left', '84px')
+})

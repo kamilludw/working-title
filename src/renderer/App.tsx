@@ -100,6 +100,8 @@ export const App = () => {
 
   const [stopped, setStopped] = useState(false)
   useEffect(() => window.bridge.onBackendStopped(() => setStopped(true)), [])
+  const [fullScreen, setFullScreen] = useState(false)
+  useEffect(() => window.bridge.onFullScreen(setFullScreen), [])
 
   // Whatever section is open already is fine.
   const openSettings = () => setSettings((section) => section ?? 'codex')
@@ -324,7 +326,7 @@ export const App = () => {
   const openFolder = async ({ path }: Project) => setError(await window.bridge.openFolder(path))
 
   return (
-    <div className="flex h-full" data-bare={(!sidebar || isFirstRun) && settings === null}>
+    <div className="flex h-full" data-bare={(!sidebar || isFirstRun) && settings === null && !fullScreen}>
       <Farewells />
       {accounts.map((account) => (
         <UsageRefresh
