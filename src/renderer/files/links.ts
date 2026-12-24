@@ -1,6 +1,6 @@
 import { isCode } from '../editor.ts'
 import { parseLocation } from './find.ts'
-import { nameOf } from './tabs.ts'
+import { homeOf, nameOf } from './tabs.ts'
 
 export interface Location {
   /** Relative. */
@@ -29,9 +29,9 @@ const replaceStart = (text: string, folder: string, short: string) =>
  */
 export const shorten = (folder: string, text: string) => {
   if (folder === '') return text
-  const [home] = /^\/(?:Users|home)\/[^/]+(?=\/)/.exec(folder) ?? []
+  const home = homeOf(folder)
   const short = replaceStart(text, folder, '')
-  return home === undefined ? short : replaceStart(short, home, '~/')
+  return home === null ? short : replaceStart(short, home, '~/')
 }
 
 /** Whether a word in an agent's text can only mean a file: `src/a.ts`, `a.ts:12` or `/tmp/shop/a.ts`, not `a.map`. */

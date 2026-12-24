@@ -3,7 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { commandOf } from '../shared/commands.ts'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
-import { shownProjects } from './chats.ts'
+import { inPalette, shownProjects } from './chats.ts'
 import { appCommands, keysOf, titleOf } from './commands.ts'
 import { best } from './fuzzy.ts'
 import { Icon } from './Icon.tsx'
@@ -25,6 +25,8 @@ export const CommandPalette = (props: {
   const open = props.onOpen
   if (!AsyncResult.isSuccess(workspace)) return null
   const { projects, threads } = workspace.value
+  const shown = shownProjects(projects, threads)
+  const wordsOf = new Map<string, string>(shown.map((project) => [project.id, inPalette(project).words]))
   const all: ReadonlyArray<Choice> = [
     ...appCommands()
       .filter(({ id, keysOnly }) => !keysOnly && !commandOf(id).hidden)
@@ -42,12 +44,12 @@ export const CommandPalette = (props: {
       icon: <ProviderIcon provider={thread.provider} />,
       run: () => open(thread.id),
     })),
-    ...shownProjects(projects, threads).map(({ id, name, path }) => ({
-      id,
-      title: name,
-      detail: path,
+    ...shown.map((project) => ({
+      id: project.id,
+      title: project.name,
+      detail: inPalette(project).detail,
       icon: <Icon name="folder" />,
-      run: () => open(id),
+      run: () => open(project.id),
     })),
   ].map((choice) => ({
     ...choice,
@@ -62,7 +64,9 @@ export const CommandPalette = (props: {
     <Palette
       label="Commands and chats"
       placeholder="Type a command or a chat"
-      choicesFor={(query) => best(choices, query, ({ detail = '', title }) => `${title} ${detail}`, 50)}
+      choicesFor={(query) =>
+        best(choices, query, ({ detail = '', id, title }) => wordsOf.get(id) ?? `${title} ${detail}`, 50)
+      }
       onClose={props.onClose}
     />
   )

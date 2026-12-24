@@ -7,6 +7,7 @@ import {
   type Thread,
   type ThreadId,
 } from '../shared/domain.ts'
+import { fromHome, nameOf, parentOf } from './files/tabs.ts'
 
 /** A project as the sidebar shows it. */
 export interface Group {
@@ -54,6 +55,17 @@ export const shownProjects = (projects: ReadonlyArray<Project>, threads: Readonl
   ...projects.filter(({ id }) => id !== SCRATCH),
   ...projects.filter(({ id }) => id === SCRATCH && threads.some(({ projectId }) => projectId === SCRATCH)),
 ]
+
+/**
+ * What ⌘K finds a project by, and what it says after the name. The folders above are not searched: they are often the
+ * same for all projects, and have the letters of most words in them.
+ */
+export const inPalette = ({ name, path }: Project) => {
+  const folder = nameOf(path)
+  return folder === name
+    ? { words: name, detail: fromHome(parentOf(path)) }
+    : { words: `${name} ${folder}`, detail: fromHome(path) }
+}
 
 /** A filter shows what it finds, also in projects that are closed, and nothing else. */
 export const arrange = (

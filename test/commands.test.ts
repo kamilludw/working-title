@@ -1,6 +1,15 @@
 import { globSync, readFileSync } from 'node:fs'
 import { assert, describe, it } from '@effect/vitest'
-import { arrange, finishing, inOrder, neighbour, nextAfter, nextNeeding, shownProjects } from '../src/renderer/chats.ts'
+import {
+  arrange,
+  finishing,
+  inOrder,
+  inPalette,
+  neighbour,
+  nextAfter,
+  nextNeeding,
+  shownProjects,
+} from '../src/renderer/chats.ts'
 import { best, score } from '../src/renderer/fuzzy.ts'
 import { type ChangedKeys, COMMANDS, changeKeys, problemWith, shortcutsWith } from '../src/shared/commands.ts'
 import { ApprovalId, ProjectId, QueuedId, SCRATCH, type Thread, ThreadId } from '../src/shared/domain.ts'
@@ -20,6 +29,28 @@ describe('fuzzy', () => {
       best(files, ' ', (file) => file, 2),
       files.slice(0, 2),
     )
+  })
+})
+
+describe('projects in the palette', () => {
+  const project = (name: string, path: string) => ({ id: ProjectId.make(name), name, path, allowed: [] })
+  it('are found by their name and folder, not by the folders above, which are the same for all', () => {
+    const projects = ['api', 'app', 'docs', 'shop', 'site'].map((name) =>
+      project(name, `/Users/kim/Documents/repos/${name}`),
+    )
+    const chats = ['Clean up the repo', 'Rename the user table', 'Write the docs']
+    const all = [...projects.map((one) => inPalette(one).words), ...chats]
+    const first = (query: string) => best(all, query, (words) => words, 50)[0]
+    assert.strictEqual(first('repo'), 'Clean up the repo')
+    assert.strictEqual(first('user'), 'Rename the user table')
+    assert.strictEqual(first('docs'), 'docs')
+    assert.strictEqual(inPalette(project('Shop', '/code/shop-web')).words, 'Shop shop-web')
+  })
+  it('say which folder they are in, or what theirs is when it has another name', () => {
+    assert.strictEqual(inPalette(project('shop', '/Users/kim/code/shop')).detail, '~/code')
+    assert.strictEqual(inPalette(project('shop', '/Users/kim/shop')).detail, '~')
+    assert.strictEqual(inPalette(project('shop', '/srv/Users/kim/shop')).detail, '/srv/Users/kim')
+    assert.strictEqual(inPalette(project('Shop', '/Users/kim/code/shop-web')).detail, '~/code/shop-web')
   })
 })
 
