@@ -29,7 +29,8 @@ const State = ({ command, state }: Terminal) => {
   if (state._tag === 'Running')
     return (
       <span className="grid size-3.5 place-items-center">
-        <span className="size-1.5 rounded-full bg-accent motion-safe:animate-pulse" />
+        {/* Still: a dev server runs for hours, and a pulse kept the processor at 5 percent all that time. */}
+        <span className="size-1.5 rounded-full bg-accent" />
         <span className="sr-only">Running</span>
       </span>
     )
