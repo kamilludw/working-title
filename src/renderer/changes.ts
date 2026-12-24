@@ -11,6 +11,7 @@ import { folderAtom } from './files/state.ts'
 import type { ReviewComment } from './review.ts'
 import type { Step } from './steps.ts'
 import { placeOf, saved } from './ui.ts'
+import { whileVisible } from './visible.ts'
 
 export type ChangesScope = 'uncommitted' | 'turn' | 'branch' | 'history'
 export const scopeAtom = saved<ChangesScope>('changes-scope', 'uncommitted')
@@ -26,7 +27,7 @@ const changesIn = Atom.family(
     readonly scope: 'uncommitted' | 'turn' | 'branch'
   }) =>
     Backend.runtime.atom(
-      Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchChanges', { place, scope })))),
+      whileVisible(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchChanges', { place, scope }))))),
     ),
 )
 /** What a place changed in the folder that it works in now. */
@@ -48,8 +49,10 @@ export const diffAtom = Atom.family((key: string) => {
   const [projectId, threadId, _folder, comparison, path, from, submodule] = JSON.parse(key)
   const diff: DiffOf = { comparison, path, from, submodule }
   return Backend.runtime.atom(
-    Stream.unwrap(
-      Backend.use((client) => Effect.succeed(client('WatchDiff', { place: placeOf(projectId, threadId), diff }))),
+    whileVisible(
+      Stream.unwrap(
+        Backend.use((client) => Effect.succeed(client('WatchDiff', { place: placeOf(projectId, threadId), diff }))),
+      ),
     ),
   )
 })

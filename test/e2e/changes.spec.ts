@@ -547,3 +547,27 @@ test('the buttons on a change cover none of its words', async ({ hearthside }) =
   await file(page, 'long.ts').click()
   await look([1, 0])
 })
+
+test('rest while nobody can see the window', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(panel.getByText('No changes')).toBeVisible()
+  const become = (state: 'hidden' | 'visible') =>
+    page.evaluate((state) => {
+      Object.defineProperty(document, 'visibilityState', { value: state, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, state)
+  await become('hidden')
+  await page.waitForTimeout(3_000)
+  hearthside.write('new.txt', 'new\n')
+  await page.waitForTimeout(3_000)
+  await expect(panel.getByText('No changes')).toBeVisible()
+  await become('visible')
+  await expect(file(page, 'new.txt')).toBeVisible()
+  // Covered for a moment only.
+  await become('hidden')
+  await become('visible')
+  hearthside.write('newer.txt', 'newer\n')
+  await expect(file(page, 'newer.txt')).toBeVisible()
+})
