@@ -15,6 +15,8 @@ export const makeAttention = (app: {
   readonly answer: (answer: Answer) => void
   /** How many chats wait for an answer. */
   readonly onWaiting: (count: number) => void
+  /** Whether any chat works. */
+  readonly onWorking: (working: boolean) => void
 }) => {
   let chats: ReadonlyArray<BusyChat> = []
   /** Also keeps them from being collected as garbage, and their clicks with them. */
@@ -44,16 +46,17 @@ export const makeAttention = (app: {
     notification.show()
   }
 
-  const setChats = (next: ReadonlyArray<BusyChat>) => {
+  const setChats = (next: ReadonlyArray<BusyChat>, working: boolean) => {
     chats = next
     app.onWaiting(chats.filter(({ needsYou }) => needsYou).length)
+    app.onWorking(working)
   }
 
   return {
     receive: (message: ToMain) => {
       switch (message._tag) {
         case 'BusyChats':
-          return setChats(message.chats)
+          return setChats(message.chats, message.working)
         case 'Notify':
           return notify(message)
         case 'Withdraw':
@@ -63,7 +66,7 @@ export const makeAttention = (app: {
     /** What was said is no longer true: the backend stopped. */
     reset: () => {
       for (const id of [...shown.keys()]) withdraw(id)
-      setChats([])
+      setChats([], false)
     },
     menu: (): ReadonlyArray<MenuItemConstructorOptions> => {
       const listed = chats.slice(0, IN_MENU)

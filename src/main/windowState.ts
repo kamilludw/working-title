@@ -8,6 +8,7 @@ interface State extends Appearance {
   readonly bounds: Rectangle | null
   readonly maximised: boolean
   readonly quickAsk: QuickAskKeys | null
+  readonly stayAwake: boolean
 }
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -18,7 +19,7 @@ const parse = (text: string): State => {
   try {
     read = JSON.parse(text)
   } catch {}
-  const { bounds, maximised, quickAsk, theme, zoom } = isRecord(read) ? read : {}
+  const { bounds, maximised, quickAsk, stayAwake, theme, zoom } = isRecord(read) ? read : {}
   const { height, width, x, y } = isRecord(bounds) ? bounds : {}
   return {
     theme: THEMES.find((known) => known === theme) ?? 'system',
@@ -26,6 +27,7 @@ const parse = (text: string): State => {
     bounds: isNumber(x) && isNumber(y) && isNumber(width) && isNumber(height) ? { x, y, width, height } : null,
     maximised: maximised === true,
     quickAsk: QUICK_ASK_KEYS.find((known) => known === quickAsk) ?? null,
+    stayAwake: stayAwake !== false,
   }
 }
 
@@ -86,6 +88,8 @@ export const makeWindowState = () => {
     /** The shortcut for quick ask. Kept here because it has to work without the backend. */
     quickAsk: () => state.quickAsk,
     setQuickAsk: (quickAsk: QuickAskKeys | null) => change({ quickAsk }),
+    stayAwake: () => state.stayAwake,
+    setStayAwake: (stayAwake: boolean) => change({ stayAwake }),
     /** `by`: steps up or down, or 0 for the normal size. */
     zoom: (window: BrowserWindow, by: -1 | 0 | 1) => {
       const zoom = by === 0 ? 1 : Math.min(3, Math.max(0.5, Math.round((state.zoom + by * 0.1) * 100) / 100))

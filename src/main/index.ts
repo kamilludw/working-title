@@ -14,6 +14,8 @@ import {
   type MenuItemConstructorOptions,
   MessageChannelMain,
   nativeImage,
+  powerMonitor,
+  powerSaveBlocker,
   protocol,
   session,
   shell,
@@ -33,6 +35,7 @@ import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
 import { acceleratorOf } from '../shared/shortcuts.ts'
 import { makeAttention } from './attention.ts'
+import { makeAwake } from './awake.ts'
 import { type GitQuestion, wordsFor } from './gitQuestions.ts'
 import icon from './icon.png?asset'
 import { makeQuickAsk } from './quickAsk.ts'
@@ -198,6 +201,12 @@ const showWaiting = () => {
   app.dock?.setBadge(waiting === 0 ? '' : String(waiting))
   tray?.setImage(trayImage())
 }
+const awake = makeAwake({
+  // The screen still turns off.
+  hold: () => powerSaveBlocker.start('prevent-app-suspension'),
+  letGo: (id) => powerSaveBlocker.stop(id),
+  isOnBattery: () => powerMonitor.isOnBatteryPower(),
+})
 const attention = makeAttention({
   openThread: (id: ThreadId) => showPage('open-thread', id),
   answer: (answer) => backend?.postMessage(answer),
@@ -205,6 +214,7 @@ const attention = makeAttention({
     waiting = count
     showWaiting()
   },
+  onWorking: awake.setWorking,
 })
 const quickAsk = makeQuickAsk({
   makeWindow: (options) => makeWindow(QUICK_PAGE, options),
@@ -566,6 +576,7 @@ const general = (): General => {
   const { openAtLogin, status } = app.getLoginItemSettings()
   return {
     quickAsk: quickAsk.shortcut(),
+    stayAwake: windowState.stayAwake(),
     // Otherwise it would be Electron itself that opens.
     openAtLogin: !app.isPackaged ? null : status === 'requires-approval' ? 'needsApproval' : openAtLogin ? 'on' : 'off',
   }
@@ -576,6 +587,12 @@ ipcMain.handle('set-quick-ask', (event, wanted: unknown) => {
   const keys = QUICK_ASK_KEYS.find((known) => known === wanted) ?? null
   quickAsk.setShortcut(keys)
   windowState.setQuickAsk(keys)
+  return general()
+})
+ipcMain.handle('set-stay-awake', (event, on: boolean) => {
+  if (!isOurs(event)) return null
+  windowState.setStayAwake(on === true)
+  awake.setOn(on === true)
   return general()
 })
 ipcMain.handle('set-open-at-login', (event, on: boolean) => {
@@ -725,6 +742,9 @@ else {
     addMenu()
     app.dock?.setIcon(icon)
     if (process.platform === 'darwin') addTray()
+    awake.setOn(windowState.stayAwake())
+    powerMonitor.on('on-ac', awake.look)
+    powerMonitor.on('on-battery', awake.look)
     startBackend()
     openWindow()
     quickAsk.setShortcut(windowState.quickAsk())

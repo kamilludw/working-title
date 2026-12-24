@@ -13,7 +13,7 @@ export const GeneralSettings = () => {
     return () => window.removeEventListener('focus', read)
   }, [])
   if (!general) return null
-  const { openAtLogin, quickAsk } = general
+  const { openAtLogin, quickAsk, stayAwake } = general
   return (
     <div className="space-y-4">
       <div>
@@ -39,6 +39,20 @@ export const GeneralSettings = () => {
             Also in the menu bar.
           </About>
         )}
+      </div>
+      <div>
+        <div className="w-fit">
+          <Switch
+            label="Stay awake while a chat works"
+            checked={stayAwake}
+            disabled={false}
+            onChange={(on) => void window.bridge.setStayAwake(on).then(setGeneral)}
+          />
+        </div>
+        <About>
+          On mains power, this Mac doesn’t go to sleep until the chats are done. The screen still turns off, and closing
+          the lid still puts it to sleep.
+        </About>
       </div>
       <div>
         <div className="w-fit">

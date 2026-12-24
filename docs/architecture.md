@@ -22,7 +22,7 @@ flowchart LR
 
 | Process | Owns | Why |
 |---|---|---|
-| Main | windows (the app's, and Quick ask's with a page of its own), menus, the menu bar, native dialogs, notifications | thin; no native modules on startup path |
+| Main | windows (the app's, and Quick ask's with a page of its own), menus, the menu bar, native dialogs, notifications, keeping the Mac awake | thin; no native modules on startup path |
 | Renderer | UI only, sandboxed, CSP | standard Electron security baseline |
 | Backend (`utilityProcess`) | threads, SQLite, git, files, PTYs, language servers, driver lifecycles | single writer; crash isolated from UI; no open port; `runAsNode` fuse stays off |
 | Agent processes | `codex app-server`, `claude` | one per thread in use, owned by an Effect `Scope` |
@@ -46,7 +46,7 @@ flowchart LR
 - Transport: Effect's own worker protocol over `MessagePort`; the backend only adapts Electron's port.
 - The preload bridge (`src/preload/index.ts`) has only what needs the main process: the port, native dialogs and menus, the clipboard, appearance.
 - Why: typed end to end, streaming, no port/token/Origin handling.
-- Beside that, a few plain messages between backend and main (`src/shared/host.ts`): what the menu bar, the Dock and notifications show, and the answer given in a notification.
+- Beside that, a few plain messages between backend and main (`src/shared/host.ts`): what the menu bar, the Dock and notifications show, whether the Mac should stay awake, and the answer given in a notification.
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
@@ -54,7 +54,7 @@ flowchart LR
 - The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
 - Migrations that an earlier build skipped are run first: the migrator only looks at the newest one.
 - Before a migration the database is copied to `data.db.<last migration>`; the newest three stay (`src/backend/backup.ts`). `DailyBackup.ts` makes another once a day, `data.db.day-<date>`, of which three stay too.
-- Main keeps what it needs before the backend is there (window place, zoom, theme) in `window.json`.
+- Main keeps what it needs before the backend is there (window place, zoom, theme) in `window.json`, and what it alone needs: Quick ask's keys, and whether to stay awake.
 - Provider remains source of truth for conversation history; we store a resumable id + display cache.
 - Why: plain CRUD is enough for one writer; event sourcing cost t3code a migration that dropped history.
 

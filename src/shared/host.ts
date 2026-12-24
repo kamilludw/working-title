@@ -9,8 +9,8 @@ export interface BusyChat {
 
 /** What the backend asks of the main process. */
 export type ToMain =
-  /** All chats that work or need the user, those that need them first. */
-  | { readonly _tag: 'BusyChats'; readonly chats: ReadonlyArray<BusyChat> }
+  /** All chats that work or need the user, those that need them first. `working`: the Mac should stay awake for them. */
+  | { readonly _tag: 'BusyChats'; readonly chats: ReadonlyArray<BusyChat>; readonly working: boolean }
   /** Replaces the chat's last notification. */
   | {
       readonly _tag: 'Notify'

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import type { Page } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -48,6 +49,44 @@ const choose = async (hearthside: Hearthside, title: string, label: string) => {
   await row(hearthside, title).click({ button: 'right' })
   return hearthside.app.evaluate(() => (globalThis as unknown as { offered: ReadonlyArray<string> }).offered)
 }
+
+test('keep the Mac awake while a chat works', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const { pid } = app.process()
+  const isHeld = () =>
+    execFileSync('pmset', ['-g', 'assertions'], { encoding: 'utf8' })
+      .split('\n')
+      .some((line) => line.includes(`pid ${pid}(`) && line.includes('NoIdleSleepAssertion'))
+  /** As if the power changed. */
+  const plug = (isIn: boolean) =>
+    app.evaluate(({ powerMonitor }, isIn) => {
+      powerMonitor.isOnBatteryPower = () => !isIn
+      powerMonitor.emit(isIn ? 'on-ac' : 'on-battery')
+    }, isIn)
+  await plug(true)
+  expect(isHeld()).toBe(false)
+  await hearthside.send('wait')
+  await expect(hearthside.sidebar()).toContainText('Working')
+  await expect.poll(isHeld).toBe(true)
+  await plug(false)
+  await expect.poll(isHeld).toBe(false)
+  await plug(true)
+  await expect.poll(isHeld).toBe(true)
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'General' }).click()
+  const choice = page.getByRole('switch', { name: 'Stay awake while a chat works' })
+  await expect(choice).toBeChecked()
+  await choice.click()
+  await expect.poll(isHeld).toBe(false)
+  await choice.click()
+  await expect.poll(isHeld).toBe(true)
+
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(hearthside.sidebar()).not.toContainText('Working')
+  await expect.poll(isHeld).toBe(false)
+})
 
 test('hear about chats out of sight, and answer from outside the window', async ({ hearthside }) => {
   const { app, page } = hearthside

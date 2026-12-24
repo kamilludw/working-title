@@ -15,7 +15,16 @@ import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { snippetOf, wordsIn } from '../src/backend/search.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { ApprovalId, type Item, ItemId, type Thread, ThreadId, type Workspace } from '../src/shared/domain.ts'
+import { makeAwake } from '../src/main/awake.ts'
+import {
+  ApprovalId,
+  type Item,
+  ItemId,
+  type Retry,
+  type Thread,
+  ThreadId,
+  type Workspace,
+} from '../src/shared/domain.ts'
 import type { Answer, ToMain } from '../src/shared/host.ts'
 
 const setup = Effect.gen(function* () {
@@ -164,13 +173,14 @@ describe('what the user hears about', () => {
       assert.deepStrictEqual(busy(), {
         _tag: 'BusyChats',
         chats: [{ threadId, title: 'approve this', needsYou: true }],
+        working: false,
       })
       if (asked?._tag !== 'Notify' || asked.approvalId === null) return assert.fail('no answers')
       answer({ _tag: 'Answer', threadId, approvalId: asked.approvalId, decision: 'decline' })
       yield* until(() => news().length === 3)
       assert.deepStrictEqual(news()[1], { _tag: 'Withdraw', threadId })
       assert.deepInclude(news()[2], { body: 'You chose decline' })
-      assert.deepStrictEqual(busy(), { _tag: 'BusyChats', chats: [] })
+      assert.deepStrictEqual(busy(), { _tag: 'BusyChats', chats: [], working: false })
       // Too late.
       answer({ _tag: 'Answer', threadId, approvalId: asked.approvalId, decision: 'accept' })
       yield* threads.deleteThread(threadId)
@@ -491,4 +501,49 @@ it('lists the chats that need the user first, in the order they began to wait', 
     ]).map(({ title }) => title),
     ['first', 'second', 'busy'],
   )
+})
+
+it('counts a chat as working unless it waits for the user or for the plan', () => {
+  const isWorking = (...states: ReadonlyArray<Thread['state']>) =>
+    Announcements.isWorking(states.map((state) => ({ state }) as Thread))
+  const running = (retry: Retry): Thread['state'] => ({ _tag: 'Running', retry })
+  const quiet: ReadonlyArray<Thread['state']> = [
+    { _tag: 'Idle' },
+    { _tag: 'Failed', reason: 'gone' },
+    { _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('a') },
+    running({ _tag: 'Limit', resetsAt: 1 }),
+  ]
+  assert.isFalse(isWorking(...quiet))
+  const busy = running({ _tag: 'Busy', attempt: 1, of: 9 })
+  for (const state of [{ _tag: 'Starting' }, { _tag: 'Running' }, busy] as const)
+    assert.isTrue(isWorking(...quiet, state))
+})
+
+it('keeps the Mac awake while a chat works, on mains power and if the user wants that', () => {
+  const held = new Set<number>()
+  let [last, isOnBattery] = [0, false]
+  const awake = makeAwake({
+    hold: () => {
+      held.add(++last)
+      return last
+    },
+    letGo: (id) => held.delete(id),
+    isOnBattery: () => isOnBattery,
+  })
+  awake.setOn(true)
+  assert.strictEqual(held.size, 0)
+  awake.setWorking(true)
+  awake.setWorking(true)
+  assert.deepStrictEqual([...held], [1])
+  isOnBattery = true
+  awake.look()
+  assert.strictEqual(held.size, 0)
+  isOnBattery = false
+  awake.look()
+  assert.deepStrictEqual([...held], [2])
+  awake.setOn(false)
+  assert.strictEqual(held.size, 0)
+  awake.setOn(true)
+  awake.setWorking(false)
+  assert.strictEqual(held.size, 0)
 })

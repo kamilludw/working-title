@@ -46,6 +46,10 @@ export const busyChats = (threads: ReadonlyArray<Thread>): ReadonlyArray<BusyCha
   ]
 }
 
+/** Whether any gets on by itself. One that waits for the user or for its plan may do so for days. */
+export const isWorking = (threads: ReadonlyArray<Thread>) =>
+  threads.some(({ state }) => state._tag === 'Starting' || (state._tag === 'Running' && state.retry?._tag !== 'Limit'))
+
 export const notification = (thread: Thread, { approvals, items }: Transcript, sound: boolean): ToMain => {
   const about = { _tag: 'Notify', threadId: thread.id, title: thread.title, sound } as const
   const { state } = thread
@@ -97,9 +101,9 @@ export const layer = (main: MainPort) =>
       let busy = ''
 
       const tellBusy = (all: ReadonlyArray<Thread>) => {
-        const chats = busyChats(all)
-        const next = JSON.stringify(chats)
-        if (next !== busy) main.postMessage({ _tag: 'BusyChats', chats })
+        const message = { _tag: 'BusyChats', chats: busyChats(all), working: isWorking(all) } as const
+        const next = JSON.stringify(message)
+        if (next !== busy) main.postMessage(message)
         busy = next
       }
 

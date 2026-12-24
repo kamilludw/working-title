@@ -89,6 +89,7 @@ const bridge = {
   /** Null in Quick ask's window, as these are the settings of the main one. */
   general: (): Promise<General | null> => ipcRenderer.invoke('general'),
   setQuickAsk: (keys: QuickAskKeys | null): Promise<General | null> => ipcRenderer.invoke('set-quick-ask', keys),
+  setStayAwake: (on: boolean): Promise<General | null> => ipcRenderer.invoke('set-stay-awake', on),
   setOpenAtLogin: (on: boolean): Promise<General | null> => ipcRenderer.invoke('set-open-at-login', on),
   /** What Quick ask's window can do besides asking the backend. */
   quickAsk: {
