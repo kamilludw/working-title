@@ -359,9 +359,8 @@ export const FileView = (props: {
   useEffect(() => {
     if (content) buffers.read(path, content)
   }, [content, buffers, path])
-  useHalfCommands([{ ...COMMANDS['save-file'], run: () => void buffers.save(path) }])
-
   const actions = useActions(place, path, buffers)
+  useHalfCommands([{ ...COMMANDS['save-file'], run: () => void actions.save() }])
 
   const missing = theirs?.version === null
   if (isOpen)

@@ -3,7 +3,7 @@ import type { Place } from '../../shared/domain.ts'
 import type { DocumentState } from '../../shared/rpc/language.ts'
 import { declareCommands } from '../commands.ts'
 import { useHalfCommands } from '../files/half.ts'
-import { bufferAtom, folderAtom, quickOpenAtom } from '../files/state.ts'
+import { bufferAtom, folderAtom, formatOnSaveAtom, quickOpenAtom } from '../files/state.ts'
 import { views } from '../files/useBuffers.ts'
 import { best } from '../fuzzy.ts'
 import { Icon, IconButton } from '../Icon.tsx'
@@ -21,6 +21,7 @@ const COMMANDS = declareCommands('Code', {
   format: { title: 'Format file', keys: '⇧⌥F' },
   'next-problem': { title: 'Next problem', keys: 'F8' },
   'previous-problem': { title: 'Previous problem', keys: '⇧F8' },
+  'send-selection': { title: 'Send the selection to the chat', keys: '⌘L' },
   'file-symbols': { title: 'Symbols in this file', keys: '⌘⇧O' },
   'project-symbols': { title: 'Symbols in the project', keys: '⌘T' },
 })
@@ -61,7 +62,8 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
   const file = `${useAtomValue(folderAtom(place))}/${path}`
   const state = useAtomValue(documentStateAtom(file))
   const buffer = useAtomValue(bufferAtom(file))
-  const note = useAtomValue(noteAtom)
+  const [note, setNote] = useAtom(noteAtom)
+  const [formats, setFormats] = useAtom(formatOnSaveAtom)
   const [, setQuickOpen] = useAtom(quickOpenAtom)
   const isFocused = () => views.get(file)?.dom.contains(document.activeElement) ?? false
   const inEditor = { when: isFocused }
@@ -71,11 +73,20 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
     { ...COMMANDS['rename-symbol'], ...inEditor, run: actions.rename },
     { ...COMMANDS['quick-fix'], ...inEditor, run: actions.quickFixes },
     { ...COMMANDS.format, ...inEditor, run: actions.format },
+    { ...COMMANDS['send-selection'], ...inEditor, run: actions.sendSelection },
     { ...COMMANDS['next-problem'], run: actions.next },
     { ...COMMANDS['previous-problem'], run: actions.previous },
     // Elsewhere these keys add a project.
     { ...COMMANDS['file-symbols'], ...inEditor, run: () => setQuickOpen('@') },
     { ...COMMANDS['project-symbols'], run: () => setQuickOpen('#') },
+    {
+      id: 'format-on-save',
+      title: formats ? 'No longer format on save' : 'Format on save',
+      run: () => {
+        setFormats(!formats)
+        setNote(formats ? 'Files are saved as they are.' : 'Files are formatted when you save them.')
+      },
+    },
     { id: 'restart-language', title: 'Restart language servers', run: () => void actions.restart() },
   ])
 
@@ -115,7 +126,7 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
               type="button"
               aria-label="Send problems to chat"
               className="rounded px-1.5 py-0.5 text-muted hover:text-text"
-              onClick={actions.sendToChat}
+              onClick={actions.sendProblems}
             >
               Send to chat
             </button>
