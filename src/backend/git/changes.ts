@@ -208,11 +208,14 @@ type Status = ReturnType<typeof parseStatus>
 export const findTarget = Effect.fnUntraced(function* (root: string, branch: string, upstream: Status['upstream']) {
   const { stdout: merge } = yield* tryGit(['config', '--get', `branch.${branch}.merge`], { cwd: root })
   if (merge.startsWith('refs/pull/')) return 'Fork'
-  const own = merge.trim() === `refs/heads/${branch}`
+  if (upstream === null) return 'OwnName'
+  if (merge.trim() === `refs/heads/${branch}`) return 'Upstream'
+  // Made from another branch, it follows that one until it has its own. Git only pushes there when it is told to.
+  const { stdout: to } = yield* tryGit(['config', '--get', 'push.default'], { cwd: root })
+  if (!['upstream', 'tracking'].includes(to.trim())) return 'OwnName'
   const head = yield* tryGit(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: root })
   const main = ['origin/main', 'origin/master', head.stdout.trim()]
-  // A branch that was made from `origin/main` follows that one until it has its own.
-  return upstream !== null && (own || !main.includes(upstream.from)) ? 'Upstream' : 'OwnName'
+  return main.includes(upstream.from) ? 'OwnName' : 'Upstream'
 })
 
 /** How many commits a push would bring. Null when there is nowhere to push to, or git would refuse. */
