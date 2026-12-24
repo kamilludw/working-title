@@ -1,4 +1,4 @@
-import { type Approval, ERRANDS, type Item, isActive, type Thread } from '../../shared/domain.ts'
+import { type Approval, errandLine, type Item, isActive, type Thread } from '../../shared/domain.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 import { checkIn } from '../../shared/transcript.ts'
 import { checkFailed, lastWords } from '../Announcements.ts'
@@ -6,10 +6,10 @@ import { checkFailed, lastWords } from '../Announcements.ts'
 const LONGEST = 300
 const oneLine = (text: string) => text.slice(0, LONGEST).replace(/\s+/g, ' ').trim()
 
-const textOf = ({ content }: Item): string => {
+const textOf = ({ content, status }: Item): string => {
   switch (content._tag) {
     case 'UserMessage':
-      return oneLine(content.by === undefined ? content.text : ERRANDS[content.by])
+      return oneLine(content.by === undefined ? content.text : errandLine(content.by, status))
     case 'AgentMessage':
     case 'Proposal':
       return lastWords(content.text)

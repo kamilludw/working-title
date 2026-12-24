@@ -1551,7 +1551,7 @@ describe('Threads', () => {
       yield* stateIs(threads, id, 'Failed')
       const starts = () => calls.filter((call) => call.startsWith('start')).length
       const made = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }, Rejected>()
-      yield* threads.prepareWorktree(id, Deferred.await(made))
+      yield* threads.prepareWorktree(id, () => Deferred.await(made))
       const { message } = yield* Effect.flip(threads.sendAgain(id)).pipe(Effect.timeout('5 seconds'))
       assert.include(message, 'still being made')
       mkdirSync(join(dir, 'one'))
