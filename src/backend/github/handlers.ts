@@ -1,10 +1,12 @@
 import { Effect, Schema } from 'effect'
 import type { Place, ProjectId } from '../../shared/domain.ts'
+import { seenFrom } from '../../shared/paths.ts'
 import { GitHubError, type PullRequestAction, type PullRequestAnswer } from '../../shared/pullRequest.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { BranchPullRequests } from '../../shared/rpc/overview.ts'
 import type { Span } from '../../shared/rpc/report.ts'
 import type { Exec } from '../Exec.ts'
+import { git } from '../git/git.ts'
 import { Threads } from '../Threads.ts'
 import {
   type Branch,
@@ -75,7 +77,7 @@ export const makeGitHub = () => {
     (branch.pullRequest === number ||
       (headRefName === branch.name && headRepository?.nameWithOwner.toLowerCase() === branch.repo))
 
-  const read = Effect.fnUntraced(function* (
+  const readAnswer = Effect.fnUntraced(function* (
     cwd: string,
     asked: number | null,
   ): Effect.fn.Return<PullRequestAnswer, Rejected | GitHubError, Exec> {
@@ -119,6 +121,15 @@ export const makeGitHub = () => {
     )
     // Reset to the main branch, say. The old one tells more than an empty form.
     return raw && !proposal.hasCommits ? yield* found(raw) : { _tag: 'None', proposal }
+  })
+
+  const read = Effect.fnUntraced(function* (cwd: string, asked: number | null) {
+    const answer = yield* readAnswer(cwd, asked)
+    if (answer._tag !== 'Found' || !answer.pullRequest.isHere) return answer
+    // GitHub's paths start at the top of the repo, where a project needn't be.
+    const prefix = (yield* git(['rev-parse', '--show-prefix'], { cwd })).trim()
+    const threads = answer.pullRequest.threads.map((thread) => ({ ...thread, path: seenFrom(prefix, thread.path) }))
+    return { ...answer, pullRequest: { ...answer.pullRequest, threads } }
   })
 
   /** What it takes to check a pull request out. */

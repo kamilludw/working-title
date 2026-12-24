@@ -182,6 +182,23 @@ describe('a new pull request', () => {
     ),
   )
 
+  it.live('has the files of its comments as seen from the project, which may be a part of the repo', () =>
+    run(
+      Effect.gen(function* () {
+        git('checkout', '-qb', 'basket')
+        commit('apps/shop/a.ts', 'Add a basket')
+        const threads = ['apps/shop/a.ts', 'README.md'].map((path) => reviewThread({ id: path, path }))
+        gh.set({ pullRequests: [rawPullRequest({ headRefName: 'basket', reviewThreads: { nodes: threads } })] })
+        const paths = Effect.fnUntraced(function* (cwd: string) {
+          const answer = yield* makeGitHub().read(cwd, null)
+          return answer._tag === 'Found' ? answer.pullRequest.threads.map(({ path }) => path) : []
+        })
+        assert.deepStrictEqual(yield* paths(join(folder, 'apps', 'shop')), ['a.ts', '../../README.md'])
+        assert.deepStrictEqual(yield* paths(folder), ['apps/shop/a.ts', 'README.md'])
+      }),
+    ),
+  )
+
   it.live('is refused from another branch than the user saw, and never forced', () =>
     run(
       Effect.gen(function* () {

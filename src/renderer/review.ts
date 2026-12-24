@@ -1,3 +1,4 @@
+import { seenFrom } from '../shared/paths.ts'
 import type { Comparison } from '../shared/rpc/git.ts'
 
 /** What the user says about lines of a changed file. */
@@ -30,15 +31,6 @@ export const findQuote = (lines: ReadonlyArray<string>, { line, quote }: Pick<Re
     if (best === null || Math.abs(at + 1 - line) < Math.abs(best - line)) best = at + 1
   }
   return best
-}
-
-/** `path` as seen from `prefix`, both from the same top folder. */
-export const seenFrom = (prefix: string, path: string) => {
-  const folders = prefix.split('/').slice(0, -1)
-  const parts = path.split('/')
-  const different = folders.findIndex((folder, index) => folder !== parts[index])
-  const shared = different === -1 ? folders.length : different
-  return [...folders.slice(shared).map(() => '..'), ...parts.slice(shared)].join('/')
 }
 
 /** Longer quotes are cut: the agent has the file. */

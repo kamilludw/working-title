@@ -1,6 +1,7 @@
+import { seenFrom } from '../shared/paths.ts'
 import type { ChangedFile, ChangedGroup, Comparison } from '../shared/rpc/git.ts'
 import type { ChangesScope } from './changes.ts'
-import { isWritten, type ReviewComment, seenFrom } from './review.ts'
+import { isWritten, type ReviewComment } from './review.ts'
 import type { Step } from './steps.ts'
 
 export const openKey = (comparison: Comparison, path: string) =>
