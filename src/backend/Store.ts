@@ -234,6 +234,11 @@ const MIGRATIONS = {
     // One without a name is known by this title, and gets its own with the first message.
     yield* sql`UPDATE threads SET title = 'New chat' WHERE title = 'New thread'`
   }),
+  '0024_asides': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // The threads that were made to ask another agent something.
+    yield* sql`CREATE TABLE asides (threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE)`
+  }),
 }
 
 /**
@@ -272,8 +277,9 @@ export class Store extends Context.Service<
     readonly projects: Effect.Effect<ReadonlyArray<Project>>
     readonly setAllowed: (id: ProjectId, allowed: ReadonlyArray<string>) => Effect.Effect<void>
     readonly threads: Effect.Effect<ReadonlyArray<ThreadRow>>
-    /** The threads that Ask both made, with the other agent. */
-    readonly partners: Effect.Effect<ReadonlyArray<ThreadId>>
+    /** The threads that only ask another agent something, for Ask both or a review. */
+    readonly asides: Effect.Effect<ReadonlyArray<ThreadId>>
+    readonly setAside: (id: ThreadId) => Effect.Effect<void>
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
     /** The newest item of a thread that says something, with when anything last happened. Empty when there is none. */
     readonly lastWord: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
@@ -328,10 +334,11 @@ export class Store extends Context.Service<
           Effect.flatMap(decodeProjects),
           Effect.orDie,
         ),
-        partners: sql<{ other: ThreadId }>`SELECT other FROM pairs`.pipe(
-          Effect.map((rows) => rows.map(({ other }) => other)),
+        asides: sql<{ id: ThreadId }>`SELECT other AS id FROM pairs UNION SELECT threadId FROM asides`.pipe(
+          Effect.map((rows) => rows.map(({ id }) => id)),
           Effect.orDie,
         ),
+        setAside: (threadId) => sql`INSERT INTO asides ${sql.insert({ threadId })}`.pipe(Effect.asVoid, Effect.orDie),
         threads: sql`SELECT * FROM threads ORDER BY rowid DESC`.pipe(Effect.flatMap(decodeThreads), Effect.orDie),
         items: (threadId) =>
           sql<{ json: string }>`SELECT json FROM items WHERE threadId = ${threadId} ORDER BY seq`.pipe(

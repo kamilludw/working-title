@@ -117,7 +117,11 @@ export const WorktreesRpc = RpcGroup.make(
     }),
     error: Schema.Union([Rejected, GitHubError]),
   }),
-  Rpc.make('CreateThreadIn', { payload: ofWorktree, success: Thread, error: Rejected }),
+  Rpc.make('CreateThreadIn', {
+    payload: { ...ofWorktree, aside: Schema.optional(Schema.Boolean) },
+    success: Thread,
+    error: Rejected,
+  }),
   /** `losing` is what the user agreed to lose. When there is anything else to lose by now, nothing happens. */
   Rpc.make('RemoveWorktree', {
     payload: { ...ofWorktree, losing: Loss, deleteBranch: Schema.Boolean },

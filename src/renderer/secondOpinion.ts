@@ -30,8 +30,8 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null) => {
     call((client) =>
       Effect.gen(function* () {
         const { id } = yield* worktree
-          ? client('CreateThreadIn', { projectId, path: worktree.path })
-          : client('CreateThread', { projectId })
+          ? client('CreateThreadIn', { projectId, path: worktree.path, aside: true })
+          : client('CreateThread', { projectId, aside: true })
         yield* client('ConfigureThread', { threadId: id, accountId: account.id, settings })
         registry.set(draftsAtom, { id, message: { text: askToReviewChanges(base), images: [] } })
         registry.set(openedAtom, id)

@@ -66,7 +66,12 @@ export const BackendRpc = RpcGroup.make(
   Rpc.make('RenameProject', { payload: { projectId: ProjectId, name: Schema.String }, error: Rejected }),
   Rpc.make('DisallowCommand', { payload: { projectId: ProjectId, rule: Schema.String }, error: Rejected }),
   Rpc.make('DeleteProject', { payload: { projectId: ProjectId }, error: Rejected }),
-  Rpc.make('CreateThread', { payload: { projectId: ProjectId }, success: Thread, error: Rejected }),
+  /** `aside`: to ask another agent something, which says nothing about what the user works with. */
+  Rpc.make('CreateThread', {
+    payload: { projectId: ProjectId, aside: Schema.optional(Schema.Boolean) },
+    success: Thread,
+    error: Rejected,
+  }),
   Rpc.make('RenameThread', { payload: { threadId: ThreadId, title: Schema.String }, error: Rejected }),
   Rpc.make('DeleteThread', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('ConfigureThread', {

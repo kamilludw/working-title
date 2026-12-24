@@ -571,6 +571,7 @@ describe('Threads', () => {
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
+      old.exec('DROP TABLE asides')
       withoutWork(old)
       withoutUsage(old)
       withoutCare(old)
@@ -1161,7 +1162,7 @@ describe('Threads', () => {
       withoutCare(db)
       db.exec('ALTER TABLE threads DROP COLUMN queue; DELETE FROM effect_sql_migrations WHERE migration_id IN (9, 17)')
       yield* (yield* launch).quit
-      assert.isTrue(existsSync(join(dir, 'data.db.23')))
+      assert.isTrue(existsSync(join(dir, 'data.db.24')))
       db.exec('SELECT queue FROM threads; SELECT * FROM care; SELECT checkCommand FROM projects')
       db.close()
       yield* (yield* launch).quit
@@ -1223,6 +1224,7 @@ describe('Threads', () => {
       old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
       old.exec('ALTER TABLE projects DROP COLUMN setup')
+      old.exec('DROP TABLE asides')
       withoutWork(old)
       withoutUsage(old)
       withoutCare(old)
@@ -1286,7 +1288,7 @@ describe('going back', () => {
         const fork = yield* threads.forkThread(id, message.id)
         assert.strictEqual(fork.permission, 'ask')
         assert.deepStrictEqual(fork.settings, { ...UNSET, model: 'm' })
-        const own = yield* threads.createThread(fork.projectId, worktree)
+        const own = yield* threads.createThread(fork.projectId, { worktree })
         yield* threads.configureThread(own.id, CODEX, UNSET)
         yield* threads.sendTurn(own.id, 'there')
         yield* stateIs(threads, own.id, 'Running')
@@ -1436,6 +1438,10 @@ describe('Accounts', () => {
       mkdirSync(other)
       const elsewhere = yield* newThread(threads, other)
       const project = yield* threads.addProject(dir)
+      assert.strictEqual((yield* threads.createThread(project.id)).account, work)
+      // Another agent that was only asked for a review is not what the user works with.
+      const review = yield* threads.createThread(project.id, { aside: true })
+      yield* threads.configureThread(review.id, CODEX, UNSET)
       assert.strictEqual((yield* threads.createThread(project.id)).account, work)
       yield* threads.removeAccount(work)
       // The newest one left that still has its account.

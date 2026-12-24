@@ -153,7 +153,11 @@ export class Threads extends Context.Service<
     /** With its threads. Never touches the files in the folder. */
     readonly deleteProject: (id: ProjectId) => Effect.Effect<void, Rejected>
     /** In the project's folder without a worktree. */
-    readonly createThread: (projectId: ProjectId, worktree?: Worktree) => Effect.Effect<Thread, Rejected>
+    /** `aside`: what a new thread starts with doesn't follow it. */
+    readonly createThread: (
+      projectId: ProjectId,
+      options?: { readonly worktree?: Worktree | null | undefined; readonly aside?: boolean | undefined },
+    ) => Effect.Effect<Thread, Rejected>
     /**
      * To a worktree, or to the project's folder when null. An agent's conversation belongs to a folder, so only a thread
      * without one can go, or one that has lost its folder: that one starts a new conversation with a hand-over.
@@ -922,13 +926,13 @@ export class Threads extends Context.Service<
           return project
         }, projects.withPermit),
 
-        createThread: Effect.fn('Threads.createThread')(function* (projectId, worktree) {
+        createThread: Effect.fn('Threads.createThread')(function* (projectId, { aside = false, worktree = null } = {}) {
           yield* findProject(projectId)
           const known = new Set((yield* accounts.all).map((account) => account.id))
-          // The agent that was only asked to compare says nothing about what the user works with.
-          const partners = yield* store.partners
+          // The agent that was only asked something says nothing about what the user works with.
+          const asides = yield* store.asides
           const usable = SubscriptionRef.getUnsafe(workspace).threads.filter(
-            ({ account, id }) => known.has(account) && !partners.includes(id),
+            ({ account, id }) => known.has(account) && !asides.includes(id),
           )
           const latest = usable.find((thread) => thread.projectId === projectId) ?? usable[0]
           const { id: account, provider } = yield* accounts.find(latest?.account ?? AccountId.make('claude'))
@@ -946,7 +950,7 @@ export class Threads extends Context.Service<
             permission,
             planning: false,
             context: null,
-            worktree: worktree ?? null,
+            worktree,
             queue: [],
             title: NEW_THREAD,
             pinned: false,
@@ -954,6 +958,7 @@ export class Threads extends Context.Service<
             unread: null,
           }
           yield* store.saveThread({ ...row, providerThreadId: null, memorySeen: null })
+          if (aside) yield* store.setAside(row.id)
           const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread

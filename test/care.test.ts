@@ -18,6 +18,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
+import { markAsFork } from '../src/backend/worktrees/head.ts'
 import { Ports } from '../src/backend/worktrees/Ports.ts'
 import {
   type Errand,
@@ -476,7 +477,7 @@ describe('checks after a turn', () => {
         const { care, lastly, projectId, quit, story, threads } = yield* launch
         const path = join(folder, '..', 'shop-two')
         git('worktree', 'add', '-qb', 'two', path)
-        const { id } = yield* threads.createThread(projectId, { path, base: 'basket' })
+        const { id } = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
         yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
         yield* threads.sendTurn(id, 'write a.txt')
         yield* lastly(id, 'check running')
@@ -493,7 +494,7 @@ describe('checks after a turn', () => {
     'don’t run a stranger’s code by themselves',
     () =>
       Effect.gen(function* () {
-        const { git, launch } = yield* setup
+        const { folder, git, launch } = yield* setup
         // As a pull request from a fork is checked out.
         git('config', 'branch.basket.remote', 'origin')
         git('config', 'branch.basket.merge', 'refs/pull/12/head')
@@ -510,6 +511,14 @@ describe('checks after a turn', () => {
         yield* threads.sendTurn(id, 'write c.txt')
         yield* lastly(id, 'check completed')
         assert.deepStrictEqual(yield* story(id), ['user', note, 'user', 'user', 'check completed'])
+
+        // Nor in a second worktree from it, which has a branch of its own.
+        const path = join(folder, '..', 'second')
+        git('worktree', 'add', '-qb', 'second', path)
+        yield* Effect.promise(() => markAsFork(path))
+        const second = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
+        yield* threads.sendTurn(second.id, 'write a.txt')
+        yield* lastly(second.id, note)
         yield* quit
       }),
     30_000,
