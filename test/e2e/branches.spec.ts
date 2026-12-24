@@ -103,6 +103,26 @@ test('not without asking while an agent works there', async ({ hearthside }) => 
   await expect(name).toHaveText('basket')
 })
 
+test('the menu of a commit stays open while the branch changes', async ({ hearthside }) => {
+  withRemote(hearthside)
+  hearthside.git('checkout', '-qb', 'basket')
+  commit(hearthside, 'Add a basket', { 'basket.ts': 'one\n' })
+  hearthside.git('push', '-qu', 'origin', 'basket')
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'History' }).click()
+  await panel.getByRole('list', { name: 'Commits', exact: true }).getByText('Add a basket').click()
+  const button = panel.getByRole('button', { name: 'What to do with this commit' })
+  await button.click()
+  const menu = hearthside.page.getByRole('dialog', { name: 'This commit' })
+  await expect(menu).toBeVisible()
+  await menu.evaluate((it) => it.setAttribute('data-same', ''))
+  commit(hearthside, 'By an agent', { 'other.ts': 'one\n' })
+  await expect(menu).toContainText('New branch here')
+  await expect(menu.getByText(/keep changes/)).toBeVisible()
+  await expect(menu).toHaveAttribute('data-same')
+})
+
 test('squash, reset, revert and force push', async ({ hearthside }) => {
   const { page } = hearthside
   withRemote(hearthside)

@@ -2,7 +2,7 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useId, useRef, useState } from 'react'
 import type { Place } from '../shared/domain.ts'
-import type { BranchAction } from '../shared/rpc/branches.ts'
+import type { BranchAction, Later } from '../shared/rpc/branches.ts'
 import type { Commit, Repository } from '../shared/rpc/git.ts'
 import { Item, NewBranch, onMenuKey } from './BranchMenu.tsx'
 import { laterAtom, squashingAtom, unpushedAtom, useUndisturbed } from './branches.ts'
@@ -28,8 +28,12 @@ export const CommitActions = (props: {
   const [naming, setNaming] = useState(false)
   const id = useId()
   const menu = useRef<HTMLDivElement>(null)
-  if (!AsyncResult.isSuccess(result) || repository.stopped) return null
-  const later = result.value
+  // Until it is read again after the branch changed, or the open menu would go.
+  const known = useRef<{ readonly commit: Commit; readonly later: Later | null }>(null)
+  if (AsyncResult.isSuccess(result)) known.current = { commit, later: result.value }
+  else if (AsyncResult.isFailure(result)) known.current = null
+  if (known.current?.commit !== commit || repository.stopped) return null
+  const { later } = known.current
   const here = branch ?? 'HEAD'
   const joined = AsyncResult.isSuccess(unpushed) ? unpushed.value.findIndex((it) => it.commit === commit) + 1 : 0
   const act = async (action: BranchAction) => {

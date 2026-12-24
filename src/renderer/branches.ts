@@ -13,28 +13,26 @@ export const branchesAtom = Atom.family((place: Place) =>
 )
 /** What pushing and committing change. */
 type Position = Pick<Repository, 'commit' | 'upstream'>
-const laterOf = Atom.family((place: Place) =>
-  Atom.family((key: string) => {
-    const [{ commit: tip }, commit]: [Position, Commit] = JSON.parse(key)
-    return Backend.runtime.atom(
-      Backend.use((client) => (tip === null ? Effect.succeed(null) : client('CountLater', { place, tip, commit }))),
-    )
-  }),
+interface At {
+  readonly place: Place
+  readonly position: Position
+}
+const at = (place: Place, { commit, upstream }: Position): At => ({ place, position: { commit, upstream } })
+const laterOf = Atom.family(({ commit, place, position: { commit: tip } }: At & { readonly commit: Commit }) =>
+  Backend.runtime.atom(
+    Backend.use((client) => (tip === null ? Effect.succeed(null) : client('CountLater', { place, tip, commit }))),
+  ),
 )
 /** What the branch has after a commit. Null when it doesn't have that. */
-export const laterAtom = (place: Place, { commit: tip, upstream }: Position, commit: Commit) =>
-  laterOf(place)(JSON.stringify([{ commit: tip, upstream }, commit]))
-const unpushedOf = Atom.family((place: Place) =>
-  Atom.family((key: string) => {
-    const { commit: tip }: Position = JSON.parse(key)
-    return Backend.runtime.atom(
-      Backend.use((client) => (tip === null ? Effect.succeed([]) : client('ListUnpushed', { place, tip }))),
-    )
-  }),
+export const laterAtom = (place: Place, position: Position, commit: Commit) =>
+  laterOf({ ...at(place, position), commit })
+const unpushedOf = Atom.family(({ place, position: { commit: tip } }: At) =>
+  Backend.runtime.atom(
+    Backend.use((client) => (tip === null ? Effect.succeed([]) : client('ListUnpushed', { place, tip }))),
+  ),
 )
 /** The last commits of the branch that can still be joined. */
-export const unpushedAtom = (place: Place, { commit, upstream }: Position) =>
-  unpushedOf(place)(JSON.stringify({ commit, upstream }))
+export const unpushedAtom = (place: Place, position: Position) => unpushedOf(at(place, position))
 
 /** The oldest of the last commits that are being joined. Null while that isn't being done. */
 export const squashingAtom = Atom.family((_: Place) => Atom.make<Commit | null>(null).pipe(Atom.keepAlive))

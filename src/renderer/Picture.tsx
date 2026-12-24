@@ -25,7 +25,7 @@ export const Enlarged = (props: { readonly src: string; readonly scales?: boolea
 
 /** An image of a message. A click enlarges it. */
 export const Picture = (props: { readonly threadId: ThreadId; readonly id: ImageId; readonly className: string }) => {
-  const result = useAtomValue(imageAtom(props.threadId)(props.id))
+  const result = useAtomValue(imageAtom({ threadId: props.threadId, id: props.id }))
   const [large, setLarge] = useState(false)
   const box = `${props.className} rounded-lg border border-line`
   if (!AsyncResult.isSuccess(result))

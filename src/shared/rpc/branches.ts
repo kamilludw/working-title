@@ -94,6 +94,10 @@ export const Replaced = Schema.Struct({
 })
 export type Replaced = typeof Replaced.Type
 
+/** Commits that a branch has after some commit, and how many of them are on a server. */
+export const Later = Schema.Struct({ all: Schema.Number, pushed: Schema.Number })
+export type Later = typeof Later.Type
+
 export const UnpushedCommit = Schema.Struct({ ...NamedCommit.fields, message: Schema.String })
 export type UnpushedCommit = typeof UnpushedCommit.Type
 
@@ -116,7 +120,7 @@ export const BranchRpc = RpcGroup.make(
   /** How many commits the branch `tip` has after this one, and how many of those are on a server. Null when it isn't in it. */
   Rpc.make('CountLater', {
     payload: { place: Place, commit: Commit, tip: Commit },
-    success: Schema.NullOr(Schema.Struct({ all: Schema.Number, pushed: Schema.Number })),
+    success: Schema.NullOr(Later),
     error: Rejected,
   }),
   /** The last commits, newest first, until one that is pushed or a merge. */

@@ -44,16 +44,10 @@ export const commitsAtom = Atom.family((key: string) => {
   )
 })
 
-const commitOf = Atom.family((place: Place) =>
-  Atom.family((key: string) => {
-    const [commit, isStash] = JSON.parse(key)
-    return Backend.runtime
-      .atom(Backend.use((client) => client('ReadCommit', { place, commit, isStash })))
-      .pipe(Atom.setIdleTTL('1 minute'))
-  }),
+const commitOf = Atom.family((of: { readonly place: Place; readonly commit: Commit; readonly isStash: boolean }) =>
+  Backend.runtime.atom(Backend.use((client) => client('ReadCommit', of))).pipe(Atom.setIdleTTL('1 minute')),
 )
-export const commitAtom = (place: Place, { commit, isStash }: ShownCommit) =>
-  commitOf(place)(JSON.stringify([commit, isStash]))
+export const commitAtom = (place: Place, { commit, isStash }: ShownCommit) => commitOf({ place, commit, isStash })
 
 export const stashesAtom = Atom.family((place: Place) =>
   Backend.runtime.atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchStashes', { place }))))),
