@@ -15,6 +15,7 @@ import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import { askClaude } from './ask.ts'
 import { queryOptions, resolveServers } from './config.ts'
+import { watchChildren } from './leftRunning.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
@@ -23,6 +24,11 @@ import { type Ask, makeConversation, PLAN_SHOWN, proposalOf, translateAsk } from
 import { readUsage } from './usage.ts'
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** Tools that make Claude start a turn by itself later, which it only does while it runs. */
+const TIMERS = /^(CronCreate|ScheduleWakeup|Monitor)\b/
+const setsTimer = (event: ProviderEvent) =>
+  event._tag === 'ItemUpdated' && event.item.content._tag === 'Tool' && TIMERS.test(event.item.content.name)
 
 /** Opens one conversation, which has a Claude process of its own. */
 export const openSession = Effect.fnUntraced(function* (
@@ -81,6 +87,7 @@ export const openSession = Effect.fnUntraced(function* (
   let stopWanted = false
   let applied = JSON.stringify(flagSettings(UNSET))
   let isPlanning = false
+  let hasTimer = false
   const stop = Effect.tryPromise(() => claude.interrupt()).pipe(
     // A Claude that is gone has nothing left to stop, and the event stream reports it.
     Effect.ignore,
@@ -92,6 +99,7 @@ export const openSession = Effect.fnUntraced(function* (
     Stream.runForEach((message) =>
       Effect.gen(function* () {
         const received = conversation.receive(message)
+        hasTimer ||= received.some(setsTimer)
         emit(received)
         if (received.some((event) => event._tag === 'TurnEnded')) sent = stopWanted = false
         // Again: Claude accepts an interrupt before this message, but then runs the turn anyway.
@@ -114,6 +122,7 @@ export const openSession = Effect.fnUntraced(function* (
     }),
   )
   yield* requireSignIn(account)
+  const leftRunning = yield* watchChildren(launcher.children)
 
   return {
     get providerThreadId() {
@@ -180,6 +189,7 @@ export const openSession = Effect.fnUntraced(function* (
         if (answer === 'decline') conversation.declined(id)
         emit([{ _tag: 'ApprovalResolved', id }])
       }),
+    isNeeded: Effect.suspend(() => (hasTimer ? Effect.succeed(true) : leftRunning)),
   } satisfies Session
 })
 

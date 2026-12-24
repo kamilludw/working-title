@@ -174,6 +174,7 @@ const driver = (provider: Provider): ProviderDriver => ({
             }
           }),
         interrupt: Effect.asVoid(emit({ _tag: 'TurnEnded', failure: null })),
+        isNeeded: Effect.succeed(false),
         respond: (_, decision) =>
           Effect.gen(function* () {
             if (command.content._tag === 'Command' && command.content.command === '')

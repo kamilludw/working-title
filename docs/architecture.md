@@ -107,7 +107,7 @@ flowchart LR
 - Spawn via Effect `ChildProcess` in the session `Scope`; own process group (`detached`) so close kills the tree. Codex gives its commands groups of their own and stops them on SIGTERM; after a crash or SIGKILL they survive.
 - Stop button = `interrupt` (Codex `turn/interrupt`, Claude `interrupt()`), then SIGTERM after 5 s without an answer, then SIGKILL 3 s later. Codex rejects an interrupt before `turn/started`, so an earlier Stop waits for it. Claude accepts an interrupt before `system/init` but runs the turn anyway, so Stop is sent again then.
 - PID file per agent; sweep orphans on startup (backend crash, force quit).
-- Every thread used since the start keeps its process (~230–260 MB for Claude). No cap yet.
+- A thread's process (~230–260 MB for Claude) ends after 30 minutes without a turn; the next message resumes the conversation. Not while the agent has something running: Codex tells (`thread/backgroundTerminals/list`), for Claude it is a child process that wasn't there at the start, or a tool that sets a timer.
 
 ## Security of running agents
 - Agents run as the user: approvals are UX, not a boundary. Claude Bash sandbox (Seatbelt/bubblewrap, opt-in) is "not a security boundary" per Anthropic; Codex `workspace-write` sandbox is OS-enforced but still user-level.

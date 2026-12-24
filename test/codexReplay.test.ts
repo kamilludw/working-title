@@ -590,6 +590,19 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('is needed while Codex has a command in the background, or does not say', () =>
+    Effect.gen(function* () {
+      let answer: unknown = { data: [], nextCursor: null }
+      const { server } = yield* scripted({ ...signedIn, 'thread/backgroundTerminals/list': () => answer })
+      const session = yield* openSession(server, PARAMS, null, [])
+      assert.isFalse(yield* session.isNeeded)
+      answer = { data: [{ command: 'pnpm dev' }], nextCursor: null }
+      assert.isTrue(yield* session.isNeeded)
+      answer = new Error('unknown method')
+      assert.isTrue(yield* session.isNeeded)
+    }),
+  )
+
   it.effect('does not wait for a turn that was never sent', () =>
     Effect.gen(function* () {
       const { requests, server } = yield* scripted({ ...signedIn, 'skills/list': SILENCE })

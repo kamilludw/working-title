@@ -14,6 +14,7 @@ import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Queue, Schedule, Scope, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
@@ -55,6 +56,8 @@ const setup = Effect.gen(function* () {
   /** When the only file of the shared memory last changed. */
   const memory = { changed: 0 }
   /** What the provider calls the conversation, and how long it takes to close. */
+  /** Whether the agent left something running. */
+  const leftRunning = { is: false }
   const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
   const ready = yield* Deferred.make<void, ProviderError>()
   let events = yield* Queue.make<ProviderEvent, ProviderError>()
@@ -124,6 +127,7 @@ const setup = Effect.gen(function* () {
               sentWith.push(settings)
             }),
           interrupt: Effect.sync(() => void calls.push('interrupt')),
+          isNeeded: Effect.sync(() => leftRunning.is),
           respond: (id, answer) => Effect.sync(() => void calls.push(`respond ${id} ${JSON.stringify(answer)}`)),
         }
       }),
@@ -171,6 +175,7 @@ const setup = Effect.gen(function* () {
     listing,
     login,
     conversation,
+    leftRunning,
     ready,
     launch,
     emit: (event: ProviderEvent) => Queue.offer(events, event),
@@ -843,6 +848,43 @@ describe('Threads', () => {
       yield* rest.emit({ _tag: 'ItemUpdated', item: reply('completed', 'back') })
       yield* Fiber.join(watching)
     }),
+  )
+
+  it.effect('stops an agent after half an hour without a turn, unless it left something running', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, leftRunning, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const turn = Effect.fnUntraced(function* (text: string) {
+        yield* threads.sendTurn(id, text)
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      })
+      const stops = () => calls.filter((call) => call === 'closed').length
+      yield* turn('a')
+      yield* TestClock.adjust('20 minutes')
+      yield* turn('b')
+      yield* TestClock.adjust('29 minutes')
+      assert.strictEqual(stops(), 0)
+      leftRunning.is = true
+      yield* TestClock.adjust('1 hour')
+      assert.strictEqual(stops(), 0)
+      yield* threads.sendTurn(id, 'c')
+      yield* stateIs(threads, id, 'Running')
+      leftRunning.is = false
+      yield* TestClock.adjust('1 hour')
+      assert.strictEqual(stops(), 0)
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      yield* TestClock.adjust('31 minutes')
+      assert.strictEqual(stops(), 1)
+      yield* turn('d')
+      assert.deepStrictEqual(calls.slice(-2), ['start provider-1', 'turn d'])
+      yield* quit
+    }).pipe(Effect.scoped),
   )
 
   it.live('deletes a thread whose agent is still stopping because it was archived', () =>

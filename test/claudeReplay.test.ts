@@ -76,6 +76,7 @@ const fakeClaude = (onLine: (line: Line, say: (...lines: ReadonlyArray<object>) 
       spawn: () => process as unknown as SpawnedProcess,
       track: Effect.void,
       kill: Effect.sync(() => exit(143)),
+      children: Effect.succeed(new Set<number>()),
       lastError: () => lastError,
     } satisfies Launcher,
   }

@@ -12,6 +12,7 @@ import {
   Fiber,
   Layer,
   PubSub,
+  Schedule,
   Scope,
   Semaphore,
   Stream,
@@ -79,6 +80,9 @@ const isFolder = (path: string) =>
       () => false,
     ),
   )
+/** After this long without a turn an agent is stopped. It takes some 250 MB, and seconds to come back. */
+const IDLE = 30 * 60_000
+
 const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) ?? ''
 
 const QUIT_BEFORE_WORKTREE =
@@ -106,6 +110,8 @@ interface Live {
   steering: number
   /** When the newest message was sent. */
   startedAt: number
+  /** When the last turn ended. */
+  endedAt: number
 }
 
 export class Threads extends Context.Service<
@@ -292,6 +298,7 @@ export class Threads extends Context.Service<
           stopped: false,
           steering: 0,
           startedAt: 0,
+          endedAt: 0,
         }
         live.set(id, thread)
         return thread
@@ -341,6 +348,7 @@ export class Threads extends Context.Service<
         if (failure !== null) yield* addItem(thread, { _tag: 'Notice', text: failure }, 'failed')
         const { id } = thread.row
         const { startedAt, steering, stopped } = thread
+        thread.endedAt = yield* Clock.currentTimeMillis
         const [next] = thread.row.queue
         if (next && (steering > 0 || (failure === null && !stopped))) {
           // Never idle in between: nothing else may start a turn, and nobody has to be told that this one is done.
@@ -403,6 +411,21 @@ export class Threads extends Context.Service<
         thread.session = null
         return session ? Effect.asVoid(Effect.forkIn(Scope.close(session.scope, Exit.void), scope)) : Effect.void
       }
+
+      const stopIdle = Effect.fnUntraced(function* (thread: Live) {
+        const { endedAt, session } = thread
+        if (session === null) return
+        const isIdle = () =>
+          thread.session === session && thread.endedAt === endedAt && !isActive(stateOf(thread.row.id))
+        if (!isIdle() || (yield* Clock.currentTimeMillis) - endedAt < IDLE) return
+        if (yield* session.api.isNeeded) return
+        // A turn may have started meanwhile.
+        if (isIdle()) yield* drop(thread)
+      })
+      yield* Effect.suspend(() => Effect.forEach([...live.values()], stopIdle, { discard: true })).pipe(
+        Effect.repeat(Schedule.spaced('1 minute')),
+        Effect.forkIn(scope),
+      )
 
       const connect = Effect.fnUntraced(function* (thread: Live) {
         const { grants } = SubscriptionRef.getUnsafe(workspace)

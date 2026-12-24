@@ -48,6 +48,8 @@ export interface Session {
   /** Stops the turn. If the provider accepted a turn but has not started it yet, stops it as soon as it starts. */
   readonly interrupt: Effect.Effect<void, ProviderError>
   readonly respond: (id: ApprovalId, answer: Answer) => Effect.Effect<void, ProviderError>
+  /** Whether something would be lost with the session between two turns: a command or a timer the agent left running. */
+  readonly isNeeded: Effect.Effect<boolean>
 }
 
 /** The folder where an added account's agent keeps its login, settings and conversations. Null: the user's own. */

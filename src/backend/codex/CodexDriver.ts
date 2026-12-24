@@ -25,6 +25,7 @@ const ThreadStarted = Schema.Struct({
   model: Schema.String,
   reasoningEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
+const BackgroundTerminals = Schema.Struct({ data: Schema.Array(Schema.Unknown) })
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String }) })
 const isTurn = Schema.is(Turn)
 
@@ -187,6 +188,11 @@ export const openSession = Effect.fnUntraced(function* (
         asks.delete(id)
         return server.reply(waiting.requestId, waiting.ask.answer(answer))
       }),
+    // Not by looking at its processes: it starts helpers of its own at any time.
+    isNeeded: server.request('thread/backgroundTerminals/list', { threadId: thread.id }, BackgroundTerminals).pipe(
+      Effect.map(({ data }) => data.length > 0),
+      Effect.orElseSucceed(() => true),
+    ),
   } satisfies Session
 })
 

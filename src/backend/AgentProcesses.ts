@@ -34,7 +34,11 @@ export const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => {
 /** Records running agents on disk, so that agents outliving a crash are killed on the next launch. */
 export class AgentProcesses extends Context.Service<
   AgentProcesses,
-  { readonly track: (pid: number) => Effect.Effect<void, never, Scope.Scope> }
+  {
+    readonly track: (pid: number) => Effect.Effect<void, never, Scope.Scope>
+    /** What a process has started itself and that still runs. Null when that can't be told. */
+    readonly childrenOf: (pid: number) => Effect.Effect<ReadonlySet<number> | null>
+  }
 >()('hearthside/backend/AgentProcesses') {
   static readonly layer = (dir: string) =>
     Layer.effect(
@@ -70,6 +74,18 @@ export class AgentProcesses extends Context.Service<
         )
 
         return AgentProcesses.of({
+          childrenOf: (pid) =>
+            spawner.string(ChildProcess.make('/bin/ps', ['-Ao', 'pid=,ppid='], { stderr: 'ignore' })).pipe(
+              Effect.timeout('5 seconds'),
+              Effect.map((out) => {
+                const all = out
+                  .trim()
+                  .split('\n')
+                  .map((line) => line.trim().split(/\s+/).map(Number))
+                return new Set(all.flatMap(([child, parent]) => (child !== undefined && parent === pid ? [child] : [])))
+              }),
+              Effect.orElseSucceed(() => null),
+            ),
           track: (pid) => {
             const file = join(dir, `${pid}.json`)
             return Effect.acquireRelease(

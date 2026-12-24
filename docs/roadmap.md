@@ -28,13 +28,11 @@ Known limits, then
 Everything it does: [FEATURES.md](../FEATURES.md).
 
 Known limits
-- Each thread used since the start keeps a process until you quit (Claude ~250 MB).
 - Claude deletes old conversations (30 days by default); such a thread continues without its earlier messages, with a notice.
 - Commands Claude was running survive if it crashes or is force-killed.
 - When a refused answer is retried on another model, a notice says so but the refused text stays.
 
 Still to do
-- Close the agent of a thread that has been idle for long; resume on the next message.
 - Shared memory: what happens when two agents write `MEMORY.md` at once.
 - Project page: say when AGENTS.md and CLAUDE.md are both there, as Codex only reads the first.
 - Signed, notarised build; updates.
