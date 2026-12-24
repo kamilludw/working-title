@@ -7,6 +7,7 @@ import { Pair, StartRpc, Template, TemplateId } from '../../shared/rpc/start.ts'
 import { nameFrom } from '../../shared/rpc.ts'
 import { BRANCH_PATTERN, branchFor, ticketFrom } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
+import { findRoot } from '../git/changes.ts'
 import { git } from '../git/git.ts'
 import { Images } from '../Images.ts'
 import { Threads } from '../Threads.ts'
@@ -76,6 +77,19 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
     }
   })
 
+  /** For chats in one folder: two agents that change it without asking undo each other's work. */
+  const requireAsking = Effect.fnUntraced(function* (folder: string, chats: ReadonlyArray<Thread>) {
+    if (chats.every(({ permission, planning }) => planning || permission === 'ask')) return
+    const repo = yield* findRoot(folder).pipe(
+      Effect.provideService(Exec, exec),
+      Effect.orElseSucceed(() => null),
+    )
+    const instead = repo !== null && repo.prefix !== '' ? ', or add the repo’s top folder as the project' : ''
+    return yield* new Rejected({
+      message: `Both agents would change the same folder. Choose Ask first or Plan first${instead}.`,
+    })
+  })
+
   /** Makes a thread like `thread`, but with the other agent, and gives both a folder. */
   const pairUp = Effect.fnUntraced(function* (thread: Thread, text: string) {
     if (thread.providerThreadOf !== null || isActive(thread.state))
@@ -90,6 +104,8 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
     const account = candidates.find((account) => account.id === latest?.account) ?? candidates[0]
     if (!account) return yield* new Rejected({ message: 'There is no other agent to ask.' })
     const settings = { ...(latest?.settings ?? UNSET), speed: null, ultracode: null }
+    const isApart = yield* isRepo(path)
+    if (!isApart && thread.worktree === null) yield* requireAsking(path, [thread])
 
     const partner = yield* threads.createThread(projectId)
     yield* Effect.gen(function* () {
@@ -97,7 +113,7 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
       // As for every new thread, full access is the user's to give.
       yield* threads.setPermission(partner.id, thread.permission === 'full' ? 'ask' : thread.permission)
       yield* threads.setPlanning(partner.id, thread.planning)
-      if (yield* isRepo(path)) {
+      if (isApart) {
         const line = text.trim().split('\n', 1)[0] ?? ''
         const name = branchFor((yield* patternOf(projectId)) ?? BRANCH_PATTERN, ticketFrom(line))
         const [own = '', others = ''] = yield* freeBranches(path, name, [provider, account.provider])
@@ -159,7 +175,14 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
         if (message.text.trim() === '' && message.images.length === 0)
           return yield* new Rejected({ message: 'Write a message first.' })
         const thread = yield* threads.findThread(threadId)
-        const partner = (yield* partnerOf(threadId)) ?? (yield* pairUp(thread, message.text))
+        const known = yield* partnerOf(threadId)
+        if (known !== null && !(yield* threads.isPreparing(threadId)) && !(yield* threads.isPreparing(known))) {
+          const other = yield* threads.findThread(known)
+          const folder = yield* threads.folderOf({ projectId: thread.projectId, threadId })
+          if (folder === (yield* threads.folderOf({ projectId: other.projectId, threadId: known })))
+            yield* requireAsking(folder, [thread, other])
+        }
+        const partner = known ?? (yield* pairUp(thread, message.text))
         if (message.images.length > 0) yield* images.copyAll(threadId, partner)
         // If one can't have it, nor may the other: the user is going to send it again.
         yield* threads.folderOf({ projectId: thread.projectId, threadId })

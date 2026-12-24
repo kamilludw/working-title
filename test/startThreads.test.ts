@@ -270,6 +270,52 @@ describe('asking both', () => {
       assert.strictEqual(branchOf(git, yield* answered(again)), 'try/fix-the-price-codex-2')
     }).pipe(Effect.scoped),
   )
+  it.live('never lets both change the same folder unasked', () =>
+    Effect.gen(function* () {
+      const { all, answered, pairs, plain, shop, start, threads } = yield* setup
+      mkdirSync(join(shop, 'app'))
+      const refusal = 'Both agents would change the same folder. Choose Ask first or Plan first'
+      for (const [folder, message] of [
+        [plain, `${refusal}.`],
+        [join(shop, 'app'), `${refusal}, or add the repo’s top folder as the project.`],
+      ] as const) {
+        const { id: projectId } = yield* threads.addProject(folder)
+        const { id: one } = yield* threads.createThread(projectId)
+        const before = (yield* all).length
+        const ask = start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
+        yield* threads.setPermission(one, 'edit')
+        assert.strictEqual((yield* Effect.flip(ask)).message, message)
+        assert.lengthOf(yield* all, before)
+
+        yield* threads.setPlanning(one, true)
+        yield* ask
+        const other = (yield* pairs).find((pair) => pair.one === one)?.other ?? one
+        yield* Effect.all([answered(one), answered(other)])
+        yield* threads.setPermission(one, 'ask')
+        yield* threads.setPlanning(other, false)
+        assert.strictEqual((yield* Effect.flip(ask)).message, message)
+        yield* threads.setPermission(other, 'ask')
+        yield* ask
+      }
+    }).pipe(Effect.scoped),
+  )
+  it.live('takes another message while the worktrees are being made', () =>
+    Effect.gen(function* () {
+      const { answered, dir, pairs, shop, start, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const ready = join(dir, 'ready')
+      yield* worktrees.SetSetup({ projectId, command: `while [ ! -e '${ready}' ]; do sleep 0.05; done` })
+      const { id: one } = yield* threads.createThread(projectId)
+      yield* threads.setPermission(one, 'edit')
+      const ask = (text: string) => start.AskBoth({ threadId: one, message: { text, images: [] } })
+      yield* ask('go')
+      yield* ask('and tests')
+      const other = (yield* pairs)[0]?.other ?? one
+      assert.lengthOf((yield* until(other, () => true)).queue, 2)
+      writeFileSync(ready, '')
+      yield* Effect.all([answered(one), answered(other)])
+    }).pipe(Effect.scoped),
+  )
   it.live('gives a stranger’s code neither secrets nor the setup command, also in the second folder', () =>
     Effect.gen(function* () {
       const { answered, dir, pairs, shop, start, threads, until, worktrees } = yield* setup
