@@ -353,6 +353,19 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('kills a Claude that never starts the turn it should stop', () =>
+    Effect.gen(function* () {
+      const { launcher } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const ended = yield* Effect.forkChild(Effect.exit(Stream.runDrain(session.events)))
+      yield* session.sendTurn('hi', UNSET, [])
+      yield* session.interrupt
+      yield* settle
+      yield* TestClock.adjust('6 seconds')
+      assert.strictEqual((yield* Fiber.join(ended))._tag, 'Failure')
+    }),
+  )
+
   it.effect('asks Claude what fills the context, and drops the answer when it was cleared meanwhile', () =>
     Effect.gen(function* () {
       const usage = { totalTokens: 12, categories: [], mcpTools: [], memoryFiles: [] }

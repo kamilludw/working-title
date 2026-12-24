@@ -215,7 +215,11 @@ export const openSession = Effect.fnUntraced(function* (
     interrupt: Effect.suspend(() => {
       // The turn can end just before Stop arrives. Kept, it would stop whatever Claude starts next by itself.
       stopWanted = sent || conversation.isOpen()
-      return conversation.isOpen() ? stop : Effect.void
+      if (conversation.isOpen()) return stop
+      // One that doesn't even begin is stuck too.
+      const isStuck = () => stopWanted && !conversation.isOpen()
+      const giveUp = Effect.suspend(() => (isStuck() ? launcher.kill : Effect.void))
+      return Effect.asVoid(Effect.forkIn(Effect.delay(giveUp, '5 seconds'), scope))
     }),
     respond: (id, answer) =>
       Effect.sync(() => {

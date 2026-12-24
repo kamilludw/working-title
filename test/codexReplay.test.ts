@@ -332,6 +332,19 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('kills a Codex that never starts the turn it should stop', () =>
+    Effect.gen(function* () {
+      const { server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const ended = yield* Effect.forkChild(Effect.flip(Stream.runDrain(session.events)))
+      yield* session.sendTurn('hi', UNSET, [])
+      yield* session.interrupt
+      yield* settle
+      yield* TestClock.adjust('6 seconds')
+      assert.strictEqual((yield* Fiber.join(ended)).message, 'Codex stopped.')
+    }),
+  )
+
   it.effect('asks for subagents, and declines what is left when the turn ends', () =>
     Effect.gen(function* () {
       const parents: Record<string, string> = { grandchild: 'child', child: 't' }

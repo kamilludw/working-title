@@ -222,7 +222,9 @@ export const openSession = Effect.fnUntraced(function* (
     interrupt: Effect.suspend(() => {
       if (turnId !== null) return stop(turnId)
       stopWanted = true
-      return Effect.void
+      // One that doesn't even begin is stuck too.
+      const giveUp = Effect.suspend(() => (stopWanted && open && turnId === null ? server.kill : Effect.void))
+      return Effect.asVoid(Effect.forkIn(Effect.delay(giveUp, '5 seconds'), scope))
     }),
     respond: (id, answer) =>
       Effect.suspend(() => {
