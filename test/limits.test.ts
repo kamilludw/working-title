@@ -373,16 +373,21 @@ describe('going on after a limit', () => {
         return id
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
 
-      yield* Effect.gen(function* () {
+      const fork = yield* Effect.gen(function* () {
         const { state } = (yield* threadOf(id)) ?? {}
         assert.deepInclude(state, { _tag: 'Failed', reason: 'You’ve hit your session limit.' })
         assert.strictEqual(state?._tag === 'Failed' ? state.obstacle?._tag : null, 'Limit')
-        yield* (yield* Threads).sendTurn(id, 'more')
+        const threads = yield* Threads
+        yield* threads.sendTurn(id, 'more')
         yield* until(id, 'Idle')
+        const more = (yield* threads.peek(id))?.items.findLast(({ content }) => content._tag === 'UserMessage')
+        // Ends with the limit, which never stopped the fork itself.
+        return (yield* threads.forkThread(id, more?.id ?? ItemId.make(''))).id
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
 
       yield* Effect.gen(function* () {
         assert.strictEqual((yield* threadOf(id))?.state._tag, 'Idle')
+        assert.strictEqual((yield* threadOf(fork))?.state._tag, 'Idle')
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }),
   )

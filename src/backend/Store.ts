@@ -435,6 +435,8 @@ export class Store extends Context.Service<
               )
               ORDER BY seq DESC LIMIT 1
             ) AS json FROM threads
+            -- Not a fork, nor one that went to another account: the limit was of somebody else.
+            WHERE providerThreadOf = account
           ) WHERE json ->> '$.content.obstacle._tag' = 'Limit'`.pipe(
           Effect.flatMap(
             Effect.forEach(({ id, json }) => Effect.map(decodeItem(json), ({ content }) => ({ id, content }))),
