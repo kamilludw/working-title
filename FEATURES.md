@@ -132,5 +132,17 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Asks before stopping | Closing a tab in which a program or script runs asks first | No lost work by a stray click | An idle shell closes at once |
 | Project commands | ▷ lists package.json scripts, make targets and just recipes, then the scripts of every other package; searchable | Run without remembering names | Read from the files, and run with the package manager of the nearest lockfile |
 | Command tabs | A command's tab shows if it runs, succeeded or failed, and has Run again | See the result at a glance | A second run takes the same tab; one that still runs is shown instead of started twice |
-| Links | Web links open in the browser, paths such as `src/app.ts:12` in the app | From an error to the line in a click | Only files that exist in the chat's folder become links |
+| Links | Web links open in the browser, those to this computer in the preview (with ⌘ in the browser too), and paths such as `src/app.ts:12` in the app | From an error to the line in a click | Only files that exist in the chat's folder become links |
 | Send to chat | A selection goes to the message box as a code block | Show the agent what you see | Nothing is sent until you do |
+
+## Preview
+
+| Feature | What it is | Purpose | Rationale |
+|---|---|---|---|
+| Preview panel (⌘⇧B) | The web app you are building, next to the chat, with back, forward, reload (⌘R), developer tools and "Open in the browser" | See what the agent made without leaving | Only pages of this computer: `localhost`, `127.0.0.1`, `[::1]`, `*.localhost` and `*.test`. All else opens in your browser, which is made for the internet |
+| Finds your server | Opens the server that runs in the chat's terminals; with several, you choose. Each chat remembers its last address | No port to look up | Looks every two seconds, and only while the panel is visible |
+| Comes back by itself | Loads again when the server was restarted. Without one it says that nothing is listening, and offers the project's commands | No reloading by hand | A new process on the same port is a restart, however quick |
+| Tablet and phone | One button goes from full size to 768 and 390 pixels wide | Check a layout | Made smaller where the panel is narrower, so that the page still gets that width |
+| Pick element | Click something in the page: its selector, HTML, React component with its file, and a picture go to the message box | "This button" without describing it | Marked as data for the agent. The file is only known in development builds |
+| Screenshot | What the page shows, as an image in the message box | Show instead of describe | |
+| Console | Errors, warnings and failed requests, with their count on the button; Send to chat | The agent gets the facts | Of the current page only, and the newest hundred |

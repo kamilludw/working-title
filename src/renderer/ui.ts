@@ -22,7 +22,7 @@ export const saved = <A>(key: string, otherwise: A) =>
     },
   ).pipe(Atom.keepAlive)
 
-export type PanelId = 'changes' | 'files' | 'pullRequest'
+export type PanelId = 'changes' | 'files' | 'pullRequest' | 'preview'
 
 /** The thread or project that fills the window. It may have been deleted. */
 export const openedAtom = saved<ThreadId | ProjectId | null>('opened', null)

@@ -30,6 +30,16 @@ export const Terminal = Schema.Struct({
 })
 export type Terminal = typeof Terminal.Type
 
+/** A program in a terminal that listens on this computer. */
+export const Server = Schema.Struct({
+  port: Schema.Number,
+  /** Another one after a restart. */
+  pid: Schema.Number,
+  /** Of its terminal. */
+  name: Schema.String,
+})
+export type Server = typeof Server.Type
+
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2_000 }))
 const Size = { cols: Side, rows: Side }
 
@@ -73,6 +83,8 @@ export const TerminalRpc = RpcGroup.make(
     success: Schema.Array(Schema.NullOr(Schema.String)),
     error: Rejected,
   }),
+  /** What the programs in a place's terminals listen on. Looks for it every two seconds, so only while it is shown. */
+  Rpc.make('WatchServers', { payload: { place: Place }, success: Schema.Array(Server), stream: true }),
   /** `root`: of the place's own folder. `packages`: of every other package.json in it. */
   Rpc.make('ListCommands', {
     payload: { place: Place, where: Schema.Literals(['root', 'packages']) },

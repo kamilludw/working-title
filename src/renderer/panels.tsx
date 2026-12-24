@@ -5,6 +5,7 @@ import { ChangesPanel } from './ChangesPanel.tsx'
 import { useAppCommands } from './commands.ts'
 import { FilesPanel } from './FilesPanel.tsx'
 import { IconButton, type IconName } from './Icon.tsx'
+import { PreviewPanel } from './PreviewPanel.tsx'
 import { PullRequestPanel } from './PullRequestPanel.tsx'
 import { useToggleTerminal } from './terminal/state.ts'
 import { type PanelId, panelAtom, terminalAtom, wideAtom } from './ui.ts'
@@ -19,6 +20,7 @@ const PANELS: Readonly<Record<PanelId, Panel>> = {
   changes: { name: 'Changes', icon: 'diff', keys: '⌘⇧G', View: ChangesPanel },
   files: { name: 'Files', icon: 'files', keys: '⌘⇧E', View: FilesPanel },
   pullRequest: { name: 'Pull request', icon: 'pullRequest', keys: '⌘⇧R', View: PullRequestPanel },
+  preview: { name: 'Preview', icon: 'globe', keys: '⌘⇧B', View: PreviewPanel },
 }
 const ALL = Object.entries(PANELS) as ReadonlyArray<[PanelId, Panel]>
 

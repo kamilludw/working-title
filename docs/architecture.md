@@ -147,6 +147,11 @@ export interface Session {
 - What the watcher sees is passed on to servers that asked for it: agents write files that no editor has open.
 - Changes from a server are data: the backend refuses paths outside the folder or in packages, and files that changed after it was asked. A server can't change files by itself (`workspace/applyEdit` is refused).
 
+## Preview
+- Main owns the view (`src/main/preview.ts`), and there is at most one: it is closed with the panel, the chat or a reload of our page. The renderer sends its place in the window and actions, and gets its state; nothing of the page itself gets into the renderer but text and PNGs.
+- Servers: `ps` for the processes of the place's terminals, `lsof` for what those listen on.
+- Picking uses Chromium's inspector through `webContents.debugger`, attached only meanwhile: the page doesn't get the click, and disabled elements work too. `describeElement` then runs in the page's own world, as React's data on elements can't be seen from an isolated one. So its answer is the page's word.
+
 ## Permissions and approvals
 - App modes mapped to provider-native modes; expose only what the provider enforces.
 - Per thread, default **ask**; a new thread never inherits full access (ADR 29). `approvalsReviewer: user`, or a repo's config could hand approvals to a model.

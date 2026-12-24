@@ -3,6 +3,7 @@ import type { FileAction } from '../main/index.ts'
 import type { Appearance } from '../shared/appearance.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import type { ItemAction } from '../shared/menu.ts'
+import type { KeyPress, PickedElement, PreviewAction, PreviewPlace, PreviewState } from '../shared/preview.ts'
 
 /** Lets the page listen to a channel, also to the last message from before it was ready. */
 const listenTo = <A extends ReadonlyArray<unknown>>(channel: string) => {
@@ -71,6 +72,23 @@ const bridge = {
   /** What to do with a file's unsaved text before it is closed. */
   confirmCloseFile: (name: string): Promise<'save' | 'discard' | 'cancel'> =>
     ipcRenderer.invoke('confirm-close-file', name),
+  /** The page of a dev server, that the main process shows over ours. */
+  preview: {
+    /** `visit` comes back in what `onState` hears about it. `shortcuts` are the app's, also while that page has the focus. */
+    open: (visit: string, url: string, shortcuts: ReadonlyArray<string>): Promise<void> =>
+      ipcRenderer.invoke('preview-open', visit, url, shortcuts),
+    /** Shows it there. */
+    place: (place: PreviewPlace): Promise<void> => ipcRenderer.invoke('preview-place', place),
+    /** Hides it until it is placed again. Resolves to a picture of it, as a `data:` URL. */
+    cover: (): Promise<string | null> => ipcRenderer.invoke('preview-cover'),
+    do: (action: PreviewAction): Promise<void> => ipcRenderer.invoke('preview-do', action),
+    /** Resolves when the user has clicked an element, or to null when they stopped. */
+    pick: (): Promise<PickedElement | null> => ipcRenderer.invoke('preview-pick'),
+    /** A PNG of what is visible. */
+    screenshot: (): Promise<Uint8Array<ArrayBuffer> | null> => ipcRenderer.invoke('preview-screenshot'),
+    onState: listenTo<[PreviewState]>('preview-state'),
+    onKey: listenTo<[KeyPress]>('preview-key'),
+  },
   /** The backend connection arrives as a window message, because the bridge can't pass ports. */
   connect: () => ipcRenderer.send('connect'),
 }
