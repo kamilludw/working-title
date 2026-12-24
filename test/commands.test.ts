@@ -113,6 +113,17 @@ it('knows the arrows of a shortcut', () => {
   assert.isFalse(isPressed({ ...event, altKey: false }, '⌘⌥↓', true))
 })
 
+it('goes by the letter that is typed, and by the key where that types something else', () => {
+  const event = { metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }
+  // Dvorak has its x where others have b.
+  assert.isFalse(isPressed({ ...event, key: 'x', code: 'KeyB' }, '⌘B', true))
+  assert.isTrue(isPressed({ ...event, key: 'f', code: 'KeyY' }, '⌘F', true))
+  assert.isTrue(isPressed({ ...event, key: 'F', code: 'KeyY', shiftKey: true }, '⌘⇧F', true))
+  assert.isTrue(isPressed({ ...event, key: 'и', code: 'KeyB' }, '⌘B', true))
+  assert.isTrue(isPressed({ ...event, key: '&', code: 'Digit1' }, '⌘1', true))
+  assert.isTrue(isPressed({ ...event, key: '†', code: 'KeyT', altKey: true }, '⌘⌥T', true))
+})
+
 it('gives no two commands the same shortcut', () => {
   const keys = globSync('src/renderer/**/*.{ts,tsx}').flatMap((file) =>
     [...readFileSync(file, 'utf8').matchAll(/\bkeys: '([^']+)'/g)].map(([, keys]) => keys),

@@ -10,6 +10,8 @@ export interface AppCommand {
   readonly hidden?: boolean
   /** Whether the shortcut is for this command now. If not, whatever has the focus gets it. */
   readonly when?: () => boolean
+  /** The shortcut works while a dialog is open too, which it replaces. What is behind a dialog doesn't change. */
+  readonly overDialog?: boolean
   readonly run: () => void
 }
 
@@ -82,8 +84,9 @@ export const isPressed = (
   mac = isMac,
 ) => {
   const key = keys.replace(/[⌘⇧⌥⌃]/g, '')
-  // With ⌥ or ⇧ held, `key` is another character.
-  const pressed = /^(?:Key|Digit)(.)$/.exec(event.code)?.[1] ?? ARROWS[event.key] ?? event.key
+  // Which key types a letter depends on the layout. With ⌥ held, or in another script, `key` is another character.
+  const typed = !event.altKey && /^[a-z\d]$/i.test(event.key) ? event.key : undefined
+  const pressed = typed ?? /^(?:Key|Digit)(.)$/.exec(event.code)?.[1] ?? ARROWS[event.key] ?? event.key
   return (
     (mac ? event.metaKey : event.ctrlKey) === keys.includes('⌘') &&
     (!mac || event.ctrlKey === keys.includes('⌃')) &&
@@ -108,7 +111,8 @@ export const useShortcuts = () =>
       if (!command) return
       event.preventDefault()
       event.stopPropagation()
-      if (!event.repeat) command.run()
+      if (event.repeat || (!command.overDialog && document.querySelector('dialog[open]'))) return
+      command.run()
     }
     window.addEventListener('keydown', onKeyDown, true)
     const forget = window.bridge.preview.onKey((press) =>
