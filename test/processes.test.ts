@@ -206,7 +206,7 @@ describe('finding Codex', () => {
       const shell = process.env.SHELL
       yield* Effect.addFinalizer(() => Effect.sync(() => (process.env.SHELL = shell)))
       process.env.SHELL = script('shell', 'export FROM_STARTUP=yes\n(sleep 20 &)\nexec /bin/sh -c "$2"')
-      const env = yield* LoginEnv.pipe(
+      const env = yield* Effect.flatMap(LoginEnv, (login) => login).pipe(
         Effect.provide(Layer.fresh(LoginEnv.layer).pipe(Layer.provide(NodeServices.layer))),
         Effect.timeout('4 seconds'),
       )
@@ -214,11 +214,23 @@ describe('finding Codex', () => {
     }),
   )
 
+  it.live('lets those who do not need it go on', () =>
+    Effect.gen(function* () {
+      const shell = process.env.SHELL
+      yield* Effect.addFinalizer(() => Effect.sync(() => (process.env.SHELL = shell)))
+      process.env.SHELL = script('shell', 'exec sleep 20')
+      yield* LoginEnv.pipe(
+        Effect.provide(Layer.fresh(LoginEnv.layer).pipe(Layer.provide(NodeServices.layer))),
+        Effect.timeout('4 seconds'),
+      )
+    }),
+  )
+
   it.live(
     'reads PATH from the login shell',
     () =>
       Effect.gen(function* () {
-        const env = yield* LoginEnv
+        const env = yield* yield* LoginEnv
         assert.include(env.PATH, '/usr/bin')
         assert.strictEqual(env.HOME, homedir())
       }).pipe(Effect.provide(LoginEnv.layer.pipe(Layer.provide(NodeServices.layer)))),
@@ -301,7 +313,9 @@ describe('Memory', () => {
 
 describe('accounts', () => {
   const agents = () =>
-    processes().pipe(Layer.provideMerge(Layer.succeed(LoginEnv, { PATH: `${dir}:/usr/bin:/bin`, HOME: dir })))
+    processes().pipe(
+      Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed({ PATH: `${dir}:/usr/bin:/bin`, HOME: dir }))),
+    )
   /** Answers `--version` and writes down what else it was started with. */
   const cli = (name: string, version: string, body: string) =>
     script(

@@ -40,10 +40,11 @@ export class Exec extends Context.Service<
   static readonly layer = Layer.effect(
     Exec,
     Effect.gen(function* () {
-      const env = yield* LoginEnv
+      const login = yield* LoginEnv
       return Exec.of({
-        run: (command, args, { cwd, env: extra, input, onOutput, timeout = 30_000 }) =>
-          Effect.callback<Output, Rejected>((resume) => {
+        run: Effect.fnUntraced(function* (command, args, { cwd, env: extra, input, onOutput, timeout = 30_000 }) {
+          const env = yield* login
+          return yield* Effect.callback<Output, Rejected>((resume) => {
             // In a group of its own, so that stopping it also stops what it started, such as a hook's tools.
             // Without pipes when the system is out of them, which is an error below.
             const child: ChildProcess = spawn(command, args, { cwd, env: { ...env, ...extra }, detached: true })
@@ -95,7 +96,8 @@ export class Exec extends Context.Service<
               clearTimeout(timer)
               stop()
             })
-          }),
+          })
+        }),
       })
     }),
   )

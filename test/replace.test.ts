@@ -63,7 +63,7 @@ describe('replacing', () => {
   })
 })
 
-const Tools = Exec.layer.pipe(Layer.provideMerge(Layer.sync(LoginEnv, () => process.env as Env)))
+const Tools = Exec.layer.pipe(Layer.provideMerge(Layer.sync(LoginEnv, () => Effect.succeed(process.env as Env))))
 
 describe('replacing in files', () => {
   const setup = Effect.acquireRelease(

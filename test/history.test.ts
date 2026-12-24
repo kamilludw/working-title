@@ -19,7 +19,7 @@ import type { CommitDetails, LoggedCommit } from '../src/shared/rpc/history.ts'
 import { addCommits } from './commits.ts'
 
 const Tools = Layer.mergeAll(
-  Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => process.env as Env))),
+  Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed(process.env as Env)))),
   Layer.succeed(Desktop, { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }),
 )
 

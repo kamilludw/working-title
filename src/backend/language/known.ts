@@ -128,7 +128,7 @@ export const findServers = Effect.fn('language.find')(function* (
   isRunning: (program: string) => boolean,
 ) {
   const exec = yield* Exec
-  const env = yield* LoginEnv
+  const env = yield* yield* LoginEnv
   const own = toolFolders(root, path)
   const folders = [...own, ...(env.PATH ?? '').split(delimiter).filter((folder) => folder.startsWith('/'))]
   const fits = Effect.fnUntraced(function* (candidate: Candidate, file: string) {

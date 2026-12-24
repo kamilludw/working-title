@@ -45,7 +45,7 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(home, { recursive: true, force: true }))
 
-const tools = Exec.layer.pipe(Layer.provideMerge(Layer.sync(LoginEnv, () => process.env as Env)))
+const tools = Exec.layer.pipe(Layer.provideMerge(Layer.sync(LoginEnv, () => Effect.succeed(process.env as Env))))
 const plain = { matchCase: false, wholeWord: false, regex: false }
 const refused = (work: Promise<unknown>, pattern: RegExp) =>
   work.then(

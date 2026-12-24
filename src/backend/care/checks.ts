@@ -14,7 +14,7 @@ const MINUTES = 15
 export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const threads = yield* Threads
   const exec = yield* Exec
-  const env = yield* LoginEnv
+  const login = yield* LoginEnv
   const running = yield* FiberMap.make<ThreadId>()
   /** So that two chats in one folder never check it at the same time. */
   const folders = new Map<string, Semaphore.Semaphore>()
@@ -78,6 +78,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       Effect.forkScoped,
     )
     // The user's own command line, so it needs their shell.
+    const env = yield* login
     const result = yield* exec
       .run(env.SHELL ?? '/bin/zsh', ['-c', command], {
         cwd,

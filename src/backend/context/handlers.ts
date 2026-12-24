@@ -12,7 +12,7 @@ import { listMemory, listSharedSkills, readDoc, saveDoc } from './sharedDocs.ts'
 
 export const contextHandlers = Effect.gen(function* () {
   const threads = yield* Threads
-  const env = yield* LoginEnv
+  const login = yield* LoginEnv
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const memoryOf = (projectId: ProjectId) =>
     threads.folderOf({ projectId, threadId: null }).pipe(
@@ -45,7 +45,7 @@ export const contextHandlers = Effect.gen(function* () {
     BringClaudeNotes: ({ projectId }) =>
       Effect.flatMap(memories(projectId), ([from, to]) => bringClaudeMemory(from, to)),
     ListSharedSkills: () => listSharedSkills,
-    ListMcpServers: () => listMcpServers(env),
+    ListMcpServers: () => Effect.flatMap(login, listMcpServers),
     AddMcpServer: (server) => addMcpServer(server),
     RemoveMcpServer: ({ name }) => removeMcpServer(name),
   })

@@ -10,7 +10,7 @@ import type { Exec } from '../Exec.ts'
 import { readContent, saveText } from '../files/files.ts'
 import { toWrite } from '../files/paths.ts'
 import { Watcher } from '../files/Watcher.ts'
-import { LoginEnv } from '../LoginEnv.ts'
+import { type Env, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
 import { bestOf } from './completions.ts'
 import { type FoundServer, findServers, languageOf } from './known.ts'
@@ -108,7 +108,7 @@ export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, 
 export const languageHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const watcher = yield* Watcher
-  const env = yield* LoginEnv
+  const login = yield* LoginEnv
   const context = yield* Effect.context<Exec | LoginEnv>()
   const running = new Map<string, Running>()
   const documents = new Map<string, Document & { users: number }>()
@@ -142,7 +142,7 @@ export const languageHandlers = Effect.gen(function* () {
   }
   const keyOf = (root: string, program: string) => `${root}\0${program}`
   /** Kept until it is released. */
-  const obtain = (found: FoundServer, root: string) => {
+  const obtain = (found: FoundServer, root: string, env: Env) => {
     const key = keyOf(root, found.file)
     const known = running.get(key)
     if (known) {
@@ -196,10 +196,11 @@ export const languageHandlers = Effect.gen(function* () {
     text === null ? null : { file, language, version, text }
   const attach = (document: Document) =>
     findServers(document.root, document.file, (program) => running.has(keyOf(document.root, program))).pipe(
-      Effect.map((found) => {
+      Effect.zip(login),
+      Effect.map(([found, env]) => {
         // Nobody may be left who wants them.
         if (documents.get(join(document.root, document.file)) !== document) return
-        document.servers = found.map((server) => obtain(server, document.root))
+        document.servers = found.map((server) => obtain(server, document.root, env))
         const text = textOf(document)
         if (text) for (const { server } of document.servers) server.sync(text)
         for (const listener of document.listeners) listener()

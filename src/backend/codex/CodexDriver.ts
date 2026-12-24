@@ -13,7 +13,7 @@ import {
   type ProviderEvent,
   type Session,
 } from '../Driver.ts'
-import { agentEnv, LoginEnv } from '../LoginEnv.ts'
+import { agentEnv, type Env, LoginEnv } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
@@ -269,21 +269,22 @@ export const writeDraft = Effect.fnUntraced(function* (
 
 /** `findRuntime` is where to find models on this computer. Null: the models are OpenAI's. */
 export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runtime, ProviderError> | null) {
-  const env = yield* LoginEnv
+  const login = yield* LoginEnv
   // Not the scope this is made in, or every process would live as long as the app.
   const services = Context.pick(
     ChildProcessSpawner.ChildProcessSpawner,
     AgentProcesses,
   )(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>())
 
-  const envOf = (home: Home, needs: ReadonlyArray<string>) => ({
+  const envOf = (env: Env, home: Home, needs: ReadonlyArray<string>) => ({
     ...agentEnv(env, needs),
     ...(home !== null && { CODEX_HOME: home }),
   })
 
   const startServer = Effect.fnUntraced(function* (cwd: string, home: Home, needs: ReadonlyArray<string>) {
+    const env = yield* login
     const binary = yield* locate(CODEX, env)
-    const server = yield* AppServer.make(yield* AppServer.spawnTransport(binary, cwd, envOf(home, needs)))
+    const server = yield* AppServer.make(yield* AppServer.spawnTransport(binary, cwd, envOf(env, home, needs)))
     // An added account gets the project's skills, not those the user has for Claude.
     const skills = yield* Effect.promise(() => findClaudeSkills(cwd, homedir(), home === null))
     if (skills.length > 0) {
@@ -306,7 +307,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     const shared = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
     const skipped = yield* Effect.promise(() => skippedInstructions(cwd))
     const context = { ...shared, instructions: [shared.instructions, skipped].filter(Boolean).join('\n\n') }
-    return { context, mcp: translateServers(context.mcpServers, env) }
+    return { context, mcp: translateServers(context.mcpServers, yield* login) }
   })
 
   const projectServer = Effect.fnUntraced(function* (cwd: string, home: Home) {
@@ -345,7 +346,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       const kept = yield* readConversation(yield* RcMap.get(servers, accountKey(home)), id, folders)
       const { context } = yield* load(kept.cwd)
       // The copy gets the instructions now. MCP servers can wait for the session, which knows what to do when they clash.
-      const params = threadParams(kept.cwd, context, translateServers({}, env), 'ask', [])
+      const params = threadParams(kept.cwd, context, translateServers({}, {}), 'ask', [])
       const copy = yield* forkConversation(yield* startServer(kept.cwd, home, []), params, id)
       return { ...kept, providerThreadId: copy }
     }, Effect.scoped),
@@ -363,9 +364,11 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     // Not on a running server: that one would keep the login it started with.
     signIn: (home, codes) =>
       Stream.unwrap(
-        Effect.map(locate(CODEX, env), (binary) =>
-          runSignIn(CODEX.name, { binary, args: ['login'], cwd: home, env: envOf(home, []) }, codes),
-        ),
+        Effect.gen(function* () {
+          const env = yield* login
+          const binary = yield* locate(CODEX, env)
+          return runSignIn(CODEX.name, { binary, args: ['login'], cwd: home, env: envOf(env, home, []) }, codes)
+        }),
       ).pipe(Stream.provideContext(services)),
     signOut: Effect.fn('CodexDriver.signOut')(function* (home) {
       const server = yield* RcMap.get(servers, accountKey(home))

@@ -92,7 +92,7 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
         const home = join(dir, 'local')
         mkdirSync(home)
         const { seen, url } = yield* runtime(list('small:1', 'big:2'))
-        const env = Layer.succeed(LoginEnv, { PATH: '/usr/bin:/bin', HOME: dir })
+        const env = Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin', HOME: dir }))
         yield* Effect.gen(function* () {
           const driver = yield* CodexDriver.make(findRuntime([{ name: 'Fake', url, context: '/ps' }]))
           const { defaults, models } = yield* driver.models(dir, home)

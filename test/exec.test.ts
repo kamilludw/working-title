@@ -4,7 +4,7 @@ import { Effect, Layer } from 'effect'
 import { Exec, type ExecOptions } from '../src/backend/Exec.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 
-const Tools = Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => process.env as Env)))
+const Tools = Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed(process.env as Env))))
 const sh = (script: string, options: Partial<ExecOptions> = {}) =>
   Effect.flatMap(Exec, (exec) => exec.run('sh', ['-c', script], { cwd: tmpdir(), ...options }))
 

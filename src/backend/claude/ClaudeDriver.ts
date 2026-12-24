@@ -16,7 +16,7 @@ import {
   type Session,
 } from '../Driver.ts'
 import { imageTypeOf } from '../Images.ts'
-import { agentEnv, LoginEnv } from '../LoginEnv.ts'
+import { agentEnv, type Env, LoginEnv } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
@@ -204,14 +204,14 @@ export const openSession = Effect.fnUntraced(function* (
 /** `bridges` is a folder of the app's own, for the links that show Claude the shared skills. */
 export const make = (bridges: string) =>
   Effect.gen(function* () {
-    const env = yield* LoginEnv
+    const login = yield* LoginEnv
     // Not the scope this is made in, or every process would live as long as the app.
     const services = Context.pick(
       ChildProcessSpawner.ChildProcessSpawner,
       AgentProcesses,
     )(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>())
 
-    const envOf = (home: Home) => ({
+    const envOf = (env: Env, home: Home) => ({
       ...agentEnv(env, []),
       // Never the user's own folder: Claude looks for another login as soon as the first of these is set. The second
       // holds logins that all accounts would share.
@@ -219,7 +219,7 @@ export const make = (bridges: string) =>
     })
 
     /** Where this Claude finds the shared skills, and what the user should know about them. */
-    const shareSkills = Effect.fnUntraced(function* (cwd: string, home: Home) {
+    const shareSkills = Effect.fnUntraced(function* (env: Env, cwd: string, home: Home) {
       const bridge = join(bridges, SharedContext.memoryKey(cwd) + (home === null ? '' : `-${basename(home)}`))
       const claudeHome = home ?? env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')
       const skipped = yield* Effect.tryPromise({
@@ -236,13 +236,14 @@ export const make = (bridges: string) =>
       permission,
       resume,
     }: Parameters<ProviderDriver['start']>[0]) {
+      const env = yield* login
       const binary = yield* locate(CLAUDE, env)
       const context = yield* SharedContext.load(cwd)
       const mcp = resolveServers(context.mcpServers, env)
-      const { bridge, skipped } = yield* shareSkills(cwd, home)
+      const { bridge, skipped } = yield* shareSkills(env, cwd, home)
       const options = {
         ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers, permission, grants }),
-        env: envOf(home),
+        env: envOf(env, home),
         pathToClaudeCodeExecutable: binary,
       }
       const notices = [...mcp.notices, ...skipped]
@@ -260,27 +261,31 @@ export const make = (bridges: string) =>
       )
     })
     const models = Effect.fn('ClaudeDriver.models')(function* (cwd: string, home: Home) {
+      const env = yield* login
       const binary = yield* locate(CLAUDE, env)
       const launcher = yield* makeLauncher
-      return yield* listModels({ cwd, env: envOf(home), pathToClaudeCodeExecutable: binary }, launcher)
+      return yield* listModels({ cwd, env: envOf(env, home), pathToClaudeCodeExecutable: binary }, launcher)
     }, Effect.scoped)
     const skills = Effect.fn('ClaudeDriver.skills')(function* (cwd: string, home: Home) {
+      const env = yield* login
       const pathToClaudeCodeExecutable = yield* locate(CLAUDE, env)
-      const { bridge } = yield* shareSkills(cwd, home)
-      const options = { cwd, additionalDirectories: [bridge], env: envOf(home), pathToClaudeCodeExecutable }
+      const { bridge } = yield* shareSkills(env, cwd, home)
+      const options = { cwd, additionalDirectories: [bridge], env: envOf(env, home), pathToClaudeCodeExecutable }
       const commands = yield* askClaude(options, yield* makeLauncher, 'list its skills', (claude) =>
         claude.supportedCommands(),
       )
       return commands.filter(({ builtin }) => !builtin).map(({ description, name }) => ({ name, description }))
     }, Effect.scoped)
     const usage = Effect.fn('ClaudeDriver.usage')(function* (home: Home) {
+      const env = yield* login
       const binary = yield* locate(CLAUDE, env)
       const launcher = yield* makeLauncher
-      return yield* readUsage({ cwd: tmpdir(), env: envOf(home), pathToClaudeCodeExecutable: binary }, launcher)
+      return yield* readUsage({ cwd: tmpdir(), env: envOf(env, home), pathToClaudeCodeExecutable: binary }, launcher)
     }, Effect.scoped)
     const draft = Effect.fn('ClaudeDriver.draft')(function* (request: DraftRequest, home: Home) {
+      const env = yield* login
       const pathToClaudeCodeExecutable = yield* locate(CLAUDE, env)
-      const options = { cwd: tmpdir(), env: envOf(home), pathToClaudeCodeExecutable }
+      const options = { cwd: tmpdir(), env: envOf(env, home), pathToClaudeCodeExecutable }
       return yield* writeDraft(options, yield* makeLauncher, request)
     }, Effect.scoped)
     return {
@@ -290,26 +295,26 @@ export const make = (bridges: string) =>
       skills: (cwd, home) => Effect.provideContext(skills(cwd, home), services),
       usage: (home) => Effect.provideContext(usage(home), services),
       status: (home) =>
-        locate(CLAUDE, env).pipe(
-          Effect.flatMap((binary) => readStatus(binary, envOf(home))),
-          Effect.provideContext(services),
-        ),
-      conversations: (folders, home) => History.listConversations(folders, envOf(home)),
-      adopt: (id, folders, home) => History.adopt(id, folders, envOf(home)),
+        Effect.gen(function* () {
+          const env = yield* login
+          return yield* readStatus(yield* locate(CLAUDE, env), envOf(env, home))
+        }).pipe(Effect.provideContext(services)),
+      conversations: (folders, home) =>
+        Effect.flatMap(login, (env) => History.listConversations(folders, envOf(env, home))),
+      adopt: (id, folders, home) => Effect.flatMap(login, (env) => History.adopt(id, folders, envOf(env, home))),
       signIn: (home, codes) =>
         Stream.unwrap(
-          Effect.map(locate(CLAUDE, env), (binary) =>
-            runSignIn(
-              CLAUDE.name,
-              { binary, args: ['auth', 'login', '--claudeai'], cwd: home, env: envOf(home) },
-              codes,
-            ),
-          ),
+          Effect.gen(function* () {
+            const env = yield* login
+            const binary = yield* locate(CLAUDE, env)
+            const args = ['auth', 'login', '--claudeai']
+            return runSignIn(CLAUDE.name, { binary, args, cwd: home, env: envOf(env, home) }, codes)
+          }),
         ).pipe(Stream.provideContext(services)),
       signOut: (home) =>
-        locate(CLAUDE, env).pipe(
-          Effect.flatMap((binary) => signOut(binary, envOf(home))),
-          Effect.provideContext(services),
-        ),
+        Effect.gen(function* () {
+          const env = yield* login
+          yield* signOut(yield* locate(CLAUDE, env), envOf(env, home))
+        }).pipe(Effect.provideContext(services)),
     } satisfies ProviderDriver
   })

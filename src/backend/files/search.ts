@@ -47,7 +47,7 @@ export const search = Effect.fn('files.search')(function* (cwd: string, query: s
   if (query === '') return { matches: [], capped: false }
   // Git would look for each line on its own.
   if (/[\0\n]/.test(query)) return yield* new Rejected({ message: 'Search for one line at a time.' })
-  const env = yield* LoginEnv
+  const env = yield* yield* LoginEnv
   const inGit = (yield* tryGit(['rev-parse', '--is-inside-work-tree'], { cwd })).code === 0
   const args = [
     '--no-pager',

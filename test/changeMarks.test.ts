@@ -56,7 +56,7 @@ describe('changes since the commit', () => {
   })
 })
 
-const Tools = Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => process.env as Env)))
+const Tools = Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed(process.env as Env))))
 
 describe('the text of the last commit', () => {
   it.live('is as the editor has it, or null when there is none', () =>

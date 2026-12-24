@@ -204,7 +204,7 @@ describe('protocol', () => {
 const place: Place = { projectId: ProjectId.make('p'), threadId: null }
 const services = (path = '/usr/bin:/bin') =>
   Layer.mergeAll(
-    Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, { ...process.env, PATH: path } as Env))),
+    Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed({ ...process.env, PATH: path } as Env)))),
     Watcher.layer,
     Layer.effect(
       Threads,

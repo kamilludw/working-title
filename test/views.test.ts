@@ -72,7 +72,7 @@ const folder = Effect.acquireRelease(
   Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'views-')))),
   (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
 )
-const Tools = Exec.layer.pipe(Layer.provideMerge(Layer.sync(LoginEnv, () => process.env as Env)))
+const Tools = Exec.layer.pipe(Layer.provideMerge(Layer.sync(LoginEnv, () => Effect.succeed(process.env as Env))))
 
 it.live('reads a file as the base branch or a commit has it', () =>
   Effect.gen(function* () {

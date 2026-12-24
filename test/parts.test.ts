@@ -21,7 +21,7 @@ import { applyParts, putBack, take } from '../src/backend/git/parts.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { fingerprintOf, type Part } from '../src/shared/rpc/parts.ts'
 
-const Tools = Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => process.env as Env)))
+const Tools = Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed(process.env as Env))))
 /** Lines `a` to `b` before became lines `c` to `d`, counted from 0 and without the last. */
 const part = (a: number, b: number, c: number, d: number): Part => ({
   before: { from: a, to: b },

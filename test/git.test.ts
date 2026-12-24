@@ -25,7 +25,7 @@ import type { ChangedFile, Comparison, GitAction, Repository } from '../src/shar
 
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
-  Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => process.env as Env))),
+  Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed(process.env as Env)))),
   Layer.succeed(Desktop, {
     trash: (path) => Effect.sync(() => void trashed.push(path)),
     reveal: () => Effect.void,

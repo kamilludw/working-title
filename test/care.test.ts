@@ -229,7 +229,10 @@ const setup = Effect.gen(function* () {
           Layer.provide(Images.layer(join(dir, 'images'))),
           Layer.provideMerge(Exec.layer),
           Layer.provideMerge(
-            Layer.succeed(LoginEnv, { ...process.env, PATH: gitHub.path, SHELL: '/bin/sh' } as unknown as Env),
+            Layer.succeed(
+              LoginEnv,
+              Effect.succeed({ ...process.env, PATH: gitHub.path, SHELL: '/bin/sh' } as unknown as Env),
+            ),
           ),
           Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
         ),

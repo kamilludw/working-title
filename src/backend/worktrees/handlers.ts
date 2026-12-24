@@ -26,7 +26,7 @@ const whenDifferent = <A, E, R>(stream: Stream.Stream<A, E, R>) => Stream.change
 export const worktreeHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const store = yield* Store
-  const env = yield* LoginEnv
+  const login = yield* LoginEnv
   const exec = yield* Exec
   const scope = yield* Effect.scope
   const making = yield* SubscriptionRef.make<ReadonlyArray<Making>>([])
@@ -88,6 +88,7 @@ export const worktreeHandlers = Effect.gen(function* () {
   const setUp = Effect.fnUntraced(function* (projectId: ProjectId, cwd: string) {
     const command = yield* store.setup(projectId)
     if (command === null) return null
+    const env = yield* login
     // The user's own command line, so it needs their shell.
     const { code, stderr, stdout } = yield* exec.run(env.SHELL ?? '/bin/zsh', ['-c', command], {
       cwd,

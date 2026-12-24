@@ -16,7 +16,9 @@ import type { GitAction, Repository } from '../src/shared/rpc/git.ts'
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
   // An editor would wait for ever.
-  Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => ({ ...process.env, GIT_EDITOR: 'false' }) as Env))),
+  Exec.layer.pipe(
+    Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed({ ...process.env, GIT_EDITOR: 'false' } as Env))),
+  ),
   Layer.succeed(Desktop, {
     trash: (path) =>
       Effect.sync(() => {

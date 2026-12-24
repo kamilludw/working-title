@@ -157,7 +157,7 @@ const setup = Effect.gen(function* () {
                 })),
             }),
           ),
-          Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, process.env as Env)))),
+          Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
           Layer.provideMerge(Images.layer(join(dir, 'images'))),
           Layer.provide(Store.layer(join(dir, 'data.db'))),
         ),

@@ -132,7 +132,7 @@ const setup = Effect.gen(function* () {
       Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
       Layer.provideMerge(Images.layer(join(dir, 'images'))),
       Layer.provideMerge(Exec.layer),
-      Layer.provideMerge(Layer.succeed(LoginEnv, { ...process.env, HOME: dir } as Env)),
+      Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed({ ...process.env, HOME: dir } as Env))),
       Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,
     ),

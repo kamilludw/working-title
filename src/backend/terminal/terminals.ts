@@ -93,10 +93,8 @@ const locate = async (path: string, root: string, folder: string) => {
 export const terminalHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const exec = yield* Exec
-  const env = terminalEnv(yield* LoginEnv)
-  const shell = env.SHELL ?? '/bin/zsh'
-  // On a Mac, `sh` turns into `bash`.
-  const shellNames = ['', basename(shell), ...(basename(shell) === 'sh' ? ['bash'] : [])]
+  const login = Effect.map(yield* LoginEnv, terminalEnv)
+  const shell = Effect.map(login, ({ SHELL = '/bin/zsh' }) => SHELL)
   const open = new Map<TerminalId, Open>()
   const list = yield* SubscriptionRef.make<ReadonlyArray<Terminal>>([])
   const run = yield* FiberSet.makeRuntime()
@@ -153,10 +151,12 @@ export const terminalHandlers = Effect.gen(function* () {
   }
 
   /** The program that a shell runs now, null when it waits for the user. */
-  const programIn = ({ process }: Open) => {
+  const programIn = Effect.fnUntraced(function* ({ process }: Open) {
     const name = basename(process.process ?? '')
-    return shellNames.includes(name) ? null : name
-  }
+    const own = basename(yield* shell)
+    // On a Mac, `sh` turns into `bash`.
+    return ['', own, own === 'sh' ? 'bash' : own].includes(name) ? null : name
+  })
   /** What closing the terminal would stop, null when that is only a shell waiting for the user. */
   const runningIn = Effect.fnUntraced(
     function* (terminal: Open) {
@@ -175,7 +175,7 @@ export const terminalHandlers = Effect.gen(function* () {
   )
   const updateName = Effect.fnUntraced(function* (terminal: Open) {
     if (terminal.ended) return
-    const program = programIn(terminal)
+    const program = yield* programIn(terminal)
     if (program === null) yield* updateFolder(terminal)
     const name = program ?? nameOfFolder(terminal.folder)
     if (SubscriptionRef.getUnsafe(list).some((one) => one.id === terminal.id && one.name !== name))
@@ -188,6 +188,7 @@ export const terminalHandlers = Effect.gen(function* () {
     size: { readonly cols: number; readonly rows: number },
   ) {
     const { args, cwd, file } = line
+    const env = yield* login
     const process = yield* Effect.try({
       try: () =>
         pty.spawn(file, args, {
@@ -235,7 +236,7 @@ export const terminalHandlers = Effect.gen(function* () {
   })
 
   const openShell = Effect.fnUntraced(function* (place: Place, root: string, size: Size) {
-    const terminal = yield* start({ place, command: null }, { file: shell, args: ['-l'], cwd: root }, size)
+    const terminal = yield* start({ place, command: null }, { file: yield* shell, args: ['-l'], cwd: root }, size)
     yield* SubscriptionRef.update(list, (all) => [...all, terminal])
     return terminal.id
   })
@@ -252,7 +253,7 @@ export const terminalHandlers = Effect.gen(function* () {
       if (command.kind !== 'test' && !(yield* hasCommand(root, command)))
         return yield* new Rejected({ message: `${command.name} is no longer in this project.` })
       const line = yield* command.kind === 'test' ? testLine(root, command) : commandLine(root, command)
-      if (!(yield* isInstalled(line.file, env.PATH ?? '')))
+      if (!(yield* isInstalled(line.file, (yield* login).PATH ?? '')))
         return yield* new Rejected({ message: `${basename(line.file)} is not installed.` })
       const terminal = yield* start({ place, command }, line, size)
       yield* SubscriptionRef.update(list, (all) =>

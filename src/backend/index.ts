@@ -175,7 +175,7 @@ const DriverLive =
         }),
       ).pipe(Layer.provide(AgentProcesses.layer(join(dataDir, 'agents'))))
 /** Tests must not run the startup files of the user's shell. */
-const EnvLive = driver === 'fake' ? Layer.sync(LoginEnv, () => process.env as Env) : LoginEnv.layer
+const EnvLive = driver === 'fake' ? Layer.succeed(LoginEnv, Effect.succeed(process.env as Env)) : LoginEnv.layer
 
 const runtime = ManagedRuntime.make(
   Layer.mergeAll(handlers, Announcements.layer(process.parentPort), Continuations).pipe(

@@ -51,7 +51,7 @@ describe('Schedules', () => {
       Layer.provide(fakeDriver.layer),
       Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
       Layer.provide(Images.layer(join(dir, 'images'))),
-      Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, process.env as Env)))),
+      Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
       Layer.provide(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,
     )

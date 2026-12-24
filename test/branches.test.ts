@@ -20,7 +20,7 @@ import type { BranchAction, WayBack } from '../src/shared/rpc/branches.ts'
 import { Commit } from '../src/shared/rpc/git.ts'
 
 const Tools = Exec.layer.pipe(
-  Layer.provide(Layer.sync(LoginEnv, () => ({ ...process.env, GIT_EDITOR: 'false' }) as Env)),
+  Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed({ ...process.env, GIT_EDITOR: 'false' } as Env))),
 )
 
 const commitAt = (cwd: string, message: string, date: string) =>

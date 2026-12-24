@@ -60,7 +60,7 @@ const setup = Effect.gen(function* () {
   git(dir, 'clone', '-q', 'remote.git', 'shop')
   commit(shop, { 'a.txt': 'one\n', '.gitignore': 'node_modules\n.env*\nsecret/\n' })
   git(shop, 'push', '-q', 'origin', 'main')
-  const tools = Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, env)))
+  const tools = Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(env))))
   const add = (branch: string) =>
     Repo.addWorktree(shop, branch, Effect.void).pipe(Effect.map(({ worktree }) => worktree.path))
   const stateOf = Effect.fnUntraced(function* (path: string) {

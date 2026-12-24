@@ -153,7 +153,7 @@ describe('asked of the backend', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
   const execLayer = () =>
-    Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => ({ ...process.env, PATH: gh.path }) as Env)))
+    Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed({ ...process.env, PATH: gh.path } as Env))))
   const launch = () =>
     Layer.build(
       Layer.fresh(

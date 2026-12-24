@@ -213,7 +213,7 @@ const setup = Effect.fnUntraced(function* (files: Readonly<Record<string, string
   const env = { PATH: `${root}/bin:/usr/bin:/bin`, HOME: root, SHELL: '/bin/sh', PS1: '$ ' }
   const api = yield* terminalHandlers.pipe(
     Scope.provide(scope),
-    Effect.provide(Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, env)))),
+    Effect.provide(Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))))),
     Effect.provideService(Threads, threads as unknown as Threads['Service']),
   )
   let list: ReadonlyArray<Terminal> = []

@@ -18,7 +18,7 @@ import { forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } 
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { ItemId, ThreadId } from '../src/shared/domain.ts'
 
-const layer = Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, process.env as Env)))
+const layer = Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))
 const thread = ThreadId.make('t1')
 const [first, second, undo] = ['item-1', 'weird id/..~^:', 'undo-1'].map((id) => ItemId.make(id)) as [
   ItemId,

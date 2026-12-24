@@ -24,8 +24,11 @@ export const isBasic = (name: string) => ALLOWED.has(name) || name.startsWith('L
 export const agentEnv = (env: Env, extra: ReadonlyArray<string>): Env =>
   Object.fromEntries(Object.entries(env).filter(([name]) => isBasic(name) || extra.includes(name)))
 
-/** The environment of the user's login shell. Apps opened from Finder don't inherit it, notably `PATH`. */
-export class LoginEnv extends Context.Service<LoginEnv, Env>()('hearthside/backend/LoginEnv') {
+/**
+ * The environment of the user's login shell. Apps opened from Finder don't inherit it, notably `PATH`. It can take
+ * seconds to get, so whoever needs it waits, and nobody else.
+ */
+export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('hearthside/backend/LoginEnv') {
   static readonly layer = Layer.effect(
     LoginEnv,
     Effect.gen(function* () {
@@ -60,13 +63,16 @@ export class LoginEnv extends Context.Service<LoginEnv, Env>()('hearthside/backe
           Effect.scoped,
           Effect.timeout('8 seconds'),
         )
-      const env = yield* output.pipe(
+      const login = yield* output.pipe(
         Effect.map(parseEnv),
         Effect.catch((error) =>
           Effect.as(Effect.logWarning('could not read the login shell environment', error), null),
         ),
+        Effect.map((env): Env => ({ ...own, ...env })),
+        Effect.cached,
       )
-      return { ...own, ...env }
+      yield* Effect.forkScoped(login)
+      return login
     }),
   )
 }

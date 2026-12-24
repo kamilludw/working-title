@@ -43,7 +43,9 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 const run = <A, E>(effect: Effect.Effect<A, E, Exec>) =>
   Effect.provide(
     effect,
-    Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => ({ ...process.env, PATH: gh.path }) as Env))),
+    Exec.layer.pipe(
+      Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed({ ...process.env, PATH: gh.path } as Env))),
+    ),
   )
 
 describe('gh', () => {
@@ -426,7 +428,9 @@ describe('without GitHub', () => {
         .read(folder, null)
         .pipe(
           Effect.flip,
-          Effect.provide(Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => ({ PATH: bin }) as Env)))),
+          Effect.provide(
+            Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed({ PATH: bin } as Env)))),
+          ),
         )
       assert.strictEqual(error._tag === 'GitHubError' && error.reason, 'noGh')
     }),

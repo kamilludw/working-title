@@ -80,10 +80,12 @@ export const healthHandlers = Effect.fnUntraced(function* (
 ) {
   const threads = yield* Threads
   const exec = yield* Exec
-  const env = yield* LoginEnv
+  const login = yield* LoginEnv
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const installed = (cli: Cli) =>
-    readInstalled(cli, env).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
+    Effect.flatMap(login, (env) => readInstalled(cli, env)).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    )
 
   return HealthRpc.of({
     ReadHealth: Effect.fnUntraced(function* () {
@@ -102,7 +104,7 @@ export const healthHandlers = Effect.fnUntraced(function* (
         git,
         gh,
         gitHub: gh._tag === 'Found' ? yield* Effect.provideService(readGitHub, Exec, exec) : null,
-        shell: tilde(env.SHELL ?? '/bin/zsh'),
+        shell: tilde((yield* login).SHELL ?? '/bin/zsh'),
         ...(yield* Effect.promise(() => readSizes(dataDir))),
         running: {
           agents: yield* threads.agents,
