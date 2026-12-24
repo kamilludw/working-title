@@ -471,8 +471,8 @@ export class Store extends Context.Service<
           sql`UPDATE projects SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         moveProject: (id, path) =>
           sql`UPDATE projects SET path = ${path} WHERE id = ${id}`.pipe(
-            Effect.andThen(sql`UPDATE threads SET providerThreadId = NULL, providerThreadOf = ${NOBODY}
-              WHERE projectId = ${id} AND worktree IS NULL AND providerThreadOf IS NOT NULL`),
+            Effect.andThen(sql`UPDATE threads SET providerThreadId = NULL, context = NULL
+              WHERE projectId = ${id} AND worktree IS NULL`),
             sql.withTransaction,
             Effect.asVoid,
             Effect.orDie,

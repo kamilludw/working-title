@@ -120,6 +120,11 @@ const respelled = (path: string) =>
       () => path,
     ),
   )
+/**
+ * For a thread that works in another folder from now on: its conversation stays behind. Whose that was still counts, as
+ * a plan limit or being cut off is about the account.
+ */
+const ELSEWHERE = { providerThreadId: null, context: null }
 /** After this long without a turn an agent is stopped. It takes some 250 MB, and seconds to come back. */
 const IDLE = 30 * 60_000
 
@@ -946,9 +951,10 @@ export class Threads extends Context.Service<
           // Stopped for another message, it still goes: the agent has to know what came before that one.
           const isCalledOff = () => thread.stopRequested && thread.steering === 0
           if (isCalledOff()) return yield* endTurn(thread, null)
-          const { providerThreadOf, settings } = thread.row
+          const { providerThreadId, providerThreadOf, settings } = thread.row
           const account = yield* accounts.find(thread.row.account)
-          const history = account.id === providerThreadOf ? null : Transcript.handOver(thread.transcript.items)
+          const goesOn = providerThreadId !== null && account.id === providerThreadOf
+          const history = goesOn ? null : Transcript.handOver(thread.transcript.items)
           if (history !== null)
             yield* addItem(thread, {
               _tag: 'Notice',
@@ -978,7 +984,7 @@ export class Threads extends Context.Service<
           // The agent died meanwhile, which has ended the turn.
           if (thread.session?.api !== session) return
           if (isCalledOff()) return yield* endTurn(thread, null)
-          const missed = history === null && message ? missedBefore(thread.transcript.items, message) : null
+          const missed = history === null && message ? missedBefore(thread.transcript.items, message, !goesOn) : null
           const before = [history, ...(missed?.texts ?? []), isNew ? null : news].filter((text) => text !== null)
           const files = [...new Set([...(missed?.images ?? []), ...added])].map((image) => images.pathOf(row.id, image))
           yield* session.sendTurn(text, settings, before, files, thread.row.planning)
@@ -1096,7 +1102,14 @@ export class Threads extends Context.Service<
         patch: Partial<
           Pick<
             ThreadRow,
-            'provider' | 'account' | 'settings' | 'permission' | 'planning' | 'worktree' | 'providerThreadOf'
+            | 'provider'
+            | 'account'
+            | 'settings'
+            | 'permission'
+            | 'planning'
+            | 'worktree'
+            | 'providerThreadId'
+            | 'context'
           >
         >,
       ) =>
@@ -1116,7 +1129,8 @@ export class Threads extends Context.Service<
           )
             yield* drop(thread)
           yield* save
-          yield* patchThread(old.id, changes)
+          const { providerThreadId: _, ...shown } = changes
+          yield* patchThread(old.id, shown)
         })
 
       /** Nobody waits for it, and git cleans up nothing before that. */
@@ -1395,15 +1409,12 @@ export class Threads extends Context.Service<
             for (const thread of live.values()) {
               if (stays(thread.row)) continue
               yield* drop(thread)
-              if (thread.row.providerThreadOf !== null)
-                thread.row = { ...thread.row, providerThreadId: null, providerThreadOf: NOBODY }
+              thread.row = { ...thread.row, ...ELSEWHERE }
             }
             yield* SubscriptionRef.update(workspace, (w) => ({
               ...w,
               projects: w.projects.map((project) => (project.id === id ? { ...project, path } : project)),
-              threads: w.threads.map((thread) =>
-                stays(thread) || thread.providerThreadOf === null ? thread : { ...thread, providerThreadOf: NOBODY },
-              ),
+              threads: w.threads.map((thread) => (stays(thread) ? thread : { ...thread, context: null })),
             }))
           },
           opening.withPermit,
@@ -1526,7 +1537,7 @@ export class Threads extends Context.Service<
             return yield* new Rejected({
               message: 'This chat’s history belongs to its folder. Start a new chat instead.',
             })
-          yield* change(thread, { worktree, providerThreadOf: NOBODY })
+          yield* change(thread, { worktree, ...ELSEWHERE })
         }),
 
         prepareWorktree: Effect.fn('Threads.prepareWorktree')(function* (id, make) {

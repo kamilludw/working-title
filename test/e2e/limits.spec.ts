@@ -1,5 +1,5 @@
-import { rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import { expect, test } from './harness.ts'
@@ -114,6 +114,26 @@ test('go on after the app was quit while the agent waited for an answer', async 
   await expect(hearthside.transcript()).toContainText('Resumed echo: Go on where you stopped.')
   await expect(goOn).toBeHidden()
   await expect(hearthside.page.getByLabel('Message', { exact: true })).toBeFocused()
+})
+
+test('go on after a quit also when the project was moved meanwhile', async ({ hearthside }) => {
+  await hearthside.send('ask')
+  await expect(hearthside.transcript()).toContainText('Which database?')
+  await hearthside.app.close()
+  const moved = join(dirname(hearthside.project), 'store')
+  renameSync(hearthside.project, moved)
+  await hearthside.launch()
+  const { app, page } = hearthside
+  // Trusts the folder.
+  await hearthside.answer(0)
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  }, moved)
+  await page.getByRole('button', { name: 'Choose folder…' }).click()
+  await expect(page.getByText('folder is gone: shop')).toBeHidden()
+  await page.getByRole('button', { name: 'Go on', exact: true }).click()
+  // A new conversation.
+  await expect(hearthside.transcript()).toContainText('Echo: Go on where you stopped.')
 })
 
 test('try again when the agent did not start', async ({ hearthside }) => {

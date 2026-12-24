@@ -2213,6 +2213,29 @@ describe('Accounts', () => {
     }),
   )
 
+  it.live('tells the new conversation of a moved project also what the old one never answered', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const [shop, store] = [join(realpathSync(dir), 'shop'), join(realpathSync(dir), 'store')]
+      mkdirSync(shop)
+      const id = yield* newThread(threads, shop)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: { reason: 'limit' } })
+      yield* stateIs(threads, id, 'Failed')
+      renameSync(shop, store)
+      yield* threads.moveProject((yield* threads.findThread(id)).projectId, store)
+      yield* threads.sendTurn(id, 'Go on.')
+      yield* stateIs(threads, id, 'Running')
+      assert.strictEqual(calls.at(-2), 'start null')
+      assert.include(calls.at(-1), '<not_received>')
+      assert.include(calls.at(-1), 'User: a\n')
+    }),
+  )
+
   it.live('brings the memory along when only the capitals of a project’s folder changed', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, memory, ready } = yield* setup

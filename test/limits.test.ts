@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -390,6 +390,40 @@ describe('going on after a limit', () => {
       yield* Effect.gen(function* () {
         assert.strictEqual((yield* threadOf(id))?.state._tag, 'Idle')
         assert.strictEqual((yield* threadOf(fork))?.state._tag, 'Idle')
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+
+  it.effect('is still there when the folder is somewhere else, as the account is the same', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* TestClock.setTime(Date.now())
+      const [shop, store, tree] = [join(dir, 'shop'), join(dir, 'store'), join(dir, 'tree')]
+      mkdirSync(shop)
+      mkdirSync(tree)
+      const ids = yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const id = yield* start(shop, 'limit 3600')
+        yield* until(id, 'Failed')
+        const { id: projectId } = yield* threads.addProject(shop)
+        const { id: inTree } = yield* threads.createThread(projectId, { worktree: { path: tree, base: null } })
+        yield* threads.sendTurn(inTree, 'limit 3600')
+        yield* until(inTree, 'Failed')
+        renameSync(shop, store)
+        rmSync(tree, { recursive: true })
+        yield* threads.moveProject(projectId, store)
+        yield* threads.moveThread(inTree, null)
+        return [id, inTree]
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+
+      yield* Effect.gen(function* () {
+        for (const id of ids) {
+          const thread = yield* threadOf(id)
+          assert.strictEqual(thread?.state._tag, 'Failed')
+          // The window offers to go on when these are the same.
+          assert.strictEqual(thread?.providerThreadOf, thread?.account)
+          assert.isNull(thread?.context)
+        }
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }),
   )

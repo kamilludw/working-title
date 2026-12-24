@@ -1,13 +1,20 @@
 import type { Item } from '../shared/domain.ts'
-import { restoredText } from '../shared/transcript.ts'
+import { CLEARED, restoredText } from '../shared/transcript.ts'
 
-/** What an agent has yet to hear before a message: what was sent since the last one it got, and what the user undid. */
-export const missedBefore = (items: ReadonlyArray<Item>, message: Item) => {
+/**
+ * What an agent has yet to hear before a message: what was sent since the last one it got, and what the user undid. A
+ * new conversation got none, whatever an earlier one did.
+ */
+export const missedBefore = (items: ReadonlyArray<Item>, message: Item, isNew: boolean) => {
   const earlier = items.slice(
     0,
     items.findIndex(({ id }) => id === message.id),
   )
-  const got = earlier.findLastIndex(({ content, status }) => content._tag === 'UserMessage' && status === 'completed')
+  const got = earlier.findLastIndex(({ content, status }) =>
+    isNew
+      ? content._tag === 'Notice' && content.text === CLEARED
+      : content._tag === 'UserMessage' && status === 'completed',
+  )
   const since = earlier.slice(got + 1).map(({ content }) => content)
   const sent = since.flatMap((content) => (content._tag === 'UserMessage' ? [content] : []))
   const restored = since.flatMap((content) => (content._tag === 'FilesRestored' ? [restoredText(content)] : []))
