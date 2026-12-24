@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Layer, Stream } from 'effect'
+import { Deferred, Duration, Effect, Layer, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Continuations } from '../src/backend/Continuations.ts'
@@ -14,7 +14,7 @@ import { Images } from '../src/backend/Images.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import type { ThreadId, ThreadState } from '../src/shared/domain.ts'
+import type { ThreadId, ThreadState, Workspace } from '../src/shared/domain.ts'
 import type { FollowUp } from '../src/shared/followUp.ts'
 import { GO_ON } from '../src/shared/limits.ts'
 import { Rejected } from '../src/shared/rejected.ts'
@@ -39,15 +39,19 @@ const folder = Effect.acquireRelease(
   Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'follow-ups-')))),
   (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
 )
-/** In small steps: looking at files takes real time, which the clock of the test would run ahead of. */
+/** In small steps: a chat that starts looks at files, which takes real time, and gives up on them by this clock. */
 const pass = Effect.fnUntraced(function* (time: Duration.Input) {
+  const threads = yield* Threads
   const all = Duration.toMillis(time)
   const step = Math.max(5_000, all / 200)
+  const realPause = Effect.promise(() => new Promise((done) => setTimeout(done, 5)))
   for (let left = all; left > 0; left -= step) {
     yield* TestClock.adjust(Math.min(step, left))
-    yield* Effect.promise(() => new Promise((done) => setTimeout(done, 5)))
+    yield* realPause
+    while ((yield* Stream.runHead(threads.workspace)).pipe(Option.exists(isAnyStarting))) yield* realPause
   }
 })
+const isAnyStarting = ({ threads }: Workspace) => threads.some(({ state }) => state._tag === 'Starting')
 const waiting = Effect.gen(function* () {
   const [all] = yield* Stream.runCollect(Stream.take((yield* FollowUps).all, 1))
   return all?.map(({ text }) => text)
@@ -326,7 +330,7 @@ describe('FollowUps', () => {
         yield* pass('1 minute')
         yield* threads.prepareWorktree(lucky, Effect.succeed({ worktree, notices: [] }))
         yield* followUps.save({ threadId: lucky, text: 'and then?', at: at('2026-12-23T09:00') })
-        yield* TestClock.setTime(at('2026-12-23T09:01'))
+        yield* pass('1 hour')
         assert.deepStrictEqual(yield* said(lucky), ['(No room.)', 'and then?'])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
@@ -377,6 +381,7 @@ describe('FollowUps', () => {
         const [followUps, threads] = [yield* FollowUps, yield* Threads]
         const { id } = yield* chat(dir)
         yield* threads.sendTurn(id, 'wait')
+        yield* until(id, 'Running')
         const followUp = { threadId: id, text: 'and now?', at: at('2026-12-23T18:00:20') }
         yield* followUps.save(followUp)
         yield* TestClock.setTime(at('2026-12-23T18:01'))
