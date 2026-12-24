@@ -185,7 +185,10 @@ export const translateNotification = (
           const obstacle = obstacleOf(error?.codexErrorInfo)
           return {
             _tag: 'TurnEnded',
-            failure: { reason: error?.message ?? 'Codex stopped without saying why. Try again.', ...(obstacle && { obstacle }) },
+            failure: {
+              reason: error?.message ?? 'Codex stopped without saying why. Try again.',
+              ...(obstacle && { obstacle }),
+            },
           }
           // Skipped, it would leave the chat working for ever.
         }) ?? { _tag: 'TurnEnded', failure: { reason: 'The turn ended, but Hearthside could not read how.' } }
