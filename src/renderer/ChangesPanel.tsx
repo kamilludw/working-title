@@ -1000,7 +1000,7 @@ const RepositoryView = ({
 }) => {
   const { base, branch, commit, groups, prefix, stopped, upstream } = repository
   const { busy, run } = useSlowAction(place)
-  const picked = useAtomValue(shownCommitAtom(place))
+  const [picked, setPicked] = useAtom(shownCommitAtom(place))
   const shown = picked && scope === (picked.isStash ? 'uncommitted' : 'history') ? picked : null
   const isSquashing = useAtomValue(squashingAtom(place)) !== null && scope === 'history' && !shown && !stopped
   const [only] = groups
@@ -1010,6 +1010,10 @@ const RepositoryView = ({
     scope === 'uncommitted' && stopped && wanted !== null && conflicts.includes(wanted)
       ? { path: wanted, sides: stopped }
       : null
+  const showConflicts = () => {
+    if (picked?.isStash) setPicked(null)
+    setScope('uncommitted')
+  }
   const sync = [
     { title: 'Fetch', icon: 'refresh', disabled: busy, action: { _tag: 'Fetch' } },
     { title: 'Pull', icon: 'arrowDown', disabled: busy || upstream === null, action: { _tag: 'Pull' } },
@@ -1054,7 +1058,7 @@ const RepositoryView = ({
               hidden={id === 'turn' && place.threadId === null}
               aria-pressed={scope === id}
               className="rounded px-2 py-0.5 text-muted aria-pressed:bg-line aria-pressed:text-text"
-              onClick={() => setScope(id)}
+              onClick={() => (scope === id && shown ? setPicked(null) : setScope(id))}
             >
               {SCOPES[id].name}
             </button>
@@ -1077,7 +1081,12 @@ const RepositoryView = ({
         )}
       </div>
       {stopped ? (
-        <StoppedBar place={place} stopped={stopped} repository={repository} />
+        <StoppedBar
+          place={place}
+          stopped={stopped}
+          repository={repository}
+          onShow={scope === 'uncommitted' && !shown ? null : showConflicts}
+        />
       ) : (
         <>
           <UpdateBar place={place} repository={repository} />

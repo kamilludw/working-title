@@ -26,8 +26,10 @@ export const StoppedBar = (props: {
   readonly place: Place
   readonly stopped: Stopped
   readonly repository: Repository
+  /** Shows the files with conflicts. Null when they are shown. */
+  readonly onShow: (() => void) | null
 }) => {
-  const { place, repository, stopped } = props
+  const { onShow, place, repository, stopped } = props
   const { busy, run } = useSlowAction(place)
   const { commit, kind, step } = stopped
   const conflicts = conflictsIn(repository)
@@ -60,6 +62,11 @@ export const StoppedBar = (props: {
         </p>
       )}
       <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2">
+        {onShow && conflicts.length > 0 && (
+          <button type="button" className={`${BUTTON} text-bad`} onClick={onShow}>
+            Conflicts in {conflicts.length === 1 ? '1 file' : `${conflicts.length} files`}
+          </button>
+        )}
         {place.threadId && conflicts.length > 0 && (
           <AskAgent threadId={place.threadId} request={askToSolve(stopped, conflicts, repository.prefix)} />
         )}

@@ -167,6 +167,50 @@ test('what the user wrote stays when it can’t be saved, also after a restart',
   await expect(hearthside.page.getByRole('complementary', { name: 'Files' })).toContainText('eggs = 3.5 // each00')
 })
 
+test('say that there are conflicts where their list is not shown', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('idea.txt', 'idea\n')
+  hearthside.git('stash', '-qu')
+  disagree(hearthside)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  const tab = (name: string) => panel.getByRole('toolbar', { name: 'Show' }).getByRole('button', { name })
+  const list = panel.getByRole('region', { name: 'Conflicts', exact: true })
+  const lead = panel.getByRole('button', { name: 'Conflicts in 2 files' })
+  const stash = panel.getByRole('article', { name: 'Stash' })
+  await panel.getByRole('region', { name: 'Stashes' }).getByRole('button', { name: 'Stashes' }).click()
+  const open = () =>
+    panel
+      .getByRole('region', { name: 'Stashes' })
+      .getByRole('button', { name: /^Unnamed/ })
+      .first()
+      .click()
+  await open()
+  await expect(stash).toBeVisible()
+  await panel.getByRole('button', { name: 'Update', exact: true }).click()
+  await lead.click()
+  await expect(list.getByRole('listitem')).toHaveCount(2)
+  await expect(stash).toHaveCount(0)
+  await expect(lead).toHaveCount(0)
+
+  await open()
+  await expect(lead).toBeVisible()
+  await tab('Uncommitted').click()
+  await expect(list).toBeVisible()
+
+  await tab('History').click()
+  await panel.getByRole('button', { name: /^Cents/ }).click()
+  const commit = panel.getByRole('article', { name: 'Commit' })
+  await expect(commit).toBeVisible()
+  await lead.click()
+  await expect(list).toBeVisible()
+  // What was being read is still there.
+  await tab('History').click()
+  await expect(commit).toBeVisible()
+  await tab('History').click()
+  await expect(commit).toHaveCount(0)
+})
+
 test('the sides to take for all conflicts can be told apart', async ({ hearthside }) => {
   const { app, page } = hearthside
   disagree(hearthside)
