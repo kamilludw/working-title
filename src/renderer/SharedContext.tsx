@@ -6,6 +6,7 @@ import type { SharedDoc } from '../shared/rpc/context.ts'
 import { claudeNotesAtom, mcpServersAtom, memoryAtom, sharedSkillsAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
 import { DocEditor } from './DocEditor.tsx'
+import { useEditing, useFormDraft } from './formDraft.ts'
 import { Icon, IconButton } from './Icon.tsx'
 
 const INSTRUCTIONS: SharedDoc = { _tag: 'Instructions' }
@@ -102,24 +103,69 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
   )
 }
 
-const McpServers = () => {
-  const result = useAtomValue(mcpServersAtom)
-  const refresh = useAtomRefresh(mcpServersAtom)
+const ServerForm = (props: { readonly onAdded: () => void; readonly onClose: () => void }) => {
   const call = useCall()
-  const [adding, setAdding] = useState(false)
-  if (AsyncResult.isFailure(result)) return <p className="text-bad">{messageOf(result.cause)}</p>
-  const servers = AsyncResult.getOrElse(result, () => [])
+  const { finish, form, kept } = useFormDraft('mcp/new')
+  const close = () => {
+    finish()
+    props.onClose()
+  }
   const add = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const of = (field: string) => String(form.get(field)).trim()
+    const fields = new FormData(event.currentTarget)
+    const of = (field: string) => String(fields.get(field)).trim()
     const needs = of('needs')
       .split(/[\s,]+/)
       .filter(Boolean)
     const added = await call((client) => client('AddMcpServer', { name: of('name'), runs: of('runs'), needs }))
-    if (added) setAdding(false)
-    refresh()
+    if (added) close()
+    props.onAdded()
   }
+  return (
+    <form ref={form} className="flex flex-wrap gap-2 pt-1" onSubmit={add}>
+      <input
+        // biome-ignore lint/a11y/noAutofocus: the user just asked for this form.
+        autoFocus={kept === null}
+        required
+        name="name"
+        defaultValue={kept?.name}
+        aria-label="Name"
+        placeholder="Name"
+        className={`${FIELD} w-32`}
+      />
+      <input
+        required
+        name="runs"
+        defaultValue={kept?.runs}
+        aria-label="Command or address"
+        placeholder="npx -y some-server, or https://…"
+        className={`${FIELD} flex-1 basis-60`}
+      />
+      <input
+        name="needs"
+        defaultValue={kept?.needs}
+        aria-label="Variables"
+        title="Names of variables your shell sets, such as GITHUB_TOKEN. Never the secret itself."
+        placeholder="Variables it needs"
+        className={`${FIELD} w-44`}
+      />
+      <button type="submit" className="rounded border border-line px-2 hover:bg-panel">
+        Add
+      </button>
+      <button type="button" className="px-1 text-muted hover:text-text" onClick={close}>
+        Cancel
+      </button>
+    </form>
+  )
+}
+
+const McpServers = () => {
+  const result = useAtomValue(mcpServersAtom)
+  const refresh = useAtomRefresh(mcpServersAtom)
+  const call = useCall()
+  const [adding, setAdding] = useEditing('mcp', [])
+  if (AsyncResult.isFailure(result)) return <p className="text-bad">{messageOf(result.cause)}</p>
+  const servers = AsyncResult.getOrElse(result, () => [])
   const remove = async (name: string) => {
     if (!(await window.bridge.confirmDeleteForGood('MCP server', name))) return
     await call((client) => client('RemoveMcpServer', { name }))
@@ -146,35 +192,12 @@ const McpServers = () => {
         ))}
       </ul>
       {adding ? (
-        <form className="flex flex-wrap gap-2 pt-1" onSubmit={add}>
-          {/* biome-ignore lint/a11y/noAutofocus: the user just asked for this form. */}
-          <input autoFocus required name="name" aria-label="Name" placeholder="Name" className={`${FIELD} w-32`} />
-          <input
-            required
-            name="runs"
-            aria-label="Command or address"
-            placeholder="npx -y some-server, or https://…"
-            className={`${FIELD} flex-1 basis-60`}
-          />
-          <input
-            name="needs"
-            aria-label="Variables"
-            title="Names of variables your shell sets, such as GITHUB_TOKEN. Never the secret itself."
-            placeholder="Variables it needs"
-            className={`${FIELD} w-44`}
-          />
-          <button type="submit" className="rounded border border-line px-2 hover:bg-panel">
-            Add
-          </button>
-          <button type="button" className="px-1 text-muted hover:text-text" onClick={() => setAdding(false)}>
-            Cancel
-          </button>
-        </form>
+        <ServerForm onAdded={refresh} onClose={() => setAdding(null)} />
       ) : (
         <button
           type="button"
           className="mt-1 rounded border border-line px-2 py-0.5 hover:bg-panel"
-          onClick={() => setAdding(true)}
+          onClick={() => setAdding('new')}
         >
           Add server
         </button>

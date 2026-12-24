@@ -1,9 +1,10 @@
 import { useAtomValue } from '@effect/atom-react'
-import { type FormEvent, useState } from 'react'
+import type { FormEvent } from 'react'
 import type { Project, ProjectId } from '../shared/domain.ts'
 import { KNOWN } from '../shared/placeholders.ts'
 import type { Template } from '../shared/rpc/start.ts'
 import { useCall } from './call.ts'
+import { useEditing, useFormDraft } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
 import { templatesAtom } from './startAtoms.ts'
 
@@ -14,32 +15,39 @@ export const TemplateForm = (props: {
   readonly template: Draft
   /** Lets the user choose between this project and all of them. */
   readonly project?: Project | undefined
+  /** To keep what is typed while the user looks elsewhere. */
+  readonly keepAs?: string
   readonly onClose: () => void
 }) => {
   const { project, template } = props
   const call = useCall()
+  const { finish, form, kept } = useFormDraft(props.keepAs ?? null)
+  const close = () => {
+    finish()
+    props.onClose()
+  }
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
+    const fields = new FormData(event.currentTarget)
     const saved = {
       id: template.id,
-      projectId: project ? (form.get('scope') === 'all' ? null : project.id) : template.projectId,
-      name: String(form.get('name')),
-      text: String(form.get('text')),
+      projectId: project ? (fields.get('scope') === 'all' ? null : project.id) : template.projectId,
+      name: String(fields.get('name')),
+      text: String(fields.get('text')),
     }
-    if (await call((client) => client('SaveTemplate', saved))) props.onClose()
+    if (await call((client) => client('SaveTemplate', saved))) close()
   }
   return (
-    <form aria-label="Template" className="w-full space-y-2 py-2" onSubmit={submit}>
+    <form ref={form} aria-label="Template" className="w-full space-y-2 py-2" onSubmit={submit}>
       <div className="flex gap-2">
         <input
           // biome-ignore lint/a11y/noAutofocus: the user just asked for this form.
-          autoFocus
+          autoFocus={kept === null}
           required
           name="name"
           aria-label="Name"
           placeholder="Name"
-          defaultValue={template.name}
+          defaultValue={kept?.name ?? template.name}
           className={`${FIELD} min-w-0 flex-1`}
         />
         {project && (
@@ -54,14 +62,14 @@ export const TemplateForm = (props: {
         name="text"
         aria-label="Template message"
         placeholder="Fix {{ticket}}. Check {{what to check}} first."
-        defaultValue={template.text}
+        defaultValue={kept?.text ?? template.text}
         className={`${FIELD} field-sizing-content max-h-[50vh] min-h-24 w-full resize-none`}
       />
       <div className="flex flex-wrap items-center gap-2">
         <button type="submit" className="rounded border border-line px-2 py-0.5 hover:bg-panel">
           Save
         </button>
-        <button type="button" className="px-1 text-muted hover:text-text" onClick={props.onClose}>
+        <button type="button" className="px-1 text-muted hover:text-text" onClick={close}>
           Cancel
         </button>
         <span className="ml-auto text-xs text-muted">
@@ -76,7 +84,11 @@ export const TemplateForm = (props: {
 export const Templates = ({ projectId }: { readonly projectId: ProjectId | null }) => {
   const templates = useAtomValue(templatesAtom).filter((template) => template.projectId === projectId)
   const call = useCall()
-  const [editing, setEditing] = useState<Template['id'] | 'new' | null>(null)
+  const list = `template/${projectId}`
+  const [editing, setEditing] = useEditing(
+    list,
+    templates.map(({ id }) => id),
+  )
   const close = () => setEditing(null)
   const remove = async ({ id, name }: Template) =>
     (await window.bridge.confirmDeleteForGood('template', name)) &&
@@ -87,7 +99,7 @@ export const Templates = ({ projectId }: { readonly projectId: ProjectId | null 
         {templates.map((template) =>
           editing === template.id ? (
             <li key={template.id}>
-              <TemplateForm template={template} onClose={close} />
+              <TemplateForm template={template} keepAs={`${list}/${template.id}`} onClose={close} />
             </li>
           ) : (
             <li key={template.id} className="flex items-center gap-1">
@@ -100,7 +112,7 @@ export const Templates = ({ projectId }: { readonly projectId: ProjectId | null 
         )}
       </ul>
       {editing === 'new' ? (
-        <TemplateForm template={{ id: null, projectId, name: '', text: '' }} onClose={close} />
+        <TemplateForm template={{ id: null, projectId, name: '', text: '' }} keepAs={`${list}/new`} onClose={close} />
       ) : (
         editing === null && (
           <button

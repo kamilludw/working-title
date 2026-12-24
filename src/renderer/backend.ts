@@ -108,11 +108,12 @@ export const projectContextAtom = Atom.family((projectId: ProjectId) =>
 export const docAtom = Atom.family((doc: SharedDoc) =>
   Backend.runtime.atom(Backend.use((client) => client('ReadDoc', { doc }))),
 )
+/** These two are read anew each time they are shown, as agents write them too. */
 export const memoryAtom = Atom.family((projectId: ProjectId) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListMemory', { projectId }))),
+  Backend.runtime.atom(Backend.use((client) => client('ListMemory', { projectId }))).pipe(Atom.setIdleTTL(0)),
 )
 export const claudeNotesAtom = Atom.family((projectId: ProjectId) =>
-  Backend.runtime.atom(Backend.use((client) => client('CountClaudeNotes', { projectId }))),
+  Backend.runtime.atom(Backend.use((client) => client('CountClaudeNotes', { projectId }))).pipe(Atom.setIdleTTL(0)),
 )
 export const mcpServersAtom = Backend.runtime.atom(Backend.use((client) => client('ListMcpServers', undefined)))
 export const sharedSkillsAtom = Backend.runtime.atom(Backend.use((client) => client('ListSharedSkills', undefined)))

@@ -6,6 +6,7 @@ import { type Account, accountLabel, type ProjectId } from '../shared/domain.ts'
 import { nextRun, type Schedule, type When } from '../shared/schedule.ts'
 import { schedulesAtom } from './backend.ts'
 import { useCall } from './call.ts'
+import { useEditing, useFormDraft } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
 import { Switch } from './Switch.tsx'
 import { openedAtom } from './ui.ts'
@@ -35,14 +36,20 @@ const ScheduleForm = (props: {
   readonly onClose: () => void
 }) => {
   const { schedule } = props
-  const [once, setOnce] = useState(schedule.when._tag === 'Once')
-  const [days, setDays] = useState<ReadonlyArray<Day>>(
-    schedule.when._tag === 'Weekly' ? schedule.when.days : [1, 2, 3, 4, 5],
-  )
+  const { finish, form, kept } = useFormDraft(`schedule/${schedule.projectId}/${schedule.id ?? 'new'}`)
+  const close = () => {
+    finish()
+    props.onClose()
+  }
+  const [once, setOnce] = useState(kept ? kept.repeat === 'once' : schedule.when._tag === 'Once')
+  const [days, setDays] = useState<ReadonlyArray<Day>>(() => {
+    if (kept) return DAYS.filter((day) => kept.days?.includes(String(day)))
+    return schedule.when._tag === 'Weekly' ? schedule.when.days : [1, 2, 3, 4, 5]
+  })
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const of = (name: string) => String(form.get(name))
+    const fields = new FormData(event.currentTarget)
+    const of = (name: string) => String(fields.get(name))
     const account = props.accounts.find(({ id }) => id === of('account'))
     const [first, ...others] = days
     const when: When | null = once
@@ -61,18 +68,19 @@ const ScheduleForm = (props: {
       when,
     } as const
     // Whoever changes it wants it to run.
-    if (await props.onSave({ ...saved, on: true })) props.onClose()
+    if (await props.onSave({ ...saved, on: true })) close()
   }
   return (
-    <form className="space-y-2 py-2" onSubmit={submit}>
+    <form ref={form} className="space-y-2 py-2" onSubmit={submit}>
+      <input type="hidden" name="days" value={days.join('')} />
       <input
         // biome-ignore lint/a11y/noAutofocus: the user just asked for this form.
-        autoFocus
+        autoFocus={kept === null}
         required
         name="name"
         aria-label="Name"
         placeholder="Name"
-        defaultValue={schedule.name}
+        defaultValue={kept?.name ?? schedule.name}
         className={`${FIELD} w-full`}
       />
       <textarea
@@ -80,11 +88,12 @@ const ScheduleForm = (props: {
         name="message"
         aria-label="First message"
         placeholder="First message"
-        defaultValue={schedule.message}
+        defaultValue={kept?.message ?? schedule.message}
         className={`${FIELD} field-sizing-content min-h-16 w-full resize-none`}
       />
       <div className="flex flex-wrap items-center gap-2">
         <select
+          name="repeat"
           aria-label="Repeat"
           className={FIELD}
           value={once ? 'once' : 'weekly'}
@@ -99,7 +108,9 @@ const ScheduleForm = (props: {
             type="datetime-local"
             name="at"
             aria-label="Date and time"
-            defaultValue={schedule.when._tag === 'Once' ? schedule.when.at : local(Date.now() + 24 * 3_600_000)}
+            defaultValue={
+              kept?.at ?? (schedule.when._tag === 'Once' ? schedule.when.at : local(Date.now() + 24 * 3_600_000))
+            }
             className={FIELD}
           />
         ) : (
@@ -120,19 +131,24 @@ const ScheduleForm = (props: {
               type="time"
               name="time"
               aria-label="Time"
-              defaultValue={schedule.when._tag === 'Weekly' ? schedule.when.time : '09:30'}
+              defaultValue={kept?.time ?? (schedule.when._tag === 'Weekly' ? schedule.when.time : '09:30')}
               className={FIELD}
             />
           </>
         )}
-        <select name="account" aria-label="Agent" defaultValue={schedule.account} className={FIELD}>
+        <select name="account" aria-label="Agent" defaultValue={kept?.account ?? schedule.account} className={FIELD}>
           {props.accounts.map((account) => (
             <option key={account.id} value={account.id}>
               {accountLabel(account, props.accounts)}
             </option>
           ))}
         </select>
-        <select name="permission" aria-label="Permission" defaultValue={schedule.permission} className={FIELD}>
+        <select
+          name="permission"
+          aria-label="Permission"
+          defaultValue={kept?.permission ?? schedule.permission}
+          className={FIELD}
+        >
           <option value="ask">Ask first</option>
           <option value="edit">Edit files</option>
         </select>
@@ -145,7 +161,7 @@ const ScheduleForm = (props: {
         >
           Save
         </button>
-        <button type="button" className="px-1 text-muted hover:text-text" onClick={props.onClose}>
+        <button type="button" className="px-1 text-muted hover:text-text" onClick={close}>
           Cancel
         </button>
       </div>
@@ -159,8 +175,11 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
   const result = useAtomValue(schedulesAtom)
   const call = useCall()
   const open = useAtomSet(openedAtom)
-  const [editing, setEditing] = useState<Schedule['id'] | 'new' | null>(null)
   const schedules = AsyncResult.getOrElse(result, () => []).filter((schedule) => schedule.projectId === projectId)
+  const [editing, setEditing] = useEditing(
+    `schedule/${projectId}`,
+    schedules.map(({ id }) => id),
+  )
   const save = ({ id, ...schedule }: Draft) => call((client) => client('SaveSchedule', { id, ...schedule }))
   const [account] = accounts.filter(({ provider }) => provider === 'claude')
   const form = (schedule: Draft) => (
