@@ -321,6 +321,31 @@ describe('asking both', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('names both while a worktree is still being made', () =>
+    Effect.gen(function* () {
+      const { answered, dir, pairs, shop, start, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const text = 'look at the prices of everything in the cart, and name it Check cart prices'
+      const isNamed = ({ title }: Thread) => title === 'Check cart prices'
+      for (const branch of [null, 'own']) {
+        const { id: one } = yield* threads.createThread(projectId)
+        if (branch) {
+          yield* worktrees.SetSetup({ projectId, command: '' })
+          yield* worktrees.CreateWorktree({ threadId: one, branch })
+          yield* until(one, ({ worktree }) => worktree !== null)
+        }
+        const ready = join(dir, `ready-${branch}`)
+        yield* worktrees.SetSetup({ projectId, command: `while [ ! -e '${ready}' ]; do sleep 0.05; done` })
+        yield* start.AskBoth({ threadId: one, message: { text, images: [] } })
+        const other = (yield* pairs).find((pair) => pair.one === one)?.other ?? one
+        yield* Effect.all([until(one, isNamed), until(other, isNamed)])
+        assert.isTrue(yield* threads.isPreparing(other))
+        writeFileSync(ready, '')
+        for (const id of [one, other]) assert.isTrue(isNamed(yield* answered(id)))
+      }
+    }).pipe(Effect.scoped),
+  )
+
   it.live('gives each agent a worktree and the same message, until one is kept', () =>
     Effect.gen(function* () {
       const { all, answered, git, pairs, said, shop, start, threads, until } = yield* setup

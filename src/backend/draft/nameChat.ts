@@ -1,5 +1,5 @@
 import { Effect, Option } from 'effect'
-import type { ThreadId } from '../../shared/domain.ts'
+import { NEW_REVIEW, NEW_THREAD, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { Threads } from '../Threads.ts'
 import { titleFrom } from '../title.ts'
 import { titleRequest } from './prompt.ts'
@@ -21,9 +21,13 @@ export const makeNamer = Effect.gen(function* () {
     function* (ids: ReadonlyArray<ThreadId>, message: string) {
       if (message.trim().length <= LONG) return
       const firstWords = titleFrom(message)
+      const isUnnamed = ({ queue, title }: Thread) =>
+        title === firstWords ||
+        // It only gets its first words once its worktree is ready.
+        ((title === NEW_THREAD || title === NEW_REVIEW) && queue[0]?.text === message)
       const unnamed = Effect.map(
         Effect.forEach(ids, (id) => Effect.option(threads.findThread(id))),
-        (found) => found.flatMap(Option.toArray).filter(({ title }) => title === firstWords),
+        (found) => found.flatMap(Option.toArray).filter(isUnnamed),
       )
       // A model on this computer has the message itself to answer.
       const writer = (yield* unnamed).find(({ provider }) => provider !== 'local')
