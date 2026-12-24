@@ -148,7 +148,9 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   }
   const now = new Date()
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12)
-  commit('Look up rates', `--date=@${Math.floor(yesterday.getTime() / 1000)} +0000`)
+  const then = `--date=@${Math.floor(yesterday.getTime() / 1000)} +0000`
+  for (let n = 1; n <= 9; n++) commit(`Try ${n}`, then)
+  commit('Look up rates', then)
   commit('Round to whole cents')
   await hearthside.app.close()
   await hearthside.launch({ PATH: gitHub.path })
@@ -184,6 +186,15 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   await sheet.getByRole('button', { name: 'Since' }).click()
   await expect(shop).toContainText('Look up rates')
   await expect(shop).toContainText('Round to whole cents')
+  // Only the list scrolls, not the title above it too.
+  await hearthside.app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setMinimumSize(0, 0)
+    BrowserWindow.getAllWindows()[0]?.setContentSize(1000, 240)
+  })
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(240)
+  const hidden = (it: Element) => it.scrollHeight - it.clientHeight
+  expect(await shop.locator('..').evaluate(hidden)).toBeGreaterThan(0)
+  expect(await sheet.evaluate(hidden)).toBe(0)
   await shop.getByRole('button', { name: 'Fix the till' }).click()
   await expect(sheet).toBeHidden()
   await expect(page.getByLabel('Message', { exact: true })).toBeVisible()

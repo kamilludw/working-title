@@ -165,7 +165,7 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
           <IconButton icon="arrowRight" label="The day after" disabled={isToday} onClick={() => go(1)} />
           <CopyButton label="Copy" text={markdown} />
         </header>
-        <div className="min-h-32 space-y-5 overflow-y-auto px-4 py-3">
+        <div className="relative min-h-32 space-y-5 overflow-y-auto px-4 py-3">
           {projects.map(({ id, name, tickets, used }) => (
             <section key={id} aria-label={name} className="space-y-2">
               <div className="flex items-baseline gap-2">
