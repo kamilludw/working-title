@@ -1,5 +1,6 @@
 import { chmodSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Locator } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const setUp = async (hearthside: Hearthside) => {
@@ -110,6 +111,22 @@ test('replace shows each match, however far into its line it is', async ({ heart
   await panel.getByLabel('Replace with').fill('count')
   await isWhole('del', 'quantity')
   await isWhole('ins', 'count')
+
+  // Spaces show, or the row would tell of another text than is written.
+  await panel.getByLabel('Replace with').fill('  ')
+  await expect(row).toContainText('thing.quantity   * 2')
+  const widthOf = (part: Locator) =>
+    part.evaluate((it) => {
+      const range = document.createRange()
+      range.selectNodeContents(it)
+      return range.getBoundingClientRect().width
+    })
+  const letter = (await widthOf(row.locator('del'))) / 'quantity'.length
+  expect((await widthOf(row.locator('ins'))) / letter).toBeCloseTo(2, 1)
+  expect((await widthOf(row.locator('ins + span'))) / letter).toBeCloseTo(' * 2)'.length, 1)
+  await panel.getByRole('textbox', { name: 'Search in files' }).fill(' * ')
+  await expect(row.locator('del')).toHaveText('*')
+  expect((await widthOf(row.locator('del'))) / letter).toBeCloseTo(3, 1)
 
   // A long match leaves room for what replaces it.
   await panel.getByRole('textbox', { name: 'Search in files' }).fill('quantity.*')
