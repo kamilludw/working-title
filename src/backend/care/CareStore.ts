@@ -1,4 +1,4 @@
-import { Effect, Schema, Stream, SubscriptionRef } from 'effect'
+import { Effect, Schema, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { ProjectId, ThreadId } from '../../shared/domain.ts'
 import type { Care } from '../../shared/rpc/care.ts'
@@ -37,6 +37,8 @@ export const makeCareStore = Effect.gen(function* () {
     commands: new Map(projects.map(({ checkCommand, id }) => [id, checkCommand])),
     rows: new Map(rows.map((row) => [row.threadId, row])),
   })
+  /** So that two changes of one thread never undo each other. */
+  const saving = yield* Semaphore.make(1)
   const of = (threadId: ThreadId): Row =>
     SubscriptionRef.getUnsafe(all).rows.get(threadId) ?? { threadId, fixingSince: null, pullRequest: null }
 
@@ -74,7 +76,7 @@ export const makeCareStore = Effect.gen(function* () {
         commands,
         rows: new Map(rows).set(threadId, row),
       }))
-    }),
+    }, saving.withPermit),
   }
 })
 export type CareStore = Effect.Success<typeof makeCareStore>

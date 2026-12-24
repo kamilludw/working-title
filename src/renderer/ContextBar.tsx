@@ -56,7 +56,7 @@ export const ContextBar = (props: {
         type="button"
         popoverTarget={id}
         aria-label="Context and tokens"
-        className="ml-auto flex items-center gap-2 rounded py-1 tabular-nums hover:text-text"
+        className="order-last ml-auto flex items-center gap-2 rounded py-1 tabular-nums hover:text-text"
         title={`${tokens(used)} of ${tokens(size)} tokens of context used`}
       >
         <Meter label="Context used" percent={percent} className="w-20" />

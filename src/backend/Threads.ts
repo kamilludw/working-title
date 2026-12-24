@@ -156,6 +156,8 @@ export class Threads extends Context.Service<
     ) => Effect.Effect<void, Rejected>
     /** Stops the agents in a worktree and keeps them out during `remove`. Fails when one is working. */
     readonly vacate: (worktree: string, remove: Effect.Effect<void, Rejected>) => Effect.Effect<void, Rejected>
+    /** Something else that needs a worktree, or any other folder. It is interrupted before the worktree goes. */
+    readonly workIn: <A, E>(path: string, work: Effect.Effect<A, E>) => Effect.Effect<A, E | Rejected>
     readonly renameThread: (id: ThreadId, title: string) => Effect.Effect<void, Rejected>
     readonly deleteThread: (id: ThreadId) => Effect.Effect<void, Rejected>
     /** What going back to before a message would do to the files. */
@@ -247,6 +249,8 @@ export class Threads extends Context.Service<
       const preparing = new Map<ThreadId, Deferred.Deferred<void, Rejected>>()
       /** Worktrees that are being removed. */
       const leaving = new Set<string>()
+      /** What `workIn` runs, and where. */
+      const guests = new Map<Fiber.Fiber<unknown, unknown>, string>()
       /** Accounts that are being signed in or removed, and what tells when that is over. */
       const held = new Map<AccountId, Deferred.Deferred<void>>()
       /** Every session until its agent has stopped, also of threads that are gone. */
@@ -1142,6 +1146,7 @@ export class Threads extends Context.Service<
             return yield* new Rejected({ message: 'A chat is still working in this worktree.' })
           leaving.add(path)
           yield* Effect.gen(function* () {
+            for (const [guest, folder] of [...guests]) if (folder === path) yield* Fiber.interrupt(guest)
             for (const { id } of inside) {
               const thread = live.get(id)
               if (thread) yield* drop(thread)
@@ -1150,6 +1155,16 @@ export class Threads extends Context.Service<
               if (inside.some(({ id }) => id === thread)) yield* Deferred.await(stopped)
             yield* remove
           }).pipe(Effect.ensuring(Effect.sync(() => leaving.delete(path))))
+        }),
+
+        workIn: Effect.fnUntraced(function* (path, work) {
+          if (leaving.has(path)) return yield* beingRemoved
+          const guest = yield* Effect.forkChild(work)
+          guests.set(guest, path)
+          return yield* Fiber.join(guest).pipe(
+            Effect.onInterrupt(() => Fiber.interrupt(guest)),
+            Effect.ensuring(Effect.sync(() => guests.delete(guest))),
+          )
         }),
 
         findProject,

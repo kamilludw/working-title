@@ -1,6 +1,8 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { Context, Effect, Layer } from 'effect'
 import { Rejected } from '../shared/rejected.ts'
+import { signalGroup } from './AgentProcesses.ts'
 import { LoginEnv } from './LoginEnv.ts'
 
 export interface Output {
@@ -24,7 +26,7 @@ const GRACE = 3_000
 
 /**
  * Runs the user's own command line tools, as their login shell would find them. Interrupting it stops the tool and
- * all it started.
+ * all it started, and waits until they are gone.
  */
 export class Exec extends Context.Service<
   Exec,
@@ -50,20 +52,21 @@ export class Exec extends Context.Service<
             const child: ChildProcess = spawn(command, args, { cwd, env: { ...env, ...extra }, detached: true })
             const output = { stdout: '', stderr: '' }
             let stopped = false
-            const stop = () => {
+            const stop = async () => {
               stopped = true
-              const kill = (signal: NodeJS.Signals) => {
-                try {
-                  if (child.pid !== undefined) process.kill(-child.pid, signal)
-                } catch {
-                  // It ended by itself.
-                }
-              }
-              kill('SIGTERM')
-              setTimeout(kill, GRACE, 'SIGKILL').unref()
               // A daemon it left behind may hold on to these.
               child.stdout?.destroy()
               child.stderr?.destroy()
+              const { pid } = child
+              if (pid === undefined || !signalGroup(pid, 'SIGTERM')) return
+              const isGoneWithin = async (time: number) => {
+                for (const end = performance.now() + time; performance.now() < end; await sleep(10))
+                  if (!signalGroup(pid, 0)) return true
+                return false
+              }
+              if (await isGoneWithin(GRACE)) return
+              signalGroup(pid, 'SIGKILL')
+              await isGoneWithin(1_000)
             }
             const timer = setTimeout(stop, timeout)
             const fail = (why: string) => {
@@ -74,7 +77,7 @@ export class Exec extends Context.Service<
               child[name]?.setEncoding('utf8').on('data', (text: string) => {
                 output[name] += text
                 onOutput?.(text)
-                if (output[name].length > MAX_OUTPUT) stop()
+                if (output[name].length > MAX_OUTPUT && !stopped) stop()
               })
             child.on('error', (error: NodeJS.ErrnoException) =>
               fail(
@@ -92,9 +95,9 @@ export class Exec extends Context.Service<
             // It may end without reading everything.
             child.stdin?.on('error', () => {})
             child.stdin?.end(input ?? '')
-            return Effect.sync(() => {
+            return Effect.promise(() => {
               clearTimeout(timer)
-              stop()
+              return stop()
             })
           })
         }),

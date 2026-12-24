@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { Exec, type ExecOptions } from '../src/backend/Exec.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 
@@ -38,6 +38,18 @@ describe('Exec', () => {
       const stubborn = sh('trap "" TERM; while :; do sleep 1; done', { timeout: 200 })
       assert.include((yield* Effect.flip(stubborn)).message, 'took too long')
       assert.isBelow(Date.now() - started, 9_000)
+    }).pipe(Effect.provide(Tools)),
+  )
+
+  it.live('is over when all it started is, once interrupted', () =>
+    Effect.gen(function* () {
+      const stubborn = `sh -c 'trap "" TERM; echo $$; while :; do sleep 0.1; done' & wait`
+      const pid = yield* Deferred.make<number>()
+      const onOutput = (text: string) => void Effect.runSync(Deferred.succeed(pid, Number(text)))
+      const running = yield* Effect.forkChild(sh(stubborn, { onOutput }))
+      const child = yield* Deferred.await(pid)
+      yield* Fiber.interrupt(running)
+      assert.throws(() => process.kill(child, 0))
     }).pipe(Effect.provide(Tools)),
   )
 })

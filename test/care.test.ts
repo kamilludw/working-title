@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
+import { Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { afterFailure } from '../src/backend/care/fixing.ts'
@@ -24,6 +24,7 @@ import {
   type ItemContent,
   ItemId,
   type ItemStatus,
+  type ThreadEvent,
   type ThreadId,
 } from '../src/shared/domain.ts'
 import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
@@ -408,6 +409,88 @@ describe('checks after a turn', () => {
       }),
     30_000,
   )
+
+  it.live(
+    'show only the end of a long output, and nothing after it is done',
+    () =>
+      Effect.gen(function* () {
+        const { care, newThread, projectId, quit, threads } = yield* (yield* setup).launch
+        const id = yield* newThread
+        yield* care.SetCheckCommand({ projectId, command: 'yes 0123456789 | head -c 4999995; echo end; exit 1' })
+        const events: Array<ThreadEvent> = []
+        const isFailed = (event: ThreadEvent) => event._tag === 'ItemUpserted' && event.item.status === 'failed'
+        const listening = yield* threads.watch(id).pipe(
+          Stream.tap((event) => Effect.sync(() => events.push(event))),
+          Stream.runDrain,
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* Effect.promise(() => setTimeout(30)).pipe(Effect.repeat({ until: () => events.some(isFailed) }))
+        // The next message comes after everything that the check still had to say.
+        yield* threads.sendTurn(id, 'hello')
+        yield* Effect.promise(() => setTimeout(30)).pipe(
+          Effect.repeat({ until: () => JSON.stringify(events.at(-1)).includes('cho: hello') }),
+        )
+        yield* Fiber.interrupt(listening)
+        const done = events.findIndex(isFailed)
+        const last = events[done]
+        assert(last?._tag === 'ItemUpserted' && last.item.content._tag === 'Check')
+        const { output } = last.item.content
+        assert.isTrue(output.endsWith('0123456789\nend\n'))
+        assert.isBelow(output.length, 300_000)
+        const late = events.slice(done).filter((event) => event._tag === 'ItemDelta' && event.itemId === last.item.id)
+        assert.strictEqual(late.length, 0)
+        yield* quit
+      }),
+    30_000,
+  )
+
+  it.live(
+    'are over before their worktree goes',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, launch } = yield* setup
+        const { care, lastly, projectId, quit, story, threads } = yield* launch
+        const path = join(folder, '..', 'shop-two')
+        git('worktree', 'add', '-qb', 'two', path)
+        const { id } = yield* threads.createThread(projectId, { path, base: 'basket' })
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* lastly(id, 'check running')
+        yield* threads.vacate(
+          path,
+          Effect.orDie(Effect.map(story(id), (all) => assert.deepStrictEqual(all, ['user', 'check interrupted']))),
+        )
+        yield* quit
+      }),
+    30_000,
+  )
+
+  it.live(
+    'don’t run a stranger’s code by themselves',
+    () =>
+      Effect.gen(function* () {
+        const { git, launch } = yield* setup
+        // As a pull request from a fork is checked out.
+        git('config', 'branch.basket.remote', 'origin')
+        git('config', 'branch.basket.merge', 'refs/pull/12/head')
+        const { care, lastly, newThread, projectId, quit, story, threads, until } = yield* launch
+        const id = yield* newThread
+        yield* care.SetCheckCommand({ projectId, command: 'true' })
+        yield* threads.sendTurn(id, 'write a.txt')
+        const note = 'From a fork: the check doesn’t run by itself.'
+        yield* lastly(id, note)
+        // Said once, and what comes next is checked again on a branch of the user's own.
+        yield* threads.sendTurn(id, 'write b.txt')
+        yield* until(threads.findThread(id), (thread) => thread.state._tag === 'Idle')
+        git('checkout', '-qb', 'own')
+        yield* threads.sendTurn(id, 'write c.txt')
+        yield* lastly(id, 'check completed')
+        assert.deepStrictEqual(yield* story(id), ['user', note, 'user', 'user', 'check completed'])
+        yield* quit
+      }),
+    30_000,
+  )
 })
 
 describe('a chat that looks after its pull request', () => {
@@ -431,6 +514,14 @@ describe('a chat that looks after its pull request', () => {
         assert.include(message.content.text, 'expected 2')
         const refused = yield* Effect.flip(first.care.LookAfter({ threadId: other, pullRequest: 12 }))
         assert.include(refused.message, 'already')
+        // One in the archive doesn't look, so it is in nobody's way.
+        const archived = yield* first.newThread
+        yield* first.threads.archive(id, true)
+        yield* first.care.LookAfter({ threadId: archived, pullRequest: 12 })
+        assert.isNull((yield* first.state).threads[id]?.pullRequest)
+        yield* first.care.LookAfter({ threadId: archived, pullRequest: null })
+        yield* first.threads.archive(id, false)
+        yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
         yield* first.idle(id)
         yield* first.quit
 
@@ -453,24 +544,34 @@ describe('a chat that looks after its pull request', () => {
     30_000,
   )
 
-  it.live(
+  it.effect(
     'waits while it is busy or has messages that wait, and tells when all is well',
     () =>
       Effect.gen(function* () {
         const { gitHub, launch } = yield* setup
         gitHub.set({ pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', 'SUCCESS')]) })] })
-        const { care, idle, lastly, newThread, quit, story, threads } = yield* launch
+        const { care, idle, lastly, newThread, quit, story, threads, until } = yield* launch
         const id = yield* newThread
         yield* threads.sendTurn(id, 'wait')
         yield* threads.queueMessage(id, { text: 'later', images: [] }, 'afterTurn')
         yield* care.LookAfter({ threadId: id, pullRequest: 12 })
         yield* threads.interrupt(id)
         yield* idle(id)
-        yield* Effect.sleep('100 millis')
-        assert.deepStrictEqual(gitHub.calls(), [])
+        // Another chat, which is free, shows that there was time to look.
+        yield* care.LookAfter({ threadId: yield* newThread, pullRequest: 13 })
+        const looksAt = (number: number) => gitHub.calls().filter(({ input }) => input.includes(`"number":${number}`))
+        for (const times of [1, 2]) {
+          yield* until(
+            Effect.sync(() => looksAt(13).length),
+            (looks) => looks >= times,
+          )
+          yield* TestClock.adjust('5 minutes')
+        }
+        assert.deepStrictEqual(looksAt(12), [])
         const [queued] = (yield* threads.findThread(id)).queue
         assert(queued)
         yield* threads.unqueueMessage(id, queued.id)
+        yield* TestClock.adjust('2 seconds')
         assert.deepStrictEqual(yield* lastly(id, 'all checks passed'), [
           'user',
           'Pull request #12: all checks passed and nothing is open.',
