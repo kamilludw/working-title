@@ -1,5 +1,6 @@
 import { constants } from 'node:fs'
 import { access, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { delimiter, dirname, extname, join } from 'node:path'
 import { Effect } from 'effect'
 import { Exec } from '../Exec.ts'
@@ -26,6 +27,14 @@ const LANGUAGES: Readonly<Record<string, string>> = {
   '.tfvars': 'terraform-vars',
   '.kt': 'kotlin',
   '.kts': 'kotlin',
+}
+/** Those whose server is seldom a project's own, with a file name that has it. */
+const INSTALLED: Readonly<Record<string, string>> = {
+  Python: 'a.py',
+  Go: 'a.go',
+  Rust: 'a.rs',
+  Terraform: 'a.tf',
+  Kotlin: 'a.kt',
 }
 export const languageOf = (path: string) => LANGUAGES[extname(path).toLowerCase()] ?? null
 
@@ -88,8 +97,17 @@ const KNOWN: ReadonlyArray<{
   { languages: ['go'], candidates: [{ name: 'gopls', command: 'gopls', args: [] }] },
   {
     languages: ['rust'],
-    // Rustup would install the toolchain that a project asks for.
-    candidates: [{ name: 'rust-analyzer', command: 'rust-analyzer', args: [], env: { RUSTUP_AUTO_INSTALL: '0' } }],
+    candidates: [
+      {
+        name: 'rust-analyzer',
+        command: 'rust-analyzer',
+        args: [],
+        // Rustup has one that only says it isn't installed.
+        version: /^rust-analyzer /,
+        // Or it would install the toolchain that a project asks for.
+        env: { RUSTUP_AUTO_INSTALL: '0' },
+      },
+    ],
   },
   {
     languages: ['terraform', 'terraform-vars'],
@@ -135,8 +153,8 @@ export const findServers = Effect.fn('language.find')(function* (
     if (!(yield* Effect.promise(() => isExecutable(file)))) return false
     // Asking takes a moment, for every file that is shown.
     if (!candidate.version || isRunning(file)) return true
-    const { version } = candidate
-    return yield* exec.run(file, ['--version'], { cwd: root, timeout: 10_000 }).pipe(
+    const { env, version } = candidate
+    return yield* exec.run(file, ['--version'], { cwd: root, timeout: 10_000, ...(env && { env }) }).pipe(
       Effect.map(({ stdout }) => version.test(stdout)),
       Effect.orElseSucceed(() => false),
     )
@@ -157,4 +175,22 @@ export const findServers = Effect.fn('language.find')(function* (
     }
   }
   return found
+})
+
+/** What the user has installed for each language, and what the app looks for. */
+export const installedServers = Effect.fn('language.installed')(function* () {
+  return yield* Effect.forEach(
+    Object.entries(INSTALLED),
+    ([name, file]) =>
+      Effect.map(
+        findServers(homedir(), file, () => false),
+        (found) => ({
+          name,
+          server: found[0]?.name ?? null,
+          wanted:
+            KNOWN.find(({ languages }) => languages.includes(languageOf(file) ?? ''))?.candidates[0]?.command ?? '',
+        }),
+      ),
+    { concurrency: 'unbounded' },
+  )
 })

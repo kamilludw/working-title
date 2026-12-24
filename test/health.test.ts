@@ -112,6 +112,10 @@ const healthy: Health = {
   git: { _tag: 'Found', path: '/usr/bin/git', version: '2.50.0' },
   gh: { _tag: 'Missing', install: 'Install gh.' },
   gitHub: null,
+  languages: [
+    { name: 'Python', server: null, wanted: 'basedpyright-langserver' },
+    { name: 'Go', server: 'gopls', wanted: 'gopls' },
+  ],
   shell: '/bin/zsh',
   database: 1_500_000,
   images: 0,
@@ -130,6 +134,7 @@ describe('health', () => {
         'Codex: 0.1.0 · /opt/codex (Too old. Update it to 0.2.0 or newer.)',
         'git: 2.50.0 · /usr/bin/git',
         'gh: Not found (Install gh.)',
+        'Language servers: Python: no basedpyright-langserver · Go: gopls',
         'Login shell: /bin/zsh',
         'Database: 1.5 MB',
         'Images: 0 KB',

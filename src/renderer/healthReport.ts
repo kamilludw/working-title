@@ -46,6 +46,11 @@ export const healthRows = (health: Health): ReadonlyArray<HealthRow> => {
     ofTool('git', health.git),
     ofTool('gh', health.gh),
     ...(health.gitHub === null ? [] : [{ name: 'GitHub', ...GITHUB[health.gitHub] }]),
+    {
+      name: 'Language servers',
+      value: health.languages.map(({ name, server, wanted }) => `${name}: ${server ?? `no ${wanted}`}`).join(' · '),
+      advice: null,
+    },
     { name: 'Login shell', value: health.shell, advice: null },
     { name: 'Database', value: sizeOf(health.database), advice: null },
     { name: 'Images', value: sizeOf(health.images), advice: null },

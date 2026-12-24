@@ -239,6 +239,16 @@ describe('finding servers', () => {
       assert.deepStrictEqual(yield* names('README.md', path), [])
     }),
   )
+  it.effect('no rust-analyzer that is only rustup’s word for one, which must not install it either', () =>
+    Effect.gen(function* () {
+      const path = [join(home, 'bin'), '/usr/bin', '/bin'].join(delimiter)
+      const answer = (line: string) => script(join(home, 'bin/rust-analyzer'), line)
+      answer('echo "error: Unknown binary \'rust-analyzer\' in official toolchain" >&2; exit 1')
+      assert.deepStrictEqual(yield* names('main.rs', path), [])
+      answer('[ "$RUSTUP_AUTO_INSTALL" = 0 ] && echo rust-analyzer 1.95.0')
+      assert.deepStrictEqual(yield* names('main.rs', path), ['~/bin/rust-analyzer'])
+    }),
+  )
   it('looks no further up than the folder', () => {
     assert.deepStrictEqual(toolFolders('/code/shop', 'web/src/a.ts'), [
       '/code/shop/web/src/node_modules/.bin',
