@@ -1,6 +1,8 @@
 import { useAtomValue } from '@effect/atom-react'
+import { memo, useMemo } from 'react'
 import Markdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { blocksOf } from './blocks.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { Diagram } from './Diagram.tsx'
 import { FileLink, InLink } from './files/FileLink.tsx'
@@ -49,16 +51,30 @@ const components: Components = {
   },
 }
 
+/** Parsed again only when its own text changes. */
+const Block = memo(Markdown)
+
 /** What somebody else wrote, as Markdown. */
 export const Prose = (props: { readonly text: string; readonly plugins?: NonNullable<Options['remarkPlugins']> }) => {
   const addresses = useAtomValue(ticketAddressesAtom)
   const address = addresses[useAtomValue(placeAtom)?.projectId ?? '']
-  const own: Options['remarkPlugins'] = address === undefined ? [] : [[linkTickets, address]]
+  const all = useMemo(
+    (): Options['remarkPlugins'] => [
+      ...plugins,
+      ...(props.plugins ?? []),
+      ...(address === undefined ? [] : [[linkTickets, address] as [typeof linkTickets, string]]),
+    ],
+    [props.plugins, address],
+  )
+  // Other plugins may need the whole text, and that one doesn't grow.
+  const blocks = props.plugins ? [props.text] : blocksOf(props.text)
   return (
     <div className="prose">
-      <Markdown remarkPlugins={[...plugins, ...(props.plugins ?? []), ...own]} components={components}>
-        {props.text}
-      </Markdown>
+      {blocks.map((block, at) => (
+        <Block key={at} remarkPlugins={all} components={components}>
+          {block}
+        </Block>
+      ))}
     </div>
   )
 }
