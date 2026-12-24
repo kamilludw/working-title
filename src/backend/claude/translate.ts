@@ -93,6 +93,8 @@ const toolName = (name: string, input: Readonly<Record<string, unknown>>) => {
 /** The tools that the app shows in a way of its own. */
 const ASK = 'AskUserQuestion'
 const PROPOSE = 'ExitPlanMode'
+/** Claude loads most of its own tools only when it needs them. That says nothing about the work. */
+const FIND_TOOL = 'ToolSearch'
 
 const contentOf = (name: string, raw: unknown): ItemContent => {
   const command = name === 'Bash' ? bashInput(raw) : null
@@ -225,8 +227,8 @@ export const makeConversation = (
   const failedServers = new Set<string>()
   const tools = new Map<string, ItemContent>()
   const plan = makePlan()
-  /** Calls that change the plan. They are only shown by themselves when they fail. */
-  const planning = new Map<string, { readonly name: string; readonly input: unknown }>()
+  /** Calls that change the plan, or only look for a tool. They are only shown by themselves when they fail. */
+  const quiet = new Map<string, { readonly name: string; readonly input: unknown }>()
   /** The plan as shown for this turn. */
   let planId: string | null = null
   /** Background subagents and workflows that are still working. */
@@ -259,7 +261,7 @@ export const makeConversation = (
     failure = null
     error = undefined
     tools.clear()
-    planning.clear()
+    quiet.clear()
     reporting.clear()
     declined.clear()
     return [end]
@@ -335,8 +337,8 @@ export const makeConversation = (
           const content = contentOf(part.name, part.input)
           if (content._tag === 'FileChange' && content.changes.every(({ path }) => isInside(plansDir, path))) return []
           tools.set(part.id, content)
-          if (isPlanTool(part.name)) {
-            planning.set(part.id, part)
+          if (isPlanTool(part.name) || part.name === FIND_TOOL) {
+            quiet.set(part.id, part)
             return []
           }
           return [updated(part.id, 'running', content)]
@@ -352,7 +354,7 @@ export const makeConversation = (
     if (message.type !== 'assistant') return []
     return message.message.content.flatMap((part) => {
       const subagent = tools.get(id)
-      if (part.type !== 'tool_use' || subagent?._tag !== 'Subagent') return []
+      if (part.type !== 'tool_use' || part.name === FIND_TOOL || subagent?._tag !== 'Subagent') return []
       const next = withStep(subagent, contentOf(part.name, part.input))
       if (!next) return []
       tools.set(id, next)
@@ -367,7 +369,8 @@ export const makeConversation = (
       const tool = part.type === 'tool_result' ? tools.get(part.tool_use_id) : undefined
       // For background work this only says that it was started.
       if (part.type !== 'tool_result' || !tool || reporting.has(part.tool_use_id)) return []
-      const call = planning.get(part.tool_use_id)
+      const call = quiet.get(part.tool_use_id)
+      if (call?.name === FIND_TOOL && !part.is_error) return []
       if (call && !part.is_error && plan.read(call.name, call.input, message.tool_use_result)) {
         const steps = plan.steps()
         // Also when it is empty now: what was shown before must go.

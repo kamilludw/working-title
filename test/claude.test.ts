@@ -300,6 +300,17 @@ describe('Claude items', () => {
     ])
     expect(agent.at(-1)).toMatchObject({ status: 'completed', content: { result: 'Report' } })
   })
+  it('leaves out that Claude looks up its own tools, unless that fails', () => {
+    const search = toolUse('s', 'ToolSearch', { query: 'select:ExitPlanMode' })
+    expect(feed(running, search, toolResult('s', [{ type: 'tool_reference', tool_name: 'ExitPlanMode' }]))).toEqual([
+      { _tag: 'TurnStarted' },
+    ])
+    expect(items(feed(search, toolResult('s', 'It broke', { is_error: true })))).toMatchObject([
+      { status: 'failed', content: { name: 'ToolSearch select:ExitPlanMode', output: 'It broke' } },
+    ])
+    const inside = { ...search, parent_tool_use_id: 'a' } as SDKMessage
+    expect(items(feed(toolUse('a', 'Agent', { description: 'Look', prompt: 'p' }), inside))).toHaveLength(1)
+  })
   it('leaves out what an unknown subagent does, and image data', () => {
     expect(feed({ ...toolUse('t', 'Bash', { command: 'ls' }), parent_tool_use_id: 'a' } as SDKMessage)).toEqual([])
     const [, read] = items(
