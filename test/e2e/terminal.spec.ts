@@ -376,6 +376,11 @@ test('a shell that starts late leaves the keyboard where the user went', async (
   const message = page.getByLabel('Message', { exact: true })
   await page.keyboard.press('Meta+j')
   await expect(screen(hearthside)).toContainText('shop $')
+  // Here the app puts the focus there itself, which says nothing about later.
+  await hearthside.panel('Changes')
+  await message.click()
+  await page.getByRole('button', { name: 'Close Changes' }).click()
+  await expect(message).toBeFocused()
   await hearthside.beforeAnswers(async () => {
     await page.getByRole('button', { name: 'New terminal' }).click()
     await message.click()

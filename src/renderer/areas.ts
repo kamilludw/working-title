@@ -22,9 +22,12 @@ const last = new WeakMap<Element, HTMLElement>()
 let latest: { readonly area: HTMLElement; readonly target: HTMLElement; readonly top: number } | null = null
 /** How often the user did something. */
 let acts = 0
+/** Where the app itself put the focus, which is nobody's choice. Null once the user clicks or the focus moves on. */
+let kept: Element | null = null
 // Unit tests have no window.
 if (typeof window !== 'undefined') {
   document.addEventListener('focusin', ({ target }) => {
+    kept = null
     const area = target instanceof HTMLElement && target.closest<HTMLElement>('[data-area]')
     if (!area) return
     last.set(area, target)
@@ -32,6 +35,8 @@ if (typeof window !== 'undefined') {
   })
   // Before a shortcut that asks for the focus is heard.
   for (const event of ['keydown', 'pointerdown']) window.addEventListener(event, () => acts++, { capture: true })
+  // Also in the field that already has it.
+  window.addEventListener('pointerdown', () => (kept = null), { capture: true })
 }
 
 const startOf = (area: HTMLElement) => {
@@ -51,9 +56,6 @@ export const goToArea = (step: 1 | -1) => {
   const starts = others.flatMap((area) => startOf(area) ?? [])
   starts.at(step === 1 ? 0 : -1)?.focus()
 }
-
-/** Where the app itself put the focus last, which is nobody's choice. */
-let kept: Element | null = null
 
 /** Puts the focus back when what had it is gone: to `which` part, where there is one. */
 export const keepFocus = (which: string) => {
