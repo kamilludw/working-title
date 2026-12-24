@@ -3,7 +3,7 @@ import { Effect, Exit, Stream } from 'effect'
 import { Atom } from 'effect/reactivity'
 import { useCallback } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import type { ProjectCommand, TerminalId } from '../../shared/rpc/terminal.ts'
+import type { Command, TerminalId } from '../../shared/rpc/terminal.ts'
 import { Backend, type Call } from '../backend.ts'
 import { errorAtom, messageOf } from '../call.ts'
 import { terminalAtom, terminalTallAtom } from '../ui.ts'
@@ -62,13 +62,13 @@ export const useOpenTerminal = (place: Place) => {
   const setError = useAtomSet(errorAtom)
   const setTall = useAtomSet(terminalTallAtom)
   return useCallback(
-    async (command: ProjectCommand | null) => {
+    async (command: Command | null, focus: 'focus' | 'keepFocus' = 'focus') => {
       const exit = await run((client) =>
         client('OpenTerminal', { place, command, ...likelySize() }).pipe(
           Effect.tap((id) =>
             Effect.sync(() => {
               setActive(id)
-              setFocus(id)
+              if (focus === 'focus') setFocus(id)
               setOpen(true)
             }),
           ),

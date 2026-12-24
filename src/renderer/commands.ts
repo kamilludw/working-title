@@ -13,6 +13,26 @@ export interface AppCommand {
   readonly run: () => void
 }
 
+interface Shortcut extends Pick<AppCommand, 'id' | 'title'> {
+  readonly keys: string
+}
+interface Grouped extends Shortcut {
+  readonly group: string
+}
+const declared: Array<Grouped> = []
+/**
+ * Commands of a part that isn't always there, by id. The list of shortcuts knows them before that, so it needs no text
+ * of its own. `useAppCommands` still has to say what they do.
+ */
+export const declareCommands = <const Id extends string>(
+  group: string,
+  commands: Readonly<Record<Id, Omit<Shortcut, 'id'>>>,
+) => {
+  const all = Object.entries(commands).map(([id, command]) => ({ id, ...(command as Omit<Shortcut, 'id'>) }))
+  declared.push(...all.map((command) => ({ ...command, group })))
+  return Object.fromEntries(all.map((command) => [command.id, command])) as Record<Id, Shortcut>
+}
+
 const registered = new Set<{ current: ReadonlyArray<AppCommand> }>()
 
 /** Offers commands for as long as the component is shown. */
@@ -25,6 +45,32 @@ export const useAppCommands = (commands: ReadonlyArray<AppCommand>) => {
   }, [])
 }
 export const appCommands = () => [...registered].flatMap(({ current }) => current)
+
+/** `Chat 1` to `Chat 9` are one line. */
+const asRange = (shortcuts: ReadonlyArray<Grouped>) => {
+  const isNumbered = ({ keys, title }: Shortcut) => /\d$/.test(keys) && title.endsWith(` ${keys.at(-1)}`)
+  const [first, last] = [shortcuts.find(isNumbered), shortcuts.findLast(isNumbered)]
+  if (!first || !last || first === last) return shortcuts
+  const range = {
+    ...first,
+    title: `${first.title} to ${last.keys.at(-1)}`,
+    keys: `${first.keys}–${last.keys.at(-1)}`,
+  }
+  return shortcuts.flatMap((one) => (one === first ? [range] : isNumbered(one) ? [] : [one]))
+}
+
+/** Every shortcut of the app by where it belongs, also of parts that aren't on screen now. */
+export const shortcutGroups = (): ReadonlyArray<{
+  readonly name: string
+  readonly shortcuts: ReadonlyArray<Shortcut>
+}> => {
+  const known = new Set(declared.map(({ id }) => id))
+  const others = appCommands().flatMap(({ id, keys, title }) =>
+    keys === undefined || known.has(id) ? [] : [{ id, keys, title, group: 'App' }],
+  )
+  const groups = Map.groupBy([...asRange(others), ...declared], ({ group }) => group)
+  return [...groups].map(([name, shortcuts]) => ({ name, shortcuts }))
+}
 
 const ARROWS: Record<string, string> = { ArrowDown: '↓', ArrowUp: '↑' }
 const isMac = navigator.platform.startsWith('Mac')

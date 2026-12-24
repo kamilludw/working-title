@@ -2,10 +2,12 @@ import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
 import { scopeAtom } from './changes.ts'
-import { useAppCommands } from './commands.ts'
+import { declareCommands, useAppCommands } from './commands.ts'
 import { MatchList, SearchBox, SearchResults, walkResults } from './files/FileSearch.tsx'
 import { FileTree } from './files/FileTree.tsx'
 import { FileView } from './files/FileView.tsx'
+import { Replace, ReplaceOutcome } from './files/Replace.tsx'
+import { replacingAtom } from './files/replacing.ts'
 import { browsingAtom, folderAtom, previewAtom, queryAtom, tabsAtom, unsavedAtom } from './files/state.ts'
 import { nameOf, parentOf, show } from './files/tabs.ts'
 import { type Buffers, useBuffers } from './files/useBuffers.ts'
@@ -14,6 +16,9 @@ import { IconButton } from './Icon.tsx'
 import { OpenDocuments } from './language/OpenDocuments.tsx'
 import { foundAtom } from './language/state.ts'
 import { panelAtom } from './ui.ts'
+
+// Not ⌘W, which is the window's.
+const COMMANDS = declareCommands('Files', { 'close-file': { title: 'Close file', keys: '⌘⌥W' } })
 
 const Tab = (props: {
   readonly file: string
@@ -112,10 +117,7 @@ const OpenFiles = ({ buffers, place }: { readonly place: Place; readonly buffers
   const [{ open, shown, recent }, setTabs] = useAtom(tabsAtom(folder))
   useAppCommands([
     {
-      id: 'close-file',
-      title: 'Close file',
-      // Not ⌘W, which is the window's.
-      keys: '⌘⌥W',
+      ...COMMANDS['close-file'],
       run: () => shown !== null && void buffers.close(shown),
     },
   ])
@@ -156,6 +158,7 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const { shown } = useAtomValue(tabsAtom(folder))
   const browsing = useAtomValue(browsingAtom)
   const query = useAtomValue(queryAtom)
+  const replacing = useAtomValue(replacingAtom)
   const buffers = useBuffers(place)
   const [found, setFound] = useAtom(foundAtom(folder))
   // Whoever types a search wants to see that.
@@ -176,6 +179,7 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
             {shown !== null && <TreeToggle />}
             <SearchBox />
           </div>
+          <ReplaceOutcome place={place} buffers={buffers} />
           {found ? (
             <section aria-label="Found" className="min-h-0 flex-1 overflow-y-auto pb-2 text-xs">
               <div className="flex items-center pr-2 pl-3">
@@ -188,6 +192,8 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
             </section>
           ) : query === '' ? (
             <FileTree key={folder} place={place} shown={shown} buffers={buffers} />
+          ) : replacing ? (
+            <Replace place={place} buffers={buffers} />
           ) : (
             <SearchResults place={place} />
           )}

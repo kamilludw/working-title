@@ -16,8 +16,29 @@ export const ProjectCommand = Schema.Struct({
 })
 export type ProjectCommand = typeof ProjectCommand.Type
 
-export const isSameCommand = (a: ProjectCommand, b: ProjectCommand) =>
-  a.kind === b.kind && a.name === b.name && a.folder === b.folder
+/** The parts of a test's name that are known. Between them is what only running it tells. */
+export const TestName = Schema.Array(Schema.String)
+export type TestName = typeof TestName.Type
+/** Tests of one file. */
+export const TestRun = Schema.Struct({
+  kind: Schema.Literal('test'),
+  path: Schema.String,
+  tests: Schema.Union([
+    /** `names`: of those that aren't in a group. */
+    Schema.TaggedStruct('All', { names: Schema.Array(TestName) }),
+    /** One test, or all in a group. `names`: from the outermost group to itself. */
+    Schema.TaggedStruct('One', { names: Schema.Array(TestName), isGroup: Schema.Boolean }),
+  ]),
+})
+export type TestRun = typeof TestRun.Type
+
+export const Command = Schema.Union([ProjectCommand, TestRun])
+export type Command = typeof Command.Type
+
+export const isSameCommand = (a: Command, b: Command) => {
+  if (a.kind === 'test' || b.kind === 'test') return JSON.stringify(a) === JSON.stringify(b)
+  return a.kind === b.kind && a.name === b.name && a.folder === b.folder
+}
 
 export const Terminal = Schema.Struct({
   id: TerminalId,
@@ -25,7 +46,7 @@ export const Terminal = Schema.Struct({
   /** The running program, or the folder while there is none. */
   name: Schema.String,
   /** Null for a shell. */
-  command: Schema.NullOr(ProjectCommand),
+  command: Schema.NullOr(Command),
   state: Schema.Union([Schema.TaggedStruct('Running', {}), Schema.TaggedStruct('Ended', { code: Schema.Number })]),
 })
 export type Terminal = typeof Terminal.Type
@@ -65,7 +86,7 @@ export const TerminalRpc = RpcGroup.make(
   Rpc.make('WatchTerminals', { success: Schema.Array(Terminal), stream: true }),
   /** A shell, or a command. One that is running already is not started again. */
   Rpc.make('OpenTerminal', {
-    payload: { place: Place, command: Schema.NullOr(ProjectCommand), ...Size },
+    payload: { place: Place, command: Schema.NullOr(Command), ...Size },
     success: TerminalId,
     error: Rejected,
   }),

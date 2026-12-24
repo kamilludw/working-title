@@ -1,13 +1,13 @@
 import { setDiagnostics } from '@codemirror/lint'
 import { EditorView } from '@codemirror/view'
-import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { Backend } from '../backend.ts'
 import { errorAtom, messageOf } from '../call.ts'
-import { useAppCommands } from '../commands.ts'
+import { declareCommands, useAppCommands } from '../commands.ts'
 import { loadLanguage } from '../editor.ts'
 import { blamingAtom, useShowCommit } from '../history.ts'
 import { openDocuments } from '../language/documents.ts'
@@ -16,19 +16,36 @@ import { LanguageBar } from '../language/LanguageBar.tsx'
 import { useActions } from '../language/useActions.ts'
 import { useProse } from '../language/useProse.tsx'
 import { Prose } from '../Prose.tsx'
+import { testGutter } from '../tests/gutter.ts'
+import { allTests, isTestFile, testAt } from '../tests/testsIn.ts'
+import { useRunTests } from '../tests/useRunTests.ts'
 import { type Blaming, commitAt, withBlame } from './blame.ts'
-import { baseOf, withHelp, withLanguage } from './buffer.ts'
+import { baseOf, textOf, withHelp, withLanguage, withWrap } from './buffer.ts'
+import { stepChange, toggleChange, withCommitted } from './changeMarks.ts'
 import { LinkBase } from './FileLink.tsx'
-import { bufferAtom, folderAtom, goToAtom, isOpenAtom, previewAtom, theirsAtom } from './state.ts'
+import { bufferAtom, folderAtom, goToAtom, isOpenAtom, kindOfText, previewAtom, theirsAtom, wrapAtom } from './state.ts'
 import { nameOf, parentOf } from './tabs.ts'
 import { type Buffers, views } from './useBuffers.ts'
+
+const COMMANDS = declareCommands('Files', {
+  'save-file': { title: 'Save file', keys: '⌘S' },
+  'next-change': { title: 'Next change', keys: '⌥F5' },
+  'previous-change': { title: 'Previous change', keys: '⇧⌥F5' },
+  'wrap-lines': { title: 'Word wrap', keys: '⌥Z' },
+  'run-file-tests': { title: 'Run this file’s tests', keys: '⌘⌥T' },
+})
 
 /** Where each file was scrolled to when it was last on screen. */
 const scrolled = new Map<string, ReturnType<EditorView['scrollSnapshot']>>()
 
 /** The editor of an open file. Its text lives in the file's buffer, so that nothing is lost when this goes away. */
-const CodeEditor = (props: { readonly file: string; readonly onDefinition: (at: number) => void }) => {
-  const { file, onDefinition } = props
+const CodeEditor = (props: {
+  readonly file: string
+  readonly path: string
+  readonly place: Place
+  readonly onDefinition: (at: number) => void
+}) => {
+  const { file, onDefinition, path, place } = props
   const parent = useRef<HTMLDivElement>(null)
   const buffer = useAtomValue(bufferAtom(file))
   const setBuffer = useAtomSet(bufferAtom(file))
@@ -37,6 +54,9 @@ const CodeEditor = (props: { readonly file: string; readonly onDefinition: (at: 
   const first = useRef(buffer)
   first.current = buffer
   const { prose, showProse } = useProse(useCallback(() => views.get(file), [file]))
+  const runTests = useRunTests(place)
+  const [wraps, setWraps] = useAtom(wrapAtom)
+  const kind = kindOfText(path)
 
   useLayoutEffect(() => {
     if (!parent.current || !first.current) return
@@ -52,7 +72,8 @@ const CodeEditor = (props: { readonly file: string; readonly onDefinition: (at: 
     })
     views.set(file, view)
     // What was known before may be about another text by now.
-    view.dispatch(withHelp(languageHelp(file, { showProse, goToDefinition: onDefinition })))
+    const help = languageHelp(file, { showProse, goToDefinition: onDefinition })
+    view.dispatch(withHelp([help, testGutter(path, runTests)]))
     view.dispatch(setDiagnostics(view.state, []))
     openDocuments.get(file)?.shown()
     void loadLanguage(file).then(
@@ -65,7 +86,10 @@ const CodeEditor = (props: { readonly file: string; readonly onDefinition: (at: 
       views.delete(file)
       view.destroy()
     }
-  }, [file, setBuffer, showProse, onDefinition])
+  }, [file, path, setBuffer, showProse, onDefinition, runTests])
+  useLayoutEffect(() => {
+    views.get(file)?.dispatch(withWrap(wraps[kind]))
+  }, [file, wraps, kind])
 
   useEffect(() => {
     const view = views.get(file)
@@ -79,12 +103,56 @@ const CodeEditor = (props: { readonly file: string; readonly onDefinition: (at: 
     view.focus()
   }, [file, goTo, setGoTo])
 
+  const inView = (work: (view: EditorView) => unknown) => () => {
+    const view = views.get(file)
+    if (view) work(view)
+  }
+  useAppCommands([
+    { ...COMMANDS['next-change'], run: inView((view) => stepChange(view, 1)) },
+    { ...COMMANDS['previous-change'], run: inView((view) => stepChange(view, -1)) },
+    { id: 'show-change', title: 'Show what this line was before', run: inView(toggleChange) },
+    { ...COMMANDS['wrap-lines'], run: () => setWraps({ ...wraps, [kind]: !wraps[kind] }) },
+    ...(isTestFile(path)
+      ? [
+          { ...COMMANDS['run-file-tests'], run: inView(({ state }) => runTests(allTests(state, path))) },
+          {
+            id: 'run-test',
+            title: 'Run the test at the cursor',
+            run: inView(({ state }) => {
+              const found = testAt(state, path)
+              if (found) void runTests(found)
+            }),
+          },
+        ]
+      : []),
+  ])
+
   return (
     <>
       <div ref={parent} className="min-h-0 flex-1" />
       {prose}
     </>
   )
+}
+
+/** Keeps the marks of an open file about the last commit, whoever makes that. */
+const Committed = ({ file, path, place }: { readonly file: string; readonly path: string; readonly place: Place }) => {
+  const result = useAtomValue(
+    useMemo(
+      () =>
+        Backend.runtime.atom(
+          Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchCommitted', { place, path })))),
+        ),
+      [place, path],
+    ),
+  )
+  useEffect(() => {
+    // Until it is known, what was there before is less wrong.
+    if (AsyncResult.isInitial(result)) return
+    const text = AsyncResult.isSuccess(result) ? result.value : null
+    views.get(file)?.dispatch(withCommitted(text === null ? null : textOf(text)))
+  }, [file, result])
+  return null
 }
 
 /** Keeps who changed each line next to an open file, for as long as this is shown. */
@@ -182,7 +250,7 @@ export const FileView = (props: { readonly place: Place; readonly path: string; 
   useEffect(() => {
     if (content) buffers.read(path, content)
   }, [content, buffers, path])
-  useAppCommands([{ id: 'save-file', title: 'Save file', keys: '⌘S', run: () => void buffers.save(path) }])
+  useAppCommands([{ ...COMMANDS['save-file'], run: () => void buffers.save(path) }])
 
   const actions = useActions(place, path, buffers)
 
@@ -205,8 +273,9 @@ export const FileView = (props: { readonly place: Place; readonly path: string; 
           <Preview file={file} path={path} />
         ) : (
           <>
-            <CodeEditor key={file} file={file} onDefinition={actions.goToDefinition} />
+            <CodeEditor key={file} file={file} path={path} place={place} onDefinition={actions.goToDefinition} />
             {/* After the editor, which has to be there first. */}
+            <Committed key={`committed ${file}`} file={file} path={path} place={place} />
             {blaming && <Blame key={`blame ${file}`} file={file} path={path} place={place} />}
             <LanguageBar place={place} path={path} actions={actions} />
           </>

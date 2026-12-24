@@ -8,8 +8,8 @@ import * as pty from 'node-pty'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import {
+  type Command,
   isSameCommand,
-  type ProjectCommand,
   type Terminal,
   type TerminalEvent,
   TerminalId,
@@ -21,6 +21,7 @@ import { makeOutputLog, type Reader } from './outputLog.ts'
 import { endTerminal, folderOfProcess, isInForeground } from './processes.ts'
 import { commandLine, hasCommand, isInstalled, packageCommands, rootCommands } from './projectCommands.ts'
 import { serversOf } from './servers.ts'
+import { testLine } from './testRuns.ts'
 
 /** How much of each terminal's output is kept, in characters. */
 const REMEMBERED = 2 * 1024 * 1024
@@ -51,7 +52,7 @@ export const terminalEnv = (env: Env): Env => ({
 interface Open {
   readonly id: TerminalId
   readonly place: Place
-  readonly command: ProjectCommand | null
+  readonly command: Command | null
   readonly process: pty.IPty
   readonly log: ReturnType<typeof makeOutputLog>
   readonly readers: Set<{ readonly reader: Reader; readonly news: Latch.Latch }>
@@ -68,7 +69,11 @@ type Id = { readonly terminalId: TerminalId }
 type Size = { readonly cols: number; readonly rows: number }
 
 const nameOfFolder = (folder: string) => (folder === homedir() ? '~' : basename(folder) || folder)
-const nameOfCommand = ({ folder, name }: ProjectCommand) => (folder === '' ? name : `${basename(folder)} ${name}`)
+const nameOfCommand = (command: Command) => {
+  if (command.kind !== 'test')
+    return command.folder === '' ? command.name : `${basename(command.folder)} ${command.name}`
+  return command.tests._tag === 'One' ? (command.tests.names.at(-1)?.join('…') ?? '') : basename(command.path)
+}
 const isSamePlace = (a: Place, b: Place) => a.projectId === b.projectId && a.threadId === b.threadId
 
 /** The file in `root` that a program running in `folder` means by `path`, relative to `root`. Null when there is none. */
@@ -179,11 +184,19 @@ export const terminalHandlers = Effect.gen(function* () {
 
   const start = Effect.fnUntraced(function* (
     of: Pick<Terminal, 'place' | 'command'>,
-    { args, cwd, file }: { readonly file: string; readonly args: Array<string>; readonly cwd: string },
+    line: { readonly file: string; readonly args: Array<string>; readonly cwd: string; readonly env?: Env },
     size: { readonly cols: number; readonly rows: number },
   ) {
+    const { args, cwd, file } = line
     const process = yield* Effect.try({
-      try: () => pty.spawn(file, args, { name: 'xterm-256color', cwd, env, cols: size.cols, rows: size.rows }),
+      try: () =>
+        pty.spawn(file, args, {
+          name: 'xterm-256color',
+          cwd,
+          env: { ...env, ...line.env },
+          cols: size.cols,
+          rows: size.rows,
+        }),
       catch: () => new Rejected({ message: `${file} could not be started.` }),
     })
     const terminal: Open = {
@@ -227,16 +240,20 @@ export const terminalHandlers = Effect.gen(function* () {
     return terminal.id
   })
   const openCommand = Effect.fnUntraced(
-    function* (place: Place, root: string, command: ProjectCommand, size: Size) {
-      const earlier = SubscriptionRef.getUnsafe(list).find(
-        (one) => one.command && isSameCommand(one.command, command) && isSamePlace(one.place, place),
-      )
+    function* (place: Place, root: string, command: Command, size: Size) {
+      const here = SubscriptionRef.getUnsafe(list).filter((one) => isSamePlace(one.place, place))
+      const earlier =
+        here.find((one) => one.command && isSameCommand(one.command, command)) ??
+        // Trying one test after the other must not leave a tab for each.
+        (command.kind === 'test'
+          ? here.find((one) => one.command?.kind === 'test' && one.state._tag === 'Ended')
+          : undefined)
       if (earlier?.state._tag === 'Running') return earlier.id
-      if (!(yield* hasCommand(root, command)))
+      if (command.kind !== 'test' && !(yield* hasCommand(root, command)))
         return yield* new Rejected({ message: `${command.name} is no longer in this project.` })
-      const line = yield* commandLine(root, command)
+      const line = yield* command.kind === 'test' ? testLine(root, command) : commandLine(root, command)
       if (!(yield* isInstalled(line.file, env.PATH ?? '')))
-        return yield* new Rejected({ message: `${line.file} is not installed.` })
+        return yield* new Rejected({ message: `${basename(line.file)} is not installed.` })
       const terminal = yield* start({ place, command }, line, size)
       yield* SubscriptionRef.update(list, (all) =>
         // In the tab of the earlier run, if that is still there.
@@ -259,7 +276,7 @@ export const terminalHandlers = Effect.gen(function* () {
       command,
       place,
       ...size
-    }: Size & { readonly place: Place; readonly command: ProjectCommand | null }) {
+    }: Size & { readonly place: Place; readonly command: Command | null }) {
       const root = yield* threads.folderOf(place)
       if (!statSync(root, { throwIfNoEntry: false })?.isDirectory())
         return yield* new Rejected({ message: `${root} is not there any more.` })

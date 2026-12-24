@@ -3,9 +3,10 @@ import { Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { Place, ThreadId } from '../shared/domain.ts'
-import type { Terminal, TerminalId } from '../shared/rpc/terminal.ts'
+import type { Command, Terminal, TerminalId } from '../shared/rpc/terminal.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { useOpenPreview } from './preview/state.ts'
+import { addToDraft } from './review.ts'
 import {
   activeAtom,
   commandsOpenAtom,
@@ -15,7 +16,7 @@ import {
   useRun,
   useToggleTerminal,
 } from './terminal/state.ts'
-import { inCodeBlock } from './terminal/text.ts'
+import { failureAsText, inCodeBlock } from './terminal/text.ts'
 import { type TerminalView, viewOf } from './terminal/view.ts'
 import { draftAtom, terminalTallAtom } from './ui.ts'
 
@@ -38,13 +39,24 @@ const State = ({ command, state }: Terminal) => {
   )
 }
 
+/** Puts text for the agent in the message box, and shows that. */
+const useSend = (threadId: ThreadId) => {
+  const setDraft = useAtomSet(draftAtom(threadId))
+  const setTall = useAtomSet(terminalTallAtom)
+  return (text: string) => {
+    setDraft((draft) => addToDraft(draft, text))
+    setTall(false)
+    // The chat may have been hidden until now.
+    setTimeout(focusMessage)
+  }
+}
+
 const SendToChat = (props: {
   readonly threadId: ThreadId
   readonly view: TerminalView
   readonly selection: string
 }) => {
-  const setDraft = useAtomSet(draftAtom(props.threadId))
-  const setTall = useAtomSet(terminalTallAtom)
+  const send = useSend(props.threadId)
   return (
     <button
       type="button"
@@ -52,17 +64,35 @@ const SendToChat = (props: {
       // Keeps the selection.
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => {
-        setDraft((draft) => `${draft.trim() === '' ? '' : `${draft.trimEnd()}\n\n`}${inCodeBlock(props.selection)}`)
+        send(inCodeBlock(props.selection))
         props.view.clearSelection()
-        setTall(false)
-        // The chat may have been hidden until now.
-        setTimeout(focusMessage)
       }}
     >
       Send to chat
     </button>
   )
 }
+
+const SendFailure = (props: { readonly threadId: ThreadId; readonly name: string; readonly view: TerminalView }) => {
+  const send = useSend(props.threadId)
+  return (
+    <button
+      type="button"
+      className="shrink-0 rounded px-1.5 py-1 text-xs text-muted hover:text-text"
+      onClick={() => send(failureAsText(props.name, props.view.output()))}
+    >
+      Send failure to chat
+    </button>
+  )
+}
+
+/** Where a command belongs, when its name doesn't say so. */
+const whereOf = (command: Command) => (command.kind === 'test' ? command.path : command.folder)
+/** For the agent, which has no tab to look at. */
+const describe = ({ command, name }: Terminal) =>
+  command?.kind !== 'test'
+    ? `\`${name}\``
+    : `${command.tests._tag === 'All' ? 'Tests' : `Test “${name}”`} in ${command.path}`
 
 const Screen = ({ threadId, view }: { readonly view: TerminalView; readonly threadId: ThreadId | null }) => {
   const container = useRef<HTMLDivElement>(null)
@@ -160,7 +190,7 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
                 role="tab"
                 aria-selected={terminal === active}
                 className="flex items-center gap-1.5 py-1 pl-2"
-                title={terminal.command?.folder || undefined}
+                title={(terminal.command && whereOf(terminal.command)) || undefined}
                 onClick={() => {
                   setActive(terminal.id)
                   setFocus(terminal.id)
@@ -177,6 +207,9 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
         <IconButton icon="play" label="Run a project command" onClick={() => setChoosing(true)} />
         {active?.command && active.state._tag === 'Ended' && (
           <IconButton icon="retry" label="Run again" onClick={() => void open(active.command)} />
+        )}
+        {active?.command && view && active.state._tag === 'Ended' && active.state.code !== 0 && place.threadId && (
+          <SendFailure threadId={place.threadId} name={describe(active)} view={view} />
         )}
         <span className="flex-1" />
         <IconButton

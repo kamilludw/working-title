@@ -58,6 +58,8 @@ const PATHS = {
   regex: 'M3.5 12h.01M10 3.5v7M7 5.2l6 3.6M13 5.2L7 8.8',
   search: 'M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.3 10.3l3.2 3.2',
   refresh: 'M13 8a5 5 0 11-1.5-3.6M13.2 1.9v2.9h-2.9',
+  /** One for the other. */
+  replace: 'M3 5h9.5M10 2.5L12.5 5 10 7.5M13 11H3.5M6 8.5L3.5 11 6 13.5',
   /** A bubble with a check in it. */
   review: 'M2 3h12v8.5H7.5L4.5 14v-2.5H2zM5.5 7.2l1.8 1.8 3.2-3.4',
   retry: 'M13 8a5 5 0 11-1.5-3.6L13.2 6M13.2 2.5V6H9.7',
@@ -78,6 +80,18 @@ const PATHS = {
   undo: 'M5.5 3L2.5 6l3 3M2.5 6H10a3.8 3.8 0 010 7.6H6',
 }
 export type IconName = keyof typeof PATHS
+
+const LINES = { fill: 'none', stroke: 'currentColor', 'stroke-width': '1.3', 'stroke-linecap': 'round' }
+/** For what isn't drawn by React, such as the editor's gutter. */
+export const drawIcon = (name: IconName) => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  const attributes = { ...LINES, 'stroke-linejoin': 'round', viewBox: '0 0 16 16', 'aria-hidden': 'true' }
+  for (const [key, value] of Object.entries(attributes)) svg.setAttribute(key, value)
+  path.setAttribute('d', PATHS[name])
+  svg.append(path)
+  return svg
+}
 
 export const Icon = ({ className = '', name }: { readonly name: IconName; readonly className?: string }) => (
   <svg

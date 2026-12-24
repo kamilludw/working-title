@@ -21,6 +21,8 @@ export interface TerminalView {
   readonly focus: () => void
   readonly selection: () => string
   readonly clearSelection: () => void
+  /** What it printed, as far as it can be scrolled back, without colours. */
+  readonly output: () => string
   /** Returns what stops that. */
   readonly onSelection: (listener: () => void) => () => void
 }
@@ -250,6 +252,17 @@ const makeView = (
     focus: () => terminal.focus(),
     selection: () => terminal.getSelection(),
     clearSelection: () => terminal.clearSelection(),
+    output: () => {
+      const buffer = terminal.buffer.normal
+      const lines: Array<string> = []
+      for (let row = 0; row < buffer.length; row++) {
+        const line = buffer.getLine(row)
+        const text = line?.translateToString(!buffer.getLine(row + 1)?.isWrapped) ?? ''
+        if (line?.isWrapped) lines.push((lines.pop() ?? '') + text)
+        else lines.push(text)
+      }
+      return lines.join('\n').trimEnd()
+    },
     onSelection: (listener) => {
       const listening = terminal.onSelectionChange(listener)
       return () => listening.dispose()

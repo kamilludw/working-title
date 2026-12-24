@@ -92,6 +92,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Picks up where you were | The open chat, its panels and unsent messages are back after a restart | No lost thoughts | |
 | Appearance | Settings → Appearance: light, dark or like the system, and the size of everything, also with ⌘+, ⌘- and ⌘0. The window opens where and as big as it was | Comfortable on every screen | Kept by the window itself, so it opens in the right colour at once |
 | Backup before an upgrade | Before a new version changes the database, it is copied to `data.db.<number>` next to it; the newest three stay | An upgrade can't cost you your chats | There is no way back from such a change; the copy is one file |
+| Keyboard shortcuts | ⌘⇧? lists every shortcut, the editor’s too | Learn them without a manual | Read from the commands themselves, so it is never out of date |
 
 ## Files
 
@@ -112,6 +113,10 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Go to definition, references | F12 or ⌘click opens where a name is defined, ⇧F12 lists where it is used. `@name` in ⌘P (or ⌘⇧O) finds symbols of the file, `#name` (or ⌘T) those of the project | Read code you, or an agent, wrote long ago | Packages open read-only. ⌥⌘click adds a cursor where ⌘click did |
 | Rename, format, quick fixes | F2 renames everywhere and lists what changed; ⇧⌥F formats the file; ⌘. offers fixes for the problem at the cursor | Safe small changes without an agent | Unsaved text is changed in the editor and stays unsaved. A file that changed meanwhile is never overwritten |
 | Language servers stay small | They start with the first file they are for, stop after 5 idle minutes, and only four run at once while others are idle. The bar says which run, and why one failed, with Restart | Dozens of worktrees on one laptop | The one unused for longest goes first; those of open files are never stopped |
+| Change marks | What was added, changed or removed since the last commit, next to the lines. Click for the old lines and Put back; ⌥F5 and ⇧⌥F5 go through them | See and undo your own steps while you type | Compared in the editor, so unsaved text counts; follows commits made elsewhere. Files that git ignores have none |
+| Replace in files | ⌘⇧H, with old and new for each match, `$1` for groups, and lines or files left out | One change everywhere | Unsaved text changes in the editor, the rest on disk. A file that changed since the search is left alone, and one Undo takes all of it back |
+| Run tests | An icon next to each test or group: Vitest, Jest, Playwright, node:test, pytest and Go. ⌘⌥T runs the file, ⌘⌥R the last one again | From a line to its result in one click | Found with the editor’s syntax tree; runs with the project’s own runner in the terminal. Saves the file first, and runs nothing without a click |
+| Folding and word wrap | Fold next to the line numbers, wrap with ⌥Z | Long files and long lines | Wrap is remembered, for prose and code apart |
 
 ## GitHub
 
@@ -137,6 +142,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Command tabs | A command's tab shows if it runs, succeeded or failed, and has Run again | See the result at a glance | A second run takes the same tab; one that still runs is shown instead of started twice |
 | Links | Web links open in the browser, those to this computer in the preview (with ⌘ in the browser too), and paths such as `src/app.ts:12` in the app | From an error to the line in a click | Only files that exist in the chat's folder become links |
 | Send to chat | A selection goes to the message box as a code block | Show the agent what you see | Nothing is sent until you do |
+| Send failure to chat | For a command that failed: the end of its output, marked as output | The agent sees what you see | You send it, after reading |
 
 ## Preview
 

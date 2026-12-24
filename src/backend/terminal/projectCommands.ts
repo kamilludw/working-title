@@ -1,5 +1,5 @@
 import { access, constants, readFile } from 'node:fs/promises'
-import { dirname, join, posix } from 'node:path'
+import { dirname, join, posix, resolve } from 'node:path'
 import { Effect, Option, Schema } from 'effect'
 import { isSameCommand, type ProjectCommand } from '../../shared/rpc/terminal.ts'
 import { tryGit } from '../git/git.ts'
@@ -111,9 +111,10 @@ export const commandLine = Effect.fnUntraced(function* (root: string, { folder, 
   return { file: yield* packageManager(root, folder), args: ['run', name], cwd: join(root, folder) }
 })
 
+/** Whether `file` can be run: a name that is on the `path`, or an absolute one. */
 export const isInstalled = (file: string, path: string) =>
   Effect.promise(() =>
-    Promise.any(path.split(':').map((folder) => access(join(folder, file), constants.X_OK))).then(
+    Promise.any(path.split(':').map((folder) => access(resolve(folder, file), constants.X_OK))).then(
       () => true,
       () => false,
     ),

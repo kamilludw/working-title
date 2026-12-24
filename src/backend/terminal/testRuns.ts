@@ -1,0 +1,199 @@
+import { access, readFile } from 'node:fs/promises'
+import { dirname, join, relative } from 'node:path'
+import { Effect } from 'effect'
+import { Rejected } from '../../shared/rejected.ts'
+import type { TestName, TestRun } from '../../shared/rpc/terminal.ts'
+import { toRead } from '../files/paths.ts'
+import type { Env } from '../LoginEnv.ts'
+
+/** What to start, and where. Arguments go to the program as they are: no shell reads them. */
+interface Line {
+  readonly file: string
+  readonly args: Array<string>
+  readonly cwd: string
+  readonly env?: Env
+}
+type Runner = 'vitest' | 'jest' | 'playwright' | 'node'
+
+const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false,
+  )
+const textOf = (path: string) => readFile(path, 'utf8').catch(() => null)
+
+/** The folders from that of `path` up to the root, which is `''`. */
+export const foldersUp = (path: string): ReadonlyArray<string> => {
+  const folders = path.split('/').slice(0, -1)
+  return [...folders.map((_, index) => folders.slice(0, folders.length - index).join('/')), '']
+}
+const firstOf = async <A>(folders: ReadonlyArray<string>, find: (folder: string) => Promise<A | null>) => {
+  for (const folder of folders) {
+    const found = await find(folder)
+    if (found !== null) return found
+  }
+  return null
+}
+const firstWith = (root: string, folders: ReadonlyArray<string>, names: ReadonlyArray<string>) =>
+  firstOf(folders, async (folder) => {
+    for (const name of names) if (await exists(join(root, folder, name))) return { folder, name }
+    return null
+  })
+
+const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
+/** A regular expression for a name. */
+const patternOf = (name: TestName) => name.map(escaped).join('.*')
+
+/** What a runner calls a test is all its names, one after the other. */
+export const nameFilter = (runner: Runner, names: ReadonlyArray<TestName>, isGroup: boolean) => {
+  // Vitest puts `>` between them since version 5.
+  const name = names.map(patternOf).join(runner === 'vitest' ? '( > | )' : ' ')
+  // Playwright has the project and the file in front of it, and tags after it.
+  if (runner === 'playwright') return `(^| )${name}${isGroup ? '( |$)' : '( @|$)'}`
+  return `^ ?${name}${isGroup ? '( |$)' : '$'}`
+}
+
+/** Whose tests a text has, by what it imports. */
+export const importedRunner = (text: string): Runner | null => {
+  const names = [...text.matchAll(/(?:\bfrom|\bimport|\brequire\()\s*['"]([^'"\n]+)['"]/g)].map(([, name = '']) => name)
+  if (names.some((name) => /(^|\/)vitest$/.test(name))) return 'vitest'
+  if (names.some((name) => name === '@playwright/test' || name === 'playwright/test')) return 'playwright'
+  if (names.includes('@jest/globals')) return 'jest'
+  return names.includes('node:test') ? 'node' : null
+}
+/** Fixtures are often in a file of their own, which the tests import instead of the runner. */
+const runnerNearby = async (file: string, text: string) => {
+  const nearby = [...text.matchAll(/\bfrom\s*['"](\.[^'"\n]+)['"]/g)].slice(0, 20)
+  for (const [, name = ''] of nearby)
+    for (const ending of ['', '.ts', '.js', '.tsx', '/index.ts', '/index.js']) {
+      const other = await textOf(join(dirname(file), name + ending))
+      const runner = other === null ? null : importedRunner(other)
+      if (runner) return runner
+    }
+  return null
+}
+
+const DEPENDENCIES = { vitest: 'vitest', jest: 'jest', playwright: '@playwright/test' }
+const KNOWN = Object.entries(DEPENDENCIES) as ReadonlyArray<[keyof typeof DEPENDENCIES, string]>
+interface Package {
+  readonly folder: string
+  readonly runners: ReadonlyArray<Runner>
+  readonly hasTsx: boolean
+}
+/** Null where there is no package. */
+const packageIn = async (root: string, folder: string): Promise<Package | null> => {
+  const text = await textOf(join(root, folder, 'package.json'))
+  if (text === null) return null
+  try {
+    const { dependencies, devDependencies, scripts } = JSON.parse(text)
+    const installed = { ...dependencies, ...devDependencies }
+    const uses = Object.values(scripts ?? {}).some((script) => /\bnode\b.*\s--test\b/.test(String(script)))
+    return {
+      folder,
+      runners: [
+        ...KNOWN.filter(([, name]) => name in installed).map(([runner]) => runner),
+        ...(uses ? ['node' as const] : []),
+      ],
+      hasTsx: 'tsx' in installed,
+    }
+  } catch {
+    return { folder, runners: [], hasTsx: false }
+  }
+}
+
+const refuse = (message: string) => new Rejected({ message })
+
+const scriptLine = async (root: string, { path, tests }: TestRun): Promise<Line> => {
+  const file = join(root, path)
+  const text = (await textOf(file)) ?? ''
+  const folders = foldersUp(path)
+  const packages = (await Promise.all(folders.map((folder) => packageIn(root, folder)))).filter((one) => one !== null)
+  const runner =
+    importedRunner(text) ??
+    (await runnerNearby(file, text)) ??
+    packages.find(({ runners }) => runners.length > 0)?.runners[0] ??
+    null
+  if (runner === null) throw refuse('No test runner found: Vitest, Jest, Playwright or node:test.')
+
+  // Where its configuration is: a repo with many packages may only have the runner at the top.
+  const config = await firstWith(
+    root,
+    folders,
+    ['ts', 'js', 'mts', 'mjs', 'cjs', 'cts', 'json'].map((ending) => `${runner}.config.${ending}`),
+  )
+  const home =
+    packages.find(({ folder, runners }) => folder === config?.folder || runners.includes(runner)) ?? packages[0]
+  const cwd = join(root, config && !home ? config.folder : (home?.folder ?? ''))
+  const pattern = tests._tag === 'One' ? nameFilter(runner, tests.names, tests.isGroup) : null
+
+  if (runner === 'node') {
+    // Node leaves out types by itself, but nothing else that TypeScript has.
+    const loader = /\.[cm]?tsx?$/.test(path) && packages.some(({ hasTsx }) => hasTsx) ? ['--import', 'tsx'] : []
+    return {
+      file: 'node',
+      args: [...loader, '--test', ...(pattern === null ? [] : [`--test-name-pattern=${pattern}`]), file],
+      cwd,
+    }
+  }
+  const bin = await firstWith(root, folders, [`node_modules/.bin/${runner}`])
+  if (!bin) throw refuse(`${runner} is not installed in this project’s node_modules.`)
+  const program = { file: join(root, bin.folder, bin.name), cwd }
+  switch (runner) {
+    case 'vitest':
+      return { ...program, args: ['run', ...(pattern === null ? [] : [`--testNamePattern=${pattern}`]), file] }
+    case 'jest':
+      return {
+        ...program,
+        args: [...(pattern === null ? [] : [`--testNamePattern=${pattern}`]), '--runTestsByPath', file],
+      }
+    case 'playwright':
+      return {
+        ...program,
+        args: ['test', ...(pattern === null ? [] : [`--grep=${pattern}`]), `${escaped(file)}$`],
+        // Its report would keep the command from ending.
+        env: { PLAYWRIGHT_HTML_OPEN: 'never' },
+      }
+  }
+}
+
+const pythonLine = async (root: string, { path, tests }: TestRun): Promise<Line> => {
+  const folders = foldersUp(path)
+  const home = await firstWith(root, folders, ['pyproject.toml', 'pytest.ini', 'tox.ini', 'setup.cfg'])
+  const cwd = join(root, home?.folder ?? '')
+  const names = tests._tag === 'One' ? tests.names.map((name) => name.join('')) : []
+  const target = [join(root, path), ...names].join('::')
+  const own = await firstWith(root, folders, ['.venv/bin/pytest', 'venv/bin/pytest'])
+  if (own) return { file: join(root, own.folder, own.name), args: [target], cwd }
+  const lock = await firstWith(root, folders, ['uv.lock', 'poetry.lock'])
+  if (lock) return { file: lock.name === 'uv.lock' ? 'uv' : 'poetry', args: ['run', 'pytest', target], cwd }
+  return { file: 'pytest', args: [target], cwd }
+}
+
+const goLine = async (root: string, { path, tests }: TestRun): Promise<Line> => {
+  const module = await firstWith(root, foldersUp(path), ['go.mod'])
+  const cwd = join(root, module?.folder ?? '')
+  // Go runs packages, not files.
+  const folder = relative(cwd, dirname(join(root, path)))
+  if (tests.names.length === 0) throw refuse('No tests found in this file.')
+  const names = tests.names.map(patternOf).join('|')
+  return { file: 'go', args: ['test', '-v', `-run=^(${names})$`, folder === '' ? '.' : `./${folder}`], cwd }
+}
+
+/** What to start for some tests of a file: the runner that the file's own package has. */
+export const testLine = (root: string, run: TestRun) =>
+  Effect.tryPromise({
+    try: async () => {
+      // Refuses what is outside the folder.
+      await toRead(root, run.path)
+      if (/\.[cm]?[jt]sx?$/.test(run.path)) return scriptLine(root, run)
+      if (run.path.endsWith('.py')) return pythonLine(root, run)
+      if (run.path.endsWith('_test.go')) return goLine(root, run)
+      throw refuse(`${run.path} has no tests that can be run.`)
+    },
+    catch: (error) =>
+      error instanceof Rejected
+        ? error
+        : refuse(
+            (error as NodeJS.ErrnoException).code === 'ENOENT' ? `${run.path} is not there any more.` : `${error}`,
+          ),
+  })

@@ -1,0 +1,217 @@
+import { useAtom, useAtomValue } from '@effect/atom-react'
+import { AsyncResult } from 'effect/reactivity'
+import { useState } from 'react'
+import type { Place } from '../../shared/domain.ts'
+import { replacementFor } from '../../shared/replace.ts'
+import type { Replaceable } from '../../shared/rpc/files.ts'
+import { messageOf } from '../call.ts'
+import { Icon, IconButton } from '../Icon.tsx'
+import { openFile } from '../openFile.ts'
+import { type Outcome, outcomeAtom, planAtom, replacementAtom, stepFor, useReplace } from './replacing.ts'
+import { folderAtom, optionsAtom } from './state.ts'
+import { nameOf, parentOf } from './tabs.ts'
+import type { Buffers } from './useBuffers.ts'
+
+const inFiles = (count: number, files: number, capped = false) =>
+  `${count.toLocaleString('en')}${capped ? '+' : ''} in ${files} ${files === 1 ? 'file' : 'files'}`
+
+/** Longer ones are cut: this is only to see what will happen. */
+const shortened = (text: string) => (text.length > 200 ? `${text.slice(0, 200)}…` : text)
+
+const keyOf = (path: string, index: number) => `${path}\0${index}`
+
+const MatchRow = (props: {
+  readonly match: Replaceable
+  readonly replacement: string
+  readonly included: boolean
+  readonly onInclude: (included: boolean) => void
+  readonly onOpen: () => void
+}) => {
+  const { included, match } = props
+  return (
+    <div className="flex h-6 items-center gap-2 pl-3 hover:bg-panel">
+      <input
+        type="checkbox"
+        aria-label={`Replace in line ${match.line}`}
+        className="size-3 shrink-0 accent-accent"
+        checked={included}
+        onChange={({ target }) => props.onInclude(target.checked)}
+      />
+      <button
+        type="button"
+        data-result
+        className={`flex h-full min-w-0 flex-1 items-center gap-2 pr-3 text-left font-mono focus-visible:bg-line focus-visible:outline-none ${included ? '' : 'opacity-50'}`}
+        onClick={props.onOpen}
+      >
+        <span className="min-w-6 shrink-0 text-right text-muted">{match.line}</span>
+        <span className="truncate whitespace-pre">
+          {match.before}
+          <del className={`rounded-xs bg-bad/15 ${included ? '' : 'no-underline'}`}>{shortened(match.old)}</del>
+          {included && props.replacement !== '' && (
+            <ins className="rounded-xs bg-good/20 no-underline">{shortened(props.replacement)}</ins>
+          )}
+          {match.after}
+        </span>
+      </button>
+    </div>
+  )
+}
+
+/** What the search box finds, each with what will be there instead. */
+export const Replace = ({ buffers, place }: { readonly place: Place; readonly buffers: Buffers }) => {
+  const result = useAtomValue(planAtom(place))
+  const { regex } = useAtomValue(optionsAtom)
+  const [replacement, setReplacement] = useAtom(replacementAtom)
+  const replace = useReplace(place, buffers)
+  const [busy, setBusy] = useState(false)
+  const plan = AsyncResult.isSuccess(result) ? result.value : null
+  /** Of one search only: the next one may find others. */
+  const [choice, setChoice] = useState<{ readonly of: unknown; readonly out: ReadonlySet<string> }>({
+    of: null,
+    out: new Set(),
+  })
+  const leftOut = choice.of === plan?.found ? choice.out : new Set<string>()
+  const include = (keys: ReadonlyArray<string>, included: boolean) => {
+    const out = new Set(leftOut)
+    for (const key of keys)
+      if (included) out.delete(key)
+      else out.add(key)
+    setChoice({ of: plan?.found, out })
+  }
+
+  const files = plan?.files ?? []
+  const all = files.reduce((sum, { matches }) => sum + matches.length, 0)
+  const steps = files
+    .map((file) => stepFor(file, replacement, regex, (index) => leftOut.has(keyOf(file.path, index))))
+    .filter(({ changes }) => changes.length > 0)
+  const chosen = steps.reduce((sum, { changes }) => sum + changes.length, 0)
+  const isReady = chosen > 0 && !busy && !result.waiting
+  const run = async () => {
+    if (!isReady) return
+    setBusy(true)
+    await replace(steps, 'replaced')
+    setBusy(false)
+  }
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-1 px-2 pb-1.5">
+        <input
+          aria-label="Replace with"
+          placeholder={regex ? 'Replace, $1 for a group' : 'Replace'}
+          className="min-w-0 flex-1 rounded border border-line bg-panel px-2 py-1 text-[13px] outline-none focus:border-accent"
+          value={replacement}
+          onChange={({ target }) => setReplacement(target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            if (!event.repeat) void run()
+          }}
+        />
+        <button
+          type="button"
+          title="Replace ⌘↩"
+          disabled={!isReady}
+          className="shrink-0 rounded border border-line px-2 py-1 text-xs hover:bg-line disabled:opacity-40"
+          onClick={() => void run()}
+        >
+          Replace {chosen > 0 ? chosen.toLocaleString('en') : ''}
+        </button>
+      </div>
+      {AsyncResult.isFailure(result) && !result.waiting ? (
+        <p role="alert" className="px-3 py-2 text-xs text-bad">
+          {messageOf(result.cause)}
+        </p>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto pb-2 text-xs" aria-busy={result.waiting}>
+          <p role="status" className="px-3 py-1 text-muted">
+            {plan === null ? 'Searching…' : all === 0 ? 'Nothing found.' : inFiles(all, files.length, plan.capped)}
+          </p>
+          {files.map(({ matches, path, source }) => {
+            const keys = matches.map((_, index) => keyOf(path, index))
+            const out = keys.filter((key) => leftOut.has(key)).length
+            return (
+              <section
+                key={path}
+                aria-label={path}
+                className="[contain-intrinsic-height:auto_72px] [content-visibility:auto]"
+              >
+                <h3 className="flex h-6 items-center gap-2 px-3 whitespace-nowrap" title={path}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Replace in ${nameOf(path)}`}
+                    className="size-3 shrink-0 accent-accent"
+                    checked={out < keys.length}
+                    ref={(box) => {
+                      if (box) box.indeterminate = out > 0 && out < keys.length
+                    }}
+                    onChange={() => include(keys, out > 0)}
+                  />
+                  <span className="truncate font-semibold">{nameOf(path)}</span>
+                  {source._tag === 'Editor' && (
+                    <span role="img" aria-label="Not saved" className="size-1.5 shrink-0 rounded-full bg-accent" />
+                  )}
+                  <span className="min-w-8 shrink-[99] truncate text-muted">{parentOf(path)}</span>
+                </h3>
+                {matches.map((match, index) => (
+                  <MatchRow
+                    key={match.from}
+                    match={match}
+                    replacement={replacementFor(match, replacement, regex)}
+                    included={!leftOut.has(keyOf(path, index))}
+                    onInclude={(included) => include([keyOf(path, index)], included)}
+                    onOpen={() => openFile(place, path, match.line)}
+                  />
+                ))}
+              </section>
+            )
+          })}
+        </div>
+      )}
+    </>
+  )
+}
+
+const Refused = ({ refused }: Pick<Outcome, 'refused'>) => {
+  const [first, ...others] = refused
+  if (!first) return null
+  return (
+    <p role="alert" className="text-warn" title={refused.map(({ why }) => why).join('\n')}>
+      Left as they were: {first.path}
+      {others.length > 0 && ` and ${others.length} more`}
+    </p>
+  )
+}
+
+/** What was replaced, with one undo for all of it. */
+export const ReplaceOutcome = ({ buffers, place }: { readonly place: Place; readonly buffers: Buffers }) => {
+  const [outcome, setOutcome] = useAtom(outcomeAtom(useAtomValue(folderAtom(place))))
+  const replace = useReplace(place, buffers)
+  const [busy, setBusy] = useState(false)
+  if (outcome === null) return null
+  const { count, did, files, refused, undo } = outcome
+  const takeBack = async () => {
+    setBusy(true)
+    await replace(undo, 'undid')
+    setBusy(false)
+  }
+  return (
+    <section
+      aria-label="Replaced"
+      className="mx-2 mb-1.5 flex shrink-0 items-start gap-1 rounded bg-panel py-0.5 pr-0.5 pl-2 text-xs"
+    >
+      <Icon name="check" className="mt-1.5 text-accent" />
+      <div className="min-w-0 flex-1 py-1">
+        <p role="status">
+          {did === 'replaced' ? 'Replaced' : 'Put back'} {inFiles(count, files)}
+        </p>
+        <Refused refused={refused} />
+      </div>
+      {did === 'replaced' && undo.length > 0 && (
+        <button type="button" disabled={busy} className="px-1.5 py-1 text-accent hover:underline" onClick={takeBack}>
+          Undo
+        </button>
+      )}
+      <IconButton icon="close" label="Dismiss" onClick={() => setOutcome(null)} />
+    </section>
+  )
+}
