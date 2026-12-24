@@ -1,4 +1,4 @@
-import { useAtomSet } from '@effect/atom-react'
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { useEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
@@ -6,6 +6,7 @@ import type { ChangedFile, Comparison, Diff } from '../shared/rpc/git.ts'
 import { fingerprintOf, type Part } from '../shared/rpc/parts.ts'
 import { undoAtom } from './branches.ts'
 import { useCall } from './call.ts'
+import { placeInAtom } from './files/state.ts'
 import type { PartActions, Taking } from './partControls.ts'
 import { useSlowAction } from './useGit.ts'
 import { nameOf } from './worktrees.ts'
@@ -25,7 +26,7 @@ const waysFor = (comparison: Comparison, { from, status, submodule }: ChangedFil
 export const usePartActions = (place: Place, comparison: Comparison, file: ChangedFile, diff: Diff | null) => {
   const call = useCall()
   const { busy } = useSlowAction(place)
-  const setUndo = useAtomSet(undoAtom(place))
+  const setUndo = useAtomSet(undoAtom(useAtomValue(placeInAtom(place))))
   const ref = useRef<HTMLDivElement>(null)
   /** What it was done to. Until the next diff is there, its lines are not where they are shown. */
   const done = useRef<Diff | null>(null)

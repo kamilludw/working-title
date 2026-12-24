@@ -6,7 +6,7 @@ import type { BranchAction, WayBack } from '../shared/rpc/branches.ts'
 import type { Commit, Repository } from '../shared/rpc/git.ts'
 import type { Discarded } from '../shared/rpc/parts.ts'
 import { Backend, workspaceAtom } from './backend.ts'
-import { folderAtom, folderIn } from './files/state.ts'
+import { folderAtom, folderIn, type PlaceIn, placeInAtom } from './files/state.ts'
 
 /** The branches of the repo, as they are when they are first needed. */
 export const branchesAtom = Atom.family((place: Place) =>
@@ -46,9 +46,9 @@ export type Undo = { readonly text: string } & (
   | { readonly way: WayBack }
   | { readonly discarded: Discarded; readonly lines: number }
 )
-export const undoAtom = Atom.family((_: Place) => Atom.make<Undo | null>(null).pipe(Atom.keepAlive))
+export const undoAtom = Atom.family((_: PlaceIn) => Atom.make<Undo | null>(null).pipe(Atom.keepAlive))
 /** What git didn't do, because it would have to overwrite these files. */
-export const blockedAtom = Atom.family((_: Place) =>
+export const blockedAtom = Atom.family((_: PlaceIn) =>
   Atom.make<{
     readonly action: Extract<BranchAction, { _tag: 'Switch' | 'NewBranch' }>
     readonly paths: ReadonlyArray<string>
@@ -92,18 +92,20 @@ const didOf = (action: BranchAction, way: WayBack) => {
 
 /** What git prints while it runs. What came of it is remembered for the panel. */
 export const runBranchAction = (place: Place, action: BranchAction, get: Atom.FnContext) => {
-  get.set(blockedAtom(place), null)
+  // Where it began, also when the chat moves meanwhile.
+  const here = get.registry.get(placeInAtom(place))
+  get.set(blockedAtom(here), null)
   return Stream.unwrap(Backend.use((client) => Effect.succeed(client('RunBranchAction', { place, action })))).pipe(
     Stream.map((event) => {
       if (event._tag === 'Said') return event.text
       if (event._tag === 'Blocked') {
         if (action._tag === 'Switch' || action._tag === 'NewBranch')
-          get.set(blockedAtom(place), { action, paths: event.paths })
+          get.set(blockedAtom(here), { action, paths: event.paths })
         return ''
       }
       // Without a way back of its own, what was done before can still be taken back.
-      if (event.way !== null) get.set(undoAtom(place), { text: didOf(action, event.way), way: event.way })
-      else if (action._tag === 'GoBack') get.set(undoAtom(place), null)
+      if (event.way !== null) get.set(undoAtom(here), { text: didOf(action, event.way), way: event.way })
+      else if (action._tag === 'GoBack') get.set(undoAtom(here), null)
       if (action._tag === 'Squash') get.set(squashingAtom(place), null)
       return ''
     }),
@@ -126,8 +128,9 @@ export const useUndisturbed = (place: Place) => {
 
 /** The step that can be taken back now: only the last one, and only while the branch is still where that left it. */
 export const useUndo = (place: Place, { branch, commit }: Pick<Repository, 'branch' | 'commit'>) => {
-  const undo = useAtomValue(undoAtom(place))
-  const set = useAtomSet(undoAtom(place))
+  const here = undoAtom(useAtomValue(placeInAtom(place)))
+  const undo = useAtomValue(here)
+  const set = useAtomSet(here)
   const way = undo !== null && 'way' in undo && undo.way._tag === 'Tip' ? undo.way : null
   const isPast = way !== null && (way.from !== commit || way.branch !== branch)
   return [isPast ? null : undo, set] as const

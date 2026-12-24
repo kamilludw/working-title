@@ -1,4 +1,4 @@
-import { useAtom } from '@effect/atom-react'
+import { useAtom, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import type { Place } from '../shared/domain.ts'
 import type { Replaced } from '../shared/rpc/branches.ts'
@@ -6,6 +6,7 @@ import type { Repository } from '../shared/rpc/git.ts'
 import { blockedAtom, useUndisturbed, useUndo } from './branches.ts'
 import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
+import { placeInAtom } from './files/state.ts'
 import { IconButton } from './Icon.tsx'
 import { useSlowAction } from './useGit.ts'
 
@@ -14,7 +15,7 @@ const MAX_NAMED = 3
 
 /** Says which changes keep git from switching, and offers to stash them. */
 export const BlockedBar = ({ place }: { readonly place: Place }) => {
-  const [blocked, setBlocked] = useAtom(blockedAtom(place))
+  const [blocked, setBlocked] = useAtom(blockedAtom(useAtomValue(placeInAtom(place))))
   const { busy, run } = useSlowAction(place)
   const undisturbed = useUndisturbed(place)
   if (blocked === null) return null

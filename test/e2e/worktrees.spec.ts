@@ -125,6 +125,32 @@ test('show the changes of the worktree as soon as the chat works there', async (
   await expect(files).toBeHidden()
 })
 
+test('what was done in one folder is not undone or amended in the next', async ({ hearthside }) => {
+  const { page, project } = hearthside
+  const before = readFileSync(join(project, 'README.md'), 'utf8')
+  hearthside.write('README.md', `${before}mine\n`)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByRole('button', { name: 'README.md', expanded: false }).click()
+  await panel.getByRole('button', { name: 'Discard this change' }).click()
+  const undo = panel.getByRole('region', { name: 'Undo' })
+  await expect(undo).toContainText('Discarded 1 line of README.md')
+  const amend = panel.getByRole('checkbox', { name: 'Amend' })
+  await amend.check()
+
+  await createWorktree(hearthside, 'elsewhere')
+  await expect(panel).toContainText('elsewhere')
+  await expect(panel.getByText('No changes')).toBeVisible()
+  await expect(undo).toHaveCount(0)
+  await expect(amend).not.toBeChecked()
+
+  // The way back is still where it was done.
+  await where(hearthside).click()
+  await menu(hearthside).getByRole('button', { name: 'Project folder' }).click()
+  await undo.getByRole('button', { name: 'Undo' }).click()
+  await expect.poll(() => readFileSync(join(project, 'README.md'), 'utf8')).toBe(`${before}mine\n`)
+})
+
 test('find one of many worktrees, and go on when its folder is gone', async ({ hearthside }) => {
   const { page } = hearthside
   for (let i = 1; i <= 12; i++)

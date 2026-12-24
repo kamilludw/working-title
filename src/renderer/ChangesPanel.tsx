@@ -52,7 +52,7 @@ import { shownConflictAtom } from './conflicts.ts'
 import { DiffView, type Review } from './DiffView.tsx'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { commitDraftAtom } from './drafts.ts'
-import { folderAtom } from './files/state.ts'
+import { folderAtom, placeInAtom } from './files/state.ts'
 import { CommitList, CommitView, Stashes } from './History.tsx'
 import { commitAtom, type ShownCommit, shownCommitAtom, stashesAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
@@ -564,7 +564,7 @@ const Progress = ({ place }: { readonly place: Place }) => {
 
 const CommitBox = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
   const [message, setMessage] = useAtom(messageAtom(place))
-  const [amend, setAmend] = useAtom(amendAtom(place))
+  const [amend, setAmend] = useAtom(amendAtom(useAtomValue(placeInAtom(place))))
   const { busy, run } = useSlowAction(place)
   const { groups, upstream } = repository
   const staged = groups.find(({ comparison }) => comparison._tag === 'Staged')

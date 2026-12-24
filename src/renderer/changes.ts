@@ -7,7 +7,7 @@ import type { DiffOf, GitAction, Repository } from '../shared/rpc/git.ts'
 import { Backend } from './backend.ts'
 import { isBranchAction, runBranchAction } from './branches.ts'
 import { countComments, type Spot } from './changedFiles.ts'
-import { folderAtom } from './files/state.ts'
+import { folderAtom, type PlaceIn, placeInAtom } from './files/state.ts'
 import type { ReviewComment } from './review.ts'
 import type { Step } from './steps.ts'
 import { placeOf, saved } from './ui.ts'
@@ -76,7 +76,7 @@ export const enteringAtom = Atom.family((_: Place) =>
 /** The message of the next commit. */
 export const messageAtom = Atom.family(({ projectId, threadId }: Place) => saved(`commit-${projectId}/${threadId}`, ''))
 /** The commit that the next one replaces, as it was when the user chose that: an agent may commit meanwhile. */
-export const amendAtom = Atom.family((_: Place) =>
+export const amendAtom = Atom.family((_: PlaceIn) =>
   Atom.make<Pick<Repository, 'commit' | 'message'> | null>(null).pipe(Atom.keepAlive),
 )
 
@@ -92,10 +92,11 @@ export type SlowAction = Extract<
 export const slowActionAtom = Atom.family((place: Place) =>
   Backend.runtime
     .fn((action: SlowAction | BranchAction, get: Atom.FnContext) => {
+      const here = get.registry.get(placeInAtom(place))
       const forget = Effect.sync(() => {
         if (action._tag !== 'Commit' && action._tag !== 'Stash') return
         get.set(messageAtom(place), '')
-        get.set(amendAtom(place), null)
+        get.set(amendAtom(here), null)
       })
       const texts = isBranchAction(action)
         ? runBranchAction(place, action, get)

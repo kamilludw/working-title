@@ -27,6 +27,15 @@ export const folderAtom = Atom.family((place: Place) =>
   }),
 )
 
+/** A place in the folder that it works in now, for what must stay behind when a chat moves to another. */
+export interface PlaceIn {
+  readonly place: Place
+  readonly folder: string
+}
+export const placeInAtom = Atom.family((place: Place) =>
+  Atom.make((get): PlaceIn => ({ place, folder: get(folderAtom(place)) })),
+)
+
 export const tabsAtom = Atom.family((folder: string) => saved<Tabs>(`files-${folder}`, NO_TABS))
 const NONE: ReadonlyArray<string> = []
 /** The folders that are open in the tree. */
