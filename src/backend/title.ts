@@ -23,5 +23,7 @@ const LAST_PART = /^(.{12,})(?:,\s|\s(?:and|or|then|with|for|from|to|in|on|at|of
 /** The same for a name that an agent gave. One that is too long is not cut in the middle of a phrase. */
 export const nameFrom = (answer: string) => {
   const name = titleFrom(answer)
-  return answer.trim().length <= LONGEST ? name : (LAST_PART.exec(name)?.[1] ?? name)
+  if (answer.trim().length <= LONGEST) return name
+  // With a space, a joining word that the cut left at the end counts too. Not first: half a part may be before it.
+  return (LAST_PART.exec(name) ?? LAST_PART.exec(`${name} `))?.[1] ?? name
 }
