@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises'
 import { Context, Effect, Layer } from 'effect'
 import { Rejected } from '../shared/rejected.ts'
 import { signalGroup } from './AgentProcesses.ts'
@@ -23,10 +23,13 @@ export interface ExecOptions {
 const MAX_OUTPUT = 64 * 1024 * 1024
 /** How long a tool may take to stop when asked, in milliseconds. */
 const GRACE = 3_000
+/** How long the output must be quiet once a tool has ended, and how long that may take, in milliseconds. */
+const QUIET = 300
+const LONGEST = 2_000
 
 /**
  * Runs the user's own command line tools, as their login shell would find them. Interrupting it stops the tool and
- * all it started, and waits until they are gone.
+ * all it started, and waits until they are gone. What a tool leaves running when it ends by itself goes on.
  */
 export class Exec extends Context.Service<
   Exec,
@@ -73,6 +76,12 @@ export class Exec extends Context.Service<
               clearTimeout(timer)
               resume(new Rejected({ message: `${command} ${why}` }))
             }
+            const end = (code: number | null, signal: NodeJS.Signals | null) => {
+              if (stopped) return fail('took too long or said too much, and was stopped.')
+              if (code === null) return fail(`was ended by ${signal}.`)
+              clearTimeout(timer)
+              resume(Effect.succeed({ code, ...output }))
+            }
             for (const name of ['stdout', 'stderr'] as const)
               child[name]?.setEncoding('utf8').on('data', (text: string) => {
                 output[name] += text
@@ -86,11 +95,27 @@ export class Exec extends Context.Service<
                   : `failed: ${error.message}`,
               ),
             )
+            let closed = false
             child.on('close', (code, signal) => {
-              if (stopped) return fail('took too long or said too much, and was stopped.')
-              if (code === null) return fail(`was ended by ${signal}.`)
+              closed = true
+              end(code, signal)
+            })
+            // What it left running, such as a server, may hold on to its output for ever.
+            child.on('exit', async (code, signal) => {
+              if (stopped) return
               clearTimeout(timer)
-              resume(Effect.succeed({ code, ...output }))
+              const said = () => output.stdout.length + output.stderr.length
+              for (const last = performance.now() + LONGEST; performance.now() < last; ) {
+                const before = said()
+                await sleep(QUIET)
+                // After a busy moment the timer comes before what there is to read.
+                await nextTurn()
+                if (closed || stopped) return
+                if (said() === before) break
+              }
+              // Still read, or the next thing it prints would end it.
+              for (const stream of [child.stdout, child.stderr]) stream?.removeAllListeners('data').resume()
+              end(code, signal)
             })
             // It may end without reading everything.
             child.stdin?.on('error', () => {})

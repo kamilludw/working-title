@@ -24,11 +24,36 @@ describe('Exec', () => {
       const missing = yield* Effect.flip((yield* Exec).run('no-such-tool', [], { cwd: tmpdir() }))
       assert.include(missing.message, 'could not be started')
       const started = Date.now()
-      // One left behind in the background doesn't make it wait either.
-      for (const script of ['sleep 9', 'sleep 9 &'])
-        assert.include((yield* Effect.flip(sh(script, { timeout: 200 }))).message, 'took too long')
+      assert.include((yield* Effect.flip(sh('sleep 9', { timeout: 200 }))).message, 'took too long')
       assert.isBelow(Date.now() - started, 3_000)
       assert.include((yield* Effect.flip(sh('kill -9 $$'))).message, 'SIGKILL')
+    }).pipe(Effect.provide(Tools)),
+  )
+
+  it.live('doesn’t wait for what a tool leaves running, nor ends it', () =>
+    Effect.gen(function* () {
+      const loud = 'while :; do echo more; sleep 0.05; done'
+      for (const [left, code] of [
+        ['sleep 30', 0],
+        ['sleep 30', 3],
+        [loud, 0],
+      ] as const) {
+        // The limit is for the tool itself.
+        const output = yield* sh(`(${left}) & echo $!; exit ${code}`, { timeout: 3_000 })
+        assert.strictEqual(output.code, code)
+        const pid = Number(output.stdout.split('\n').find((line) => /^\d+$/.test(line)))
+        // Long enough to print again, with nobody to hear it.
+        yield* Effect.sleep('300 millis')
+        assert.isTrue(process.kill(pid, 0))
+        process.kill(pid, 'SIGKILL')
+      }
+    }).pipe(Effect.provide(Tools)),
+  )
+
+  it.live('has all of a long output', () =>
+    Effect.gen(function* () {
+      const { stdout } = yield* sh('head -c 20000000 /dev/zero | tr "\\0" x')
+      assert.strictEqual(stdout.length, 20_000_000)
     }).pipe(Effect.provide(Tools)),
   )
 
