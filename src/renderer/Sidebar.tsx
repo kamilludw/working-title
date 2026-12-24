@@ -227,7 +227,7 @@ const ProjectHeader = (props: {
     <header
       data-row
       data-selected={props.selected}
-      className="mb-1 flex items-center rounded hover:bg-line/60 data-[selected=true]:bg-line"
+      className="flex items-center rounded hover:bg-line/60 data-[selected=true]:bg-line"
     >
       <button
         type="button"
@@ -381,7 +381,7 @@ export const Sidebar = (props: {
       <div className="relative flex-1 overflow-y-auto px-2">
         {groups.length === 0 && filter !== '' && <p className="px-2 text-muted">Nothing found.</p>}
         {groups.map(({ archived, archiveOpen, open, project, threads }) => (
-          <section key={project.id} aria-label={project.name}>
+          <section key={project.id} aria-label={project.name} className="not-first:mt-2">
             <ProjectHeader
               project={project}
               open={open}
