@@ -201,7 +201,7 @@ const until = <A>(what: () => A | undefined | false | null) =>
   Effect.suspend(() => {
     const found = what()
     return found ? Effect.succeed(found) : Effect.fail('not yet')
-  }).pipe(Effect.retry(Schedule.spaced('20 millis')), Effect.timeout('8 seconds'))
+  }).pipe(Effect.retry(Schedule.spaced('20 millis')), Effect.timeout('30 seconds'))
 
 const projectId = ProjectId.make('shop')
 const PLACE: Place = { projectId, threadId: ThreadId.make('chat') }

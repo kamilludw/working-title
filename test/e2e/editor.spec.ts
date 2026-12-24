@@ -170,7 +170,8 @@ test('run tests from the editor, and send a failure to the chat', async ({ heart
   const output = page.locator('.xterm-rows')
   await expect(output).toContainText('ran run --testNamePattern=^ ?cart( > | )adds$')
   const tabs = page.getByRole('tablist', { name: 'Terminals' }).getByRole('tab')
-  await expect(tabs).toHaveText([/adds/])
+  // One that still runs is not started again.
+  await expect(tabs).toHaveText([/^Succeeded.*adds/])
   const send = page.getByRole('button', { name: 'Send failure to chat' })
   await expect(send).toBeHidden()
 
@@ -181,7 +182,6 @@ test('run tests from the editor, and send a failure to the chat', async ({ heart
   await page.keyboard.press('Meta+Alt+r')
   await expect(panel.getByRole('tab', { name: 'cart.ts', exact: true })).toBeVisible()
   expect(read('cart.ts')).toContain('// new')
-  // One that still runs keeps its tab, so this waits for the end of the second.
   await expect(output).toContainText('time 2')
   await expect(tabs).toHaveText([/^Succeeded.*adds/])
   await open('cart.test.ts')

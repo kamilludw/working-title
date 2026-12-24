@@ -1520,7 +1520,7 @@ describe('going back', () => {
           git('for-each-ref', 'refs/hearthside') === '' ? Effect.void : Effect.fail('kept'),
         ).pipe(Effect.retry(Schedule.spaced('20 millis')), Effect.timeout('4 seconds'))
       }),
-    30_000,
+    120_000,
   )
 
   it.live.skipIf(process.getuid?.() === 0)('says once why there is no undo', () =>

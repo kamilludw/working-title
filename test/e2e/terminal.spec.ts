@@ -116,9 +116,15 @@ test('copy, paste, clear, links and sending to the chat', async ({ hearthside })
   if (!box) throw new Error('no output')
   const width = 7.22
   const clickAt = async (column: number, isLink = true) => {
-    await page.mouse.move((box?.x ?? 0) + column * width, (box?.y ?? 0) + 8, { steps: 3 })
-    // Whether a path is a file is asked first.
-    if (isLink) await expect(page.locator('.xterm-cursor-pointer')).toBeVisible()
+    const moveTo = (to: number) => page.mouse.move((box?.x ?? 0) + to * width, (box?.y ?? 0) + 8, { steps: 3 })
+    await moveTo(column)
+    // Whether a path is a file is asked first. xterm shows an answer that comes after a move only at the next one.
+    if (isLink)
+      await expect(async () => {
+        await moveTo(column + 1)
+        await moveTo(column)
+        await expect(page.locator('.xterm-cursor-pointer')).toBeVisible({ timeout: 300 })
+      }).toPass({ timeout: 20_000 })
     else await page.waitForTimeout(400)
     await page.mouse.click((box?.x ?? 0) + column * width, (box?.y ?? 0) + 8)
   }
