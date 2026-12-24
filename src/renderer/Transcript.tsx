@@ -278,7 +278,7 @@ export const Transcript = ({
   }, [match?.item, match?.nth, query])
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="@container relative flex min-h-0 flex-1 flex-col">
       {query !== null && (
         <FindBar
           key={asked}
@@ -300,8 +300,18 @@ export const Transcript = ({
           }}
         />
       )}
-      <div ref={scroller} className="flex-1 overflow-y-auto" onScroll={onScroll}>
-        <div ref={log} role="log" aria-label="Transcript" className="mx-auto max-w-3xl space-y-4 px-5 py-6">
+      <div
+        ref={scroller}
+        className="flex-1 overflow-y-auto [--bars:calc(100cqw-100%)] [scrollbar-gutter:stable_both-edges]"
+        onScroll={onScroll}
+      >
+        <div
+          ref={log}
+          role="log"
+          aria-label="Transcript"
+          // The room for a scroll bar comes off the edges, so that the text is as wide as the message box.
+          className="mx-auto max-w-[calc(48rem-var(--bars))] space-y-4 px-[calc((2.5rem-var(--bars))/2)] py-6"
+        >
           {rows.map((row, at) => (
             <LazyRow
               key={row.key}

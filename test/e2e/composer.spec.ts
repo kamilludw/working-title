@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import type { Locator } from '@playwright/test'
 import type { Item, ItemContent } from '../../src/shared/domain.ts'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -737,4 +738,34 @@ test('stay fast with 5,000 items', async ({ hearthside }) => {
   // Generous, as other tests run at the same time.
   expect(opened).toBeLessThan(3_000)
   for (const gap of [typing, sending, scrolling, finding]) expect(gap).toBeLessThan(500)
+})
+
+test('a chat stays in line with the message box when it gets a scroll bar', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const log = hearthside.transcript()
+  const edges = async (part: Locator) => {
+    const box = await part.boundingBox()
+    return box && [box.x, box.x + box.width]
+  }
+  const composer = box(hearthside).locator('xpath=ancestor::div[contains(@class, "max-w-3xl")]')
+  const row = log.locator('[data-key]').last()
+  const inLine = async () => {
+    const [left = 0, right = 0] = (await edges(composer)) ?? []
+    expect(await edges(row)).toEqual([left + 20, right - 20])
+  }
+  const long = 'word '.repeat(2_000)
+  for (const width of [1440, 640]) {
+    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 700), width)
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+    await page.keyboard.press('Meta+n')
+    await expect(log).not.toContainText('Echo')
+    await hearthside.send('short')
+    await expect(log).toContainText('Echo: short')
+    await inLine()
+    await hearthside.send(long)
+    await expect(log).toContainText('Echo: word')
+    await inLine()
+    // Nor does it scroll sideways.
+    expect(await log.evaluate(({ parentElement: it }) => it && it.scrollWidth - it.clientWidth)).toBe(0)
+  }
 })
