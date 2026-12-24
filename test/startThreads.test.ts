@@ -182,6 +182,35 @@ describe('chats for tickets', () => {
       assert.isNull((yield* answered(inPlain)).worktree)
     }).pipe(Effect.scoped),
   )
+  it.live('need a commit to start from, here or on the server', () =>
+    Effect.gen(function* () {
+      const { all, answered, dir, git, shop, start, threads, worktrees } = yield* setup
+      const empty = join(dir, 'empty')
+      git(dir, 'init', '-qb', 'main', empty)
+      const { id: projectId } = yield* threads.addProject(empty)
+      const work = { projectId, accountId: CODEX, settings: UNSET, title: 'A', branch: 'theirs', text: 'go' }
+      const refusal =
+        'This repo has no commits yet, and a worktree needs one. Make a first commit in Changes, or work in the project folder.'
+      assert.strictEqual((yield* Effect.flip(start.StartThread(work))).message, refusal)
+      assert.lengthOf(yield* all, 0)
+      const { id } = yield* threads.createThread(projectId)
+      const ask = start.AskBoth({ threadId: id, message: { text: 'go', images: [] } })
+      assert.strictEqual((yield* Effect.flip(ask)).message, refusal)
+      assert.lengthOf(yield* all, 1)
+      assert.strictEqual(
+        (yield* Effect.flip(worktrees.CreateWorktree({ threadId: id, branch: 'new' }))).message,
+        refusal,
+      )
+      assert.isFalse(existsSync(`${empty}-new`))
+
+      git(shop, 'branch', 'theirs')
+      git(empty, 'remote', 'add', 'origin', shop)
+      assert.strictEqual(branchOf(git, yield* answered(yield* start.StartThread(work))), 'theirs')
+      git(empty, 'fetch', '-q', 'origin')
+      const later = yield* start.StartThread({ ...work, branch: 'mine' })
+      assert.strictEqual(branchOf(git, yield* answered(later)), 'mine')
+    }).pipe(Effect.scoped),
+  )
   it.live('never share a branch that is still being made', () =>
     Effect.gen(function* () {
       const { all, shop, start, threads } = yield* setup

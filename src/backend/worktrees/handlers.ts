@@ -207,6 +207,7 @@ export const worktreeHandlers = Effect.gen(function* () {
     CreateWorktree: Effect.fnUntraced(function* ({ threadId, branch: input, from }) {
       const project = yield* projectOf(threadId)
       const branch = yield* Repo.branchFrom(project.path, input).pipe(run)
+      if (!from) yield* Repo.requireStart(project.path).pipe(run)
       const folder = from ? yield* threads.folderOf({ projectId: project.id, threadId: from }) : null
       const start =
         folder === null

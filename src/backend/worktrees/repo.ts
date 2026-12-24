@@ -285,6 +285,18 @@ const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
     Effect.catch(({ message }) => Effect.succeed(message)),
   )
 
+const hasOrigin = (cwd: string) =>
+  Effect.map(tryGit(['remote', 'get-url', 'origin'], { cwd }), ({ code }) => code === 0)
+
+/** Rejects a repo without a commit to start at. A server may have one. */
+export const requireStart = Effect.fnUntraced(function* (cwd: string) {
+  if ((yield* git(['rev-list', '--all', '--max-count=1'], { cwd })) !== '' || (yield* hasOrigin(cwd))) return
+  return yield* new Rejected({
+    message:
+      'This repo has no commits yet, and a worktree needs one. Make a first commit in Changes, or work in the project folder.',
+  })
+})
+
 /** For a folder that isn't marked yet. */
 const hooksOff = (isFork: boolean) => (isFork ? NO_HOOKS : [])
 
@@ -331,11 +343,11 @@ export const addWorktree = Effect.fnUntraced(function* (
 ) {
   const isLocal = yield* exists(cwd, `${LOCAL}${branch}`)
   const isFork = from?.isFork || (isLocal && (yield* followsPull(cwd, branch)))
-  const hasOrigin = (yield* tryGit(['remote', 'get-url', 'origin'], { cwd })).code === 0
   const known = yield* defaultBranch(cwd)
   const wanted = known?.startsWith('origin/') ? [known.slice('origin/'.length), branch] : [branch]
   // One after the other: two at once can get in each other's way.
-  const failed = isLocal || !hasOrigin ? [] : yield* Effect.forEach(wanted, (name) => fetchBranch(cwd, name))
+  const failed =
+    isLocal || !(yield* hasOrigin(cwd)) ? [] : yield* Effect.forEach(wanted, (name) => fetchBranch(cwd, name))
   const problem = failed.find((reason) => reason !== null)
   const base = known ?? (yield* defaultBranch(cwd))
 
