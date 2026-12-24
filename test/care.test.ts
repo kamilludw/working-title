@@ -173,6 +173,34 @@ describe('looking after a pull request', () => {
     assert.strictEqual(stepFor(at('2026-12-23T14:51:00Z'))._tag, 'Ask')
   })
 
+  it('passes on plain comments of the team that the user has not answered', () => {
+    const said = (...comments: ReadonlyArray<readonly [keyof typeof BY, string]>) =>
+      pullRequestOf({
+        comments: {
+          totalCount: comments.length,
+          nodes: comments.map(([by, id], minute) => ({
+            id,
+            ...BY[by],
+            body: `${id}?`,
+            createdAt: `2026-12-23T10:0${minute}:00Z`,
+            isMinimized: false,
+          })),
+        },
+      })
+    const step = stepFor(
+      said(['team', 'p1'], ['user', 'p2'], ['bot', 'p3'], ['stranger', 'p4'], ['team', 'p5']),
+      [],
+      0,
+      0,
+    )
+    assert(step._tag === 'Ask')
+    assert.deepStrictEqual(step.keys, ['p5'])
+    assert.match(messageAbout(said(), step.news, new Map()), /@ben says about[\s\S]*asks for no change[\s\S]*p5\?/)
+    assert.strictEqual(stepFor(said(['team', 'p1'], ['user', 'p2']), [], 0, 0)._tag, 'Wait')
+    // From before it was asked to look after it.
+    assert.strictEqual(stepFor(said(['team', 'p1']), [], 0, Date.parse('2026-12-23T11:00:00Z'))._tag, 'Wait')
+  })
+
   it('gives up after five messages, and only when there is more', () => {
     const broken = pullRequestOf({ commits: checksOf([checkRun('unit', 'FAILURE')]) })
     assert.strictEqual(stepFor(broken, [], MESSAGES - 1)._tag, 'Ask')
