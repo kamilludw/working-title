@@ -973,6 +973,16 @@ export class Threads extends Context.Service<
           const { providerThreadId, providerThreadOf, settings } = thread.row
           const account = yield* accounts.find(thread.row.account)
           const goesOn = providerThreadId !== null && account.id === providerThreadOf
+          // What Claude left running stopped with it, and it only says so in its own conversation. In a fork, the chat
+          // that it was copied from may still run it.
+          if (!goesOn && providerThreadOf !== null)
+            for (const item of thread.transcript.items)
+              if (
+                item.status === 'completed' &&
+                item.content._tag === 'Command' &&
+                item.content.output.endsWith(Transcript.STARTED)
+              )
+                yield* putItem(thread, { ...item, status: 'interrupted' })
           const shown = goesOn
             ? []
             : Transcript.imagesToHandOver(thread.transcript.items).filter(({ image }) => !added.includes(image))

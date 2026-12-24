@@ -73,6 +73,8 @@ export const checkIn = (items: ReadonlyArray<Item>) => {
 export const CLEARED = 'Claude no longer sees the messages above.'
 /** The end of the notice after which an agent only knows what `handOver` told it of what was before. */
 export const TAKES_OVER = 'takes over. It gets the messages above, but not what commands and tools returned.'
+/** The end of a command's output for as long as Claude hasn't told how it ended in the background. */
+export const STARTED = 'Started in the background.'
 /** Most of a conversation that is handed over, in characters: about 15,000 tokens. */
 const MAX_HANDED_OVER = 60_000
 /** The lines that number the images. They get longer once it is known which ones go along. */

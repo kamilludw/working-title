@@ -1150,6 +1150,44 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('knows that what an agent left running ended when another one takes over', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const command = (name: string, output: string) =>
+        emit({
+          _tag: 'ItemUpdated',
+          item: { id: ItemId.make(name), status: 'completed', content: { _tag: 'Command', command: name, output } },
+        })
+      const statuses = Effect.map(snapshot(threads, id), ({ items }) =>
+        items.flatMap(({ content, status }) => (content._tag === 'Command' ? [`${content.command} ${status}`] : [])),
+      )
+      const say = Effect.fnUntraced(function* (text: string) {
+        yield* threads.sendTurn(id, text)
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        if (text === 'a') {
+          yield* command('server', `early\n${Transcript.STARTED}`)
+          yield* command('tests', 'ok')
+        }
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      })
+      yield* say('a')
+      yield* say('b')
+      assert.deepStrictEqual(yield* statuses, ['server completed', 'tests completed'])
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* say('c')
+      assert.deepStrictEqual(yield* statuses, ['server interrupted', 'tests completed'])
+      assert.include(
+        calls.findLast((call) => call.startsWith('turn')),
+        'Agent ran (interrupted): server',
+      )
+    }),
+  )
+
   it.live('does not change settings in the middle of a turn', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

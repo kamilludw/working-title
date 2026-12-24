@@ -26,7 +26,7 @@ import {
   type Retry,
   type TokenUse,
 } from '../../shared/domain.ts'
-import { CLEARED, SUMMARISED } from '../../shared/transcript.ts'
+import { CLEARED, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { signInNotice } from '../SharedContext.ts'
 import { withStep } from '../subagents.ts'
@@ -114,7 +114,6 @@ const contentOf = (name: string, raw: unknown): ItemContent => {
   return { _tag: 'Tool', name: toolName(name, input), input: JSON.stringify(input, null, 2), output: '' }
 }
 
-const STARTED = 'Started in the background.'
 const withResult = (content: ItemContent, output: string, value: unknown): ItemContent => {
   switch (content._tag) {
     case 'Command': {
