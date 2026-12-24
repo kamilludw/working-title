@@ -83,6 +83,7 @@ const Side = (props: {
         {transcript?.approvals.map((approval) => (
           <ApprovalView
             key={approval.id}
+            threadId={threadId}
             approval={approval}
             onAnswer={(answer) => call((client) => client('Respond', { threadId, approvalId: approval.id, answer }))}
           />

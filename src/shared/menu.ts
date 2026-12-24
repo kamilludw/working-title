@@ -5,5 +5,6 @@ export const ITEM_ACTIONS = {
   unpin: 'Unpin',
   archive: 'Archive',
   unarchive: 'Bring Back',
+  export: 'Export…',
 }
 export type ItemAction = keyof typeof ITEM_ACTIONS

@@ -44,12 +44,8 @@ export const repoIn = (url: string) => {
   return owner && name ? `${owner}/${name}`.toLowerCase() : null
 }
 
-/** Null when no branch is checked out. `baseRepo` is the repo that pull requests go to. */
-export const readBranch = Effect.fnUntraced(function* (cwd: string, config: RemoteConfig, baseRepo: string) {
-  const { code, stdout } = yield* tryGit(['symbolic-ref', '-q', 'HEAD'], { cwd })
-  if (code !== 0) return null
-  // Not `--short`: that says `heads/x` when there is a tag `x` too.
-  const name = stdout.trim().replace(/^refs\/heads\//, '')
+/** `baseRepo` is the repo that pull requests go to. */
+export const branchNamed = (name: string, config: RemoteConfig, baseRepo: string): Branch => {
   const remotes = remotesIn(config)
   const own = config.get(`branch.${name}.remote`)
   const remote =
@@ -67,7 +63,14 @@ export const readBranch = Effect.fnUntraced(function* (cwd: string, config: Remo
     remote,
     repo: isBase && remotes.length > 0 ? baseRepo : repo,
     pullRequest: pull === undefined ? null : Number(pull),
-  } satisfies Branch
+  }
+}
+
+/** Null when no branch is checked out. */
+export const readBranch = Effect.fnUntraced(function* (cwd: string, config: RemoteConfig, baseRepo: string) {
+  const { code, stdout } = yield* tryGit(['symbolic-ref', '-q', 'HEAD'], { cwd })
+  // Not `--short`: that says `heads/x` when there is a tag `x` too.
+  return code === 0 ? branchNamed(stdout.trim().replace(/^refs\/heads\//, ''), config, baseRepo) : null
 })
 
 const commitOf = (ref: string, cwd: string) =>

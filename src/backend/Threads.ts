@@ -162,6 +162,10 @@ export class Threads extends Context.Service<
     readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
     readonly watch: (id: ThreadId) => Stream.Stream<ThreadEvent, Rejected>
     readonly findThread: (id: ThreadId) => Effect.Effect<Thread, Rejected>
+    /** What a thread has now, if it has been opened since launch. */
+    readonly peek: (id: ThreadId) => Effect.Effect<Transcript.Transcript | null>
+    /** Every thread in which something happens, but for text that is streamed. */
+    readonly touched: Stream.Stream<ThreadId>
     /** Only while the thread is idle. */
     readonly sendTurn: (id: ThreadId, text: string, images?: ReadonlyArray<ImageId>) => Effect.Effect<void, Rejected>
     /** Sends a message when the turn ends, or stops the turn for it. At once when there is none. */
@@ -193,6 +197,7 @@ export class Threads extends Context.Service<
       /** So that nothing is added to a project, or its folder again, while it is being deleted. */
       const projects = yield* Semaphore.make(1)
       const live = new Map<ThreadId, Live>()
+      const touched = yield* PubSub.unbounded<ThreadId>()
       let lookedAt: ReadonlyArray<ThreadId> = []
       /** Threads whose worktree is still being made. */
       const preparing = new Map<ThreadId, Deferred.Deferred<void, Rejected>>()
@@ -311,7 +316,10 @@ export class Threads extends Context.Service<
         Effect.suspend(() => {
           thread.transcript = Transcript.apply(thread.transcript, event)
           thread.seq++
-          return PubSub.publish(thread.events, { seq: thread.seq, event })
+          const published = PubSub.publish(thread.events, { seq: thread.seq, event })
+          return event._tag === 'ItemDelta'
+            ? published
+            : Effect.andThen(published, PubSub.publish(touched, thread.row.id))
         })
 
       const putItem = Effect.fnUntraced(function* (thread: Live, item: Item) {
@@ -996,6 +1004,8 @@ export class Threads extends Context.Service<
         findProject,
         findThread,
         folderOf,
+        peek: (id) => Effect.sync(() => live.get(id)?.transcript ?? null),
+        touched: Stream.fromPubSub(touched),
 
         listModels: Effect.fn('Threads.listModels')(function* (projectId, account) {
           const { path: cwd } = yield* findProject(projectId)

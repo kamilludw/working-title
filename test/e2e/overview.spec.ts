@@ -1,0 +1,245 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { checkRun, checksOf, FakeGh, rawPullRequest } from '../fakeGh.ts'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const page = ({ page }: Hearthside) => page.getByRole('main')
+const group = (hearthside: Hearthside, name: string) => page(hearthside).getByRole('region', { name, exact: true })
+const chat = (hearthside: Hearthside, title: string) =>
+  page(hearthside).getByRole('listitem').filter({ hasText: title })
+const open = (hearthside: Hearthside, title: string) =>
+  chat(hearthside, title).getByRole('button', { name: new RegExp(`${title} shop`) })
+const show = async (hearthside: Hearthside) => {
+  await hearthside.page.keyboard.press('Meta+Shift+d')
+  await expect(page(hearthside).getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
+}
+const heading = (hearthside: Hearthside, title: string) =>
+  hearthside.page.getByRole('heading', { level: 1, name: title })
+
+test('see what every chat does, and answer it there', async ({ hearthside }) => {
+  await hearthside.send('one')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  for (const title of ['approve two', 'ask three', 'wait four']) {
+    await hearthside.newThread()
+    await hearthside.send(title)
+    await expect(heading(hearthside, title)).toBeVisible()
+  }
+  await show(hearthside)
+  await expect(group(hearthside, 'Needs you').getByRole('listitem')).toHaveCount(2)
+  await expect(group(hearthside, 'Working')).toContainText('wait four')
+  await expect(group(hearthside, 'Earlier')).toContainText('Echo: one')
+  await expect(open(hearthside, 'approve two')).toContainText('shop · main')
+
+  // By how long they wait, and with the cards of the chat.
+  await group(hearthside, 'Needs you').getByRole('button', { name: 'Allow once' }).click()
+  await expect(chat(hearthside, 'approve two')).toContainText('You chose accept')
+  await expect(group(hearthside, 'Needs you').getByRole('listitem')).toHaveCount(1)
+  await expect(open(hearthside, 'approve two')).toBeFocused()
+  await group(hearthside, 'Needs you').getByRole('button', { name: 'Skip' }).click()
+  await expect(group(hearthside, 'Needs you')).toBeHidden()
+  await expect(group(hearthside, 'Unread').getByRole('listitem')).toHaveCount(2)
+
+  // What the folder has that its base hasn't.
+  hearthside.write('new.ts', 'one\ntwo\n')
+  await open(hearthside, 'one').click()
+  await show(hearthside)
+  await expect(chat(hearthside, 'one')).toContainText('1 file+2−0')
+})
+
+test('questions with the same id in two chats have their own answers', async ({ hearthside }) => {
+  await hearthside.send('ask one')
+  await expect(heading(hearthside, 'ask one')).toBeVisible()
+  await hearthside.newThread()
+  await hearthside.send('ask two')
+  await expect(heading(hearthside, 'ask two')).toBeVisible()
+  await show(hearthside)
+  await expect(group(hearthside, 'Needs you').getByRole('listitem')).toHaveCount(2)
+  const answers = (title: string) => chat(hearthside, title).getByRole('textbox')
+  await answers('ask one').first().fill('mine')
+  await expect(answers('ask one').first()).toHaveValue('mine')
+  await expect(answers('ask two').first()).toHaveValue('')
+})
+
+test('go through the chats with the keyboard', async ({ hearthside }) => {
+  const { page } = hearthside
+  for (const title of ['one', 'two', 'three']) {
+    if (title !== 'one') await hearthside.newThread()
+    await hearthside.send(title)
+    await expect(hearthside.transcript()).toContainText(`Echo: ${title}`)
+  }
+  await hearthside.sidebar().getByRole('button', { name: 'Overview' }).click()
+  await expect(open(hearthside, 'three')).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(open(hearthside, 'two')).toBeFocused()
+  await page.keyboard.press('p')
+  await expect(chat(hearthside, 'two').getByRole('button', { name: 'Unpin two' })).toBeVisible()
+  await page.keyboard.press('Meta+Backspace')
+  await expect(chat(hearthside, 'two')).toBeHidden()
+  await expect(open(hearthside, 'one')).toBeFocused()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Enter')
+  await expect(heading(hearthside, 'three')).toBeVisible()
+  // It starts where the user was.
+  await show(hearthside)
+  await expect(open(hearthside, 'three')).toBeFocused()
+})
+
+test('the pull requests of all branches, with one question', async ({ hearthside }) => {
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'))
+  hearthside.git('remote', 'add', 'origin', 'git@github.com:acme/shop.git')
+  hearthside.git('checkout', '-qb', 'basket')
+  gitHub.set({ pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', 'FAILURE')]) })] })
+  await hearthside.send('one')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  await hearthside.newThread()
+  await hearthside.page.getByRole('button', { name: /^Works in/ }).click()
+  await hearthside.page.getByRole('button', { name: 'New worktree…' }).click()
+  await hearthside.page.keyboard.type('prices')
+  await hearthside.page.keyboard.press('Enter')
+  await hearthside.send('two')
+  await expect(hearthside.transcript()).toContainText('Echo: two')
+  await show(hearthside)
+  const button = chat(hearthside, 'one').getByRole('button', { name: 'Pull request 12, checks fail' })
+  await expect(button).toBeVisible()
+  const asks = () => gitHub.calls().filter(({ input }) => input.includes('fragment Brief'))
+  expect(asks()).toHaveLength(1)
+  // As a rebase does.
+  hearthside.git('checkout', '-q', '--detach')
+  await expect(button).toBeHidden()
+  hearthside.git('checkout', '-q', 'basket')
+  await expect(button).toBeVisible()
+  await expect(open(hearthside, 'two')).toContainText('shop · prices')
+  expect(asks()).toHaveLength(1)
+  await button.click()
+  await expect(hearthside.page.getByRole('complementary', { name: 'Pull request' })).toBeVisible()
+  await expect(heading(hearthside, 'one')).toBeVisible()
+  // After a while elsewhere the old answer is there at once, and is asked for again.
+  await hearthside.send('slow')
+  await expect(hearthside.transcript()).toContainText('Done at last.')
+  await show(hearthside)
+  await expect(button).toBeVisible()
+  await expect.poll(() => asks().length).toBe(2)
+})
+
+test('stay fast with 200 chats', async ({ hearthside }) => {
+  await hearthside.send('one')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  const columnsOf = (table: string) =>
+    db
+      .prepare(`PRAGMA table_info(${table})`)
+      .all()
+      .map(({ name }) => `${name}`)
+  const threads = columnsOf('threads').filter((name) => !['id', 'title'].includes(name))
+  const add = db.prepare(
+    `INSERT INTO threads (id, title, ${threads.join(', ')}) SELECT ?, ?, ${threads.join(', ')} FROM threads LIMIT 1`,
+  )
+  const items = columnsOf('items').filter((name) => !['seq', 'threadId'].includes(name))
+  const say = db.prepare(
+    `INSERT INTO items (threadId, ${items.join(', ')}) SELECT ?, ${items.join(', ')} FROM items
+     WHERE threadId = (SELECT threadId FROM items LIMIT 1)`,
+  )
+  for (let at = 0; at < 200; at++) {
+    add.run(`copy-${at}`, `Copy ${at}`)
+    say.run(`copy-${at}`)
+  }
+  db.close()
+  await hearthside.launch()
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  const before = Date.now()
+  await show(hearthside)
+  await expect(page(hearthside).getByRole('listitem')).toHaveCount(201)
+  expect(Date.now() - before).toBeLessThan(3_000)
+  await hearthside.page.keyboard.press('End')
+  await expect(page(hearthside).getByRole('listitem').last()).toBeInViewport()
+  await expect(page(hearthside).getByRole('listitem').last()).toContainText('Echo: one')
+})
+
+test('export a chat to a file and to the clipboard', async ({ hearthside }) => {
+  const { app, home, page } = hearthside
+  await hearthside.send('one')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  const file = join(home, 'one.md')
+  const saveTo = (file: string) =>
+    app.evaluate(({ dialog }, file) => {
+      dialog.showSaveDialog = async (...args: ReadonlyArray<unknown>) => {
+        const seen = args.at(-1) as { defaultPath: string }
+        return { canceled: false, filePath: seen.defaultPath === 'one.md' ? file : '' }
+      }
+      dialog.showErrorBox = (title) => {
+        Object.assign(globalThis, { told: title })
+      }
+    }, file)
+  const dialog = page.getByRole('dialog', { name: 'Export this chat' })
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('export this')
+  await page.keyboard.press('Enter')
+  // It can't be written there: the user can choose another place.
+  await saveTo(join(home, 'nowhere', 'one.md'))
+  await dialog.getByRole('button', { name: 'Save…' }).click()
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { told?: string }).told)).toBe('Not saved')
+  await saveTo(file)
+  await dialog.getByRole('button', { name: 'Save…' }).click()
+  await expect(dialog).toBeHidden()
+  await expect
+    .poll(() => existsSync(file) && readFileSync(file, 'utf8'))
+    .toContain('# one\n\n## You\n\none\n\n## Agent')
+  expect(readFileSync(file, 'utf8')).toContain('Echo: one')
+
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('export this')
+  await page.keyboard.press('Enter')
+  // Not the clipboard of whoever runs the tests.
+  await app.evaluate(({ clipboard }) => {
+    clipboard.writeText = async (text) => {
+      Object.assign(globalThis, { copied: text })
+    }
+  })
+  await dialog.getByRole('switch', { name: 'Full output' }).check()
+  await dialog.getByRole('button', { name: 'Copy' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await app.evaluate(() => (globalThis as unknown as { copied: string }).copied)).toContain('Echo: one')
+})
+
+test('go back and forward, but indent in the editor', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('one')
+  await expect(heading(hearthside, 'one')).toBeVisible()
+  await hearthside.newThread()
+  await hearthside.send('two')
+  await expect(heading(hearthside, 'two')).toBeVisible()
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await expect(heading(hearthside, 'shop')).toBeVisible()
+  await page.keyboard.press('Meta+[')
+  await expect(heading(hearthside, 'two')).toBeVisible()
+  await page.keyboard.press('Meta+[')
+  await expect(heading(hearthside, 'one')).toBeVisible()
+  await page.keyboard.press('Meta+]')
+  await page.keyboard.press('Meta+]')
+  await expect(heading(hearthside, 'shop')).toBeVisible()
+
+  // What is behind a dialog stays.
+  await page.keyboard.press('Meta+k')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Meta+[')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(heading(hearthside, 'shop')).toBeVisible()
+
+  await page.keyboard.press('Meta+[')
+  await expect(heading(hearthside, 'two')).toBeVisible()
+  await hearthside.panel('Files')
+  const panel = page.getByRole('complementary', { name: 'Files' })
+  await panel.getByRole('treeitem', { name: 'README.md' }).click()
+  const editor = panel.locator('.cm-content')
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Meta+]')
+  await expect(editor).toHaveText('  # Shop')
+  await page.keyboard.press('Meta+[')
+  await expect(editor).toHaveText('# Shop')
+  await expect(heading(hearthside, 'two')).toBeVisible()
+})

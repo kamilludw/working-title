@@ -1,3 +1,4 @@
+import { globSync, readFileSync } from 'node:fs'
 import { assert, describe, it } from '@effect/vitest'
 import { arrange, inOrder, neighbour, nextNeeding } from '../src/renderer/chats.ts'
 import { isPressed } from '../src/renderer/commands.ts'
@@ -95,4 +96,15 @@ it('knows the arrows of a shortcut', () => {
   assert.isTrue(isPressed(event, '⌘⌥↓', true))
   assert.isFalse(isPressed(event, '⌘⌥↑', true))
   assert.isFalse(isPressed({ ...event, altKey: false }, '⌘⌥↓', true))
+})
+
+it('gives no two commands the same shortcut', () => {
+  const keys = globSync('src/renderer/**/*.{ts,tsx}').flatMap((file) =>
+    [...readFileSync(file, 'utf8').matchAll(/\bkeys: '([^']+)'/g)].map(([, keys]) => keys),
+  )
+  assert.isAbove(keys.length, 20)
+  assert.deepStrictEqual(
+    keys.filter((one, at) => keys.indexOf(one) !== at),
+    [],
+  )
 })

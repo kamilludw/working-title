@@ -180,6 +180,25 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
       const lists = Object.entries(state.inbox).map(([name, nodes]) => [name, { nodes }])
       return say({ data: Object.fromEntries(lists) })
     }
+    if (query.includes('fragment Brief')) {
+      const brief = (one: { commits: ReturnType<typeof checksOf> }) => {
+        const checks = (one.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []) as ReadonlyArray<{
+          conclusion: string | null
+        }>
+        const is = (conclusion: string | null) => checks.some((check) => check.conclusion === conclusion)
+        const rollup = { state: is('FAILURE') ? 'FAILURE' : is(null) ? 'PENDING' : 'SUCCESS' }
+        return { ...one, commits: { nodes: [{ commit: { statusCheckRollup: checks.length === 0 ? null : rollup } }] } }
+      }
+      const answers = Object.entries(variables).flatMap(([alias, wanted]): ReadonlyArray<[string, unknown]> => {
+        if (/^b\d+$/.test(alias)) {
+          const own = state.pullRequests.filter((one: { headRefName: string }) => one.headRefName === wanted)
+          return [[alias, { nodes: own.map(brief) }]]
+        }
+        const one = state.pullRequests.find(({ number }: { number: number }) => number === wanted)
+        return /^n\d+$/.test(alias) ? [[alias, one ? brief(one) : null]] : []
+      })
+      return say({ data: { repository: Object.fromEntries(answers) } })
+    }
     if (query.includes('node(id:')) return say({ data: { node: { commits: state.moreChecks } } })
     const found = state.pullRequests.filter((one: { headRefName: string }) => one.headRefName === variables.branch)
     const asked = state.pullRequests.find((one: { number: number }) => one.number === variables.number) ?? null
@@ -212,16 +231,18 @@ export class FakeGh {
     const now = existsSync(file) ? this.state : { blank: rawPullRequest() }
     writeFileSync(file, JSON.stringify({ ...now, ...changes }))
   }
-  /** What it was started with, but for the questions that change nothing. */
-  changes() {
+  /** Everything it was started with. */
+  calls(): ReadonlyArray<{ readonly args: ReadonlyArray<string>; readonly input: string }> {
     const file = join(this.dir, 'calls.jsonl')
-    const calls: ReadonlyArray<{ args: ReadonlyArray<string>; input: string }> = existsSync(file)
-      ? readFileSync(file, 'utf8')
-          .trim()
-          .split('\n')
-          .map((line) => JSON.parse(line))
-      : []
-    return calls.filter(({ args, input }) =>
+    if (!existsSync(file)) return []
+    return readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+  }
+  /** Those that changed something. */
+  changes() {
+    return this.calls().filter(({ args, input }) =>
       args.includes('graphql')
         ? input.includes('mutation')
         : !['repo', 'api'].includes(args[0] ?? '') && args[1] !== 'view',

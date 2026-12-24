@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { extname, join, normalize, sep } from 'node:path'
 import {
   app,
@@ -25,6 +25,7 @@ import type { Bridge, RemovedWorktree } from '../preload/index.ts'
 import type { Appearance } from '../shared/appearance.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import type { ToMain } from '../shared/host.ts'
+import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
 import { makeAttention } from './attention.ts'
 import icon from './icon.png?asset'
@@ -458,6 +459,22 @@ ipcMain.handle('set-appearance', (event, appearance: Appearance) => {
 
 ipcMain.handle('copy', (event, text: string) => {
   if (isOurs(event)) clipboard.writeText(text)
+})
+
+ipcMain.handle('save-markdown', async (event, name: string, text: string) => {
+  if (!isOurs(event) || !window) return false
+  const { filePath } = await dialog.showSaveDialog(window, {
+    defaultPath: fileNameFor(name),
+    filters: [{ name: 'Markdown', extensions: ['md'] }],
+  })
+  if (!filePath) return false
+  try {
+    await writeFile(filePath, text)
+    return true
+  } catch (error) {
+    dialog.showErrorBox('Not saved', (error as Error).message)
+    return false
+  }
 })
 
 ipcMain.handle('read-clipboard', (event) => (isOurs(event) ? clipboard.readText() : ''))

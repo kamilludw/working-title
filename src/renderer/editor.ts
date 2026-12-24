@@ -210,6 +210,8 @@ export const folding: Extension = [
 /** Everything an editor has here. Lines end with `\n` only, so that a file with other endings in it keeps them. */
 export const editorSetup: Extension = [
   codeLook,
+  // They indent. Elsewhere they go back and forward.
+  EditorView.editorAttributes.of({ 'data-own-keys': '⌘[ ⌘]' }),
   EditorState.lineSeparator.of('\n'),
   EditorView.clipboardInputFilter.of((text) => text.replace(/\r\n?/g, '\n')),
   EditorState.phrases.of({

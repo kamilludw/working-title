@@ -208,6 +208,8 @@ export class Store extends Context.Service<
     /** The threads that Ask both made, with the other agent. */
     readonly partners: Effect.Effect<ReadonlyArray<ThreadId>>
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
+    /** The newest item of a thread that says something, with when anything last happened. Empty when there is none. */
+    readonly lastWord: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
     readonly addProject: (project: Project) => Effect.Effect<void>
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void>
     /** The command that prepares every new worktree of a project. */
@@ -259,6 +261,24 @@ export class Store extends Context.Service<
         items: (threadId) =>
           sql<{ json: string }>`SELECT json FROM items WHERE threadId = ${threadId} ORDER BY seq`.pipe(
             Effect.flatMap(Effect.forEach((row) => decodeItem(row.json))),
+            Effect.orDie,
+          ),
+        lastWord: (threadId) =>
+          // Only the newest are read: they can be big, and this is asked for every thread. The index has the inner part.
+          sql<{ json: string; at: number | null }>`SELECT json, (
+              SELECT at FROM items WHERE seq = (SELECT max(seq) FROM items WHERE threadId = ${threadId})
+            ) AS at
+            FROM items
+            WHERE seq IN (SELECT seq FROM items WHERE threadId = ${threadId} ORDER BY seq DESC LIMIT 50) AND (
+              json ->> '$.content._tag' IN ('AgentMessage', 'Proposal')
+              OR (json ->> '$.content._tag' = 'Notice' AND json ->> '$.status' = 'failed')
+            )
+            ORDER BY seq DESC LIMIT 1`.pipe(
+            Effect.flatMap(
+              Effect.forEach(({ at, json }) =>
+                Effect.map(decodeItem(json), (item): Item => ({ ...item, ...(at !== null && { at }) })),
+              ),
+            ),
             Effect.orDie,
           ),
         addProject: (project) => sql`INSERT INTO projects ${sql.insert(project)}`.pipe(Effect.asVoid, Effect.orDie),

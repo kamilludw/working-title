@@ -181,6 +181,8 @@ test('run tests from the editor, and send a failure to the chat', async ({ heart
   await page.keyboard.press('Meta+Alt+r')
   await expect(panel.getByRole('tab', { name: 'cart.ts', exact: true })).toBeVisible()
   expect(read('cart.ts')).toContain('// new')
+  // One that still runs keeps its tab.
+  await expect(tabs).toHaveText([/^Succeeded.*adds/])
   await open('cart.test.ts')
 
   // As it is in the editor, so saved first. The next one takes the tab.
