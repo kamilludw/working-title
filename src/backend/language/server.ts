@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { type SpawnOptionsWithoutStdio, spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { ServerState } from '../../shared/rpc/language.ts'
 import { signalGroup } from '../AgentProcesses.ts'
@@ -129,6 +129,17 @@ type Json = Readonly<Record<string, unknown>>
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null
 const objectsIn = (value: unknown) => (Array.isArray(value) ? value.filter(isObject) : [])
 
+/** Node throws for some reasons, such as a program for another processor, and tells about others later. */
+const run = (file: string, args: ReadonlyArray<string>, options: SpawnOptionsWithoutStdio) => {
+  try {
+    return spawn(file, args, options)
+  } catch {
+    // So that it ends as any other that fails.
+    const why = `This Mac can’t run ${file}. Install it again?`
+    return spawn('/bin/sh', ['-c', 'echo "$0" >&2; exit 126', why], options)
+  }
+}
+
 /** Starts a server for a folder. `onNews` is called when its state or what it knows of an open file is different. */
 export const startServer = (
   { args, file, name, options, settings, env: extra }: FoundServer,
@@ -137,7 +148,7 @@ export const startServer = (
   onNews: () => void,
 ): LanguageServer => {
   // In a group of its own, as a script such as npm's starts the real one.
-  const child = spawn(file, args, { cwd: root, env: { ...env, ...extra }, detached: true })
+  const child = run(file, args, { cwd: root, env: { ...env, ...extra }, detached: true })
   const held = new Map<string, Held>()
   const pulls = new Map<string, Request>()
   const unsure = new Map<string, NodeJS.Timeout>()

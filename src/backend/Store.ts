@@ -205,6 +205,8 @@ export class Store extends Context.Service<
     readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
     readonly projects: Effect.Effect<ReadonlyArray<Project>>
     readonly threads: Effect.Effect<ReadonlyArray<ThreadRow>>
+    /** The threads that Ask both made, with the other agent. */
+    readonly partners: Effect.Effect<ReadonlyArray<ThreadId>>
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
     readonly addProject: (project: Project) => Effect.Effect<void>
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void>
@@ -247,6 +249,10 @@ export class Store extends Context.Service<
           ).pipe(Effect.asVoid, Effect.orDie),
         projects: sql`SELECT id, name, path FROM projects ORDER BY rowid`.pipe(
           Effect.flatMap(decodeProjects),
+          Effect.orDie,
+        ),
+        partners: sql<{ other: ThreadId }>`SELECT other FROM pairs`.pipe(
+          Effect.map((rows) => rows.map(({ other }) => other)),
           Effect.orDie,
         ),
         threads: sql`SELECT * FROM threads ORDER BY rowid DESC`.pipe(Effect.flatMap(decodeThreads), Effect.orDie),

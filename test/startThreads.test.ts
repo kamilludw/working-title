@@ -174,6 +174,19 @@ describe('chats for tickets', () => {
 })
 
 describe('asking both', () => {
+  it.live('leaves the next chat with the agent the user works with', () =>
+    Effect.gen(function* () {
+      const { answered, pairs, plain, start, threads } = yield* setup
+      const { id: projectId } = yield* threads.addProject(plain)
+      const { id } = yield* threads.createThread(projectId)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* start.AskBoth({ threadId: id, message: { text: 'go', images: [] } })
+      const other = (yield* pairs)[0]?.other
+      if (other) yield* Effect.all([answered(id), answered(other)])
+      assert.strictEqual((yield* threads.createThread(projectId)).account, CLAUDE)
+    }).pipe(Effect.scoped),
+  )
+
   it.live('gives each agent a worktree and the same message, until one is kept', () =>
     Effect.gen(function* () {
       const { all, answered, git, pairs, said, shop, start, threads, until } = yield* setup

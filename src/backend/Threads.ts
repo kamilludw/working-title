@@ -707,7 +707,11 @@ export class Threads extends Context.Service<
         createThread: Effect.fn('Threads.createThread')(function* (projectId, worktree) {
           yield* findProject(projectId)
           const known = new Set((yield* accounts.all).map((account) => account.id))
-          const usable = SubscriptionRef.getUnsafe(workspace).threads.filter(({ account }) => known.has(account))
+          // The agent that was only asked to compare says nothing about what the user works with.
+          const partners = yield* store.partners
+          const usable = SubscriptionRef.getUnsafe(workspace).threads.filter(
+            ({ account, id }) => known.has(account) && !partners.includes(id),
+          )
           const latest = usable.find((thread) => thread.projectId === projectId) ?? usable[0]
           const { id: account, provider } = yield* accounts.find(latest?.account ?? AccountId.make('claude'))
           // What costs extra is chosen for each thread.

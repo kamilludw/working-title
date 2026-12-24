@@ -478,6 +478,23 @@ describe('language servers', () => {
     )
   })
 
+  it.live('say so when they are made for another kind of processor', () => {
+    const file = join(root, 'node_modules/.bin/typescript-language-server')
+    script(file, '')
+    // The start of a program for a PowerPC.
+    writeFileSync(file, Buffer.concat([Buffer.from('cefaedfe120000000000000002000000', 'hex'), Buffer.alloc(4096)]))
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const a = yield* opened(handlers, 'a.ts', 'x')
+        const { servers } = yield* a.until(({ servers }) => servers[0]?.state._tag === 'Failed')
+        assert.deepStrictEqual(servers[0]?.state, {
+          _tag: 'Failed',
+          why: `This Mac can’t run ${file}. Install it again?`,
+        })
+      }),
+    )
+  })
+
   it.live('leave nothing behind when they end by themselves', () => {
     const file = join(root, 'node_modules/.bin/typescript-language-server')
     // What it started holds on to its output, and would keep it from being seen as ended.
