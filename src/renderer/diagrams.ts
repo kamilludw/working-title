@@ -104,23 +104,42 @@ const WEEK = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'
 const UNITS: Readonly<Record<string, number>> = { y: 365, M: 30, w: 7, d: 1, h: 1 / 24, m: 1 / 1440, s: 1 / 86_400 }
 const MAX_DAYS = 100_000
 
+/** Mermaid takes several of these on one line, also after its settings. */
+const statement = (what: string, flags: string) =>
+  new RegExp(
+    `^(?:.*\\}%%)?[^\\S\\n]*(?:(?:gantt|topAxis|inclusiveEndDates|week(?:day|end)[^\\S\\n]+\\w+)[^\\S\\n]+)*${what}`,
+    flags,
+  )
+const GANTT = statement('gantt\\b', 'm')
+const EXCLUDES = statement('excludes\\s+([^#\\n;]+)', 'gim')
+const WEEKEND_FRIDAY = statement('weekend\\s+friday\\b', 'im')
+
+/** Days up to an end that is neither a duration nor YYYY-MM-DD, such as `until b`: at most from the first to the last year. */
+const daysToOtherEnds = (code: string) => {
+  const tasks = [...code.matchAll(/^[^:\n]*:([^#\n;]+)/gm)].map(([, data = '']) => data)
+  const others = tasks.filter((data) => !/(?:^|,)\s*(?:\d+(?:\.\d+)?(?:[yMwdhms]|ms)|\d{4}-\d\d-\d\d)\s*$/.test(data))
+  const years = tasks.flatMap((data) => data.match(/(?<!\d)\d{4}(?!\d)/g) ?? []).map(Number)
+  // An unknown task counts as today.
+  const all = [new Date().getFullYear(), ...years]
+  const span = all.reduce((a, b) => Math.max(a, b)) - all.reduce((a, b) => Math.min(a, b))
+  return others.length * span * 365
+}
+
 /**
  * With `excludes`, Mermaid goes through every day of every task, and the window waits for it. With no day left it looks
  * 10,000 days ahead for each: 100 short tasks take seconds.
  */
 export const takesTooLong = (code: string) => {
-  if (!/^\s*gantt\b/m.test(code)) return false
-  const excluded = [...code.matchAll(/^\s*excludes\s+([^#\n;]+)/gim)].flatMap(([, days = '']) =>
-    days.toLowerCase().split(/[\s,]+/),
-  )
+  if (!GANTT.test(code)) return false
+  const excluded = [...code.matchAll(EXCLUDES)].flatMap(([, days = '']) => days.toLowerCase().split(/[\s,]+/))
   if (excluded.length === 0) return false
-  const weekend = /^\s*weekend\s+friday\b/im.test(code) ? ['friday', 'saturday'] : ['saturday', 'sunday']
+  const weekend = WEEKEND_FRIDAY.test(code) ? ['friday', 'saturday'] : ['saturday', 'sunday']
   const free = WEEK.filter(
     (day) => !excluded.includes(day) && !(excluded.includes('weekends') && weekend.includes(day)),
   )
   const lengths = [...code.matchAll(/[:,]\s*(\d+(?:\.\d+)?)([yMwdhms])\s*(?:[;#]|$)/gm)]
   const days = lengths.reduce((sum, [, many, unit = '']) => sum + Number(many) * (UNITS[unit] ?? 0), 0)
-  return free.length === 0 || days > MAX_DAYS
+  return free.length === 0 || days + daysToOtherEnds(code) > MAX_DAYS
 }
 
 let count = 0
