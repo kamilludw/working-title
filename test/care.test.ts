@@ -412,7 +412,7 @@ describe('checks after a turn', () => {
     'stop when asked, and when the user goes on',
     () =>
       Effect.gen(function* () {
-        const { care, lastly, newThread, projectId, quit, story, threads, until } = yield* (yield* setup).launch
+        const { care, idle, lastly, newThread, projectId, quit, story, threads } = yield* (yield* setup).launch
         const id = yield* newThread
         yield* care.SetFixing({ threadId: id, on: true })
         yield* care.SetCheckCommand({ projectId, command: 'echo begun; sleep 60' })
@@ -423,8 +423,15 @@ describe('checks after a turn', () => {
         yield* threads.sendTurn(id, 'write b.txt')
         yield* lastly(id, 'check running')
         yield* threads.sendTurn(id, 'hello')
-        yield* until(story(id), (all) => !all.includes('check running'))
-        assert.deepStrictEqual(yield* story(id), ['user', 'check interrupted', 'user', 'check interrupted', 'user'])
+        // It gave way, and what it was for is still unchecked.
+        const before = ['user', 'check interrupted', 'user', 'check interrupted', 'user']
+        assert.deepStrictEqual(yield* lastly(id, 'check running'), [...before, 'check running'])
+        yield* care.StopCheck({ threadId: id })
+        // The user doesn't want this one.
+        yield* threads.sendTurn(id, 'hello again')
+        yield* idle(id)
+        yield* Effect.promise(() => setTimeout(300))
+        assert.deepStrictEqual(yield* story(id), [...before, 'check interrupted', 'user'])
         yield* quit
       }),
     30_000,

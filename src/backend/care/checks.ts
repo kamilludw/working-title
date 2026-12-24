@@ -25,6 +25,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const login = yield* LoginEnv
   const ports = yield* Ports
   const running = yield* FiberMap.make<ThreadId>()
+  /** Whose check gave way to another turn: what it was for is still unchecked. */
+  const owed = new Set<ThreadId>()
   /** So that two chats in one folder never check it at the same time. */
   const folders = new Map<string, Semaphore.Semaphore>()
   const turnOf = (folder: string) => {
@@ -147,10 +149,13 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     if (command === null) return
     const cwd = yield* threads.folderOf({ projectId, threadId })
     const outcome = yield* Effect.gen(function* () {
-      if (yield* hasChanged(finished)) {
+      if (owed.has(threadId) || (yield* hasChanged(finished))) {
         if (!(yield* isStrange(cwd))) {
+          owed.add(threadId)
           const env = yield* ports.envOf(projectId, cwd)
-          return yield* threads.workIn(cwd, turnOf(cwd).withPermit(check(threadId, cwd, command, env)))
+          const outcome = yield* threads.workIn(cwd, turnOf(cwd).withPermit(check(threadId, cwd, command, env)))
+          owed.delete(threadId)
+          return outcome
         }
         const isSaid = ({ content }: Item) => content._tag === 'Notice' && content.text === STRANGE
         if (!(yield* itemsOf(threadId)).some(isSaid))
@@ -187,7 +192,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   return {
     itemsOf,
     isChecking: (id: ThreadId) => FiberMap.hasUnsafe(running, id),
-    stop: (id: ThreadId) => FiberMap.remove(running, id),
+    stop: (id: ThreadId) => {
+      owed.delete(id)
+      return FiberMap.remove(running, id)
+    },
     fix,
   }
 })
