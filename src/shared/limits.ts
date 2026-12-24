@@ -1,4 +1,4 @@
-import type { Item, Message, Obstacle, UsageLimit } from './domain.ts'
+import type { Errand, Item, Message, Obstacle, UsageLimit } from './domain.ts'
 import { CLEARED, toHandOver } from './transcript.ts'
 
 /** Of the account's limits, the one that keeps it from working. */
@@ -37,14 +37,20 @@ const failureIn = (items: ReadonlyArray<Item>) => {
 /** What keeps a thread from going on. */
 export const obstacleIn = (items: ReadonlyArray<Item>): Obstacle | null => failureIn(items)?.obstacle ?? null
 
-/** The user's message that a failure kept from the agent. Not with an obstacle, which has its own ways to go on. */
-export const unsentIn = (items: ReadonlyArray<Item>): Message | null => {
+/**
+ * The message that a failure kept from the agent: the user's, or what the user agreed that the agent hears. Not with an
+ * obstacle, which has its own ways to go on.
+ */
+export const unsentIn = (items: ReadonlyArray<Item>): (Message & { readonly by?: Errand }) | null => {
   const failure = failureIn(items)
   if (!failure || failure.obstacle) return null
   const last = items.findLast(({ content }) => content._tag === 'UserMessage')
   // It is interrupted when the user stopped it, or when it is still in the queue or the message box.
-  if (last?.status !== 'failed' || last.content._tag !== 'UserMessage' || last.content.by) return null
-  return { text: last.content.text, images: last.content.images ?? [] }
+  if (last?.status !== 'failed' || last.content._tag !== 'UserMessage') return null
+  const { by, images = [], text } = last.content
+  // What a check or a pull request had to say may no longer be so.
+  if (by !== undefined && by !== 'followUp') return null
+  return { text, images, ...(by && { by }) }
 }
 
 export const GO_ON: Message = { text: 'Go on where you stopped.', images: [] }

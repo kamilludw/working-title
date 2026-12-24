@@ -79,6 +79,11 @@ Thanks
     assert.include(text, '- Ran `cat a.ts`\n\n  ````text\n  one\n  ```\n  two\n  ````\n\n- Used')
     assert.include(text, '  ```diff\n  -1\n  +2\n  ```')
   })
+  it('says so when what the app sent never reached the agent', () => {
+    const items = [item({ _tag: 'UserMessage', text: 'Look', by: 'followUp' }, 'failed')]
+    const text = toMarkdown({ title: 'x', items }, { full: false })
+    assert.include(text, 'The agent’s own follow-up did not reach it')
+  })
   it('tells what the app sent and checked from what the user said', () => {
     const items = [
       item({ _tag: 'Check', command: 'make test', output: 'broken' }, 'failed'),

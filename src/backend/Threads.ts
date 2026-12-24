@@ -62,7 +62,7 @@ import {
   type Worktree,
 } from '../shared/domain.ts'
 import { SET_BY_AGENT } from '../shared/followUp.ts'
-import { continuesAt, GO_ON, limitReached, obstacleIn } from '../shared/limits.ts'
+import { continuesAt, GO_ON, limitReached, obstacleIn, unsentIn } from '../shared/limits.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
@@ -86,6 +86,7 @@ const beingMade = new Rejected({ message: 'This chat’s worktree is still being
 const beingRemoved = new Rejected({ message: 'This worktree is being removed.' })
 const inSettings = new Rejected({ message: 'This account is being signed in or removed in Settings.' })
 const builtIn = new Rejected({ message: 'Scratch is part of the app. Delete its chats instead.' })
+const nothingUnsent = new Rejected({ message: 'There is nothing to send again.' })
 const nothingToSend = new Rejected({ message: 'Write a message first.' })
 /** So many images of tools are kept for each chat. Agents that look at pages make many. */
 const MOST_SEEN = 20
@@ -262,6 +263,8 @@ export class Threads extends Context.Service<
       images?: ReadonlyArray<ImageId>,
       by?: Unattended,
     ) => Effect.Effect<void, Rejected>
+    /** Sends what a failure kept from the agent, for the user, and returns it. */
+    readonly sendAgain: (id: ThreadId) => Effect.Effect<Message, Rejected>
     /** Sends a message when the turn ends, or stops the turn for it. At once when there is none. */
     readonly queueMessage: (id: ThreadId, message: Message, when: 'afterTurn' | 'now') => Effect.Effect<void, Rejected>
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
@@ -943,9 +946,14 @@ export class Threads extends Context.Service<
       })
 
       /** For a thread that is `Starting`. */
-      const beginTurn = Effect.fnUntraced(function* (thread: Live, message: Message, by?: Unattended) {
+      const beginTurn = Effect.fnUntraced(function* (
+        thread: Live,
+        message: Message,
+        by?: Unattended,
+        isAttended = by === undefined,
+      ) {
         const { images, text } = message
-        thread.held = by !== undefined && thread.row.queue.length > 0
+        thread.held = !isAttended && thread.row.queue.length > 0
         thread.stopRequested = thread.stopped = thread.halted = thread.begun = false
         thread.steering = 0
         thread.startedAt = Date.now()
@@ -1555,6 +1563,15 @@ export class Threads extends Context.Service<
           ),
 
         sendTurn,
+
+        sendAgain: Effect.fn('Threads.sendAgain')(function* (id) {
+          const thread = yield* open(id)
+          const unsent = unsentIn(thread.transcript.items)
+          if (unsent === null) return yield* nothingUnsent
+          yield* claimTurn(thread)
+          yield* orGiveUp(thread, beginTurn(thread, unsent, unsent.by, true))
+          return unsent
+        }),
 
         queueMessage,
 

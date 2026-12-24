@@ -1,4 +1,4 @@
-import { ERRANDS, type FileChange, type Item, type ItemStatus, type PathChange, type PlanStep } from './domain.ts'
+import { errandLine, type FileChange, type Item, type ItemStatus, type PathChange, type PlanStep } from './domain.ts'
 
 /** Of a command or a tool, when the rest is left out. */
 const LONGEST = 160
@@ -41,7 +41,7 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
   const output = (text: string) => (text.trim() === '' ? '' : block(text))
   switch (content._tag) {
     case 'UserMessage': {
-      if (content.by !== undefined) return did(ERRANDS[content.by], block(content.text))
+      if (content.by !== undefined) return did(errandLine(content.by, status), block(content.text))
       const images = content.images?.length ? `*${count(content.images.length, 'image')}*` : ''
       return { by: 'You', text: [content.text.trim(), images].filter(Boolean).join('\n\n') }
     }

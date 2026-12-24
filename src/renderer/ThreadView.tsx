@@ -228,6 +228,11 @@ export const ThreadView = ({
     controls.current?.follow()
     return call((client) => client('SendTurn', { threadId, message, when: now ? 'now' : 'afterTurn' }))
   }
+  const sendAgain = async () => {
+    if (!(await saving.current)) return false
+    controls.current?.follow()
+    return call((client) => client('SendAgain', { threadId }))
+  }
   const askBoth = async (message: Message) => {
     if (renameCommand(message) !== null) return send(message, false)
     if (!(await saving.current) || !(await call((client) => client('AskBoth', { threadId, message })))) return false
@@ -339,7 +344,7 @@ export const ThreadView = ({
         )}
         {unsent && (
           <div>
-            <button type="button" className={CARD_BUTTON} onClick={() => void thenFocus(send(unsent, false))}>
+            <button type="button" className={CARD_BUTTON} onClick={() => void thenFocus(sendAgain())}>
               Try again
             </button>
           </div>

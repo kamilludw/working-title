@@ -148,6 +148,11 @@ const handlers = BackendRpc.toLayer(
       SetGrant: ({ grant, on }) => threads.setGrant(grant, on),
       SendTurn: ({ threadId, message, when }) =>
         Effect.tap(threads.queueMessage(threadId, message, when), () => nameChat(threadId, message.text)),
+      SendAgain: ({ threadId }) =>
+        threads.sendAgain(threadId).pipe(
+          Effect.tap(({ text }) => nameChat(threadId, text)),
+          Effect.asVoid,
+        ),
       UnqueueMessage: ({ threadId, id }) => threads.unqueueMessage(threadId, id),
       StopTask: ({ threadId, id }) => threads.stopTask(threadId, id),
       SendQueued: ({ threadId }) => threads.sendQueued(threadId),

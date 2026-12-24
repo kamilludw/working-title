@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import { expect, test } from './harness.ts'
 
@@ -104,6 +105,21 @@ test('try again when the agent did not start', async ({ hearthside }) => {
   await expect(hearthside.transcript()).toContainText('Echo: hello there')
   await expect(again).toBeHidden()
   await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
+})
+
+test('try again when an agent’s own follow-up did not reach it', async ({ hearthside }) => {
+  const again = hearthside.page.getByRole('button', { name: 'Try again' })
+  const broken = join(hearthside.home, 'no-agent')
+  writeFileSync(broken, '')
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.exec("INSERT INTO follow_ups (threadId, text, at, byAgent) SELECT id, 'look', 1000 * unixepoch(), 1 FROM threads")
+  db.close()
+  await expect(hearthside.transcript()).toContainText('The agent’s own follow-up did not reach it', { timeout: 40_000 })
+  rmSync(broken)
+  await again.click()
+  await expect(hearthside.transcript()).toContainText('Sent the agent its own follow-up')
+  await expect(hearthside.transcript()).toContainText('Echo: You set this follow-up yourself')
+  await expect(again).toBeHidden()
 })
 
 test('warn when little of the plan is left', async ({ hearthside }) => {

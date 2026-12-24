@@ -97,6 +97,8 @@ export const BackendRpc = RpcGroup.make(
     payload: { threadId: ThreadId, message: Message, when: Schema.Literals(['afterTurn', 'now']) },
     error: Rejected,
   }),
+  /** The message that never reached the agent, whoever it is from. */
+  Rpc.make('SendAgain', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('UnqueueMessage', { payload: { threadId: ThreadId, id: QueuedId }, error: Rejected }),
   Rpc.make('StopTask', { payload: { threadId: ThreadId, id: Schema.String }, error: Rejected }),
   /** Sends the first one that waits. The others follow when its turn ends. */

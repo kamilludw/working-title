@@ -1,5 +1,5 @@
 import { memo, type ReactNode, useState } from 'react'
-import { ERRANDS, type ImageId, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
+import { errandLine, type ImageId, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
 import { Diff } from './Diff.tsx'
@@ -175,7 +175,7 @@ const ItemView = ({
                 of={[item.id]}
                 revealed={revealed}
                 className="px-3 py-2"
-                summary={<span>{ERRANDS[content.by]}</span>}
+                summary={<span>{errandLine(content.by, status)}</span>}
               >
                 <Output>{content.text}</Output>
               </Details>

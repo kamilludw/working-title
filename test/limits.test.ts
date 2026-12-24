@@ -19,6 +19,7 @@ import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import {
   AccountId,
+  type Errand,
   ImageId,
   type Item,
   type ItemContent,
@@ -246,8 +247,9 @@ describe('limits', () => {
     assert.isNull(unsentIn([lost, failed, said('b')]), 'there is a newer one')
     const busy = item({ _tag: 'Notice', text: 'x', obstacle: { _tag: 'Busy' } }, 'failed')
     assert.isNull(unsentIn([lost, busy]), 'that has a card of its own')
-    const byApp = item({ _tag: 'UserMessage', text: 'a', by: 'check' }, 'failed')
-    assert.isNull(unsentIn([byApp, failed]), 'the app sent it')
+    const byApp = (by: Errand) => unsentIn([item({ _tag: 'UserMessage', text: 'a', by }, 'failed'), failed])
+    assert.deepEqual(byApp('followUp'), { text: 'a', images: [], by: 'followUp' })
+    for (const by of ['check', 'pullRequest'] as const) assert.isNull(byApp(by), 'that would be old by now')
   })
   it('make another agent go on, with the messages themselves when nothing was done', () => {
     const answered = [said('a'), item({ _tag: 'AgentMessage', text: 'b' }), said('c')]

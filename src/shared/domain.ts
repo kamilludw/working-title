@@ -288,11 +288,22 @@ export type PlanStep = typeof PlanStep.Type
 /** What the app itself sends an agent a message about, when the user switched that on or agreed to it. */
 export const Errand = Schema.Literals(['check', 'pullRequest', 'followUp'])
 export type Errand = typeof Errand.Type
-export const ERRANDS: Record<Errand, string> = {
-  check: 'Sent the failed check to the agent',
-  pullRequest: 'Sent what is new on the pull request to the agent',
-  followUp: 'Sent the agent its own follow-up',
+const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> = {
+  check: {
+    sent: 'Sent the failed check to the agent',
+    lost: 'The failed check did not reach the agent',
+  },
+  pullRequest: {
+    sent: 'Sent what is new on the pull request to the agent',
+    lost: 'What is new on the pull request did not reach the agent',
+  },
+  followUp: {
+    sent: 'Sent the agent its own follow-up',
+    lost: 'The agent’s own follow-up did not reach it',
+  },
 }
+/** What became of it, by the status of its message. */
+export const errandLine = (by: Errand, status: ItemStatus) => ERRANDS[by][status === 'failed' ? 'lost' : 'sent']
 
 export const ItemContent = Schema.Union([
   Schema.TaggedStruct('UserMessage', {

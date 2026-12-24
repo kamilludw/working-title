@@ -1500,6 +1500,47 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('sends an agent’s own follow-up again, once, and still as that', () =>
+    Effect.gen(function* () {
+      const { calls, crash, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* threads.queueMessage(id, { text: 'queued', images: [] }, 'afterTurn')
+      yield* threads.interrupt(id)
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      assert.include((yield* Effect.flip(threads.sendAgain(id))).message, 'nothing to send again')
+
+      const text = `${SET_BY_AGENT}look`
+      yield* threads.sendTurn(id, text, [], 'followUp')
+      yield* stateIs(threads, id, 'Running')
+      yield* crash()
+      yield* stateIs(threads, id, 'Failed')
+      yield* threads.sendAgain(id)
+      yield* Effect.flip(threads.sendAgain(id))
+      yield* stateIs(threads, id, 'Running')
+      assert.strictEqual(calls.at(-1), `turn ${text}`)
+      const sent = (yield* snapshot(threads, id)).items.flatMap(({ content, status }) =>
+        content._tag === 'UserMessage' && content.by ? [[content.by, content.text, status]] : [],
+      )
+      assert.deepStrictEqual(sent, [
+        ['followUp', text, 'failed'],
+        ['followUp', text, 'completed'],
+      ])
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      // The user is there, so what they queued follows.
+      yield* Effect.suspend(() => (calls.at(-1) === 'turn queued' ? Effect.void : Effect.fail('not yet'))).pipe(
+        Effect.retry(Schedule.spaced('10 millis')),
+        Effect.timeout('5 seconds'),
+      )
+    }),
+  )
+
   it.live('leaves a message to send again that a quit kept from the agent', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup
