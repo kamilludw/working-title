@@ -6,6 +6,7 @@ import type { Commit, Repository } from '../shared/rpc/git.ts'
 import { Backend } from './backend.ts'
 import { openKey } from './changedFiles.ts'
 import { openFilesAtom, scopeAtom } from './changes.ts'
+import { folderAtom } from './files/state.ts'
 import { panelAtom, placeOf, saved } from './ui.ts'
 
 /** What the Changes panel shows instead of a list. */
@@ -51,7 +52,10 @@ const commitOf = Atom.family((of: { readonly place: Place; readonly commit: Comm
 export const commitAtom = (place: Place, { commit, isStash }: ShownCommit) => commitOf({ place, commit, isStash })
 
 export const stashesAtom = Atom.family((place: Place) =>
-  Backend.runtime.atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchStashes', { place }))))),
+  Backend.runtime.atom((get) => {
+    get(folderAtom(place))
+    return Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchStashes', { place }))))
+  }),
 )
 
 /** Shows a commit in the Changes panel, with the diff of a file. */

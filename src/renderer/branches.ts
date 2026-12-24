@@ -1,15 +1,19 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { isActive, type Place, type Workspace } from '../shared/domain.ts'
+import { isActive, type Place } from '../shared/domain.ts'
 import type { BranchAction, WayBack } from '../shared/rpc/branches.ts'
 import type { Commit, Repository } from '../shared/rpc/git.ts'
 import type { Discarded } from '../shared/rpc/parts.ts'
 import { Backend, workspaceAtom } from './backend.ts'
+import { folderAtom, folderIn } from './files/state.ts'
 
 /** The branches of the repo, as they are when they are first needed. */
 export const branchesAtom = Atom.family((place: Place) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListBranches', { place }))),
+  Backend.runtime.atom((get) => {
+    get(folderAtom(place))
+    return Backend.use((client) => client('ListBranches', { place }))
+  }),
 )
 /** What pushing and committing change. */
 type Position = Pick<Repository, 'commit' | 'upstream'>
@@ -105,9 +109,6 @@ export const runBranchAction = (place: Place, action: BranchAction, get: Atom.Fn
     }),
   )
 }
-
-const folderIn = ({ projects, threads }: Workspace, { projectId, threadId }: Place) =>
-  threads.find(({ id }) => id === threadId)?.worktree?.path ?? projects.find(({ id }) => id === projectId)?.path
 
 /** Whether it may go on: not when an agent works in the same folder, unless the user agrees. */
 export const useUndisturbed = (place: Place) => {

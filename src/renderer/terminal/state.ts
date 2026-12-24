@@ -6,6 +6,7 @@ import type { Place } from '../../shared/domain.ts'
 import type { Command, TerminalId } from '../../shared/rpc/terminal.ts'
 import { Backend, type Call } from '../backend.ts'
 import { report } from '../call.ts'
+import { folderAtom } from '../files/state.ts'
 import { terminalAtom, terminalTallAtom } from '../ui.ts'
 import { likelySize, type Run } from './view.ts'
 
@@ -22,10 +23,16 @@ export const focusAtom = Atom.make<TerminalId | 'any' | null>(null).pipe(Atom.ke
 export const commandsOpenAtom = Atom.make(false)
 
 export const rootCommandsAtom = Atom.family((place: Place) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListCommands', { place, where: 'root' }))),
+  Backend.runtime.atom((get) => {
+    get(folderAtom(place))
+    return Backend.use((client) => client('ListCommands', { place, where: 'root' }))
+  }),
 )
 export const packageCommandsAtom = Atom.family((place: Place) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListCommands', { place, where: 'packages' }))),
+  Backend.runtime.atom((get) => {
+    get(folderAtom(place))
+    return Backend.use((client) => client('ListCommands', { place, where: 'packages' }))
+  }),
 )
 
 /** Not the window's own `callAtom`: that waits for all its requests, and those of a screen last as long as that does. */

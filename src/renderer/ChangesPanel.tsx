@@ -34,7 +34,6 @@ import {
   amendAtom,
   askedFileAtom,
   type ChangesScope,
-  changesAtoms,
   commentCountsAtom,
   diffAtom,
   diffKey,
@@ -45,6 +44,7 @@ import {
   reviewAtom,
   scopeAtom,
   spotsAtom,
+  useChangesAtom,
 } from './changes.ts'
 import { isUnused, sharing } from './chats.ts'
 import { isCommand, useAppCommands } from './commands.ts'
@@ -52,6 +52,7 @@ import { conflictsIn, shownConflictAtom } from './conflicts.ts'
 import { DiffView, type Review } from './DiffView.tsx'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { commitDraftAtom } from './drafts.ts'
+import { folderAtom } from './files/state.ts'
 import { CommitList, CommitView, Stashes } from './History.tsx'
 import { commitAtom, type ShownCommit, shownCommitAtom, stashesAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
@@ -186,7 +187,7 @@ const FileDiff = ({
   readonly local: string | null
 }) => {
   const { from, path, submodule } = file
-  const atom = diffAtom(diffKey(place, { comparison, from, path, submodule }))
+  const atom = diffAtom(diffKey(place, useAtomValue(folderAtom(place)), { comparison, from, path, submodule }))
   const result = useAtomValue(atom)
   useFresh(useAtomRefresh(atom))
   const review = useReview(place.threadId, path, comparison)
@@ -671,9 +672,9 @@ const WaitingComments = ({
   readonly onRemove: (id: string) => void
 }) => {
   const results = [
-    [scope, useAtomValue(changesAtoms[scope](place))],
-    ['uncommitted', useAtomValue(changesAtoms.uncommitted(place))],
-    ['branch', useAtomValue(changesAtoms.branch(place))],
+    [scope, useAtomValue(useChangesAtom(place, scope))],
+    ['uncommitted', useAtomValue(useChangesAtom(place, 'uncommitted'))],
+    ['branch', useAtomValue(useChangesAtom(place, 'branch'))],
   ] as const
   const lists = results.flatMap(([scope, result]) => {
     const value = Option.getOrNull(AsyncResult.value(result))
@@ -1132,7 +1133,8 @@ const RepositoryView = ({
 export const ChangesPanel = ({ place }: { readonly place: Place }) => {
   const [wanted, setScope] = useAtom(scopeAtom)
   const scope = wanted === 'turn' && place.threadId === null ? 'uncommitted' : wanted
-  const atom = changesAtoms[scope](place)
+  const folder = useAtomValue(folderAtom(place))
+  const atom = useChangesAtom(place, scope)
   const result = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)
   useFresh(refresh)
@@ -1149,7 +1151,7 @@ export const ChangesPanel = ({ place }: { readonly place: Place }) => {
   if (result.value._tag === 'NoRepository') return <p className="p-5 text-muted">Not a git repository</p>
   return (
     <RepositoryView
-      key={`${place.projectId} ${place.threadId}`}
+      key={`${place.projectId} ${place.threadId} ${folder}`}
       place={place}
       repository={result.value}
       scope={scope}

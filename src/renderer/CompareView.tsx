@@ -7,7 +7,7 @@ import { checkIn } from '../shared/transcript.ts'
 import { progressOf } from './amounts.ts'
 import { catalogsAtom, transcriptAtom } from './backend.ts'
 import { useCall } from './call.ts'
-import { changesAtoms, scopeAtom } from './changes.ts'
+import { scopeAtom, useChangesAtom } from './changes.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -22,7 +22,7 @@ import { headAtom, makingAtom } from './worktrees.ts'
 
 /** What a thread changed since its branch began, as one line. */
 const DiffTotals = ({ thread, onOpen }: { readonly thread: Thread; readonly onOpen: () => void }) => {
-  const atom = changesAtoms.branch(placeOf(thread.projectId, thread.id))
+  const atom = useChangesAtom(placeOf(thread.projectId, thread.id), 'branch')
   const result = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)
   // Shown again after every turn. macOS can miss changes while the other folder starts being watched.

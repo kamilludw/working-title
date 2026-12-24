@@ -13,7 +13,7 @@ import { NO_TABS, nameOf, type Side, type Tabs, within } from './tabs.ts'
 export type Against =
   { readonly _tag: 'File'; readonly path: string } | { readonly _tag: 'Clipboard'; readonly text: string } | VersionOf
 
-const folderIn = ({ projects, threads }: Workspace, { projectId, threadId }: Place) =>
+export const folderIn = ({ projects, threads }: Workspace, { projectId, threadId }: Place) =>
   threads.find(({ id }) => id === threadId)?.worktree?.path ?? projects.find(({ id }) => id === projectId)?.path
 
 /**
@@ -171,15 +171,16 @@ export const searchAtom = Atom.family((place: Place) =>
   }),
 )
 
-/** Kept for a while, so that quick open has something to show at once while it asks again. It can be megabytes a chat. */
+/** Kept for a while, so that quick open and `@` have something to show at once while they ask again. It can be megabytes a chat. */
 export const fileListAtom = Atom.family((place: Place) =>
   Backend.runtime
-    .atom(
-      Effect.map(
+    .atom((get) => {
+      get(folderAtom(place))
+      return Effect.map(
         Backend.use((client) => client('ListFiles', { place })),
         (files) => files.split('\0').filter(Boolean),
-      ),
-    )
+      )
+    })
     .pipe(Atom.setIdleTTL('10 minutes')),
 )
 /** What quick open starts with. Null while it is closed. */

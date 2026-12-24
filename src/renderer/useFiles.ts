@@ -2,14 +2,14 @@ import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useEffect, useMemo } from 'react'
 import type { Place } from '../shared/domain.ts'
-import { filesAtom } from './backend.ts'
+import { fileListAtom } from './files/state.ts'
 import { filesMatching } from './mentions.ts'
 
-const CLOSED: ReturnType<typeof filesAtom> = Atom.make(AsyncResult.initial())
+const CLOSED: ReturnType<typeof fileListAtom> = Atom.make(AsyncResult.initial())
 
 /** The files the user can choose after typing `@` and `query`. Asks for them each time that starts. */
 export const useFiles = (place: Place, query: string | null) => {
-  const atom = query === null ? CLOSED : filesAtom(place)
+  const atom = query === null ? CLOSED : fileListAtom(place)
   const result = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)
   // The agent may have made new ones.

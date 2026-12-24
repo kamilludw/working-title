@@ -14,7 +14,7 @@ import type {
 } from '../shared/pullRequest.ts'
 import { LookAfter } from './Care.tsx'
 import { useCall } from './call.ts'
-import { changesAtoms, scopeAtom } from './changes.ts'
+import { scopeAtom, useChangesAtom } from './changes.ts'
 import { FinishChat } from './FinishChat.tsx'
 import { FileLink } from './files/FileLink.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
@@ -69,7 +69,7 @@ const mergeNote = ({ autoMerge, base, mergeability, state }: PullRequest) => {
 
 /** Fetches what is new in the base, and shows the changes, which then offer to bring that in. */
 const UpdateButton = ({ place, into }: { readonly place: Place; readonly into: string }) => {
-  const changes = useAtomValue(changesAtoms.uncommitted(place))
+  const changes = useAtomValue(useChangesAtom(place, 'uncommitted'))
   const { busy, run } = useSlowAction(place)
   const setScope = useAtomSet(scopeAtom)
   const setPanel = useAtomSet(panelAtom)

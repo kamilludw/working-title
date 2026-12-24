@@ -1,3 +1,4 @@
+import { useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { Atom } from 'effect/reactivity'
 import type { Place, ThreadId } from '../shared/domain.ts'
@@ -6,6 +7,7 @@ import type { DiffOf, GitAction, Repository } from '../shared/rpc/git.ts'
 import { Backend } from './backend.ts'
 import { isBranchAction, runBranchAction } from './branches.ts'
 import { countComments, type Spot } from './changedFiles.ts'
+import { folderAtom } from './files/state.ts'
 import type { ReviewComment } from './review.ts'
 import type { Step } from './steps.ts'
 import { placeOf, saved } from './ui.ts'
@@ -13,26 +15,37 @@ import { placeOf, saved } from './ui.ts'
 export type ChangesScope = 'uncommitted' | 'turn' | 'branch' | 'history'
 export const scopeAtom = saved<ChangesScope>('changes-scope', 'uncommitted')
 
-const watchChanges = (scope: 'uncommitted' | 'turn' | 'branch') =>
-  Atom.family((place: Place) =>
+/** By folder too: a chat can move to another one, and what is in the last must not be taken for what is there. */
+const changesIn = Atom.family(
+  ({
+    place,
+    scope,
+  }: {
+    readonly place: Place
+    readonly folder: string
+    readonly scope: 'uncommitted' | 'turn' | 'branch'
+  }) =>
     Backend.runtime.atom(
       Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchChanges', { place, scope })))),
     ),
-  )
-const uncommittedAtom = watchChanges('uncommitted')
-export const changesAtoms = {
-  uncommitted: uncommittedAtom,
-  turn: watchChanges('turn'),
-  branch: watchChanges('branch'),
-  // For the branch, and to know when there are new commits.
-  history: uncommittedAtom,
-}
+)
+/** What a place changed in the folder that it works in now. */
+export const useChangesAtom = (place: Place, scope: ChangesScope) =>
+  changesIn({
+    place,
+    folder: useAtomValue(folderAtom(place)),
+    // For the branch, and to know when there are new commits.
+    scope: scope === 'history' ? 'uncommitted' : scope,
+  })
 
 /** A key that is the same for the same diff, also after the list was read again. */
-export const diffKey = ({ projectId, threadId }: Place, { comparison, from, path, submodule }: DiffOf) =>
-  JSON.stringify([projectId, threadId, comparison, path, from, submodule])
+export const diffKey = (
+  { projectId, threadId }: Place,
+  folder: string,
+  { comparison, from, path, submodule }: DiffOf,
+) => JSON.stringify([projectId, threadId, folder, comparison, path, from, submodule])
 export const diffAtom = Atom.family((key: string) => {
-  const [projectId, threadId, comparison, path, from, submodule] = JSON.parse(key)
+  const [projectId, threadId, _folder, comparison, path, from, submodule] = JSON.parse(key)
   const diff: DiffOf = { comparison, path, from, submodule }
   return Backend.runtime.atom(
     Stream.unwrap(

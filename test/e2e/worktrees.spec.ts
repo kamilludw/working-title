@@ -98,6 +98,33 @@ test('make a worktree for a chat, and send the message when it is ready', async 
   await expect(where(hearthside)).toHaveText('Project foldermain')
 })
 
+test('show the changes of the worktree as soon as the chat works there', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('README.md', '# Mine\n')
+  hearthside.write('mine.txt', 'mine\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByRole('button', { name: 'README.md', expanded: false }).click()
+  await expect(panel.getByLabel('Diff of README.md')).toContainText('# Mine')
+  await expect(panel.getByTitle('Untracked: mine.txt')).toBeVisible()
+  const message = page.getByLabel('Message', { exact: true })
+  const files = page.getByRole('listbox')
+  await message.fill('look at @mine')
+  await expect(files).toContainText('mine.txt')
+  await message.fill('')
+
+  await createWorktree(hearthside, 'elsewhere')
+  await expect(where(hearthside)).toHaveText('elsewhere')
+  await expect(panel).toContainText('elsewhere')
+  await expect(panel.getByText('No changes')).toBeVisible()
+  writeFileSync(join(sibling(hearthside, 'shop-elsewhere'), 'README.md'), '# Theirs\n')
+  await expect(panel.getByLabel('Diff of README.md')).toContainText('# Theirs')
+  await expect(panel.getByLabel('Diff of README.md')).not.toContainText('Mine')
+  await expect(panel.getByRole('listitem')).toHaveCount(1)
+  await message.fill('look at @mine')
+  await expect(files).toBeHidden()
+})
+
 test('find one of many worktrees, and go on when its folder is gone', async ({ hearthside }) => {
   const { page } = hearthside
   for (let i = 1; i <= 12; i++)
