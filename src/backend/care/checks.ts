@@ -193,7 +193,12 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         yield* giveUp(threadId, 'the agent changed nothing')
       return null
     }).pipe(Effect.raceFirst(goesOn(threadId)))
-    if (outcome === 'failed' && !(yield* fix(threadId))) yield* threads.markUnread(threadId)
+    if (outcome !== 'failed') return
+    // Its account may be in use by Settings, say.
+    const isDealtWith = yield* fix(threadId).pipe(
+      Effect.catch((error) => Effect.as(Effect.logWarning('check not handed over', error), false)),
+    )
+    if (!isDealtWith) yield* threads.markUnread(threadId)
   })
 
   yield* threads.finished.pipe(

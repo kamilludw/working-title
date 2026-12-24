@@ -417,6 +417,28 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'are news too when the agent can’t have them',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, launch } = yield* setup
+        const path = join(folder, '..', 'two')
+        git('worktree', 'add', '-qb', 'two', path)
+        const { care, idle, lastly, projectId, quit, threads, until } = yield* launch
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 1; rm -r "$PWD"; exit 1' })
+        const { id } = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
+        yield* care.SetFixing({ threadId: id, on: true })
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* idle(id)
+        yield* threads.look([id])
+        yield* threads.look([])
+        yield* lastly(id, 'check failed')
+        yield* until(threads.findThread(id), ({ unread }) => unread !== null)
+        yield* quit
+      }),
+    30_000,
+  )
+
+  it.live(
     'go to the agent until they pass',
     () =>
       Effect.gen(function* () {
