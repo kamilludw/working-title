@@ -265,6 +265,10 @@ test('diagrams in an agent’s message: broken ones say so, bad ones do nothing'
   await expect(page.getByText('Syntax error')).toHaveCount(0)
   expect(await refusals(page)).toEqual([])
 
+  const endless = 'gantt\n  excludes weekends monday tuesday wednesday thursday friday\n  includes 2050-01-01\n  A :3d'
+  await hearthside.send(`Endless\n\n${fenced(endless)}`)
+  await expect(figures.last()).toContainText('Not drawn: It would take too long')
+
   const bad = [
     '%%{init: {"securityLevel": "loose", "htmlLabels": true, "themeCSS": "* { background: url(https://example.com/a) }"}}%%',
     'flowchart LR',

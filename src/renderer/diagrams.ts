@@ -99,6 +99,30 @@ const LOCKED = [
   'altFontFamily',
 ]
 
+const WEEK = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
+/** In days. */
+const UNITS: Readonly<Record<string, number>> = { y: 365, M: 30, w: 7, d: 1, h: 1 / 24, m: 1 / 1440, s: 1 / 86_400 }
+const MAX_DAYS = 100_000
+
+/**
+ * With `excludes`, Mermaid goes through every day of every task, and the window waits for it. With no day left it looks
+ * 10,000 days ahead for each: 100 short tasks take seconds.
+ */
+export const takesTooLong = (code: string) => {
+  if (!/^\s*gantt\b/m.test(code)) return false
+  const excluded = [...code.matchAll(/^\s*excludes\s+([^#\n;]+)/gim)].flatMap(([, days = '']) =>
+    days.toLowerCase().split(/[\s,]+/),
+  )
+  if (excluded.length === 0) return false
+  const weekend = /^\s*weekend\s+friday\b/im.test(code) ? ['friday', 'saturday'] : ['saturday', 'sunday']
+  const free = WEEK.filter(
+    (day) => !excluded.includes(day) && !(excluded.includes('weekends') && weekend.includes(day)),
+  )
+  const lengths = [...code.matchAll(/[:,]\s*(\d+(?:\.\d+)?)([yMwdhms])\s*(?:[;#]|$)/gm)]
+  const days = lengths.reduce((sum, [, many, unit = '']) => sum + Number(many) * (UNITS[unit] ?? 0), 0)
+  return free.length === 0 || days > MAX_DAYS
+}
+
 let count = 0
 const draw = async (mermaid: Mermaid, code: string, isDark: boolean): Promise<Drawing> => {
   // Out of sight, but laid out: diagrams are measured.
@@ -145,6 +169,7 @@ export const drawDiagram = (code: string, isDark: boolean): Promise<Drawing> => 
   const next = last.then(async () => {
     const before = drawnBefore(code, isDark)
     if (before) return before
+    if (takesTooLong(code)) return { _tag: 'Failed', why: 'It would take too long' } as const
     // Large, and most chats have no diagram.
     const { default: mermaid } = await import('mermaid')
     const drawing = await draw(mermaid, code, isDark)
