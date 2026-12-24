@@ -506,6 +506,26 @@ describe('Threads', () => {
       }),
     )
 
+  it.live('asks with nothing in the text that can’t be seen', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const hidden = { title: 'Run\u200b?', detail: 'echo \u2067 done ; rm -rf work #\u2069', reason: 'why\u001b[0m' }
+      const approval = { _tag: 'Action', id: ApprovalId.make('1'), ...hidden, options: ['accept'] } as const
+      yield* emit({ _tag: 'ApprovalRequested', approval })
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      assert.deepInclude((yield* snapshot(threads, id)).approvals[0], {
+        title: 'Run\\u{200b}?',
+        detail: 'echo \\u{2067} done ; rm -rf work #\\u{2069}',
+        reason: 'why\\u{1b}[0m',
+      })
+    }),
+  )
+
   it.live('runs a command that the project allows without asking, in all its chats', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, ready } = yield* setup

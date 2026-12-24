@@ -77,6 +77,7 @@ import { Exec } from './Exec.ts'
 import { findRoot, forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
 import { missedBefore } from './handOver.ts'
 import { Images } from './Images.ts'
+import { legible } from './legible.ts'
 import { Memory } from './Memory.ts'
 import { answeredItem, refusedItem } from './questions.ts'
 import { Store, type ThreadRow, whyFailed } from './Store.ts'
@@ -143,6 +144,12 @@ const gist = (detail: string) => {
   if (!detail.startsWith('{\n')) return detail.split('\n', 1)[0]
   const input = detail.split('\n\n', 1)[0]?.replace(/\n\s*/g, ' ') ?? ''
   return input.length > 200 ? `${input.slice(0, 200)}…` : input
+}
+
+const asLegible = (approval: Approval): Approval => {
+  if (approval._tag === 'Questions') return approval
+  const { detail, reason, title } = approval
+  return { ...approval, title: legible(title), detail: legible(detail), reason: reason && legible(reason) }
 }
 
 const quitDuring = (approvals: ReadonlyArray<Approval>) => {
@@ -843,9 +850,9 @@ export class Threads extends Context.Service<
             return yield* store.countTokens({ threadId, turn: message.id, account, provider, projectId }, event)
           }
           case 'ApprovalRequested': {
-            const approval = yield* withProject(thread, event)
-            if (approval === null) return
-            yield* emit(thread, { _tag: 'ApprovalAdded', approval })
+            const asked = yield* withProject(thread, event)
+            if (asked === null) return
+            yield* emit(thread, { _tag: 'ApprovalAdded', approval: asLegible(asked) })
             return yield* refreshRunning(thread)
           }
           case 'ApprovalResolved':

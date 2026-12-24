@@ -5,6 +5,7 @@ import { introFor, threadParams, translateServer, translateServers } from '../sr
 import { withoutDirectives } from '../src/backend/codex/directives.ts'
 import { translateNotification } from '../src/backend/codex/translate.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
+import { legible } from '../src/backend/legible.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
 import { memoryKey, withMemory } from '../src/backend/SharedContext.ts'
 import { stillWaiting } from '../src/renderer/chosen.ts'
@@ -71,6 +72,17 @@ describe('versions', () => {
   it('accepts the build inside ChatGPT.app', () => {
     expect(parseVersion('codex-cli 0.171.0-alpha.13\n')).toBe(CODEX.minimum)
     expect(parseVersion('command not found')).toBeNull()
+  })
+})
+
+describe('what the user is asked to allow', () => {
+  it('has nothing in it that can’t be seen', () => {
+    expect(legible('echo \u2067 done ; rm -rf work #\u2069')).toBe('echo \\u{2067} done ; rm -rf work #\\u{2069}')
+    expect(legible('a\u200bb\u00a0c\u00add\u3164e\u{e0041}')).toBe('a\\u{200b}b\\u{a0}c\\u{ad}d\\u{3164}e\\u{e0041}')
+    expect(legible('npm test\r\u001b[2Kls\u2028x')).toBe('npm test\\u{d}\\u{1b}[2Kls\\u{2028}x')
+  })
+  it('stays as it is otherwise', () => {
+    for (const text of ['a\n\tb', 'a\r\nb', 'naïve “x” — 你好', '👩🏽‍💻 ❤️ 👨‍👩‍👧']) expect(legible(text)).toBe(text)
   })
 })
 
