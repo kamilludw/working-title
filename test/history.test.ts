@@ -20,7 +20,7 @@ import { addCommits } from './commits.ts'
 
 const Tools = Layer.mergeAll(
   Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => process.env as Env))),
-  Layer.succeed(Desktop, { trash: () => Effect.void, reveal: () => Effect.void }),
+  Layer.succeed(Desktop, { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }),
 )
 
 const setup = Effect.gen(function* () {

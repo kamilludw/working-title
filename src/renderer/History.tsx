@@ -9,6 +9,7 @@ import { age, dateOf } from './ages.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { messageOf } from './call.ts'
 import { slowActionAtom } from './changes.ts'
+import { useFileActions } from './files/useFileActions.ts'
 import {
   commitAtom,
   commitsAtom,
@@ -109,7 +110,13 @@ export const CommitList = ({ place, repository }: { readonly place: Place; reado
       {items && (
         <ul aria-label="Commits">
           {items.map((commit) => (
-            <CommitRow key={commit.commit} commit={commit} onShow={() => show(commit.commit, commit.path)} />
+            <CommitRow
+              key={commit.commit}
+              commit={commit}
+              onShow={() =>
+                show(commit.commit, path === null || commit.path === null ? null : { path, earlier: commit.path })
+              }
+            />
           ))}
           {hasMore && (
             <li ref={end} className="h-8">
@@ -221,6 +228,8 @@ export const CommitView = ({
 }) => {
   const setShown = useAtomSet(shownCommitAtom(place))
   const path = useAtomValue(historyOfAtom(place))
+  const { file } = shown
+  const { compare } = useFileActions(place)
   const result = useAtomValue(commitAtom(place, shown))
   const files = useRef<HTMLDivElement>(null)
   const backButton = useRef<HTMLButtonElement>(null)
@@ -271,6 +280,14 @@ export const CommitView = ({
               <span className="flex items-center">
                 <span className="font-mono">{details.commit.slice(0, 7)}</span>
                 <CopyButton label="Copy the hash" text={details.commit} />
+                {file && (
+                  <IconButton
+                    icon="columns"
+                    label={`Compare with ${nameOf(file.path)} now`}
+                    title="Compare with the file now"
+                    onClick={() => compare(file.path, { _tag: 'InCommit', commit: details.commit, path: file.earlier })}
+                  />
+                )}
                 {details.url !== null && (
                   <IconButton
                     icon="external"

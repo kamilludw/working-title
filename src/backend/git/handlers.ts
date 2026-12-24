@@ -24,6 +24,18 @@ export const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>) => {
   })
 }
 
+/** What a chat's worktree was started from. Null when nobody said. */
+export const wantedBase =
+  (threads: Threads['Service']) =>
+  ({ threadId }: Place) =>
+    Effect.map(
+      Stream.runHead(threads.workspace),
+      Option.match({
+        onNone: () => null,
+        onSome: (workspace) => workspace.threads.find(({ id }) => id === threadId)?.worktree?.base ?? null,
+      }),
+    )
+
 /** What answers `GitRpc`. */
 export const gitHandlers = Effect.gen(function* () {
   const threads = yield* Threads
@@ -40,14 +52,7 @@ export const gitHandlers = Effect.gen(function* () {
     const at = yield* findRoot(yield* threads.folderOf(place))
     return at?.root ?? (yield* new Rejected({ message: 'This folder is not in a git repository.' }))
   })
-  const baseOf = ({ threadId }: Place) =>
-    Effect.map(
-      Stream.runHead(threads.workspace),
-      Option.match({
-        onNone: () => null,
-        onSome: (workspace) => workspace.threads.find(({ id }) => id === threadId)?.worktree?.base ?? null,
-      }),
-    )
+  const baseOf = wantedBase(threads)
 
   return {
     WatchChanges: ({ place, scope }: { readonly place: Place; readonly scope: 'uncommitted' | 'branch' }) =>

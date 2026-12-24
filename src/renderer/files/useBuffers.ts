@@ -9,9 +9,12 @@ import type { FileContent } from '../../shared/rpc/files.ts'
 import { errorAtom, useCall } from '../call.ts'
 import { baseOf, bufferOf, isUnsaved, keepMine, meet, renamed, saved, takeTheirs } from './buffer.ts'
 import { bufferAtom, folderAtom, tabsAtom, unsavedAtom } from './state.ts'
-import { close, isIn, move, movedPath, nameOf, show } from './tabs.ts'
+import { allOpen, close, forget, isIn, move, movedPath, nameOf, show } from './tabs.ts'
 
-/** The editor on screen, by the absolute path of its file. It has to make every change of its buffer itself. */
+/**
+ * The editor on screen, by the absolute path of its file: with two, the one in the half where the user works. It has to
+ * make every change of its buffer itself.
+ */
 export const views = new Map<string, EditorView>()
 /** Files that are being saved, with what was read from the disk meanwhile. */
 const saving = new Map<string, FileContent | null>()
@@ -74,12 +77,14 @@ export const useBuffers = (place: Place) => {
       return sent && refused.length === 0
     }
 
-    const forget = (path: string) => {
-      registry.update(tabs(), (tabs) => close(tabs, path))
+    const forgetFile = (path: string) => {
+      registry.update(tabs(), (tabs) => forget(tabs, path))
       registry.set(bufferAtom(fileOf(path)), null)
     }
     /** Asks what to do with unsaved text first. */
     const closeFile = async (path: string) => {
+      // The other half still has it, and its text.
+      if (registry.get(tabs()).other?.open.includes(path)) return registry.update(tabs(), (tabs) => close(tabs, path))
       const buffer = registry.get(bufferAtom(fileOf(path)))
       if (buffer && isUnsaved(buffer)) {
         const answer = await window.bridge.confirmCloseFile(nameOf(path))
@@ -87,7 +92,7 @@ export const useBuffers = (place: Place) => {
         // Whatever is in the way is told there.
         if (answer === 'save' && !(await save(path))) return registry.update(tabs(), (tabs) => show(tabs, path))
       }
-      forget(path)
+      forgetFile(path)
     }
 
     return {
@@ -106,7 +111,7 @@ export const useBuffers = (place: Place) => {
       /** Undo brings the user's text back, unless the file is gone. */
       takeTheirs: (path: string) => {
         const buffer = registry.get(bufferAtom(fileOf(path)))
-        if (buffer && baseOf(buffer).theirs?.version === null) return forget(path)
+        if (buffer && baseOf(buffer).theirs?.version === null) return forgetFile(path)
         change(fileOf(path), (buffer) => {
           const { theirs } = baseOf(buffer)
           return theirs && takeTheirs(buffer, theirs)
@@ -114,15 +119,15 @@ export const useBuffers = (place: Place) => {
       },
       /** Whether something can be moved to `to`. A deleted file can still have unsaved text there, and that would be lost. */
       isFree: (to: string) => {
-        const unsaved = registry
-          .get(tabs())
-          .open.find((path) => isIn(path, to) && registry.get(unsavedAtom(fileOf(path))))
+        const unsaved = allOpen(registry.get(tabs())).find(
+          (path) => isIn(path, to) && registry.get(unsavedAtom(fileOf(path))),
+        )
         if (unsaved !== undefined) setError(`${unsaved} is still open with unsaved text.`)
         return unsaved === undefined
       },
       /** After a file or folder got another path. */
       moved: (from: string, to: string) => {
-        for (const path of registry.get(tabs()).open.filter((path) => isIn(path, from))) {
+        for (const path of allOpen(registry.get(tabs())).filter((path) => isIn(path, from))) {
           const [old, now] = [fileOf(path), fileOf(movedPath(path, from, to))]
           const buffer = registry.get(bufferAtom(old))
           if (!buffer) continue
@@ -133,9 +138,9 @@ export const useBuffers = (place: Place) => {
       },
       /** After a file or folder was removed. Files with unsaved text stay open: it is nowhere else. */
       removed: (from: string) => {
-        for (const path of registry.get(tabs()).open.filter((path) => isIn(path, from))) {
+        for (const path of allOpen(registry.get(tabs())).filter((path) => isIn(path, from))) {
           const buffer = registry.get(bufferAtom(fileOf(path)))
-          if (!buffer || !isUnsaved(buffer)) forget(path)
+          if (!buffer || !isUnsaved(buffer)) forgetFile(path)
         }
       },
     }

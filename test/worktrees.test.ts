@@ -408,7 +408,7 @@ describe('worktrees', () => {
         // Quitting halfway must not leave a branch that can be pushed.
         git(shop, 'config', '--remove-section', 'branch.pr-8-main')
         yield* checkOut({ number: 8, head: 'main', isFork: true })
-        const desktop = { trash: () => Effect.void, reveal: () => Effect.void }
+        const desktop = { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }
         const push8 = Stream.runDrain(runAction(fork.worktree.path, { _tag: 'Push' })).pipe(
           Effect.provideService(Desktop, desktop),
           Effect.flip,

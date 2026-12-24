@@ -4,7 +4,7 @@ import { Rejected } from '../shared/rejected.ts'
 /** What only Electron's main process can do. */
 export interface DesktopRequest {
   readonly id: number
-  readonly action: 'trash' | 'reveal'
+  readonly action: 'trash' | 'reveal' | 'open'
   /** Absolute, and checked. */
   readonly path: string
 }
@@ -33,6 +33,6 @@ export class Desktop extends Context.Service<
         })
         process.parentPort.postMessage({ id, action, path } satisfies DesktopRequest)
       })
-    return Desktop.of({ trash: ask('trash'), reveal: ask('reveal') })
+    return Desktop.of({ trash: ask('trash'), reveal: ask('reveal'), open: ask('open') })
   })
 }

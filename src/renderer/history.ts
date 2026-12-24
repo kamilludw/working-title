@@ -11,6 +11,13 @@ import { panelAtom, placeOf, saved } from './ui.ts'
 export interface ShownCommit {
   readonly commit: Commit
   readonly isStash: boolean
+  /** What it was opened for. */
+  readonly file?: FileInCommit | null
+}
+/** A file by its path from the folder of the place, and by what that was in a commit, from the top folder of the repo. */
+export interface FileInCommit {
+  readonly path: string
+  readonly earlier: string
 }
 export const shownCommitAtom = Atom.family((_: Place) => Atom.make<ShownCommit | null>(null).pipe(Atom.keepAlive))
 /** The file, from the folder of the place, whose history is shown. Null for that of the whole branch. */
@@ -52,15 +59,15 @@ export const stashesAtom = Atom.family((place: Place) =>
   Backend.runtime.atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchStashes', { place }))))),
 )
 
-/** Shows a commit in the Changes panel, with the diff of the file at `path`, from the top folder of the repo. */
+/** Shows a commit in the Changes panel, with the diff of a file. */
 export const useShowCommit = (place: Place) => {
   const setShown = useAtomSet(shownCommitAtom(place))
   const setOpen = useAtomSet(openFilesAtom(place))
   const setScope = useAtomSet(scopeAtom)
   const setPanel = useAtomSet(panelAtom)
-  return (commit: Commit, path: string | null) => {
-    if (path !== null) setOpen((now) => new Set(now).add(openKey({ _tag: 'InCommit', commit, parent: null }, path)))
-    setShown({ commit, isStash: false })
+  return (commit: Commit, file: FileInCommit | null) => {
+    if (file) setOpen((now) => new Set(now).add(openKey({ _tag: 'InCommit', commit, parent: null }, file.earlier)))
+    setShown({ commit, isStash: false, file })
     setScope('history')
     setPanel('changes')
   }

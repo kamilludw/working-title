@@ -6,12 +6,18 @@ import { imageAtom } from './backend.ts'
 import { Icon } from './Icon.tsx'
 import { useModal } from './useModal.ts'
 
-const Enlarged = ({ onClose, src }: { readonly src: string; readonly onClose: () => void }) => {
+/** An image over the window. `scales` makes a small one as large as that too: only for what is sharp at any size. */
+export const Enlarged = (props: { readonly src: string; readonly scales?: boolean; readonly onClose: () => void }) => {
+  const { onClose, scales = false, src } = props
   const { close, dialog } = useModal(onClose)
   return (
     <dialog {...dialog} aria-label="Image" className="m-auto bg-transparent p-0 outline-none backdrop:bg-black/60">
       <button type="button" aria-label="Close" className="block cursor-zoom-out outline-none!" onClick={close}>
-        <img src={src} alt="" className="max-h-[92vh] max-w-[92vw] rounded-lg bg-panel object-contain" />
+        <img
+          src={src}
+          alt=""
+          className={`rounded-lg object-contain ${scales ? 'h-[92vh] w-[92vw] bg-bg p-6' : 'max-h-[92vh] max-w-[92vw] bg-panel'}`}
+        />
       </button>
     </dialog>
   )

@@ -2,23 +2,41 @@ import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
 import { scopeAtom } from './changes.ts'
-import { declareCommands, useAppCommands } from './commands.ts'
+import { declareCommands } from './commands.ts'
 import { MatchList, SearchBox, SearchResults, walkResults } from './files/FileSearch.tsx'
 import { FileTree } from './files/FileTree.tsx'
 import { FileView } from './files/FileView.tsx'
+import { ActiveHalf, useHalfCommands } from './files/half.ts'
+import { isMarkdown } from './files/headings.ts'
 import { Replace, ReplaceOutcome } from './files/Replace.tsx'
 import { replacingAtom } from './files/replacing.ts'
-import { browsingAtom, folderAtom, previewAtom, queryAtom, tabsAtom, unsavedAtom } from './files/state.ts'
-import { nameOf, parentOf, show } from './files/tabs.ts'
+import {
+  browsingAtom,
+  comparedAtom,
+  folderAtom,
+  inHalf,
+  isTable,
+  previewAtom,
+  queryAtom,
+  quickOpenAtom,
+  tabsAtom,
+  unsavedAtom,
+} from './files/state.ts'
+import { allOpen, type Half, halvesOf, nameOf, parentOf, show, switchHalf } from './files/tabs.ts'
 import { type Buffers, useBuffers } from './files/useBuffers.ts'
+import { useFileActions } from './files/useFileActions.ts'
 import { blamingAtom, historyOfAtom, shownCommitAtom } from './history.ts'
 import { IconButton } from './Icon.tsx'
+import { documentStateAtom } from './language/documents.ts'
 import { OpenDocuments } from './language/OpenDocuments.tsx'
 import { foundAtom } from './language/state.ts'
 import { panelAtom } from './ui.ts'
 
 // Not ⌘W, which is the window's.
-const COMMANDS = declareCommands('Files', { 'close-file': { title: 'Close file', keys: '⌘⌥W' } })
+const COMMANDS = declareCommands('Files', {
+  'close-file': { title: 'Close file', keys: '⌘⌥W' },
+  'open-beside': { title: 'Open this file beside', keys: '⌘\\' },
+})
 
 const Tab = (props: {
   readonly file: string
@@ -26,20 +44,28 @@ const Tab = (props: {
   /** Set when another open file has the same name. */
   readonly folder: string | null
   readonly shown: boolean
+  readonly isSplit: boolean
   readonly onShow: () => void
   readonly onClose: () => void
+  readonly onMenu: () => void
 }) => {
-  const { path, shown } = props
+  const { isSplit, path, shown } = props
   const unsaved = useAtomValue(unsavedAtom(props.file))
   const element = useRef<HTMLDivElement>(null)
+  // Again when split: a half has less room, which can hide it.
   useLayoutEffect(() => {
     if (shown) element.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [shown])
+  }, [shown, isSplit])
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: more ways to reach what its buttons and the palette do.
     <div
       ref={element}
       className={`flex shrink-0 items-center rounded ${shown ? 'bg-line' : 'text-muted hover:text-text'}`}
       onAuxClick={({ button }) => button === 1 && props.onClose()}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        props.onMenu()
+      }}
     >
       <button
         type="button"
@@ -60,24 +86,31 @@ const Tab = (props: {
 }
 
 /** Only where there is no room for the tree and a file at once. */
-const TreeToggle = () => {
+const TreeToggle = ({ isSplit }: { readonly isSplit: boolean }) => {
   const [browsing, setBrowsing] = useAtom(browsingAtom)
   return (
-    <span className="flex @min-[600px]:hidden">
+    <span className={`flex ${layoutOf(isSplit).toggle}`}>
       <IconButton icon="tree" label="All files" aria-pressed={browsing} onClick={() => setBrowsing(!browsing)} />
     </span>
   )
 }
 
-const PreviewToggle = ({ file }: { readonly file: string }) => {
-  const [preview, setPreview] = useAtom(previewAtom(file))
+/** `drawn` says which file, and in which half. */
+const PreviewToggle = ({ drawn, path }: { readonly drawn: string; readonly path: string }) => {
+  const [preview, setPreview] = useAtom(previewAtom(drawn))
+  const setAgainst = useAtomSet(comparedAtom(drawn))
+  const label = isTable(path) ? 'Table' : 'Preview'
+  if (!isTable(path) && !/\.(md|markdown|svg)$/i.test(path)) return null
   return (
     <IconButton
-      icon="eye"
-      label="Preview"
-      title="Preview"
+      icon={isTable(path) ? 'table' : 'eye'}
+      label={label}
+      title={label}
       aria-pressed={preview}
-      onClick={() => setPreview(!preview)}
+      onClick={() => {
+        setPreview(!preview)
+        setAgainst(null)
+      }}
     />
   )
 }
@@ -94,7 +127,7 @@ const HistoryButtons = ({ path, place }: { readonly place: Place; readonly path:
     setScope('history')
     setPanel('changes')
   }
-  useAppCommands([
+  useHalfCommands([
     { id: 'blame', title: blaming ? 'Hide blame' : 'Show blame', run: () => setBlaming(!blaming) },
     { id: 'file-history', title: 'History of this file', run: showHistory },
   ])
@@ -112,21 +145,50 @@ const HistoryButtons = ({ path, place }: { readonly place: Place; readonly path:
   )
 }
 
-const OpenFiles = ({ buffers, place }: { readonly place: Place; readonly buffers: Buffers }) => {
-  const folder = useAtomValue(folderAtom(place))
-  const [{ open, shown, recent }, setTabs] = useAtom(tabsAtom(folder))
-  useAppCommands([
-    {
-      ...COMMANDS['close-file'],
-      run: () => shown !== null && void buffers.close(shown),
-    },
+/** What is in a file, to go there. Only where something knows that. */
+const OutlineButton = ({ file, path }: { readonly file: string; readonly path: string }) => {
+  const setQuickOpen = useAtomSet(quickOpenAtom)
+  const state = useAtomValue(documentStateAtom(file))
+  if (!isMarkdown(path) && !state?.servers.length) return null
+  return <IconButton icon="outline" label="Outline" title="Outline" onClick={() => setQuickOpen('@')} />
+}
+
+/** What can be done with the file in the half where the user works. */
+const useViewCommands = (place: Place, path: string, isSplit: boolean) => {
+  const { compareWithBase, compareWithClipboard, compareWithFile, openBeside } = useFileActions(place)
+  const setTabs = useAtomSet(tabsAtom(useAtomValue(folderAtom(place))))
+  useHalfCommands([
+    { ...COMMANDS['open-beside'], run: () => openBeside(path) },
+    ...(isSplit
+      ? [{ id: 'other-half', title: 'Go to the other half of the editor', run: () => setTabs(switchHalf) }]
+      : []),
+    { id: 'compare-file', title: 'Compare with a file…', run: () => compareWithFile(path) },
+    { id: 'compare-clipboard', title: 'Compare with the clipboard', run: () => void compareWithClipboard(path) },
+    { id: 'compare-base', title: 'Compare with the base branch', run: () => compareWithBase(path) },
   ])
-  if (shown === null) return null
+}
+
+const HalfView = (props: {
+  readonly place: Place
+  readonly buffers: Buffers
+  readonly half: Half
+  readonly isSplit: boolean
+}) => {
+  const { buffers, half, isSplit, place } = props
+  const { open, shown, side } = half
+  const folder = useAtomValue(folderAtom(place))
+  const file = `${folder}/${shown}`
+  const setTabs = useAtomSet(tabsAtom(folder))
+  const { run } = useFileActions(place)
+  useHalfCommands([{ ...COMMANDS['close-file'], run: () => void buffers.close(shown) }])
+  useViewCommands(place, shown, isSplit)
   const names = Map.groupBy(open, nameOf)
   return (
     <>
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2">
-        <TreeToggle />
+      <div
+        className={`flex h-9 shrink-0 items-center gap-1 border-b border-line px-2 ${half.isActive ? '' : 'opacity-60'}`}
+      >
+        {side === 'left' || !isSplit ? <TreeToggle isSplit={isSplit} /> : null}
         <div
           role="tablist"
           aria-label="Open files"
@@ -139,23 +201,73 @@ const OpenFiles = ({ buffers, place }: { readonly place: Place; readonly buffers
               file={`${folder}/${path}`}
               folder={(names.get(nameOf(path))?.length ?? 0) > 1 ? nameOf(parentOf(path)) || '.' : null}
               shown={path === shown}
-              onShow={() => setTabs(show({ open, shown, recent }, path))}
+              isSplit={isSplit}
+              onShow={() => setTabs((tabs) => show(tabs, path))}
               onClose={() => void buffers.close(path)}
+              onMenu={async () => run(await window.bridge.fileMenu('tab'), path)}
             />
           ))}
         </div>
         <HistoryButtons place={place} path={shown} />
-        {/\.(md|markdown|svg)$/i.test(shown) && <PreviewToggle file={`${folder}/${shown}`} />}
+        <OutlineButton file={file} path={shown} />
+        <PreviewToggle key={`${side} ${file}`} drawn={inHalf(side, file)} path={shown} />
       </div>
-      <OpenDocuments place={place} open={open} shown={shown} />
-      <FileView key={`${folder}/${shown}`} place={place} path={shown} buffers={buffers} />
+      <FileView key={file} place={place} path={shown} side={side} buffers={buffers} />
     </>
   )
 }
 
+const OpenFiles = ({ buffers, place }: { readonly place: Place; readonly buffers: Buffers }) => {
+  const [tabs, setTabs] = useAtom(tabsAtom(useAtomValue(folderAtom(place))))
+  const halves = halvesOf(tabs)
+  return (
+    <>
+      <OpenDocuments place={place} open={allOpen(tabs)} shown={halves.map(({ shown }) => shown)} />
+      <div className="@container/halves min-h-0 flex-1">
+        <div className="flex h-full flex-col @min-[560px]/halves:flex-row">
+          {halves.map((half) => {
+            const enter = () => {
+              if (!half.isActive) setTabs(switchHalf)
+            }
+            return (
+              <section
+                key={half.side}
+                aria-label={halves.length > 1 ? `${half.side === 'left' ? 'Left' : 'Right'} half` : undefined}
+                className="flex min-h-0 min-w-0 flex-1 flex-col not-first:border-t not-first:border-line @min-[560px]/halves:not-first:border-t-0 @min-[560px]/halves:not-first:border-l"
+                onFocusCapture={enter}
+                onPointerDownCapture={enter}
+              >
+                <ActiveHalf value={half.isActive}>
+                  <HalfView place={place} buffers={buffers} half={half} isSplit={halves.length > 1} />
+                </ActiveHalf>
+              </section>
+            )
+          })}
+        </div>
+      </div>
+    </>
+  )
+}
+
+/** The tree is next to the files where there is room for both: two files need more of it. */
+const LAYOUTS = {
+  one: {
+    toggle: '@min-[600px]/files:hidden',
+    tree: '@max-[600px]/files:flex-1 @min-[600px]/files:w-[clamp(13rem,32%,20rem)] @min-[600px]/files:shrink-0 @min-[600px]/files:border-r',
+    hidden: '@max-[600px]/files:hidden',
+  },
+  two: {
+    toggle: '@min-[900px]/files:hidden',
+    tree: '@max-[900px]/files:flex-1 @min-[900px]/files:w-[clamp(13rem,24%,20rem)] @min-[900px]/files:shrink-0 @min-[900px]/files:border-r',
+    hidden: '@max-[900px]/files:hidden',
+  },
+}
+const layoutOf = (isSplit: boolean) => LAYOUTS[isSplit ? 'two' : 'one']
+
 export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const folder = useAtomValue(folderAtom(place))
-  const { shown } = useAtomValue(tabsAtom(folder))
+  const { other, shown } = useAtomValue(tabsAtom(folder))
+  const layout = layoutOf(other !== undefined)
   const browsing = useAtomValue(browsingAtom)
   const query = useAtomValue(queryAtom)
   const replacing = useAtomValue(replacingAtom)
@@ -164,19 +276,17 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
   // Whoever types a search wants to see that.
   useEffect(() => setFound(null), [query, setFound])
   return (
-    <div className="@container min-h-0 flex-1">
+    <div className="@container/files min-h-0 flex-1">
       <div className="flex h-full">
         {/* biome-ignore lint/a11y/noStaticElementInteractions: only moves the focus between what is in it. */}
         <div
           className={`flex min-w-0 flex-col ${
-            shown === null
-              ? 'flex-1'
-              : `border-line @max-[600px]:flex-1 @min-[600px]:w-[clamp(13rem,32%,20rem)] @min-[600px]:shrink-0 @min-[600px]:border-r ${browsing ? '' : '@max-[600px]:hidden'}`
+            shown === null ? 'flex-1' : `border-line ${layout.tree} ${browsing ? '' : layout.hidden}`
           }`}
           onKeyDown={walkResults}
         >
           <div className="flex h-9 shrink-0 items-center gap-1 px-2">
-            {shown !== null && <TreeToggle />}
+            {shown !== null && <TreeToggle isSplit={other !== undefined} />}
             <SearchBox />
           </div>
           <ReplaceOutcome place={place} buffers={buffers} />
@@ -199,7 +309,7 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
           )}
         </div>
         {shown !== null && (
-          <div className={`flex min-w-0 flex-1 flex-col ${browsing ? '@max-[600px]:hidden' : ''}`}>
+          <div className={`flex min-w-0 flex-1 flex-col ${browsing ? layout.hidden : ''}`}>
             <OpenFiles place={place} buffers={buffers} />
           </div>
         )}

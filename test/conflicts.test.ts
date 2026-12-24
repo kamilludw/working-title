@@ -24,6 +24,7 @@ const Tools = Layer.mergeAll(
         rmSync(path)
       }),
     reveal: () => Effect.void,
+    open: () => Effect.void,
   }),
 )
 

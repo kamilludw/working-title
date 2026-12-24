@@ -81,6 +81,11 @@ export const withWrap = (on: boolean): TransactionSpec => ({
 })
 /** What only works while the editor is on screen, such as completions. */
 export const withHelp = (help: Extension): TransactionSpec => ({ effects: helpSlot.reconfigure(help) })
+/** What `transaction` says about the file on disk. */
+export const basesIn = ({ effects }: Transaction) => effects.filter((effect) => effect.is(setBase))
+/** The buffer of an editor that is closed, for another one that goes on with its own cursor and help. */
+export const inherit = (buffer: EditorState, own: EditorState) =>
+  buffer.update({ selection: own.selection, effects: helpSlot.reconfigure(helpSlot.get(own) ?? []) }).state
 export const renamed = (buffer: EditorState, name: string) =>
   buffer.update({ effects: [nameSlot.reconfigure(forName(name)), languageSlot.reconfigure([])] }).state
 

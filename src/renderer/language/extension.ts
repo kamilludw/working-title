@@ -11,6 +11,7 @@ import { type Diagnostic, forEachDiagnostic, lintGutter, setDiagnostics } from '
 import { EditorState, type Extension, Prec, StateEffect, StateField, type Text } from '@codemirror/state'
 import { EditorView, hoverTooltip, keymap, showTooltip, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { Completion, Severity, Signature } from '../../shared/rpc/language.ts'
+import { isRepeated } from '../files/twins.ts'
 import { offsetIn, openDocuments, positionIn } from './documents.ts'
 
 /** Draws Markdown in an element, until the returned function is called. */
@@ -33,7 +34,7 @@ const hover = (file: string, show: ShowProse) =>
     const answer = await known.ask((client, open) =>
       client('Hover', { ...open, position: positionIn(view.state.doc, at) }),
     )
-    if (answer._tag === 'Failed' || answer.value === '' || answer.doc !== view.state.doc) return null
+    if (answer._tag === 'Failed' || answer.value === '' || !answer.doc.eq(view.state.doc)) return null
     return { pos: word.from, end: word.to, above: true, create: () => proseBox(show, answer.value) }
   })
 
@@ -81,7 +82,7 @@ const complete =
     const answer = await known.ask((client, open) =>
       client('Complete', { ...open, position: positionIn(doc, context.pos), typed }),
     )
-    if (context.aborted || answer._tag === 'Failed' || answer.doc !== doc) return null
+    if (context.aborted || answer._tag === 'Failed' || !answer.doc.eq(doc)) return null
     const { complete, id, items } = answer.value
     const from = word?.from ?? context.pos
     const start = word?.text ?? ''
@@ -250,8 +251,8 @@ export const languageHelp = (
 ): Extension => [
   look,
   lintGutter(),
-  EditorView.updateListener.of(({ changes, docChanged }) => {
-    if (docChanged) openDocuments.get(file)?.changed(changes.desc)
+  EditorView.updateListener.of(({ changes, docChanged, transactions }) => {
+    if (docChanged && !transactions.some(isRepeated)) openDocuments.get(file)?.changed(changes.desc)
   }),
   hover(file, showProse),
   signatureHelp(file),

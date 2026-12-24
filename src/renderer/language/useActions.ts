@@ -43,7 +43,7 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
         say(answer.why)
         return null
       }
-      if (answer.doc === view.state.doc) return answer
+      if (answer.doc.eq(view.state.doc)) return answer
       say('The text changed meanwhile. Try again.')
       return null
     }

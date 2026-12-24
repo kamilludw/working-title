@@ -3,7 +3,14 @@ import { dirname } from 'node:path'
 import { Effect, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import { type FileContent, type FileKind, FilesRpc, type FileVersion, type SaveResult } from '../../shared/rpc/files.ts'
+import {
+  type FileContent,
+  type FileKind,
+  FilesRpc,
+  type FileVersion,
+  opensOutside,
+  type SaveResult,
+} from '../../shared/rpc/files.ts'
 import { Desktop } from '../Desktop.ts'
 import type { Exec } from '../Exec.ts'
 import type { LoginEnv } from '../LoginEnv.ts'
@@ -161,6 +168,14 @@ export const filesHandlers = Effect.gen(function* () {
         Effect.flatMap(
           io(path, () => toRead(root, path)),
           desktop.reveal,
+        ),
+      ),
+    OpenOutside: ({ path, place }) =>
+      inFolder(place, (root) =>
+        io(path, () => toRead(root, path)).pipe(
+          // Where a link leads counts, not its name.
+          Effect.filterOrFail(opensOutside, () => new Rejected({ message: `${path} can’t be opened in another app.` })),
+          Effect.flatMap(desktop.open),
         ),
       ),
     ListFiles: ({ place }) =>

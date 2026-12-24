@@ -10,6 +10,7 @@ import { RenameInput } from '../RenameInput.tsx'
 import { expandedAtom, folderAtom, type Row, treeAtom } from './state.ts'
 import { foldersAbove, isIn, movedPath, parentOf, within } from './tabs.ts'
 import type { Buffers } from './useBuffers.ts'
+import { useFileActions } from './useFileActions.ts'
 
 /** What the user is giving a name. */
 type Naming =
@@ -38,6 +39,7 @@ export const FileTree = (props: {
 }) => {
   const { buffers, place, shown } = props
   const call = useCall()
+  const { run } = useFileActions(place)
   const result = useAtomValue(treeAtom(place))
   const [expanded, setExpanded] = useAtom(expandedAtom(useAtomValue(folderAtom(place))))
   const [marked, setMarked] = useState(shown)
@@ -111,19 +113,18 @@ export const FileTree = (props: {
     const path = row?.path ?? ''
     if (row) setMarked(path)
     const folder = row?.kind === 'folder' ? path : parentOf(path)
-    switch (await window.bridge.fileMenu(row === null)) {
+    const action = await window.bridge.fileMenu(row?.kind ?? 'root')
+    switch (action) {
       case 'newFile':
         return startNew('file', folder)
       case 'newFolder':
         return startNew('folder', folder)
       case 'rename':
         return setNaming({ _tag: 'Rename', path })
-      case 'reveal':
-        return void call((client) => client('RevealFile', { place, path }))
-      case 'copyPath':
-        return window.bridge.copy(path)
       case 'trash':
         return trash(path)
+      default:
+        return run(action, path)
     }
   }
 

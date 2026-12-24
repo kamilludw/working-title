@@ -50,6 +50,19 @@ let backend: UtilityProcess | null = null
 let quitting = false
 const crashes: Array<number> = []
 
+/** Each resolves to what went wrong, or an empty text. */
+const DESKTOP: Readonly<Record<DesktopRequest['action'], (path: string) => Promise<string>>> = {
+  trash: async (path) => {
+    await shell.trashItem(path)
+    return ''
+  },
+  reveal: async (path) => {
+    shell.showItemInFolder(path)
+    return ''
+  },
+  open: (path) => shell.openPath(path),
+}
+
 const startBackend = () => {
   const fake = !app.isPackaged && process.env.HEARTHSIDE_DRIVER === 'fake'
   const child = utilityProcess.fork(
@@ -64,11 +77,8 @@ const startBackend = () => {
   child.on('message', async (message: DesktopRequest | ToMain) => {
     if ('_tag' in message) return attention.receive(message)
     const { action, id, path } = message
-    const error = await (action === 'trash'
-      ? shell.trashItem(path)
-      : Promise.resolve(shell.showItemInFolder(path))
-    ).then(
-      () => null,
+    const error = await DESKTOP[action](path).then(
+      (error) => error || null,
       (error: Error) => error.message,
     )
     child.postMessage({ id, error } satisfies DesktopReply)
@@ -518,6 +528,10 @@ ipcMain.handle('item-menu', (event, actions: ReadonlyArray<ItemAction>) => {
 })
 
 const FILE_MENU = {
+  openBeside: 'Open Beside',
+  compareFile: 'File…',
+  compareClipboard: 'Clipboard',
+  compareBase: 'Base Branch',
   newFile: 'New File',
   newFolder: 'New Folder',
   rename: 'Rename',
@@ -526,9 +540,10 @@ const FILE_MENU = {
   trash: 'Move to Trash',
 } as const
 export type FileAction = keyof typeof FILE_MENU
+/** What was clicked: `root` is the folder that holds everything, which can't be renamed or removed. */
+export type FileMenuOf = 'root' | 'folder' | 'file' | 'tab'
 
-/** `root`: the menu is for the whole folder, which can't be renamed or removed. */
-ipcMain.handle('file-menu', (event, root: boolean) => {
+ipcMain.handle('file-menu', (event, of: FileMenuOf) => {
   const parent = window
   if (!isOurs(event) || !parent) return null
   return new Promise<FileAction | null>((resolve) => {
@@ -537,12 +552,13 @@ ipcMain.handle('file-menu', (event, root: boolean) => {
       click: () => resolve(action),
     })
     const line = { type: 'separator' } as const
+    const compare = [item('compareFile'), item('compareClipboard'), item('compareBase')]
     Menu.buildFromTemplate([
-      item('newFile'),
-      item('newFolder'),
-      line,
+      ...(of === 'file' || of === 'tab' ? [item('openBeside'), { label: 'Compare With', submenu: compare }, line] : []),
+      ...(of === 'tab' ? [] : [item('newFile'), item('newFolder'), line]),
       item('reveal'),
-      ...(root ? [] : [item('copyPath'), line, item('rename'), item('trash')]),
+      ...(of === 'root' ? [] : [item('copyPath')]),
+      ...(of === 'root' || of === 'tab' ? [] : [line, item('rename'), item('trash')]),
     ]).popup({ window: parent, callback: () => setTimeout(resolve, 100, null) })
   })
 })

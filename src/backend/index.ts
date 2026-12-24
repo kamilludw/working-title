@@ -24,6 +24,7 @@ import { filesHandlers } from './files/files.ts'
 import { Watcher } from './files/Watcher.ts'
 import { gitHandlers } from './git/handlers.ts'
 import { historyHandlers } from './git/historyHandlers.ts'
+import { versionHandlers } from './git/versions.ts'
 import { gitHubHandlers } from './github/handlers.ts'
 import { Images } from './Images.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
@@ -80,6 +81,7 @@ const handlers = BackendRpc.toLayer(
       ForkThread: ({ threadId, itemId }) => threads.forkThread(threadId, itemId),
       ...(yield* gitHandlers),
       ...(yield* historyHandlers),
+      ...(yield* versionHandlers),
       ...(yield* attentionHandlers),
       ...(yield* usageHandlers),
       ...(yield* gitHubHandlers),
