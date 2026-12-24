@@ -167,6 +167,37 @@ describe('listing', () => {
     }).pipe(Effect.provide(tools)),
   )
 
+  it.effect('runs nothing of a folder that looks like a repository itself', () =>
+    Effect.gen(function* () {
+      git('init', '-q')
+      const ran = join(home, 'ran')
+      write('trap/HEAD', 'ref: refs/heads/main\n')
+      write(
+        'trap/config',
+        ['[core]', 'repositoryformatversion = 0', 'worktree = .', `fsmonitor = "touch '${ran}';"`].join('\n'),
+      )
+      for (const folder of ['objects', 'refs']) write(`trap/${folder}/keep`, '')
+      write('trap/.gitignore', 'dist\n')
+      write('trap/dist', '')
+      // Git asks that program only about files it knows.
+      execFileSync('git', ['--git-dir=trap', '--work-tree=trap', '-c', 'core.fsmonitor=false', 'add', '-f', 'config'], {
+        cwd: root,
+      })
+      rmSync(ran, { force: true })
+      assert.deepStrictEqual(
+        (yield* listFolder(root, 'trap')).map(({ name }) => name),
+        ['objects', 'refs', '.gitignore', 'config', 'dist', 'HEAD', 'index'],
+      )
+      assert.isFalse(existsSync(ran))
+      // Other repositories inside still say what they ignore.
+      git('init', '-q', 'inner')
+      write('inner/.gitignore', 'dist\n')
+      write('inner/dist', '')
+      const dist = (yield* listFolder(root, 'inner')).find(({ name }) => name === 'dist')
+      assert.isTrue(dist?.ignored)
+    }).pipe(Effect.provide(tools)),
+  )
+
   it.effect('lists every file for quick open, with and without git', () =>
     Effect.gen(function* () {
       for (const path of ['a.ts', 'gone.ts', 'src/é.ts', 'node_modules/x/i.js']) write(path, '')

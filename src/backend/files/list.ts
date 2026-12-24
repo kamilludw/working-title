@@ -34,7 +34,8 @@ export const listFolder = Effect.fnUntraced(function* (root: string, path: strin
     catch: (error) => error,
   })
   // `./`: a name that starts with a colon would be a pattern.
-  const { stdout } = yield* tryGit(['check-ignore', '-z', '--stdin'], {
+  // `safe.bareRepository`: a folder can look like a repository itself, whose config runs programs.
+  const { stdout } = yield* tryGit(['-c', 'safe.bareRepository=explicit', 'check-ignore', '-z', '--stdin'], {
     cwd: folder,
     input: found.map(({ name }) => `./${name}`).join('\0'),
   })
