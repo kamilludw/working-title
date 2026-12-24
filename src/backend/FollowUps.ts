@@ -33,8 +33,7 @@ export class FollowUps extends Context.Service<
         sql`DELETE FROM follow_ups WHERE threadId = ${id}`.pipe(Effect.orDie, Effect.andThen(reload))
 
       const send = Effect.fnUntraced(function* ({ text, threadId }: FollowUp) {
-        const { archived, permission } = yield* threads.findThread(threadId)
-        if (archived) yield* threads.archive(threadId, false)
+        const { permission } = yield* threads.findThread(threadId)
         if (permission === 'full') {
           yield* threads.setPermission(threadId, 'edit')
           yield* threads.tell(
@@ -53,9 +52,12 @@ export class FollowUps extends Context.Service<
           const { at, text, threadId } = followUp
           if (at > now) continue
           // Waits for its turn to end, as another permission needs that too.
-          if (isActive((yield* threads.findThread(threadId)).state)) continue
+          const { archived, state } = yield* threads.findThread(threadId)
+          if (isActive(state)) continue
           // First, so that one that can't be sent doesn't try again every time.
           yield* remove(threadId)
+          // Nobody looks in the archive.
+          if (archived) yield* threads.archive(threadId, false)
           if (now - at > LATE) {
             const why = `This follow-up was not sent, as the app wasn’t running at ${moment.format(at)}.`
             yield* threads.tell(threadId, `${why}\n\n${text}`)

@@ -112,6 +112,7 @@ describe('FollowUps', () => {
         const { id, projectId } = yield* chat(dir)
         const { id: other } = yield* threads.createThread(projectId)
         yield* followUps.save({ threadId: other, text: 'long ago', at: at('2026-12-23T09:30') })
+        yield* threads.archive(other, true)
         yield* followUps.save({ threadId: id, text: 'just missed', at: at('2026-12-24T09:30') })
         return [id, other]
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
@@ -122,7 +123,9 @@ describe('FollowUps', () => {
         assert.deepStrictEqual(yield* said(soon), ['just missed'])
         const [notice] = yield* said(late)
         assert.match(notice ?? '', /^\(This follow-up was not sent, as the app wasn’t running .*\n\nlong ago\)$/s)
-        assert.isNumber((yield* (yield* Threads).findThread(late)).unread)
+        const { archived, unread } = yield* (yield* Threads).findThread(late)
+        assert.isFalse(archived)
+        assert.isNumber(unread)
         assert.deepStrictEqual(yield* waiting, [])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
