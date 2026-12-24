@@ -101,6 +101,16 @@ const useReview = (threadId: ThreadId | null, path: string, commit: string | nul
   }
 }
 
+/** Only after a moment, so that what is there at once doesn't flicker. */
+const Loading = () => {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), 300)
+    return () => clearTimeout(timer)
+  }, [])
+  return <div role="status">{late && <Note>Loading…</Note>}</div>
+}
+
 const FileDiff = ({
   place,
   comparison,
@@ -117,7 +127,7 @@ const FileDiff = ({
   const review = useReview(place.threadId, path, comparison._tag === 'InCommit' ? comparison.commit : null)
   const { actions, ref } = usePartActions(place, comparison, file, AsyncResult.isSuccess(result) ? result.value : null)
   if (AsyncResult.isFailure(result)) return <Note>{messageOf(result.cause)}</Note>
-  if (!AsyncResult.isSuccess(result)) return null
+  if (!AsyncResult.isSuccess(result)) return <Loading />
   const diff = result.value
   if (diff._tag === 'Binary') return <Note>Binary file</Note>
   if (diff._tag === 'TooLarge') return <Note>Larger than 1 MB</Note>
@@ -747,7 +757,7 @@ export const ChangesPanel = ({ place }: { readonly place: Place }) => {
         </button>
       </div>
     )
-  if (!AsyncResult.isSuccess(result)) return null
+  if (!AsyncResult.isSuccess(result)) return <Loading />
   if (result.value._tag === 'NoRepository') return <p className="p-5 text-muted">Not a git repository</p>
   return (
     <RepositoryView
