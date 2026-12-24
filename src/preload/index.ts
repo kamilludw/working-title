@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { GitQuestion } from '../main/gitQuestions.ts'
 import type { FileAction } from '../main/index.ts'
 import type { Appearance } from '../shared/appearance.ts'
 import type { ThreadId } from '../shared/domain.ts'
@@ -56,6 +57,8 @@ const bridge = {
   confirmAbort: (operation: string): Promise<boolean> => ipcRenderer.invoke('confirm-abort', operation),
   /** A dropped stash can't be brought back. */
   confirmDropStash: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-drop-stash', name),
+  /** Asks before git does something that others would notice, or that is hard to take back. */
+  confirmGit: (question: GitQuestion): Promise<boolean> => ipcRenderer.invoke('confirm-git', question),
   /** `into` is a branch. `auto`: once GitHub allows it. */
   confirmMerge: (merge: {
     readonly title: string

@@ -16,6 +16,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { codeTheme } from './codeTheme.ts'
 import { IconButton } from './Icon.tsx'
+import { makePartControls, type PartActions } from './partControls.ts'
 import { findQuote, isWritten, type ReviewComment } from './review.ts'
 
 const toText = (content: string) => Text.of(content.split(/\r\n?|\n/))
@@ -161,6 +162,7 @@ const LoadedDiff = ({
   path,
   review,
   isFile,
+  actions = null,
 }: {
   readonly path: string
   readonly before: string | null
@@ -170,6 +172,8 @@ const LoadedDiff = ({
   readonly review: Review | null
   /** Whether `after` is the file as it is now, so that its line numbers count. */
   readonly isFile: boolean
+  /** Null where nothing can be staged or discarded. */
+  readonly actions?: PartActions | null
 }) => {
   const parent = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<EditorView | null>(null)
@@ -178,6 +182,8 @@ const LoadedDiff = ({
   const made = useRef(false)
   const latest = useRef(review)
   latest.current = review
+  const latestActions = useRef(actions)
+  latestActions.current = actions
 
   useLayoutEffect(() => {
     /** Comments on the selected lines, or on `line` when that is none of them. */
@@ -192,14 +198,28 @@ const LoadedDiff = ({
       latest.current?.add({ line: first, quote })
       return true
     }
-    const button = (view: EditorView) => {
-      const dom = document.createElement('button')
-      dom.type = 'button'
-      dom.textContent = 'Comment'
-      dom.className = 'px-2 py-0.5 text-xs'
-      dom.onmousedown = (event) => event.preventDefault()
-      dom.onclick = () => comment(view)
-      return { dom }
+    const shown = before === null ? 'added' : after === null ? 'removed' : 'both'
+    const parts = latestActions.current && makePartControls(shown, () => latestActions.current)
+    const tooltip = (state: EditorState) => {
+      const { main } = state.selection
+      const buttons = [
+        ...(latest.current ? [{ name: 'Comment', run: (view: EditorView) => comment(view) }] : []),
+        ...(parts?.forSelection(state) ?? []),
+      ]
+      if (main.empty || buttons.length === 0) return null
+      const create = (view: EditorView) => {
+        const dom = document.createElement('div')
+        dom.onmousedown = (event) => event.preventDefault()
+        for (const { name, run } of buttons) {
+          const button = dom.appendChild(document.createElement('button'))
+          button.type = 'button'
+          button.textContent = name
+          button.className = 'px-2 py-0.5 text-xs hover:bg-line'
+          button.onclick = () => run(view)
+        }
+        return { dom }
+      }
+      return { pos: main.head, above: main.head < main.anchor, create }
     }
     const created = new EditorView({
       parent: parent.current as HTMLElement,
@@ -224,15 +244,14 @@ const LoadedDiff = ({
             ? [
                 EditorView.editorAttributes.of({ class: 'commentable' }),
                 keymap.of([{ key: 'Enter', run: (view) => comment(view) }, ...standardKeymap]),
-                showTooltip.compute(['selection'], ({ selection: { main } }) =>
-                  main.empty ? null : { pos: main.head, above: main.head < main.anchor, create: button },
-                ),
               ]
             : [],
+          parts?.extension ?? [],
+          showTooltip.compute(['selection', 'doc'], tooltip),
           before !== null && after !== null
             ? unifiedMergeView({
                 original: toText(before),
-                mergeControls: false,
+                mergeControls: parts?.mergeControls ?? false,
                 collapseUnchanged: { margin: 3, minSize: 5 },
                 diffConfig: { scanLimit: 1_000, timeout: 200 },
               })

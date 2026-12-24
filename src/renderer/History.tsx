@@ -213,10 +213,13 @@ export const Stashes = ({ place }: { readonly place: Place }) => {
 export const CommitView = ({
   place,
   shown,
+  actions,
   children,
 }: {
   readonly place: Place
   readonly shown: ShownCommit
+  /** For a commit, next to its name. */
+  readonly actions: ReactNode
   readonly children: (group: ChangedGroup, name: string) => ReactNode
 }) => {
   const setShown = useAtomSet(shownCommitAtom(place))
@@ -262,7 +265,7 @@ export const CommitView = ({
               <h3 className="min-w-0 flex-1 font-semibold wrap-anywhere">
                 {(shown.isStash ? name : subject) || 'No message'}
               </h3>
-              {shown.isStash && <StashActions place={place} stash={{ ...shown, name }} />}
+              {shown.isStash ? <StashActions place={place} stash={{ ...shown, name }} /> : actions}
             </div>
             {body !== '' && <p className="text-[13px] wrap-anywhere whitespace-pre-wrap">{body}</p>}
             <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">

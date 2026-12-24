@@ -28,6 +28,7 @@ import type { ToMain } from '../shared/host.ts'
 import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
 import { makeAttention } from './attention.ts'
+import { type GitQuestion, wordsFor } from './gitQuestions.ts'
 import icon from './icon.png?asset'
 import { makePreview } from './preview.ts'
 import trayIcon from './trayIcon.png?asset'
@@ -432,6 +433,20 @@ ipcMain.handle('confirm-abort', async (event, operation: string) => {
     message: `Abort the ${operation}?`,
     detail: 'Everything goes back to how it was before. What was solved so far can’t be brought back.',
     buttons: ['Abort', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
+ipcMain.handle('confirm-git', async (event, question: GitQuestion) => {
+  if (!isOurs(event) || !window) return false
+  const { button, ...text } = wordsFor(question)
+  const buttons = [button, 'Cancel']
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    ...text,
+    buttons,
     defaultId: 1,
     cancelId: 1,
   })

@@ -58,7 +58,8 @@ export class Watch extends Context.Service<
               let since: number | null = null
               const tell = () => {
                 since = null
-                PubSub.publishUnsafe(changed, undefined)
+                // The unsafe one would tell nobody while a slow subscriber has yet to hear the last one.
+                Effect.runSync(PubSub.publish(changed, undefined))
               }
               const onChange = () => {
                 const now = Date.now()

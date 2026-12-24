@@ -1,0 +1,74 @@
+import { useAtomSet } from '@effect/atom-react'
+import { Effect } from 'effect'
+import { useEffect, useRef } from 'react'
+import type { Place } from '../shared/domain.ts'
+import type { ChangedFile, Comparison, Diff } from '../shared/rpc/git.ts'
+import { fingerprintOf, type Part } from '../shared/rpc/parts.ts'
+import { undoAtom } from './branches.ts'
+import { useCall } from './call.ts'
+import type { PartActions, Taking } from './partControls.ts'
+import { useSlowAction } from './useGit.ts'
+import { nameOf } from './worktrees.ts'
+
+const count = (parts: ReadonlyArray<Part>) =>
+  parts.reduce((sum, { after, before }) => sum + Math.max(after.to - after.from, before.to - before.from), 0)
+
+const waysFor = (comparison: Comparison, { from, status, submodule }: ChangedFile): ReadonlyArray<Taking> => {
+  if (submodule || status === 'conflicted') return []
+  if (comparison._tag === 'Staged') return ['unstage']
+  if (comparison._tag !== 'Unstaged' || from !== null) return []
+  // Of a file that is new or gone, discarding is for the file.
+  return status === 'modified' || status === 'untracked' ? ['stage', 'discard'] : ['stage']
+}
+
+/** Staging and discarding parts of the diff that is shown. `ref` is for what it is in. */
+export const usePartActions = (place: Place, comparison: Comparison, file: ChangedFile, diff: Diff | null) => {
+  const call = useCall()
+  const { busy } = useSlowAction(place)
+  const setUndo = useAtomSet(undoAtom(place))
+  const ref = useRef<HTMLDivElement>(null)
+  /** What it was done to. Until the next diff is there, its lines are not where they are shown. */
+  const done = useRef<Diff | null>(null)
+  const hadFocus = useRef(false)
+
+  // The keyboard goes on from here, also when nothing of the diff or the file is left.
+  useEffect(() => {
+    if (hadFocus.current && document.activeElement === document.body)
+      ref.current?.querySelector<HTMLElement>('.cm-content')?.focus({ preventScroll: true })
+    hadFocus.current = false
+  }, [diff])
+  useEffect(
+    () => () => {
+      if (!hadFocus.current) return
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return
+        document.querySelector<HTMLElement>('[data-scroller]:not(.hidden) li [aria-expanded]')?.focus()
+      })
+    },
+    [],
+  )
+
+  const take = async (how: Taking, parts: ReadonlyArray<Part>) => {
+    if (busy || diff?._tag !== 'Text' || done.current === diff) return
+    done.current = diff
+    hadFocus.current = ref.current?.contains(document.activeElement) ?? false
+    const { from, path, submodule } = file
+    const seen = await fingerprintOf(diff)
+    const payload = { place, diff: { comparison, path, from, submodule }, seen, how, parts }
+    const isTaken = await call((client) =>
+      client('ApplyParts', payload).pipe(
+        Effect.tap((discarded) =>
+          Effect.sync(() => {
+            if (discarded === null) return
+            const lines = count(parts)
+            setUndo({ text: `Discarded ${lines === 1 ? '1 line' : `${lines} lines`} of ${nameOf(path)}`, discarded })
+          }),
+        ),
+      ),
+    )
+    if (!isTaken) done.current = null
+  }
+  const ways = waysFor(comparison, file)
+  const actions: PartActions | null = ways.length > 0 ? { ways, take } : null
+  return { actions, ref }
+}

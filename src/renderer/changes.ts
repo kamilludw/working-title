@@ -1,8 +1,10 @@
 import { Effect, Stream } from 'effect'
 import { Atom } from 'effect/reactivity'
 import type { Place, ThreadId } from '../shared/domain.ts'
+import type { BranchAction } from '../shared/rpc/branches.ts'
 import type { Comparison, DiffOf, GitAction, Repository } from '../shared/rpc/git.ts'
 import { Backend } from './backend.ts'
+import { isBranchAction, runBranchAction } from './branches.ts'
 import type { ReviewComment } from './review.ts'
 import { placeOf, saved } from './ui.ts'
 
@@ -60,18 +62,22 @@ export type SlowAction = Extract<
 /** Runs what can take minutes, also while the panel is closed. Its value is what is running and what that printed. */
 export const slowActionAtom = Atom.family((place: Place) =>
   Backend.runtime
-    .fn((action: SlowAction, get: Atom.FnContext) => {
+    .fn((action: SlowAction | BranchAction, get: Atom.FnContext) => {
       const forget = Effect.sync(() => {
         if (action._tag !== 'Commit' && action._tag !== 'Stash') return
         get.set(messageAtom(place), '')
         get.set(amendAtom(place), null)
       })
-      return Stream.unwrap(Backend.use((client) => Effect.succeed(client('RunGit', { place, action })))).pipe(
+      const texts = isBranchAction(action)
+        ? runBranchAction(place, action, get)
+        : Stream.unwrap(Backend.use((client) => Effect.succeed(client('RunGit', { place, action })))).pipe(
+            Stream.concat(Stream.drain(Stream.fromEffect(forget))),
+          )
+      return texts.pipe(
         Stream.scan(
           () => '',
           (said, text) => (said + text).slice(-MAX_SAID),
         ),
-        Stream.concat(Stream.drain(Stream.fromEffect(forget))),
         Stream.map((said) => ({ action: action._tag, said })),
       )
     })

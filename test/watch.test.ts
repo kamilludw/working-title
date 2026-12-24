@@ -50,6 +50,22 @@ describe('Watch', () => {
     }).pipe(Effect.scoped, Effect.provide(Watch.layer)),
   )
 
+  it.live('tells one subscriber while another is still busy with the last burst', () =>
+    Effect.gen(function* () {
+      const folder = yield* temporaryFolder
+      yield* (yield* Watch).changes(folder).pipe(
+        Stream.runForEach(() => Effect.never),
+        Effect.forkScoped,
+      )
+      const heard = yield* listen(folder)
+      for (const name of ['a', 'b', 'c']) {
+        writeFileSync(join(folder, name), '')
+        yield* Queue.take(heard)
+        yield* pause(300)
+      }
+    }).pipe(Effect.scoped, Effect.provide(Watch.layer)),
+  )
+
   it.live('hears a commit in a worktree, whose state is in the main repo', () =>
     Effect.gen(function* () {
       const folder = yield* temporaryFolder
