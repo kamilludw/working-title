@@ -356,17 +356,19 @@ export const ThreadView = ({
           />
         ))}
         {obstacle && !unsent && (
-          <ObstacleCard
-            obstacle={obstacle}
-            thread={thread}
-            accounts={accounts}
-            onGoOn={() => void thenFocus(send(GO_ON, false))}
-            onWait={() => void thenFocus(call((client) => client('ContinueAfterLimit', { threadId })))}
-            onSwitch={(account, settings) => void thenFocus(continueWith(account, settings))}
-          />
+          <div data-asks>
+            <ObstacleCard
+              obstacle={obstacle}
+              thread={thread}
+              accounts={accounts}
+              onGoOn={() => void thenFocus(send(GO_ON, false))}
+              onWait={() => void thenFocus(call((client) => client('ContinueAfterLimit', { threadId })))}
+              onSwitch={(account, settings) => void thenFocus(continueWith(account, settings))}
+            />
+          </div>
         )}
         {unsent && (
-          <div>
+          <div data-asks>
             <button type="button" className={CARD_BUTTON} onClick={() => void thenFocus(sendAgain())}>
               Try again
             </button>
@@ -391,7 +393,7 @@ export const ThreadView = ({
       {obstacle?._tag !== 'Limit' && <NearLimit thread={thread} />}
       <GoneFolder thread={thread} call={call} />
       {proposal !== null && !active && (
-        <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-5 pb-2">
+        <div data-asks className="mx-auto flex w-full max-w-3xl items-center gap-2 px-5 pb-2">
           <button type="button" className="rounded bg-accent px-3 py-1 text-bg" onClick={() => void build()}>
             Build it
           </button>
@@ -411,7 +413,6 @@ export const ThreadView = ({
         input={input}
         thread={thread}
         active={active}
-        asked={proposal !== null || obstacle !== null || unsent !== null}
         latest={items.findLast(({ content }) => content._tag === 'UserMessage' && content.by === undefined)}
         call={call}
         onSend={send}

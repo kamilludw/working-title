@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const message = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
@@ -264,6 +266,21 @@ test('⇧Tab goes back to what asks something above the message box', async ({ h
   await expect(page.getByRole('region', { name: 'Plan limit' })).toBeVisible()
   await message(hearthside).press('Shift+Tab')
   await expect(page.getByRole('region', { name: 'Plan limit' }).getByRole('button').last()).toBeFocused()
+})
+
+test('⇧Tab switches Plan first when a limit offers nothing to press', async ({ hearthside }) => {
+  // Nor is there another account to go on with.
+  writeFileSync(join(hearthside.home, 'signed-out'), '')
+  await hearthside.restart()
+  const { page } = hearthside
+  await hearthside.newThread()
+  await hearthside.send('limit')
+  const card = page.getByRole('region', { name: 'Plan limit' })
+  await expect(card).toBeVisible()
+  await expect(card.getByRole('button')).toHaveCount(0)
+  await message(hearthside).press('Shift+Tab')
+  await expect(page.getByRole('switch', { name: 'Plan first' })).toBeChecked()
+  await expect(message(hearthside)).toBeFocused()
 })
 
 test('⌘, and ⌘B leave Settings as they are', async ({ hearthside }) => {

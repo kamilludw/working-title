@@ -55,12 +55,13 @@ const isText = (data: DataTransfer) => {
 /** How soon a second Escape has to follow, in milliseconds. */
 const TWICE = 1_000
 
+/** Whether something above the box, such as a plan, waits for the user and has a button to go to. A limit may have none. */
+const isAsked = () => document.querySelector('[data-asks] button:enabled') !== null
+
 export const Composer = (props: {
   readonly input: RefObject<HTMLTextAreaElement | null>
   readonly thread: Thread
   readonly active: boolean
-  /** Whether something right above the box waits for the user, such as a plan. */
-  readonly asked: boolean
   /** The user's newest message. */
   readonly latest: Item | undefined
   readonly call: (request: Call) => Promise<boolean>
@@ -252,7 +253,7 @@ export const Composer = (props: {
     } else if (key === 'ArrowUp' && metaKey && text === '' && images.length === 0) {
       event.preventDefault()
       editLatest()
-    } else if (key === 'Tab' && event.shiftKey && !active && !props.asked && queue.length === 0 && !event.repeat) {
+    } else if (key === 'Tab' && event.shiftKey && !active && !isAsked() && !event.repeat) {
       event.preventDefault()
       props.onPlanning(!thread.planning)
     } else if (key === 'Enter' && !event.shiftKey) {
