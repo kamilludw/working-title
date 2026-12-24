@@ -2,7 +2,8 @@ import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useRef, useState } from 'react'
-import { isActive, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
+import { type ItemId, type ItemStatus, isActive, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
+import { checkIn } from '../shared/transcript.ts'
 import { progressOf } from './amounts.ts'
 import { catalogsAtom, transcriptAtom } from './backend.ts'
 import { useCall } from './call.ts'
@@ -15,7 +16,7 @@ import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
 import { resolve } from './settings.ts'
 import { comparedAtom } from './startAtoms.ts'
 import { ApprovalView } from './ThreadView.tsx'
-import { openedAtom, panelAtom, placeOf } from './ui.ts'
+import { openedAtom, panelAtom, placeOf, targetAtom } from './ui.ts'
 import { useAnswering } from './useAnswering.ts'
 import { headAtom, makingAtom } from './worktrees.ts'
 
@@ -44,11 +45,21 @@ const DiffTotals = ({ thread, onOpen }: { readonly thread: Thread; readonly onOp
   )
 }
 
+const STOPPED = { label: 'Check stopped', className: 'text-muted' }
+const CHECKS: Record<ItemStatus, typeof STOPPED> = {
+  running: { label: 'Checking…', className: 'text-muted' },
+  completed: { label: 'Check passed', className: 'text-good' },
+  failed: { label: 'Check failed', className: 'text-bad' },
+  declined: STOPPED,
+  interrupted: STOPPED,
+}
+
 const Side = (props: {
   readonly thread: Thread
   readonly busy: boolean
   readonly onOpen: () => void
   readonly onOpenChanges: () => void
+  readonly onOpenItem: (id: ItemId) => void
   readonly onKeep: () => void
 }) => {
   const { thread } = props
@@ -68,6 +79,7 @@ const Side = (props: {
   const said = items[last]?.content
   /** Why it got no further: its turn failed, or its worktree could not be made. */
   const failure = items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
+  const check = isActive(state) || making ? null : checkIn(items)
   const status = making
     ? `${making.step}…`
     : state._tag === 'Starting' || state._tag === 'Running'
@@ -106,8 +118,18 @@ const Side = (props: {
           </p>
         )}
       </div>
-      <div className="flex min-h-13 items-center gap-2 border-t border-line px-5 py-2 text-xs">
+      <div className="flex min-h-13 flex-wrap items-center gap-2 border-t border-line px-5 py-2 text-xs">
         {!isActive(state) && !making && <DiffTotals thread={thread} onOpen={props.onOpenChanges} />}
+        {check && (
+          <button
+            type="button"
+            className={`hover:underline ${CHECKS[check.status].className}`}
+            title={check.content.command}
+            onClick={() => props.onOpenItem(check.id)}
+          >
+            {CHECKS[check.status].label}
+          </button>
+        )}
         <button
           type="button"
           aria-label={`Keep ${agent}’s`}
@@ -134,6 +156,7 @@ export const CompareView = (props: {
   const setCompared = useAtomSet(comparedAtom)
   const setPanel = useAtomSet(panelAtom)
   const setScope = useAtomSet(scopeAtom)
+  const setTarget = useAtomSet(targetAtom)
   const [busy, setBusy] = useState(false)
   const show = ({ id }: Thread) => {
     setCompared(null)
@@ -181,6 +204,10 @@ export const CompareView = (props: {
             onOpenChanges={() => {
               setScope('branch')
               setPanel('changes')
+              show(thread)
+            }}
+            onOpenItem={(itemId) => {
+              setTarget({ threadId: thread.id, itemId })
               show(thread)
             }}
             onKeep={() => void keep(thread, rival)}

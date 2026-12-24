@@ -245,3 +245,18 @@ test('ask both agents the same, and keep one', async ({ hearthside }) => {
   await expect.poll(() => existsSync(first)).toBe(false)
   expect(branchIn(second)).toBe('ADPLAT-9-write-codex')
 })
+
+test('compare whether the check passed too', async ({ hearthside }) => {
+  const { page } = hearthside
+  await openProject(hearthside)
+  await page.getByLabel('Check command').fill('git branch --show-current | grep claude')
+  await page.keyboard.press('Enter')
+  await hearthside.newThread()
+  await box(hearthside).fill('write ADPLAT-9')
+  await page.getByRole('button', { name: 'Ask both' }).click()
+  const side = (name: string) => page.getByRole('region', { name, exact: true })
+  await expect(side('Claude').getByRole('button', { name: 'Check passed' })).toBeVisible()
+  await side('Codex').getByRole('button', { name: 'Check failed' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'write ADPLAT-9' })).toBeVisible()
+  await expect(hearthside.transcript().getByText('grep claude').first()).toBeInViewport()
+})
