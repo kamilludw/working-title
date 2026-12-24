@@ -119,8 +119,17 @@ for (const port of [Number(process.env.PORT) + 1, 0]) http.createServer((_, answ
     `localhost:${port + 1}`,
   )
 
-  // In the project's own folder nothing changes.
+  // In the project's own folder nothing changes, and neither does it elsewhere without the switch.
   await hearthside.panel('Preview')
+  await openProject(hearthside)
+  await page.getByRole('switch', { name: '10 for each worktree' }).click()
+  await expect(rows).toHaveCount(0)
+  await hearthside.sidebar().getByText('IT-2').first().click()
+  await hearthside.send('port')
+  await expect(hearthside.transcript()).toContainText('On port of its choice')
+  await openProject(hearthside)
+  await page.getByRole('switch', { name: '10 for each worktree' }).click()
+  await expect(rows).toHaveCount(2)
   await hearthside.sidebar().getByText('New chat', { exact: true }).click()
   await hearthside.send('port')
   await expect(hearthside.transcript()).toContainText('On port of its choice')
@@ -168,7 +177,7 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   const sheet = page.getByRole('dialog', { name: 'What I did' })
   const shop = sheet.getByRole('region', { name: 'shop' })
   await expect(shop.getByRole('listitem').filter({ hasText: 'Round to whole cents' }).first()).toContainText('IT-3')
-  await expect(shop).toContainText('IT-3 Round prices #12 opened')
+  await expect(shop).toContainText('Pull requestRound prices #12 opened')
   await expect(shop).toContainText('tokens')
   await expect(shop.getByRole('button', { name: 'Fix the till' })).toBeVisible()
   await expect(shop).not.toContainText('Look up rates')

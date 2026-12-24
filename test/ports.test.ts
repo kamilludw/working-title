@@ -98,6 +98,30 @@ describe('ports of worktrees', () => {
     }),
   )
 
+  it.live('are told again only when they change', () =>
+    Effect.gen(function* () {
+      const { dir, folder, launch } = yield* setup
+      const ports = yield* launch
+      let told = 0
+      yield* Effect.forkScoped(Stream.runForEach(ports.changes, () => Effect.sync(() => told++)))
+      while (told < 1) yield* Effect.sleep(1)
+      yield* ports.setOn(shop, true)
+      const a = yield* ports.portOf(shop, folder('a'))
+      while (told < 3) yield* Effect.sleep(1)
+      // The preview asks every two seconds, also in the project's own folder.
+      for (let time = 0; time < 5; time++) {
+        assert.isNull(yield* ports.portOf(shop, join(dir, 'shop')))
+        yield* ports.give(shop, [folder('a')])
+      }
+      yield* ports.give(till, [folder('b')])
+      const b = yield* ports.portOf(shop, folder('b'))
+      const last = yield* ports.changes.pipe(Stream.take(1), Stream.runHead, Effect.map(Option.getOrThrow))
+      assert.deepStrictEqual(last.ports, { [folder('a')]: a, [folder('b')]: b } as never)
+      while (told < 4) yield* Effect.sleep(1)
+      assert.strictEqual(told, 4)
+    }),
+  )
+
   it.live('skip a block in which something listens', () =>
     Effect.gen(function* () {
       const { folder, launch } = yield* setup
@@ -108,7 +132,8 @@ describe('ports of worktrees', () => {
       for (const host of ['127.0.0.1', '::1']) {
         yield* Effect.scoped(
           Effect.gen(function* () {
-            assert.isNotNull(yield* listen(free + 3, host))
+            // When it can't, another program does.
+            yield* listen(free + 3, host)
             const other = folder(`with ${host}`)
             assert.isAbove((yield* ports.portOf(shop, other)) ?? 0, free)
             rmSync(other, { recursive: true })

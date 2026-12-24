@@ -3,7 +3,7 @@ import { Option } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { type ReactNode, useEffect, useState } from 'react'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
-import { addDays, byTicket, lastWorkingDay, spanOf, type TicketWork, toStandUp } from '../shared/report.ts'
+import { addDays, byTicket, lastWorkingDay, spanOf, type TicketWork, toStandUp, withoutKey } from '../shared/report.ts'
 import type { ProjectWork, Span, WorkedOn } from '../shared/rpc/report.ts'
 import { ticketUrl } from '../shared/ticket.ts'
 import { newTokens, tokens, worth } from './amounts.ts'
@@ -68,13 +68,13 @@ const Ticket = (props: {
       <ul className="space-y-0.5">
         {commits.map(({ commit, subject }) => (
           <Line key={commit} icon="commit" name="Commit">
-            {subject}
+            {withoutKey(subject, ticket)}
           </Line>
         ))}
         {pullRequests.map(({ number, title, url, what }) => (
           <Line key={number} icon="pullRequest" name="Pull request">
             <a href={url} target="_blank" rel="noreferrer" className="hover:underline">
-              {title} <span className="text-muted">#{number}</span>
+              {withoutKey(title, ticket)} <span className="text-muted">#{number}</span>
             </a>{' '}
             <span className="text-muted">{what.join(', ')}</span>
           </Line>
@@ -82,7 +82,7 @@ const Ticket = (props: {
         {chats.map(({ threadId, title }) => (
           <Line key={threadId} icon="chat" name="Chat">
             <button type="button" className="text-left hover:underline" onClick={() => props.onOpen(threadId)}>
-              {title}
+              {withoutKey(title, ticket)}
             </button>
           </Line>
         ))}
@@ -154,7 +154,6 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
             type="button"
             aria-pressed={longer}
             className="mr-1 rounded px-2 py-0.5 text-xs text-muted hover:text-text aria-pressed:bg-line aria-pressed:text-text"
-            title="Also what came after the working day before began"
             onClick={() => setLonger(!longer)}
           >
             Since {weekdays.format(before)}

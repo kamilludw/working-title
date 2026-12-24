@@ -10,7 +10,7 @@ import { git, tryGit } from './git/git.ts'
 import { makeGitHub } from './github/handlers.ts'
 import { Threads } from './Threads.ts'
 import { readHead } from './worktrees/head.ts'
-import { parseWorktrees } from './worktrees/repo.ts'
+import { defaultBranch, parseWorktrees } from './worktrees/repo.ts'
 
 /** The first question after a day of fetching a big repo can take a while. */
 const TIMEOUT = 60_000
@@ -23,19 +23,21 @@ interface Authored {
   readonly ticket: string | null
 }
 
-/** What `git log -z --format=%H%n%at%n%S%n%s` says. */
-export const parseAuthored = (output: string): ReadonlyArray<Authored> =>
+/** What `git log -z --format=%H%n%at%n%S%n%s` says. The branch it names is no hint for `shared` commits. */
+const parseAuthored = (output: string, shared: ReadonlySet<string>): ReadonlyArray<Authored> =>
   output.split('\0').flatMap((entry) => {
     const [hash = '', at, ref = '', subject = ''] = entry.split('\n')
     if (hash === '') return []
-    return [{ commit: Commit.make(hash), at: Number(at) * 1000, subject, ticket: ticketIn(subject) ?? ticketIn(ref) }]
+    const ticket = ticketIn(subject) ?? (shared.has(hash) ? null : ticketIn(ref))
+    return [{ commit: Commit.make(hash), at: Number(at) * 1000, subject, ticket }]
   })
 
 /** One of each commit that a rebase, a cherry-pick or a merge on GitHub copied. They keep their subject. */
-export const withoutCopies = (commits: ReadonlyArray<Authored>) =>
+const withoutCopies = (commits: ReadonlyArray<Authored>) =>
   [
     ...Map.groupBy(
-      commits.toSorted((a, b) => a.at - b.at),
+      // Git has the newest first, also of those from one second.
+      commits.toReversed().sort((a, b) => a.at - b.at),
       ({ subject }) => plainSubject(subject),
     ),
   ].flatMap(([subject, copies]) => {
@@ -55,15 +57,20 @@ const authoredIn = Effect.fnUntraced(function* (cwd: string, { from, to }: Span)
   )
   const which = ['--branches', '--remotes', ...new Set(detached)]
   const whose = ['--no-mailmap', '--fixed-strings', '--regexp-ignore-case', `--author=<${email.trim()}>`]
-  const log = yield* git(
-    [
-      ...['-c', 'log.showSignature=false', 'log', '-z', '--encoding=UTF-8', '--format=%H%n%at%n%S%n%s', '--no-merges'],
-      // By when they were committed, which is never before they were written. Git stops looking there.
-      ...[`--since=${Math.floor(from / 1000)}`, ...whose, ...which, '--'],
-    ],
-    { cwd, timeout: TIMEOUT },
-  )
-  return parseAuthored(log).filter(({ at }) => at >= from && at < to)
+  const log = (...options: ReadonlyArray<string>) =>
+    git(
+      [
+        ...['-c', 'log.showSignature=false', 'log', '-z', '--encoding=UTF-8', '--no-merges', ...whose],
+        // By when they were committed, which is never before they were written. Git stops looking there.
+        ...[`--since=${Math.floor(from / 1000)}`, ...options, '--'],
+      ],
+      { cwd, timeout: TIMEOUT },
+    )
+  const main = yield* defaultBranch(cwd)
+  // Every branch leads to these, so that none of them says what they were for.
+  const shared = main === null ? '' : yield* log('--format=%H', '--first-parent', main)
+  const authored = yield* log('--format=%H%n%at%n%S%n%s', ...which)
+  return parseAuthored(authored, new Set(shared.split('\0'))).filter(({ at }) => at >= from && at < to)
 })
 
 /** What answers `ReportRpc`. */

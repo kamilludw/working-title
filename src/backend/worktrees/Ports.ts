@@ -43,7 +43,9 @@ export class Ports extends Context.Service<
     Ports,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const giving = yield* Semaphore.make(1)
+      const changing = yield* Semaphore.make(1)
+      /** One at a time and to the end, or what is told could be older than what is kept. */
+      const change = <A, E>(effect: Effect.Effect<A, E>) => changing.withPermit(Effect.uninterruptible(effect))
       const readPorts = sql<{ folder: string; port: number }>`SELECT folder, port FROM ports`.pipe(Effect.orDie)
       const read = Effect.gen(function* () {
         const projects = yield* sql<{ id: string }>`SELECT id FROM projects WHERE ports = 1`.pipe(Effect.orDie)
@@ -76,19 +78,21 @@ export class Ports extends Context.Service<
         for (const folder of wanted) {
           while (port < PORTS.last && (taken.has(port) || (yield* Effect.promise(() => isInUse(port)))))
             port += PORTS.each
-          if (port > PORTS.last) return yield* Effect.logWarning('no ports left for worktrees')
+          if (port > PORTS.last) {
+            yield* Effect.logWarning('no ports left for worktrees')
+            break
+          }
           yield* sql`INSERT INTO ports ${sql.insert({ folder, port })}`.pipe(Effect.orDie)
           port += PORTS.each
         }
-      }, giving.withPermit)
+        yield* reload
+      }, change)
 
-      const giveAndTell = (projectId: ProjectId, folders: ReadonlyArray<string>) =>
-        Effect.andThen(give(projectId, folders), reload)
       const portOf = Effect.fnUntraced(function* (projectId: ProjectId, folder: string) {
         const isOn = () => SubscriptionRef.getUnsafe(all).projects.includes(projectId)
         if (!isOn()) return null
         const known = () => SubscriptionRef.getUnsafe(all).ports[folder] ?? null
-        if (known() === null) yield* giveAndTell(projectId, [folder])
+        if (known() === null) yield* give(projectId, [folder])
         return known()
       })
       return Ports.of({
@@ -97,8 +101,9 @@ export class Ports extends Context.Service<
           sql`UPDATE projects SET ports = ${on ? 1 : 0} WHERE id = ${projectId}`.pipe(
             Effect.orDie,
             Effect.andThen(reload),
+            change,
           ),
-        give: giveAndTell,
+        give,
         portOf,
         envOf: (projectId, folder) =>
           Effect.map(
