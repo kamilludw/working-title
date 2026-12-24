@@ -310,9 +310,9 @@ const makeWindow = (page: string, options: BrowserWindowConstructorOptions) => {
       contextIsolation: true,
     },
   })
-  // Agent output can contain any link: web links open in the browser, everything else is blocked.
+  // Agent output can contain any link: web and mail links open in the user's own apps, everything else is blocked.
   made.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+    if (/^(https?:\/\/|mailto:)/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
   made.webContents.on('will-navigate', (event) => {

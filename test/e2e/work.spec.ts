@@ -189,3 +189,15 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
   expect(gitHub.changes()).toEqual([])
 })
+
+test('web and mail links open outside the app, and nothing else does', async ({ hearthside }) => {
+  await catchBrowser(hearthside)
+  await hearthside.send('[site](https://example.com/a) [mail](mailto:team@example.com?subject=Hi) me@example.com')
+  const links = hearthside.transcript().getByRole('link')
+  await expect(links).toHaveText(['site', 'mail', 'me@example.com'])
+  for (const link of await links.all()) await link.click()
+  await hearthside.page.evaluate(() => window.open('file:///etc/hosts'))
+  await expect
+    .poll(() => opened(hearthside))
+    .toEqual(['https://example.com/a', 'mailto:team@example.com?subject=Hi', 'mailto:me@example.com'])
+})
