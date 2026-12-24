@@ -19,6 +19,7 @@ import type {
   TokenUse,
   UsageLimit,
 } from '../shared/domain.ts'
+import type { Conversation, ConversationId } from '../shared/rpc/bringIn.ts'
 
 /** `message` is shown to the user as is. */
 export class ProviderError extends Schema.TaggedError<ProviderError>()('ProviderError', { message: Schema.String }) {}
@@ -95,6 +96,15 @@ export interface DraftRequest {
   readonly settings: Settings
 }
 
+/** The agent's copy of a conversation that began outside the app. */
+export interface Adopted {
+  readonly providerThreadId: string
+  readonly cwd: string
+  readonly title: string
+  /** What there is to show of it. */
+  readonly items: ReadonlyArray<Item>
+}
+
 export interface ProviderDriver {
   /** The session, and any process behind it that nothing else uses, lives as long as the scope. */
   readonly start: (config: SessionConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
@@ -104,6 +114,17 @@ export interface ProviderDriver {
   readonly skills: (cwd: string, home: Home) => Effect.Effect<ReadonlyArray<Skill>, ProviderError>
   /** Asks once. The agent has no tools, may do nothing, doesn't see the project, and keeps nothing. */
   readonly draft: (request: DraftRequest, home: Home) => Effect.Effect<string, ProviderError>
+  /** What the agent kept of conversations in these folders that began outside the app, newest first. */
+  readonly conversations: (
+    folders: ReadonlyArray<string>,
+    home: Home,
+  ) => Effect.Effect<ReadonlyArray<Conversation>, ProviderError>
+  /** Copies one of those to go on with. The original stays as it is, and may be in use. */
+  readonly adopt: (
+    id: ConversationId,
+    folders: ReadonlyArray<string>,
+    home: Home,
+  ) => Effect.Effect<Adopted, ProviderError>
   readonly status: (home: Home) => Effect.Effect<AccountStatus, ProviderError>
   /** Empty when the account has no plan with limits. Costs nothing, but may have to start the agent. */
   readonly usage: (home: Home) => Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError>

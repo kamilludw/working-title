@@ -101,6 +101,8 @@ const setup = Effect.gen(function* () {
       }),
     skills: () => Effect.succeed([{ name: `${name}skill`, description: '' }]),
     draft: () => Effect.succeed(''),
+    conversations: () => Effect.succeed([]),
+    adopt: () => new ProviderError({ message: 'none' }),
     usage: (home) =>
       Effect.sync(() => {
         calls.push(`${name}${folderOf(home)}usage`)
@@ -219,9 +221,11 @@ const withoutSearch = (db: DatabaseSync) =>
 const withoutStart = (db: DatabaseSync) =>
   db.exec('DROP TABLE templates; DROP TABLE pairs; ALTER TABLE projects DROP COLUMN branchPattern')
 
-/** The same for migrations 16 and 19. */
+/** The same for migrations 16, 19 and 20. */
 const withoutUsage = (db: DatabaseSync) =>
-  db.exec('DROP TABLE token_usage; DROP TABLE token_totals; ALTER TABLE projects DROP COLUMN allowed')
+  db.exec(
+    'DROP TABLE brought_in; DROP TABLE token_usage; DROP TABLE token_totals; ALTER TABLE projects DROP COLUMN allowed',
+  )
 
 describe('Threads', () => {
   it.live('rejects bad input with a message', () =>

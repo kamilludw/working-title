@@ -38,6 +38,7 @@ flowchart LR
 - Codex: the user's `codex app-server`, JSON-RPC over stdio.
 - Version check before the first start (`src/backend/locate.ts`). Too old → the user is told what to update.
 - Each driver decodes the provider's payloads at its edge; the rest sees only `ProviderEvent`.
+- `conversations` and `adopt` bring in what an agent began elsewhere: the first lists what it kept for a project's folders, the second copies one and gives its transcript, made by the same translation as live messages (`claude/history.ts`, in a worker thread, and `codex/history.ts`).
 - `src/backend/fakeDriver.ts` stands in for all of them in UI and thread tests.
 
 ## IPC
@@ -50,7 +51,7 @@ flowchart LR
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
-- Tables: `accounts`, `grants`, `projects` (setup command and branch names for new worktrees), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`), `schedules`, `templates`, `pairs` (the two chats of Ask both), `token_usage` (per turn and account; stays when the thread is deleted) and `token_totals` (the last running total of each conversation). Images of messages are files next to it, in `images/<thread>/`.
+- Tables: `accounts`, `grants`, `projects` (setup command and branch names for new worktrees), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`), `schedules`, `templates`, `pairs` (the two chats of Ask both), `brought_in` (which conversation from elsewhere a chat has a copy of), `token_usage` (per turn and account; stays when the thread is deleted) and `token_totals` (the last running total of each conversation). Images of messages are files next to it, in `images/<thread>/`.
 - The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
 - Before a migration the database is copied to `data.db.<last migration>`; the newest three stay (`src/backend/backup.ts`).
 - Main keeps what it needs before the backend is there (window place, zoom, theme) in `window.json`.

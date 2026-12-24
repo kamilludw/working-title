@@ -21,6 +21,7 @@ import * as AppServer from './AppServer.ts'
 import { skippedInstructions } from './claudeMd.ts'
 import { bare } from './command.ts'
 import { draftParams, introFor, type ThreadParams, threadParams, translateServers } from './config.ts'
+import { forkConversation, listConversations, readConversation } from './history.ts'
 import { catalogOf, type Runtime } from './localModels.ts'
 import { listModels, turnSettings } from './models.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
@@ -335,6 +336,18 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     draft: Effect.fn('CodexDriver.draft')(function* (request, home) {
       const runtime = findRuntime && (yield* findRuntime)
       return yield* writeDraft(yield* startServer(tmpdir(), home, []), tmpdir(), runtime, request)
+    }, Effect.scoped),
+    conversations: Effect.fn('CodexDriver.conversations')(function* (folders, home) {
+      if (findRuntime) return []
+      return yield* listConversations(yield* RcMap.get(servers, accountKey(home)), folders)
+    }, Effect.scoped),
+    adopt: Effect.fn('CodexDriver.adopt')(function* (id, folders, home) {
+      const kept = yield* readConversation(yield* RcMap.get(servers, accountKey(home)), id, folders)
+      const { context } = yield* load(kept.cwd)
+      // The copy gets the instructions now. MCP servers can wait for the session, which knows what to do when they clash.
+      const params = threadParams(kept.cwd, context, translateServers({}, env), 'ask', [])
+      const copy = yield* forkConversation(yield* startServer(kept.cwd, home, []), params, id)
+      return { ...kept, providerThreadId: copy }
     }, Effect.scoped),
     status: Effect.fn('CodexDriver.status')(function* (home) {
       if (findRuntime) {

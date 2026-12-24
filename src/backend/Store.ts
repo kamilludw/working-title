@@ -206,6 +206,13 @@ const MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE projects ADD COLUMN allowed TEXT NOT NULL DEFAULT '[]'`
   }),
+  '0020_broughtIn': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // The agent's conversation that a thread has a copy of.
+    yield* sql`CREATE TABLE brought_in (
+      threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, conversation TEXT NOT NULL
+    )`
+  }),
 }
 const NEWEST = Math.max(...Object.keys(MIGRATIONS).map((name) => Number.parseInt(name, 10)))
 
@@ -359,7 +366,7 @@ export class Store extends Context.Service<
             items,
             Effect.fnUntraced(function* (item) {
               const json = yield* encodeItem(item)
-              const at = yield* Clock.currentTimeMillis
+              const at = item.at ?? (yield* Clock.currentTimeMillis)
               yield* sql`INSERT INTO items ${sql.insert({ threadId, id: item.id, json, at })}
                 ON CONFLICT (threadId, id) DO UPDATE SET json = excluded.json`
             }),
