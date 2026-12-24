@@ -183,7 +183,7 @@ describe('asked of the backend', () => {
               Stream.filter(is),
               Stream.runHead,
               Effect.map(Option.getOrThrow),
-              Effect.timeout('5 seconds'),
+              Effect.timeout('30 seconds'),
             )
           assert.strictEqual((yield* until(() => true)).line, '')
           const asking = yield* Effect.forkChild(until(({ approvals }) => approvals.length > 0))

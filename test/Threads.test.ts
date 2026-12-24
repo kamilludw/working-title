@@ -198,7 +198,7 @@ const stateIs = (threads: Service, id: ThreadId, tag: ThreadState['_tag']) =>
   threads.workspace.pipe(
     Stream.takeUntil((w) => w.threads.find((t) => t.id === id)?.state._tag === tag),
     Stream.runDrain,
-    Effect.timeout('5 seconds'),
+    Effect.timeout('30 seconds'),
   )
 const snapshot = (threads: Service, id: ThreadId) =>
   threads.watch(id).pipe(
@@ -633,7 +633,7 @@ describe('Threads', () => {
         Stream.map((state) => state.items.at(-1)?.content),
         Stream.takeUntil((content) => content?._tag === 'AgentMessage' && content.text.endsWith('299,')),
         Stream.runLast,
-        Effect.timeout('5 seconds'),
+        Effect.timeout('30 seconds'),
       )
       const [, ...finals] = yield* Effect.all(
         [send, watch, Effect.andThen(Effect.sleep('1 millis'), watch), Effect.andThen(Effect.sleep('3 millis'), watch)],

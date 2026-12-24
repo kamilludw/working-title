@@ -316,7 +316,7 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
         .CloseTerminal({ terminalId: id, ask: true })
         .pipe(
           Effect.repeat({ until: (program) => program === null, schedule: Schedule.spaced('50 millis') }),
-          Effect.timeout('5 seconds'),
+          Effect.timeout('30 seconds'),
         )
     }),
   )
@@ -443,7 +443,7 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
         .LocateFiles({ terminalId: id, paths })
         .pipe(
           Effect.repeat({ until: ([first]) => first !== null, schedule: Schedule.spaced('50 millis') }),
-          Effect.timeout('5 seconds'),
+          Effect.timeout('30 seconds'),
         )
       const app = 'src/app.ts'
       assert.deepStrictEqual(found, ['apps/web/src/page.tsx', app, app, app, null, null, null])

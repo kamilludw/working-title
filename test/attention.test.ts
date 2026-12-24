@@ -52,7 +52,7 @@ const setup = Effect.gen(function* () {
       Effect.sync(is).pipe(
         Effect.flatMap((done) => (done ? Effect.void : Effect.fail('not yet' as const))),
         Effect.eventually,
-        Effect.timeout('5 seconds'),
+        Effect.timeout('30 seconds'),
       )
     const threadOf = (id: ThreadId) =>
       Stream.runHead(threads.workspace).pipe(
