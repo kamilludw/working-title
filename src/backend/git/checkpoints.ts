@@ -1,4 +1,4 @@
-import { cp, lstat, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
+import { access, constants, cp, lstat, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect, Schema, Semaphore } from 'effect'
@@ -48,20 +48,33 @@ export const ownIndex = (root: string) =>
     return { GIT_INDEX_FILE: index, ...WHO }
   })
 
+const look = (path: string) => lstat(path).catch(() => null)
+
 /** For `git add`: all of the repo but these. */
 const allBut = (left: ReadonlyArray<string>) => ['--', ':/', ...left.map((path) => `:(top,exclude,literal)${path}`)]
 /** Only another repo is listed as a folder. */
 const isRepo = (path: string) => path.endsWith('/')
 
+/** Git would give up on all files for one that it can't read. */
+const isKeepable = async (path: string) => {
+  const info = await look(path)
+  // Of a link git keeps where it goes, whatever is there.
+  if (!info?.isFile()) return true
+  return (
+    info.size <= MAX_NEW_FILE &&
+    (await access(path, constants.R_OK).then(
+      () => true,
+      () => false,
+    ))
+  )
+}
+
 /** Commits everything in the folder, except what git ignores and repos inside, without the user's branch or index noticing. */
 const snapshot = Effect.fnUntraced(function* (root: string) {
   const env = yield* ownIndex(root)
   const untracked = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }))
-  const large = yield* Effect.promise(async () => {
-    const sizes = await Promise.all(untracked.map((path) => stat(join(root, path)).catch(() => null)))
-    return untracked.filter((_, index) => (sizes[index]?.size ?? 0) > MAX_NEW_FILE)
-  })
-  const leftOut = [...large, ...untracked.filter(isRepo)]
+  const keepable = yield* Effect.promise(() => Promise.all(untracked.map((path) => isKeepable(join(root, path)))))
+  const leftOut = untracked.filter((path, index) => isRepo(path) || !keepable[index])
   yield* git([...QUIET, 'add', '-A', '--sparse', ...allBut(leftOut)], {
     cwd: root,
     env,
@@ -129,7 +142,6 @@ const changesBetween = Effect.fnUntraced(function* (root: string, from: string, 
   })
 })
 
-const look = (path: string) => lstat(path).catch(() => null)
 /** Whether there is a file at `path`, or in the folder that is there, other than those in `known`, by their `ino`. */
 const hasOther = async (path: string, known: ReadonlySet<number>): Promise<boolean> => {
   const there = await look(path)

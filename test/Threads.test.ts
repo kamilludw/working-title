@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1520,6 +1521,37 @@ describe('going back', () => {
         ).pipe(Effect.retry(Schedule.spaced('20 millis')), Effect.timeout('4 seconds'))
       }),
     30_000,
+  )
+
+  it.live.skipIf(process.getuid?.() === 0)('says once why there is no undo', () =>
+    Effect.gen(function* () {
+      const { calls, dir: home, emit, launch, ready } = yield* setup
+      const dir = join(home, 'repo')
+      mkdirSync(dir)
+      yield* Deferred.succeed(ready, undefined)
+      const file = join(dir, 'a.txt')
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      writeFileSync(file, 'one')
+      git('init', '-q')
+      git('add', '.')
+      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'x')
+      writeFileSync(file, 'other')
+      chmodSync(file, 0)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      for (const text of ['one', 'two']) {
+        yield* threads.sendTurn(id, text)
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      }
+      assert.strictEqual(calls.at(-1), 'turn two')
+      const notices = (yield* snapshot(threads, id)).items.flatMap(({ content }) =>
+        content._tag === 'Notice' ? [content.text] : [],
+      )
+      assert.lengthOf(notices, 1)
+      assert.match(notices[0] ?? '', /^No undo for this message: .*Permission denied$/)
+    }),
   )
 })
 

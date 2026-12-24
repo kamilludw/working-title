@@ -136,6 +136,8 @@ interface Live {
   startedAt: number
   /** When the last turn ended. */
   endedAt: number
+  /** Why the files could not be saved before a message, as the user was told. It may be so for every message. */
+  noUndo: string | null
   /** The message after which it has been working without a pause. Null while it is idle. */
   workingSince: ItemId | null
 }
@@ -413,6 +415,7 @@ export class Threads extends Context.Service<
           steering: 0,
           startedAt: 0,
           endedAt: 0,
+          noUndo: null,
           workingSince: null,
         }
         live.set(id, thread)
@@ -807,8 +810,19 @@ export class Threads extends Context.Service<
           if (message)
             yield* saveCheckpoint(cwd, row.id, message.id).pipe(
               Effect.provideService(Exec, exec),
-              Effect.timeout('10 seconds'),
-              Effect.catchCause((cause) => Effect.logWarning('no checkpoint', cause)),
+              Effect.timeoutOrElse({
+                duration: '10 seconds',
+                orElse: () => new Rejected({ message: 'saving the files took too long' }),
+              }),
+              Effect.catchCause((cause) => {
+                const why = Cause.prettyErrors(cause)[0]?.message.split('\n')[0] ?? ''
+                const isTold = thread.noUndo === why
+                thread.noUndo = why
+                return Effect.andThen(
+                  Effect.logWarning('no checkpoint', cause),
+                  isTold ? Effect.void : addItem(thread, { _tag: 'Notice', text: `No undo for this message: ${why}` }),
+                )
+              }),
             )
           // The agent died meanwhile, which has ended the turn.
           if (thread.session?.api !== session) return

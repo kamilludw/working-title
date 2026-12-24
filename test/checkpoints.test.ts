@@ -107,6 +107,26 @@ describe('checkpoints', () => {
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
+  // Root may read everything.
+  it.effect.skipIf(process.getuid?.() === 0)('leave new files alone that can’t be read', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* repo
+      write('kept.txt', 'mine\n')
+      write('private/key', 'k')
+      chmodSync(join(dir, 'private/key'), 0)
+      symlinkSync('nowhere', join(dir, 'dangling'))
+      yield* saveCheckpoint(dir, thread, first)
+      write('kept.txt', 'agent\n')
+      rmSync(join(dir, 'dangling'))
+      assert.deepStrictEqual(
+        (yield* restore(dir, thread, first, undo)).map(({ kind, path }) => `${kind} ${path}`),
+        ['add dangling', 'update kept.txt'],
+      )
+      assert.strictEqual(read('kept.txt'), 'mine\n')
+      assert.strictEqual(lstatSync(join(dir, 'private/key')).mode & 0o777, 0)
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
   it.effect('leave big new files alone, and forget a thread without the others', () =>
     Effect.gen(function* () {
       const { dir, git, read, write } = yield* repo
