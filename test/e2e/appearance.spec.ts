@@ -36,3 +36,18 @@ test('choose a theme and a size, which stay, like the place of the window', asyn
   })
   await expect(hearthside.page.getByRole('radio', { name: '100%' })).toBeChecked()
 })
+
+test('a panel leaves room for the window’s buttons when nothing else is on the left', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const resize = (width: number) =>
+    app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 700), width)
+  const header = page.getByRole('complementary', { name: 'Changes' }).locator('> header')
+  await resize(1000)
+  await hearthside.panel('Changes')
+  await expect(header).toHaveCSS('padding-left', '20px')
+  await page.keyboard.press('Meta+b')
+  await expect(header).toHaveCSS('padding-left', '84px')
+  // Then the chat is on the left.
+  await resize(1300)
+  await expect(header).toHaveCSS('padding-left', '20px')
+})
