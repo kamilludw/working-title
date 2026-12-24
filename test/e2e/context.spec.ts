@@ -71,3 +71,19 @@ test('copy the notes Claude took outside the app', async ({ hearthside }) => {
   expect(readFileSync(join(memory, folder, 'MEMORY.md'), 'utf8')).toBe('- [Tea](tea.md) — boil water\n')
   expect(existsSync(join(claude, 'tea.md'))).toBe(true)
 })
+
+test('keeps unsaved instructions while the user looks elsewhere', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+,')
+  await page.getByRole('button', { name: 'Shared context' }).click()
+  const instructions = page.getByLabel('Instructions', { exact: true }).getByRole('textbox')
+  await instructions.fill('Long instructions')
+  await page.getByRole('button', { name: 'General' }).click()
+  await expect(instructions).toBeHidden()
+  await page.getByRole('button', { name: 'Shared context' }).click()
+  await expect(instructions).toHaveValue('Long instructions')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(() => existsSync(join(hearthside.home, '.agents/AGENTS.md'))).toBe(true)
+  await expect(page.getByRole('button', { name: 'Save' })).toBeHidden()
+  await expect(instructions).toHaveValue('Long instructions')
+})

@@ -1,11 +1,16 @@
-import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
-import { AsyncResult } from 'effect/reactivity'
-import { type KeyboardEvent, useState } from 'react'
+import { useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { AsyncResult, Atom } from 'effect/reactivity'
+import type { KeyboardEvent } from 'react'
 import type { SharedDoc } from '../shared/rpc/context.ts'
 import { docAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-50'
+
+/** What isn't saved yet, kept while the user looks elsewhere. Null while it is as it was read. */
+const editedAtom = Atom.family((_: SharedDoc) =>
+  Atom.make<{ readonly text: string; readonly version: string | null } | null>(null).pipe(Atom.keepAlive),
+)
 
 /** Edits one of the texts that both agents read. `doc` has to stay the same object. */
 export const DocEditor = (props: {
@@ -18,8 +23,7 @@ export const DocEditor = (props: {
   const result = useAtomValue(atom)
   const reload = useAtomRefresh(atom)
   const call = useCall()
-  /** Null while it is as it was read. */
-  const [edited, setEdited] = useState<{ readonly text: string; readonly version: string | null } | null>(null)
+  const [edited, setEdited] = useAtom(editedAtom(props.doc))
   if (AsyncResult.isFailure(result)) return <p className="text-bad">{messageOf(result.cause)}</p>
   if (!AsyncResult.isSuccess(result)) return <p className="text-muted">Loading…</p>
   const { text, version } = edited ?? result.value
