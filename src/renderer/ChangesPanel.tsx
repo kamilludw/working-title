@@ -17,6 +17,7 @@ import {
   type ChangedFile,
   Commit,
   type Comparison,
+  type Diff,
   type Distance,
   endsInFiles,
   type Repository,
@@ -28,7 +29,7 @@ import { BRANCH_DOING, squashingAtom } from './branches.ts'
 import { CommitActions } from './CommitActions.tsx'
 import { ConflictView } from './ConflictView.tsx'
 import { messageOf } from './call.ts'
-import { countIn, editable, listWith, openKey, type Spot, spotIn } from './changedFiles.ts'
+import { countIn, editable, listWith, nextFile, openKey, type Spot, spotIn } from './changedFiles.ts'
 import {
   amendAtom,
   askedFileAtom,
@@ -37,6 +38,7 @@ import {
   commentCountsAtom,
   diffAtom,
   diffKey,
+  enteringAtom,
   messageAtom,
   NO_COMMENTS,
   openFilesAtom,
@@ -45,7 +47,7 @@ import {
   spotsAtom,
 } from './changes.ts'
 import { isUnused, sharing } from './chats.ts'
-import { useAppCommands } from './commands.ts'
+import { isCommand, useAppCommands } from './commands.ts'
 import { conflictsIn, shownConflictAtom } from './conflicts.ts'
 import { DiffView, type Review } from './DiffView.tsx'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
@@ -58,6 +60,7 @@ import { isWritten, type ReviewComment, toMessage } from './review.ts'
 import { Squash, SquashButton } from './Squash.tsx'
 import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
 import { useSecondOpinion } from './secondOpinion.ts'
+import type { Step } from './steps.ts'
 import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
 import { usePartActions } from './usePartActions.ts'
 import { nameOf } from './worktrees.ts'
@@ -139,6 +142,29 @@ const Loading = () => {
   return <div role="status">{late && <Note>Loading…</Note>}</div>
 }
 
+/** Why there are no lines to show of what changed, null when there are. */
+const withoutLines = (diff: Diff) => {
+  switch (diff._tag) {
+    case 'Binary':
+      return <Note>Binary file</Note>
+    case 'TooLarge':
+      return <Note>Larger than 1 MB</Note>
+    case 'Submodule':
+      return <pre className="overflow-x-auto px-3 py-2 font-mono text-xs">{diff.log.trim() || 'No new commit'}</pre>
+    case 'Text': {
+      const { after, before } = diff
+      if (before === null && after === null) return <Note>No longer there</Note>
+      const sameLines = before?.replace(/\r/g, '') === after?.replace(/\r/g, '')
+      if (sameLines && before !== after) return <Note>Only line endings changed</Note>
+      if ((before ?? '') !== (after ?? '')) return null
+      return <Note>{before === null || after === null ? 'Empty file' : 'Same content'}</Note>
+    }
+  }
+}
+
+/** Goes from a file, by its `openKey`, to the next one or the one before. */
+const Stepping = createContext<(key: string, step: Step) => void>(() => {})
+
 const FileDiff = ({
   place,
   comparison,
@@ -157,19 +183,23 @@ const FileDiff = ({
   useFresh(useAtomRefresh(atom))
   const review = useReview(place.threadId, path, comparison._tag === 'InCommit' ? comparison.commit : null)
   const { actions, ref } = usePartActions(place, comparison, file, AsyncResult.isSuccess(result) ? result.value : null)
-  if (AsyncResult.isFailure(result)) return <Note>{messageOf(result.cause)}</Note>
-  if (!AsyncResult.isSuccess(result)) return <Loading />
-  const diff = result.value
-  if (diff._tag === 'Binary') return <Note>Binary file</Note>
-  if (diff._tag === 'TooLarge') return <Note>Larger than 1 MB</Note>
-  if (diff._tag === 'Submodule')
-    return <pre className="overflow-x-auto px-3 py-2 font-mono text-xs">{diff.log.trim() || 'No new commit'}</pre>
-  const { after, before } = diff
-  if (before === null && after === null) return <Note>No longer there</Note>
-  const sameLines = before?.replace(/\r/g, '') === after?.replace(/\r/g, '')
-  if (sameLines && before !== after) return <Note>Only line endings changed</Note>
-  if ((before ?? '') === (after ?? ''))
-    return <Note>{before === null || after === null ? 'Empty file' : 'Same content'}</Note>
+  const key = openKey(comparison, path)
+  const leave = useContext(Stepping)
+  const [wanted, setWanted] = useAtom(enteringAtom(place))
+  const entering = wanted?.key === key ? wanted.step : null
+  const instead = AsyncResult.isFailure(result) ? (
+    <Note>{messageOf(result.cause)}</Note>
+  ) : AsyncResult.isSuccess(result) ? (
+    withoutLines(result.value)
+  ) : (
+    <Loading />
+  )
+  const isPassed = entering !== null && instead !== null && !AsyncResult.isInitial(result)
+  useEffect(() => {
+    if (isPassed) leave(key, entering)
+  }, [isPassed])
+  if (instead !== null || !AsyncResult.isSuccess(result) || result.value._tag !== 'Text') return instead
+  const { after, before } = result.value
   return (
     <div ref={ref}>
       <DiffView
@@ -181,6 +211,7 @@ const FileDiff = ({
         actions={actions}
         // What is staged can have other lines than the file.
         onOpen={local === null ? null : (line) => openFile(place, local, endsInFiles(comparison) ? line : undefined)}
+        steps={{ entering, onEntered: () => setWanted(null), onLeave: (step) => leave(key, step) }}
       />
     </div>
   )
@@ -831,6 +862,15 @@ const Scroller = ({
   latest.current = target
   /** Whether it is still on the way there. */
   const going = useRef(aim !== null)
+  const setOpen = useAtomSet(openFilesAtom(place))
+  const [entering, setEntering] = useAtom(enteringAtom(place))
+  const enter = (key: string | null, step: Step) => {
+    if (key !== null) setOpen((now) => new Set(now).add(key))
+    setEntering(key === null ? null : { key, step })
+  }
+  const latestGroups = useRef(groups)
+  latestGroups.current = groups
+  const [leave] = useState(() => (key: string, step: Step) => enter(nextFile(latestGroups.current, key, step), step))
   const go = useRef(() => {})
   const stop = () => {
     going.current = false
@@ -848,7 +888,16 @@ const Scroller = ({
     const observer = new ResizeObserver(() => go.current())
     observer.observe(inside)
     // Never against the user.
-    for (const by of ['wheel', 'pointerdown', 'keydown']) list.addEventListener(by, stop, { passive: true })
+    for (const by of ['wheel', 'pointerdown', 'keydown', 'focusin']) list.addEventListener(by, stop, { passive: true })
+    list.addEventListener('keydown', (event) => {
+      const step = isCommand(event, 'next-change') ? 1 : isCommand(event, 'previous-change') ? -1 : null
+      const row = event.target instanceof Element ? event.target.closest('[data-row]') : null
+      const key = row?.closest('[data-file]')?.getAttribute('data-file')
+      if (step === null || !key) return
+      event.preventDefault()
+      if (step === 1) enter(key, step)
+      else leave(key, step)
+    })
     return () => {
       observer.disconnect()
       // Behind a commit or a tall terminal nothing has a place.
@@ -879,7 +928,9 @@ const Scroller = ({
       className={`min-h-0 flex-1 overflow-y-auto ${hidden ? 'hidden' : ''}`}
     >
       <div ref={content}>
-        <Wanted value={target?.key ?? null}>{children}</Wanted>
+        <Stepping value={leave}>
+          <Wanted value={entering?.key ?? target?.key ?? null}>{children}</Wanted>
+        </Stepping>
       </div>
     </div>
   )

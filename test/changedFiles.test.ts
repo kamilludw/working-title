@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countComments, countIn, editable, listWith, spotIn } from '../src/renderer/changedFiles.ts'
+import { countComments, countIn, editable, listWith, nextFile, spotIn } from '../src/renderer/changedFiles.ts'
 import { type ChangedFile, Commit, type Comparison } from '../src/shared/rpc/git.ts'
 
 const file = (path: string, value: Partial<ChangedFile> = {}): ChangedFile => ({
@@ -54,4 +54,16 @@ describe('review comments', () => {
     expect(countIn(counts, inHead, 'a.ts')).toBe(1)
     expect(countIn(counts, unstaged, 'b.ts')).toBe(0)
   })
+})
+
+it('goes to the next file with lines to see, through all groups, and not round', () => {
+  const groups = [
+    group(staged, file('a.ts'), file('b.png', { lines: null })),
+    group(unstaged, file('lib', { submodule: true }), file('mode.sh', { lines: { added: 0, removed: 0 } })),
+    group({ _tag: 'SinceBase', commit }, file('new.ts', { status: 'untracked', lines: null })),
+  ]
+  expect(nextFile(groups, 'Staged a.ts', 1)).toBe('SinceBase new.ts')
+  expect(nextFile(groups, 'SinceBase new.ts', -1)).toBe('Staged a.ts')
+  expect(nextFile(groups, 'SinceBase new.ts', 1)).toBeNull()
+  expect(nextFile(groups, 'Staged gone.ts', 1)).toBeNull()
 })

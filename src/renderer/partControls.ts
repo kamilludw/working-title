@@ -1,4 +1,4 @@
-import { getChunks, goToNextChunk, goToPreviousChunk } from '@codemirror/merge'
+import { getChunks } from '@codemirror/merge'
 import { type EditorState, type Extension, Prec } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import type { CommandId } from '../shared/commands.ts'
@@ -60,8 +60,6 @@ export const makePartControls = (shown: Shown, latest: () => PartActions | null)
   const COMMANDS: ReadonlyArray<readonly [CommandId, (view: EditorView) => boolean]> = [
     ['take-part', run((ways) => ways.find((way) => way !== 'discard'))],
     ['discard-part', takeSelected('discard')],
-    ['next-change', goToNextChunk],
-    ['previous-change', goToPreviousChunk],
   ]
 
   /** Of the change that the old lines at `button` belong to. */

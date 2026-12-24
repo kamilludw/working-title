@@ -7,6 +7,7 @@ import { Backend } from './backend.ts'
 import { isBranchAction, runBranchAction } from './branches.ts'
 import { countComments, type Spot } from './changedFiles.ts'
 import type { ReviewComment } from './review.ts'
+import type { Step } from './steps.ts'
 import { placeOf, saved } from './ui.ts'
 
 export type ChangesScope = 'uncommitted' | 'turn' | 'branch' | 'history'
@@ -50,6 +51,11 @@ export const spotsAtom = Atom.family((_: Place) =>
 
 /** The `openKey` of a file that the list goes to as soon as it is there. */
 export const askedFileAtom = Atom.family((_: Place) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
+
+/** The file whose diff the cursor goes to once it is drawn, by its `openKey`, and from which side. */
+export const enteringAtom = Atom.family((_: Place) =>
+  Atom.make<{ readonly key: string; readonly step: Step } | null>(null).pipe(Atom.keepAlive),
+)
 
 /** The message of the next commit. */
 export const messageAtom = Atom.family(({ projectId, threadId }: Place) => saved(`commit-${projectId}/${threadId}`, ''))

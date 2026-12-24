@@ -1,6 +1,7 @@
 import type { ChangedFile, ChangedGroup, Comparison } from '../shared/rpc/git.ts'
 import type { ChangesScope } from './changes.ts'
 import { isWritten, type ReviewComment, seenFrom } from './review.ts'
+import type { Step } from './steps.ts'
 
 export const openKey = (comparison: Comparison, path: string) =>
   `${comparison._tag === 'InCommit' ? comparison.commit : comparison._tag} ${path}`
@@ -50,3 +51,18 @@ export const countComments = (comments: ReadonlyArray<ReviewComment>) => {
 }
 export const countIn = (counts: Readonly<Record<string, number>>, comparison: Comparison, path: string) =>
   counts[commentsKey(path, comparison._tag === 'InCommit' ? comparison.commit : null)] ?? 0
+
+/** Whether there are lines to see, as far as the list can tell: git doesn't count those of binary files. */
+const mayHaveLines = ({ lines, status, submodule }: ChangedFile) =>
+  !submodule && (lines === null ? status === 'untracked' || status === 'conflicted' : lines.added + lines.removed > 0)
+
+/** The key of the next file with lines to see, or of the one before. Null at the end of the list. */
+export const nextFile = (groups: ReadonlyArray<ChangedGroup>, key: string, step: Step) => {
+  const all = groups.flatMap(({ comparison, files }) =>
+    files.map((file) => ({ key: openKey(comparison, file.path), isStop: mayHaveLines(file) })),
+  )
+  const at = all.findIndex((file) => file.key === key)
+  if (at === -1) return null
+  const next = step === 1 ? all.slice(at + 1).find((it) => it.isStop) : all.slice(0, at).findLast((it) => it.isStop)
+  return next?.key ?? null
+}

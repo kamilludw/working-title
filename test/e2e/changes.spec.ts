@@ -324,3 +324,40 @@ test('find the comments that wait, and delete one whose file is in no list any m
   await comments.getByRole('button', { name: 'Delete comment on cart.ts:30' }).click()
   await expect(comments).toHaveText('old.txt:1Needed?')
 })
+
+test('go through the changes of all files with one key, and back', async ({ hearthside }) => {
+  const { page } = hearthside
+  const write = (changed: ReadonlyArray<number>) =>
+    hearthside.write(
+      'a.ts',
+      lines(90, (n) => (changed.includes(n) ? `changed ${n}` : `line ${n}`)),
+    )
+  write([])
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Lines')
+  hearthside.git('checkout', '-qb', 'feature')
+  write([20, 70])
+  // Not counted, so nobody knows that there is nothing to see in it before it is read.
+  writeFileSync(join(hearthside.project, 'b.bin'), Buffer.from([0, 1, 2, 3]))
+  hearthside.write('c.ts', 'new\nfile\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  const at = panel.locator('.cm-focused .cm-activeLine')
+  const walk = async () => {
+    await file(page, 'a.ts').focus()
+    for (const text of ['changed 20', 'changed 70', 'new', 'new']) {
+      await page.keyboard.press('Alt+F5')
+      await expect(at).toHaveText(text)
+      await expect(at).toBeInViewport()
+    }
+    await expect(panel.getByText('Binary file')).toBeVisible()
+    for (const text of ['changed 70', 'changed 20', 'changed 20']) {
+      await page.keyboard.press('Shift+Alt+F5')
+      await expect(at).toHaveText(text)
+      await expect(at).toBeInViewport()
+    }
+  }
+  await walk()
+  await panel.getByRole('button', { name: 'Whole branch' }).click()
+  await walk()
+})

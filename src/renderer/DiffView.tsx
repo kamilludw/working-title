@@ -20,6 +20,7 @@ import { isCommand } from './commands.ts'
 import { IconButton } from './Icon.tsx'
 import { makePartControls, type PartActions } from './partControls.ts'
 import { findQuote, isWritten, type ReviewComment } from './review.ts'
+import { enterIn, goToChange, type Step, stepIn } from './steps.ts'
 
 const toText = (content: string) => Text.of(content.split(/\r\n?|\n/))
 
@@ -124,6 +125,14 @@ const useLanguage = (path: string) => {
   return language
 }
 
+/** How the diff of one file goes on in the next. */
+export interface Steps {
+  /** Set when the cursor comes in from another file, until `onEntered`. */
+  readonly entering: Step | null
+  readonly onEntered: () => void
+  readonly onLeave: (step: Step) => void
+}
+
 export interface Review {
   readonly comments: ReadonlyArray<ReviewComment>
   readonly add: (comment: Pick<ReviewComment, 'line' | 'quote'>) => void
@@ -169,6 +178,7 @@ const LoadedDiff = ({
   isFile,
   actions = null,
   onOpen = null,
+  steps = null,
 }: {
   readonly path: string
   readonly before: string | null
@@ -182,6 +192,8 @@ const LoadedDiff = ({
   readonly actions?: PartActions | null
   /** Opens a line in the editor. Null where the file isn't there. */
   readonly onOpen?: ((line: number) => void) | null
+  /** Null where there is only this file. */
+  readonly steps?: Steps | null
 }) => {
   const parent = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<EditorView | null>(null)
@@ -194,6 +206,8 @@ const LoadedDiff = ({
   latestActions.current = actions
   const latestOpen = useRef(onOpen)
   latestOpen.current = onOpen
+  const latestSteps = useRef(steps)
+  latestSteps.current = steps
 
   useLayoutEffect(() => {
     /** Comments on the selected lines, or on `line` when that is none of them. */
@@ -213,6 +227,12 @@ const LoadedDiff = ({
     const openAt = ({ state }: EditorView, at: number | null) => {
       if (at === null || !latestOpen.current) return false
       latestOpen.current(state.doc.lineAt(at).number)
+      return true
+    }
+    const go = (view: EditorView, step: Step) => {
+      const change = stepIn(view.state, step)
+      if (change) goToChange(view, change)
+      else latestSteps.current?.onLeave(step)
       return true
     }
     const tooltip = (state: EditorState) => {
@@ -264,7 +284,10 @@ const LoadedDiff = ({
           // Before the usual keys, and a click that would only move the cursor.
           Prec.high(
             EditorView.domEventHandlers({
-              keydown: (event, view) => isCommand(event, 'open-line') && openAt(view, view.state.selection.main.head),
+              keydown: (event, view) =>
+                (isCommand(event, 'open-line') && openAt(view, view.state.selection.main.head)) ||
+                (isCommand(event, 'next-change') && go(view, 1)) ||
+                (isCommand(event, 'previous-change') && go(view, -1)),
               mousedown: (event, view) => event.metaKey && event.button === 0 && openAt(view, view.posAtCoords(event)),
             }),
           ),
@@ -310,6 +333,14 @@ const LoadedDiff = ({
         effects: original ? [originalDocChangeEffect(view.state, original)] : [],
       })
   }, [view, before, after])
+
+  const entering = steps?.entering ?? null
+  useLayoutEffect(() => {
+    if (!view || entering === null) return
+    const change = enterIn(view.state, entering)
+    if (change) goToChange(view, change)
+    latestSteps.current?.onEntered()
+  }, [view, entering])
 
   const places = placed?.map(({ comment, line }) => `${comment.id} ${line}`).join()
   useLayoutEffect(() => {
