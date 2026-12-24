@@ -326,10 +326,16 @@ describe('FollowUps', () => {
         assert.deepStrictEqual(yield* waiting, [])
 
         // It got one the second time.
+        const followUp = { threadId: lucky, text: 'and then?', at: at('2026-12-23T09:00') }
         yield* threads.prepareWorktree(lucky, new Rejected({ message: 'No room.' }))
         yield* pass('1 minute')
-        yield* threads.prepareWorktree(lucky, Effect.succeed({ worktree, notices: [] }))
-        yield* followUps.save({ threadId: lucky, text: 'and then?', at: at('2026-12-23T09:00') })
+        assert.match((yield* Effect.flip(followUps.save(followUp))).message, /no worktree/)
+        const again = yield* Deferred.make<void>()
+        yield* threads.prepareWorktree(lucky, Effect.as(Deferred.await(again), { worktree, notices: [] }))
+        yield* followUps.save(followUp)
+        yield* Deferred.succeed(again, undefined)
+        yield* pass('1 minute')
+        yield* followUps.save(followUp)
         yield* pass('1 hour')
         assert.deepStrictEqual(yield* said(lucky), ['(No room.)', 'and then?'])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
@@ -365,10 +371,17 @@ describe('FollowUps', () => {
         const [why, ...rest] = yield* said(crashed)
         assert.match(why ?? '', /before the worktree was ready/)
         assert.deepStrictEqual(rest, [refused])
-        // Nor the next one: what was said since then didn't make a worktree.
-        yield* (yield* FollowUps).save({ threadId: failed, text: 'and now?', at: at('2026-12-23T08:20') })
-        yield* pass('10 minutes')
-        assert.deepStrictEqual(yield* said(failed), ['(No room.)', refused, refused])
+        // Nor is there a next one: what was said since then didn't make a worktree.
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const next = { threadId: failed, text: 'and now?', at: at('2026-12-23T08:20') }
+        assert.strictEqual(
+          (yield* Effect.flip(followUps.save(next))).message,
+          'This chat has no worktree. Send a first message, or choose a worktree.',
+        )
+        yield* threads.sendTurn(failed, 'work here then')
+        // The fake agent takes its time.
+        yield* pass('1 minute')
+        yield* followUps.save(next)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )

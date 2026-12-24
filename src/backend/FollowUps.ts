@@ -70,15 +70,19 @@ export class FollowUps extends Context.Service<
         return now - seen < 60_000
       }
 
-      const send = Effect.fnUntraced(function* ({ byAgent, text, threadId }: typeof Row.Type) {
-        const { permission, worktree } = yield* threads.findThread(threadId)
+      /** Its worktree failed before the chat began. Without the user, nothing works in the project folder instead. */
+      const hasNoFolder = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const { worktree } = yield* threads.findThread(threadId)
         // Opens the chat: since a start, nobody may have.
         const first = Option.getOrUndefined(yield* Stream.runHead(threads.watch(threadId)))
         const items = first?._tag === 'Snapshot' ? first.items : []
-        // The worktree failed before the chat began. Without the user, nothing works in the project folder instead.
         const isNew = !items.some(({ content }) => content._tag === 'UserMessage')
-        if (worktree === null && isNew && items.some(({ status }) => status === 'failed'))
-          return yield* new Rejected({ message: 'This chat has no worktree.' })
+        return worktree === null && isNew && items.some(({ status }) => status === 'failed')
+      })
+
+      const send = Effect.fnUntraced(function* ({ byAgent, text, threadId }: typeof Row.Type) {
+        if (yield* hasNoFolder(threadId)) return yield* new Rejected({ message: 'This chat has no worktree.' })
+        const { permission } = yield* threads.findThread(threadId)
         if (permission === 'full') {
           if (yield* threads.isNeeded(threadId))
             return yield* new Rejected({
@@ -144,7 +148,11 @@ export class FollowUps extends Context.Service<
           // Another moment doesn't make it the user's own words.
           const byAgent = asked !== undefined || (current?.byAgent === true && current.text === wanted.text)
           const followUp = { ...wanted, at: kept ?? wanted.at, byAgent: Number(byAgent) }
-          yield* threads.findThread(followUp.threadId)
+          // Another try to make one may still succeed.
+          if ((yield* hasNoFolder(wanted.threadId)) && !(yield* threads.isPreparing(wanted.threadId)))
+            return yield* new Rejected({
+              message: 'This chat has no worktree. Send a first message, or choose a worktree.',
+            })
           yield* sql`INSERT INTO follow_ups ${sql.insert(followUp)}
             ON CONFLICT (threadId) DO UPDATE SET ${sql.update(followUp, ['threadId'])}`.pipe(Effect.orDie)
           yield* reload
