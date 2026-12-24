@@ -255,6 +255,7 @@ const readOnce = Effect.fnUntraced(function* (
   return {
     changes: {
       ...{ _tag: 'Repository', branch, commit, message: message.join('\n').trim(), upstream, stopped, prefix },
+      conflicts: conflicted,
       base: compared?.distance ?? null,
       groups: groups.filter(({ files }) => files.length > 0),
       turnKept: turn !== null,

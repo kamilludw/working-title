@@ -48,7 +48,7 @@ import {
 } from './changes.ts'
 import { isUnused, sharing } from './chats.ts'
 import { isCommand, useAppCommands } from './commands.ts'
-import { conflictsIn, shownConflictAtom } from './conflicts.ts'
+import { shownConflictAtom } from './conflicts.ts'
 import { DiffView, type Review } from './DiffView.tsx'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { commitDraftAtom } from './drafts.ts'
@@ -795,7 +795,7 @@ const SCOPES: Record<ChangesScope, { readonly name: string; readonly about?: str
 
 /** What is in the list of a scope. Files with conflicts that wait for the user are above it. */
 const listed = (repository: Repository, scope: ChangesScope) =>
-  scope !== 'uncommitted' || conflictsIn(repository).length === 0
+  scope !== 'uncommitted' || repository.conflicts.length === 0
     ? repository.groups
     : repository.groups
         .map((group) => ({ ...group, files: group.files.filter(({ status }) => status !== 'conflicted') }))
@@ -821,7 +821,7 @@ const ChangeList = ({
   readonly scope: ChangesScope
 }) => {
   const { base } = repository
-  const conflicts = scope === 'uncommitted' ? conflictsIn(repository) : []
+  const conflicts = scope === 'uncommitted' ? repository.conflicts : []
   const groups = listed(repository, scope)
   return (
     <>
@@ -999,13 +999,12 @@ const RepositoryView = ({
   readonly scope: ChangesScope
   readonly setScope: (scope: ChangesScope) => void
 }) => {
-  const { base, branch, commit, groups, prefix, stopped, upstream } = repository
+  const { base, branch, commit, conflicts, groups, prefix, stopped, upstream } = repository
   const { busy, run } = useSlowAction(place)
   const [picked, setPicked] = useAtom(shownCommitAtom(place))
   const shown = picked && scope === (picked.isStash ? 'uncommitted' : 'history') ? picked : null
   const isSquashing = useAtomValue(squashingAtom(place)) !== null && scope === 'history' && !shown && !stopped
   const [only] = groups
-  const conflicts = conflictsIn(repository)
   const wanted = useAtomValue(shownConflictAtom(place))
   const conflict =
     scope === 'uncommitted' && stopped && wanted !== null && conflicts.includes(wanted)

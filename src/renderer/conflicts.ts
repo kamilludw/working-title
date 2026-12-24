@@ -1,15 +1,10 @@
 import { Atom } from 'effect/reactivity'
 import type { Place } from '../shared/domain.ts'
 import { seenFrom } from '../shared/paths.ts'
-import type { Repository, Stopped } from '../shared/rpc/git.ts'
+import type { Stopped } from '../shared/rpc/git.ts'
 
 /** The file whose conflicts the Changes panel shows instead of a list. */
 export const shownConflictAtom = Atom.family((_: Place) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
-
-/** The files that git waits for. */
-export const conflictsIn = ({ groups }: Repository) => [
-  ...new Set(groups.flatMap(({ files }) => files.flatMap(({ path, status }) => (status === 'conflicted' ? path : [])))),
-]
 
 /** What is going on, in words around the names of branches. */
 export const sentenceOf = ({ commit, current, incoming, kind }: Stopped): ReadonlyArray<string> => {

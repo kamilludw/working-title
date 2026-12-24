@@ -228,3 +228,18 @@ test('the sides to take for all conflicts can be told apart', async ({ hearthsid
     await expect(solved).toBeInViewport({ ratio: 1 })
   }
 })
+
+test('lead to the conflicts from a list that has nothing to compare with', async ({ hearthside }) => {
+  const { page } = hearthside
+  disagree(hearthside)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByRole('button', { name: 'Last turn' }).click()
+  await panel.getByRole('button', { name: 'Update', exact: true }).click()
+  await expect(panel).toContainText('Merging origin/main into basket')
+  await expect(panel).toContainText('Nothing was kept for this message')
+  await expect(panel.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  await expect(panel.getByRole('button', { name: 'Let the agent solve it' })).toBeVisible()
+  await panel.getByRole('button', { name: 'Conflicts in 2 files' }).click()
+  await expect(panel.getByRole('region', { name: 'Conflicts', exact: true }).getByRole('listitem')).toHaveCount(2)
+})

@@ -5,7 +5,7 @@ import type { Repository, Stopped } from '../shared/rpc/git.ts'
 import { preferencesAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
-import { askToSolve, conflictsIn, OPERATIONS, sentenceOf, shownConflictAtom } from './conflicts.ts'
+import { askToSolve, OPERATIONS, sentenceOf, shownConflictAtom } from './conflicts.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { Segments } from './Switch.tsx'
 import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
@@ -32,7 +32,7 @@ export const StoppedBar = (props: {
   const { onShow, place, repository, stopped } = props
   const { busy, run } = useSlowAction(place)
   const { commit, kind, step } = stopped
-  const conflicts = conflictsIn(repository)
+  const { conflicts } = repository
   const operation = kind === 'apply' ? null : OPERATIONS[kind]
   const abort = async () => {
     if (operation && (await window.bridge.confirmAbort(operation))) run({ _tag: 'Abort' })

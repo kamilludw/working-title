@@ -10,7 +10,6 @@ import { runAction } from '../src/backend/git/actions.ts'
 import { readChanges } from '../src/backend/git/changes.ts'
 import { readConflict, saveConflict } from '../src/backend/git/conflicts.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { conflictsIn } from '../src/renderer/conflicts.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
 import type { GitAction, Repository } from '../src/shared/rpc/git.ts'
 
@@ -115,7 +114,7 @@ describe('updating a branch', () => {
             ),
         }),
       )
-      assert.deepStrictEqual(conflictsIn(changes), ['a.txt', 'gone.txt'])
+      assert.deepStrictEqual(changes.conflicts, ['a.txt', 'gone.txt'])
       assert.strictEqual(changes.stopped?.kind, 'merge')
     }).pipe(Effect.scoped, Effect.provide(Tools)),
   )

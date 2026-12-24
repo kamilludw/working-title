@@ -77,6 +77,8 @@ export const Repository = Schema.TaggedStruct('Repository', {
   /** What the branch is meant for, null when there is nothing like it. */
   base: Schema.NullOr(Distance),
   stopped: Schema.NullOr(Stopped),
+  /** The files that git waits for, also those that aren't in `groups`. */
+  conflicts: Schema.Array(Schema.String),
   /** From the top folder of the repo to the folder of the place: empty, or ends with a slash. */
   prefix: Schema.String,
   groups: Schema.Array(ChangedGroup),
