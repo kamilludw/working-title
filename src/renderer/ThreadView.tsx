@@ -20,6 +20,7 @@ import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { type Call, transcriptAtom } from './backend.ts'
 import { Composer, renameCommand } from './Composer.tsx'
+import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
 import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -51,7 +52,9 @@ const ApprovalCard = (props: {
     <section aria-label={approval.title} className="space-y-2 rounded-lg border border-warn p-3">
       <h3 className="font-semibold">{approval.title}</h3>
       {approval.detail && (
-        <pre className="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap">{approval.detail}</pre>
+        <pre className="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap">
+          <ShortPaths>{approval.detail}</ShortPaths>
+        </pre>
       )}
       {approval.reason && <p className="text-muted">{approval.reason}</p>}
       <div className="flex flex-wrap gap-2">

@@ -81,6 +81,9 @@ const isFolder = (path: string) =>
   )
 const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) ?? ''
 
+const QUIT_BEFORE_WORKTREE =
+  'The app was quit before the worktree was ready. This chat works in the project folder unless you choose another.'
+
 /** Everything known about a thread that has been opened since launch. */
 interface Live {
   row: ThreadRow
@@ -909,6 +912,9 @@ export class Threads extends Context.Service<
             ),
             Effect.tapError(({ message }) =>
               isThere() ? addItem(thread, { _tag: 'Notice', text: message }, 'failed') : Effect.void,
+            ),
+            Effect.onInterrupt(() =>
+              isThere() ? addItem(thread, { _tag: 'Notice', text: QUIT_BEFORE_WORKTREE }, 'failed') : Effect.void,
             ),
             Effect.onExit((exit) => {
               preparing.delete(id)

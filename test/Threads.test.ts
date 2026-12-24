@@ -1395,6 +1395,22 @@ describe('Accounts', () => {
     }),
   )
 
+  it.live('says so when the app was quit before the worktree was there', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      const started = yield* Deferred.make<void>()
+      yield* first.threads.prepareWorktree(id, Effect.andThen(Deferred.succeed(started, undefined), Effect.never))
+      yield* Deferred.await(started)
+      yield* first.quit
+      const { threads } = yield* launch
+      const [notice] = (yield* snapshot(threads, id)).items
+      assert.strictEqual(notice?.status, 'failed')
+      assert.include(notice?.content._tag === 'Notice' ? notice.content.text : '', 'works in the project folder')
+    }),
+  )
+
   it.live('sends nothing when the worktree could not be made, and never brings back a deleted chat', () =>
     Effect.gen(function* () {
       const { calls, dir, launch } = yield* setup
