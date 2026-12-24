@@ -126,6 +126,15 @@ test('what a name is, where it is from and where it is used', async ({ hearthsid
   await expect(found.getByRole('status')).toHaveText('price: 3 in 2 files')
   await found.getByRole('button', { name: 'price and price' }).first().click()
   await expect(panel.getByRole('tab', { selected: true })).toContainText('total.ts')
+  // It lasts until the next search.
+  await panel.getByRole('button', { name: 'Show the chat too' }).click()
+  await hearthside.panel('Changes')
+  await hearthside.panel('Files')
+  await panel.getByRole('button', { name: 'Fill the window' }).click()
+  await expect(found).toBeVisible()
+  await panel.getByLabel('Search in files').fill('x')
+  await expect(found).toBeHidden()
+  await panel.getByLabel('Search in files').press('Escape')
 
   await editor.click()
   await page.keyboard.press('Meta+Shift+o')

@@ -17,9 +17,14 @@ const SWITCHES: ReadonlyArray<readonly [keyof SearchOptions, IconName, string]> 
   ['regex', 'regex', 'Regular expression'],
 ]
 
-export const SearchBox = () => {
+/** `onQuery`: whoever types a search wants to see that, and not what else is listed. */
+export const SearchBox = ({ onQuery }: { readonly onQuery: () => void }) => {
   const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useAtom(queryAtom)
+  const change = (query: string) => {
+    setQuery(query)
+    onQuery()
+  }
   const [options, setOptions] = useAtom(optionsAtom)
   const [wanted, setWanted] = useAtom(searchWantedAtom)
   const [replacing, setReplacing] = useAtom(replacingAtom)
@@ -41,11 +46,11 @@ export const SearchBox = () => {
         // The box around it shows the focus.
         style={{ outline: 'none' }}
         value={query}
-        onChange={({ target }) => setQuery(target.value)}
+        onChange={({ target }) => change(target.value)}
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
           event.preventDefault()
-          setQuery('')
+          change('')
         }}
       />
       {query !== '' &&

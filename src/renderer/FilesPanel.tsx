@@ -269,8 +269,6 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const [found, setFound] = useAtom(foundAtom(folder))
   // A closed file may have had the focus.
   useEffect(() => keepFocus('aside'), [shown])
-  // Whoever types a search wants to see that.
-  useEffect(() => setFound(null), [query, setFound])
   return (
     <div className="@container/files min-h-0 flex-1">
       <div className="flex h-full">
@@ -283,7 +281,7 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
         >
           <div className="flex h-9 shrink-0 items-center gap-1 px-2">
             {shown !== null && <TreeToggle isSplit={other !== undefined} />}
-            <SearchBox />
+            <SearchBox onQuery={() => setFound(null)} />
           </div>
           <ReplaceOutcome place={place} buffers={buffers} />
           {found ? (

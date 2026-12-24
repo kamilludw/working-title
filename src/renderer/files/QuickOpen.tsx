@@ -6,6 +6,7 @@ import type { Place } from '../../shared/domain.ts'
 import { errorAtom } from '../call.ts'
 import { useAppCommands } from '../commands.ts'
 import { Icon } from '../Icon.tsx'
+import { foundAtom } from '../language/state.ts'
 import { useSymbols } from '../language/useSymbols.tsx'
 import { openFile, setOpener } from '../openFile.ts'
 import { Palette } from '../Palette.tsx'
@@ -117,6 +118,7 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
     registry.set(replacingAtom, replacing)
     const selected = window.getSelection()?.toString() ?? ''
     if (selected.trim() !== '' && selected.length < 200 && !selected.includes('\n')) registry.set(queryAtom, selected)
+    registry.set(foundAtom(registry.get(folderAtom(place))), null)
     registry.set(browsingAtom, true)
     registry.set(searchWantedAtom, true)
     setPanel('files')
