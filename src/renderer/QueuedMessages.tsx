@@ -17,7 +17,10 @@ export const QueuedMessages = (props: {
         className="flex items-center gap-1 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line"
       >
         {message.at !== undefined && (
-          <span className="flex shrink-0 items-center gap-1 pr-1 text-muted" title="Goes by itself while the app runs">
+          <span
+            className="flex shrink-0 items-center gap-1 pr-1 text-muted"
+            title="Goes by itself if the app runs then"
+          >
             <Icon name="history" />
             {momentOf(message.at)}
           </span>

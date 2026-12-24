@@ -192,7 +192,7 @@ export const App = () => {
         <UsageRefresh
           key={account.id}
           account={account}
-          working={threads.some((thread) => thread.account === account.id && isActive(thread.state))}
+          working={threads.filter((thread) => thread.account === account.id && isActive(thread.state)).length}
         />
       ))}
       {settings !== null ? (

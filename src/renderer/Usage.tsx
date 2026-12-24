@@ -20,18 +20,21 @@ const useUsage = (account: Account) => {
   return { result, usage: AsyncResult.isSuccess(result) ? result.value : null }
 }
 
-/** Shows nothing. Asks again after the account's turns, wherever the user is by then. */
-export const UsageRefresh = (props: { readonly account: Account; readonly working: boolean }) => {
+/**
+ * Shows nothing. Asks again after each of the account's turns, wherever the user is by then. `working` is how many
+ * threads have one.
+ */
+export const UsageRefresh = (props: { readonly account: Account; readonly working: number }) => {
   const { account, working } = props
   const refresh = useAtomRefresh(usageAtom(account.id))
   const asked = useRef(Date.now())
-  const worked = useRef(false)
+  const worked = useRef(0)
   useEffect(() => {
     const ask = () => {
       asked.current = Date.now()
       refresh()
     }
-    if (worked.current && !working) ask()
+    if (working < worked.current) ask()
     worked.current = working
     // The account may be in use elsewhere too. Not at every focus: it can take a new process each time.
     const onFocus = () => Date.now() - asked.current > 5 * MINUTE && ask()

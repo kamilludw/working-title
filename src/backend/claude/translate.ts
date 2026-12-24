@@ -189,7 +189,7 @@ export const makeConversation = (
   let sessionId = initialSessionId
   let open = false
   let failure: Failure | null = null
-  /** The kind of the error that Claude showed last in this turn. */
+  /** What was wrong with the newest message of this turn. */
   let error: SDKAssistantMessage['error']
   /** Only told when it changes, so it stays for later turns. */
   let rejected: SDKRateLimitInfo | null = null
@@ -277,10 +277,8 @@ export const makeConversation = (
 
   const onAssistant = (message: SDKAssistantMessage): ReadonlyArray<ProviderEvent> => {
     // The result repeats this text as the reason of the failure.
-    if (message.error) {
-      error = message.error
-      return []
-    }
+    error = message.error
+    if (error) return []
     return message.message.content.flatMap((part, index): ReadonlyArray<ProviderEvent> => {
       switch (part.type) {
         case 'text':
@@ -403,9 +401,12 @@ export const makeConversation = (
       case 'conversation_reset':
         used = null
         return [notice(CLEARED), { _tag: 'ContextUsed', context: null }]
-      case 'rate_limit_event':
-        rejected = message.rate_limit_info.status === 'rejected' ? message.rate_limit_info : null
+      case 'rate_limit_event': {
+        const { isUsingOverage, status } = message.rate_limit_info
+        // With extra usage, Claude goes on after the plan is used up.
+        rejected = status === 'rejected' && !isUsingOverage ? message.rate_limit_info : null
         return []
+      }
       case 'result': {
         const reason = reasonOf(message)
         if (reason !== null) {

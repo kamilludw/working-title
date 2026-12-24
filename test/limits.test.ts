@@ -86,6 +86,16 @@ describe('what Claude says about a failed turn', () => {
     assert.deepEqual(obstacle(...failed('overloaded')), { _tag: 'Busy' })
     assert.deepEqual(obstacle(...failed('unknown', 'x', { api_error_status: 503 })), { _tag: 'Busy' })
   })
+  it('does not blame a used up plan while extra usage pays', () => {
+    const paid = limits({ status: 'rejected', rateLimitType: 'five_hour', resetsAt, isUsingOverage: true })
+    assert.deepEqual(obstacle(paid, ...failed('rate_limit', 'Too many requests')), { _tag: 'Busy' })
+  })
+  it('goes by the newest error: not by one that Claude got over', () => {
+    const [start, busy] = failed('overloaded')
+    const answer = message({ type: 'assistant', message: { id: 'n', content: [{ type: 'text', text: 'Fine again' }] } })
+    const end = message({ type: 'result', subtype: 'error_max_turns', is_error: true, errors: ['Too many turns'] })
+    assert.isUndefined(obstacle(...[start, busy, answer, end, state('idle')].filter((it) => it !== undefined)))
+  })
   it('knows a limit by its text when nothing else tells', () => {
     const unknown = { _tag: 'Limit', limit: null, resetsAt: null } as const
     assert.deepEqual(obstacle(...failed('rate_limit', "You've hit your weekly limit")), unknown)

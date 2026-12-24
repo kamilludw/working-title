@@ -172,9 +172,13 @@ export const ThreadView = ({
   const items = transcript?.items ?? []
   // After a switch it is no longer about this account.
   const obstacle = !active && thread.providerThreadOf === thread.account ? obstacleIn(items) : null
+  /** The button that had the focus is gone then. */
+  const thenFocus = async (going: Promise<boolean>) => {
+    if (await going) input.current?.focus()
+  }
   const continueWith = async (account: Account, settings: Settings) => {
     const message = takeOver(items)
-    if (await configure(account, settings)) await send(message, false)
+    return (await configure(account, settings)) && send(message, false)
   }
   const respond = async (approvalId: ApprovalId, answer: Answer) => {
     const done = await call((client) => client('Respond', { threadId, approvalId, answer }))
@@ -237,9 +241,9 @@ export const ThreadView = ({
             obstacle={obstacle}
             thread={thread}
             accounts={accounts}
-            onGoOn={() => void send(GO_ON, false)}
-            onWait={() => void call((client) => client('ContinueAfterLimit', { threadId }))}
-            onSwitch={(account, settings) => void continueWith(account, settings)}
+            onGoOn={() => void thenFocus(send(GO_ON, false))}
+            onWait={() => void thenFocus(call((client) => client('ContinueAfterLimit', { threadId })))}
+            onSwitch={(account, settings) => void thenFocus(continueWith(account, settings))}
           />
         )}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (

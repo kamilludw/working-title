@@ -50,7 +50,7 @@ export const ObstacleCard = (props: {
   if (obstacle._tag === 'Busy')
     return (
       <section aria-label="Temporary problem" className="flex flex-wrap items-center gap-2">
-        <span className="mr-2 text-muted">A temporary problem at the agent’s service.</span>
+        <span className="mr-2 text-muted">A temporary problem with the agent’s service.</span>
         <button type="button" className={BUTTON} onClick={props.onGoOn}>
           Try again
         </button>
