@@ -285,8 +285,8 @@ export const worktreeHandlers = Effect.gen(function* () {
     }),
     WatchPorts: () => ports.changes,
     SetPorts: Effect.fnUntraced(function* ({ on, projectId }) {
-      const { worktrees } = yield* list(projectId)
       yield* ports.setOn(projectId, on)
+      const { worktrees } = yield* list(projectId)
       yield* givePorts(projectId, worktrees)
     }),
   })

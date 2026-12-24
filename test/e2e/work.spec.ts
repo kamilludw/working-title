@@ -122,6 +122,7 @@ for (const port of [Number(process.env.PORT) + 1, 0]) http.createServer((_, answ
   // In the project's own folder nothing changes, and neither does it elsewhere without the switch.
   await hearthside.panel('Preview')
   await openProject(hearthside)
+  await expect(rows).toHaveCount(2)
   await page.getByRole('switch', { name: '10 for each worktree' }).click()
   await expect(rows).toHaveCount(0)
   await hearthside.sidebar().getByText('IT-2').first().click()
