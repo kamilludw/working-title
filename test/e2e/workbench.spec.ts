@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from './harness.ts'
 
 test('open panels, the palette and chats with the keyboard, and find them back after a restart', async ({
@@ -36,4 +38,31 @@ test('open panels, the palette and chats with the keyboard, and find them back a
   await expect(hearthside.page.getByRole('heading', { level: 1, name: 'buy milk' })).toBeVisible()
   await expect(hearthside.page.getByLabel('Message', { exact: true })).toHaveValue('half a thought')
   await expect(hearthside.sidebar()).toBeHidden()
+})
+
+test('open a folder that was dropped on the app', async ({ hearthside }) => {
+  const { app, home, page } = hearthside
+  const title = (name: string) => page.getByRole('heading', { level: 1, name, exact: true })
+  const open = (path: string) =>
+    app.evaluate(({ app }, path) => void app.emit('open-file', { preventDefault: () => {} }, path), path)
+  await open(hearthside.project)
+  await expect(title('shop')).toBeVisible()
+
+  const other = join(home, 'code/other')
+  mkdirSync(other)
+  const asked = () => app.evaluate(() => (globalThis as { asked?: string }).asked)
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = (async (_: unknown, { detail }: { detail: string }) => {
+      Object.assign(globalThis, { asked: detail })
+      return { response: 1, checkboxChecked: false }
+    }) as unknown as typeof dialog.showMessageBox
+  })
+  await open(other)
+  await expect.poll(asked).toContain(other)
+  await expect(hearthside.sidebar()).not.toContainText('other')
+  await hearthside.answer(0)
+  await page.keyboard.press('Meta+,')
+  await open(other)
+  await expect(title('other')).toBeVisible()
+  await expect(hearthside.sidebar()).toContainText('other')
 })

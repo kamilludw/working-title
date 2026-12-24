@@ -472,13 +472,15 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
         [
           '-e',
           `const shell = require('node-pty').spawn('/bin/zsh', ['-fi'], { cwd: ${JSON.stringify(root)} })
-          shell.write('sleep 311 & echo $! > job; sleep 311\\r'); shell.onData(() => {})
+          // From its prompt on it reads what is typed.
+          let typed = false
+          shell.onData(() => { if (!typed) shell.write('sleep 311 & echo $! > job; sleep 311\\r'); typed = true })
           require('fs').writeFileSync(${JSON.stringify(join(root, 'shell'))}, String(shell.pid))`,
         ],
         { stdio: 'ignore' },
       )
       const read = (name: string) => (existsSync(join(root, name)) ? Number(readFileSync(join(root, name), 'utf8')) : 0)
-      const pids = yield* until(() => (read('job') ? [read('shell'), read('job')] : null))
+      const pids = yield* until(() => (read('shell') && read('job') ? [read('shell'), read('job')] : null))
       owner.kill('SIGKILL')
       yield* until(() => !pids.some(alive))
     }),

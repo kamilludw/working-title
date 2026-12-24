@@ -68,8 +68,7 @@ export const App = () => {
     setSearching(which === 'search')
     setTicketing(which === 'tickets')
   }
-  const openThread = (id: ThreadId | undefined) => {
-    if (id === undefined) return
+  const show = (id: ProjectId | ThreadId) => {
     // Whatever would cover it.
     setSettings(null)
     setPalette(false)
@@ -77,6 +76,7 @@ export const App = () => {
     setTicketing(false)
     setOpened(id)
   }
+  const openThread = (id: ThreadId | undefined) => id !== undefined && show(id)
   useEffect(() => window.bridge.onOpenThread(openThread), [])
   /** The one beside the opened thread, when they are compared. */
   const rival = openedThread && compared === openedThread.id ? twin : null
@@ -96,6 +96,16 @@ export const App = () => {
     const path = await window.bridge.pickFolder()
     if (path !== null) await call((client) => client('AddProject', { path }))
   }
+  const known = AsyncResult.isSuccess(workspace) ? workspace.value.projects : null
+  useEffect(() => {
+    if (known === null) return
+    return window.bridge.onOpenFolder(async (path) => {
+      const project = known.find((project) => project.path === path)
+      if (project) return show(project.id)
+      if (!(await window.bridge.trustFolder(path))) return
+      await call((client) => client('AddProject', { path }).pipe(Effect.tap(({ id }) => Effect.sync(() => show(id)))))
+    })
+  }, [known])
   const createThread = (projectId: ProjectId) =>
     call((client) =>
       client('CreateThread', { projectId }).pipe(

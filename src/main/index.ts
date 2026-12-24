@@ -148,7 +148,7 @@ const showWindow = () => {
   })
 }
 
-const showPage = (channel: 'open-settings' | 'open-thread', ...args: ReadonlyArray<string>) => {
+const showPage = (channel: 'open-folder' | 'open-settings' | 'open-thread', ...args: ReadonlyArray<string>) => {
   showWindow()
   const page = window?.webContents
   // A page that has yet to load would miss it.
@@ -308,7 +308,11 @@ ipcMain.handle('pick-folder', async (event) => {
   if (!isOurs(event) || !window) return null
   const { filePaths } = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'] })
   const [folder] = filePaths
-  if (!folder) return null
+  return folder && (await askTrust(window, folder)) ? folder : null
+})
+ipcMain.handle('trust-folder', (event, folder: string) => isOurs(event) && window !== null && askTrust(window, folder))
+
+const askTrust = async (window: BrowserWindow, folder: string) => {
   const { response } = await dialog.showMessageBox(window, {
     type: 'question',
     message: 'Do you trust the files in this folder?',
@@ -317,8 +321,8 @@ ipcMain.handle('pick-folder', async (event) => {
     defaultId: 0,
     cancelId: 1,
   })
-  return response === 0 ? folder : null
-})
+  return response === 0
+}
 
 ipcMain.handle('confirm-delete', async (event, name: string, path: string) => {
   if (!isOurs(event) || !window) return false
@@ -533,6 +537,13 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => {
     if (app.isReady()) showWindow()
+  })
+  // From Finder, the Dock icon or `open -a Hearthside .`, also before the app is ready.
+  app.on('open-file', (event, path) => {
+    event.preventDefault()
+    void Promise.all([realpath(path).catch(() => path), app.whenReady()]).then(([folder]) =>
+      showPage('open-folder', folder),
+    )
   })
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()

@@ -37,6 +37,9 @@ const bridge = {
   onOpenSettings: listenTo<[]>('open-settings'),
   /** The same for a chat, in a notification or the menu bar. */
   onOpenThread: listenTo<[ThreadId]>('open-thread'),
+  /** The same for a folder, dropped on the app or opened with it. */
+  onOpenFolder: listenTo<[string]>('open-folder'),
+  trustFolder: (path: string): Promise<boolean> => ipcRenderer.invoke('trust-folder', path),
   /** Asks for a folder and for trust in it. Null when the user cancels either. */
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-folder'),
   confirmDelete: (name: string, path: string): Promise<boolean> => ipcRenderer.invoke('confirm-delete', name, path),
