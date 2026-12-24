@@ -19,6 +19,7 @@ import { careHandlers } from './care/handlers.ts'
 import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
 import { findRuntime } from './codex/localModels.ts'
+import { moveMemory } from './context/claudeMemory.ts'
 import { contextHandlers } from './context/handlers.ts'
 import { DailyBackup } from './DailyBackup.ts'
 import { Desktop } from './Desktop.ts'
@@ -130,6 +131,7 @@ const handlers = BackendRpc.toLayer(
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),
       RenameProject: ({ projectId, name }) => threads.renameProject(projectId, name),
+      MoveProject: ({ projectId, path }) => threads.moveProject(projectId, path, moveMemory),
       DisallowCommand: ({ projectId, rule }) => threads.disallow(projectId, rule),
       DeleteProject: ({ projectId }) => threads.deleteProject(projectId),
       CreateThread: ({ projectId, aside }) => threads.createThread(projectId, { aside }),

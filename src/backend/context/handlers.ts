@@ -5,7 +5,7 @@ import { ContextRpc } from '../../shared/rpc/context.ts'
 import { LoginEnv } from '../LoginEnv.ts'
 import { findMemory, repoRoot } from '../SharedContext.ts'
 import { Threads } from '../Threads.ts'
-import { bringClaudeMemory, claudeMemoryDir, missingClaudeNotes } from './claudeMemory.ts'
+import { bringNotes, claudeMemoryDir, missingClaudeNotes } from './claudeMemory.ts'
 import { addMcpServer, listMcpServers, removeMcpServer } from './mcpServers.ts'
 import { listMemory, listSharedSkills, readDoc, saveDoc } from './sharedDocs.ts'
 
@@ -37,8 +37,7 @@ export const contextHandlers = Effect.gen(function* () {
         Effect.flatMap(([from, to]) => missingClaudeNotes(from, to)),
         Effect.map((names) => names.length),
       ),
-    BringClaudeNotes: ({ projectId }) =>
-      Effect.flatMap(memories(projectId), ([from, to]) => bringClaudeMemory(from, to)),
+    BringClaudeNotes: ({ projectId }) => Effect.flatMap(memories(projectId), ([from, to]) => bringNotes(from, to)),
     ListSharedSkills: () => listSharedSkills,
     ListMcpServers: () => Effect.flatMap(login, listMcpServers),
     AddMcpServer: (server) => addMcpServer(server),

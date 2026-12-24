@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
-import { bringClaudeMemory, claudeMemoryDir, missingClaudeNotes } from '../src/backend/context/claudeMemory.ts'
+import { bringNotes, claudeMemoryDir, missingClaudeNotes, moveMemory } from '../src/backend/context/claudeMemory.ts'
 import { addMcpServer, listMcpServers, removeMcpServer, words } from '../src/backend/context/mcpServers.ts'
 import { listMemory, listSharedSkills, readDoc, saveDoc } from '../src/backend/context/sharedDocs.ts'
+import { memoryKey } from '../src/backend/SharedContext.ts'
 import { ProjectId } from '../src/shared/domain.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 
@@ -90,12 +91,31 @@ describe('shared docs', () => {
       write('shared/same.md', 'ours')
       write('shared/MEMORY.md', '- [Same](same.md) — ours')
       assert.deepStrictEqual(yield* missingClaudeNotes(from, to), ['new.md'])
-      yield* bringClaudeMemory(from, to)
+      yield* bringNotes(from, to)
       assert.strictEqual(read('shared/new.md'), 'new')
       assert.strictEqual(read('shared/same.md'), 'ours')
       assert.strictEqual(read('shared/MEMORY.md'), '- [Same](same.md) — ours\n- [New](new.md) — hook\n')
       assert.strictEqual(read(`${theirs}/new.md`), 'new')
       assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('bring the memory along when a project was moved', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const memoryOf = (path: string) => `.agents/memory/${memoryKey(join(dir, path))}`
+      write(`${memoryOf('shop')}/tea.md`, 'tea')
+      write(`${memoryOf('shop')}/MEMORY.md`, '- [Tea](tea.md) — hook\n')
+      write('new/.git/HEAD', 'ref: refs/heads/main')
+      write('new/apps/web/x', '')
+      yield* moveMemory(join(dir, 'shop'), join(dir, 'new'))
+      assert.strictEqual(read(`${memoryOf('new')}/tea.md`), 'tea')
+      assert.strictEqual(read(`${memoryOf('new')}/MEMORY.md`), '- [Tea](tea.md) — hook\n')
+      // The memory is of the whole repo, also when the project is a folder in it.
+      write(`${memoryOf('old')}/milk.md`, 'milk')
+      yield* moveMemory(join(dir, 'old/apps/web'), join(dir, 'new/apps/web'))
+      assert.strictEqual(read(`${memoryOf('new')}/milk.md`), 'milk')
+      assert.strictEqual(read(`${memoryOf('old')}/milk.md`), 'milk')
     }).pipe(Effect.scoped),
   )
 

@@ -2,11 +2,11 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { isActive, type Project, type Thread } from '../shared/domain.ts'
+import { isActive, type Project, type ProjectId, SCRATCH, type Thread } from '../shared/domain.ts'
 import type { Head } from '../shared/rpc/worktrees.ts'
 import { onMenuKey } from './BranchMenu.tsx'
 import type { Call } from './backend.ts'
-import { errorAtom } from './call.ts'
+import { errorAtom, useCall } from './call.ts'
 import { best } from './fuzzy.ts'
 import { Icon, type IconName } from './Icon.tsx'
 import { openedAtom, openedProjectAtom } from './ui.ts'
@@ -267,24 +267,47 @@ export const WherePicker = ({
   )
 }
 
-/** Says that a thread has lost its worktree, and how to go on. */
+/** For a project whose folder is gone. Moves nothing. */
+export const ChooseFolder = ({ projectId }: { readonly projectId: ProjectId }) => {
+  const call = useCall()
+  return (
+    <button
+      type="button"
+      className="shrink-0 underline"
+      onClick={async () => {
+        const path = await window.bridge.pickFolder()
+        if (path !== null) await call((client) => client('MoveProject', { projectId, path }))
+      }}
+    >
+      Choose folder…
+    </button>
+  )
+}
+
+/** Says that a thread has lost its folder, and how to go on. */
 export const GoneFolder = ({ thread, call }: { readonly thread: Thread; readonly call: CallIt }) => {
-  const path = thread.worktree?.path ?? null
+  const project = useAtomValue(openedProjectAtom)
+  const { worktree } = thread
+  const path = worktree?.path ?? project?.path ?? null
   const head = useAtomValue(headAtom(path))
   if (path === null || head?._tag !== 'Gone') return null
   return (
     <p role="status" className="mx-auto flex w-full max-w-3xl items-baseline gap-3 px-5 pb-2 text-xs text-warn">
       <span className="min-w-0 truncate" title={path}>
-        This chat’s folder is gone: {nameOf(path)}
+        This {worktree ? 'chat' : 'project'}’s folder is gone: {nameOf(path)}
       </span>
-      <button
-        type="button"
-        disabled={isActive(thread.state)}
-        className="shrink-0 underline disabled:opacity-50"
-        onClick={() => void call((client) => client('MoveThread', { threadId: thread.id, path: null }))}
-      >
-        Use the project folder
-      </button>
+      {worktree ? (
+        <button
+          type="button"
+          disabled={isActive(thread.state)}
+          className="shrink-0 underline disabled:opacity-50"
+          onClick={() => void call((client) => client('MoveThread', { threadId: thread.id, path: null }))}
+        >
+          Use the project folder
+        </button>
+      ) : (
+        thread.projectId !== SCRATCH && <ChooseFolder projectId={thread.projectId} />
+      )}
     </p>
   )
 }

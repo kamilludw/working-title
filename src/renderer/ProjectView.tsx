@@ -1,11 +1,11 @@
-import { useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { Cause } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import { type Account, accountLabel, type Project, SCRATCH, type Thread, UNSET } from '../shared/domain.ts'
 import { About } from './About.tsx'
 import { Elsewhere } from './BringIn.tsx'
-import { catalogsAtom, projectContextAtom } from './backend.ts'
+import { catalogsAtom, claudeNotesAtom, memoryAtom, modelsAtom, projectContextAtom } from './backend.ts'
 import { CheckCommand } from './Care.tsx'
 import { IconButton } from './Icon.tsx'
 import { usable } from './modelLists.ts'
@@ -18,6 +18,7 @@ import { MemoryNotes } from './SharedContext.tsx'
 import { resolve } from './settings.ts'
 import { Templates } from './Templates.tsx'
 import { TicketAddress } from './TicketLink.tsx'
+import { ChooseFolder } from './WherePicker.tsx'
 import { BranchPattern, SetupCommand, WorktreeList } from './WorktreeList.tsx'
 import { headAtom } from './worktrees.ts'
 
@@ -54,6 +55,18 @@ export const ProjectView = (props: {
   const catalogs = useAtomValue(catalogsAtom(project.id))
   const context = useAtomValue(projectContextAtom(project.id))
   const head = useAtomValue(headAtom(project.path))
+  const registry = useContext(RegistryContext)
+  const isGone = head?._tag === 'Gone'
+  // What could not be read meanwhile.
+  useEffect(() => {
+    if (!isGone) return
+    return () => {
+      for (const { id } of accounts) registry.refresh(modelsAtom({ projectId: project.id, accountId: id }))
+      registry.refresh(projectContextAtom(project.id))
+      registry.refresh(memoryAtom(project.id))
+      registry.refresh(claudeNotesAtom(project.id))
+    }
+  }, [isGone])
 
   /** The model a new thread would get when the user has never picked one. */
   const modelOf = (id: Account['id']) => {
@@ -96,13 +109,19 @@ export const ProjectView = (props: {
               about={
                 project.id === SCRATCH
                   ? 'Where chats without a project work. It is part of the app, so it can’t be changed or deleted.'
-                  : 'Where the project is on this Mac. It can’t be changed. Deleting the project here leaves the folder alone.'
+                  : 'Where the project is on this Mac. If you move it, choose its new place here. Deleting the project here leaves the folder alone.'
               }
             >
               <span className="flex items-center gap-2">
                 <span className="min-w-0">{project.path}</span>
-                <IconButton icon="folder" label="Open the folder" onClick={props.onOpenFolder} />
+                {!isGone && <IconButton icon="folder" label="Open the folder" onClick={props.onOpenFolder} />}
               </span>
+              {isGone && project.id !== SCRATCH && (
+                <p className="flex gap-3 text-warn">
+                  This folder is gone.
+                  <ChooseFolder projectId={project.id} />
+                </p>
+              )}
             </Row>
             <Row
               name="Agents"

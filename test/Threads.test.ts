@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1098,6 +1099,9 @@ describe('Threads', () => {
       const first = yield* launch
       const starting = yield* newThread(first.threads, dir)
       yield* first.threads.sendTurn(starting, 'a')
+      yield* Effect.sync(() => calls.includes('start null')).pipe(
+        Effect.repeat({ schedule: Schedule.spaced('5 millis'), until: (isStarting) => isStarting }),
+      )
       yield* first.threads.deleteThread(starting)
       yield* Deferred.succeed(ready, undefined)
       const running = yield* newThread(first.threads, dir)
@@ -2151,6 +2155,56 @@ describe('Accounts', () => {
       yield* again.sendTurn(id, 'c')
       yield* stateIs(again, id, 'Running')
       assert.include(calls, 'start null')
+      assert.include(calls.at(-1), '<earlier_conversation>')
+    }),
+  )
+
+  it.live('says that a project’s folder is gone, and goes on where it is now', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const [shop, moved, other, tree] = ['shop', 'moved', 'other', 'tree'].map((name) => join(realpathSync(dir), name))
+      if (!shop || !moved || !other || !tree) return
+      for (const path of [shop, other, tree]) mkdirSync(path)
+      const id = yield* newThread(threads, shop)
+      const { id: projectId } = yield* threads.addProject(shop)
+      yield* threads.addProject(other)
+      const talk = Effect.fnUntraced(function* (chat: ThreadId) {
+        yield* threads.sendTurn(chat, 'a')
+        yield* stateIs(threads, chat, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'ItemUpdated', item: reply('completed', 'done') })
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, chat, 'Idle')
+      })
+      yield* talk(id)
+      const { id: inTree } = yield* threads.createThread(projectId, { worktree: { path: tree, base: null } })
+      yield* talk(inTree)
+
+      const followed: Array<ReadonlyArray<string>> = []
+      const move = (path: string) =>
+        threads.moveProject(projectId, path, (...paths) => Effect.sync(() => followed.push(paths)))
+      assert.include((yield* Effect.flip(move(other))).message, 'still there')
+      renameSync(shop, moved)
+      const count = calls.length
+      for (const attempt of [threads.sendTurn(id, 'b'), threads.listModels(projectId, CODEX)])
+        assert.include((yield* Effect.flip(attempt)).message, `This project’s folder is gone: ${shop}`)
+      assert.strictEqual(calls.length, count)
+      assert.strictEqual(yield* threads.folderOf({ projectId, threadId: inTree }), tree)
+      assert.include((yield* Effect.flip(move(other))).message, 'other')
+      assert.include((yield* Effect.flip(move(shop))).message, 'is not a folder')
+      assert.deepStrictEqual(followed, [])
+      yield* move(moved)
+      assert.deepStrictEqual(followed, [[shop, moved]])
+      assert.strictEqual((yield* threads.findThread(inTree)).providerThreadOf, CODEX)
+      yield* quit
+
+      const again = (yield* launch).threads
+      assert.strictEqual((yield* again.findProject(projectId)).path, moved)
+      yield* again.sendTurn(id, 'c')
+      yield* stateIs(again, id, 'Running')
+      assert.strictEqual(calls.at(-2), 'start null')
       assert.include(calls.at(-1), '<earlier_conversation>')
     }),
   )

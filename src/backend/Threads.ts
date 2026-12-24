@@ -101,6 +101,16 @@ const isFolder = (path: string) =>
       () => false,
     ),
   )
+/** The real path of a folder that the user chose. */
+const folderAt = (input: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const resolved = await realpath(input)
+      if (!(await stat(resolved)).isDirectory()) throw new Error('not a folder')
+      return resolved
+    },
+    catch: () => new Rejected({ message: `${input} is not a folder.` }),
+  })
 /** After this long without a turn an agent is stopped. It takes some 250 MB, and seconds to come back. */
 const IDLE = 30 * 60_000
 
@@ -188,6 +198,15 @@ export class Threads extends Context.Service<
     readonly addProject: (path: string, own?: Pick<Project, 'id' | 'name'>) => Effect.Effect<Project, Rejected>
     /** Only in the app: the folder keeps its own name. */
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void, Rejected>
+    /**
+     * For a project whose folder is gone: where that is now. Moves no files. `first` gets both paths once it is sure
+     * to work. Its threads start new conversations with a hand-over, but for those in a worktree.
+     */
+    readonly moveProject: (
+      id: ProjectId,
+      path: string,
+      first: (from: string, to: string) => Effect.Effect<unknown, Rejected>,
+    ) => Effect.Effect<void, Rejected>
     /** Agents have to ask again for these commands. */
     readonly disallow: (id: ProjectId, rule: string) => Effect.Effect<void, Rejected>
     /** With its threads. Never touches the files in the folder. */
@@ -422,12 +441,18 @@ export class Threads extends Context.Service<
           return thread ? Effect.succeed(thread) : gone
         })
 
+      const projectFolder = Effect.fnUntraced(function* (id: ProjectId) {
+        const { path } = yield* findProject(id)
+        if (yield* isFolder(path)) return path
+        return yield* new Rejected({
+          message: `This project’s folder is gone: ${path}. Connect its disk, or choose where it is now.`,
+        })
+      })
       const folderOf = Effect.fnUntraced(function* ({ projectId, threadId }: Place) {
-        const { path } = yield* findProject(projectId)
-        if (threadId === null) return path
+        if (threadId === null) return yield* projectFolder(projectId)
         const thread = yield* findThread(threadId)
         if (thread.projectId !== projectId) return yield* gone
-        if (!thread.worktree) return path
+        if (!thread.worktree) return yield* projectFolder(projectId)
         if (yield* isFolder(thread.worktree.path)) return thread.worktree.path
         return yield* new Rejected({ message: `This chat’s folder is gone: ${thread.worktree.path}` })
       })
@@ -1139,14 +1164,7 @@ export class Threads extends Context.Service<
         })),
 
         addProject: Effect.fn('Threads.addProject')(function* (input, own) {
-          const path = yield* Effect.tryPromise({
-            try: async () => {
-              const resolved = await realpath(input)
-              if (!(await stat(resolved)).isDirectory()) throw new Error('not a folder')
-              return resolved
-            },
-            catch: () => new Rejected({ message: `${input} is not a folder.` }),
-          })
+          const path = yield* folderAt(input)
           const known = SubscriptionRef.getUnsafe(workspace).projects.find(
             (project) => project.path === path || project.id === own?.id,
           )
@@ -1318,6 +1336,41 @@ export class Threads extends Context.Service<
             projects: w.projects.map((project) => (project.id === id ? { ...project, name } : project)),
           }))
         }, projects.withPermit),
+
+        moveProject: Effect.fn('Threads.moveProject')(
+          function* (id, input, first) {
+            if (id === SCRATCH) return yield* builtIn
+            const { path: from } = yield* findProject(id)
+            if (yield* isFolder(from))
+              return yield* new Rejected({ message: `This project’s folder is still there: ${from}` })
+            const path = yield* folderAt(input)
+            const { projects, threads } = SubscriptionRef.getUnsafe(workspace)
+            const other = projects.find((project) => project.path === path)
+            if (other) return yield* new Rejected({ message: `The project “${other.name}” has this folder.` })
+            const stays = (thread: Pick<Thread, 'projectId' | 'worktree'>) =>
+              thread.projectId !== id || thread.worktree !== null
+            if (threads.some((thread) => !stays(thread) && isActive(thread.state)))
+              return yield* new Rejected({ message: 'A chat is still working in this project.' })
+            yield* first(from, path)
+            yield* store.moveProject(id, path)
+            for (const thread of live.values()) {
+              if (stays(thread.row)) continue
+              yield* drop(thread)
+              if (thread.row.providerThreadOf !== null)
+                thread.row = { ...thread.row, providerThreadId: null, providerThreadOf: NOBODY }
+            }
+            yield* SubscriptionRef.update(workspace, (w) => ({
+              ...w,
+              projects: w.projects.map((project) => (project.id === id ? { ...project, path } : project)),
+              threads: w.threads.map((thread) =>
+                stays(thread) || thread.providerThreadOf === null ? thread : { ...thread, providerThreadOf: NOBODY },
+              ),
+            }))
+          },
+          opening.withPermit,
+          projects.withPermit,
+          Effect.uninterruptible,
+        ),
 
         disallow: Effect.fn('Threads.disallow')(function* (id, rule) {
           yield* setAllowed(id, (allowed) => allowed.filter((other) => other !== rule))
@@ -1536,7 +1589,7 @@ export class Threads extends Context.Service<
         }),
 
         listModels: Effect.fn('Threads.listModels')(function* (projectId, account) {
-          const { path: cwd } = yield* findProject(projectId)
+          const cwd = yield* projectFolder(projectId)
           yield* waitUntilFree(account)
           return yield* Cache.get(models, { account, cwd }).pipe(
             Effect.mapError((error) => new Rejected({ message: error.message })),
@@ -1544,7 +1597,7 @@ export class Threads extends Context.Service<
         }),
 
         listSkills: Effect.fn('Threads.listSkills')(function* (projectId, id) {
-          const { path: cwd } = yield* findProject(projectId)
+          const cwd = yield* projectFolder(projectId)
           yield* waitUntilFree(id)
           const account = yield* accounts.find(id)
           return yield* drivers[account.provider]

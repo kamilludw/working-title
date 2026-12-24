@@ -180,6 +180,35 @@ test('find one of many worktrees, and go on when its folder is gone', async ({ h
   await expect(hearthside.transcript()).toContainText('User: hello')
 })
 
+test('go on in a project whose folder was moved', async ({ hearthside }) => {
+  const { app, page, project } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const moved = sibling(hearthside, 'store')
+  renameSync(project, moved)
+  await expect(page.getByText('This project’s folder is gone: shop')).toBeVisible()
+  await hearthside.send('still there?')
+  await expect(page.getByRole('alert')).toContainText('This project’s folder is gone')
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue('still there?')
+
+  await openProject(hearthside)
+  const main = page.getByRole('main')
+  await expect(main.getByText('This folder is gone.')).toBeVisible()
+  await expect(main.getByText('Connect its disk').first()).toBeVisible()
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
+  }, moved)
+  await main.getByRole('button', { name: 'Choose folder…' }).click()
+  await expect(main.getByText(moved, { exact: true })).toBeVisible()
+  await expect(main.getByText('This folder is gone.')).toBeHidden()
+  await expect(main.getByText('Connect its disk')).toHaveCount(0)
+
+  await hearthside.sidebar().getByText('hello', { exact: true }).click()
+  await expect(page.getByText('folder is gone: shop')).toBeHidden()
+  await page.getByLabel('Message', { exact: true }).press('Enter')
+  await expect(hearthside.transcript()).toContainText('User: hello')
+})
+
 test('list a worktree made just before looking', async ({ hearthside }) => {
   await openProject(hearthside)
   await expect(hearthside.page.getByRole('main').getByRole('listitem').getByText('main', { exact: true })).toBeVisible()

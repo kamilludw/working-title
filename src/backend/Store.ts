@@ -337,6 +337,8 @@ export class Store extends Context.Service<
     readonly limited: Effect.Effect<ReadonlyMap<ThreadId, Failure>>
     readonly addProject: (project: Project) => Effect.Effect<void>
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void>
+    /** The agents' conversations in its folder stay behind. */
+    readonly moveProject: (id: ProjectId, path: string) => Effect.Effect<void>
     /** The command that prepares every new worktree of a project. */
     readonly setup: (id: ProjectId) => Effect.Effect<string | null>
     readonly setSetup: (id: ProjectId, command: string | null) => Effect.Effect<void>
@@ -465,6 +467,14 @@ export class Store extends Context.Service<
           ),
         renameProject: (id, name) =>
           sql`UPDATE projects SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
+        moveProject: (id, path) =>
+          sql`UPDATE projects SET path = ${path} WHERE id = ${id}`.pipe(
+            Effect.andThen(sql`UPDATE threads SET providerThreadId = NULL, providerThreadOf = ${NOBODY}
+              WHERE projectId = ${id} AND worktree IS NULL AND providerThreadOf IS NOT NULL`),
+            sql.withTransaction,
+            Effect.asVoid,
+            Effect.orDie,
+          ),
         setup: (id) =>
           sql<{ setup: string | null }>`SELECT setup FROM projects WHERE id = ${id}`.pipe(
             Effect.map(([row]) => row?.setup ?? null),

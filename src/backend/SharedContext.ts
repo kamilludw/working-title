@@ -93,9 +93,11 @@ export const repoRoot = (cwd: string) =>
     catch: unreadable,
   })
 
+export const memoryDirOf = (root: string) => join(homedir(), '.agents/memory', memoryKey(root))
+
 /** The folder with the memory of a project, created when missing. */
 export const findMemory = Effect.fnUntraced(function* (cwd: string) {
-  const dir = join(homedir(), '.agents/memory', memoryKey(yield* repoRoot(cwd)))
+  const dir = memoryDirOf(yield* repoRoot(cwd))
   return yield* Effect.tryPromise({
     // The sandbox compares real paths.
     try: () => mkdir(dir, { recursive: true }).then(() => realpath(dir)),

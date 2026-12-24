@@ -1,8 +1,10 @@
 import { constants } from 'node:fs'
 import { copyFile, readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { Effect } from 'effect'
+import { Rejected } from '../../shared/rejected.ts'
+import { findMemory, memoryDirOf, repoRoot } from '../SharedContext.ts'
 import { attempt, missing, replaceFile, saving } from './sharedDocs.ts'
 
 const INDEX = 'MEMORY.md'
@@ -25,9 +27,9 @@ const missingNotes = async (from: string, to: string) => {
 export const missingClaudeNotes = (from: string, to: string) =>
   attempt("read Claude's memory", () => missingNotes(from, to))
 
-/** Copies those notes and their lines in the index. */
-export const bringClaudeMemory = (from: string, to: string) =>
-  attempt("bring in Claude's memory", async () => {
+/** Copies the notes that `to` has no file for, with their lines in the index. */
+export const bringNotes = (from: string, to: string) =>
+  attempt('copy the notes', async () => {
     const names = await missingNotes(from, to)
     // Never over a note an agent writes at this moment.
     for (const name of names)
@@ -42,3 +44,14 @@ export const bringClaudeMemory = (from: string, to: string) =>
     const before = (ours ?? '').trimEnd()
     await replaceFile(join(to, INDEX), `${[...(before === '' ? [] : [before]), ...lines].join('\n')}\n`)
   }).pipe(saving.withPermit, Effect.asVoid)
+
+/** The memory is kept by the path of the repo, so a project that is somewhere else now gets a copy. */
+export const moveMemory = Effect.fnUntraced(
+  function* (from: string, to: string) {
+    const root = yield* repoRoot(to)
+    const below = to === root ? '' : `${sep}${relative(root, to)}`
+    if (from.endsWith(below))
+      yield* bringNotes(memoryDirOf(from.slice(0, from.length - below.length)), yield* findMemory(to))
+  },
+  Effect.mapError(({ message }) => new Rejected({ message })),
+)

@@ -64,6 +64,8 @@ export const BackendRpc = RpcGroup.make(
   Rpc.make('WatchThread', { payload: { threadId: ThreadId }, success: ThreadEvent, error: Rejected, stream: true }),
   Rpc.make('AddProject', { payload: { path: Schema.String }, success: Project, error: Rejected }),
   Rpc.make('RenameProject', { payload: { projectId: ProjectId, name: Schema.String }, error: Rejected }),
+  /** Only where the app looks for it, once its folder is gone. */
+  Rpc.make('MoveProject', { payload: { projectId: ProjectId, path: Schema.String }, error: Rejected }),
   Rpc.make('DisallowCommand', { payload: { projectId: ProjectId, rule: Schema.String }, error: Rejected }),
   Rpc.make('DeleteProject', { payload: { projectId: ProjectId }, error: Rejected }),
   /** `aside`: to ask another agent something, which says nothing about what the user works with. */
