@@ -393,6 +393,7 @@ describe('Claude requests', () => {
     expect(ask('Bash', command, { decisionReasonType: 'sandboxOverride' }).approval.reason).toBe(
       'This runs outside the sandbox.',
     )
+    expect(ask('Bash', command, { decisionReason: 'This command requires approval' }).approval.reason).toBeNull()
     // Claude can also set the flag when there is no sandbox.
     const { approval } = ask('Bash', command, { decisionReasonType: 'rule', decisionReason: 'your rule' })
     expect(approval).toMatchObject({

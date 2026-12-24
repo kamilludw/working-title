@@ -64,7 +64,8 @@ const driver = (provider: Provider): ProviderDriver => ({
           { name: 'pdf:pdf', description: `Reads PDF files with ${PROVIDER_NAMES[provider]}` },
         ])
       : new ProviderError({ message: `${PROVIDER_NAMES[provider]} is not signed in. Sign in under Settings.` }),
-  draft: ({ settings, text }) => {
+  draft: ({ instructions, settings, text }) => {
+    if (instructions.startsWith('You name')) return Effect.succeed(/name it (.+)/.exec(text)?.[1] ?? '')
     if (text.includes('crash')) return new ProviderError({ message: 'The fake agent crashed.' })
     if (text.includes('wait')) return Effect.never
     return Effect.succeed(`Say what changed\n\nWritten by ${settings.model}.`)

@@ -50,3 +50,12 @@ test('an agent writes the commit message, and the user commits', async ({ hearth
   await expect(message).toHaveValue('')
   expect(hearthside.git('log', '-1', '--format=%s')).toMatch(/^Say what changed/)
 })
+
+test('a chat gets a short name from the agent, unless the user is faster', async ({ hearthside }) => {
+  const heading = () => hearthside.page.getByRole('heading', { level: 1 })
+  await hearthside.send('look at the prices of everything in the cart, and name it Check cart prices')
+  await expect(heading()).toHaveText('Check cart prices')
+  await hearthside.send('look at the prices of everything in the cart again, and name it Something else')
+  await expect(hearthside.transcript()).toContainText('Echo: look at the prices of everything in the cart again')
+  await expect(heading()).toHaveText('Check cart prices')
+})

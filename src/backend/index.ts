@@ -18,6 +18,7 @@ import { contextHandlers } from './context/handlers.ts'
 import { Desktop } from './Desktop.ts'
 import { Drivers } from './Driver.ts'
 import { draftHandlers } from './draft/handlers.ts'
+import { makeNamer } from './draft/nameChat.ts'
 import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
 import { filesHandlers } from './files/files.ts'
@@ -69,6 +70,7 @@ const handlers = BackendRpc.toLayer(
     const images = yield* Images
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const worktrees = yield* worktreeHandlers
+    const nameChat = yield* makeNamer
     return {
       ...(yield* contextHandlers),
       WatchSchedules: () => schedules.all,
@@ -104,7 +106,8 @@ const handlers = BackendRpc.toLayer(
       ListModels: ({ projectId, accountId }) => threads.listModels(projectId, accountId),
       ListSkills: ({ projectId, accountId }) => threads.listSkills(projectId, accountId),
       SetGrant: ({ grant, on }) => threads.setGrant(grant, on),
-      SendTurn: ({ threadId, message, when }) => threads.queueMessage(threadId, message, when),
+      SendTurn: ({ threadId, message, when }) =>
+        Effect.tap(threads.queueMessage(threadId, message, when), () => nameChat(threadId, message.text)),
       UnqueueMessage: ({ threadId, id }) => threads.unqueueMessage(threadId, id),
       StopTask: ({ threadId, id }) => threads.stopTask(threadId, id),
       SendQueued: ({ threadId }) => threads.sendQueued(threadId),

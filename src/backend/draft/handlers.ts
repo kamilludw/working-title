@@ -1,20 +1,17 @@
-import { Effect, Option, Stream } from 'effect'
-import { AccountId, type Place, UNSET } from '../../shared/domain.ts'
+import { Effect } from 'effect'
+import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { DraftRpc } from '../../shared/rpc/draft.ts'
-import { Accounts } from '../Accounts.ts'
-import { Drivers } from '../Driver.ts'
 import type { Exec } from '../Exec.ts'
 import { findRoot, readStatus } from '../git/changes.ts'
 import { Threads } from '../Threads.ts'
 import { readBranchChange, readCommit, readConventions, readTemplate } from './material.ts'
-import { cheapest, clean, commitRequest, pullRequestRequest, splitTitle } from './prompt.ts'
+import { commitRequest, pullRequestRequest, splitTitle } from './prompt.ts'
+import { makeWriter } from './write.ts'
 
 /** Asks the agent of the chat for texts, apart from the chat itself. */
 export const draftHandlers = Effect.gen(function* () {
   const threads = yield* Threads
-  const accounts = yield* Accounts
-  const drivers = yield* Drivers
   const services = yield* Effect.context<Exec>()
 
   const rootOf = Effect.fnUntraced(function* (place: Place) {
@@ -22,26 +19,7 @@ export const draftHandlers = Effect.gen(function* () {
     return at?.root ?? (yield* new Rejected({ message: 'This folder is not in a git repository.' }))
   })
 
-  const write = Effect.fnUntraced(function* (
-    { projectId, threadId }: Place,
-    request: { readonly instructions: string; readonly text: string },
-  ) {
-    const workspace = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
-    const usable = workspace.threads.filter(({ account }) => workspace.accounts.some(({ id }) => id === account))
-    // Next to a project there is no chat: then its latest one says which agent the user works with.
-    const chat = usable.find(({ id }) => id === threadId) ?? usable.find((thread) => thread.projectId === projectId)
-    const account = yield* accounts.find(chat?.account ?? AccountId.make('claude'))
-    const catalog = yield* threads.listModels(projectId, account.id)
-    const settings = cheapest(account.provider, catalog, chat?.settings ?? UNSET)
-    const answer = yield* drivers[account.provider].draft({ ...request, settings }, yield* accounts.home(account)).pipe(
-      Effect.mapError(({ message }) => new Rejected({ message })),
-      Effect.timeoutOrElse({
-        duration: '2 minutes',
-        orElse: () => new Rejected({ message: 'The agent took too long.' }),
-      }),
-    )
-    return clean(answer) || (yield* new Rejected({ message: 'The agent wrote nothing.' }))
-  })
+  const write = yield* makeWriter
 
   return DraftRpc.of({
     DraftCommitMessage: ({ all, amend, hint, place }) =>

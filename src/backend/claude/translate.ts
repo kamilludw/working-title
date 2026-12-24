@@ -538,7 +538,10 @@ export const translateAction = (name: string, input: Record<string, unknown>, op
     reason:
       options.decisionReasonType === 'sandboxOverride'
         ? 'This runs outside the sandbox.'
-        : (options.decisionReason ?? null),
+        : // Claude's words for no reason in particular.
+          options.decisionReason === 'This command requires approval'
+          ? null
+          : (options.decisionReason ?? null),
     options: grant ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline'],
   })
   const describe = () => {
