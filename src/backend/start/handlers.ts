@@ -14,6 +14,7 @@ import { Rejected } from '../../shared/rejected.ts'
 import { Pair, StartRpc, Template, TemplateId } from '../../shared/rpc/start.ts'
 import { nameFrom } from '../../shared/rpc.ts'
 import { BRANCH_PATTERN, branchFor, ticketFrom } from '../../shared/ticket.ts'
+import { makeNamer } from '../draft/nameChat.ts'
 import { Exec } from '../Exec.ts'
 import { findRoot } from '../git/changes.ts'
 import { git } from '../git/git.ts'
@@ -40,6 +41,7 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
   const threads = yield* Threads
   const images = yield* Images
   const exec = yield* Exec
+  const nameChats = yield* makeNamer
   const scope = yield* Effect.scope
   /** So that a second click never makes a second pair. */
   const pairing = yield* Semaphore.make(1)
@@ -205,6 +207,7 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
         yield* threads.folderOf({ projectId: thread.projectId, threadId })
         yield* threads.queueMessage(partner, message, 'afterTurn')
         yield* threads.queueMessage(threadId, message, 'afterTurn')
+        yield* nameChats([threadId, partner], message.text)
       }).pipe(pairing.withPermit, toTheEnd),
     KeepThread: Effect.fnUntraced(function* ({ threadId }) {
       const other = yield* partnerOf(threadId)

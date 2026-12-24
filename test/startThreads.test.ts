@@ -49,7 +49,7 @@ const setup = Effect.gen(function* () {
   const context = yield* Layer.build(
     Threads.layer.pipe(
       Layer.provideMerge(Accounts.layer(join(dir, 'accounts'))),
-      Layer.provide(fakeDriver.layer),
+      Layer.provideMerge(fakeDriver.layer),
       Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
       Layer.provideMerge(Images.layer(join(dir, 'images'))),
       Layer.provideMerge(Exec.layer),
@@ -300,6 +300,24 @@ describe('asking both', () => {
         yield* start.KeepThread({ threadId: kept === mine ? one : other })
         assert.strictEqual((yield* threads.createThread(projectId)).account, kept)
       }
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('gives both chats the same short name, but not one that the user has named', () =>
+    Effect.gen(function* () {
+      const { pairs, plain, start, threads, until } = yield* setup
+      const { id: projectId } = yield* threads.addProject(plain)
+      const text = 'look at the prices of everything in the cart, and name it Check cart prices'
+      const ask = Effect.fnUntraced(function* (name: string | null) {
+        const { id: one } = yield* threads.createThread(projectId)
+        if (name) yield* threads.renameThread(one, name)
+        yield* start.AskBoth({ threadId: one, message: { text, images: [] } })
+        const other = (yield* pairs).find((pair) => pair.one === one)?.other ?? one
+        yield* until(other, ({ title }) => title === 'Check cart prices')
+        return one
+      })
+      yield* until(yield* ask(null), ({ title }) => title === 'Check cart prices')
+      assert.strictEqual((yield* threads.findThread(yield* ask('Mine'))).title, 'Mine')
     }).pipe(Effect.scoped),
   )
 

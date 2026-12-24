@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Effect, Option } from 'effect'
 import type { ThreadId } from '../../shared/domain.ts'
 import { Threads } from '../Threads.ts'
 import { titleFrom } from '../title.ts'
@@ -8,21 +8,30 @@ import { makeWriter } from './write.ts'
 /** What is shorter says it well enough itself. */
 const LONG = 32
 
-/** After the first message of a chat: a better name than its first words, unless the user gives it one meanwhile. */
+/**
+ * After the first message of a chat, or of two that get the same one: a better name than its first words, unless the
+ * user gives it one meanwhile.
+ */
 export const makeNamer = Effect.gen(function* () {
   const threads = yield* Threads
   const write = yield* makeWriter
   const scope = yield* Effect.scope
 
   return Effect.fnUntraced(
-    function* (id: ThreadId, message: string) {
+    function* (ids: ReadonlyArray<ThreadId>, message: string) {
+      if (message.trim().length <= LONG) return
       const firstWords = titleFrom(message)
-      const { projectId, provider, title } = yield* threads.findThread(id)
+      const unnamed = Effect.map(
+        Effect.forEach(ids, (id) => Effect.option(threads.findThread(id))),
+        (found) => found.flatMap(Option.toArray).filter(({ title }) => title === firstWords),
+      )
       // A model on this computer has the message itself to answer.
-      if (message.trim().length <= LONG || title !== firstWords || provider === 'local') return
-      const [name = ''] = (yield* write({ projectId, threadId: id }, titleRequest(message))).split('\n')
+      const writer = (yield* unnamed).find(({ provider }) => provider !== 'local')
+      if (!writer) return
+      const place = { projectId: writer.projectId, threadId: writer.id }
+      const [name = ''] = (yield* write(place, titleRequest(message))).split('\n')
       const better = titleFrom(name)
-      if (better !== '' && (yield* threads.findThread(id)).title === firstWords) yield* threads.renameThread(id, better)
+      if (better !== '') yield* Effect.forEach(yield* unnamed, ({ id }) => threads.renameThread(id, better))
     },
     // The first words will do then.
     (naming) => Effect.forkIn(Effect.ignore(naming), scope),
