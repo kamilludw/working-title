@@ -126,7 +126,7 @@ export const WorktreeList = ({
   const remove = (which: ReadonlyArray<ListedWorktree>, known: ReadonlyMap<string, WorktreeState | null>): Call => {
     const wanted = which.flatMap((worktree) => {
       const state = known.get(worktree.path)
-      return state ? [{ worktree, state, chats: chatsIn(worktree.path).map(({ id }) => id) }] : []
+      return state ? [{ worktree, state, chats: chatsIn(worktree.path).length }] : []
     })
     return Effect.fnUntraced(function* (client) {
       const paths = wanted.map(({ worktree }) => worktree.path)

@@ -221,9 +221,11 @@ const Row = memo(
               tabIndex={tabIndex}
               aria-label={`Finish ${title}`}
               title={finishing}
-              disabled={props.isFinishing}
-              className="shrink-0 rounded border border-line px-2 py-0.5 hover:bg-line disabled:opacity-50"
-              onClick={() => act(id, 'finish')}
+              // A disabled one would lose the focus to a question that is then cancelled.
+              aria-disabled={props.isFinishing}
+              className="shrink-0 rounded border border-line px-2 py-0.5 hover:bg-line aria-disabled:opacity-50"
+              // As with Archive.
+              onClick={({ detail }) => detail < 2 && act(id, 'finish')}
             >
               Finish
             </button>
@@ -361,8 +363,10 @@ export const Overview = (props: {
       }
       case 'finish': {
         const next = neighbourOf(id)
+        if (!(await finish(id)) || !next) return
         // It takes a while, and the user may be elsewhere by then.
-        if ((await finish(id)) && next && document.activeElement === document.body) focus(next)
+        const { activeElement: at, body } = document
+        if (at === body || at?.closest<HTMLElement>('[data-chat]')?.dataset.chat === id) focus(next)
         return
       }
       case 'menu': {

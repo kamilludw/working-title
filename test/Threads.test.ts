@@ -1868,6 +1868,7 @@ describe('Messages', () => {
       assert.deepStrictEqual(yield* queued(first.threads, id), ['b', 'c', 'd'])
       yield* first.threads.sendQueued(id)
       yield* stateIs(first.threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
       yield* crash()
       yield* stateIs(first.threads, id, 'Failed')
       yield* first.quit
@@ -1902,6 +1903,7 @@ describe('Messages', () => {
       yield* emit(ended)
       yield* stateIs(threads, id, 'Running')
       assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt', 'turn b'])
+      yield* emit({ _tag: 'TurnStarted' })
 
       yield* threads.queueMessage(id, say('later'), 'afterTurn')
       yield* threads.queueMessage(id, say('c'), 'now')
@@ -2010,6 +2012,61 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('says nothing of a turn that the agent begins itself after Stop, until the user goes on', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const finished = yield* threads.finished.pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      )
+      yield* threads.sendTurn(id, 'one')
+      yield* turnIs(calls, 'one')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* threads.interrupt(id)
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      yield* threads.sendTurn(id, 'two')
+      yield* turnIs(calls, 'two')
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      const since = (yield* snapshot(threads, id)).items.find(({ content }) => JSON.stringify(content).includes('two'))
+      assert.deepStrictEqual(yield* Fiber.join(finished).pipe(Effect.timeout('5 seconds')), [
+        { threadId: id, since: since?.id },
+      ])
+    }),
+  )
+
+  it.live('tells the next agent about a message that the last one took but never began', () =>
+    Effect.gen(function* () {
+      const { calls, crash, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'one')
+      yield* stateIs(threads, id, 'Running')
+      yield* crash()
+      yield* stateIs(threads, id, 'Failed')
+      yield* threads.sendTurn(id, 'two')
+      yield* stateIs(threads, id, 'Running')
+      assert.match(turnsIn(calls).at(-1) ?? '', /<not_received>.*User: one\n<\/not_received> two$/s)
+      // One that has begun is in the conversation.
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* Effect.sleep('50 millis')
+      yield* crash()
+      yield* stateIs(threads, id, 'Failed')
+      yield* threads.sendTurn(id, 'three')
+      yield* turnIs(calls, 'three')
+    }),
+  )
+
   it.live('says that the agent tries again until it goes on', () =>
     Effect.gen(function* () {
       const { dir, emit, launch, ready } = yield* setup
@@ -2035,6 +2092,8 @@ describe('Messages', () => {
       const changed = { _tag: 'BackgroundChanged', tasks: [] } as const
       assert.deepEqual(yield* after({ _tag: 'Retrying', retry }, changed), retrying)
       assert.deepEqual(yield* after({ _tag: 'ItemUpdated', item: reply('running', '') }), running)
+      assert.deepEqual(yield* after({ _tag: 'Retrying', retry }), retrying)
+      assert.deepEqual(yield* after({ _tag: 'Retrying', retry: null }), running)
       assert.deepEqual(yield* after({ _tag: 'Retrying', retry }), retrying)
       assert.deepEqual(yield* after({ _tag: 'ItemDelta', itemId: ItemId.make('r'), text: 'x' }), running)
       yield* emit({ _tag: 'Retrying', retry })

@@ -78,7 +78,13 @@ export const FinishChat = ({ thread, className }: { readonly thread: Thread; rea
   useAppCommands(how && !isBusy ? [{ id: 'finish', run: () => void run() }] : [])
   if (!how) return null
   return (
-    <button type="button" className={className} title={aboutFinishing(how)} disabled={isBusy} onClick={run}>
+    <button
+      type="button"
+      className={`${className} aria-disabled:opacity-50`}
+      title={aboutFinishing(how)}
+      aria-disabled={isBusy}
+      onClick={run}
+    >
       Finish
     </button>
   )

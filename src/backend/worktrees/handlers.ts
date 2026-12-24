@@ -83,11 +83,15 @@ export const worktreeHandlers = Effect.gen(function* () {
     ({ cwd, ...branch }: Repo.PushedBranch & { readonly cwd: string }) => Repo.mergedOnGitHub(cwd, branch).pipe(run),
     { capacity: 2_000, timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value ? 'Infinity' : '10 minutes') },
   )
-  const askGitHub = (cwd: string) =>
-    Effect.map(
-      Effect.cached(Repo.gitHubWorks(cwd).pipe(run)),
-      (works) => (branch: Repo.PushedBranch) =>
-        Effect.flatMap(works, (works) => (works ? Cache.get(merges, { cwd, ...branch }) : Effect.succeed(false))),
+  /** `again`: also when it was not merged a moment ago. */
+  const askGitHub = (cwd: string, again: boolean) =>
+    Effect.map(Effect.cached(Repo.gitHubWorks(cwd).pipe(run)), (works) =>
+      Effect.fnUntraced(function* (branch: Repo.PushedBranch) {
+        if (!(yield* works)) return false
+        const key = { cwd, ...branch }
+        if (again) yield* Cache.invalidateWhen(merges, key, (isMerged) => !isMerged)
+        return yield* Cache.get(merges, key)
+      }),
     )
 
   const setUp = Effect.fnUntraced(function* (projectId: ProjectId, cwd: string) {
@@ -182,7 +186,7 @@ export const worktreeHandlers = Effect.gen(function* () {
               : yield* find(projectId, path).pipe(Effect.map(({ cwd, worktree }) => ({ cwd, worktrees: [worktree] })))
           if (worktrees.length === 0) return Stream.empty
           const base = yield* Repo.defaultBranch(cwd).pipe(run)
-          const onGitHub = yield* askGitHub(cwd)
+          const onGitHub = yield* askGitHub(cwd, path !== null)
           return Stream.fromIterable(worktrees).pipe(
             Stream.mapEffect(
               (worktree) =>
@@ -263,7 +267,7 @@ export const worktreeHandlers = Effect.gen(function* () {
         const remove = Effect.gen(function* () {
           const base = yield* Repo.defaultBranch(cwd)
           // Only a branch that goes too has to be merged.
-          const onGitHub = deleteBranch ? yield* askGitHub(cwd) : () => Effect.succeed(false)
+          const onGitHub = deleteBranch ? yield* askGitHub(cwd, true) : () => Effect.succeed(false)
           const { loss, merged } = yield* Repo.inspect(cwd, worktree, base, onGitHub)
           if (!same(loss, { files: losing.files, commits: losing.commits, repositories: losing.repositories }))
             return yield* new Rejected({ message: `${path} has changed meanwhile. Nothing was removed.` })

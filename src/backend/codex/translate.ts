@@ -161,6 +161,10 @@ export const tokensUsed = (method: string, params: unknown, isResumed: boolean):
   }))
 }
 
+export const MCP_STATUS = 'mcpServer/startupStatus/updated'
+/** Part of its error when an MCP server needs a sign-in. */
+export const SIGNED_OUT = 'not logged in'
+
 /** Null for anything this app has no use for. */
 export const translateNotification = (
   method: string,
@@ -238,10 +242,10 @@ export const translateNotification = (
           ? { _tag: 'Retrying', retry: { _tag: 'Busy', attempt: Number(attempt), of: Number(of) } }
           : null
       })
-    case 'mcpServer/startupStatus/updated':
+    case MCP_STATUS:
       return when(McpStatus, params, ({ error, name, status }) => {
         if (status !== 'failed') return null
-        if (ourServers.includes(name) && error?.includes('not logged in'))
+        if (ourServers.includes(name) && error?.includes(SIGNED_OUT))
           return { _tag: 'Notice', text: signInNotice(name) }
         return { _tag: 'Notice', text: `MCP server "${name}" failed to start. ${error ?? ''}`.trim() }
       })

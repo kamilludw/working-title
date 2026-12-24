@@ -28,7 +28,15 @@ import { listModels, turnSettings } from './models.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
 import { listSkills, messageInput } from './skills.ts'
 import { makeSubagents } from './subagents.ts'
-import { type Ask, type FileChanges, tokensUsed, translateNotification, translateRequest } from './translate.ts'
+import {
+  type Ask,
+  type FileChanges,
+  MCP_STATUS,
+  SIGNED_OUT,
+  tokensUsed,
+  translateNotification,
+  translateRequest,
+} from './translate.ts'
 import { readUsage } from './usage.ts'
 
 const ThreadStarted = Schema.Struct({
@@ -41,6 +49,12 @@ const BackgroundTerminals = Schema.Struct({
 })
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String }) })
 const isTurn = Schema.is(Turn)
+
+const Configured = Schema.Struct({
+  config: Schema.Struct({
+    mcp_servers: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+  }),
+})
 
 const CLASH = /mcp_servers\.([\w-]+)/
 
@@ -82,7 +96,11 @@ export const openSession = Effect.fnUntraced(function* (
 
   const incoming = yield* server.subscribe(thread.id)
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly requestId: number | string }>()
-  const ourServers = Object.keys(params.config.mcp_servers)
+  /** Those that Codex has only from us. Its own command to sign in knows the others. */
+  const ourServers = server.request('config/read', { cwd: params.cwd, includeLayers: false }, Configured).pipe(
+    Effect.map(({ config }) => Object.keys(params.config.mcp_servers).filter((name) => !config.mcp_servers?.[name])),
+    Effect.orElseSucceed(() => []),
+  )
   const changes = new Map<ItemId, FileChanges>()
   const subagents = makeSubagents()
   let turnId: string | null = null
@@ -123,7 +141,8 @@ export const openSession = Effect.fnUntraced(function* (
 
   const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {
     if (message._tag === 'Request') return yield* onRequest(message)
-    const event = translateNotification(message.method, message.params, ourServers)
+    const isSignedOut = message.method === MCP_STATUS && JSON.stringify(message.params).includes(SIGNED_OUT)
+    const event = translateNotification(message.method, message.params, isSignedOut ? yield* ourServers : [])
     if (event?._tag === 'ItemUpdated' && event.item.content._tag === 'FileChange')
       changes.set(event.item.id, event.item.content.changes)
     if (event?._tag === 'ApprovalResolved') asks.delete(event.id)
@@ -243,12 +262,6 @@ export const openSession = Effect.fnUntraced(function* (
       Effect.orElseSucceed(() => true),
     ),
   } satisfies Session
-})
-
-const Configured = Schema.Struct({
-  config: Schema.Struct({
-    mcp_servers: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
-  }),
 })
 
 /** Asks once, in a thread that Codex forgets. */

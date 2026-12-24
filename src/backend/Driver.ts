@@ -60,7 +60,8 @@ export type ProviderEvent =
       readonly first: TokenUse | null
     }
   /** The turn goes on, but only once this is over. */
-  | { readonly _tag: 'Retrying'; readonly retry: Retry }
+  /** Null once it got through. */
+  | { readonly _tag: 'Retrying'; readonly retry: Retry | null }
   | { readonly _tag: 'Notice'; readonly text: string }
 
 export interface Session {

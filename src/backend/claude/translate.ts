@@ -218,6 +218,8 @@ export const makeConversation = (
   let size: number | null = null
   /** Everything the newest request and its answer had in them. */
   let used: number | null = null
+  /** Until a request gets through. */
+  let isRetrying = false
 
   /** Claude is only idle once its background subagents and its own follow-up to them are done. */
   const onState = (active: boolean): ReadonlyArray<ProviderEvent> => {
@@ -255,7 +257,9 @@ export const makeConversation = (
         used = usage
           ? usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
           : null
-        return []
+        if (!isRetrying) return []
+        isRetrying = false
+        return [{ _tag: 'Retrying', retry: null }]
       }
       case 'message_delta':
         if (used !== null) used += event.usage.output_tokens
@@ -397,7 +401,10 @@ export const makeConversation = (
         ]
       case 'api_retry': {
         const { attempt, error_status, max_retries: of, no_response, retry_delay_ms, usage_limit } = message
-        const retrying = (retry: Retry) => [{ _tag: 'Retrying', retry } as const]
+        const retrying = (retry: Retry) => {
+          isRetrying = true
+          return [{ _tag: 'Retrying', retry } as const]
+        }
         if (usage_limit) return retrying({ _tag: 'Limit', resetsAt: usage_limit.resets_at * 1000 })
         // Over before anybody has read it.
         if (attempt === 1 && retry_delay_ms < 2_000 && !no_response) return []

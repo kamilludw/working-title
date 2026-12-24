@@ -120,6 +120,10 @@ interface Live {
   stopRequested: boolean
   /** The user stopped the turn, so what is queued waits. */
   stopped: boolean
+  /** The user stopped the last turn and hasn't written since. */
+  halted: boolean
+  /** The agent has begun the turn for the newest message, so that is in its conversation. */
+  begun: boolean
   /** How many of the first queued messages the turn is being stopped for. */
   steering: number
   /** When the newest message was sent, or the agent went on by itself. */
@@ -391,6 +395,8 @@ export class Threads extends Context.Service<
           session: null,
           stopRequested: false,
           stopped: false,
+          halted: false,
+          begun: false,
           steering: 0,
           startedAt: 0,
           endedAt: 0,
@@ -473,6 +479,7 @@ export class Threads extends Context.Service<
         const { startedAt, steering, stopped, workingSince } = thread
         // It was about this turn: an agent can start the next one by itself.
         thread.stopped = false
+        thread.halted ||= stopped
         thread.endedAt = yield* Clock.currentTimeMillis
         const [next] = thread.row.queue
         if (next && (steering > 0 || (failure === null && !stopped))) {
@@ -490,7 +497,7 @@ export class Threads extends Context.Service<
           unread,
           state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', ...failure },
         })
-        if (failure === null && !stopped && workingSince !== null)
+        if (failure === null && !thread.halted && workingSince !== null)
           yield* PubSub.publish(finished, { threadId: id, since: workingSince })
       })
 
@@ -547,6 +554,7 @@ export class Threads extends Context.Service<
       const onEvent = Effect.fnUntraced(function* (thread: Live, event: ProviderEvent) {
         switch (event._tag) {
           case 'TurnStarted':
+            thread.begun = true
             // Not earlier: a conversation without a turn can't be resumed.
             yield* saveProviderThread(thread)
             // Something the agent left running can wake it.
@@ -563,7 +571,9 @@ export class Threads extends Context.Service<
             return yield* endTurn(thread, event.failure)
           case 'Retrying':
             if (stateOf(thread.row.id)._tag !== 'Running') return
-            return yield* setState(thread.row.id, { _tag: 'Running', retry: event.retry })
+            return yield* event.retry === null
+              ? refreshRunning(thread)
+              : setState(thread.row.id, { _tag: 'Running', retry: event.retry })
           case 'ItemUpdated':
             yield* goesOn(thread)
             return yield* putItem(thread, event.item)
@@ -674,7 +684,11 @@ export class Threads extends Context.Service<
             if (!isCurrent()) return Effect.void
             // First, so that a queued message gets a new one.
             thread.session = null
-            return isActive(stateOf(thread.row.id)) ? endTurn(thread, { reason: error.message }) : Effect.void
+            if (!isActive(stateOf(thread.row.id))) return Effect.void
+            const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
+            // Taken but never begun, so the next agent has to be told.
+            const lost = message && !thread.begun ? putItem(thread, { ...message, status: 'interrupted' }) : Effect.void
+            return Effect.andThen(lost, endTurn(thread, { reason: error.message }))
           }),
           Effect.andThen(
             Effect.suspend(() => {
@@ -775,7 +789,7 @@ export class Threads extends Context.Service<
       /** For a thread that is `Starting`. */
       const beginTurn = Effect.fnUntraced(function* (thread: Live, message: Message, by?: Errand) {
         const { images, text } = message
-        thread.stopRequested = thread.stopped = false
+        thread.stopRequested = thread.stopped = thread.halted = thread.begun = false
         thread.steering = 0
         thread.startedAt = Date.now()
         const { title: before } = thread.row

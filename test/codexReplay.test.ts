@@ -320,11 +320,16 @@ describe('Codex edge cases', () => {
 
   it.effect('gives its own advice about a sign-in only for the MCP servers it knows', () =>
     Effect.gen(function* () {
-      const { push, server } = yield* scripted(signedIn)
-      const session = yield* openSession(server, PARAMS, null, [])
+      const { push, server } = yield* scripted({
+        ...signedIn,
+        'config/read': { config: { mcp_servers: { both: {} } } },
+      })
+      const { docs = {} } = PARAMS.config.mcp_servers
+      const config = { ...PARAMS.config, mcp_servers: { docs, both: docs } }
+      const session = yield* openSession(server, { ...PARAMS, config }, null, [])
       const { events } = yield* listen(session)
       const adviceOf = (name: string) => `The ${name} MCP server is not logged in. Run \`codex mcp login ${name}\`.`
-      for (const name of ['docs', 'theirs'])
+      for (const name of ['docs', 'theirs', 'both'])
         yield* push({
           method: 'mcpServer/startupStatus/updated',
           params: { threadId: 't', name, status: 'failed', error: adviceOf(name) },
@@ -333,6 +338,7 @@ describe('Codex edge cases', () => {
       assert.deepStrictEqual(events, [
         { _tag: 'Notice', text: signInNotice('docs') },
         { _tag: 'Notice', text: `MCP server "theirs" failed to start. ${adviceOf('theirs')}` },
+        { _tag: 'Notice', text: `MCP server "both" failed to start. ${adviceOf('both')}` },
       ])
     }),
   )

@@ -174,6 +174,8 @@ test('finish a chat whose pull request was merged', async ({ hearthside }) => {
   expect((await asked())?.detail).toContain('removes its worktree “shop-prices”')
   expect((await asked())?.checkboxLabel).toBe('Delete the merged branch prices')
   await expect(finish).toBeEnabled()
+  await expect(finish).toBeFocused()
+  expect((await asked())?.detail).not.toContain('Branches stay')
   expect(existsSync(folder)).toBe(true)
 
   await answer(0)

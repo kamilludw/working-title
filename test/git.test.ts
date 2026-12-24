@@ -240,6 +240,29 @@ describe('changes', () => {
       assert.deepStrictEqual([unknown.groups, unknown.turnKept], [[], false])
       assert.isFalse((yield* since(null)).turnKept)
     }))
+
+  test('since a message name every conflict, also one that left the file as it was', ({ git, root, write }) =>
+    Effect.gen(function* () {
+      const [thread, message] = [ThreadId.make('t1'), ItemId.make('m1')]
+      const as = ['-c', 'user.name=T', '-c', 'user.email=t@e']
+      git('checkout', '-qb', 'theirs')
+      write('a.txt', 'theirs\n')
+      git(...as, 'commit', '-qam', 'Theirs')
+      git('checkout', '-q', '-')
+      write('a.txt', 'ours\n')
+      git(...as, 'commit', '-qam', 'Ours')
+      yield* saveCheckpoint(root, thread, message)
+      try {
+        git(...as, 'merge', '-q', 'theirs')
+      } catch {}
+      const read = Effect.map(readChanges(root, null, { thread, message }), (changes) => {
+        assert(changes._tag === 'Repository')
+        return changes.groups.flatMap(({ files }) => files.map(({ path, status }) => `${status} ${path}`))
+      })
+      assert.deepStrictEqual(yield* read, ['conflicted a.txt'])
+      write('a.txt', 'ours\n')
+      assert.deepStrictEqual(yield* read, ['conflicted a.txt'])
+    }))
 })
 
 describe('diffs', () => {

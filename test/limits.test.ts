@@ -150,6 +150,27 @@ describe('an agent that tries again by itself', () => {
     const waits = { attempt: 1, error_status: 429, usage_limit: { resets_at: 1_800_000_000 } }
     assert.deepEqual(retry(waits), told({ _tag: 'Limit', resetsAt: 1_800_000_000_000 }))
   })
+  it('tells when Claude got through, as a long tool call says nothing itself', () => {
+    const conversation = makeConversation('s', [], '/home/plans')
+    const receive = (message: object) =>
+      conversation.receive({ session_id: 's', uuid: 'u', ...message } as unknown as SDKMessage)
+    const start = {
+      type: 'stream_event',
+      parent_tool_use_id: null,
+      event: { type: 'message_start', message: { id: 'm' } },
+    }
+    assert.deepEqual(receive(start), [])
+    receive({
+      type: 'system',
+      subtype: 'api_retry',
+      attempt: 3,
+      max_retries: 10,
+      retry_delay_ms: 600,
+      error_status: 529,
+    })
+    assert.deepEqual(receive(start), [{ _tag: 'Retrying', retry: null }])
+    assert.deepEqual(receive(start), [])
+  })
   it('tells what Codex waits for, unless it gave up', () => {
     const retry = (message: string, httpStatusCode: number | null, willRetry = true) => {
       const error = { message, codexErrorInfo: { responseStreamDisconnected: { httpStatusCode } } }

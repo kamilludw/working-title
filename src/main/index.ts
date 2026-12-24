@@ -421,9 +421,15 @@ ipcMain.handle(
         ...(worktrees.length === 1 ? [] : [shown.join('\n')]),
         ...(worktrees.length > shown.length ? [`And ${worktrees.length - shown.length} more that you ticked.`] : []),
         ...(lost === '' ? [] : [`You lose ${lost}. This can’t be undone.`]),
-        ...(chats === 0 ? [] : [`${count(chats, 'chat works', 'chats work')} there and will need another folder.`]),
+        ...(chats === 0
+          ? []
+          : [
+              finishing === null
+                ? `${count(chats, 'chat works', 'chats work')} there and will need another folder.`
+                : `${count(chats, 'archived chat')} worked there too and will need another folder.`,
+            ]),
         ...(terminals === 0 ? [] : [`${count(terminals, 'terminal')} there will be closed.`]),
-        'Ignored files, such as node_modules, go too. Branches stay unless you tick them.',
+        `Ignored files, such as node_modules, go too.${finishing === null ? ' Branches stay unless you tick them.' : merged.length === 0 ? ' The branch stays.' : ''}`,
       ].join('\n\n'),
       ...(merged.length > 0 && {
         checkboxLabel:

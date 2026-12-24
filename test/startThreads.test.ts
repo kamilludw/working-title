@@ -125,6 +125,34 @@ describe('templates', () => {
   )
 })
 
+describe('worktrees', () => {
+  it.live('are merged as soon as GitHub says so, when it is about just one', () =>
+    Effect.gen(function* () {
+      const { fakeGh, git, shop, threads, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const path = `${shop}-two`
+      git(shop, 'worktree', 'add', '-qb', 'two', path)
+      git(path, 'commit', '-q', '--allow-empty', '-m', 'Work')
+      writeFileSync(join(path, 'work.txt'), 'x')
+      git(path, 'add', '.')
+      git(path, 'commit', '-qm', 'More')
+      git(shop, 'update-ref', 'refs/remotes/origin/main', 'main')
+      const isMerged = (one: string | null) =>
+        worktrees.InspectWorktrees({ projectId, path: one }).pipe(
+          Stream.filter((found) => found.path === path),
+          Stream.runHead,
+          Effect.map((found) => Option.getOrThrow(found).state?.merged),
+        )
+      fakeGh('')
+      assert.isFalse(yield* isMerged(null))
+      fakeGh(git(path, 'rev-parse', 'HEAD'))
+      // A list of many asks only now and then.
+      assert.isFalse(yield* isMerged(null))
+      assert.isTrue(yield* isMerged(path))
+    }).pipe(Effect.scoped),
+  )
+})
+
 describe('chats for tickets', () => {
   it.live('get a worktree and wait for it with their message', () =>
     Effect.gen(function* () {

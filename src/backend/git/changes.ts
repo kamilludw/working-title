@@ -179,11 +179,24 @@ interface Turn {
   readonly thread: ThreadId
   readonly message: ItemId | null
 }
-const readTurn = Effect.fnUntraced(function* (root: string, { message, thread }: Turn) {
+const readTurn = Effect.fnUntraced(function* (
+  root: string,
+  { message, thread }: Turn,
+  conflicted: ReadonlyArray<string>,
+) {
   const kept = message && (yield* findCheckpoint(root, thread, message))
   if (!kept) return null
   const comparison = { _tag: 'SinceMessage', commit: Commit.make(kept.commit) } as const
-  return { comparison, ...cut(yield* readGroup(root, comparison, yield* indexSince(kept))) } satisfies ChangedGroup
+  const changed = yield* readGroup(root, comparison, yield* indexSince(kept))
+  // That index knows of no conflicts, and one can leave a file as it was.
+  const conflicts = conflicted.map((path): ChangedFile => {
+    const file = changed.find((file) => file.path === path) ?? { from: null, submodule: false, lines: null }
+    return { ...file, path, status: 'conflicted' }
+  })
+  const files = [...changed.filter(({ path }) => !conflicted.includes(path)), ...conflicts].sort((a, b) =>
+    a.path < b.path ? -1 : 1,
+  )
+  return { comparison, ...cut(files) } satisfies ChangedGroup
 }, Effect.scoped)
 
 const readOnce = Effect.fnUntraced(function* (
@@ -230,7 +243,7 @@ const readOnce = Effect.fnUntraced(function* (
       : scope === 'branch' && compared
         ? [{ _tag: 'SinceBase', commit: compared.commit }]
         : []
-  const turn = typeof scope === 'object' ? yield* readTurn(root, scope) : null
+  const turn = typeof scope === 'object' ? yield* readTurn(root, scope, conflicted) : null
   const groups: ReadonlyArray<ChangedGroup> = turn
     ? [turn]
     : yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })
