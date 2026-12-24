@@ -33,6 +33,7 @@ import {
   type AccountStatus,
   ApprovalId,
   type Grant,
+  type ImageId,
   type Item,
   ItemId,
   type Permission,
@@ -3008,6 +3009,48 @@ describe('Messages', () => {
       assert.strictEqual(yield* images.read(fork.id, image), `data:image/png;base64,${png}`)
       yield* threads.deleteProject((yield* threads.addProject(dir)).id)
       assert.isFalse(existsSync(join(dir, 'images', other)))
+    }),
+  )
+
+  it.live('hands the newest images over with the conversation, but not to a local model', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { images, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const add = images.add(id, Buffer.from('\x89PNG\r\n\x1a\nrest', 'latin1').toString('base64'))
+      const all = yield* Effect.all(Array.from({ length: 7 }, () => add))
+      const [first, gone, ...others] = all
+      const own = others.pop()
+      if (!first || !gone || !own) return assert.fail('no images')
+      const paths = (ids: ReadonlyArray<string>) => ids.map((image) => join(dir, 'images', id, image)).join(' ')
+      const say = Effect.fnUntraced(function* (text: string, added: ReadonlyArray<ImageId>) {
+        yield* threads.sendTurn(id, text, added)
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'ItemUpdated', item: { ...reply('completed', 'ok'), id: ItemId.make(text) } })
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+        return calls.findLast((call) => call.startsWith('turn')) ?? ''
+      })
+      const notices = Effect.map(snapshot(threads, id), ({ items }) =>
+        items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : [])),
+      )
+      yield* say('one', [first, gone])
+      yield* say('two', others)
+      yield* images.remove(id, gone)
+
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      const told = yield* say('three', [own])
+      assert.include(told, 'User: one\n[images: 2, not included]')
+      assert.include(told, 'User: two\n[images: 4, attached as number 1, 2, 3, 4]')
+      assert.isTrue(told.endsWith(`three ${paths([...others, own])}`))
+      assert.include((yield* notices).at(-1), 'It doesn’t get 2 of the images.')
+
+      yield* threads.configureThread(id, AccountId.make('local'), UNSET)
+      const local = yield* say('four', [])
+      assert.isTrue(local.endsWith('four'))
+      assert.include((yield* notices).at(-1), 'It doesn’t get 7 of the images.')
     }),
   )
 

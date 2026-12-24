@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import {
@@ -91,6 +92,8 @@ const inSettings = new Rejected({ message: 'This account is being signed in or r
 const builtIn = new Rejected({ message: 'Scratch is part of the app. Delete its chats instead.' })
 const nothingUnsent = new Rejected({ message: 'There is nothing to send again.' })
 const nothingToSend = new Rejected({ message: 'Write a message first.' })
+/** So many images go with a message that hands over a conversation. Claude takes 32 MB at once, so 6 of the largest. */
+const MOST_HANDED_OVER = 5
 /** So many images of tools are kept for each chat. Agents that look at pages make many. */
 const MOST_SEEN = 20
 const imagesSeen = ({ content }: Item) => (content._tag === 'Tool' && content.images) || []
@@ -970,12 +973,21 @@ export class Threads extends Context.Service<
           const { providerThreadId, providerThreadOf, settings } = thread.row
           const account = yield* accounts.find(thread.row.account)
           const goesOn = providerThreadId !== null && account.id === providerThreadOf
-          const history = goesOn ? null : Transcript.handOver(thread.transcript.items)
-          if (history !== null)
+          const shown = goesOn ? [] : Transcript.imagesToHandOver(thread.transcript.items)
+          // Many a local model can't take any, and would refuse the message.
+          const usable = shown.filter(
+            (image) => account.provider !== 'local' && existsSync(images.pathOf(row.id, image)),
+          )
+          const attached = usable.slice(Math.max(0, usable.length + added.length - MOST_HANDED_OVER))
+          const history = goesOn ? null : Transcript.handOver(thread.transcript.items, attached)
+          if (history !== null) {
             yield* addItem(thread, {
               _tag: 'Notice',
               text: `${accountLabel(account, yield* accounts.all)} ${Transcript.TAKES_OVER}`,
             })
+            const left = shown.length - attached.length
+            if (left > 0) yield* addItem(thread, { _tag: 'Notice', text: `It doesn’t get ${left} of the images.` })
+          }
           const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
           // Undo is not worth holding up the message for.
           if (message)
@@ -1002,7 +1014,9 @@ export class Threads extends Context.Service<
           if (isCalledOff()) return yield* endTurn(thread, null)
           const missed = history === null && message ? missedBefore(thread.transcript.items, message, !goesOn) : null
           const before = [history, ...(missed?.texts ?? []), isNew ? null : news].filter((text) => text !== null)
-          const files = [...new Set([...(missed?.images ?? []), ...added])].map((image) => images.pathOf(row.id, image))
+          const files = [...new Set([...attached, ...(missed?.images ?? []), ...added])].map((image) =>
+            images.pathOf(row.id, image),
+          )
           yield* session.sendTurn(text, settings, before, files, thread.row.planning)
           if (message) yield* putItem(thread, { ...message, status: 'completed' })
           yield* saveRow(thread, { memorySeen: seen })

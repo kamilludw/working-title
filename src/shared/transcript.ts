@@ -1,4 +1,4 @@
-import type { Approval, Item, ItemContent, ThreadEvent } from './domain.ts'
+import type { Approval, ImageId, Item, ItemContent, ThreadEvent } from './domain.ts'
 
 export interface Transcript {
   readonly items: ReadonlyArray<Item>
@@ -93,11 +93,19 @@ export const toHandOver = (items: ReadonlyArray<Item>) => {
 export const restoredText = ({ changes, to }: Extract<ItemContent, { _tag: 'FilesRestored' }>) =>
   `The user put the files back as they were before ${to === null ? 'they last did that' : `the message “${to}”`}. Changed by that: ${changes.map(({ path }) => path).join(', ')}`
 
-const lineFor = ({ content, status }: Item): string | null => {
+const imagesIn = ({ content }: Item) => (content._tag === 'UserMessage' && content.images) || []
+
+/** `attached` are the images that go along, in that order. */
+const imageLine = (images: ReadonlyArray<ImageId>, attached: ReadonlyArray<ImageId>) => {
+  const numbers = images.flatMap((id) => (attached.includes(id) ? [attached.indexOf(id) + 1] : []))
+  return `[images: ${images.length}, ${numbers.length > 0 ? `attached as number ${numbers.join(', ')}` : 'not included'}]`
+}
+
+const lineFor = ({ content, status }: Item, attached: ReadonlyArray<ImageId>): string | null => {
   const outcome = status === 'completed' ? '' : ` (${status})`
   switch (content._tag) {
     case 'UserMessage':
-      return `${content.by === undefined ? 'User' : 'The app'}: ${[content.text, content.images && `[images: ${content.images.length}, not included]`].filter(Boolean).join('\n')}`
+      return `${content.by === undefined ? 'User' : 'The app'}: ${[content.text, content.images && imageLine(content.images, attached)].filter(Boolean).join('\n')}`
     case 'AgentMessage':
       return content.text && `Agent: ${content.text}`
     case 'Command':
@@ -126,14 +134,20 @@ const lineFor = ({ content, status }: Item): string | null => {
   }
 }
 
+/** The user's images in what `handOver` tells, the oldest first. */
+export const imagesToHandOver = (items: ReadonlyArray<Item>) => toHandOver(items.slice(0, -1)).flatMap(imagesIn)
+
 /**
  * What an agent that joins a thread is told about it, or null when no agent has done anything yet. Agents can't open
  * each other's conversations. The last item is the message it is about to get.
  */
-export const handOver = (items: ReadonlyArray<Item>) => {
+export const handOver = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId> = []) => {
   const earlier = toHandOver(items.slice(0, -1))
   if (earlier.length === 0) return null
-  const text = earlier.map(lineFor).filter(Boolean).join('\n\n')
+  const text = earlier
+    .map((item) => lineFor(item, attached))
+    .filter(Boolean)
+    .join('\n\n')
   const kept = text.length <= MAX_HANDED_OVER ? text : `[…]\n${text.slice(-MAX_HANDED_OVER).toWellFormed()}`
   return `<earlier_conversation>\nAnother agent worked on this until now. For context:\n\n${kept}\n</earlier_conversation>`
 }
