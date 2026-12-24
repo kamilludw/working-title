@@ -33,6 +33,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | `@` files | Completes the files of the chat's folder and inserts the path | Point at a file without typing its path | Asked from git, so ignored files stay out; a plain path is what both agents understand |
 | Images | Paste or drop them in the box; click one to enlarge it | Show instead of describe | Kept in the app's folder with the chat, and made smaller only when the agents would refuse them |
 | Dropped files | Drop files or folders on the box to put their paths at the cursor | Name a log or a file from Finder | A plain path, as `@` writes it: relative in the chat's folder, whole elsewhere. Images are added as images |
+| What the agent saw | Screenshots and other images that a tool returned, small in its step; click one to enlarge it | Judge UI work by the same picture as the agent | Kept with the chat like your own, but only the newest 20 |
 | Readable transcript | Coloured code and diffs, copy buttons, the time on hover | Read and reuse what the agent wrote | The languages come from the editor's own highlighter, loaded when first needed |
 | Folded steps | Commands and tools in a row are one line, like "Ran 6 commands, read 3 files" | See the answer, not the noise | What still runs or failed is never folded away |
 | Find in chat | ⌘F, from the newest match back; opens what it is in | Get back to that one command | Searches folded output too, which the eye can't |

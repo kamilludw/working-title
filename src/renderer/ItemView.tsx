@@ -1,5 +1,5 @@
 import { memo, type ReactNode, useState } from 'react'
-import { ERRANDS, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
+import { ERRANDS, type ImageId, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
 import { Diff } from './Diff.tsx'
@@ -73,6 +73,14 @@ const Code = ({ children, repeated }: { readonly children: ReactNode; readonly r
 
 const Output = ({ children }: { readonly children: string }) => (
   <pre className="max-h-96 overflow-auto font-mono text-xs whitespace-pre-wrap">{children}</pre>
+)
+
+const Pictures = (props: { readonly threadId: ThreadId; readonly ids: ReadonlyArray<ImageId> }) => (
+  <div className="flex flex-wrap gap-2">
+    {props.ids.map((id) => (
+      <Picture key={id} threadId={props.threadId} id={id} className="h-32 min-w-16 max-w-60" />
+    ))}
+  </div>
 )
 
 const today = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
@@ -181,13 +189,7 @@ const ItemView = ({
         <Said item={item} text={content.text}>
           <div className="flex flex-row-reverse flex-wrap items-center gap-x-1 gap-y-2">
             <div className="w-fit max-w-[85%] space-y-2 rounded-lg bg-panel px-3 py-2">
-              {content.images && (
-                <div className="flex flex-wrap gap-2">
-                  {content.images.map((id) => (
-                    <Picture key={id} threadId={threadId} id={id} className="h-32 min-w-16 max-w-60" />
-                  ))}
-                </div>
-              )}
+              {content.images && <Pictures threadId={threadId} ids={content.images} />}
               {content.text !== '' && <p className="wrap-anywhere whitespace-pre-wrap">{content.text}</p>}
             </div>
             <MessageActions
@@ -317,9 +319,7 @@ const ItemView = ({
         >
           {content.input && <Output>{content.input}</Output>}
           {content.output && <Output>{content.output}</Output>}
-          {content.images?.map((id) => (
-            <Picture key={id} threadId={threadId} id={id} className="max-h-80 min-h-16 min-w-16 max-w-full" />
-          ))}
+          {content.images && <Pictures threadId={threadId} ids={content.images} />}
         </Details>
       )
   }

@@ -207,6 +207,17 @@ test('send images', async ({ hearthside }) => {
   await expect(large).toBeHidden()
 })
 
+test('see what a tool returned', async ({ hearthside }) => {
+  const log = hearthside.transcript()
+  await hearthside.send('screenshot please')
+  await expect(log).toContainText('I saw it.')
+  await log.getByText('web · screenshot').click()
+  const picture = log.getByRole('button', { name: 'Enlarge image' })
+  await expect(picture.locator('img')).toHaveJSProperty('naturalWidth', 1)
+  await picture.click()
+  await expect(hearthside.page.getByRole('dialog', { name: 'Image' }).locator('img')).toBeVisible()
+})
+
 test('drop files to name them', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('src/price.ts', '')

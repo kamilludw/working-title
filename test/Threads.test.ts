@@ -2162,6 +2162,47 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('keeps the newest images that the agent saw, and none that are not images', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { images, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const png = Buffer.from('\x89PNG\r\n\x1a\nrest', 'latin1').toString('base64')
+      const own = yield* images.add(id, png)
+      yield* threads.sendTurn(id, 'look', [own])
+      yield* stateIs(threads, id, 'Running')
+      const look = (name: string, seen: ReadonlyArray<string>) =>
+        emit({
+          _tag: 'ItemUpdated',
+          item: {
+            id: ItemId.make(name),
+            status: 'completed',
+            content: { _tag: 'Tool', name, input: '', output: '[image]' },
+          },
+          seen,
+        })
+      yield* look('nothing', [Buffer.from('<svg/>').toString('base64')])
+      yield* look('first', [png, png])
+      for (let nth = 0; nth < 19; nth++) yield* look(`later ${nth}`, [png])
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      const { items } = yield* snapshot(threads, id)
+      const seenIn = (name: string) => {
+        const content = items.find((item) => item.id === name)?.content
+        return (content?._tag === 'Tool' && content.images) || []
+      }
+      assert.lengthOf(seenIn('nothing'), 0)
+      const [oldest, next] = seenIn('first')
+      if (!oldest || !next) return assert.fail('not kept')
+      assert.include(yield* messageOf(images.read(id, oldest)), 'no longer there')
+      assert.strictEqual(yield* images.read(id, next), `data:image/png;base64,${png}`)
+      assert.strictEqual(yield* images.read(id, own), `data:image/png;base64,${png}`)
+      yield* threads.deleteThread(id)
+      assert.isFalse(existsSync(join(dir, 'images', id)))
+    }),
+  )
+
   it.live('leaves a plan as far as it got when the turn ends', () =>
     Effect.gen(function* () {
       const { dir, emit, launch, ready } = yield* setup

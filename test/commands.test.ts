@@ -1,14 +1,6 @@
 import { globSync, readFileSync } from 'node:fs'
 import { assert, describe, it } from '@effect/vitest'
-import {
-  arrange,
-  finishing,
-  inOrder,
-  neighbour,
-  nextAfter,
-  nextNeeding,
-  shownProjects,
-} from '../src/renderer/chats.ts'
+import { arrange, finishing, inOrder, neighbour, nextAfter, nextNeeding, shownProjects } from '../src/renderer/chats.ts'
 import { best, score } from '../src/renderer/fuzzy.ts'
 import { type ChangedKeys, COMMANDS, changeKeys, problemWith, shortcutsWith } from '../src/shared/commands.ts'
 import { ApprovalId, ProjectId, QueuedId, SCRATCH, type Thread, ThreadId } from '../src/shared/domain.ts'

@@ -11,6 +11,7 @@ import {
   Exit,
   Fiber,
   Layer,
+  Option,
   PubSub,
   Schedule,
   Scope,
@@ -82,6 +83,9 @@ const beingRemoved = new Rejected({ message: 'This worktree is being removed.' }
 const inSettings = new Rejected({ message: 'This account is being signed in or removed in Settings.' })
 const builtIn = new Rejected({ message: 'Scratch is part of the app. Delete its chats instead.' })
 const nothingToSend = new Rejected({ message: 'Write a message first.' })
+/** So many images of tools are kept for each chat. Agents that look at pages make many. */
+const MOST_SEEN = 20
+const imagesSeen = ({ content }: Item) => (content._tag === 'Tool' && content.images) || []
 const isEmpty = ({ images, text }: Message) => text.trim() === '' && images.length === 0
 const isFolder = (path: string) =>
   Effect.promise(() =>
@@ -424,6 +428,18 @@ export class Threads extends Context.Service<
         const merged = thread.transcript.items.findLast((i) => i.id === item.id)
         if (merged) yield* store.saveItems(thread.row.id, [merged])
       })
+      /** Keeps what a tool returned, instead of the oldest ones. What can't be kept is only named in its output. */
+      const withImages = Effect.fnUntraced(function* (thread: Live, item: Item, seen: ReadonlyArray<string>) {
+        if (item.content._tag !== 'Tool') return item
+        const { id } = thread.row
+        const added = yield* Effect.forEach(seen, (base64) => Effect.option(images.add(id, base64)))
+        const kept = added.flatMap(Option.toArray)
+        if (kept.length === 0) return item
+        const all = [...thread.transcript.items.flatMap(imagesSeen), ...kept]
+        // Those before were deleted when these came.
+        for (const old of all.slice(-MOST_SEEN - kept.length, -MOST_SEEN)) yield* images.remove(id, old)
+        return { ...item, content: { ...item.content, images: kept } }
+      })
       const addItem = (thread: Live, content: ItemContent, status: ItemStatus = 'completed') =>
         putItem(thread, { id: ItemId.make(randomUUID()), status, content })
 
@@ -576,7 +592,7 @@ export class Threads extends Context.Service<
               : setState(thread.row.id, { _tag: 'Running', retry: event.retry })
           case 'ItemUpdated':
             yield* goesOn(thread)
-            return yield* putItem(thread, event.item)
+            return yield* putItem(thread, event.seen ? yield* withImages(thread, event.item, event.seen) : event.item)
           case 'ItemDelta':
             yield* goesOn(thread)
             return yield* emit(thread, event)

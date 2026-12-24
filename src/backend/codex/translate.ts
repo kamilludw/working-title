@@ -89,8 +89,11 @@ const statusOf = (status: string): ItemStatus => {
 
 const TextBlock = Struct({ type: Literal('text'), text: Str })
 const isText = Schema.is(TextBlock)
+const isImage = Schema.is(Struct({ type: Literal('image'), data: Str }))
 const blocksToText = (blocks: ReadonlyArray<unknown>) =>
-  blocks.map((block) => (isText(block) ? block.text : JSON.stringify(block))).join('\n')
+  blocks.map((block) => (isText(block) ? block.text : isImage(block) ? '[image]' : JSON.stringify(block))).join('\n')
+const imagesOf = (item: CodexItem) =>
+  item.type === 'mcpToolCall' ? (item.result?.content ?? []).filter(isImage).map(({ data }) => data) : []
 
 const contentOf = (item: CodexItem): ItemContent => {
   switch (item.type) {
@@ -189,6 +192,7 @@ export const translateNotification = (
         const isStarted = method === 'item/started'
         // It says that it is done, and the user may still stop it.
         if (isStarted && item.type === 'contextCompaction') return null
+        const seen = imagesOf(item)
         return {
           _tag: 'ItemUpdated',
           item: {
@@ -196,6 +200,7 @@ export const translateNotification = (
             status: isStarted ? 'running' : 'status' in item ? statusOf(item.status) : 'completed',
             content: contentOf(item),
           },
+          ...(seen.length > 0 && { seen }),
         }
       })
     case 'item/agentMessage/delta':

@@ -55,6 +55,9 @@ const fileResult = decode(Struct({ type: optionalKey(Str), structuredPatch: Sche
 const textBlock = decode(Struct({ type: Schema.Literal('text'), text: Str }))
 const agentInput = decode(Struct({ description: Str, prompt: Str }))
 const agentResult = decode(Struct({ content: Schema.Array(Schema.Unknown) }))
+const imageBlock = decode(
+  Struct({ type: Schema.Literal('image'), source: Struct({ type: Schema.Literal('base64'), data: Str }) }),
+)
 const otherBlock = decode(Struct({ type: Str }))
 
 const prefixed = (prefix: string, text: string) =>
@@ -72,6 +75,9 @@ const toText = (content: unknown): string => {
   if (!Array.isArray(content)) return ''
   return content.map((block) => textBlock(block)?.text ?? `[${otherBlock(block)?.type ?? 'unknown'}]`).join('\n')
 }
+
+const imagesIn = (content: unknown) =>
+  Array.isArray(content) ? content.flatMap((block) => imageBlock(block)?.source.data ?? []) : []
 
 const MCP_TOOL = /^mcp__(.+?)__(.+)$/
 const toolLabel = (name: string) => name.replace(MCP_TOOL, '$1 · $2')
@@ -240,9 +246,9 @@ export const makeConversation = (
     return [end]
   }
 
-  const updated = (id: string, status: ItemStatus, content: ItemContent): ProviderEvent => {
+  const updated = (id: string, status: ItemStatus, content: ItemContent) => {
     const item: Item = { id: ItemId.make(id), status, content }
-    return { _tag: 'ItemUpdated', item }
+    return { _tag: 'ItemUpdated', item } satisfies ProviderEvent
   }
   const notice = (text: string): ProviderEvent => ({ _tag: 'Notice', text })
 
@@ -344,7 +350,9 @@ export const makeConversation = (
       if (part.is_error && declined.has(part.tool_use_id)) return [updated(part.tool_use_id, 'declined', tool)]
       if (part.is_error && message.tool_use_result === REJECTED) return [updated(part.tool_use_id, 'interrupted', tool)]
       const result = withResult(tool, toText(part.content), message.tool_use_result)
-      return [updated(part.tool_use_id, part.is_error ? 'failed' : 'completed', result)]
+      const event = updated(part.tool_use_id, part.is_error ? 'failed' : 'completed', result)
+      const seen = imagesIn(part.content)
+      return [seen.length > 0 ? { ...event, seen } : event]
     })
   }
 

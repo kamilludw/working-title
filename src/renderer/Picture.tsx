@@ -23,7 +23,7 @@ export const Enlarged = (props: { readonly src: string; readonly scales?: boolea
   )
 }
 
-/** An image of a message. A click enlarges it. */
+/** An image of a message, or one that the agent saw. A click enlarges it. */
 export const Picture = (props: { readonly threadId: ThreadId; readonly id: ImageId; readonly className: string }) => {
   const result = useAtomValue(imageAtom({ threadId: props.threadId, id: props.id }))
   const [large, setLarge] = useState(false)

@@ -39,7 +39,12 @@ export interface ShellCommand {
 export type ProviderEvent =
   | { readonly _tag: 'TurnStarted' }
   | { readonly _tag: 'TurnEnded'; readonly failure: Failure | null }
-  | { readonly _tag: 'ItemUpdated'; readonly item: Item }
+  | {
+      readonly _tag: 'ItemUpdated'
+      readonly item: Item
+      /** The images that a tool returned, in base64. */
+      readonly seen?: ReadonlyArray<string>
+    }
   | { readonly _tag: 'ItemDelta'; readonly itemId: ItemId; readonly text: string }
   | {
       readonly _tag: 'ApprovalRequested'

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { bare } from '../src/backend/codex/command.ts'
 import { introFor, threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
 import { withoutDirectives } from '../src/backend/codex/directives.ts'
+import { translateNotification } from '../src/backend/codex/translate.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
 import { memoryKey, withMemory } from '../src/backend/SharedContext.ts'
@@ -65,6 +66,29 @@ describe('what Codex tells its own app', () => {
     expect(withoutDirectives('::page-preview{url="x"}\n\nDone.')).toBe('Done.')
     for (const text of ['```\n::git-stage{cwd="/a"}\n```', '::code-comment{title="Off by one"}', 'use std::fmt{a}'])
       expect(withoutDirectives(text)).toBe(text)
+  })
+})
+
+describe('what an MCP tool returns to Codex', () => {
+  it('has its images beside the text, not in it', () => {
+    const content = [
+      { type: 'text', text: 'Done' },
+      { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+      { type: 'other' },
+    ]
+    const item = {
+      type: 'mcpToolCall',
+      id: 'i',
+      server: 'web',
+      tool: 'shoot',
+      status: 'completed',
+      arguments: {},
+      result: { content },
+    }
+    expect(translateNotification('item/completed', { turnId: 't', item })).toMatchObject({
+      item: { content: { output: 'Done\n[image]\n{"type":"other"}' } },
+      seen: ['AAAA'],
+    })
   })
 })
 

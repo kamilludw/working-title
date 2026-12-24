@@ -268,6 +268,11 @@ describe('Claude items', () => {
     )
     expect(read?.content).toMatchObject({ name: 'Read /a.png', output: '[image]' })
   })
+  it('hands over the images that a tool returns', () => {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }
+    const [, shot] = feed(toolUse('s', 'mcp__web__shoot', {}), toolResult('s', [{ type: 'text', text: 'Done' }, image]))
+    expect(shot).toMatchObject({ item: { content: { output: 'Done\n[image]' } }, seen: ['AAAA'] })
+  })
 })
 
 describe('Claude’s plan', () => {
