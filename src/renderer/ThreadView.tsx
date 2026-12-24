@@ -25,6 +25,7 @@ import { progressOf } from './amounts.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { CareSwitches } from './Care.tsx'
 import { Composer, renameCommand } from './Composer.tsx'
+import { type Chosen, stillWaiting } from './chosen.ts'
 import { FollowUpLine } from './FollowUp.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
@@ -162,10 +163,15 @@ export const ThreadView = ({
   const result = useAtomValue(transcriptAtom(saved.id))
   const controls = useRef<TranscriptControls>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  // Shown at once: this is the only place that changes it.
-  const [chosen, setChosen] = useState<Partial<
-    Pick<Thread, 'provider' | 'account' | 'settings' | 'permission' | 'planning'>
-  > | null>(null)
+  // Shown at once, until it is saved.
+  const [chosen, setChosen] = useState<Chosen | null>(null)
+  const before = useRef(saved)
+  /** How many choices are on their way. */
+  const [unsaved, setUnsaved] = useState(0)
+  // Not at the reply alone, as that can be here before the workspace is. The old choice would be back for a moment.
+  useEffect(() => {
+    if (unsaved === 0) setChosen((chosen) => chosen && stillWaiting(chosen, before.current, saved))
+  }, [saved, unsaved])
   const [renaming, setRenaming] = useState(false)
   // Looking at it takes that away.
   const [unread] = useState(saved.unread !== null)
@@ -191,12 +197,15 @@ export const ThreadView = ({
   useEffect(() => input.current?.focus(), [])
   useAnswering(threadId, transcript !== null)
 
-  const save = (choice: NonNullable<typeof chosen>, request: Call) => {
+  const save = (choice: Chosen, request: Call) => {
+    before.current = saved
     setChosen({ ...chosen, ...choice })
+    setUnsaved((count) => count + 1)
     const save = saving.current
       .then(() => call(request))
       .then((done) => {
         if (!done) setChosen(null)
+        setUnsaved((count) => count - 1)
         return done
       })
     saving.current = save

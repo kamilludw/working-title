@@ -7,6 +7,7 @@ import { translateNotification } from '../src/backend/codex/translate.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
 import { memoryKey, withMemory } from '../src/backend/SharedContext.ts'
+import { stillWaiting } from '../src/renderer/chosen.ts'
 import { families } from '../src/renderer/families.ts'
 import { markedIn, matching } from '../src/renderer/matching.ts'
 import { replyAtEnd } from '../src/renderer/rows.ts'
@@ -22,6 +23,20 @@ import {
 } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 import { CLEARED, handOver } from '../src/shared/transcript.ts'
+
+describe('a choice that is shown before it is saved', () => {
+  const before = { permission: 'ask', planning: false, settings: UNSET } as const
+  it('stays until it arrives', () => {
+    const chosen = { permission: 'full', settings: { ...UNSET, model: 'm' } } as const
+    expect(stillWaiting(chosen, before, before)).toEqual(chosen)
+    expect(stillWaiting(chosen, before, { ...before, permission: 'full' })).toEqual({ settings: chosen.settings })
+    expect(stillWaiting(chosen, before, { ...before, ...chosen, settings: { ...chosen.settings } })).toBeNull()
+  })
+  it('goes when something else changed it since', () => {
+    expect(stillWaiting({ permission: 'full' }, before, { ...before, permission: 'edit' })).toBeNull()
+    expect(stillWaiting({ permission: 'full' }, before, { ...before, planning: true })).toEqual({ permission: 'full' })
+  })
+})
 
 it('opens an unread chat at its last reply, unless something came after it', () => {
   const item = (id: string, content: ItemContent, status: Item['status'] = 'completed'): Item => ({

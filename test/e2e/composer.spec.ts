@@ -138,6 +138,22 @@ test('go on when a choice can’t be saved', async ({ hearthside }) => {
   await expect(hearthside.transcript()).toContainText('"permission":"ask"')
 })
 
+test('show what a follow-up made of the permission, also in the open chat', async ({ hearthside }) => {
+  const permissions = hearthside.page.getByRole('combobox', { name: 'Permissions' })
+  await permissions.selectOption('Full access')
+  await hearthside.send('settings please')
+  await expect(hearthside.transcript()).toContainText('"permission":"full"')
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.exec("INSERT INTO follow_ups (threadId, text, at, byAgent) SELECT id, 'look', 1000 * unixepoch(), 0 FROM threads")
+  db.close()
+  await expect(hearthside.transcript()).toContainText('echo: look', { timeout: 40_000 })
+  await expect(permissions).toHaveValue('edit')
+  await permissions.selectOption('Full access')
+  await hearthside.send('settings again')
+  await expect(hearthside.transcript().getByText('"permission":"full"')).toHaveCount(2)
+  await expect(permissions).toHaveValue('full')
+})
+
 test('name a file with @', async ({ hearthside }) => {
   const { page } = hearthside
   const message = box(hearthside)
