@@ -14,6 +14,7 @@ import { ticketIn } from '../shared/ticket.ts'
 import { momentOf } from './amounts.ts'
 import { needsFilter } from './chats.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { useUndoDelete } from './Leaving.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
@@ -276,11 +277,12 @@ export const Sidebar = (props: {
   readonly onPinThread: (id: ThreadId, on: boolean) => void
   readonly onArchiveThread: (id: ThreadId, on: boolean) => void
   readonly onExportThread: (id: ThreadId) => void
-  readonly onDeleteThread: (id: ThreadId) => void
+  readonly onDeleteThread: (thread: Thread) => void
   /** Resolves to whether it was deleted. */
   readonly onDeleteProject: (project: Project) => Promise<boolean>
 }) => {
   const groups = useAtomValue(groupsAtom)
+  const deleted = useUndoDelete()
   const [closed, setClosed] = useAtom(closedProjectsAtom)
   const [openArchives, setOpenArchives] = useAtom(openArchivesAtom)
   const [filter, setFilter] = useAtom(filterAtom)
@@ -310,7 +312,7 @@ export const Sidebar = (props: {
       onPin={(on) => props.onPinThread(thread.id, on)}
       onArchive={(on) => props.onArchiveThread(thread.id, on)}
       onExport={() => props.onExportThread(thread.id)}
-      onDelete={() => props.onDeleteThread(thread.id)}
+      onDelete={() => props.onDeleteThread(thread)}
     />
   )
   return (
@@ -391,6 +393,17 @@ export const Sidebar = (props: {
           </section>
         ))}
       </div>
+      {deleted && (
+        // As wide as the sidebar is without it.
+        <div className="flex w-0 min-w-full items-center gap-2 px-4 py-1 text-xs text-muted">
+          <p role="status" className="min-w-0 flex-1 truncate">
+            Deleted {deleted.title}
+          </p>
+          <button type="button" className="rounded text-text hover:underline" onClick={deleted.undo}>
+            Undo
+          </button>
+        </div>
+      )}
       <UsageList accounts={props.accounts} onOpen={props.onOpenSettings} />
       <div className="flex items-center gap-1 p-2">
         <button
