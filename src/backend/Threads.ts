@@ -67,7 +67,7 @@ import { missingRules } from './commandRules.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import { findRoot, forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
-import { handOver, missedBefore } from './handOver.ts'
+import { missedBefore } from './handOver.ts'
 import { Images } from './Images.ts'
 import { Memory } from './Memory.ts'
 import { answeredItem } from './questions.ts'
@@ -690,7 +690,7 @@ export class Threads extends Context.Service<
           if (isCalledOff()) return yield* endTurn(thread, null)
           const { providerThreadOf, settings } = thread.row
           const account = yield* accounts.find(thread.row.account)
-          const history = account.id === providerThreadOf ? null : handOver(thread.transcript.items)
+          const history = account.id === providerThreadOf ? null : Transcript.handOver(thread.transcript.items)
           if (history !== null)
             yield* addItem(thread, {
               _tag: 'Notice',

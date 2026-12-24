@@ -131,6 +131,8 @@ export const openSession = Effect.fnUntraced(function* (
   yield* Stream.fromAsyncIterable(claude, failed).pipe(
     Stream.runForEach((message) =>
       Effect.gen(function* () {
+        // The old ones don't fit into what is left.
+        if (message.type === 'system' && message.subtype === 'compact_boundary') parts = undefined
         const received = conversation.receive(message).map(withParts)
         hasTimer ||= received.some(setsTimer)
         emit(received)

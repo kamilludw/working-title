@@ -140,7 +140,7 @@ export const ProjectView = (props: {
                 </Row>
                 <Row
                   name="MCP servers"
-                  about="Tools from outside that agents have here. You add them in Settings → Shared context."
+                  about="Tools from outside that you gave all agents in Settings → Shared context. Claude and Codex may have more from their own settings."
                 >
                   {list(context.value.mcpServers)}
                 </Row>

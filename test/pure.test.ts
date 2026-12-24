@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { bare } from '../src/backend/codex/command.ts'
 import { introFor, threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
 import { withoutDirectives } from '../src/backend/codex/directives.ts'
-import { handOver } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
 import { memoryKey, withMemory } from '../src/backend/SharedContext.ts'
@@ -20,7 +19,7 @@ import {
   UNSET,
 } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
-import { CLEARED } from '../src/shared/transcript.ts'
+import { CLEARED, handOver } from '../src/shared/transcript.ts'
 
 it('has no atoms in a family of families: nothing would hold the inner one, and they would start anew at any time', () => {
   const nested = /Atom\.family\([^=]*=>\s*(?:\{\s*return\s*)?Atom\.family\(/

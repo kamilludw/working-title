@@ -1,5 +1,5 @@
 import type { ContextPart, Item, ItemContent } from '../shared/domain.ts'
-import { CLEARED, MAX_HANDED_OVER, SUMMARISED, TAKES_OVER, toHandOver } from '../shared/transcript.ts'
+import { CLEARED, handOver, SUMMARISED, TAKES_OVER } from '../shared/transcript.ts'
 
 /** Roughly, for English and code. */
 const CHARACTERS_PER_TOKEN = 4
@@ -24,20 +24,16 @@ const partOf = (content: ItemContent): readonly [name: string, characters: numbe
   }
 }
 
-/** How much an agent that takes over is told of it: no output, and only which files changed. */
-const handedOver = (content: ItemContent) => {
-  if (content._tag === 'Command') return content.command.length
-  if (content._tag === 'Tool') return content.name.length
-  if (content._tag === 'FileChange') return content.changes.reduce((sum, { path }) => sum + path.length, 0)
-  return partOf(content)?.[1] ?? 0
-}
-
 /** What probably fills the context of an agent that only tells how full it is, the largest first. */
 export const estimateParts = (items: ReadonlyArray<Item>, used: number): ReadonlyArray<ContextPart> => {
-  const lastNotice = (is: (text: string) => boolean) =>
-    items.findLastIndex(({ content }) => content._tag === 'Notice' && is(content.text))
+  const lastNotice = (is: (text: string, at: number) => boolean) =>
+    items.findLastIndex(({ content }, at) => content._tag === 'Notice' && is(content.text, at))
   const forgotten = lastNotice((text) => [CLEARED, SUMMARISED.claude, SUMMARISED.codex].includes(text))
-  const joined = lastNotice((text) => text.endsWith(TAKES_OVER))
+  // Without an answer it never got the message, and the agent from before may have gone on.
+  const isAnswered = (at: number) =>
+    items.slice(at).find(({ content }) => !['Notice', 'Check', 'FilesRestored'].includes(content._tag))?.content
+      ._tag !== 'UserMessage'
+  const joined = lastNotice((text, at) => text.endsWith(TAKES_OVER) && isAnswered(at))
   // The message that it joined for is before the notice.
   const start = joined > forgotten ? joined - 1 : forgotten + 1
   const counted = new Map<string, number>()
@@ -49,10 +45,7 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
     total += tokens
   }
   for (const { content } of items.slice(start)) count(...(partOf(content) ?? ['', 0]))
-  if (joined > forgotten) {
-    const told = toHandOver(items.slice(0, start)).reduce((sum, { content }) => sum + handedOver(content), 0)
-    count('Conversation before it took over', Math.min(told, MAX_HANDED_OVER))
-  }
+  if (joined > forgotten) count('Conversation before it took over', handOver(items.slice(0, joined))?.length ?? 0)
   const scale = Math.min(1, used / total)
   return [...counted, ['Instructions, tools and thinking', Math.max(0, used - total)] as const]
     .map(([name, tokens]) => ({ name, tokens: Math.round(tokens * scale), inside: [] }))

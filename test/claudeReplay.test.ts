@@ -378,6 +378,27 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('forgets what filled the context when Claude makes the conversation shorter', () =>
+    Effect.gen(function* () {
+      const usage = { totalTokens: 90, categories: [], mcpTools: [], memoryFiles: [] }
+      const { launcher, say } = scripted(undefined, '', { get_context_usage: () => usage })
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      const says = (event: object) => ({ type: 'stream_event', session_id: 's', uuid: 'u', event })
+      say(
+        system('init', { mcp_servers: [], model: 'big' }),
+        says({ type: 'message_start', message: { id: 'm', usage: { input_tokens: 90 } } }),
+        { type: 'result', subtype: 'success', session_id: 's', modelUsage: { big: { contextWindow: 200 } } },
+      )
+      yield* settle
+      const before = events.length
+      say(system('compact_boundary', { compact_metadata: { trigger: 'auto', pre_tokens: 90, post_tokens: 20 } }))
+      yield* settle
+      const told = events.slice(before).filter((event) => event._tag === 'ContextUsed')
+      assert.deepStrictEqual(told[0]?.context, { used: 20, size: 200 })
+    }),
+  )
+
   it.effect('changes the model and effort only when they are different from the last turn', () =>
     Effect.gen(function* () {
       const { launcher, sent } = scripted()
