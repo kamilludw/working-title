@@ -1362,7 +1362,7 @@ describe('Threads', () => {
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
       const disk = breaking(dir)
-      const full = { _tag: 'Failed', reason: 'The disk is full. Free some space, then send again.' } as const
+      const full = { _tag: 'Failed', reason: 'The disk is full. Free some space, then try again.' } as const
 
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')

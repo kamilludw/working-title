@@ -1,9 +1,9 @@
 import { join } from 'node:path'
 import { BrowserWorkerRunner } from '@effect/platform-browser'
 import { NodeServices } from '@effect/platform-node'
-import { Cause, Effect, ErrorReporter, Layer, Logger, ManagedRuntime } from 'effect'
+import { Cause, Effect, Layer, Logger, ManagedRuntime } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
-import { RpcServer } from 'effect/rpc'
+import { RpcMiddleware, RpcServer } from 'effect/rpc'
 import type { MessagePortMain } from 'electron'
 import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { BackendRpc } from '../shared/rpc.ts'
@@ -46,7 +46,7 @@ import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
 import { reportHandlers } from './report.ts'
 import { Schedules } from './Schedules.ts'
-import { Store } from './Store.ts'
+import { Store, whyFailed } from './Store.ts'
 import { scratchHandlers } from './scratch.ts'
 import { startHandlers } from './start/handlers.ts'
 import { Threads } from './Threads.ts'
@@ -69,11 +69,6 @@ process.on('uncaughtException', (error) => {
 process.on('unhandledRejection', (error) => {
   console.error(error)
   log(`unhandled ${describeError(error)}`)
-})
-
-// A request that dies tells only the window.
-const deathReporter = ErrorReporter.make(({ cause }) => {
-  if (Cause.hasDies(cause)) log(`died ${describeError(Cause.squash(cause))}`)
 })
 
 /** Electron's Node-side port has the web `MessagePort`'s behaviour but an EventEmitter's interface. */
@@ -219,7 +214,6 @@ const runtime = ManagedRuntime.make(
     Layer.provide(NodeServices.layer),
     Layer.provide(Store.layer(join(dataDir, 'data.db'))),
     Layer.provideMerge(Logger.layer([Logger.defaultLogger, makeLogger(log)])),
-    Layer.provideMerge(ErrorReporter.layer([deathReporter])),
   ),
 )
 
@@ -232,13 +226,22 @@ runtime.runPromise(Effect.void).catch((error) => {
   process.exit(1)
 })
 
+/** Logs why a request died, and gives the window a reason it can show. */
+class Deaths extends RpcMiddleware.Service<Deaths>()('hearthside/backend/Deaths') {}
+const onDeath: Deaths['Service'] = (request) =>
+  Effect.catchCauseIf(request, Cause.hasDies, (cause) => {
+    log(`died ${describeError(Cause.squash(cause))}`)
+    return Effect.die(new Error(whyFailed(cause)))
+  })
+
 /** Serves one window until its port closes. */
 const serve = (port: MessagePort) =>
   // A request that dies, as when the disk is full, fails alone. Otherwise the window loses everything it watches.
-  RpcServer.make(BackendRpc, { disableFatalDefects: true }).pipe(
+  RpcServer.make(BackendRpc.middleware(Deaths), { disableFatalDefects: true }).pipe(
     // Not a layer: layers are shared by reference, and every window needs its own connection.
     Effect.provideServiceEffect(RpcServer.Protocol, RpcServer.makeProtocolWorkerRunner),
     Effect.provide(BrowserWorkerRunner.layerMessagePort(port)),
+    Effect.provideService(Deaths, onDeath),
     Effect.scoped,
   )
 

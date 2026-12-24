@@ -280,8 +280,8 @@ export const whyFailed = (cause: Cause.Cause<unknown>) => {
   const { cause: origin } = error.reason
   const message = origin instanceof Error ? origin.message : error.message
   return message.includes('database or disk is full')
-    ? 'The disk is full. Free some space, then send again.'
-    : `This chat could not be saved. ${message}`
+    ? 'The disk is full. Free some space, then try again.'
+    : `This could not be saved. ${message}`
 }
 
 export class Store extends Context.Service<

@@ -127,7 +127,7 @@ test('go on when a choice can’t be saved', async ({ hearthside }) => {
   const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
   db.exec("CREATE TRIGGER broken BEFORE INSERT ON threads BEGIN SELECT RAISE(FAIL, 'odd'); END")
   await permissions.selectOption('Full access')
-  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('This could not be saved. odd')
   await expect(permissions).toHaveValue('ask')
   expect(readFileSync(join(hearthside.home, 'data', 'logs', 'backend.log'), 'utf8')).toContain('died SqlError')
   db.exec('DROP TRIGGER broken')
