@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Effect, Schema, Semaphore } from 'effect'
 import type { ItemId, PathChange, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import { git, tryGit } from './git.ts'
+import { git, NO_HOOKS, tryGit } from './git.ts'
 import { turnOf } from './turns.ts'
 
 const refsOf = (thread: ThreadId) => `refs/hearthside/${thread}`
@@ -20,7 +20,7 @@ const WHO = Object.fromEntries(
   ]),
 )
 /** The user's hooks are for the user's commits. */
-export const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
+export const QUIET = [...NO_HOOKS, '-c', 'core.fsmonitor=false']
 const paths = (output: string) => output.split('\0').filter((path) => path !== '')
 
 /** The message of a checkpoint's commit: all worktrees of a repo see each other's. */

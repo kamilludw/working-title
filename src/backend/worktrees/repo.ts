@@ -6,7 +6,7 @@ import { Rejected } from '../../shared/rejected.ts'
 import type { ListedWorktree, WorktreeState } from '../../shared/rpc/worktrees.ts'
 import { ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
-import { git, tryGit } from '../git/git.ts'
+import { git, NO_HOOKS, tryGit } from '../git/git.ts'
 import { gitDirOf, markAsFork } from './head.ts'
 
 const FETCH_TIMEOUT = 20_000
@@ -285,8 +285,8 @@ const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
     Effect.catch(({ message }) => Effect.succeed(message)),
   )
 
-// A repo can bring its own hooks, and a fork's are a stranger's.
-const hooksOff = (isFork: boolean) => (isFork ? ['-c', 'core.hooksPath=/dev/null'] : [])
+/** For a folder that isn't marked yet. */
+const hooksOff = (isFork: boolean) => (isFork ? NO_HOOKS : [])
 
 /** Whether a branch has what somebody sent as a pull request, as `checkOutPullRequest` notes it. */
 const followsPull = (cwd: string, branch: string) =>

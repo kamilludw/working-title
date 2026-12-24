@@ -19,7 +19,7 @@ import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { isFromFork, readHead } from '../src/backend/worktrees/head.ts'
+import { isFromFork, markAsFork, readHead } from '../src/backend/worktrees/head.ts'
 import { copyIncluded, reaches } from '../src/backend/worktrees/include.ts'
 import * as Repo from '../src/backend/worktrees/repo.ts'
 import { ticketIn } from '../src/shared/ticket.ts'
@@ -401,6 +401,43 @@ describe('worktrees', () => {
       ])
       git(path, 'checkout', '-q', '--detach')
       assert.deepStrictEqual((yield* heads())[0], { _tag: 'Detached', commit: git(shop, 'rev-parse', 'main') })
+    }),
+  )
+
+  it.live('leaves out the hooks of a fork when the user stages, commits, stashes and updates', () =>
+    Effect.gen(function* () {
+      const { add, dir, git, shop, tools, write } = yield* setup
+      const hooks = ['pre-commit', 'post-index-change', 'post-merge', 'reference-transaction']
+      const ran = join(dir, 'ran')
+      write(shop, Object.fromEntries(hooks.map((name) => [`.hooks/${name}`, `#!/bin/sh\necho ${name} >> '${ran}'\n`])))
+      for (const name of hooks) chmodSync(join(shop, '.hooks', name), 0o755)
+      git(shop, 'add', '.')
+      git(shop, 'commit', '-qm', 'Hooks')
+      yield* Effect.gen(function* () {
+        const [theirs, mine] = [yield* add('theirs'), yield* add('mine')]
+        yield* Effect.promise(() => markAsFork(theirs))
+        for (const folder of [theirs, mine]) git(folder, 'reset', '-q', '--hard', 'main')
+        git(shop, 'commit', '-q', '--allow-empty', '-m', 'More')
+        git(shop, 'config', 'core.hooksPath', '.hooks')
+        const work = Effect.fnUntraced(function* (folder: string) {
+          const run = (action: Parameters<typeof runAction>[1]) =>
+            Stream.runDrain(runAction(folder, action)).pipe(
+              Effect.provideService(Desktop, {
+                ...{ trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void },
+              }),
+            )
+          write(folder, { 'a.txt': 'two\n' })
+          yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+          yield* run({ _tag: 'Commit', message: 'Two', amend: null, all: false })
+          write(folder, { 'a.txt': 'three\n' })
+          yield* run({ _tag: 'Stash', name: '' })
+          yield* run({ _tag: 'Update', base: 'main', how: 'merge' })
+        })
+        yield* work(theirs)
+        assert.isFalse(existsSync(ran))
+        yield* work(mine)
+        assert.deepStrictEqual(new Set(readFileSync(ran, 'utf8').trim().split('\n')), new Set(hooks))
+      }).pipe(Effect.provide(tools))
     }),
   )
 

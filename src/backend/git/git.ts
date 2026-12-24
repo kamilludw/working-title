@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { Effect, Queue, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { Exec, type ExecOptions } from '../Exec.ts'
+import { isFromFork } from '../worktrees/head.ts'
 
 const ENV = {
   // A question on a terminal that isn't there would wait for ever.
@@ -14,10 +15,15 @@ const ENV = {
 /** What a program can read, whatever the user prefers to see. */
 const PLAIN = ['-c', 'core.quotePath=false', '-c', 'log.showSignature=false']
 
-/** Runs git and returns whatever it says and how it ended. */
+/** A repo can bring its own hooks. */
+export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null']
+
+/** Runs git and returns whatever it says and how it ended. In a worktree with a stranger's code, without its hooks. */
 export const tryGit = Effect.fnUntraced(function* (args: ReadonlyArray<string>, options: ExecOptions) {
   const exec = yield* Exec
-  return yield* exec.run('git', ['--no-pager', ...PLAIN, ...args], {
+  // Not only for commits: staging a file runs one too.
+  const hooks = (yield* Effect.promise(() => isFromFork(options.cwd))) ? NO_HOOKS : []
+  return yield* exec.run('git', ['--no-pager', ...PLAIN, ...hooks, ...args], {
     ...options,
     env: { ...ENV, ...options.env },
   })

@@ -18,7 +18,7 @@ const SETUP_TIMEOUT = 900_000
 const MAX_OUTPUT = 2_000
 
 const FROM_FORK =
-  'Treated as from a fork: no ignored files were copied, and the setup command did not run. Language servers and the project’s own agent settings stay off here.'
+  'Treated as from a fork: no ignored files were copied, and the setup command did not run. Language servers and the project’s own agent settings stay off here, and the app’s git buttons run no hooks.'
 
 const foldersOf = ({ projects, threads }: Workspace) => [
   ...new Set([...projects.map(({ path }) => path), ...threads.flatMap(({ worktree }) => worktree?.path ?? [])]),
