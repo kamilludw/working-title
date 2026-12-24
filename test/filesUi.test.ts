@@ -13,7 +13,7 @@ import {
   takeTheirs,
 } from '../src/renderer/files/buffer.ts'
 import { makeFinder, parseLocation } from '../src/renderer/files/find.ts'
-import { candidates, fileIn, relativeTo } from '../src/renderer/files/links.ts'
+import { candidates, fileIn, relativeTo, shorten } from '../src/renderer/files/links.ts'
 import { close, foldersAbove, move, NO_TABS, show } from '../src/renderer/files/tabs.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
 
@@ -182,4 +182,15 @@ describe('paths in an agent’s text', () => {
     assert.deepStrictEqual(candidates(files, 'dist/a.js'), ['dist/a.js'])
     assert.strictEqual(relativeTo('/w', '/w/a//b/./c'), 'a/b/c')
   })
+})
+
+describe('short paths', () => {
+  it.each([
+    ['Read /code/shop/src/a.ts', 'Read src/a.ts'],
+    ['Changed /code/shop/a.ts, /code/shop/b.ts', 'Changed a.ts, b.ts'],
+    ['cat "/code/shop/my file"', 'cat "my file"'],
+    ['Read /code/shop-old/a.ts', 'Read /code/shop-old/a.ts'],
+    ['Read /backup/code/shop/a.ts', 'Read /backup/code/shop/a.ts'],
+  ])('%s', (text, short) => assert.strictEqual(shorten('/code/shop', text), short))
+  it('is the whole path without a folder', () => assert.strictEqual(shorten('', 'Read /a/b'), 'Read /a/b'))
 })

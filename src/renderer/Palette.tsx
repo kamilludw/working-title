@@ -52,6 +52,8 @@ export const Palette = (props: {
     if (!choice) return
     // First, so that the focus is back before the choice moves it.
     dialog.current?.close()
+    // Its own event for that comes later, and until then the shortcut for the palette would do nothing.
+    props.onClose()
     choice.run()
   }
   const onKeyDown = (event: KeyboardEvent) => {

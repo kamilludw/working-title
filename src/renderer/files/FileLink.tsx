@@ -5,7 +5,7 @@ import type { Place } from '../../shared/domain.ts'
 import { useCall } from '../call.ts'
 import { openFile } from '../openFile.ts'
 import { placeAtom } from '../ui.ts'
-import { candidates, fileIn, type Location } from './links.ts'
+import { candidates, fileIn, type Location, shorten } from './links.ts'
 import { folderAtom, quickOpenAtom } from './state.ts'
 
 /** The folder that links in a text start from, when that isn't the place's. */
@@ -45,6 +45,15 @@ const PlaceLink = (props: { readonly place: Place; readonly text: string; readon
       <InLink value>{props.children}</InLink>
     </button>
   )
+}
+
+const PlaceText = (props: { readonly place: Place; readonly children: string }) =>
+  shorten(useAtomValue(folderAtom(props.place)), props.children)
+
+/** A text in which the files of the open chat's folder have short paths. */
+export const ShortPaths = (props: { readonly children: string }) => {
+  const place = useAtomValue(placeAtom)
+  return place === null ? props.children : <PlaceText place={place}>{props.children}</PlaceText>
 }
 
 /** `children`, as a link when `text` is the path of a file in the open chat's folder. */

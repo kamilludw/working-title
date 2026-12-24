@@ -20,6 +20,12 @@ export const relativeTo = (folder: string, path: string): string | null => {
   return parts.length === 0 ? null : parts.join('/')
 }
 
+/** A text with the paths in `folder` relative to it: what they start with is the same for all, and hides the rest. */
+export const shorten = (folder: string, text: string) =>
+  folder === ''
+    ? text
+    : text.replaceAll(new RegExp(`(?<![^\\s"'=:(])${folder.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&')}/`, 'g'), '')
+
 /** Whether a word in an agent's text can only mean a file: `src/a.ts`, `a.ts:12` or `/tmp/shop/a.ts`, not `a.map`. */
 export const fileIn = (folder: string, text: string): Location | null => {
   if (/[\s*?<>|"'`$={},;\\]|:\/\/|\/$/.test(text)) return null

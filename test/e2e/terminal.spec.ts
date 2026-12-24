@@ -104,6 +104,8 @@ test('copy, paste, clear, links and sending to the chat', async ({ hearthside })
   await page.keyboard.press('Meta+j')
   await expect(screen(hearthside)).toContainText('shop $')
   await enter(hearthside, 'clear; echo src/app.ts:12:5 nope/app.ts:3 https://example.com/x; echo ```')
+  // Ctrl+C also discards whatever the shell hasn't read yet.
+  await expect(screen(hearthside)).toContainText('bquote>')
   await page.keyboard.press('Control+c')
   await enter(hearthside, 'clear; echo src/app.ts:12:5 nope/app.ts:3 https://example.com/x')
   const output = screen(hearthside).locator('> div').first()

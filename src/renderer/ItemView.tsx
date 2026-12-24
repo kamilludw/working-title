@@ -2,7 +2,7 @@ import { memo, type ReactNode, useState } from 'react'
 import type { Item, ItemStatus, ThreadId } from '../shared/domain.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { Diff } from './Diff.tsx'
-import { FileLink } from './files/FileLink.tsx'
+import { FileLink, ShortPaths } from './files/FileLink.tsx'
 import { Icon } from './Icon.tsx'
 import { MessageActions } from './MessageActions.tsx'
 import { Picture } from './Picture.tsx'
@@ -52,7 +52,7 @@ const Details = (props: {
   )
 }
 /** `repeated` when what it opens has the same text. */
-const Code = ({ children, repeated }: { readonly children: string; readonly repeated?: boolean }) => (
+const Code = ({ children, repeated }: { readonly children: ReactNode; readonly repeated?: boolean }) => (
   <code data-repeated={repeated} className="flex-1 truncate font-mono">
     {children}
   </code>
@@ -183,12 +183,19 @@ const ItemView = ({
       return (
         <Details
           {...details}
-          summary={<Code repeated>{`Changed ${content.changes.map(({ path }) => path).join(', ')}`}</Code>}
+          summary={
+            <Code repeated>
+              <ShortPaths>{`Changed ${content.changes.map(({ path }) => path).join(', ')}`}</ShortPaths>
+            </Code>
+          }
         >
           {content.changes.map(({ diff, kind, path }) => (
             <div key={path}>
               <p className="text-xs text-muted">
-                {kind} <FileLink text={path}>{path}</FileLink>
+                {kind}{' '}
+                <FileLink text={path}>
+                  <ShortPaths>{path}</ShortPaths>
+                </FileLink>
               </p>
               <Diff kind={kind} diff={diff} />
             </div>
@@ -207,7 +214,7 @@ const ItemView = ({
               <span className={now ? 'max-w-1/2 shrink-0 truncate' : 'flex-1 truncate'}>{name}</span>
               {now && (
                 <code data-repeated className="flex-1 truncate font-mono text-muted">
-                  {now}
+                  <ShortPaths>{now}</ShortPaths>
                 </code>
               )}
             </>
@@ -221,7 +228,14 @@ const ItemView = ({
     }
     case 'Tool':
       return (
-        <Details {...details} summary={<Code>{content.name}</Code>}>
+        <Details
+          {...details}
+          summary={
+            <Code>
+              <ShortPaths>{content.name}</ShortPaths>
+            </Code>
+          }
+        >
           <Output>{content.input}</Output>
           {content.output && <Output>{content.output}</Output>}
         </Details>
