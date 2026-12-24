@@ -343,22 +343,19 @@ describe('search', () => {
       yield* threads.sendTurn(a, 'Fix ADPLAT-1234 in "useCall"')
       yield* idle(a)
       yield* threads.sendTurn(b, 'approve ADPLAT-1235')
-      const find = (query: string) => Effect.map(store.search(wordsIn(query)), (all) => all.map(({ text }) => text))
+      const find = (query: string) =>
+        Effect.map(store.search(wordsIn(query)), ({ found }) => found.map(({ text }) => text))
       yield* threads.workspace.pipe(
         Stream.takeUntil((all) => all.threads.some(({ state }) => state._tag === 'AwaitingApproval')),
         Stream.runDrain,
       )
-      assert.deepStrictEqual(yield* find('plat-123'), [
-        'approve ADPLAT-1235',
-        'Echo: Fix ADPLAT-1234 in "useCall"',
-        'Fix ADPLAT-1234 in "useCall"',
-      ])
-      assert.lengthOf(yield* find('usecall "'), 2)
+      assert.deepStrictEqual(yield* find('plat-123'), ['approve ADPLAT-1235', 'Echo: Fix ADPLAT-1234 in "useCall"'])
+      assert.lengthOf(yield* find('usecall "'), 1)
       assert.lengthOf(yield* find('fix 35'), 0)
       assert.lengthOf(yield* find('NOT fix* OR'), 0)
       assert.deepStrictEqual(yield* find('make'), ['make test'])
       assert.deepStrictEqual([yield* find('an'), yield* find('  ')], [[], []])
-      const [hit] = yield* store.search(['approve'])
+      const [hit] = (yield* store.search(['approve'])).found
       assert.isNumber(hit?.at)
 
       // The same command again, with its result.
@@ -379,6 +376,52 @@ describe('search', () => {
       const db = new DatabaseSync(join(dir, 'data.db'))
       db.exec("INSERT INTO item_search (item_search) VALUES ('integrity-check')")
       db.close()
+    }),
+  )
+
+  const item = (id: string, content: Item['content']): Item => ({ id: ItemId.make(id), status: 'completed', content })
+  const command = (nth: number) => item(`c${nth}`, { _tag: 'Command', command: `rg needle ${nth}`, output: '' })
+
+  it.live('lists every chat once, however busy another is', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const { newThread, store } = yield* launch
+      const [old, busy] = [yield* newThread, yield* newThread]
+      yield* store.saveItems(old, [item('m', { _tag: 'UserMessage', text: 'the needle is an odd one' })])
+      yield* store.saveItems(busy, [item('m', { _tag: 'AgentMessage', text: 'a needle' })])
+      yield* store.saveItems(
+        busy,
+        Array.from({ length: 60 }, (_, nth) => command(nth)),
+      )
+      const { cut, found } = yield* store.search(['needle'])
+      assert.isFalse(cut)
+      assert.deepStrictEqual(
+        found.map(({ more, text, threadId }) => [threadId, more, text]),
+        [
+          // What was said tells more than a command, even an older one.
+          [busy, 60, 'a needle'],
+          [old, 0, 'the needle is an odd one'],
+        ],
+      )
+      const narrowed = yield* store.search(['needle', '59'])
+      assert.deepStrictEqual(
+        narrowed.found.map(({ more, text }) => [more, text]),
+        [[0, 'rg needle 59']],
+      )
+    }),
+  )
+
+  it.live('says when there are more chats than it lists', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const { newThread, store } = yield* launch
+      const add = Effect.flatMap(newThread, (id) => store.saveItems(id, [command(0)]))
+      yield* Effect.repeat(add, { times: 49 })
+      const all = yield* store.search(['needle'])
+      assert.deepStrictEqual([all.found.length, all.cut], [50, false])
+      yield* add
+      const some = yield* store.search(['needle'])
+      assert.deepStrictEqual([some.found.length, some.cut], [50, true])
     }),
   )
 

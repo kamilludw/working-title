@@ -137,7 +137,9 @@ export const Palette = (props: {
               {choice.icon}
               {choice.below ? (
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate">{choice.title}</span>
+                  <span className="block truncate">
+                    {choice.title} <span className="text-muted">{choice.detail}</span>
+                  </span>
                   <span className="block truncate text-xs text-muted">{choice.below}</span>
                 </span>
               ) : (

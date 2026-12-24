@@ -4,7 +4,7 @@ import { ItemId, ThreadId } from '../domain.ts'
 import { PreferenceChanges, Preferences } from '../preferences.ts'
 import { Rejected } from '../rejected.ts'
 
-/** Something in a chat that has all the words. */
+/** A chat with something that has all the words: what was said, if any of that has them, or else the newest. */
 export const Hit = Schema.Struct({
   threadId: ThreadId,
   itemId: ItemId,
@@ -12,8 +12,13 @@ export const Hit = Schema.Struct({
   snippet: Schema.String,
   /** In milliseconds. Null for what is older than the search itself. */
   at: Schema.NullOr(Schema.Number),
+  /** How many others there are in the chat. */
+  more: Schema.Number,
 })
 export type Hit = typeof Hit.Type
+/** Newest first. `cut` when there may be others. */
+export const Hits = Schema.Struct({ hits: Schema.Array(Hit), cut: Schema.Boolean })
+export type Hits = typeof Hits.Type
 
 /** Which chats need the user, keeping the list tidy, and finding things in it. */
 export const AttentionRpc = RpcGroup.make(
@@ -21,8 +26,7 @@ export const AttentionRpc = RpcGroup.make(
   Rpc.make('Look', { payload: { threadIds: Schema.Array(ThreadId) }, error: Rejected }),
   Rpc.make('PinThread', { payload: { threadId: ThreadId, on: Schema.Boolean }, error: Rejected }),
   Rpc.make('ArchiveThread', { payload: { threadId: ThreadId, on: Schema.Boolean }, error: Rejected }),
-  /** Newest first. */
-  Rpc.make('SearchChats', { payload: { query: Schema.String }, success: Schema.Array(Hit) }),
+  Rpc.make('SearchChats', { payload: { query: Schema.String }, success: Hits }),
   Rpc.make('WatchPreferences', { success: Preferences, stream: true }),
   Rpc.make('SetPreferences', { payload: { changes: PreferenceChanges } }),
 )

@@ -53,7 +53,12 @@ const Found = Schema.Struct({
   itemId: ItemId,
   at: Schema.NullOr(Schema.Number),
   text: Schema.String,
+  more: Schema.Number,
 })
+/** How many chats a search lists. */
+const LISTED = 50
+/** How many matches a search looks at, the newest: grouping them holds up everything else. 5,000 of 10 KB take 0.05 s. */
+const LOOKED_AT = 5_000
 const Setting = Schema.Struct({ key: Schema.String, value: Schema.String })
 
 const decodeTotals = Schema.decodeUnknownEffect(Schema.Array(TokenUse))
@@ -322,8 +327,13 @@ export class Store extends Context.Service<
       },
       report: Extract<ProviderEvent, { _tag: 'TokensUsed' }>,
     ) => Effect.Effect<void>
-    /** The newest items that contain every one of the words, of which at least one needs three letters. */
-    readonly search: (words: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<typeof Found.Type>>
+    /**
+     * The chats with an item that contains every one of the words, of which at least one needs three letters. The one
+     * with the newest such item is first. `cut` when there may be others.
+     */
+    readonly search: (
+      words: ReadonlyArray<string>,
+    ) => Effect.Effect<{ readonly found: ReadonlyArray<typeof Found.Type>; readonly cut: boolean }>
     readonly settings: Effect.Effect<ReadonlyArray<typeof Setting.Type>>
     readonly saveSetting: (key: string, value: string) => Effect.Effect<void>
   }
@@ -462,15 +472,39 @@ export class Store extends Context.Service<
         ),
         search: (words) => {
           const [long, short] = [words.filter(isLong), words.filter((word) => !isLong(word))]
-          if (long.length === 0) return Effect.succeed([])
+          if (long.length === 0) return Effect.succeed({ found: [], cut: false })
           const all = long.map((word) => `"${word.replaceAll('"', '""')}"`).join(' ')
-          return sql`SELECT items.threadId, items.id AS itemId, items.at, item_texts.text
-            FROM item_search JOIN items ON items.seq = item_search.rowid JOIN item_texts ON item_texts.seq = items.seq
-            WHERE ${sql.and([
-              sql`item_search MATCH ${all}`,
-              ...short.map((word) => sql`instr(lower(item_texts.text), lower(${word})) > 0`),
-            ])}
-            ORDER BY item_search.rowid DESC LIMIT 50`.pipe(Effect.flatMap(decodeFound), Effect.orDie)
+          const matches = sql`SELECT rowid AS seq FROM item_search
+            WHERE item_search MATCH ${all} ORDER BY rowid DESC LIMIT ${LOOKED_AT}`
+          const narrowed =
+            short.length === 0
+              ? sql`SELECT seq FROM matches`
+              : sql`SELECT seq FROM matches JOIN item_texts USING (seq)
+                  WHERE ${sql.and(short.map((word) => sql`instr(lower(text), lower(${word})) > 0`))}`
+          return Effect.gen(function* () {
+            // What an item is, and its text, are only read for the chats that are listed: both are inside its JSON.
+            const found = yield* decodeFound(
+              yield* sql`WITH
+                matches AS MATERIALIZED (${matches}),
+                hits AS MATERIALIZED (SELECT seq, threadId FROM (${narrowed}) JOIN items USING (seq)),
+                chats AS MATERIALIZED (
+                  SELECT threadId, max(seq) AS newest, count(*) - 1 AS more FROM hits
+                  GROUP BY threadId ORDER BY newest DESC LIMIT ${LISTED + 1}
+                ),
+                shown AS MATERIALIZED (
+                  SELECT newest, more, coalesce(
+                    max(CASE WHEN json ->> '$.content._tag' IN ('UserMessage', 'AgentMessage', 'Proposal') THEN seq END),
+                    newest
+                  ) AS seq
+                  FROM chats JOIN hits USING (threadId) JOIN items USING (seq) GROUP BY chats.threadId
+                )
+                SELECT items.threadId, items.id AS itemId, items.at, item_texts.text, more
+                FROM shown JOIN items USING (seq) JOIN item_texts USING (seq) ORDER BY newest DESC`,
+            )
+            if (found.length > LISTED) return { found: found.slice(0, LISTED), cut: true }
+            const [looked] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM (${matches})`
+            return { found, cut: looked?.count === LOOKED_AT }
+          }).pipe(Effect.orDie)
         },
         settings: sql`SELECT key, value FROM settings`.pipe(Effect.flatMap(decodeSettings), Effect.orDie),
         saveSetting: (key, value) =>

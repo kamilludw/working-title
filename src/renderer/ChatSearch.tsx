@@ -2,7 +2,7 @@ import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useRef, useState } from 'react'
 import type { ItemId, ThreadId } from '../shared/domain.ts'
-import type { Hit } from '../shared/rpc/attention.ts'
+import type { Hits } from '../shared/rpc/attention.ts'
 import { searchAtom, workspaceAtom } from './backend.ts'
 import { Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -49,33 +49,36 @@ export const ChatSearch = (props: {
   const result = useAtomValue(searchAtom(query))
   const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(typing.current), [])
-  const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
+  const { projects, threads } = AsyncResult.isSuccess(workspace) ? workspace.value : { projects: [], threads: [] }
   /** Of the search before, until the next has found something, or the list would flash with every letter. */
-  const last = useRef<ReadonlyArray<Hit> | null>(null)
+  const last = useRef<Hits | null>(null)
   if (AsyncResult.isSuccess(result) && isLongEnough(query)) last.current = result.value
-  const hits = isLongEnough(query) && !AsyncResult.isFailure(result) ? last.current : null
+  const list = isLongEnough(query) && !AsyncResult.isFailure(result) ? last.current : null
   const note = !isLongEnough(query)
     ? 'Type at least three letters.'
     : AsyncResult.isFailure(result)
       ? 'The search failed.'
-      : hits === null
+      : list === null
         ? 'Searching…'
-        : null
+        : list.cut
+          ? 'Only the newest are listed. Add a word to narrow it.'
+          : null
   const found = AsyncResult.isSuccess(result) || AsyncResult.isFailure(result)
   return (
     <Palette
       label="Search all chats"
       placeholder="Search all chats"
       choicesFor={() =>
-        (hits ?? []).flatMap(({ at, itemId, snippet, threadId }) => {
+        (list?.hits ?? []).flatMap(({ at, itemId, more, snippet, threadId }) => {
           const thread = threads.find(({ id }) => id === threadId)
           if (!thread) return []
           return {
             id: `${threadId}/${itemId}`,
             title: thread.title,
+            detail: projects.find(({ id }) => id === thread.projectId)?.name,
             icon: <ProviderIcon provider={thread.provider} />,
             below: <Marked query={query} text={snippet} />,
-            aside: at === null ? undefined : when(at),
+            aside: [more > 0 && `+${more}`, at !== null && when(at)].filter(Boolean).join(' · '),
             run: () => props.onOpen(threadId, itemId),
           }
         })

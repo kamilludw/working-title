@@ -15,9 +15,10 @@ export const attentionHandlers = Effect.gen(function* () {
     ArchiveThread: ({ threadId, on }) => threads.archive(threadId, on),
     SearchChats: ({ query }) => {
       const words = wordsIn(query)
-      return Effect.map(store.search(words), (found) =>
-        found.map(({ text, ...hit }) => ({ ...hit, snippet: snippetOf(text, words) })),
-      )
+      return Effect.map(store.search(words), ({ cut, found }) => ({
+        hits: found.map(({ text, ...hit }) => ({ ...hit, snippet: snippetOf(text, words) })),
+        cut,
+      }))
     },
     WatchPreferences: () => preferences.changes,
     SetPreferences: ({ changes }) => preferences.set(changes),
