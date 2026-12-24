@@ -24,7 +24,7 @@ import { startHandlers } from '../src/backend/start/handlers.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { worktreeHandlers } from '../src/backend/worktrees/handlers.ts'
 import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
-import { AccountId, type Thread, type ThreadId, UNSET } from '../src/shared/domain.ts'
+import { AccountId, PROVIDER_NAMES, type Thread, type ThreadId, UNSET } from '../src/shared/domain.ts'
 
 const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
 
@@ -304,25 +304,29 @@ describe('asking both', () => {
       const { all, answered, pairs, plain, shop, start, threads } = yield* setup
       mkdirSync(join(shop, 'app'))
       const refusal = 'Both agents would change the same folder. Choose Ask first or Plan first'
-      for (const [folder, message] of [
-        [plain, `${refusal}.`],
-        [join(shop, 'app'), `${refusal}, or add the repo’s top folder as the project.`],
+      for (const [folder, instead] of [
+        [plain, '.'],
+        [join(shop, 'app'), ', or add the repo’s top folder as the project.'],
       ] as const) {
         const { id: projectId } = yield* threads.addProject(folder)
         const { id: one } = yield* threads.createThread(projectId)
         const before = (yield* all).length
         const ask = start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
         yield* threads.setPermission(one, 'edit')
-        assert.strictEqual((yield* Effect.flip(ask)).message, message)
+        assert.strictEqual((yield* Effect.flip(ask)).message, `${refusal}${instead}`)
         assert.lengthOf(yield* all, before)
 
         yield* threads.setPlanning(one, true)
         yield* ask
         const other = (yield* pairs).find((pair) => pair.one === one)?.other ?? one
         yield* Effect.all([answered(one), answered(other)])
-        yield* threads.setPermission(one, 'ask')
         yield* threads.setPlanning(other, false)
-        assert.strictEqual((yield* Effect.flip(ask)).message, message)
+        const { provider } = yield* threads.findThread(other)
+        const inOther = ` in the chat with ${PROVIDER_NAMES[provider]}`
+        assert.strictEqual((yield* Effect.flip(ask)).message, `${refusal}${inOther}${instead}`)
+        yield* threads.setPlanning(one, false)
+        assert.strictEqual((yield* Effect.flip(ask)).message, `${refusal} in both chats${instead}`)
+        yield* threads.setPermission(one, 'ask')
         yield* threads.setPermission(other, 'ask')
         yield* ask
       }

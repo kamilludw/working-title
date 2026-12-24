@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { Effect, Fiber, Option, Schema, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { isActive, type ProjectId, type Provider, type Thread, type ThreadId, UNSET } from '../../shared/domain.ts'
+import {
+  isActive,
+  PROVIDER_NAMES,
+  type ProjectId,
+  type Provider,
+  type Thread,
+  type ThreadId,
+  UNSET,
+} from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { Pair, StartRpc, Template, TemplateId } from '../../shared/rpc/start.ts'
 import { nameFrom } from '../../shared/rpc.ts'
@@ -79,14 +87,23 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
 
   /** For chats in one folder: two agents that change it without asking undo each other's work. */
   const requireAsking = Effect.fnUntraced(function* (folder: string, chats: ReadonlyArray<Thread>) {
-    if (chats.every(({ permission, planning }) => planning || permission === 'ask')) return
+    const free = chats.filter(({ permission, planning }) => !planning && permission !== 'ask')
+    const [first] = free
+    if (!first) return
+    // The user sees the settings of one chat only.
+    const where =
+      chats.length === 1
+        ? ''
+        : free.length > 1
+          ? ' in both chats'
+          : ` in the chat with ${PROVIDER_NAMES[first.provider]}`
     const repo = yield* findRoot(folder).pipe(
       Effect.provideService(Exec, exec),
       Effect.orElseSucceed(() => null),
     )
     const instead = repo !== null && repo.prefix !== '' ? ', or add the repo’s top folder as the project' : ''
     return yield* new Rejected({
-      message: `Both agents would change the same folder. Choose Ask first or Plan first${instead}.`,
+      message: `Both agents would change the same folder. Choose Ask first or Plan first${where}${instead}.`,
     })
   })
 

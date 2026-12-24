@@ -109,7 +109,7 @@ test('a new project starts with a chat, one that has chats with its page', async
   await pickFolder(dir, true)
   await expect(page.getByLabel('Message')).toBeFocused()
   await expect(row('New chat')).toHaveCount(1)
-  await expect(page.getByRole('button', { name: 'New chat in' })).toHaveAttribute('title', 'New chat ⌘N')
+  await expect(page.getByRole('button', { name: 'New chat in' })).toHaveAttribute('title', 'New chat')
   await expect(page.getByRole('button', { name: 'Open the folder of' })).toHaveAttribute('title', 'Open the folder')
   await pickFolder(dir, true)
   await expect(page.getByRole('main').getByRole('region', { name: basename(dir) })).toBeVisible()
