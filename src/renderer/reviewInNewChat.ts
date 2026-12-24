@@ -5,7 +5,7 @@ import { askToReview } from '../shared/asks.ts'
 import type { ProjectId } from '../shared/domain.ts'
 import { useCall } from './call.ts'
 import { chosenPullRequestAtom } from './pullRequestAtoms.ts'
-import { draftsAtom, openedAtom, panelAtom, placeOf, wideAtom } from './ui.ts'
+import { draftsAtom, openedAtom, panelAtom, placeOf, revealAtom } from './ui.ts'
 
 /** Opens a chat in a worktree of a pull request, with that next to it and a request for a review that the user can send. */
 export const useReviewInNewChat = (projectId: ProjectId) => {
@@ -24,7 +24,7 @@ export const useReviewInNewChat = (projectId: ProjectId) => {
             // Its worktree, and with it the branch, takes a while.
             registry.set(chosenPullRequestAtom(placeOf(projectId, id)), number)
             registry.set(panelAtom, 'pullRequest')
-            registry.set(wideAtom, false)
+            registry.set(revealAtom, undefined)
             registry.set(openedAtom, id)
           }),
         ),

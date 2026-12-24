@@ -9,7 +9,7 @@ import { Backend } from '../backend.ts'
 import { useCall } from '../call.ts'
 import { readImage } from '../imageFile.ts'
 import { withMore } from '../pullRequests.ts'
-import { draftAtom, draftImagesAtom, panelAtom, saved, terminalTallAtom, wideAtom } from '../ui.ts'
+import { draftAtom, draftImagesAtom, panelAtom, revealAtom, saved, terminalTallAtom } from '../ui.ts'
 
 /** Where a place's preview was last. Null when it never showed anything. */
 export const addressAtom = Atom.family(({ projectId, threadId }: Place) =>
@@ -80,11 +80,11 @@ export const useRestarts = (servers: ReadonlyArray<Server> | null, address: stri
 export const useAddToChat = (threadId: ThreadId) => {
   const setDraft = useAtomSet(draftAtom(threadId))
   const setImages = useAtomSet(draftImagesAtom(threadId))
-  const setWide = useAtomSet(wideAtom)
+  const reveal = useAtomSet(revealAtom)
   const call = useCall()
   return async ({ image, text }: { readonly text: string; readonly image: Uint8Array<ArrayBuffer> | null }) => {
     if (text !== '') setDraft((draft) => withMore(draft, text))
-    setWide(false)
+    reveal(undefined)
     if (image === null) return
     const base64 = await readImage(new File([image], 'preview.png', { type: 'image/png' }))
     await call((client) =>

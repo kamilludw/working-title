@@ -127,15 +127,16 @@ export const IconButton = ({
   icon,
   label,
   filled = false,
+  className = '',
   ...button
 }: { readonly icon: IconName; readonly label: string; readonly filled?: boolean } & Omit<
   ComponentProps<'button'>,
-  'children' | 'className'
+  'children'
 >) => (
   <button
     type="button"
     aria-label={label}
-    className={`shrink-0 rounded p-1.5 text-muted disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-line aria-pressed:text-text ${icon === 'trash' ? 'hover:text-bad' : 'hover:text-text'}`}
+    className={`shrink-0 rounded p-1.5 text-muted disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-line aria-pressed:text-text ${icon === 'trash' ? 'hover:text-bad' : 'hover:text-text'} ${className}`}
     {...button}
   >
     <Icon name={icon} className={filled ? 'fill-current' : ''} />

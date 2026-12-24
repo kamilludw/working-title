@@ -37,6 +37,14 @@ export const terminalTallAtom = Atom.writable(
   (get) => get(tallForAtom) !== null && get(tallForAtom) === get(openedAtom),
   (context, tall: boolean) => context.set(tallForAtom, tall ? context.get(openedAtom) : null),
 )
+/** Shows the thread where a panel hides it: one that fills the window or, on a narrow one, any. */
+export const revealAtom = Atom.writable(
+  () => null,
+  (context, _: undefined) => {
+    context.set(wideAtom, false)
+    if (window.matchMedia('(width < 1100px)').matches) context.set(panelAtom, null)
+  },
+)
 export const sidebarAtom = saved('sidebar', true)
 
 /** An unsent message, kept while other threads are open. */
