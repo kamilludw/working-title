@@ -214,6 +214,15 @@ describe('what Codex says about a failed turn', () => {
   })
 })
 
+it('ends the turn also when Codex says how in a way that can’t be read', () => {
+  const failed = { threadId: 't', turn: { id: '1', status: 'failed', error: { text: 'new' } } }
+  for (const params of [failed, { threadId: 't' }])
+    assert.deepEqual(translateNotification('turn/completed', params), {
+      _tag: 'TurnEnded',
+      failure: { reason: 'The turn ended, but Hearthside could not read how.' },
+    })
+})
+
 describe('limits', () => {
   it('that are reached: the one over last, those of a model only without a general one', () => {
     const [first, last] = [limit(100, { period: '5 hours', resetsAt: 1 }), limit(100, { resetsAt: 2 })]

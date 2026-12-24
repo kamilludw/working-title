@@ -179,14 +179,17 @@ export const translateNotification = (
     case 'turn/started':
       return { _tag: 'TurnStarted' }
     case 'turn/completed':
-      return when(TurnCompleted, params, ({ turn: { error, status } }) => {
-        if (status !== 'failed') return { _tag: 'TurnEnded', failure: null }
-        const obstacle = obstacleOf(error?.codexErrorInfo)
-        return {
-          _tag: 'TurnEnded',
-          failure: { reason: error?.message ?? 'The turn failed.', ...(obstacle && { obstacle }) },
-        }
-      })
+      return (
+        when(TurnCompleted, params, ({ turn: { error, status } }) => {
+          if (status !== 'failed') return { _tag: 'TurnEnded', failure: null }
+          const obstacle = obstacleOf(error?.codexErrorInfo)
+          return {
+            _tag: 'TurnEnded',
+            failure: { reason: error?.message ?? 'The turn failed.', ...(obstacle && { obstacle }) },
+          }
+          // Skipped, it would leave the chat working for ever.
+        }) ?? { _tag: 'TurnEnded', failure: { reason: 'The turn ended, but Hearthside could not read how.' } }
+      )
     case 'item/started':
     case 'item/completed':
       return when(ItemEvent, params, ({ item, turnId }) => {

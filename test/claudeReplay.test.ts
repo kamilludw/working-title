@@ -265,6 +265,20 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('goes on past messages it can’t read, and says so once', () =>
+    Effect.gen(function* () {
+      const { launcher, say } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      yield* session.sendTurn('hi', UNSET, [])
+      const answer = { type: 'assistant', uuid: 'a', parent_tool_use_id: null }
+      say(running, system('init'), { ...answer, message: {} })
+      say({ ...answer, message: { content: [{ type: 'text', text: 'Hello' }] } }, idle)
+      yield* settle
+      assert.deepStrictEqual(summary(events), ['TurnStarted', 'Notice', 'AgentMessage completed Hello', 'TurnEnded ok'])
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('gives the reason when Claude dies while starting', () =>
     Effect.gen(function* () {
       const { crash, launcher } = scripted({}, 'initialize')

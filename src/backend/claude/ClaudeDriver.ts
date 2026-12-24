@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { type Options, type PermissionResult, query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk/core'
+import {
+  type Options,
+  type PermissionResult,
+  query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk/core'
 import { Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, type ContextUse, isRefusal, UNSET } from '../../shared/domain.ts'
@@ -42,6 +48,8 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 const TIMERS = /^(CronCreate|ScheduleWakeup)\b/
 const setsTimer = (event: ProviderEvent) =>
   event._tag === 'ItemUpdated' && event.item.content._tag === 'Tool' && TIMERS.test(event.item.content.name)
+
+const UNREADABLE = 'Some of what Claude said is missing here: this version of Hearthside can’t read it.'
 
 /** Opens one conversation, which has a Claude process of its own. */
 export const openSession = Effect.fnUntraced(function* (
@@ -145,12 +153,23 @@ export const openSession = Effect.fnUntraced(function* (
       Effect.ignore,
     )
 
+  let isGapTold = false
+  /** Claude changes under us. One message in a new shape must not cost the rest, least of all the end of the turn. */
+  const receive = (message: SDKMessage) =>
+    Effect.try({ try: () => conversation.receive(message).map(withParts), catch: (error) => error }).pipe(
+      Effect.catch((error) => {
+        const gap = isGapTold ? [] : [{ _tag: 'Notice', text: UNREADABLE } as const]
+        isGapTold = true
+        return Effect.as(Effect.logWarning('skipped a message from Claude', error), gap)
+      }),
+    )
+
   yield* Stream.fromAsyncIterable(claude, failed).pipe(
     Stream.runForEach((message) =>
       Effect.gen(function* () {
         // The old ones don't fit into what is left.
         if (message.type === 'system' && message.subtype === 'compact_boundary') parts = undefined
-        const received = conversation.receive(message).map(withParts)
+        const received: ReadonlyArray<ProviderEvent> = yield* receive(message)
         hasTimer ||= received.some(setsTimer)
         emit(received)
         const told = received.findLast((event) => event._tag === 'ContextUsed')
