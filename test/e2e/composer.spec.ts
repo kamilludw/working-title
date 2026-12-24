@@ -245,12 +245,13 @@ test('read what the agent did', async ({ hearthside }) => {
   await expect(log.locator('.text-good', { hasText: '+  cents / 100' })).toBeVisible()
   await expect(log.locator('.text-bad', { hasText: '-  cents / 10' })).toBeVisible()
 
-  // Once in the transcript, and once above the message box for as long as the turn runs.
+  // Above the message box for as long as the turn runs, and in the transcript after that.
   const plans = page.getByText('2 of 3:')
-  await expect(plans).toHaveCount(2)
-  await plans.last().click()
+  await expect(plans).toHaveCount(1)
+  await plans.click()
   await expect(page.getByRole('listitem').filter({ hasText: 'Run the tests' }).last()).toBeVisible()
   await button(hearthside, 'Stop').click()
+  await expect(log.getByText('2 of 3:')).toBeVisible()
   await expect(plans).toHaveCount(1)
 
   await page.keyboard.press('Meta+f')

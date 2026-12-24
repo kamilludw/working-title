@@ -1,7 +1,7 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type Account,
   type Answer,
@@ -193,6 +193,16 @@ export const ThreadView = ({
   const items = transcript?.items ?? []
   // After a switch it is no longer about this account.
   const obstacle = !active && thread.providerThreadOf === thread.account ? obstacleIn(items) : null
+  const isPlanAbove =
+    active && steps?.status === 'running' && steps.content._tag === 'Plan' && steps.content.steps.length > 0
+  const isLimitTold = obstacle?._tag === 'Limit' && obstacle.resetsAt !== null
+  /** What is said outside the transcript for now. */
+  const elsewhere = isPlanAbove
+    ? steps
+    : isLimitTold
+      ? items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
+      : undefined
+  const told = useMemo(() => items.filter((item) => item !== elsewhere), [transcript, elsewhere])
   /** The button that had the focus is gone then. */
   const thenFocus = async (going: Promise<boolean>) => {
     if (await going) input.current?.focus()
@@ -249,7 +259,7 @@ export const ThreadView = ({
       <Transcript
         controls={controls}
         threadId={threadId}
-        items={items}
+        items={told}
         working={active}
         onFound={() => input.current?.focus()}
       >
@@ -278,7 +288,7 @@ export const ThreadView = ({
           </p>
         )}
       </Transcript>
-      {active && steps?.status === 'running' && steps.content._tag === 'Plan' && steps.content.steps.length > 0 && (
+      {isPlanAbove && steps.content._tag === 'Plan' && (
         <div className="mx-auto w-full max-w-3xl px-5 pb-2">
           <PlanView steps={steps.content.steps} />
         </div>
