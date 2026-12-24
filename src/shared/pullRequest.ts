@@ -79,7 +79,12 @@ export const PullRequest = Schema.Struct({
   canUpdate: Schema.Boolean,
   review: Schema.NullOr(Schema.Literals(['approved', 'changesRequested', 'required'])),
   reviewers: Schema.Array(
-    Schema.Struct({ name: Schema.String, state: Schema.Literals(['requested', ...Verdict.literals]) }),
+    Schema.Struct({
+      name: Schema.String,
+      state: Schema.Literals(['requested', ...Verdict.literals]),
+      /** Whether it is a person other than the user whose last word was no approval. */
+      canAskAgain: Schema.Boolean,
+    }),
   ),
   labels: Schema.Array(Schema.String),
   checks: Schema.Array(Check),
@@ -123,6 +128,8 @@ export const PullRequestAction = Schema.Union([
   Schema.TaggedStruct('CancelAutoMerge', {}),
   Schema.TaggedStruct('Reply', { reviewThread: Schema.String, body: Schema.String }),
   Schema.TaggedStruct('Resolve', { reviewThread: Schema.String }),
+  /** Requests another review of somebody who gave one. */
+  Schema.TaggedStruct('AskAgain', { reviewer: Schema.String }),
   /** The failed jobs of these runs. */
   Schema.TaggedStruct('RunAgain', { runs: Schema.Array(Schema.Int) }),
 ])

@@ -35,7 +35,9 @@ const BUSY: Partial<GitHubState> = {
       mergeStateStatus: 'BLOCKED',
       viewerCanEnableAutoMerge: true,
       reviewDecision: 'CHANGES_REQUESTED',
-      latestOpinionatedReviews: { nodes: [{ author: { login: 'ben' }, state: 'CHANGES_REQUESTED' }] },
+      latestOpinionatedReviews: {
+        nodes: [{ author: { __typename: 'User', login: 'ben' }, state: 'CHANGES_REQUESTED' }],
+      },
       labels: { nodes: [{ name: 'shop' }, { name: 'needs-docs' }] },
       commits: checksOf([
         checkRun('unit', 'FAILURE'),
@@ -169,6 +171,17 @@ test('hand failing checks and review comments to the agent', async ({ gitHub, he
   await expect(panel.getByText('Merges by itself when ready')).toBeVisible()
   await panel.getByRole('button', { name: 'Don’t merge by itself' }).click()
   await expect(panel.getByRole('button', { name: 'Merge when ready…' })).toBeVisible()
+})
+
+test('ask a reviewer to look again', async ({ gitHub, hearthside }) => {
+  gitHub.set(BUSY)
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByText('ben wants changes')).toBeVisible()
+  await panel.getByRole('button', { name: 'Ask ben again' }).click()
+  await expect(panel.getByText('ben asked')).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Ask ben again' })).toBeHidden()
+  expect(gitHub.changes()).toHaveLength(1)
 })
 
 test('find a pull request and look at it from another branch', async ({ gitHub, hearthside }) => {

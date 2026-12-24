@@ -204,6 +204,11 @@ export const makeGitHub = () => {
       }
       case 'Resolve':
         return yield* graphql(Q.Resolved)(repo, Q.RESOLVE, { thread: action.reviewThread }, { cwd })
+      case 'AskAgain': {
+        const path = `repos/${repo.owner}/${repo.name}/pulls/${number}/requested_reviewers`
+        const input = JSON.stringify({ reviewers: [action.reviewer] })
+        return yield* gh(['api', `--hostname=${repo.host}`, '--method=POST', path, '--input', '-'], { cwd, input })
+      }
       case 'RunAgain':
         return yield* Effect.forEach(new Set(action.runs), (run) =>
           gh(['run', 'rerun', `${run}`, '--failed', repoArg(repo)], { cwd }),

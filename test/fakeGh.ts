@@ -149,7 +149,16 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
     return state.failedLog === null
       ? refuse('run 1 is still in progress; logs will be available when it is complete')
       : say(state.failedLog)
-  else if (command !== 'api graphql') return say(state.jobLog)
+  else if (args.includes('--method=POST')) {
+    const number = args
+      .find((arg) => arg.endsWith('/requested_reviewers'))
+      ?.split('/')
+      .at(-2)
+    for (const login of JSON.parse(input).reviewers)
+      state.pullRequests
+        .find((one: { number: number }) => `${one.number}` === number)
+        .reviewRequests.nodes.push({ requestedReviewer: { login } })
+  } else if (command !== 'api graphql') return say(state.jobLog)
   else {
     const { query, variables } = JSON.parse(input)
     const repository = {
@@ -256,7 +265,7 @@ export class FakeGh {
     return this.calls().filter(({ args, input }) =>
       args.includes('graphql')
         ? input.includes('mutation')
-        : !['repo', 'api'].includes(args[0] ?? '') && args[1] !== 'view',
+        : args.includes('--method=POST') || (!['repo', 'api'].includes(args[0] ?? '') && args[1] !== 'view'),
     )
   }
 }

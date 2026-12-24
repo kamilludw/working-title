@@ -27,7 +27,7 @@ const PULL_REQUEST = `fragment All on PullRequest {
   reviewRequests(first: 20) { nodes { requestedReviewer {
     ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name }
   } } }
-  latestOpinionatedReviews(first: 20) { nodes { author { login } state } }
+  latestOpinionatedReviews(first: 20) { nodes { author { __typename login } viewerDidAuthor state } }
   reviews(last: 50) { nodes { id author { __typename login } authorAssociation viewerDidAuthor body state submittedAt } }
   labels(first: 20) { nodes { name } }
   comments(last: 50) { totalCount nodes { id author { __typename login } authorAssociation viewerDidAuthor body createdAt isMinimized } }
@@ -199,7 +199,9 @@ const RawPullRequest = Struct({
       }),
     ),
   ),
-  latestOpinionatedReviews: NullOr(nodes(Struct({ author: Author, state: Text }))),
+  latestOpinionatedReviews: NullOr(
+    nodes(Struct({ author: Written.fields.author, viewerDidAuthor: Written.fields.viewerDidAuthor, state: Text })),
+  ),
   reviews: NullOr(nodes(Struct({ ...Written.fields, state: Text, submittedAt: NullOr(Text) }))),
   labels: NullOr(nodes(Struct({ name: Text }))),
   comments: Struct({
@@ -397,15 +399,24 @@ const VERDICT: Readonly<Record<string, 'approved' | 'changesRequested'>> = {
 }
 
 const reviewersOf = (raw: RawPullRequest): PullRequest['reviewers'] => {
-  const reviewers = new Map<string, PullRequest['reviewers'][number]['state']>()
+  type Reviewer = PullRequest['reviewers'][number]
+  const reviewers = new Map<string, Reviewer>()
+  const answered = (
+    { author, viewerDidAuthor }: Pick<typeof Written.Type, 'author' | 'viewerDidAuthor'>,
+    state: Reviewer['state'],
+  ) => {
+    const canAskAgain = state !== 'approved' && author?.__typename === 'User' && !viewerDidAuthor
+    reviewers.set(nameOf(author), { name: nameOf(author), state, canAskAgain })
+  }
   // The author's answers are reviews too.
-  for (const { author, state } of present(raw.reviews))
-    if (state === 'COMMENTED' && nameOf(author) !== nameOf(raw.author)) reviewers.set(nameOf(author), 'commented')
-  for (const { author, state } of present(raw.latestOpinionatedReviews))
-    reviewers.set(nameOf(author), VERDICT[state] ?? 'commented')
-  for (const { requestedReviewer } of present(raw.reviewRequests))
-    if (requestedReviewer) reviewers.set(requestedReviewer.login ?? requestedReviewer.name ?? 'a team', 'requested')
-  return [...reviewers].map(([name, state]) => ({ name, state }))
+  for (const review of present(raw.reviews))
+    if (review.state === 'COMMENTED' && nameOf(review.author) !== nameOf(raw.author)) answered(review, 'commented')
+  for (const review of present(raw.latestOpinionatedReviews)) answered(review, VERDICT[review.state] ?? 'commented')
+  for (const { requestedReviewer } of present(raw.reviewRequests)) {
+    const name = requestedReviewer?.login ?? requestedReviewer?.name ?? 'a team'
+    if (requestedReviewer) reviewers.set(name, { name, state: 'requested', canAskAgain: false })
+  }
+  return [...reviewers.values()]
 }
 
 const stateOf = ({ isDraft, state }: Pick<RawPullRequest, 'isDraft' | 'state'>): PullRequest['state'] =>

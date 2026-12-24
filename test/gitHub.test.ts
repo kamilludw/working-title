@@ -290,7 +290,9 @@ describe('the pull request of a branch', () => {
               commits: checksOf([checkRun('unit', 'FAILURE')], 'next'),
               reviewThreads: { nodes: [reviewThread(), reviewThread({ id: 'PRRT_2', isResolved: true })] },
               reviewRequests: { nodes: [{ requestedReviewer: { name: 'Platform' } }, { requestedReviewer: null }] },
-              latestOpinionatedReviews: { nodes: [{ author: { login: 'ben' }, state: 'CHANGES_REQUESTED' }] },
+              latestOpinionatedReviews: {
+                nodes: [{ author: { __typename: 'User', login: 'ben' }, state: 'CHANGES_REQUESTED' }],
+              },
               reviews: {
                 nodes: [
                   { id: 'R', author: null, body: 'Nearly.', state: 'COMMENTED', submittedAt: '2026-12-23T13:00:00Z' },
@@ -323,9 +325,9 @@ describe('the pull request of a branch', () => {
           [['PRRT_1', 'src/basket.ts', 3, ' const items = []\n-return items\n+return items.slice(0, -1)']],
         )
         assert.deepStrictEqual(it.reviewers, [
-          { name: 'ghost', state: 'commented' },
-          { name: 'ben', state: 'changesRequested' },
-          { name: 'Platform', state: 'requested' },
+          { name: 'ghost', state: 'commented', canAskAgain: false },
+          { name: 'ben', state: 'changesRequested', canAskAgain: true },
+          { name: 'Platform', state: 'requested', canAskAgain: false },
         ])
         assert.deepStrictEqual(
           it.comments.map(({ author, body, verdict }) => [author, body, verdict]),
@@ -377,6 +379,50 @@ describe('the pull request of a branch', () => {
         const then = yield* gitHub.read(folder, 12)
         assert(then._tag === 'Found')
         assert.deepStrictEqual(then.pullRequest.threads, [])
+      }),
+    ),
+  )
+
+  it.live('asks a reviewer to look again, but only somebody else who has not approved', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        const by = (login: string, state: string, changes = {}) => ({
+          ...{ id: login, author: { __typename: 'User', login }, body: '', state, submittedAt: '2026-12-23T13:00:00Z' },
+          ...changes,
+        })
+        gh.set({
+          pullRequests: [
+            rawPullRequest({
+              reviews: {
+                nodes: [
+                  by('cat', 'COMMENTED'),
+                  by('lint', 'COMMENTED', { author: { __typename: 'Bot', login: 'lint' } }),
+                  by('me', 'COMMENTED', { viewerDidAuthor: true }),
+                ],
+              },
+              latestOpinionatedReviews: { nodes: [by('ben', 'CHANGES_REQUESTED'), by('dan', 'APPROVED')] },
+            }),
+          ],
+        })
+        const reviewers = Effect.gen(function* () {
+          const found = yield* gitHub.read(folder, 12)
+          return found._tag === 'Found' ? found.pullRequest.reviewers : []
+        })
+        const askable = Effect.map(reviewers, (all) => all.flatMap((one) => (one.canAskAgain ? [one.name] : [])))
+        assert.deepStrictEqual(yield* askable, ['cat', 'ben'])
+        yield* gitHub.change(folder, 12, { _tag: 'AskAgain', reviewer: 'ben' })
+        assert.deepStrictEqual(gh.changes(), [
+          {
+            args: [
+              ...['api', '--hostname=github.com', '--method=POST'],
+              ...['repos/acme/shop/pulls/12/requested_reviewers', '--input', '-'],
+            ],
+            input: '{"reviewers":["ben"]}',
+          },
+        ])
+        assert.deepStrictEqual(yield* askable, ['cat'])
+        assert.strictEqual((yield* reviewers).find(({ name }) => name === 'ben')?.state, 'requested')
       }),
     ),
   )

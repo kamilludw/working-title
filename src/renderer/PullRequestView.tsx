@@ -415,15 +415,26 @@ export const PullRequestView = (props: {
           <TicketLink projectId={place.projectId} texts={[pullRequest.head, pullRequest.title]} />
         </p>
         {(pullRequest.review !== null || pullRequest.reviewers.length > 0) && (
-          <p className="flex flex-wrap gap-x-3 text-xs text-muted">
+          <p data-keep className="flex flex-wrap gap-x-3 text-xs text-muted">
             {pullRequest.review !== null && (
               <span className={pullRequest.review === 'changesRequested' ? 'text-bad' : 'text-text'}>
                 {REVIEW[pullRequest.review]}
               </span>
             )}
-            {pullRequest.reviewers.map(({ name, state }) => (
+            {pullRequest.reviewers.map(({ canAskAgain, name, state }) => (
               <span key={name}>
                 {name} {REVIEWER[state]}
+                {canAskAgain && canUpdate && isOpen && (
+                  <button
+                    type="button"
+                    aria-label={`Ask ${name} again`}
+                    className="ml-1.5 text-accent disabled:opacity-50"
+                    disabled={busy}
+                    onClick={() => act({ _tag: 'AskAgain', reviewer: name })}
+                  >
+                    Ask again
+                  </button>
+                )}
               </span>
             ))}
           </p>
