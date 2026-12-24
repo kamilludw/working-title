@@ -10,6 +10,7 @@ import type { Terminal } from '../shared/rpc/terminal.ts'
 import { Exec } from './Exec.ts'
 import { problemOf, tryGh } from './github/gh.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
+import { installedServers } from './language/known.ts'
 import { CLAUDE, type Cli, CODEX, lookFor } from './locate.ts'
 import { Threads } from './Threads.ts'
 
@@ -86,11 +87,12 @@ export const healthHandlers = Effect.fnUntraced(function* (
     Effect.flatMap(login, (env) => readInstalled(cli, env)).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     )
+  const servers = installedServers().pipe(Effect.provideService(Exec, exec), Effect.provideService(LoginEnv, login))
 
   return HealthRpc.of({
     ReadHealth: Effect.fnUntraced(function* () {
-      const [claude, codex, git, gh] = yield* Effect.all(
-        [installed(CLAUDE), installed(CODEX), installed(GIT), installed(GH)],
+      const [claude, codex, git, gh, languages] = yield* Effect.all(
+        [installed(CLAUDE), installed(CODEX), installed(GIT), installed(GH), servers],
         { concurrency: 'unbounded' },
       )
       const open = Option.getOrElse(yield* Stream.runHead(terminals), () => [])
@@ -104,6 +106,7 @@ export const healthHandlers = Effect.fnUntraced(function* (
         git,
         gh,
         gitHub: gh._tag === 'Found' ? yield* Effect.provideService(readGitHub, Exec, exec) : null,
+        languages,
         shell: tilde((yield* login).SHELL ?? '/bin/zsh'),
         ...(yield* Effect.promise(() => readSizes(dataDir))),
         running: {

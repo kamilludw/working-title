@@ -19,6 +19,10 @@ export const Health = Schema.Struct({
   gh: Installed,
   /** `unknown` when GitHub didn't say. Null without `gh`. */
   gitHub: Schema.NullOr(Schema.Literals(['signedIn', 'signedOut', 'unknown'])),
+  /** On the user's PATH. Null when there is none, and then `wanted` is the command to install. */
+  languages: Schema.Array(
+    Schema.Struct({ name: Schema.String, server: Schema.NullOr(Schema.String), wanted: Schema.String }),
+  ),
   shell: Schema.String,
   /** In bytes. */
   database: Schema.Number,

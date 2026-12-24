@@ -1,5 +1,6 @@
 import { constants } from 'node:fs'
 import { access, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { delimiter, dirname, extname, join } from 'node:path'
 import { Effect } from 'effect'
 import { Exec } from '../Exec.ts'
@@ -26,6 +27,14 @@ const LANGUAGES: Readonly<Record<string, string>> = {
   '.tfvars': 'terraform-vars',
   '.kt': 'kotlin',
   '.kts': 'kotlin',
+}
+/** Those whose server is seldom a project's own, with a file name that has it. */
+const INSTALLED: Readonly<Record<string, string>> = {
+  Python: 'a.py',
+  Go: 'a.go',
+  Rust: 'a.rs',
+  Terraform: 'a.tf',
+  Kotlin: 'a.kt',
 }
 export const languageOf = (path: string) => LANGUAGES[extname(path).toLowerCase()] ?? null
 
@@ -166,4 +175,22 @@ export const findServers = Effect.fn('language.find')(function* (
     }
   }
   return found
+})
+
+/** What the user has installed for each language, and what the app looks for. */
+export const installedServers = Effect.fn('language.installed')(function* () {
+  return yield* Effect.forEach(
+    Object.entries(INSTALLED),
+    ([name, file]) =>
+      Effect.map(
+        findServers(homedir(), file, () => false),
+        (found) => ({
+          name,
+          server: found[0]?.name ?? null,
+          wanted:
+            KNOWN.find(({ languages }) => languages.includes(languageOf(file) ?? ''))?.candidates[0]?.command ?? '',
+        }),
+      ),
+    { concurrency: 'unbounded' },
+  )
 })

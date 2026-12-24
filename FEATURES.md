@@ -128,7 +128,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Back and forward | ⌘[ and ⌘] through the chats and projects you had open | Return to where you were | In the editor they indent, as in every editor |
 | Quick ask | A small window over any app: Enter asks in the background, ⌘Enter opens the chat, Escape keeps the draft. From the menu bar, or a shortcut chosen in Settings → General | Ask without leaving what you do | The shortcut is off at first, as it works in every app |
 | Open at login | A switch in Settings → General | There after a restart, for schedules too | macOS keeps the setting |
-| Health | Settings → Health: versions, agents, git, GitHub sign-in, sizes and what runs, with what to do. Copy report | Find out what is wrong | The report has no names, addresses or home folder |
+| Health | Settings → Health: versions, agents, git, GitHub sign-in, language servers, sizes and what runs, with what to do. Copy report | Find out what is wrong | The report has no names, addresses or home folder |
 | Log | What went wrong in the background, in a file of at most 1 MB and the one before it. Show log in Finder | Look into a crash later | Kinds of errors and places in the code, not messages, file contents or tokens |
 | Restart after a crash | When the background process stops, the window says so and offers Restart. With the window closed it starts again by itself. A chat that was working says that it was cut off, and is unread | Never a dead page | What stopped with it should not go unnoticed; schedules should go on |
 | First run | One page with whether each agent is signed in, Add project and New scratch chat | Know what is missing before the first chat | |
