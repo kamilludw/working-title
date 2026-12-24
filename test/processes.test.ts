@@ -18,7 +18,6 @@ import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Context, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
-import { watchChildren } from '../src/backend/claude/leftRunning.ts'
 import { makeLauncher } from '../src/backend/claude/process.ts'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
@@ -95,31 +94,6 @@ describe('agent processes', () => {
       Effect.retry({ schedule: Schedule.spaced('20 millis') }),
       Effect.timeout('3 seconds'),
     )
-
-  it.live('knows what an agent left running apart from what it had from the start', () =>
-    Effect.gen(function* () {
-      const binary = script(
-        'claude',
-        `sleep 300 & echo $$ > "$0.pid"
-while [ ! -e "$0.go" ]; do sleep 0.05; done
-sleep 301 & echo $! > "$0.command"; wait`,
-      )
-      const { launcher } = yield* launch(binary)
-      yield* started(binary)
-      yield* Effect.sleep('100 millis')
-      const leftRunning = yield* watchChildren(launcher.children)
-      writeFileSync(`${binary}.go`, '')
-      const command = yield* Effect.suspend(() =>
-        existsSync(`${binary}.command`) ? Effect.succeed(readFileSync(`${binary}.command`, 'utf8')) : Effect.fail('no'),
-      ).pipe(Effect.retry({ schedule: Schedule.spaced('20 millis') }), Effect.timeout('3 seconds'))
-      assert.isTrue(yield* leftRunning)
-      process.kill(Number(command))
-      yield* leftRunning.pipe(
-        Effect.repeat({ schedule: Schedule.spaced('20 millis'), while: (left) => left }),
-        Effect.timeout('3 seconds'),
-      )
-    }).pipe(Effect.scoped, Effect.provide(processes())),
-  )
 
   it.live('closing a session lets Claude stop its own commands', () =>
     Effect.gen(function* () {

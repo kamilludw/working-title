@@ -119,6 +119,20 @@ describe('changes', () => {
       assert.strictEqual(((yield* readChanges(join(root, 'new'), null, 'uncommitted')) as Repository).prefix, 'new/')
     }))
 
+  test('come with the message of the right commit, also when that was made meanwhile', ({ git, read, root }) =>
+    Effect.gen(function* () {
+      // Git runs this in the middle of `git status`.
+      const hook = join(root, '.git/meanwhile')
+      const commit = 'git update-ref HEAD $(git commit-tree -p HEAD -m Second "HEAD^{tree}")'
+      writeFileSync(hook, `#!/bin/sh\nsleep 0.3\n${commit}\nexit 1\n`)
+      chmodSync(hook, 0o755)
+      git('config', 'core.fsmonitor', hook)
+      const { commit: seen, message } = yield* read()
+      git('config', 'core.fsmonitor', 'false')
+      assert.strictEqual(message, git('log', '-1', '--format=%B', seen ?? '').trim())
+      assert.strictEqual(message, 'Second')
+    }))
+
   test('work outside a repo, before the first commit and on a loose commit', ({
     folder,
     git,

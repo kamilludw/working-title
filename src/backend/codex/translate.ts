@@ -10,6 +10,7 @@ import {
 } from '../../shared/domain.ts'
 import type { ProviderEvent } from '../Driver.ts'
 import type { Incoming, Reply } from './AppServer.ts'
+import { bare } from './command.ts'
 
 // Codex adds fields, item types and enum values almost weekly. These schemas name only what we use, and anything that
 // does not match is skipped instead of failing the turn.
@@ -85,7 +86,7 @@ const contentOf = (item: CodexItem): ItemContent => {
     case 'reasoning':
       return { _tag: 'Reasoning', text: item.summary.join('\n\n') }
     case 'commandExecution':
-      return { _tag: 'Command', command: item.command, output: item.aggregatedOutput ?? '' }
+      return { _tag: 'Command', command: bare(item.command), output: item.aggregatedOutput ?? '' }
     case 'fileChange':
       return {
         _tag: 'FileChange',

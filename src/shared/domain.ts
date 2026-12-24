@@ -146,6 +146,10 @@ export type Worktree = typeof Worktree.Type
 export const Place = Schema.Struct({ projectId: ProjectId, threadId: Schema.NullOr(ThreadId) })
 export type Place = typeof Place.Type
 
+/** What an agent left running while it goes on, or has finished: a dev server, for example. */
+export const BackgroundTask = Schema.Struct({ id: Schema.String, name: Schema.String })
+export type BackgroundTask = typeof BackgroundTask.Type
+
 /** A thread's title until its first message or the user gives it one. */
 export const NEW_THREAD = 'New thread'
 
@@ -191,6 +195,8 @@ export const Thread = Schema.Struct({
   /** When it finished, in milliseconds, if the user hasn't looked since. */
   unread: Schema.NullOr(Schema.Number),
   state: ThreadState,
+  /** It ends with the agent. */
+  background: Schema.Array(BackgroundTask),
 })
 export type Thread = typeof Thread.Type
 

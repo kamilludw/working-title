@@ -184,6 +184,23 @@ describe('Claude items', () => {
     expect(diff('a\n', '')).toBe('-a')
     expect(diff('a\r\n\r\nb', 'c')).toBe('-a\n-\n-b\n+c')
   })
+  it('tells what runs in the background, without what the transcript has already', () => {
+    const task = (task_id: string, task_type: string, more = {}) => ({
+      task_id,
+      task_type,
+      description: task_id,
+      ...more,
+    })
+    const tasks = [
+      task('dev server', 'local_bash'),
+      task('helper', 'local_agent'),
+      task('spec', 'local_workflow'),
+      task('watcher', 'local_bash', { ambient: true }),
+    ]
+    expect(feed(message({ type: 'system', subtype: 'background_tasks_changed', tasks }))).toEqual([
+      { _tag: 'BackgroundChanged', tasks: [{ id: 'dev server', name: 'dev server' }] },
+    ])
+  })
   it('keeps a background subagent running until its report arrives', () => {
     const agent = items(
       feed(

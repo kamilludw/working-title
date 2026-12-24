@@ -168,16 +168,10 @@ export const readChanges = Effect.fnUntraced(function* (
   const at = yield* findRoot(folder)
   if (at === null) return { _tag: 'NoRepository' } satisfies Changes
   const { prefix, root } = at
-  const [status, compared, message] = yield* Effect.all(
-    [
-      readStatus(root),
-      findBase(root, base),
-      // Fails before the first commit.
-      Effect.map(tryGit(['log', '-1', '--format=%B'], { cwd: root }), ({ stdout }) => stdout.trim()),
-    ],
-    { concurrency: 'unbounded' },
-  )
+  const [status, compared] = yield* Effect.all([readStatus(root), findBase(root, base)], { concurrency: 'unbounded' })
   const { branch, commit, conflicted, untracked, upstream } = status
+  // Of that very commit: there may be another by now.
+  const message = commit === null ? '' : (yield* git(['log', '-1', '--format=%B', commit], { cwd: root })).trim()
 
   const conflicts = new Set(conflicted)
   const group = Effect.fnUntraced(function* (comparison: Comparison) {

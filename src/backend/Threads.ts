@@ -169,6 +169,8 @@ export class Threads extends Context.Service<
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
     /** Sends the first queued message. The others follow. */
     readonly sendQueued: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /** Ends something the agent has running in the background. */
+    readonly stopTask: (id: ThreadId, task: string) => Effect.Effect<void, Rejected>
     readonly interrupt: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly respond: (id: ThreadId, approval: ApprovalId, answer: Answer) => Effect.Effect<void, Rejected>
     readonly usage: (account: AccountId) => Effect.Effect<ReadonlyArray<UsageLimit>, Rejected>
@@ -224,6 +226,7 @@ export class Threads extends Context.Service<
         threads: (yield* store.threads).map(({ providerThreadId: _, memorySeen: __, ...row }) => ({
           ...row,
           state: { _tag: 'Idle' },
+          background: [],
         })),
       })
 
@@ -395,6 +398,8 @@ export class Threads extends Context.Service<
             yield* saveRow(thread, { context })
             return yield* patchThread(thread.row.id, { context })
           }
+          case 'BackgroundChanged':
+            return yield* patchThread(thread.row.id, { background: event.tasks })
           case 'ApprovalRequested':
             yield* emit(thread, { _tag: 'ApprovalAdded', approval: event.approval })
             return yield* refreshRunning(thread)
@@ -409,7 +414,11 @@ export class Threads extends Context.Service<
       const drop = (thread: Live) => {
         const { session } = thread
         thread.session = null
-        return session ? Effect.asVoid(Effect.forkIn(Scope.close(session.scope, Exit.void), scope)) : Effect.void
+        if (!session) return Effect.void
+        return Effect.andThen(
+          patchThread(thread.row.id, { background: [] }),
+          Effect.forkIn(Scope.close(session.scope, Exit.void), scope),
+        )
       }
 
       const stopIdle = Effect.fnUntraced(function* (thread: Live) {
@@ -463,6 +472,7 @@ export class Threads extends Context.Service<
             Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
           )
         thread.session = { api, scope: sessionScope, grants }
+        yield* patchThread(thread.row.id, { background: [] })
         /** Not after the user picked another agent. */
         const isCurrent = () => thread.session?.api === api
 
@@ -478,7 +488,10 @@ export class Threads extends Context.Service<
           Effect.andThen(
             Effect.suspend(() => {
               if (isCurrent()) thread.session = null
-              return Effect.forkIn(Scope.close(sessionScope, Exit.void), scope)
+              return Effect.andThen(
+                thread.session ? Effect.void : patchThread(thread.row.id, { background: [] }),
+                Effect.forkIn(Scope.close(sessionScope, Exit.void), scope),
+              )
             }),
           ),
           Effect.forkIn(sessionScope),
@@ -736,7 +749,7 @@ export class Threads extends Context.Service<
             unread: null,
           }
           yield* store.saveThread({ ...row, providerThreadId: null, memorySeen: null })
-          const thread: Thread = { ...row, state: { _tag: 'Idle' } }
+          const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -792,7 +805,7 @@ export class Threads extends Context.Service<
           yield* store.saveThread(fork)
           yield* store.saveItems(fork.id, transcript.items.slice(0, index).map(interruptIfRunning))
           const { memorySeen: _, providerThreadId: __, ...shown } = fork
-          const thread: Thread = { ...shown, state: { _tag: 'Idle' } }
+          const thread: Thread = { ...shown, state: { _tag: 'Idle' }, background: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -1048,6 +1061,12 @@ export class Threads extends Context.Service<
 
         sendQueued: Effect.fn('Threads.sendQueued')(function* (id) {
           yield* sendFirst(yield* open(id))
+        }),
+
+        stopTask: Effect.fn('Threads.stopTask')(function* (id, task) {
+          const { session } = yield* open(id)
+          if (session)
+            yield* session.api.stopTask(task).pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
         }),
 
         interrupt: Effect.fn('Threads.interrupt')(function* (id) {

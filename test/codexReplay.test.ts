@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Fiber, Queue, Scope, Stream } from 'effect'
+import { Effect, Exit, Fiber, Option, Queue, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
 import { openSession } from '../src/backend/codex/CodexDriver.ts'
@@ -593,11 +593,23 @@ describe('Codex edge cases', () => {
   it.effect('is needed while Codex has a command in the background, or does not say', () =>
     Effect.gen(function* () {
       let answer: unknown = { data: [], nextCursor: null }
-      const { server } = yield* scripted({ ...signedIn, 'thread/backgroundTerminals/list': () => answer })
+      const { requests, server } = yield* scripted({ ...signedIn, 'thread/backgroundTerminals/list': () => answer })
       const session = yield* openSession(server, PARAMS, null, [])
       assert.isFalse(yield* session.isNeeded)
-      answer = { data: [{ command: 'pnpm dev' }], nextCursor: null }
+      answer = { data: [{ processId: '7', command: "/bin/zsh -lc 'pnpm dev'" }], nextCursor: null }
       assert.isTrue(yield* session.isNeeded)
+      const changes = yield* Effect.forkChild(Stream.runHead(session.events))
+      yield* settle
+      yield* TestClock.adjust('5 seconds')
+      assert.deepStrictEqual(Option.getOrNull(yield* Fiber.join(changes)), {
+        _tag: 'BackgroundChanged',
+        tasks: [{ id: '7', name: 'pnpm dev' }],
+      })
+      yield* session.stopTask('7')
+      assert.deepStrictEqual(requests('thread/backgroundTerminals/terminate')[0]?.params, {
+        threadId: 't',
+        processId: '7',
+      })
       answer = new Error('unknown method')
       assert.isTrue(yield* session.isNeeded)
     }),

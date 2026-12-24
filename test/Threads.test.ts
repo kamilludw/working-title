@@ -127,6 +127,7 @@ const setup = Effect.gen(function* () {
               sentWith.push(settings)
             }),
           interrupt: Effect.sync(() => void calls.push('interrupt')),
+          stopTask: (task) => Effect.sync(() => void calls.push(`stop ${task}`)),
           isNeeded: Effect.sync(() => leftRunning.is),
           respond: (id, answer) => Effect.sync(() => void calls.push(`respond ${id} ${JSON.stringify(answer)}`)),
         }

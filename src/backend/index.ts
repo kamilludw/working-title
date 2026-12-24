@@ -100,6 +100,7 @@ const handlers = BackendRpc.toLayer(
       SetGrant: ({ grant, on }) => threads.setGrant(grant, on),
       SendTurn: ({ threadId, message, when }) => threads.queueMessage(threadId, message, when),
       UnqueueMessage: ({ threadId, id }) => threads.unqueueMessage(threadId, id),
+      StopTask: ({ threadId, id }) => threads.stopTask(threadId, id),
       SendQueued: ({ threadId }) => threads.sendQueued(threadId),
       // Finding the thread first keeps anything else out of the paths.
       AddImage: ({ threadId, base64 }) => Effect.andThen(threads.findThread(threadId), images.add(threadId, base64)),

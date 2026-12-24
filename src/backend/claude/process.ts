@@ -12,7 +12,6 @@ export interface Launcher {
   /** Call after `spawn`, which the SDK runs synchronously. */
   readonly track: Effect.Effect<void>
   readonly kill: Effect.Effect<void>
-  readonly children: Effect.Effect<ReadonlySet<number> | null>
   /** The last thing Claude printed to its error output. */
   readonly lastError: () => string
 }
@@ -56,7 +55,6 @@ export const makeLauncher = Effect.gen(function* () {
       child?.pid === undefined ? Effect.void : Effect.provideService(processes.track(child.pid), Scope.Scope, scope),
     ),
     kill,
-    children: Effect.suspend(() => (child?.pid === undefined ? Effect.succeed(null) : processes.childrenOf(child.pid))),
     lastError: () => lastError,
   } satisfies Launcher
 })

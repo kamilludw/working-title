@@ -4,6 +4,7 @@ import type {
   Answer,
   Approval,
   ApprovalId,
+  BackgroundTask,
   Catalog,
   ContextUse,
   Grant,
@@ -28,6 +29,8 @@ export type ProviderEvent =
   | { readonly _tag: 'ApprovalRequested'; readonly approval: Approval }
   | { readonly _tag: 'ApprovalResolved'; readonly id: ApprovalId }
   | { readonly _tag: 'ContextUsed'; readonly context: ContextUse | null }
+  /** Everything the agent has running in the background now. */
+  | { readonly _tag: 'BackgroundChanged'; readonly tasks: ReadonlyArray<BackgroundTask> }
   | { readonly _tag: 'Notice'; readonly text: string }
 
 export interface Session {
@@ -48,6 +51,7 @@ export interface Session {
   /** Stops the turn. If the provider accepted a turn but has not started it yet, stops it as soon as it starts. */
   readonly interrupt: Effect.Effect<void, ProviderError>
   readonly respond: (id: ApprovalId, answer: Answer) => Effect.Effect<void, ProviderError>
+  readonly stopTask: (id: string) => Effect.Effect<void, ProviderError>
   /** Whether something would be lost with the session between two turns: a command or a timer the agent left running. */
   readonly isNeeded: Effect.Effect<boolean>
 }

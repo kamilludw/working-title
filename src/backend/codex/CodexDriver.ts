@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { Context, Effect, RcMap, Schema, Stream } from 'effect'
+import { Context, Effect, RcMap, Schedule, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
@@ -11,6 +11,7 @@ import { CODEX, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import * as AppServer from './AppServer.ts'
+import { bare } from './command.ts'
 import { introFor, type ThreadParams, threadParams, translateServers } from './config.ts'
 import { catalogOf, type Runtime } from './localModels.ts'
 import { listModels, turnSettings } from './models.ts'
@@ -25,7 +26,9 @@ const ThreadStarted = Schema.Struct({
   model: Schema.String,
   reasoningEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
-const BackgroundTerminals = Schema.Struct({ data: Schema.Array(Schema.Unknown) })
+const BackgroundTerminals = Schema.Struct({
+  data: Schema.Array(Schema.Struct({ processId: Schema.String, command: Schema.String })),
+})
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String }) })
 const isTurn = Schema.is(Turn)
 
@@ -139,6 +142,17 @@ export const openSession = Effect.fnUntraced(function* (
     }).pipe(Effect.ignore),
   )
 
+  const background = server
+    .request('thread/backgroundTerminals/list', { threadId: thread.id }, BackgroundTerminals)
+    .pipe(Effect.map(({ data }) => data.map(({ command, processId }) => ({ id: processId, name: bare(command) }))))
+  // Codex doesn't say when it changes. An older one doesn't know the question.
+  const backgroundChanges = Stream.fromSchedule(Schedule.spaced('5 seconds')).pipe(
+    Stream.mapEffect(() => background),
+    Stream.changesWith((before, now) => JSON.stringify(before) === JSON.stringify(now)),
+    Stream.map((tasks): ProviderEvent => ({ _tag: 'BackgroundChanged', tasks })),
+    Stream.catchTag('ProviderError', () => Stream.empty),
+  )
+
   return {
     providerThreadId: thread.id,
     events: Stream.fromIterable([...notices, ...clashes].map((text): ProviderEvent => ({ _tag: 'Notice', text }))).pipe(
@@ -146,6 +160,7 @@ export const openSession = Effect.fnUntraced(function* (
         incoming.pipe(
           Stream.mapEffect(translate),
           Stream.filter((event) => event !== null),
+          Stream.merge(backgroundChanges, { haltStrategy: 'left' }),
         ),
       ),
     ),
@@ -188,9 +203,12 @@ export const openSession = Effect.fnUntraced(function* (
         asks.delete(id)
         return server.reply(waiting.requestId, waiting.ask.answer(answer))
       }),
-    // Not by looking at its processes: it starts helpers of its own at any time.
-    isNeeded: server.request('thread/backgroundTerminals/list', { threadId: thread.id }, BackgroundTerminals).pipe(
-      Effect.map(({ data }) => data.length > 0),
+    stopTask: (processId) =>
+      Effect.asVoid(
+        server.request('thread/backgroundTerminals/terminate', { threadId: thread.id, processId }, Schema.Unknown),
+      ),
+    isNeeded: background.pipe(
+      Effect.map((tasks) => tasks.length > 0),
       Effect.orElseSucceed(() => true),
     ),
   } satisfies Session

@@ -8,6 +8,16 @@ const box = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true }
 const button = ({ page }: Hearthside, name: string) => page.getByRole('button', { name, exact: true })
 const queue = ({ page }: Hearthside) => page.getByRole('list', { name: 'Queue' }).getByRole('listitem')
 
+test('see what an agent left running, and stop it', async ({ hearthside }) => {
+  await hearthside.send('serve')
+  const running = hearthside.page.getByRole('list', { name: 'Running in the background' })
+  await expect(running).toContainText('pnpm dev')
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await running.getByRole('button', { name: 'Stop pnpm dev' }).click()
+  await expect(running).toBeHidden()
+})
+
 test('queue messages while the agent works, and change or drop them', async ({ hearthside }) => {
   const message = box(hearthside)
   await hearthside.send('slow start')

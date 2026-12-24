@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { bare } from '../src/backend/codex/command.ts'
 import { introFor, threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
 import { handOver } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
@@ -27,6 +28,25 @@ describe('versions', () => {
   it('accepts the build inside ChatGPT.app', () => {
     expect(parseVersion('codex-cli 0.171.0-alpha.13\n')).toBe(CODEX.minimum)
     expect(parseVersion('command not found')).toBeNull()
+  })
+})
+
+describe('commands of Codex', () => {
+  it('are shown without the shell around them', () => {
+    expect(bare("/bin/zsh -lc 'cat a.txt'")).toBe('cat a.txt')
+    expect(bare('bash -c pwd')).toBe('pwd')
+    expect(bare(`/bin/zsh -lc "echo 'a' \\"\\$HOME\\""`)).toBe(`echo 'a' "$HOME"`)
+    expect(bare("/bin/zsh -lc 'a\nb'")).toBe('a\nb')
+  })
+  it('stay as they are when that is all there is to see', () => {
+    for (const command of [
+      'pnpm dev',
+      'zsh -lc a b',
+      `/bin/zsh -lc 'a' 'b'`,
+      `/bin/zsh -lc 'a'"'"'b'`,
+      'zsh script.sh',
+    ])
+      expect(bare(command)).toBe(command)
   })
 })
 

@@ -14,6 +14,7 @@ import {
   type Answer,
   type Approval,
   ApprovalId,
+  type BackgroundTask,
   type Item,
   type ItemContent,
   ItemId,
@@ -148,6 +149,7 @@ export const makeConversation = (
   let planId: string | null = null
   /** Background subagents and workflows that are still working. */
   const reporting = new Set<string>()
+  let background: ReadonlyArray<BackgroundTask> = []
   /** The text or thinking block that is streaming now. Finished blocks arrive without their index. */
   let block: { readonly id: ItemId; readonly tag: 'AgentMessage' | 'Reasoning' } | null = null
   let messageId = ''
@@ -307,6 +309,14 @@ export const makeConversation = (
         )
           reporting.add(message.tool_use_id)
         return []
+      case 'background_tasks_changed':
+        // Subagents and workflows are in the transcript, and the turn goes on until they are done.
+        background = message.tasks.flatMap(({ ambient, description, task_id, task_type }) =>
+          ambient || task_type === 'local_agent' || task_type === 'local_workflow'
+            ? []
+            : [{ id: task_id, name: description }],
+        )
+        return [{ _tag: 'BackgroundChanged', tasks: background }]
       case 'task_notification': {
         const id = message.tool_use_id
         const tool = id === undefined ? undefined : tools.get(id)
@@ -357,6 +367,7 @@ export const makeConversation = (
     /** Changes when the user clears the conversation. */
     sessionId: () => sessionId,
     isOpen: () => open,
+    hasBackground: () => background.length > 0,
     receive,
     /** So that a declined tool isn't shown as failed. */
     declined: (id: ApprovalId) => void declined.add(id),

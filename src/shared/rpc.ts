@@ -78,6 +78,7 @@ export const BackendRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('UnqueueMessage', { payload: { threadId: ThreadId, id: QueuedId }, error: Rejected }),
+  Rpc.make('StopTask', { payload: { threadId: ThreadId, id: Schema.String }, error: Rejected }),
   /** Sends the first one that waits. The others follow when its turn ends. */
   Rpc.make('SendQueued', { payload: { threadId: ThreadId }, error: Rejected }),
   /** Keeps an image for as long as the thread exists. */

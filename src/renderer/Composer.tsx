@@ -14,7 +14,7 @@ import { ticketIn } from '../shared/ticket.ts'
 import type { Call } from './backend.ts'
 import { CompletionMenu } from './CompletionMenu.tsx'
 import { errorAtom } from './call.ts'
-import { IconButton } from './Icon.tsx'
+import { Icon, IconButton } from './Icon.tsx'
 import { readImage } from './imageFile.ts'
 import { markedIn, withTemplates } from './matching.ts'
 import { mentionAt, mentionFile } from './mentions.ts'
@@ -61,7 +61,7 @@ export const Composer = (props: {
   readonly onPlanning: (planning: boolean) => void
 }) => {
   const { active, call, input, onAskBoth, thread } = props
-  const { id: threadId, projectId, provider, queue } = thread
+  const { background, id: threadId, projectId, provider, queue } = thread
   const preparing = useAtomValue(makingAtom(threadId))
   const making = preparing !== null
   const project = useAtomValue(openedProjectAtom)
@@ -239,6 +239,25 @@ export const Composer = (props: {
   }
   return (
     <div className="mx-auto w-full max-w-3xl px-5 pb-2">
+      {background.length > 0 && (
+        <ul aria-label="Running in the background" className="mb-2 rounded-lg border border-line text-xs">
+          {background.map(({ id, name }) => (
+            <li key={id} className="flex items-center gap-2 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line">
+              <Icon name="terminal" className="shrink-0 text-muted" />
+              <span className="flex-1 truncate" title={name}>
+                {name}
+              </span>
+              <button
+                type="button"
+                className="rounded px-2 py-1 text-muted hover:bg-panel hover:text-text"
+                onClick={() => void call((client) => client('StopTask', { threadId, id }))}
+              >
+                Stop<span className="sr-only"> {name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {queue.length > 0 && (
         <QueuedMessages
           queue={queue}

@@ -15,7 +15,6 @@ import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import { askClaude } from './ask.ts'
 import { queryOptions, resolveServers } from './config.ts'
-import { watchChildren } from './leftRunning.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
@@ -26,7 +25,7 @@ import { readUsage } from './usage.ts'
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** Tools that make Claude start a turn by itself later, which it only does while it runs. */
-const TIMERS = /^(CronCreate|ScheduleWakeup|Monitor)\b/
+const TIMERS = /^(CronCreate|ScheduleWakeup)\b/
 const setsTimer = (event: ProviderEvent) =>
   event._tag === 'ItemUpdated' && event.item.content._tag === 'Tool' && TIMERS.test(event.item.content.name)
 
@@ -122,7 +121,6 @@ export const openSession = Effect.fnUntraced(function* (
     }),
   )
   yield* requireSignIn(account)
-  const leftRunning = yield* watchChildren(launcher.children)
 
   return {
     get providerThreadId() {
@@ -189,7 +187,8 @@ export const openSession = Effect.fnUntraced(function* (
         if (answer === 'decline') conversation.declined(id)
         emit([{ _tag: 'ApprovalResolved', id }])
       }),
-    isNeeded: Effect.suspend(() => (hasTimer ? Effect.succeed(true) : leftRunning)),
+    stopTask: (id) => Effect.tryPromise({ try: () => claude.stopTask(id), catch: failed }),
+    isNeeded: Effect.sync(() => hasTimer || conversation.hasBackground()),
   } satisfies Session
 })
 
