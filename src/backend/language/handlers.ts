@@ -1,0 +1,535 @@
+import { realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join, relative, sep } from 'node:path'
+import { Effect, Fiber, FiberSet, Queue, Stream } from 'effect'
+import type { Place } from '../../shared/domain.ts'
+import { applyChanges, changedLines, linesWith, partsAt, toChanges } from '../../shared/edits.ts'
+import { Rejected } from '../../shared/rejected.ts'
+import type { SearchMatch } from '../../shared/rpc/files.ts'
+import type { Completions, DocumentState, FileEdits, Position, Range } from '../../shared/rpc/language.ts'
+import type { Exec } from '../Exec.ts'
+import { readContent, saveText } from '../files/files.ts'
+import { toWrite } from '../files/paths.ts'
+import { Watcher } from '../files/Watcher.ts'
+import { LoginEnv } from '../LoginEnv.ts'
+import { Threads } from '../Threads.ts'
+import { bestOf } from './completions.ts'
+import { type FoundServer, findServers, languageOf } from './known.ts'
+import * as protocol from './protocol.ts'
+import { type FileEvent, type LanguageServer, startServer } from './server.ts'
+
+/** They can take gigabytes each. More only run while all of them have open files. */
+const MAX_RUNNING = 4
+/** How long one stays without an open file, in milliseconds. */
+const IDLE = 5 * 60_000
+const MAX_REFERENCES = 2_000
+const MAX_FIXES = 20
+/** How long a server may take to hear of a change on disk, in milliseconds. */
+const NEWS_DELAY = 300
+
+interface Running {
+  readonly key: string
+  readonly root: string
+  readonly server: LanguageServer
+  readonly stop: () => void
+  users: number
+  lastUsed: number
+  idle: NodeJS.Timeout | null
+}
+interface Document {
+  readonly root: string
+  readonly file: string
+  readonly language: string
+  readonly listeners: Set<() => void>
+  servers: ReadonlyArray<Running>
+  version: number
+  text: string | null
+  /** The list that was asked for last. */
+  completions: { readonly id: number; readonly items: ReadonlyArray<{ server: LanguageServer; raw: unknown }> }
+}
+
+type At = { readonly place: Place; readonly path: string }
+type Where = At & { readonly position: Position }
+
+const uriIn = (root: string, file: string) => protocol.uriOf(join(root, file))
+const isPackage = (path: string) => path.split(sep).includes('node_modules')
+const overlaps = (a: Range, b: Range) => {
+  const isBefore = (one: Position, other: Position) =>
+    one.line < other.line || (one.line === other.line && one.character < other.character)
+  return !isBefore(a.end, b.start) && !isBefore(b.end, a.start)
+}
+
+const eventFor = async (root: string, file: string): Promise<ReadonlyArray<FileEvent>> => {
+  const info = await stat(join(root, file)).catch(() => null)
+  if (info === null) return [{ file, kind: 'deleted' }]
+  // Tools often write a new file in place of the old one, so say both: which it was can't be told.
+  const isNew = Date.now() - info.birthtimeMs < 5_000
+  return isNew
+    ? [
+        { file, kind: 'created' },
+        { file, kind: 'changed' },
+      ]
+    : [{ file, kind: 'changed' }]
+}
+
+const tryTo = <A>(run: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: run,
+    catch: (error) => (error instanceof Rejected ? error : new Rejected({ message: (error as Error).message })),
+  })
+
+/** The text of a file on disk, null when it has none. */
+const textAt = async (root: string, file: string) => {
+  const content = await readContent(root, file)
+  return content._tag === 'Text' ? content : null
+}
+
+/** Writes all files, or none when one can't be changed as it should. */
+export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, askedAt: number) => {
+  const planned = await Promise.all(
+    files.map(async ({ edits, path }) => {
+      const { mtimeMs } = await stat(await toWrite(root, path))
+      const content = await textAt(root, path)
+      const changes = content && toChanges(content.text, edits)
+      if (!content || !changes || mtimeMs > askedAt - NEWS_DELAY)
+        throw new Rejected({ message: `${path} has just changed, so nothing was done. Try again.` })
+      return { path, version: content.version, text: applyChanges(content.text, changes), changes }
+    }),
+  )
+  const lines: Array<SearchMatch> = []
+  for (const { changes, path, text, version } of planned) {
+    const result = await saveText(root, path, text, version)
+    if (result._tag !== 'Saved') throw new Rejected({ message: `${path} has just changed, so it was left as it is.` })
+    lines.push(...changedLines(path, text, changes))
+  }
+  return lines
+}
+
+/** Handles `LanguageRpc`. Servers start with the first file they are for, and end with the scope at the latest. */
+export const languageHandlers = Effect.gen(function* () {
+  const threads = yield* Threads
+  const watcher = yield* Watcher
+  const env = yield* LoginEnv
+  const context = yield* Effect.context<Exec | LoginEnv>()
+  const running = new Map<string, Running>()
+  const documents = new Map<string, Document & { users: number }>()
+  const stopping = new Set<Promise<void>>()
+  let nextList = 1
+
+  const stop = (one: Running) => {
+    if (running.get(one.key) === one) running.delete(one.key)
+    if (one.idle) clearTimeout(one.idle)
+    one.stop()
+    const ending = one.server.stop().finally(() => stopping.delete(ending))
+    stopping.add(ending)
+  }
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(() => {
+      for (const one of [...running.values()]) stop(one)
+      return Promise.all(stopping)
+    }),
+  )
+  // Ends before the servers do, so that nothing starts another one then.
+  const run = yield* FiberSet.makeRuntime<never, void, never>()
+
+  const tell = (one: Running) => {
+    for (const { listeners, servers } of documents.values())
+      if (servers.includes(one)) for (const listener of listeners) listener()
+  }
+  /** Ends those that were without a file for longest, until there is room for one more. */
+  const makeRoom = () => {
+    const free = [...running.values()].filter(({ users }) => users === 0).sort((a, b) => a.lastUsed - b.lastUsed)
+    for (const one of free) if (running.size >= MAX_RUNNING) stop(one)
+  }
+  const keyOf = (root: string, program: string) => `${root}\0${program}`
+  /** Kept until it is released. */
+  const obtain = (found: FoundServer, root: string) => {
+    const key = keyOf(root, found.file)
+    const known = running.get(key)
+    if (known) {
+      known.users++
+      if (known.idle) clearTimeout(known.idle)
+      known.idle = null
+      return known
+    }
+    makeRoom()
+    const server = startServer(found, root, env, () => tell(one))
+    const following = run(
+      Effect.scoped(
+        Effect.flatMap(
+          watcher.changes(root),
+          Stream.runForEach((paths) =>
+            Effect.promise(async () => {
+              const files = [...new Set(paths)].filter((path) => path !== '' && !path.split(sep).includes('.git'))
+              const events = await Promise.all(files.map((file) => eventFor(root, file)))
+              if (files.length > 0) server.filesChanged(events.flat())
+            }),
+          ),
+        ),
+      ),
+    )
+    const one: Running = {
+      key,
+      root,
+      server,
+      stop: () => Effect.runFork(Fiber.interrupt(following)),
+      users: 1,
+      lastUsed: Date.now(),
+      idle: null,
+    }
+    running.set(key, one)
+    return one
+  }
+  const release = (one: Running) => {
+    one.users--
+    one.lastUsed = Date.now()
+    if (one.users > 0 || running.get(one.key) !== one) return
+    // The next file gives it another chance.
+    if (one.server.state()._tag === 'Failed') return stop(one)
+    one.idle = setTimeout(stop, IDLE, one)
+  }
+
+  const rootOf = (place: Place) => Effect.flatMap(threads.folderOf(place), (folder) => tryTo(() => realpath(folder)))
+  /** Links followed: a server knows a file by one name only. */
+  const fileOf = (root: string, path: string) => tryTo(async () => relative(root, await toWrite(root, path)))
+
+  const textOf = ({ file, language, text, version }: Document) =>
+    text === null ? null : { file, language, version, text }
+  const attach = (document: Document) =>
+    findServers(document.root, document.file, (program) => running.has(keyOf(document.root, program))).pipe(
+      Effect.map((found) => {
+        // Nobody may be left who wants them.
+        if (documents.get(join(document.root, document.file)) !== document) return
+        document.servers = found.map((server) => obtain(server, document.root))
+        const text = textOf(document)
+        if (text) for (const { server } of document.servers) server.sync(text)
+        for (const listener of document.listeners) listener()
+      }),
+      Effect.provideContext(context),
+    )
+  const open = (root: string, file: string, language: string) => {
+    const key = join(root, file)
+    const known = documents.get(key)
+    if (known) {
+      known.users++
+      return known
+    }
+    const document = {
+      ...{ root, file, language, listeners: new Set<() => void>(), servers: [], version: 0, text: null, users: 1 },
+      completions: { id: 0, items: [] },
+    }
+    documents.set(key, document)
+    run(attach(document))
+    return document
+  }
+  const close = (document: Document & { users: number }) => {
+    document.users--
+    const key = join(document.root, document.file)
+    if (document.users > 0) return
+    if (documents.get(key) === document) documents.delete(key)
+    for (const one of document.servers) {
+      one.server.close(document.file)
+      release(one)
+    }
+  }
+
+  const stateOf = ({ file, servers }: Document): DocumentState => {
+    const triggersOf = (method: string) =>
+      servers
+        .flatMap(({ server }) => server.optionsOf(method).triggerCharacters)
+        .flat()
+        .join('')
+    return {
+      servers: servers.map(({ server }) => ({ name: server.name, state: server.state() })),
+      triggers: {
+        completion: triggersOf('textDocument/completion'),
+        signature: triggersOf('textDocument/signatureHelp'),
+      },
+      problems: servers.flatMap(({ server }) =>
+        server.problems(file).map(({ items, version }) => ({ version, items: items.map(({ problem }) => problem) })),
+      ),
+    }
+  }
+
+  const documentAt = Effect.fnUntraced(function* ({ path, place }: At) {
+    const root = yield* rootOf(place)
+    const document = documents.get(join(root, yield* fileOf(root, path)))
+    if (!document || document.text === null)
+      return yield* new Rejected({ message: `${path} is not open, so nothing is known about it.` })
+    return document
+  })
+  /** What the servers that can do this say. Fails only when none of them has an answer. */
+  const ask = (
+    document: Document,
+    method: string,
+    params: (server: LanguageServer) => object,
+    pick: (able: ReadonlyArray<LanguageServer>) => ReadonlyArray<LanguageServer> = (able) => able,
+  ) =>
+    tryTo(async () => {
+      const servers = document.servers.map(({ server }) => server)
+      const ableNow = () => pick(servers.filter((server) => server.supports(method)))
+      // One that takes long to start doesn't hold up the others.
+      if (ableNow().length === 0) await Promise.all(servers.map(({ settled }) => settled))
+      const able = ableNow()
+      const answers = await Promise.allSettled(
+        able.map(async (server) => ({ server, answer: await server.request(method, params(server)) })),
+      )
+      const given = answers.flatMap((one) => (one.status === 'fulfilled' ? [one.value] : []))
+      const failed = answers.find((one) => one.status === 'rejected')
+      if (given.length === 0 && failed) throw new Rejected({ message: (failed.reason as Error).message })
+      return given
+    })
+  const place = ({ file, root }: Document, position: Position) => ({
+    textDocument: { uri: uriIn(root, file) },
+    position,
+  })
+
+  const linesAt = async (
+    document: Document,
+    places: ReadonlyArray<{ readonly uri: string; readonly range: Range }>,
+  ) => {
+    const byFile = Map.groupBy(places.slice(0, MAX_REFERENCES), ({ uri }) => protocol.pathOf(document.root, uri))
+    const found: Array<SearchMatch> = []
+    for (const [file, all] of byFile) {
+      if (file === null || isAbsolute(file)) continue
+      const text =
+        documents.get(join(document.root, file))?.text ??
+        (await textAt(document.root, file).catch(() => null))?.text ??
+        null
+      if (text === null) continue
+      const ranges = all.map(({ range }) => range)
+      found.push(...linesWith(file, text, partsAt(text, ranges)))
+    }
+    return found
+  }
+  return {
+    OpenDocument: ({ path, place }: At) =>
+      Stream.callback<DocumentState, Rejected>(
+        Effect.fnUntraced(function* (queue) {
+          const root = yield* rootOf(place)
+          const file = yield* fileOf(root, path)
+          const language = languageOf(file)
+          if (language === null) return void Queue.endUnsafe(queue)
+          const document = yield* Effect.acquireRelease(
+            Effect.sync(() => open(root, file, language)),
+            (document) => Effect.sync(() => close(document)),
+          )
+          const listener = () => void Queue.offerUnsafe(queue, stateOf(document))
+          yield* Effect.acquireRelease(
+            Effect.sync(() => document.listeners.add(listener)),
+            () => Effect.sync(() => document.listeners.delete(listener)),
+          )
+          listener()
+        }),
+        // Each one says everything.
+        { bufferSize: 1, strategy: 'sliding' },
+      ),
+
+    SyncDocument: Effect.fnUntraced(function* ({ path, place, text }: At & { readonly text: string }) {
+      const root = yield* rootOf(place)
+      const document = documents.get(join(root, yield* fileOf(root, path)))
+      if (!document) return yield* new Rejected({ message: `${path} is not open.` })
+      if (document.text === text) return document.version
+      document.text = text
+      document.version++
+      for (const { server } of document.servers) server.sync({ ...document, text })
+      return document.version
+    }),
+
+    StopLanguageServers: ({ place }: { readonly place: Place }) =>
+      Effect.map(rootOf(place), (root) => {
+        for (const [key, document] of documents) if (document.root === root) documents.delete(key)
+        for (const one of [...running.values()]) if (one.root === root) stop(one)
+      }),
+
+    Hover: Effect.fnUntraced(function* (at: Where) {
+      const document = yield* documentAt(at)
+      const answers = yield* ask(document, 'textDocument/hover', () => place(document, at.position))
+      return answers
+        .map(({ answer }) => protocol.readHover(answer))
+        .filter(Boolean)
+        .join('\n\n')
+    }),
+
+    Complete: Effect.fnUntraced(function* ({
+      position,
+      typed,
+      ...at
+    }: Where & { readonly typed: string | null }): Effect.fn.Return<Completions, Rejected> {
+      const document = yield* documentAt(at)
+      const line = document.text?.split('\n', position.line + 1)[position.line] ?? ''
+      const answers = yield* ask(
+        document,
+        'textDocument/completion',
+        () => ({
+          ...place(document, position),
+          context: typed === null ? { triggerKind: 1 } : { triggerKind: 2, triggerCharacter: typed },
+        }),
+        (able) =>
+          typed === null
+            ? able
+            : able.filter((server) => {
+                const { triggerCharacters } = server.optionsOf('textDocument/completion')
+                return Array.isArray(triggerCharacters) && triggerCharacters.includes(typed)
+              }),
+      )
+      const lists = answers.map(({ answer, server }) => ({ server, ...protocol.readCompletions(answer) }))
+      const all = lists.flatMap(({ items, server }) => items.map((one) => ({ ...one, server })))
+      const { best, cut } = bestOf(all, line.slice(0, position.character))
+      document.completions = { id: nextList++, items: best }
+      return {
+        id: document.completions.id,
+        complete: !cut && lists.every(({ complete }) => complete),
+        items: best.map(({ item }) => protocol.completionOf(item)),
+      }
+    }),
+
+    DescribeCompletion: Effect.fnUntraced(function* ({
+      id,
+      index,
+      ...at
+    }: At & { readonly id: number; readonly index: number }) {
+      const document = yield* documentAt(at)
+      const chosen = document.completions.id === id ? document.completions.items[index] : undefined
+      if (!chosen) return { documentation: '', edits: [] }
+      const { raw, server } = chosen
+      const more = server.optionsOf('textDocument/completion').resolveProvider === true
+      const item = more ? yield* tryTo(() => server.request('completionItem/resolve', raw)) : raw
+      return protocol.describeItem(document.language, item)
+    }),
+
+    SignatureHelp: Effect.fnUntraced(function* (at: Where) {
+      const document = yield* documentAt(at)
+      const answers = yield* ask(document, 'textDocument/signatureHelp', () => place(document, at.position))
+      return answers.map(({ answer }) => protocol.readSignature(answer)).find((signature) => signature !== null) ?? null
+    }),
+
+    FindDefinition: Effect.fnUntraced(function* (at: Where) {
+      const document = yield* documentAt(at)
+      const answers = yield* ask(document, 'textDocument/definition', () => place(document, at.position))
+      return answers
+        .flatMap(({ answer }) => protocol.readLocations(answer))
+        .flatMap((location) => protocol.locationIn(document.root, location) ?? [])
+    }),
+
+    FindReferences: Effect.fnUntraced(function* (at: Where) {
+      const document = yield* documentAt(at)
+      const answers = yield* ask(document, 'textDocument/references', () => ({
+        ...place(document, at.position),
+        context: { includeDeclaration: true },
+      }))
+      const places = answers.flatMap(({ answer }) => protocol.readLocations(answer))
+      return yield* tryTo(() => linesAt(document, places))
+    }),
+
+    ListSymbols: Effect.fnUntraced(function* (at: At) {
+      const document = yield* documentAt(at)
+      const { file, root } = document
+      const answers = yield* ask(document, 'textDocument/documentSymbol', () => ({
+        textDocument: { uri: uriIn(root, file) },
+      }))
+      return answers.flatMap(({ answer }) => protocol.readSymbols(root, file, answer))
+    }),
+
+    FindSymbols: Effect.fnUntraced(function* ({ query, ...at }: At & { readonly query: string }) {
+      const document = yield* documentAt(at)
+      const answers = yield* ask(document, 'workspace/symbol', () => ({ query }))
+      return answers
+        .flatMap(({ answer }) => protocol.readSymbols(document.root, document.file, answer))
+        .filter(({ location }) => !isAbsolute(location.path) && !isPackage(location.path))
+        .slice(0, 200)
+    }),
+
+    RenameSymbol: Effect.fnUntraced(function* ({ name, position, ...at }: Where & { readonly name: string }) {
+      const document = yield* documentAt(at)
+      const { file, root } = document
+      const askedAt = Date.now()
+      const here = place(document, position)
+      const definitions = yield* ask(document, 'textDocument/definition', () => here)
+      const [definition] = definitions.flatMap(({ answer }) => protocol.readLocations(answer))
+      // Where a name is imported, TypeScript would only give it another name in this file. Asked at its definition, it
+      // renames it everywhere, but maybe not here: this can be another name for the same thing.
+      const there = definition && { textDocument: { uri: definition.uri }, position: definition.range.start }
+      const where = { start: position, end: position }
+      for (const target of there ? [there, here] : [here]) {
+        const answers = yield* ask(
+          document,
+          'textDocument/rename',
+          () => ({ ...target, newName: name }),
+          (able) => able.slice(0, 1),
+        ).pipe(Effect.catch((error) => (target === here ? Effect.fail(error) : Effect.succeed([]))))
+        const files = answers.flatMap(({ answer }) => protocol.readWorkspaceEdit(root, answer ?? {}) ?? [])
+        const isHere = files.some(
+          ({ edits, path }) => path === file && edits.some(({ range }) => overlaps(range, where)),
+        )
+        if (!isHere) continue
+        const strange = files.find(({ path }) => isAbsolute(path) || isPackage(path))
+        if (!strange) return { files, askedAt }
+        if (target === here)
+          return yield* new Rejected({ message: `${strange.path} isn’t part of this project’s code.` })
+      }
+      return yield* new Rejected({ message: 'There is nothing to rename here.' })
+    }),
+
+    FormatDocument: Effect.fnUntraced(function* ({
+      insertSpaces,
+      tabSize,
+      ...at
+    }: At & { readonly tabSize: number; readonly insertSpaces: boolean }) {
+      const document = yield* documentAt(at)
+      const { file, root } = document
+      const answers = yield* ask(
+        document,
+        'textDocument/formatting',
+        () => ({ textDocument: { uri: uriIn(root, file) }, options: { tabSize, insertSpaces } }),
+        (able) => able.slice(-1),
+      )
+      if (answers.length === 0) return yield* new Rejected({ message: 'No language server formats this file.' })
+      return answers.flatMap(({ answer }) => protocol.readTextEdits(answer))
+    }),
+
+    QuickFixes: Effect.fnUntraced(function* ({ range, ...at }: At & { readonly range: Range }) {
+      const document = yield* documentAt(at)
+      const { file, root } = document
+      const askedAt = Date.now()
+      const answers = yield* ask(document, 'textDocument/codeAction', (server) => ({
+        textDocument: { uri: uriIn(root, file) },
+        range,
+        context: {
+          diagnostics: server
+            .problems(file)
+            .flatMap(({ items }) => items)
+            .filter(({ problem }) => overlaps(problem.range, range))
+            .map(({ raw }) => raw),
+          only: ['quickfix'],
+          triggerKind: 1,
+        },
+      }))
+      return yield* tryTo(async () => {
+        const offered = answers.flatMap(({ answer, server }) =>
+          protocol.readActions(answer).map((action) => ({ ...action, server })),
+        )
+        const fixes = await Promise.all(
+          offered.slice(0, MAX_FIXES).map(async ({ edit, raw, server, title }) => {
+            const known = edit ?? protocol.readEdit(await server.request('codeAction/resolve', raw).catch(() => null))
+            const files = known === null ? null : protocol.readWorkspaceEdit(root, known)
+            return files?.length && !files.some(({ path }) => isAbsolute(path) || isPackage(path))
+              ? [{ title, edits: { files, askedAt } }]
+              : []
+          }),
+        )
+        return fixes.flat()
+      })
+    }),
+
+    ApplyEdits: Effect.fnUntraced(function* ({
+      edits,
+      place,
+    }: {
+      readonly place: Place
+      readonly edits: { readonly files: ReadonlyArray<FileEdits>; readonly askedAt: number }
+    }) {
+      const root = yield* rootOf(place)
+      return yield* tryTo(() => applyEdits(root, edits.files, edits.askedAt))
+    }),
+  }
+})

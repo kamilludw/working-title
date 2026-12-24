@@ -1,9 +1,9 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
 import { scopeAtom } from './changes.ts'
 import { useAppCommands } from './commands.ts'
-import { SearchBox, SearchResults, walkResults } from './files/FileSearch.tsx'
+import { MatchList, SearchBox, SearchResults, walkResults } from './files/FileSearch.tsx'
 import { FileTree } from './files/FileTree.tsx'
 import { FileView } from './files/FileView.tsx'
 import { browsingAtom, folderAtom, previewAtom, queryAtom, tabsAtom, unsavedAtom } from './files/state.ts'
@@ -11,6 +11,8 @@ import { nameOf, parentOf, show } from './files/tabs.ts'
 import { type Buffers, useBuffers } from './files/useBuffers.ts'
 import { blamingAtom, historyOfAtom, shownCommitAtom } from './history.ts'
 import { IconButton } from './Icon.tsx'
+import { OpenDocuments } from './language/OpenDocuments.tsx'
+import { foundAtom } from './language/state.ts'
 import { panelAtom } from './ui.ts'
 
 const Tab = (props: {
@@ -143,6 +145,7 @@ const OpenFiles = ({ buffers, place }: { readonly place: Place; readonly buffers
         <HistoryButtons place={place} path={shown} />
         {/\.(md|markdown|svg)$/i.test(shown) && <PreviewToggle file={`${folder}/${shown}`} />}
       </div>
+      <OpenDocuments place={place} open={open} shown={shown} />
       <FileView key={`${folder}/${shown}`} place={place} path={shown} buffers={buffers} />
     </>
   )
@@ -154,6 +157,9 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const browsing = useAtomValue(browsingAtom)
   const query = useAtomValue(queryAtom)
   const buffers = useBuffers(place)
+  const [found, setFound] = useAtom(foundAtom(folder))
+  // Whoever types a search wants to see that.
+  useEffect(() => setFound(null), [query, setFound])
   return (
     <div className="@container min-h-0 flex-1">
       <div className="flex h-full">
@@ -170,7 +176,17 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
             {shown !== null && <TreeToggle />}
             <SearchBox />
           </div>
-          {query === '' ? (
+          {found ? (
+            <section aria-label="Found" className="min-h-0 flex-1 overflow-y-auto pb-2 text-xs">
+              <div className="flex items-center pr-2 pl-3">
+                <p role="status" className="min-w-0 flex-1 truncate text-muted" title={found.title}>
+                  {found.title}
+                </p>
+                <IconButton icon="close" label="Close the list" onClick={() => setFound(null)} />
+              </div>
+              <MatchList place={place} matches={found.matches} />
+            </section>
+          ) : query === '' ? (
             <FileTree key={folder} place={place} shown={shown} buffers={buffers} />
           ) : (
             <SearchResults place={place} />

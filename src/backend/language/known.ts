@@ -1,0 +1,160 @@
+import { constants } from 'node:fs'
+import { access, stat } from 'node:fs/promises'
+import { delimiter, dirname, extname, join } from 'node:path'
+import { Effect } from 'effect'
+import { Exec } from '../Exec.ts'
+import { LoginEnv } from '../LoginEnv.ts'
+
+/** By extension, the name that the protocol has for a language. */
+const LANGUAGES: Readonly<Record<string, string>> = {
+  '.ts': 'typescript',
+  '.mts': 'typescript',
+  '.cts': 'typescript',
+  '.tsx': 'typescriptreact',
+  '.js': 'javascript',
+  '.mjs': 'javascript',
+  '.cjs': 'javascript',
+  '.jsx': 'javascriptreact',
+  '.json': 'json',
+  '.jsonc': 'jsonc',
+  '.css': 'css',
+  '.py': 'python',
+  '.pyi': 'python',
+  '.go': 'go',
+  '.rs': 'rust',
+  '.tf': 'terraform',
+  '.tfvars': 'terraform-vars',
+  '.kt': 'kotlin',
+  '.kts': 'kotlin',
+}
+export const languageOf = (path: string) => LANGUAGES[extname(path).toLowerCase()] ?? null
+
+interface Candidate {
+  readonly name: string
+  readonly command: string
+  readonly args: ReadonlyArray<string>
+  /** What `--version` has to print for it to be a language server at all. */
+  readonly version?: RegExp
+  /** Only the project's own: elsewhere its rules would mean nothing. */
+  readonly projectOnly?: boolean
+  readonly env?: Readonly<Record<string, string>>
+  readonly options?: unknown
+  /** Its settings, by section. */
+  readonly settings?: Readonly<Record<string, unknown>>
+}
+
+// Otherwise they fetch types for JavaScript projects from npm.
+const NO_DOWNLOADS = { disableAutomaticTypeAcquisition: true }
+const JAVASCRIPT = ['typescript', 'typescriptreact', 'javascript', 'javascriptreact']
+
+/**
+ * The servers this app knows. A file gets the first candidate that is there from every row for its language. When
+ * several can do something of which only one is needed, such as formatting, the last row does it.
+ */
+const KNOWN: ReadonlyArray<{
+  readonly languages: ReadonlyArray<string>
+  readonly candidates: ReadonlyArray<Candidate>
+}> = [
+  {
+    languages: JAVASCRIPT,
+    candidates: [
+      {
+        name: 'TypeScript',
+        command: 'tsc',
+        args: ['--lsp', '--stdio'],
+        version: /^Version ([7-9]|\d\d)\./,
+        settings: { typescript: NO_DOWNLOADS, javascript: NO_DOWNLOADS, 'js/ts': NO_DOWNLOADS },
+      },
+      {
+        name: 'TypeScript',
+        command: 'typescript-language-server',
+        args: ['--stdio'],
+        options: { disableAutomaticTypingAcquisition: true },
+      },
+    ],
+  },
+  {
+    languages: [...JAVASCRIPT, 'json', 'jsonc', 'css'],
+    candidates: [{ name: 'Biome', command: 'biome', args: ['lsp-proxy'], projectOnly: true }],
+  },
+  {
+    languages: ['python'],
+    candidates: [
+      { name: 'basedpyright', command: 'basedpyright-langserver', args: ['--stdio'] },
+      { name: 'Pyright', command: 'pyright-langserver', args: ['--stdio'] },
+    ],
+  },
+  { languages: ['python'], candidates: [{ name: 'Ruff', command: 'ruff', args: ['server'] }] },
+  { languages: ['go'], candidates: [{ name: 'gopls', command: 'gopls', args: [] }] },
+  {
+    languages: ['rust'],
+    // Rustup would install the toolchain that a project asks for.
+    candidates: [{ name: 'rust-analyzer', command: 'rust-analyzer', args: [], env: { RUSTUP_AUTO_INSTALL: '0' } }],
+  },
+  {
+    languages: ['terraform', 'terraform-vars'],
+    candidates: [{ name: 'terraform-ls', command: 'terraform-ls', args: ['serve'] }],
+  },
+  { languages: ['kotlin'], candidates: [{ name: 'Kotlin', command: 'kotlin-lsp', args: ['--stdio'] }] },
+]
+
+export interface FoundServer extends Candidate {
+  /** Absolute. */
+  readonly file: string
+}
+
+/** Where a project's own tools can be for a file, nearest first. */
+export const toolFolders = (root: string, path: string) => {
+  const folders: Array<string> = []
+  for (let at = dirname(join(root, path)); at.length >= root.length; at = dirname(at)) {
+    folders.push(join(at, 'node_modules', '.bin'))
+    if (at === root) break
+  }
+  return folders
+}
+
+const isExecutable = (file: string) =>
+  access(file, constants.X_OK)
+    .then(() => stat(file))
+    .then(
+      (info) => info.isFile(),
+      () => false,
+    )
+
+/** The servers for a file, of the project or else of the user. */
+export const findServers = Effect.fn('language.find')(function* (
+  root: string,
+  path: string,
+  isRunning: (program: string) => boolean,
+) {
+  const exec = yield* Exec
+  const env = yield* LoginEnv
+  const own = toolFolders(root, path)
+  const folders = [...own, ...(env.PATH ?? '').split(delimiter).filter((folder) => folder.startsWith('/'))]
+  const fits = Effect.fnUntraced(function* (candidate: Candidate, file: string) {
+    if (!(yield* Effect.promise(() => isExecutable(file)))) return false
+    // Asking takes a moment, for every file that is shown.
+    if (!candidate.version || isRunning(file)) return true
+    const { version } = candidate
+    return yield* exec.run(file, ['--version'], { cwd: root, timeout: 10_000 }).pipe(
+      Effect.map(({ stdout }) => version.test(stdout)),
+      Effect.orElseSucceed(() => false),
+    )
+  })
+  const language = languageOf(path)
+  const found: Array<FoundServer> = []
+  for (const { candidates, languages } of KNOWN) {
+    if (language === null || !languages.includes(language)) continue
+    const places = folders.flatMap((folder) =>
+      candidates
+        .filter(({ projectOnly }) => !projectOnly || own.includes(folder))
+        .map((candidate) => ({ candidate, file: join(folder, candidate.command) })),
+    )
+    for (const { candidate, file } of places) {
+      if (!(yield* fits(candidate, file))) continue
+      found.push({ ...candidate, file })
+      break
+    }
+  }
+  return found
+})

@@ -141,6 +141,12 @@ export interface Session {
 - Flow control: Effect RPC waits for the renderer after every chunk. When a reader is 512 K behind, the program is paused, but never for more than 100 ms: hidden pages hardly run, and node-pty drops what is unread 200 ms after an exit. A reader that falls out of the 2 MB starts again.
 - Ending: SIGHUP, then SIGKILL after 1 s, to the groups of all processes on the terminal or descended from its first one. Shells give each job its own group, so killing the shell's isn't enough. After a crash of the backend, the system hangs up the terminal.
 
+## Language servers
+- A small client in the backend, JSON-RPC over stdio. One server per real folder and program, shared by the chats in it. `known.ts` has the table of languages and programs: looked for in `node_modules/.bin` from the file's folder up to the chat's, then on the login PATH.
+- The editor sends the whole text, in order, and gets a number for it. Problems say which text they are about, and the editor moves them along with what was typed since, so none is ever drawn at a wrong place.
+- What the watcher sees is passed on to servers that asked for it: agents write files that no editor has open.
+- Changes from a server are data: the backend refuses paths outside the folder or in packages, and files that changed after it was asked. A server can't change files by itself (`workspace/applyEdit` is refused).
+
 ## Permissions and approvals
 - App modes mapped to provider-native modes; expose only what the provider enforces.
 - Per thread, default **ask**; a new thread never inherits full access (ADR 29). `approvalsReviewer: user`, or a repo's config could hand approvals to a model.

@@ -1,0 +1,264 @@
+import { readFileSync, utimesSync } from 'node:fs'
+import { join } from 'node:path'
+import { installLanguageServer } from '../languageServer.ts'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const setUp = async (hearthside: Hearthside, options?: Parameters<typeof installLanguageServer>[1]) => {
+  const told = installLanguageServer(hearthside.project, options)
+  hearthside.write('.gitignore', 'node_modules\n')
+  hearthside.write('price.ts', 'def price\nuse price\n')
+  hearthside.write('total.ts', 'def total\nprice and price\nMEH then BAD\n')
+  // What has only just been written may not be renamed in yet.
+  for (const path of ['price.ts', 'total.ts']) utimesSync(join(hearthside.project, path), 1, 1)
+  await hearthside.panel('Files')
+  const { page } = hearthside
+  const panel = page.getByRole('complementary', { name: 'Files' })
+  const bar = panel.getByRole('region', { name: 'Language' })
+  const editor = panel.locator('.cm-content')
+  // Wide, so that the tree stays next to the editor.
+  await panel.getByRole('button', { name: 'Fill the window' }).click()
+  const open = (name: string) => panel.getByRole('treeitem', { name, exact: true }).click()
+  /** Puts the cursor in a line (from 1), after some characters. */
+  const goTo = async (line: number, character: number) => {
+    await editor
+      .locator('.cm-line')
+      .nth(line - 1)
+      .click()
+    await page.keyboard.press('Meta+ArrowLeft')
+    for (let at = 0; at < character; at++) await page.keyboard.press('ArrowRight')
+  }
+  const onDisk = (path: string) => readFileSync(join(hearthside.project, path), 'utf8')
+  return { bar, editor, goTo, onDisk, open, page, panel, told }
+}
+
+test('problems follow the text, and go to the chat', async ({ hearthside }) => {
+  const { bar, editor, goTo, open, page, panel, told } = await setUp(hearthside)
+  await open('README.md')
+  await expect(editor).toContainText('Shop')
+  await expect(bar).toBeHidden()
+  // No file that it is for, no server.
+  expect(told()).toEqual([])
+
+  await open('total.ts')
+  await expect(bar).toContainText('2 problems')
+  await expect(editor.locator('.cm-lintRange-error')).toHaveText('BAD')
+  await expect(editor.locator('.cm-lintRange-warning')).toHaveText('MEH')
+  await expect(panel.locator('.cm-lint-marker')).toHaveCount(1)
+
+  // Lines above move them at once, and an answer about the new text comes.
+  await goTo(1, 0)
+  await page.keyboard.type('BAD ')
+  await expect(editor.locator('.cm-lintRange-error')).toHaveText(['BAD', 'BAD'])
+  await expect(bar).toContainText('3 problems')
+  await goTo(4, 0)
+  await page.keyboard.press('F8')
+  await expect(bar.getByRole('status')).toHaveText('BAD is not good')
+  await page.keyboard.press('Shift+F8')
+  await page.keyboard.press('Shift+F8')
+  await expect(bar.getByRole('status')).toHaveText('MEH is not good')
+  await bar.getByRole('button', { name: 'Next problem' }).click()
+  await expect(bar.getByRole('status')).toHaveText('BAD is not good')
+
+  // An agent changes another file, and the server hears of it.
+  hearthside.write('price.ts', 'def price\n')
+  await expect
+    .poll(() =>
+      told().some(({ method, params }) => method.endsWith('WatchedFiles') && /price/.test(JSON.stringify(params))),
+    )
+    .toBe(true)
+
+  // Another tab and back: still there.
+  await open('price.ts')
+  await expect(editor).toContainText('def price')
+  await panel.getByRole('tab', { name: 'total.ts' }).click()
+  await expect(editor.locator('.cm-lintRange-error')).toHaveText(['BAD', 'BAD'])
+
+  await bar.getByRole('button', { name: 'Send problems to chat' }).click()
+  const message = page.getByLabel('Message', { exact: true })
+  await expect(message).toHaveValue(
+    'Problems:\n- total.ts:1 error: BAD is not good (fake 7)\n- total.ts:3 warning: MEH is not good (fake 7)\n- total.ts:3 error: BAD is not good (fake 7)',
+  )
+  await expect(message).toBeFocused()
+})
+
+test('what a name is, where it is from and where it is used', async ({ hearthside }) => {
+  const { bar, editor, goTo, open, page, panel } = await setUp(hearthside)
+  await open('total.ts')
+  await expect(bar).toContainText('2 problems')
+
+  await editor
+    .locator('.cm-line')
+    .nth(1)
+    .hover({ position: { x: 20, y: 8 } })
+  const tooltip = page.locator('.cm-tooltip-hover')
+  await expect(tooltip).toContainText('const price: string')
+  await expect(tooltip.locator('strong')).toHaveText('price')
+  await expect(tooltip.locator('img')).toHaveCount(0)
+
+  await goTo(2, 2)
+  await page.keyboard.press('F12')
+  await expect(panel.getByRole('tab', { selected: true })).toContainText('price.ts')
+  await expect(editor).toBeFocused()
+  await page.keyboard.type('X')
+  await expect(editor.locator('.cm-line').first()).toHaveText('def Xprice')
+  await page.keyboard.press('Meta+z')
+
+  await panel.getByRole('tab', { name: 'total.ts' }).click()
+  await editor
+    .locator('.cm-line')
+    .nth(1)
+    .click({ position: { x: 20, y: 8 }, modifiers: ['Meta'] })
+  await expect(panel.getByRole('tab', { selected: true })).toContainText('price.ts')
+
+  await goTo(1, 5)
+  await page.keyboard.press('Shift+F12')
+  const found = panel.getByRole('region', { name: 'Found' })
+  await expect(found.getByRole('status')).toHaveText('price: 3 in 2 files')
+  await found.getByRole('button', { name: 'price and price' }).first().click()
+  await expect(panel.getByRole('tab', { selected: true })).toContainText('total.ts')
+
+  await editor.click()
+  await page.keyboard.press('Meta+Shift+o')
+  await expect(page.getByRole('dialog').getByRole('option')).toHaveText([/total/])
+  await page.keyboard.press('Escape')
+  // Gone, not just hidden: until then it takes the next one with it.
+  await expect(page.locator('dialog')).toHaveCount(0)
+  await page.keyboard.press('Meta+t')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.type('pri')
+  await expect(page.getByRole('dialog').getByRole('option')).toHaveText([/price.*price\.ts/])
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('tab', { selected: true })).toContainText('price.ts')
+})
+
+test('completions and the parameters of a call', async ({ hearthside }) => {
+  const { bar, editor, goTo, open, page } = await setUp(hearthside)
+  await open('total.ts')
+  await expect(bar).toContainText('2 problems')
+  await goTo(1, 0)
+  await page.keyboard.press('Meta+ArrowDown')
+  await page.keyboard.type('pri')
+  const choices = page.locator('.cm-tooltip-autocomplete').getByRole('option')
+  await expect(choices).toHaveText([/priceOf/, /priceList/])
+  await expect(page.locator('.cm-completionInfo')).toContainText('About priceOf')
+  // Keys are for the text until a moment after the list came, so not by key here.
+  await choices.nth(1).click()
+  // With its import.
+  await expect(editor.locator('.cm-line')).toHaveText([
+    'import priceList',
+    'def total',
+    'price and price',
+    'MEH then BAD',
+    'priceList',
+  ])
+
+  await page.keyboard.type('(')
+  const signature = page.locator('.cm-signature')
+  await expect(signature.locator('b')).toHaveText('cents: number')
+  await page.keyboard.type('5, ')
+  await expect(signature.locator('b')).toHaveText('currency: string')
+  await page.keyboard.press('Escape')
+  await expect(signature).toBeHidden()
+})
+
+test('a new name everywhere, in saved and unsaved files', async ({ hearthside }) => {
+  const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
+  await open('total.ts')
+  await expect(bar).toContainText('2 problems')
+  await goTo(1, 0)
+  await page.keyboard.press('Meta+ArrowDown')
+  await page.keyboard.type('price unsaved')
+  await goTo(2, 1)
+  await page.keyboard.press('F2')
+  await expect(page.getByLabel('New name')).toBeFocused()
+  await page.keyboard.type('cost')
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('region', { name: 'Found' }).getByRole('status')).toHaveText(
+    'Renamed to cost: 4 in 2 files',
+  )
+  await expect(editor.locator('.cm-line')).toHaveText(['def total', 'cost and cost', 'MEH then BAD', 'cost unsaved'])
+  expect(onDisk('price.ts')).toBe('def cost\nuse cost\n')
+  // Unsaved text stays the user's to save.
+  expect(onDisk('total.ts')).toContain('price and price')
+  await page.keyboard.press('Meta+z')
+  await expect(editor.locator('.cm-line').nth(1)).toHaveText('price and price')
+})
+
+test('a new name in files that are saved, but not in packages', async ({ hearthside }) => {
+  const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
+  hearthside.write('node_modules/shop/index.ts', 'def shop  \n')
+  await open('price.ts')
+  await expect(bar).toHaveText('TypeScript')
+  await goTo(1, 5)
+  await page.keyboard.press('F2')
+  await page.keyboard.type('cost')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => onDisk('price.ts')).toBe('def cost\nuse cost\n')
+  await expect.poll(() => onDisk('total.ts')).toContain('cost and cost')
+  await expect(panel.getByRole('tab', { name: 'price.ts' })).not.toContainText('nsaved')
+
+  await panel.getByRole('button', { name: 'Close the list' }).click()
+  await open('node_modules')
+  await open('shop')
+  await open('index.ts')
+  await expect(bar).toContainText('Read-only')
+  await editor.click()
+  await page.keyboard.type('X')
+  await page.keyboard.press('Shift+Alt+KeyF')
+  await expect(bar.getByRole('status')).toHaveText('This file is read-only.')
+  expect(await editor.locator('.cm-line').first().textContent()).toBe('def shop  ')
+})
+
+test('formats, and fixes', async ({ hearthside }) => {
+  const { bar, editor, goTo, open, page } = await setUp(hearthside)
+  hearthside.write('fix.ts', 'BAD   \nfine')
+  await open('fix.ts')
+  await expect(bar).toContainText('1 problem')
+  await goTo(1, 1)
+  await page.keyboard.press('Meta+.')
+  await page.getByRole('option', { name: 'Make it GOOD' }).click()
+  await expect(editor.locator('.cm-line').first()).toHaveText('GOOD   ', { useInnerText: true })
+  await expect(bar).not.toContainText('problem')
+  await editor.click()
+  await page.keyboard.press('Shift+Alt+KeyF')
+  await expect
+    .poll(() =>
+      editor
+        .locator('.cm-line')
+        .first()
+        .evaluate((line) => line.textContent),
+    )
+    .toBe('GOOD')
+  await page.keyboard.press('Shift+Alt+KeyF')
+  await expect(bar.getByRole('status')).toHaveText('Nothing to format.')
+})
+
+test('leaves a file alone that changed while its fixes were listed', async ({ hearthside }) => {
+  const { bar, editor, goTo, onDisk, open, page } = await setUp(hearthside)
+  hearthside.write('fix.ts', 'BAD\nfine\n')
+  await open('fix.ts')
+  await expect(bar).toContainText('1 problem')
+  await goTo(1, 1)
+  await page.keyboard.press('Meta+.')
+  const fix = page.getByRole('option', { name: 'Make it GOOD' })
+  await expect(fix).toBeVisible()
+  hearthside.write('fix.ts', 'import agent\nBAD\nfine\n')
+  await expect(editor.locator('.cm-line').first()).toHaveText('import agent')
+  await fix.click()
+  await expect(bar.getByRole('status')).toHaveText('fix.ts has changed, so nothing was done. Try again.')
+  await expect(editor.locator('.cm-line')).toHaveText(['import agent', 'BAD', 'fine', ''])
+  expect(onDisk('fix.ts')).toBe('import agent\nBAD\nfine\n')
+})
+
+test('says why a server ended, and starts it again', async ({ hearthside }) => {
+  const { bar, goTo, open, page } = await setUp(hearthside)
+  await open('total.ts')
+  await expect(bar).toContainText('2 problems')
+  await goTo(1, 0)
+  await page.keyboard.type('CRASH')
+  await expect(bar).toContainText('failed: out of ideas')
+  await page.keyboard.press('Meta+z')
+  await bar.getByRole('button', { name: 'Restart language servers' }).click()
+  await expect(bar).toContainText('2 problems')
+  await expect(bar).not.toContainText('failed')
+})

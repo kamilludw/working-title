@@ -6,6 +6,7 @@ import type { Place } from '../../shared/domain.ts'
 import { errorAtom } from '../call.ts'
 import { useAppCommands } from '../commands.ts'
 import { Icon } from '../Icon.tsx'
+import { useSymbols } from '../language/useSymbols.tsx'
 import { openFile, setOpener } from '../openFile.ts'
 import { Palette } from '../Palette.tsx'
 import { openedAtom, panelAtom, terminalTallAtom } from '../ui.ts'
@@ -54,6 +55,8 @@ const FileFinder = (props: { readonly place: Place; readonly initial: string; re
       return last.choices
     }
   }, [files, recent, place])
+  const [query, setQuery] = useState(props.initial)
+  const symbols = useSymbols(place, query)
   const note = files
     ? null
     : AsyncResult.isFailure(result)
@@ -62,10 +65,11 @@ const FileFinder = (props: { readonly place: Place; readonly initial: string; re
   return (
     <Palette
       label="Open file"
-      placeholder="File name, or name:line"
+      placeholder="File, name:line, @symbol here or #symbol anywhere"
       initial={props.initial}
-      choicesFor={choicesFor}
-      note={note}
+      choicesFor={symbols ? () => symbols.choices : choicesFor}
+      note={symbols ? symbols.note : note}
+      onQuery={setQuery}
       onClose={props.onClose}
     />
   )
@@ -76,7 +80,7 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
   const registry = useContext(RegistryContext)
   const [quick, setQuick] = useAtom(quickOpenAtom)
   const setPanel = useAtomSet(panelAtom)
-  const [showing] = useState(() => (place: Place, path: string, line?: number) => {
+  const [showing] = useState(() => (place: Place, path: string, line?: number, column?: number) => {
     const folder = registry.get(folderAtom(place))
     const relative = relativeTo(folder, path)
     if (relative === null) return registry.set(errorAtom, `${path} is outside this chat’s folder.`)
@@ -87,7 +91,7 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
     registry.set(browsingAtom, false)
     // A line can only be shown in the text itself.
     if (line !== undefined) registry.set(previewAtom(file), false)
-    registry.set(goToAtom, { file, line })
+    registry.set(goToAtom, { file, line, column })
     registry.set(panelAtom, 'files')
     // It would hide the file.
     registry.set(terminalTallAtom, false)

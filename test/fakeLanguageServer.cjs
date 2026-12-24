@@ -1,0 +1,215 @@
+/**
+ * A language server in which every word is a symbol, and `def word` its definition. BAD is an error, MEH a warning and
+ * CRASH the end. It logs what it is told, one JSON message a line.
+ */
+const { appendFileSync, readdirSync, readFileSync, statSync } = require('node:fs')
+const { join } = require('node:path')
+const { fileURLToPath, pathToFileURL } = require('node:url')
+const { log, pull, versions } = JSON.parse(process.argv[2])
+const root = process.cwd()
+const texts = new Map()
+const send = (message) => {
+  const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...message }))
+  process.stdout.write('Content-Length: ' + body.length + '\r\n\r\n')
+  process.stdout.write(body)
+}
+const filesIn = (folder) =>
+  readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(folder, entry.name)
+    if (entry.name === 'node_modules' || entry.name === '.git') return []
+    return entry.isDirectory() ? filesIn(path) : path.endsWith('.ts') ? [path] : []
+  })
+const textOf = (uri) => texts.get(uri)?.text ?? readFileSync(fileURLToPath(uri), 'utf8')
+const all = () => filesIn(root).map((path) => pathToFileURL(path).href)
+const find = (text, pattern) =>
+  text.split('\n').flatMap((line, number) =>
+    [...line.matchAll(pattern)].map((match) => {
+      const at = match.index + match[0].length - (match[1] ?? match[0]).length
+      return {
+        word: match[1] ?? match[0],
+        range: {
+          start: { line: number, character: at },
+          end: { line: number, character: match.index + match[0].length },
+        },
+      }
+    }),
+  )
+const wordAt = ({ position, textDocument }) =>
+  find(textOf(textDocument.uri), /\w+/g).find(
+    ({ range }) =>
+      range.start.line === position.line &&
+      range.start.character <= position.character &&
+      position.character <= range.end.character,
+  )?.word
+const every = (word) =>
+  all().map((uri) => [
+    uri,
+    find(textOf(uri), /\w+/g)
+      .filter((one) => one.word === word)
+      .map(({ range }) => range),
+  ])
+const problems = (uri) =>
+  find(textOf(uri), /BAD|MEH/g).map(({ range, word }) => ({
+    range,
+    severity: word === 'BAD' ? 1 : 2,
+    code: 7,
+    source: 'fake',
+    message: word + ' is not good',
+  }))
+const publish = (uri) => {
+  if (!pull && texts.has(uri))
+    send({
+      method: 'textDocument/publishDiagnostics',
+      params: { uri, ...(versions && { version: texts.get(uri).version }), diagnostics: problems(uri) },
+    })
+}
+const symbols = (uri) => find(textOf(uri), /def (\w+)/g)
+const changed = (uri) => {
+  if (/CRASH/.test(textOf(uri))) {
+    process.stderr.write('warming up\nout of ideas\n')
+    process.exit(3)
+  }
+  publish(uri)
+}
+const answers = {
+  initialize: () => ({
+    capabilities: {
+      textDocumentSync: 1,
+      hoverProvider: true,
+      definitionProvider: true,
+      referencesProvider: true,
+      renameProvider: true,
+      documentFormattingProvider: true,
+      documentSymbolProvider: true,
+      workspaceSymbolProvider: true,
+      codeActionProvider: true,
+      completionProvider: { triggerCharacters: ['.'], resolveProvider: true },
+      signatureHelpProvider: { triggerCharacters: ['(', ','] },
+      ...(pull && { diagnosticProvider: { identifier: 'fake' } }),
+    },
+  }),
+  shutdown: () => null,
+  'textDocument/diagnostic': ({ textDocument }) => ({ kind: 'full', items: problems(textDocument.uri) }),
+  'textDocument/hover': (params) =>
+    wordAt(params)
+      ? {
+          contents: {
+            kind: 'markdown',
+            value:
+              '```typescript\nconst ' +
+              wordAt(params) +
+              ': string\n```\nSays **' +
+              wordAt(params) +
+              '**. <img src=x onerror=alert(1)>',
+          },
+        }
+      : null,
+  'textDocument/definition': (params) =>
+    all().flatMap((uri) =>
+      symbols(uri)
+        .filter(({ word }) => word === wordAt(params))
+        .map(({ range }) => ({ uri, range })),
+    ),
+  'textDocument/references': (params) =>
+    every(wordAt(params)).flatMap(([uri, ranges]) => ranges.map((range) => ({ uri, range }))),
+  'textDocument/rename': (params) => ({
+    changes: Object.fromEntries(
+      every(wordAt(params)).map(([uri, ranges]) => [uri, ranges.map((range) => ({ range, newText: params.newName }))]),
+    ),
+  }),
+  'textDocument/formatting': ({ textDocument }) =>
+    find(textOf(textDocument.uri), / +$/g).map(({ range }) => ({ range, newText: '' })),
+  'textDocument/documentSymbol': ({ textDocument }) =>
+    symbols(textDocument.uri).map(({ range, word }) => ({ name: word, kind: 12, range, selectionRange: range })),
+  'workspace/symbol': ({ query }) =>
+    all().flatMap((uri) =>
+      symbols(uri)
+        .filter(({ word }) => word.includes(query))
+        .map(({ range, word }) => ({ name: word, kind: 12, location: { uri, range } })),
+    ),
+  'textDocument/completion': () => ({
+    isIncomplete: false,
+    items: [
+      { label: 'priceOf', kind: 3, detail: '(cents: number) => string', sortText: '1' },
+      { label: 'priceList', kind: 6, sortText: '2', data: 1 },
+    ],
+  }),
+  'completionItem/resolve': (item) => ({
+    ...item,
+    documentation: { kind: 'markdown', value: 'About **' + item.label + '**' },
+    ...(item.data && {
+      additionalTextEdits: [
+        { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: 'import priceList\n' },
+      ],
+    }),
+  }),
+  'textDocument/signatureHelp': (params) => {
+    const before = textOf(params.textDocument.uri).split('\n')[params.position.line].slice(0, params.position.character)
+    const open = /\w+\(([^()]*)$/.exec(before)
+    return (
+      open && {
+        signatures: [
+          {
+            label: 'priceOf(cents: number, currency: string)',
+            documentation: 'As the shop shows it.',
+            parameters: [{ label: 'cents: number' }, { label: 'currency: string' }],
+          },
+        ],
+        activeSignature: 0,
+        activeParameter: open[1].split(',').length - 1,
+      }
+    )
+  },
+  'textDocument/codeAction': ({ context, textDocument }) =>
+    context.diagnostics.map(({ message, range }) => ({
+      title: 'Make it GOOD',
+      kind: 'quickfix',
+      edit: { changes: { [textDocument.uri]: [{ range, newText: 'GOOD' }] } },
+    })),
+}
+const notifications = {
+  initialized: () =>
+    send({
+      id: 'watch',
+      method: 'client/registerCapability',
+      params: {
+        registrations: [
+          {
+            id: 'w',
+            method: 'workspace/didChangeWatchedFiles',
+            registerOptions: { watchers: [{ globPattern: root + '/**/*.ts' }] },
+          },
+        ],
+      },
+    }),
+  exit: () => process.exit(0),
+  'textDocument/didOpen': ({ textDocument }) => {
+    texts.set(textDocument.uri, textDocument)
+    changed(textDocument.uri)
+  },
+  'textDocument/didChange': ({ contentChanges, textDocument }) => {
+    texts.set(textDocument.uri, { version: textDocument.version, text: contentChanges[0].text })
+    changed(textDocument.uri)
+  },
+  'textDocument/didClose': ({ textDocument }) => texts.delete(textDocument.uri),
+}
+let buffer = Buffer.alloc(0)
+process.stdin.on('data', (piece) => {
+  buffer = Buffer.concat([buffer, piece])
+  for (;;) {
+    const end = buffer.indexOf('\r\n\r\n')
+    const length = Number(/\d+/.exec(buffer.subarray(0, Math.max(0, end))))
+    if (end < 0 || buffer.length < end + 4 + length) return
+    const { id, method, params } = JSON.parse(buffer.subarray(end + 4, end + 4 + length))
+    buffer = buffer.subarray(end + 4 + length)
+    if (method) appendFileSync(log, JSON.stringify({ pid: process.pid, method, params }) + '\n')
+    if (method && id !== undefined)
+      send(
+        answers[method]
+          ? { id, result: answers[method](params) }
+          : { id, error: { code: -32601, message: 'No ' + method } },
+      )
+    else notifications[method]?.(params)
+  }
+})
+process.stdin.on('end', () => process.exit(0))

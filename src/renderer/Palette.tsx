@@ -96,6 +96,8 @@ export const Palette = (props: {
           props.onQuery?.(target.value)
         }}
         onKeyDown={onKeyDown}
+        // What is typed goes after what it opened with.
+        onFocus={({ target }) => target.setSelectionRange(target.value.length, target.value.length)}
       />
       <div id={list} role="listbox" aria-label={props.label} className="max-h-[50vh] overflow-y-auto p-1 text-[13px]">
         {choices.map((choice, row) => (
