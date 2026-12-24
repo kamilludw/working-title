@@ -425,7 +425,7 @@ export class Threads extends Context.Service<
         const row = (yield* store.threads).find((thread) => thread.id === id)
         if (!row) return yield* gone
         // Anything still running was cut off when the app last closed.
-        const items = (yield* store.items(id)).map(interruptIfRunning)
+        const items = (yield* store.items(id)).map(failIfUnsent).map(interruptIfRunning)
         const thread: Live = {
           row,
           scope: yield* Scope.fork(threadScopes, 'parallel'),
@@ -585,7 +585,9 @@ export class Threads extends Context.Service<
           if (item.status === 'running')
             yield* putItem(
               thread,
-              goesOn && item.content._tag === 'Command' ? { ...item, status: 'completed' } : interruptIfRunning(item),
+              goesOn && item.content._tag === 'Command'
+                ? { ...item, status: 'completed' }
+                : interruptIfRunning(failure === null ? item : failIfUnsent(item)),
             )
         if (failure !== null) {
           const { obstacle, reason: text } = failure
@@ -796,7 +798,7 @@ export class Threads extends Context.Service<
             if (!isActive(stateOf(thread.row.id))) return Effect.void
             const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
             // Taken but never begun, so the next agent has to be told.
-            const lost = message && !thread.begun ? putItem(thread, { ...message, status: 'interrupted' }) : Effect.void
+            const lost = message && !thread.begun ? putItem(thread, { ...message, status: 'failed' }) : Effect.void
             return Effect.andThen(
               Effect.ignoreCause(lost, { log: 'Error' }),
               endTurn(thread, { reason: error.message }),
@@ -1637,6 +1639,13 @@ export class Threads extends Context.Service<
     }),
   ).pipe(Layer.provideMerge(Ports.layer))
 }
+
+/**
+ * The agent has a message once that is completed. Not for one that can't be saved: that is still in the queue or the
+ * message box.
+ */
+const failIfUnsent = (item: Item): Item =>
+  item.status === 'running' && item.content._tag === 'UserMessage' ? { ...item, status: 'failed' } : item
 
 /** A plan is never cut off: it is as far as it got. */
 const interruptIfRunning = (item: Item): Item =>

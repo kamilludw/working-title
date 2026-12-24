@@ -44,6 +44,7 @@ import {
   type Worktree,
 } from '../src/shared/domain.ts'
 import { SET_BY_AGENT } from '../src/shared/followUp.ts'
+import { unsentIn } from '../src/shared/limits.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 
@@ -1426,10 +1427,51 @@ describe('Threads', () => {
       yield* emit({ _tag: 'TurnEnded', failure: null })
       yield* stateIs(threads, id, 'Failed')
       disk.mend()
+      // It is still in the queue, and would go twice.
+      assert.isNull(unsentIn((yield* snapshot(threads, id)).items))
       yield* threads.sendQueued(id)
       yield* stateIs(threads, id, 'Running')
       assert.include(calls.at(-1), ' c')
       assert.deepStrictEqual((yield* threads.findThread(id)).queue, [])
+    }),
+  )
+
+  it.live('leaves a message to send again only when a failure kept it from the agent', () =>
+    Effect.gen(function* () {
+      const { crash, dir, launch, ready } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const unsent = Effect.map(snapshot(threads, id), ({ items }) => unsentIn(items))
+      yield* threads.sendTurn(id, 'a')
+      yield* threads.interrupt(id)
+      yield* Deferred.succeed(ready, undefined)
+      yield* stateIs(threads, id, 'Idle')
+      yield* threads.prepareWorktree(id, new Rejected({ message: 'No such branch.' }))
+      yield* Effect.flatMap(threads.isPreparing(id), (is) => (is ? Effect.fail('not yet') : Effect.void)).pipe(
+        Effect.retry(Schedule.spaced('5 millis')),
+        Effect.timeout('5 seconds'),
+      )
+      const { items } = yield* snapshot(threads, id)
+      assert.deepStrictEqual(items.at(-1)?.content, { _tag: 'Notice', text: 'No such branch.' })
+      assert.isNull(yield* unsent, 'the user stopped it')
+
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      yield* crash()
+      yield* stateIs(threads, id, 'Failed')
+      assert.deepStrictEqual(yield* unsent, { text: 'b', images: [] })
+    }),
+  )
+
+  it.live('leaves a message to send again that a quit kept from the agent', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.sendTurn(id, 'a')
+      yield* first.quit
+      const { threads } = yield* launch
+      assert.deepStrictEqual(unsentIn((yield* snapshot(threads, id)).items), { text: 'a', images: [] })
     }),
   )
 

@@ -42,8 +42,8 @@ export const unsentIn = (items: ReadonlyArray<Item>): Message | null => {
   const failure = failureIn(items)
   if (!failure || failure.obstacle) return null
   const last = items.findLast(({ content }) => content._tag === 'UserMessage')
-  // Once the agent has a message it is completed.
-  if (last?.status !== 'interrupted' || last.content._tag !== 'UserMessage' || last.content.by) return null
+  // It is interrupted when the user stopped it, or when it is still in the queue or the message box.
+  if (last?.status !== 'failed' || last.content._tag !== 'UserMessage' || last.content.by) return null
   return { text: last.content.text, images: last.content.images ?? [] }
 }
 

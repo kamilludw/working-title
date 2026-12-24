@@ -235,17 +235,18 @@ describe('limits', () => {
   it('leave a message that never reached the agent to be sent again', () => {
     const image = ImageId.make(`${'0'.repeat(36)}.png`)
     const failed = item({ _tag: 'Notice', text: 'The agent could not start.' }, 'failed')
-    const lost = item({ _tag: 'UserMessage', text: 'a', images: [image] }, 'interrupted')
+    const lost = item({ _tag: 'UserMessage', text: 'a', images: [image] }, 'failed')
     const message = { text: 'a', images: [image] }
     assert.deepEqual(unsentIn([said('b'), lost, failed]), message)
     assert.deepEqual(unsentIn([lost, failed, item({ _tag: 'Notice', text: 'Restored' })]), message)
     assert.isNull(unsentIn([said('a'), failed]), 'the agent had it')
-    assert.isNull(unsentIn([lost]), 'the user stopped it')
+    const stopped = item({ _tag: 'UserMessage', text: 'a' }, 'interrupted')
+    assert.isNull(unsentIn([stopped, failed]), 'the user stopped it, and then a worktree failed')
     assert.isNull(unsentIn([failed]), 'only a worktree failed')
     assert.isNull(unsentIn([lost, failed, said('b')]), 'there is a newer one')
     const busy = item({ _tag: 'Notice', text: 'x', obstacle: { _tag: 'Busy' } }, 'failed')
     assert.isNull(unsentIn([lost, busy]), 'that has a card of its own')
-    const byApp = item({ _tag: 'UserMessage', text: 'a', by: 'check' }, 'interrupted')
+    const byApp = item({ _tag: 'UserMessage', text: 'a', by: 'check' }, 'failed')
     assert.isNull(unsentIn([byApp, failed]), 'the app sent it')
   })
   it('make another agent go on, with the messages themselves when nothing was done', () => {
