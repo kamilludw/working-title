@@ -46,5 +46,8 @@ export type PageRequest =
 export interface PageReply {
   readonly _tag: 'PageReply'
   readonly request: number
-  readonly result: { readonly answer: PageAnswer } | { readonly error: string }
+  readonly result:
+    | { readonly answer: PageAnswer }
+    /** `error` is the app's word. `notes` are the page's, as in an answer. */
+    | { readonly error: string; readonly notes: ReadonlyArray<string> }
 }

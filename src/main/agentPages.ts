@@ -18,8 +18,6 @@ const MAX_TEXT = 12_000
 /** For anything asked of a page, in milliseconds. One in an endless loop never answers. */
 const ANSWERS_WITHIN = 10_000
 const LOADS_WITHIN = 20_000
-/** Any number but Electron's own two. */
-const WORLD = 1_001
 const NOTES = 10
 
 const KEYS: Readonly<Record<string, readonly [code: number, text?: string]>> = {
@@ -78,6 +76,8 @@ const makeAgentPage = async () => {
   let last = 0
   let isThere = false
   let gone = false
+  /** Whether what is there may still finish. Some pages wait for a picture that never comes. */
+  let isWorthWaiting = true
   const note = (text: string) => {
     notes = [...notes, shorten(text, 500)].slice(-NOTES)
   }
@@ -98,13 +98,22 @@ const makeAgentPage = async () => {
     gone = true
   })
 
+  contents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) isWorthWaiting = true
+  })
+
   const devTools = contents.debugger
+  const slow = () => new Error('Its server takes long to answer. Look again in a moment.')
   const stuck = () => {
-    // Loading another page would wait for this one.
+    // Commands wait for the next page then, which can take a dev server minutes.
+    if (contents.isWaitingForResponse()) return Promise.reject(slow())
+    // Loading another page would wait for this one. The event that says it is gone comes later than the next call can.
+    gone = true
     contents.forcefullyCrashRenderer()
     return Promise.reject(new Error('The page didn’t answer, so it was closed. Open it again.'))
   }
-  const send = (method: string, parameters: object = {}): Promise<{ readonly data?: string }> =>
+  // biome-ignore lint/suspicious/noExplicitAny: every command has an answer of its own.
+  const send = (method: string, parameters: object = {}): Promise<any> =>
     within(devTools.sendCommand(method, parameters), ANSWERS_WITHIN, stuck)
   const resize = (next: Viewport) => {
     size = next
@@ -126,11 +135,25 @@ const makeAgentPage = async () => {
   await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await resize(size)
 
-  const run = <A>(code: string): Promise<A> =>
-    within(contents.executeJavaScriptInIsolatedWorld(WORLD, [{ code }]), ANSWERS_WITHIN, stuck)
+  /** Not with `executeJavaScript`: that waits until all of a page has loaded, and some never do. */
+  const run = async <A>(expression: string): Promise<A> => {
+    const { frameTree } = await send('Page.getFrameTree')
+    const world = await send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'hearthside' })
+    const { exceptionDetails, result } = await send('Runtime.evaluate', {
+      expression,
+      contextId: world.executionContextId,
+      awaitPromise: true,
+      returnByValue: true,
+    })
+    if (exceptionDetails) throw new Error('This page can’t be used.')
+    return result.value
+  }
   const ask = async (question: Question) => {
     const told = await run<Told>(`(${inPage})(${JSON.stringify(question)})`)
-    if (told._tag === 'Problem') throw new Error(told.why)
+    if (told._tag === 'Problem') {
+      if (told.quote !== undefined) note(told.quote)
+      throw new Error(told.why)
+    }
     return told
   }
   const find = async (ref: number | null, to: 'name' | 'show' | 'click' | 'type') => {
@@ -138,17 +161,25 @@ const makeAgentPage = async () => {
     if (told._tag !== 'Element') throw new Error('The page gave no answer.')
     return told
   }
+  const calmDown = () =>
+    run(`(${quiet})(100, 1500)`).catch((error) => {
+      // Otherwise only the document went away, for the next one.
+      if (gone) throw error
+    })
   /** Until what was begun has come to an end, as far as that can be told. */
   const settle = async () => {
     // A click only starts to load a page a moment later.
-    await run(`(${quiet})(100, 1500)`).catch(() => {})
+    if (!contents.isWaitingForResponse()) await calmDown()
     if (!contents.isLoadingMainFrame()) return
-    await within(
-      new Promise<void>((resolve) => contents.once('did-stop-loading', () => resolve())),
-      LOADS_WITHIN,
-      () => {},
-    )
-    await run(`(${quiet})(100, 1500)`).catch(() => {})
+    if (isWorthWaiting || contents.isWaitingForResponse())
+      isWorthWaiting = await within(
+        new Promise<boolean>((resolve) => contents.once('did-stop-loading', () => resolve(true))),
+        LOADS_WITHIN,
+        () => false,
+      )
+    if (contents.isWaitingForResponse()) throw slow()
+    if (contents.isLoadingMainFrame()) note('It is still loading.')
+    await calmDown()
   }
 
   const open = async (url: string) => {
@@ -171,10 +202,10 @@ const makeAgentPage = async () => {
           ? `Nothing listens on ${URL.parse(url)?.host}. Start its server first.`
           : `It could not be opened: ${failed.message}`,
       )
-    if (!isLocalPage(contents.getURL())) throw new Error(['No page is there.', ...notes].join(' '))
+    if (isLoaded && !isLocalPage(contents.getURL())) throw new Error('No page is there.')
     isThere = true
-    if (isLoaded) await settle()
-    else note('It is still loading.')
+    isWorthWaiting = isLoaded
+    await settle()
   }
 
   const press = async (keys: string) => {
@@ -275,28 +306,38 @@ const makeAgentPage = async () => {
     /** No window has it, so without this it would be collected as garbage, and its page with it. */
     view,
     isGone: () => gone || contents.isDestroyed(),
-    do: async (action: PageAction): Promise<PageAnswer> => {
-      if (action._tag !== 'Open' && !isThere) throw new Error('No page is open yet. Open one first.')
-      const done = await act(action)
-      // Nobody reads the rest of that answer.
-      const said = action._tag === 'Describe' ? [] : notes
-      if (action._tag !== 'Describe') notes = []
-      const title = shorten(contents.getTitle(), 100)
-      return {
-        url: contents.getURL(),
-        title,
-        text: '',
-        notes: said,
-        problems: [],
-        unread: problems.length,
-        image: null,
-        ...done,
+    do: async (action: PageAction): Promise<PageReply['result']> => {
+      if (action._tag !== 'Open' && !isThere) return refused('No page is open yet. Open one first.')
+      const takeNotes = () => {
+        const taken = notes
+        notes = []
+        return taken
+      }
+      try {
+        const done = await act(action)
+        return {
+          answer: {
+            url: contents.getURL(),
+            title: shorten(contents.getTitle(), 100),
+            text: '',
+            // Only the name of what was described is used.
+            notes: action._tag === 'Describe' ? [] : takeNotes(),
+            problems: [],
+            unread: problems.length,
+            image: null,
+            ...done,
+          },
+        }
+      } catch (error) {
+        return { error: shorten((error as Error).message, 1_000), notes: takeNotes() }
       }
     },
-    close: () => contents.close(),
+    close: () => contents.isDestroyed() || contents.close(),
   }
 }
 type AgentPage = Awaited<ReturnType<typeof makeAgentPage>>
+
+const refused = (error: string): PageReply['result'] => ({ error, notes: [] })
 
 /** Every chat's agent has a page of its own, apart from the one that the user sees. Only their sign-ins are shared. */
 export const makeAgentPages = (reply: (reply: PageReply) => void) => {
@@ -305,7 +346,7 @@ export const makeAgentPages = (reply: (reply: PageReply) => void) => {
   const close = (threadId: string) => {
     const page = pages.get(threadId)
     pages.delete(threadId)
-    void page?.then((it) => it.isGone() || it.close()).catch(() => {})
+    void page?.then((it) => it.close()).catch(() => {})
   }
   const pageOf = async (threadId: string) => {
     if (await pages.get(threadId)?.then((it) => it.isGone())) close(threadId)
@@ -320,12 +361,11 @@ export const makeAgentPages = (reply: (reply: PageReply) => void) => {
     if (message._tag === 'CloseAgentPage') return close(message.threadId)
     const { action, request, threadId } = message
     const result = await (action._tag === 'Open' && !isLocalPage(action.url)
-      ? Promise.reject(new Error('Only pages of this computer open here.'))
-      : pageOf(threadId).then((page) => page.do(action))
-    ).then(
-      (answer) => ({ answer }),
-      (error: Error) => ({ error: shorten(error.message, 1_000) }),
-    )
+      ? refused('Only pages of this computer open here.')
+      : pageOf(threadId).then(
+          (page) => page.do(action),
+          (error: Error) => refused(error.message),
+        ))
     reply({ _tag: 'PageReply', request, result })
   }
   return {
