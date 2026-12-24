@@ -362,6 +362,28 @@ describe('the pull request of a branch', () => {
     ),
   )
 
+  it.live('says where to get a pull request, also from a fork', () =>
+    run(
+      Effect.gen(function* () {
+        gh.set({
+          pullRequests: [
+            rawPullRequest(),
+            rawPullRequest({ number: 13, headRepository: { nameWithOwner: 'cat/shop' }, author: null }),
+            rawPullRequest({ number: 14, headRepository: null }),
+          ],
+        })
+        const source = (number: number) => makeGitHub().source(folder, number)
+        assert.deepStrictEqual(yield* source(12), {
+          ...{ number: 12, title: 'Add a basket', url: 'https://github.com/acme/shop/pull/12', author: 'ana' },
+          ...{ base: 'main', head: 'basket', isFork: false, remote: 'origin' },
+        })
+        const [fork, deleted] = [yield* source(13), yield* source(14)]
+        assert.deepStrictEqual([fork.isFork, fork.author, deleted.isFork], [true, 'ghost', true])
+        assert.include((yield* Effect.flip(source(99))).message, 'no pull request #99')
+      }),
+    ),
+  )
+
   it.live('has the log of a failed job while the others still run', () =>
     run(
       Effect.gen(function* () {

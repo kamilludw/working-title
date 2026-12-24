@@ -63,6 +63,8 @@ const copiesFor = (
       return [[`:0:${before}`, `:2:${before}`], []]
     case 'SinceBase':
       return [[`${comparison.commit}:${before}`], []]
+    case 'InCommit':
+      return [comparison.parent === null ? [] : [`${comparison.parent}:${before}`], [`${comparison.commit}:${path}`]]
   }
 }
 
@@ -74,6 +76,7 @@ const readSides = Effect.fnUntraced(function* (root: string, { comparison, from,
     cwd: root,
     input: names.map((name) => `${name}\0`).join(''),
   })).split('\0')
+  const isFile = comparison._tag === 'Unstaged' || comparison._tag === 'SinceBase'
   const copyOf = (wanted: ReadonlyArray<string>) =>
     wanted
       .map((name): Side | null => {
@@ -88,7 +91,7 @@ const readSides = Effect.fnUntraced(function* (root: string, { comparison, from,
       .find((side) => side !== null) ?? null
   return {
     before: copyOf(old),
-    after: comparison._tag === 'Staged' ? copyOf(now) : yield* fileSide(root, path),
+    after: isFile ? yield* fileSide(root, path) : copyOf(now),
   }
 })
 

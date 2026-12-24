@@ -3,6 +3,8 @@ export interface ReviewComment {
   readonly id: string
   /** Relative to the top folder of the repo. */
   readonly path: string
+  /** Set when it is about what a commit did, and not about the files as they are. */
+  readonly commit?: string
   /** The first line, counted from 1. */
   readonly line: number
   /** Those lines as they were. */
@@ -43,12 +45,13 @@ export const toMessage = (comments: ReadonlyArray<ReviewComment>, prefix: string
     ...comments
       .filter(isWritten)
       .toSorted((a, b) => (a.path === b.path ? a.line - b.line : a.path < b.path ? -1 : 1))
-      .map(({ line, path, quote, text }) => {
+      .map(({ commit, line, path, quote, text }) => {
         const quoted = quote.split('\n')
         const shown = quoted.length > MAX_QUOTE ? [...quoted.slice(0, MAX_QUOTE - 1), '…'] : quoted
         const range = quoted.length > 1 ? `${line}-${line + quoted.length - 1}` : line
         const body = [...shown.map((it) => `> ${it}`), ...text.trim().split('\n')]
-        return [`- ${seenFrom(prefix, path)}:${range}`, ...body.map((it) => `  ${it}`)].join('\n')
+        const where = commit === undefined ? '' : ` (in ${commit.slice(0, 7)})`
+        return [`- ${seenFrom(prefix, path)}:${range}${where}`, ...body.map((it) => `  ${it}`)].join('\n')
       }),
   ].join('\n')
 

@@ -1,10 +1,17 @@
 import { Atom } from 'effect/reactivity'
 import type { Place, ProjectId } from '../shared/domain.ts'
 import { Backend } from './backend.ts'
+import { folderAtom } from './files/state.ts'
 import { saved } from './ui.ts'
 
 const answerAtom = (place: Place, number: number | null) =>
-  Backend.runtime.atom(Backend.use((client) => client('ReadPullRequest', { place, number }))).pipe(Atom.keepAlive)
+  Backend.runtime
+    .atom((get) => {
+      // A chat can move to another folder, and so to another branch.
+      get(folderAtom(place))
+      return Backend.use((client) => client('ReadPullRequest', { place, number }))
+    })
+    .pipe(Atom.keepAlive)
 
 /** What GitHub has for the branch of a place. Asked once; whoever shows it decides when to ask again. */
 export const pullRequestAtom = Atom.family((place: Place) => answerAtom(place, null))

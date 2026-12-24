@@ -10,6 +10,7 @@ import { best } from './fuzzy.ts'
 import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
 import { chosenPullRequestAtom, pullRequestInboxAtom } from './pullRequestAtoms.ts'
+import { useReviewInNewChat } from './reviewInNewChat.ts'
 import { panelAtom } from './ui.ts'
 
 const GROUPS: ReadonlyArray<readonly [keyof Inbox, string]> = [
@@ -26,6 +27,7 @@ const CHECKS = {
 const InboxPalette = (props: {
   readonly place: Place
   readonly onChoose: (number: number) => void
+  readonly onReview: (number: number) => void
   readonly onClose: () => void
 }) => {
   const atom = pullRequestInboxAtom(props.place)
@@ -45,6 +47,7 @@ const InboxPalette = (props: {
       detail: [`#${number}`, author, draft && 'draft', state?.name].filter(Boolean).join(' · '),
       icon: state ? <Icon name={state.icon} className={state.className} /> : <Icon name="pullRequest" />,
       run: () => props.onChoose(number),
+      other: { icon: 'review', label: 'Review in a new chat', run: () => props.onReview(number) },
     }
   }
   return (
@@ -77,6 +80,7 @@ export const PullRequestInbox = (props: { readonly place: Place; readonly onChoo
   const [open, setOpen] = useState(false)
   const setChosen = useAtomSet(chosenPullRequestAtom(props.place))
   const setPanel = useAtomSet(panelAtom)
+  const review = useReviewInNewChat(props.place.projectId)
   useAppCommands([{ id: 'pull-requests', title: 'Pull requests', keys: '⌘⇧P', run: () => setOpen(true) }])
   if (!open) return null
   return (
@@ -87,6 +91,7 @@ export const PullRequestInbox = (props: { readonly place: Place; readonly onChoo
         setPanel('pullRequest')
         props.onChoose()
       }}
+      onReview={(number) => void review(number).then((done) => done && props.onChoose())}
       onClose={() => setOpen(false)}
     />
   )

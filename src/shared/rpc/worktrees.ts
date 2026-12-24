@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { ProjectId, Thread, ThreadId } from '../domain.ts'
+import { GitHubError } from '../pullRequest.ts'
 import { Rejected } from '../rejected.ts'
 
 /** What a folder has checked out. */
@@ -84,6 +85,22 @@ export const WorktreesRpc = RpcGroup.make(
   Rpc.make('CreateWorktree', { payload: { threadId: ThreadId, branch: Schema.String }, error: Rejected }),
   /** Lets a thread work in another folder: a worktree, or the project's when `path` is null. */
   Rpc.make('MoveThread', { payload: { threadId: ThreadId, path: Schema.NullOr(Schema.String) }, error: Rejected }),
+  /**
+   * Makes a thread for a pull request, in a worktree with its latest commit: the one that has its branch already, or
+   * else a new one. That goes on in the background, as with `CreateWorktree`.
+   */
+  Rpc.make('ReviewPullRequest', {
+    payload: { projectId: ProjectId, number: Schema.Int },
+    success: Schema.Struct({
+      thread: Thread,
+      title: Schema.String,
+      author: Schema.String,
+      url: Schema.String,
+      /** What to compare it with there, such as `origin/main`. */
+      base: Schema.String,
+    }),
+    error: Schema.Union([Rejected, GitHubError]),
+  }),
   Rpc.make('CreateThreadIn', { payload: ofWorktree, success: Thread, error: Rejected }),
   /** `losing` is what the user agreed to lose. When there is anything else to lose by now, nothing happens. */
   Rpc.make('RemoveWorktree', {

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { IconButton, type IconName } from './Icon.tsx'
 
 export interface Choice {
   readonly id: string
@@ -23,6 +24,8 @@ export interface Choice {
   /** A heading, shown above the first of those that follow each other with the same one. */
   readonly group?: string
   readonly run: () => void
+  /** Something else to do with it: a button at the end, or ⌘Enter. */
+  readonly other?: { readonly icon: IconName; readonly label: string; readonly run: () => void }
 }
 
 /** A search box over the window. The first choice is marked, and Enter picks what is marked. */
@@ -48,7 +51,7 @@ export const Palette = (props: {
     marked.current?.scrollIntoView({ block: 'nearest' })
   }, [at, query])
 
-  const pick = (choice: Choice | undefined) => {
+  const pick = (choice: Pick<Choice, 'run'> | undefined) => {
     if (!choice) return
     // First, so that the focus is back before the choice moves it.
     dialog.current?.close()
@@ -60,7 +63,8 @@ export const Palette = (props: {
     if (event.nativeEvent.isComposing) return
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
     if (step && choices.length > 0) setIndex((at + step + choices.length) % choices.length)
-    else if (event.key === 'Enter') pick(choices[at])
+    else if (event.key === 'Enter')
+      pick(event.metaKey || event.ctrlKey ? (choices[at]?.other ?? choices[at]) : choices[at])
     else return
     event.preventDefault()
   }
@@ -126,6 +130,18 @@ export const Palette = (props: {
                 </>
               )}
               {choice.aside && <span className="shrink-0 text-xs text-muted">{choice.aside}</span>}
+              {choice.other && (
+                <IconButton
+                  icon={choice.other.icon}
+                  label={choice.other.label}
+                  title={`${choice.other.label} ⌘↩`}
+                  tabIndex={-1}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    pick(choice.other)
+                  }}
+                />
+              )}
               {choice.keys && <kbd className="shrink-0 font-sans text-xs text-muted">{choice.keys}</kbd>}
             </div>
           </Fragment>

@@ -36,6 +36,9 @@ describe('review comments', () => {
     expect(message).toContain('src/a.ts:1-7\n')
     expect(message).toContain('  > 5\n  > …\n  Why?')
   })
+  it('say which commit they are about', () => {
+    expect(toMessage([comment({ commit: 'abcdef1234' })], '')).toContain('- src/a.ts:1 (in abcdef1)\n')
+  })
   it('have paths from the folder the agent works in', () => {
     const pathFrom = (prefix: string, path: string) => /- (.*):1/.exec(toMessage([comment({ path })], prefix))?.[1]
     expect(pathFrom('apps/shop/', 'apps/shop/src/a.ts')).toBe('src/a.ts')

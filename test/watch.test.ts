@@ -68,6 +68,19 @@ describe('Watch', () => {
       yield* Queue.clear(inTree)
       git(tree, 'update-ref', 'refs/remotes/origin/other', 'HEAD')
       yield* Queue.take(inTree)
+
+      // And so are the stashes of all of them.
+      yield* pause(1_000)
+      yield* Queue.clear(inTree)
+      writeFileSync(join(main, 'new'), '')
+      git(main, 'stash', 'push', '-qu')
+      yield* Queue.take(inTree)
+      writeFileSync(join(main, 'new'), '')
+      git(main, 'stash', 'push', '-qu', '-m', 'Another')
+      yield* pause(1_000)
+      yield* Queue.clear(inTree)
+      git(main, 'stash', 'drop', '-q', 'stash@{1}')
+      yield* Queue.take(inTree)
     }).pipe(Effect.scoped, Effect.provide(Watch.layer)),
   )
 

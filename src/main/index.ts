@@ -388,6 +388,19 @@ ipcMain.handle('confirm-discard', async (event, path: string, untracked: boolean
   return response === 0
 })
 
+ipcMain.handle('confirm-drop-stash', async (event, name: string) => {
+  if (!isOurs(event) || !window) return false
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: 'Drop this stash?',
+    detail: `${name}\n\nIts changes can’t be brought back.`,
+    buttons: ['Drop', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
 ipcMain.handle('confirm-merge', async (event, merge: Parameters<Bridge['confirmMerge']>[0]) => {
   if (!isOurs(event) || !window) return false
   const { auto, into, number, title } = merge

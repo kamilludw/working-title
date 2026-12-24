@@ -13,6 +13,7 @@ import {
 import { EditorView } from '@codemirror/view'
 import type { FileVersion } from '../../shared/rpc/files.ts'
 import { editorSetup, indentationOf, indentWith } from '../editor.ts'
+import { blameSlot } from './blame.ts'
 
 /** A file as it is on disk. Without a version it isn't there. */
 export interface Disk {
@@ -47,6 +48,7 @@ const create = (name: string, text: string, base: Base) =>
   EditorState.create({
     doc: textOf(text),
     extensions: [
+      blameSlot.of([]),
       editorSetup,
       indentWith(indentationOf(text)),
       nameSlot.of(forName(name)),

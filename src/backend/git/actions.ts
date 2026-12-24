@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import { Effect, Queue, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import type { GitAction } from '../../shared/rpc/git.ts'
+import type { Commit, GitAction } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
 import { readStatus } from './changes.ts'
 import { fileIn } from './diff.ts'
@@ -91,6 +91,21 @@ const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>,
   )
 }
 
+/** All worktrees share the stashes, so by now it may have another number, or be gone. */
+const findStash = Effect.fnUntraced(function* (root: string, commit: Commit) {
+  const at = (yield* git(['stash', 'list', '--format=%H'], { cwd: root })).split('\n').indexOf(commit)
+  return at === -1 ? yield* new Rejected({ message: 'This stash is no longer there.' }) : `stash@{${at}}`
+})
+/** Git only drops by number, and an agent can stash something between looking that up and using it. */
+const dropStash = Effect.fnUntraced(function* (root: string, commit: Commit) {
+  const said = yield* git(['stash', 'drop', yield* findStash(root, commit)], { cwd: root })
+  const dropped = /\(([0-9a-f]+)\)\s*$/.exec(said)?.[1]
+  if (dropped === undefined || dropped === commit) return
+  const name = yield* git(['log', '-1', '--no-show-signature', '--format=%s', dropped, '--'], { cwd: root })
+  yield* git(['stash', 'store', `--message=${name.trim()}`, dropped], { cwd: root })
+  return yield* new Rejected({ message: 'The stashes changed meanwhile, so nothing was dropped. Try again.' })
+})
+
 const push = Effect.fnUntraced(function* (root: string) {
   const { stdout } = yield* tryGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: root })
   const branch = stdout.trim()
@@ -99,6 +114,8 @@ const push = Effect.fnUntraced(function* (root: string) {
   const setting = (name: string) =>
     Effect.map(tryGit(['config', '--get', name], { cwd: root }), ({ stdout }) => stdout.trim())
   const target = yield* setting(`branch.${branch}.merge`)
+  if (target.startsWith('refs/pull/'))
+    return yield* new Rejected({ message: 'This pull request comes from a fork, so there is no branch to push to.' })
   const own = target === `refs/heads/${branch}`
   const head = yield* tryGit(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: root })
   const main = ['origin/main', 'origin/master', head.stdout.trim()]
@@ -141,6 +158,25 @@ export const runAction = (
       )
     case 'Commit':
       return commit(action, root)
+    case 'Stash': {
+      const name = action.name.trim()
+      return loudGit(['stash', 'push', '--include-untracked', ...(name === '' ? [] : [`--message=${name}`])], {
+        cwd: root,
+      })
+    }
+    case 'Unstash':
+      return Stream.unwrap(
+        Effect.as(
+          findStash(root, action.commit),
+          Stream.concat(
+            // By its hash, which stays the same whatever other worktrees do meanwhile.
+            loudGit(['stash', 'apply', action.commit], { cwd: root }),
+            action.drop ? quiet(dropStash(root, action.commit)) : Stream.empty,
+          ),
+        ),
+      )
+    case 'DropStash':
+      return quiet(dropStash(root, action.commit))
     case 'Push':
       return Stream.unwrap(push(root))
     case 'Pull':

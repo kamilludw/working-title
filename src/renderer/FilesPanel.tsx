@@ -1,6 +1,7 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useLayoutEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
+import { scopeAtom } from './changes.ts'
 import { useAppCommands } from './commands.ts'
 import { SearchBox, SearchResults, walkResults } from './files/FileSearch.tsx'
 import { FileTree } from './files/FileTree.tsx'
@@ -8,7 +9,9 @@ import { FileView } from './files/FileView.tsx'
 import { browsingAtom, folderAtom, previewAtom, queryAtom, tabsAtom, unsavedAtom } from './files/state.ts'
 import { nameOf, parentOf, show } from './files/tabs.ts'
 import { type Buffers, useBuffers } from './files/useBuffers.ts'
+import { blamingAtom, historyOfAtom, shownCommitAtom } from './history.ts'
 import { IconButton } from './Icon.tsx'
+import { panelAtom } from './ui.ts'
 
 const Tab = (props: {
   readonly file: string
@@ -72,6 +75,36 @@ const PreviewToggle = ({ file }: { readonly file: string }) => {
   )
 }
 
+const HistoryButtons = ({ path, place }: { readonly place: Place; readonly path: string }) => {
+  const [blaming, setBlaming] = useAtom(blamingAtom)
+  const setHistoryOf = useAtomSet(historyOfAtom(place))
+  const setShown = useAtomSet(shownCommitAtom(place))
+  const setScope = useAtomSet(scopeAtom)
+  const setPanel = useAtomSet(panelAtom)
+  const showHistory = () => {
+    setHistoryOf(path)
+    setShown(null)
+    setScope('history')
+    setPanel('changes')
+  }
+  useAppCommands([
+    { id: 'blame', title: blaming ? 'Hide blame' : 'Show blame', run: () => setBlaming(!blaming) },
+    { id: 'file-history', title: 'History of this file', run: showHistory },
+  ])
+  return (
+    <span className="flex">
+      <IconButton
+        icon="blame"
+        label="Blame"
+        title="Blame"
+        aria-pressed={blaming}
+        onClick={() => setBlaming(!blaming)}
+      />
+      <IconButton icon="history" label="History of this file" title="History" onClick={showHistory} />
+    </span>
+  )
+}
+
 const OpenFiles = ({ buffers, place }: { readonly place: Place; readonly buffers: Buffers }) => {
   const folder = useAtomValue(folderAtom(place))
   const [{ open, shown, recent }, setTabs] = useAtom(tabsAtom(folder))
@@ -107,6 +140,7 @@ const OpenFiles = ({ buffers, place }: { readonly place: Place; readonly buffers
             />
           ))}
         </div>
+        <HistoryButtons place={place} path={shown} />
         {/\.(md|markdown|svg)$/i.test(shown) && <PreviewToggle file={`${folder}/${shown}`} />}
       </div>
       <FileView key={`${folder}/${shown}`} place={place} path={shown} buffers={buffers} />

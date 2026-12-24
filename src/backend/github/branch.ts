@@ -32,7 +32,7 @@ export const readRemotes = (cwd: string) =>
     ),
   )
 
-const remotesIn = (config: RemoteConfig) =>
+export const remotesIn = (config: RemoteConfig) =>
   [...config].flatMap(([key, url]) => {
     const name = /^remote\.(.+)\.url$/s.exec(key)?.[1]
     return name === undefined ? [] : [{ name, repo: repoIn(url) }]

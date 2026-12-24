@@ -245,8 +245,8 @@ const exists = (cwd: string, ref: string) =>
   tryGit(['show-ref', '--verify', '--quiet', ref], { cwd }).pipe(Effect.map(({ code }) => code === 0))
 
 /** Null when the branch is up to date now, or not on the remote at all. Otherwise what went wrong. */
-const fetchBranch = (cwd: string, branch: string) =>
-  tryGit(['fetch', '--quiet', '--no-tags', 'origin', `+${LOCAL}${branch}:${REMOTE}origin/${branch}`], {
+const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
+  tryGit(['fetch', '--quiet', '--no-tags', '--', remote, `+${LOCAL}${branch}:${REMOTE}${remote}/${branch}`], {
     cwd,
     timeout: FETCH_TIMEOUT,
   }).pipe(
@@ -255,6 +255,31 @@ const fetchBranch = (cwd: string, branch: string) =>
     ),
     Effect.catch(({ message }) => Effect.succeed(message)),
   )
+
+/** Makes a folder next to the main one with `branch` in it, which is a new one unless `from` is null. */
+const checkOut = Effect.fnUntraced(function* (
+  cwd: string,
+  branch: string,
+  from: { readonly options: ReadonlyArray<string>; readonly start: string } | null,
+  before: ReadonlyArray<string> = [],
+) {
+  const worktrees = yield* listWorktrees(cwd, [])
+  const main = worktrees.find(({ fixed }) => fixed === 'main')?.path ?? cwd
+  const path = freeFolder(
+    main,
+    branch,
+    worktrees.map((other) => other.path),
+  )
+  const what = from ? [...from.options, '-b', branch, '--', path, from.start] : ['--', path, branch]
+  const added = yield* tryGit([...before, 'worktree', 'add', ...what], { cwd, timeout: FOLDER_TIMEOUT })
+  // Git takes the folder away again when it fails, but not when only the repo's checkout hook does.
+  if (added.code !== 0 && !existsSync(path))
+    return yield* new Rejected({ message: added.stderr.trim() || 'git worktree add failed.' })
+  return {
+    path: yield* Effect.promise(() => realpath(path)),
+    notices: added.code === 0 ? [] : [`The checkout hook failed.\n${added.stderr.trim()}`],
+  }
+})
 
 /** Makes a folder next to the main one with `branch` in it. A new branch starts at the default one, as it is on the remote now. */
 export const addWorktree = Effect.fnUntraced(function* (cwd: string, branch: string, onAdd: Effect.Effect<void>) {
@@ -268,28 +293,100 @@ export const addWorktree = Effect.fnUntraced(function* (cwd: string, branch: str
   const base = known ?? (yield* defaultBranch(cwd))
 
   yield* onAdd
-  const worktrees = yield* listWorktrees(cwd, [])
-  const main = worktrees.find(({ fixed }) => fixed === 'main')?.path ?? cwd
-  const path = freeFolder(
-    main,
-    branch,
-    worktrees.map((other) => other.path),
-  )
   const isRemote = yield* exists(cwd, `${REMOTE}origin/${branch}`)
-  const what = isLocal
-    ? ['--', path, branch]
-    : isRemote
-      ? ['--track', '-b', branch, '--', path, `origin/${branch}`]
-      : ['--no-track', '-b', branch, '--', path, base ?? 'HEAD']
-  const added = yield* tryGit(['worktree', 'add', ...what], { cwd, timeout: FOLDER_TIMEOUT })
-  // Git takes the folder away again when it fails, but not when only the repo's checkout hook does.
-  if (added.code !== 0 && !existsSync(path))
-    return yield* new Rejected({ message: added.stderr.trim() || 'git worktree add failed.' })
-  const notices = [
-    ...(problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]),
-    ...(added.code === 0 ? [] : [`The checkout hook failed.\n${added.stderr.trim()}`]),
-  ]
-  return { worktree: { path: yield* Effect.promise(() => realpath(path)), base }, notices }
+  const { notices, path } = yield* checkOut(
+    cwd,
+    branch,
+    isLocal
+      ? null
+      : isRemote
+        ? { options: ['--track'], start: `origin/${branch}` }
+        : { options: ['--no-track'], start: base ?? 'HEAD' },
+  )
+  const stale = problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]
+  return { worktree: { path, base }, notices: [...stale, ...notices] }
+})
+
+export interface PullRequestSource {
+  readonly number: number
+  /** Where the pull request is, not the fork it may come from. */
+  readonly remote: string
+  readonly base: string
+  readonly head: string
+  readonly isFork: boolean
+}
+
+/** The worktree that has a branch checked out. */
+const openIn = (cwd: string, branch: string) =>
+  Effect.map(listWorktrees(cwd, []), (all) => all.find((worktree) => worktree.branch === branch && !worktree.gone))
+
+/**
+ * Moves a checkout to `commit`, if that loses nothing and mixes with nothing. Otherwise says why not. `previous` is
+ * what the pull request had before: a checkout still at that has nothing of its own, also when it was rebased since.
+ */
+const update = Effect.fnUntraced(function* (
+  path: string,
+  { commit, previous, safely }: { commit: string; previous: string; safely: ReadonlyArray<string> },
+) {
+  const head = (yield* git(['rev-parse', 'HEAD'], { cwd: path })).trim()
+  if (head === commit) return []
+  const isClean = (yield* git(['status', '--porcelain'], { cwd: path, timeout: STATUS_TIMEOUT })) === ''
+  const how = head === previous ? ['reset', '--quiet', '--keep'] : ['merge', '--quiet', '--ff-only']
+  const { code } = isClean
+    ? yield* tryGit([...safely, ...how, commit], { cwd: path, timeout: FOLDER_TIMEOUT })
+    : { code: 1 }
+  if (code === 0) return []
+  return [`This folder has work of its own, so it is not at the pull request’s latest commit, ${commit.slice(0, 7)}.`]
+})
+
+/**
+ * A folder with the latest commit of a pull request: the one that has its branch already, or else a new one. Of a
+ * fork, the branch gets a name of our own and follows `refs/pull`, as with `gh pr checkout`.
+ */
+export const checkOutPullRequest = Effect.fnUntraced(function* (
+  cwd: string,
+  { base, head, isFork, number, remote }: PullRequestSource,
+  onAdd: Effect.Effect<void>,
+) {
+  const stale = yield* fetchBranch(cwd, base, remote)
+  if (!isFork) yield* fetchBranch(cwd, head, remote)
+  // Always this one: once merged, the branch itself may be gone, and what is here of it be old.
+  const pull = `refs/pull/${number}/head`
+  const readPull = Effect.map(tryGit(['rev-parse', '--verify', '--quiet', pull], { cwd }), ({ stdout }) =>
+    stdout.trim(),
+  )
+  const previous = yield* readPull
+  yield* git(['fetch', '--quiet', '--no-tags', '--', remote, `+${pull}:${pull}`], { cwd, timeout: FOLDER_TIMEOUT })
+  const commit = yield* readPull
+  const isOurs = !isFork && (yield* exists(cwd, `${REMOTE}${remote}/${head}`))
+  const branch = isOurs ? head : `pr-${number}-${head}`
+  // A repo can bring its own hooks, and this may be a stranger's.
+  const safely = isFork ? ['-c', 'core.hooksPath=/dev/null'] : []
+
+  yield* onAdd
+  const open = yield* openIn(cwd, branch)
+  const isKnown = open !== undefined || (yield* exists(cwd, `${LOCAL}${branch}`))
+  const { notices, path } = open
+    ? { path: open.path, notices: [] }
+    : yield* checkOut(
+        cwd,
+        branch,
+        isKnown ? null : { options: [isOurs ? '--track' : '--no-track'], start: isOurs ? `${remote}/${head}` : pull },
+        safely,
+      )
+  if (!isOurs) {
+    yield* git(['config', `branch.${branch}.remote`, remote], { cwd })
+    yield* git(['config', `branch.${branch}.merge`, pull], { cwd })
+  }
+  return {
+    worktree: { path, base: `${remote}/${base}` },
+    isNew: open === undefined,
+    notices: [
+      ...(stale === null ? [] : [`Could not fetch ${base}, so it may be older here. ${stale}`]),
+      ...notices,
+      ...(yield* update(path, { commit, previous, safely })),
+    ],
+  }
 })
 
 export const removeWorktree = (cwd: string, path: string, force: boolean) =>
