@@ -715,6 +715,8 @@ export class Threads extends Context.Service<
               Effect.timeout('10 seconds'),
               Effect.catchCause((cause) => Effect.logWarning('no checkpoint', cause)),
             )
+          // The agent died meanwhile, which has ended the turn.
+          if (thread.session?.api !== session) return
           if (isCalledOff()) return yield* endTurn(thread, null)
           const missed = history === null && message ? missedBefore(thread.transcript.items, message) : null
           const before = [history, ...(missed?.texts ?? []), isNew ? null : news].filter((text) => text !== null)

@@ -2010,6 +2010,32 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('tells the next agent about a message whose agent died while the files were being saved', () =>
+    Effect.gen(function* () {
+      const { calls, crash, dir, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const [repo, begun, go] = [join(dir, 'repo'), join(dir, 'begun'), join(dir, 'go')]
+      mkdirSync(repo)
+      execFileSync('git', ['init', '-q'], { cwd: repo })
+      const who = ['-c', 'user.name=t', '-c', 'user.email=t@e']
+      execFileSync('git', [...who, 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: repo })
+      const wait = `touch '${begun}'; until test -e '${go}'; do sleep 0.02; done; cat`
+      execFileSync('git', ['config', 'filter.wait.clean', wait], { cwd: repo })
+      writeFileSync(join(repo, '.gitattributes'), 'a.txt filter=wait')
+      writeFileSync(join(repo, 'a.txt'), 'a')
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, repo)
+      yield* threads.sendTurn(id, 'one')
+      yield* Effect.repeat(Effect.sleep('20 millis'), { until: () => existsSync(begun) })
+      yield* crash()
+      yield* stateIs(threads, id, 'Failed')
+      writeFileSync(go, '')
+      yield* threads.sendTurn(id, 'two')
+      yield* stateIs(threads, id, 'Running')
+      assert.match(turnsIn(calls).join('|'), /^turn <not_received>.*User: one\n<\/not_received> two$/s)
+    }),
+  )
+
   it.live('keeps images with their thread, and gives the agent their files', () =>
     Effect.gen(function* () {
       const { calls, dir, launch, ready } = yield* setup
