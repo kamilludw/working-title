@@ -27,7 +27,7 @@ export const CommandPalette = (props: {
   const { projects, threads } = workspace.value
   const all: ReadonlyArray<Choice> = [
     ...appCommands()
-      .filter(({ id }) => !commandOf(id).hidden)
+      .filter(({ id, keysOnly }) => !keysOnly && !commandOf(id).hidden)
       .map((command) => ({
         id: command.id,
         title: titleOf(command),

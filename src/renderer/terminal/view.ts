@@ -1,6 +1,6 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
-import { type ILink, type ITheme, Terminal } from '@xterm/xterm'
+import { type IBuffer, type ILink, type ITheme, Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { Effect, Exit, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
@@ -8,7 +8,7 @@ import type { TerminalEvent, TerminalId } from '../../shared/rpc/terminal.ts'
 import { isShortcut } from '../../shared/shortcuts.ts'
 import type { Call } from '../backend.ts'
 import { openFile } from '../openFile.ts'
-import { pathsIn } from './text.ts'
+import { pathsIn, placesIn } from './text.ts'
 
 /** Sends a request to the backend. */
 export type Run = (request: Call) => Promise<Exit.Exit<unknown, unknown>>
@@ -20,6 +20,11 @@ export interface TerminalView {
   readonly focus: () => void
   readonly selection: () => string
   readonly clearSelection: () => void
+  /**
+   * Selects a match in what it printed and shows it: the newest, or with a `step` the one before (-1) or after (1) what
+   * is selected. `at` counts from 1.
+   */
+  readonly find: (query: string, step: 1 | -1 | null) => { readonly at: number; readonly count: number }
   /** What it printed, as far as it can be scrolled back, without colours. */
   readonly output: () => string
   /** Returns what stops that. */
@@ -82,6 +87,19 @@ const lineAt = (terminal: Terminal, row: number) => {
     }
   }
   return { text, cells }
+}
+
+/** The column of a character in a row: wide ones take two. */
+const columnOf = (buffer: IBuffer, { at, row }: { readonly row: number; readonly at: number }) => {
+  const line = buffer.getLine(row)
+  let column = 0
+  for (let left = at; line && column < line.length; column++) {
+    const cell = line.getCell(column)
+    if (cell?.getWidth() === 0) continue
+    if (left <= 0) break
+    left -= cell?.getChars().length || 1
+  }
+  return column
 }
 
 const views = new Map<TerminalId, TerminalView>()
@@ -242,6 +260,31 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
     focus: () => terminal.focus(),
     selection: () => terminal.getSelection(),
     clearSelection: () => terminal.clearSelection(),
+    find: (query, step) => {
+      const buffer = terminal.buffer.active
+      const rows = Array.from({ length: buffer.length }, (_, row) => {
+        const line = buffer.getLine(row)
+        return { text: line?.translateToString() ?? '', continues: line?.isWrapped ?? false }
+      })
+      const places = placesIn(rows, query)
+      // Not remembered: rows move up when the oldest are dropped, and the selection with them.
+      const from = terminal.getSelectionPosition()?.start
+      const isBefore = ({ start }: (typeof places)[number]) =>
+        from !== undefined && (start.row - from.y || columnOf(buffer, start) - from.x) < (step === 1 ? 1 : 0)
+      const next = places.findIndex((place) => !isBefore(place))
+      const after = next < 0 ? places.length : next
+      const index = step === null ? places.length - 1 : step === 1 ? after % places.length : after - 1
+      const place = places.at(index)
+      if (!place) {
+        terminal.clearSelection()
+        return { at: 0, count: 0 }
+      }
+      const { end, start } = place
+      const column = columnOf(buffer, start)
+      terminal.select(column, start.row, (end.row - start.row) * terminal.cols + columnOf(buffer, end) - column)
+      terminal.scrollToLine(Math.max(0, start.row - Math.floor(terminal.rows / 2)))
+      return { at: places.indexOf(place) + 1, count: places.length }
+    },
     output: () => {
       const buffer = terminal.buffer.normal
       const lines: Array<string> = []

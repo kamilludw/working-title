@@ -29,7 +29,7 @@ const GROUPS = {
     'day-report': { title: 'What I did' },
     'add-project': { title: 'Add project' },
     'search-chats': { title: 'Search all chats', keys: '⌘⇧K', overDialog: true },
-    find: { title: 'Find in chat', keys: '⌘F' },
+    find: { title: 'Find in chat or terminal', keys: '⌘F' },
     'next-needing': { title: 'Next chat that needs you', keys: '⌘⇧A', overDialog: true },
     'next-chat': { title: 'Next chat', keys: '⌘⌥↓', overDialog: true },
     'previous-chat': { title: 'Previous chat', keys: '⌘⌥↑', overDialog: true },

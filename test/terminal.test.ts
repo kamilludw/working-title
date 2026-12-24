@@ -29,7 +29,7 @@ import { endTerminal, groupsOf, parseProcesses } from '../src/backend/terminal/p
 import { commandLine, justRecipes, makeTargets } from '../src/backend/terminal/projectCommands.ts'
 import { terminalEnv, terminalHandlers } from '../src/backend/terminal/terminals.ts'
 import { Ports } from '../src/backend/worktrees/Ports.ts'
-import { pathsIn } from '../src/renderer/terminal/text.ts'
+import { pathsIn, placesIn } from '../src/renderer/terminal/text.ts'
 import { type Place, ProjectId, ThreadId, type Workspace } from '../src/shared/domain.ts'
 import { inCodeBlock } from '../src/shared/failure.ts'
 import type { ProjectCommand, Terminal, TerminalEvent, TerminalId } from '../src/shared/rpc/terminal.ts'
@@ -625,6 +625,23 @@ describe('text of a terminal', () => {
       ['~/x/y', undefined, '~/x/y'],
     ])
     assert.deepStrictEqual(found('see https://example.com/a/b.ts:3 and plain words'), [])
+  })
+
+  it('finds words in rows, also where a line was wrapped', () => {
+    const rows = [
+      { text: 'Error: one', continues: false },
+      { text: 'an err', continues: false },
+      { text: 'or and err', continues: true },
+      { text: 'or', continues: true },
+      { text: 'or', continues: false },
+    ]
+    assert.deepStrictEqual(placesIn(rows, 'error'), [
+      { start: { row: 0, at: 0 }, end: { row: 0, at: 5 } },
+      { start: { row: 1, at: 3 }, end: { row: 2, at: 2 } },
+      { start: { row: 2, at: 7 }, end: { row: 3, at: 2 } },
+    ])
+    assert.lengthOf(placesIn(rows, '.'), 0)
+    assert.lengthOf(placesIn(rows, ' '), 0)
   })
 
   it('puts text in a code block that it can’t end', () => {

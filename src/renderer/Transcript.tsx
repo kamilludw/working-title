@@ -103,7 +103,7 @@ const LazyRow = (props: {
   )
 }
 
-const isElsewhere = () => document.activeElement?.closest('.cm-editor, .xterm') != null
+const isElsewhere = () => document.activeElement?.closest('.cm-editor, [data-screen]') != null
 
 export interface TranscriptControls {
   /** Goes to the end, and stays there. */
@@ -217,6 +217,7 @@ export const Transcript = ({
   useAppCommands([
     {
       id: 'find',
+      title: 'Find in chat',
       when: () => !isElsewhere(),
       run: () => {
         setQuery((query) => query ?? '')
@@ -277,6 +278,7 @@ export const Transcript = ({
       {query !== null && (
         <FindBar
           key={asked}
+          label="Find in chat"
           query={query}
           at={at + 1}
           count={matches.length}

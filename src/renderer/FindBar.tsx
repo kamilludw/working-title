@@ -3,6 +3,8 @@ import { IconButton } from './Icon.tsx'
 
 /** Starts at the newest match. Enter goes back in time, ⇧Enter forward. */
 export const FindBar = (props: {
+  /** What it finds things in. */
+  readonly label: string
   readonly query: string
   /** The match in sight, from 1. */
   readonly at: number
@@ -25,7 +27,7 @@ export const FindBar = (props: {
       <input
         // biome-ignore lint/a11y/noAutofocus: the user just asked for it.
         autoFocus
-        aria-label="Find in chat"
+        aria-label={props.label}
         placeholder="Find"
         className="w-44 bg-transparent py-1"
         // It has the focus for as long as it is there.

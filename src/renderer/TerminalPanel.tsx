@@ -1,12 +1,13 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Exit } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import { failureAsText, inCodeBlock } from '../shared/failure.ts'
 import type { Command, Terminal, TerminalId } from '../shared/rpc/terminal.ts'
 import { walkTabs } from './arrows.ts'
-import { withKeys } from './commands.ts'
+import { useAppCommands, withKeys } from './commands.ts'
+import { FindBar } from './FindBar.tsx'
 import { Icon, IconButton } from './Icon.tsx'
 import { addToDraft } from './review.ts'
 import {
@@ -101,10 +102,34 @@ const Screen = ({ threadId, view }: { readonly view: TerminalView; readonly thre
   const container = useRef<HTMLDivElement>(null)
   const selection = useSyncExternalStore(view.onSelection, view.selection)
   useLayoutEffect(() => (container.current ? view.attach(container.current) : undefined), [view])
+  /** What the user looks for. Null while they don't. `asked` changes when they ask for the field again. */
+  const [finding, setFinding] = useState<{
+    readonly asked: number
+    readonly query: string
+    readonly at: number
+    readonly count: number
+  } | null>(null)
+  const isHere = () => container.current?.parentElement?.contains(document.activeElement) === true
+  const ask = () => setFinding((before) => ({ query: '', at: 0, count: 0, ...before, asked: Date.now() }))
+  useAppCommands([{ id: 'find', when: isHere, keysOnly: true, run: ask }])
   return (
-    <div className="relative min-h-0 flex-1 py-2 pl-3">
+    <div data-screen className="relative min-h-0 flex-1 py-2 pl-3">
+      {finding && (
+        <FindBar
+          key={finding.asked}
+          label="Find in terminal"
+          {...finding}
+          onQuery={(query) => setFinding({ ...finding, query, ...view.find(query, null) })}
+          onStep={(step) => setFinding({ ...finding, ...view.find(finding.query, step) })}
+          onClose={() => {
+            setFinding(null)
+            view.clearSelection()
+            view.focus()
+          }}
+        />
+      )}
       <div ref={container} className="size-full" />
-      {threadId !== null && selection.trim() !== '' && (
+      {finding === null && threadId !== null && selection.trim() !== '' && (
         <SendToChat threadId={threadId} view={view} selection={selection} />
       )}
     </div>

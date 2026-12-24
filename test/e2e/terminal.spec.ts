@@ -167,6 +167,45 @@ test('copy, paste, clear, links and sending to the chat', async ({ hearthside })
   await expect(screen(hearthside)).not.toContainText('two')
 })
 
+test('find in what a terminal printed, and go on typing', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await enter(hearthside, 'clear; for n in {1..300}; do echo "Line-$n 漢字 end"; done')
+  await expect(screen(hearthside)).toContainText('Line-300')
+  await page.keyboard.press('Meta+f')
+  const field = page.getByRole('textbox', { name: 'Find in terminal' })
+  await expect(field).toBeFocused()
+  await page.keyboard.type('line-17')
+  const bar = page.getByRole('search')
+  // 17 and 170 to 179.
+  await expect(bar).toContainText('11 of 11')
+  await expect(screen(hearthside)).toContainText('Line-179')
+  await expect(screen(hearthside)).not.toContainText('Line-300')
+  await page.keyboard.press('Shift+Enter')
+  await expect(bar).toContainText('1 of 11')
+  await expect(screen(hearthside)).toContainText('Line-17 ')
+  await page.keyboard.press('Enter')
+  await expect(bar).toContainText('11 of 11')
+  await page.keyboard.press('Enter')
+  await expect(bar).toContainText('10 of 11')
+  await page.keyboard.press('Shift+Enter')
+  await expect(bar).toContainText('11 of 11')
+  // The field again, not the one of the chat.
+  await page.keyboard.press('Meta+f')
+  await expect(page.getByRole('search')).toHaveCount(1)
+  await field.fill('字 END')
+  await expect(bar).toContainText('300 of 300')
+  await page.keyboard.press('Enter')
+  await expect(bar).toContainText('299 of 300')
+  await field.fill('nowhere')
+  await expect(bar).toContainText('None')
+  await page.keyboard.press('Escape')
+  await expect(bar).toBeHidden()
+  await enter(hearthside, 'echo $(( 40 + 2 ))')
+  await expect(screen(hearthside)).toContainText('42shop $')
+})
+
 test('run what the project offers', async ({ hearthside }) => {
   const { page } = hearthside
   // Or npm asks its registry for a newer npm first.

@@ -13,6 +13,8 @@ export interface AppCommand {
   readonly title?: string
   /** Whether the shortcut is for this command now. If not, whatever has the focus gets it. */
   readonly when?: () => boolean
+  /** Not in the palette, which takes the focus that it is about. */
+  readonly keysOnly?: true
   readonly run: () => void
 }
 
