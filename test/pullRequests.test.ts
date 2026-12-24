@@ -38,6 +38,10 @@ describe('asking GitHub again', () => {
       [2, 4, 60],
     )
     assert.strictEqual(backOff(1, 'limited') / 60_000, 15)
+    assert.deepStrictEqual(
+      [1, 9].map((failures) => backOff(failures, 'offline') / 60_000),
+      [2, 2],
+    )
   })
 })
 

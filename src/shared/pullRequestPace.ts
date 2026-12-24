@@ -13,5 +13,8 @@ export const goodFor = (answer: PullRequestAnswer | null) => {
   return checks.some((check) => check.state === 'running') ? 30 * SECOND : 2 * MINUTE
 }
 /** How long to leave GitHub alone after it failed that many times in a row, in milliseconds. */
-export const backOff = (failures: number, reason: GitHubError['reason'] | null) =>
-  Math.min((reason === 'limited' ? 15 : 2) * MINUTE * 2 ** (failures - 1), 60 * MINUTE)
+export const backOff = (failures: number, reason: GitHubError['reason'] | null) => {
+  // Nothing reaches GitHub then, so there is nothing to spare it, and the network may be back any moment.
+  if (reason === 'offline') return 2 * MINUTE
+  return Math.min((reason === 'limited' ? 15 : 2) * MINUTE * 2 ** (failures - 1), 60 * MINUTE)
+}
