@@ -1,7 +1,7 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import {
   type Account,
   type Answer,
@@ -39,8 +39,22 @@ import { GoneFolder, WherePicker } from './WherePicker.tsx'
 const DECISIONS: Record<Decision, string> = {
   accept: 'Allow once',
   acceptForSession: 'Allow for this session',
+  acceptInProject: 'Always allow in this project',
   decline: 'Decline',
 }
+
+const AlwaysAllow = (props: { readonly rules: ReadonlyArray<string> }) => (
+  <>
+    Always allow{' '}
+    {props.rules.map((rule, index) => (
+      <Fragment key={rule}>
+        {index > 0 && ' and '}
+        <code>{rule}</code>
+      </Fragment>
+    ))}{' '}
+    in this project
+  </>
+)
 
 const ApprovalCard = (props: {
   readonly approval: Extract<Approval, { _tag: 'Action' }>
@@ -70,7 +84,11 @@ const ApprovalCard = (props: {
             className="rounded border border-line px-3 py-1 hover:bg-panel disabled:opacity-50"
             onClick={() => decide(option)}
           >
-            {DECISIONS[option]}
+            {option === 'acceptInProject' && approval.rules ? (
+              <AlwaysAllow rules={approval.rules} />
+            ) : (
+              DECISIONS[option]
+            )}
           </button>
         ))}
       </div>

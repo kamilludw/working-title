@@ -61,7 +61,8 @@ const decodeFound = Schema.decodeUnknownEffect(Schema.Array(Found))
 const decodeSettings = Schema.decodeUnknownEffect(Schema.Array(Setting))
 const decodeGrants = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ name: Grant })))
 const decodeAccounts = Schema.decodeUnknownEffect(Schema.Array(Account))
-const decodeProjects = Schema.decodeUnknownEffect(Schema.Array(Project))
+const ProjectRow = Schema.Struct({ ...Project.fields, allowed: Schema.fromJsonString(Project.fields.allowed) })
+const decodeProjects = Schema.decodeUnknownEffect(Schema.Array(ProjectRow))
 const decodeThreads = Schema.decodeUnknownEffect(Schema.Array(ThreadRow))
 const encodeThread = Schema.encodeEffect(ThreadRow)
 const ItemJson = Schema.fromJsonString(Item)
@@ -201,6 +202,10 @@ const MIGRATIONS = {
       conversation TEXT PRIMARY KEY, input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL
     )`
   }),
+  '0019_allowedCommands': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE projects ADD COLUMN allowed TEXT NOT NULL DEFAULT '[]'`
+  }),
 }
 const NEWEST = Math.max(...Object.keys(MIGRATIONS).map((name) => Number.parseInt(name, 10)))
 
@@ -220,6 +225,7 @@ export class Store extends Context.Service<
     readonly grants: Effect.Effect<ReadonlyArray<Grant>>
     readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
     readonly projects: Effect.Effect<ReadonlyArray<Project>>
+    readonly setAllowed: (id: ProjectId, allowed: ReadonlyArray<string>) => Effect.Effect<void>
     readonly threads: Effect.Effect<ReadonlyArray<ThreadRow>>
     /** The threads that Ask both made, with the other agent. */
     readonly partners: Effect.Effect<ReadonlyArray<ThreadId>>
@@ -273,7 +279,7 @@ export class Store extends Context.Service<
             ? sql`INSERT INTO grants ${sql.insert({ name })} ON CONFLICT DO NOTHING`
             : sql`DELETE FROM grants WHERE name = ${name}`
           ).pipe(Effect.asVoid, Effect.orDie),
-        projects: sql`SELECT id, name, path FROM projects ORDER BY rowid`.pipe(
+        projects: sql`SELECT id, name, path, allowed FROM projects ORDER BY rowid`.pipe(
           Effect.flatMap(decodeProjects),
           Effect.orDie,
         ),
@@ -305,7 +311,16 @@ export class Store extends Context.Service<
             ),
             Effect.orDie,
           ),
-        addProject: (project) => sql`INSERT INTO projects ${sql.insert(project)}`.pipe(Effect.asVoid, Effect.orDie),
+        addProject: ({ allowed, ...project }) =>
+          sql`INSERT INTO projects ${sql.insert({ ...project, allowed: JSON.stringify(allowed) })}`.pipe(
+            Effect.asVoid,
+            Effect.orDie,
+          ),
+        setAllowed: (id, allowed) =>
+          sql`UPDATE projects SET allowed = ${JSON.stringify(allowed)} WHERE id = ${id}`.pipe(
+            Effect.asVoid,
+            Effect.orDie,
+          ),
         renameProject: (id, name) =>
           sql`UPDATE projects SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         setup: (id) =>

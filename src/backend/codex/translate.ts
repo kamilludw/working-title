@@ -10,7 +10,7 @@ import {
   type Obstacle,
   type TokenUse,
 } from '../../shared/domain.ts'
-import type { ProviderEvent } from '../Driver.ts'
+import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import type { Incoming, Reply } from './AppServer.ts'
 import { bare } from './command.ts'
 
@@ -254,6 +254,8 @@ export type FileChanges = Extract<ItemContent, { _tag: 'FileChange' }>['changes'
 export interface Ask {
   readonly _tag: 'Ask'
   readonly approval: Approval
+  /** Set when it asks to run a command. */
+  readonly command?: ShellCommand
   readonly answer: (answer: Answer) => Reply
 }
 /** Codex waits for an answer to every request, so one we can't show gets a safe refusal right away. */
@@ -292,14 +294,15 @@ export const translateRequest = (
   switch (method) {
     case 'item/commandExecution/requestApproval':
       return Schema.decodeUnknownOption(CommandApproval)(params).pipe(
-        Option.map(({ command, cwd, networkApprovalContext, reason }) =>
-          ask(
+        Option.map(({ command, cwd, networkApprovalContext, reason }) => ({
+          ...ask(
             networkApprovalContext
               ? { title: 'Allow network access?', detail: networkApprovalContext.host, reason: reason ?? null }
               : { title: 'Run this command?', detail: lines(command, cwd && `in ${cwd}`), reason: reason ?? null },
             (decision) => ({ result: { decision } }),
           ),
-        ),
+          ...(command && !networkApprovalContext && { command: { line: bare(command), cwd: cwd ?? null } }),
+        })),
         Option.getOrElse(() =>
           refuse('Declined a command request this app could not read.', { result: { decision: 'decline' } }),
         ),

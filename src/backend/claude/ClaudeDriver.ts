@@ -82,7 +82,7 @@ export const openSession = Effect.fnUntraced(function* (
             resolve(ask.answer('decline'))
             emit([{ _tag: 'ApprovalResolved', id }])
           })
-          emit([{ _tag: 'ApprovalRequested', approval: ask.approval }])
+          emit([{ _tag: 'ApprovalRequested', approval: ask.approval, command: ask.command ?? null }])
         }),
     },
   })

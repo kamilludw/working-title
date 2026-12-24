@@ -104,7 +104,11 @@ export const openSession = Effect.fnUntraced(function* (
       } satisfies ProviderEvent
     }
     asks.set(outcome.approval.id, { ask: outcome, requestId: message.id })
-    return { _tag: 'ApprovalRequested', approval: outcome.approval } satisfies ProviderEvent
+    return {
+      _tag: 'ApprovalRequested',
+      approval: outcome.approval,
+      command: outcome.command ?? null,
+    } satisfies ProviderEvent
   })
 
   const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {

@@ -287,6 +287,7 @@ export const App = () => {
                 threads={threads.filter(({ projectId }) => projectId === project.id)}
                 onRename={(name) => renameProject(project.id, name)}
                 onOpenFolder={() => openFolder(project)}
+                onDisallow={(rule) => void call((client) => client('DisallowCommand', { projectId: project.id, rule }))}
               />
             ) : projects.length === 0 ? (
               <div className="drag grid flex-1 place-items-center text-muted">Add a project folder to start.</div>

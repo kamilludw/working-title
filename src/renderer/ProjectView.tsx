@@ -30,6 +30,7 @@ export const ProjectView = (props: {
   readonly threads: ReadonlyArray<Thread>
   readonly onRename: (name: string) => void
   readonly onOpenFolder: () => void
+  readonly onDisallow: (rule: string) => void
 }) => {
   const { accounts, project, threads } = props
   const [renaming, setRenaming] = useState(false)
@@ -101,6 +102,23 @@ export const ProjectView = (props: {
               <Row name="MCP servers">{list(context.value.mcpServers)}</Row>
             </>
           )}
+          <Row name="Commands">
+            {project.allowed.length === 0 ? (
+              <span className="text-muted">Agents ask before they run one that changes something.</span>
+            ) : (
+              <>
+                <p className="text-muted">Agents run these without asking, whatever follows them.</p>
+                <ul>
+                  {project.allowed.map((rule) => (
+                    <li key={rule} className="flex items-center gap-2">
+                      <code className="min-w-0 flex-1">{rule}</code>
+                      <IconButton icon="trash" label={`Ask again for ${rule}`} onClick={() => props.onDisallow(rule)} />
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </Row>
           <Row name="Memory">
             <MemoryNotes projectId={project.id} />
           </Row>

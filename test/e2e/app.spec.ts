@@ -89,6 +89,25 @@ test('approve and decline a command', async () => {
   await expect(sidebar()).not.toContainText('Needs you')
 })
 
+test('always allow a command in a project, until it is taken back', async () => {
+  await pickFolder(dir, true)
+  await newThread()
+  await send('approve this')
+  const card = page.getByRole('region', { name: 'Run this command?' })
+  await card.getByRole('button', { name: 'Always allow make test in this project' }).click()
+  await expect(transcript().getByText('You chose accept')).toHaveCount(1)
+
+  await send('approve again')
+  await expect(transcript().getByText('You chose accept')).toHaveCount(2)
+
+  await sidebar().getByText(basename(dir), { exact: true }).click()
+  await page.getByRole('button', { name: 'Ask again for make test' }).click()
+  await expect(page.getByText('Agents ask before they run one')).toBeVisible()
+  await sidebar().getByText('approve this').click()
+  await send('approve once more')
+  await expect(card).toBeVisible()
+})
+
 test('stop a turn, and keep working in another thread meanwhile', async () => {
   await pickFolder(dir, true)
   await newThread()

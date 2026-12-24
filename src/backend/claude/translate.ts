@@ -25,7 +25,7 @@ import {
   type TokenUse,
 } from '../../shared/domain.ts'
 import { CLEARED } from '../../shared/transcript.ts'
-import type { ProviderEvent } from '../Driver.ts'
+import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { withStep } from '../subagents.ts'
 import { isPlanTool, makePlan } from './plan.ts'
 
@@ -448,7 +448,7 @@ export const makeConversation = (
 
 type AskOptions = Pick<
   Parameters<CanUseTool>[2],
-  'toolUseID' | 'suggestions' | 'suppressAlwaysAllowRule' | 'decisionReason' | 'description'
+  'toolUseID' | 'suggestions' | 'blockedPath' | 'suppressAlwaysAllowRule' | 'decisionReason' | 'description'
 > & {
   /** Sent by the SDK, but missing from its types. */
   readonly decisionReasonType?: string
@@ -491,6 +491,8 @@ const sessionGrant = (cwd: string, content: ItemContent, options: AskOptions) =>
 }
 
 export interface Ask {
+  /** Set when nothing but the command itself needs a yes. */
+  readonly command?: ShellCommand | null
   readonly approval: Approval
   readonly answer: (answer: Answer) => PermissionResult
 }
@@ -573,7 +575,14 @@ export const translateAction = (name: string, input: Record<string, unknown>, op
         )
     }
   }
+  // Claude has other reasons too: a rule or hook of the user, a path outside the project, the sandbox.
+  const isOrdinary =
+    /^(other|subcommandResults)$/.test(options.decisionReasonType ?? '') &&
+    options.blockedPath === undefined &&
+    !options.suppressAlwaysAllowRule &&
+    input.dangerouslyDisableSandbox !== true
   return {
+    command: content._tag === 'Command' && isOrdinary ? { line: content.command, cwd: null } : null,
     approval: describe(),
     answer: (answer: Answer): PermissionResult =>
       answer !== 'accept' && answer !== 'acceptForSession'

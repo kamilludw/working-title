@@ -219,8 +219,9 @@ const withoutSearch = (db: DatabaseSync) =>
 const withoutStart = (db: DatabaseSync) =>
   db.exec('DROP TABLE templates; DROP TABLE pairs; ALTER TABLE projects DROP COLUMN branchPattern')
 
-/** The same for migration 16. */
-const withoutUsage = (db: DatabaseSync) => db.exec('DROP TABLE token_usage; DROP TABLE token_totals')
+/** The same for migrations 16 and 19. */
+const withoutUsage = (db: DatabaseSync) =>
+  db.exec('DROP TABLE token_usage; DROP TABLE token_totals; ALTER TABLE projects DROP COLUMN allowed')
 
 describe('Threads', () => {
   it.live('rejects bad input with a message', () =>
@@ -372,6 +373,54 @@ describe('Threads', () => {
       yield* emit({ _tag: 'TurnEnded', failure: null })
       yield* stateIs(threads, id, 'Idle')
       assert.deepStrictEqual((yield* snapshot(threads, id)).approvals, [])
+    }),
+  )
+
+  it.live('runs a command that the project allows without asking, in all its chats', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const ask = (n: string, line: string) =>
+        emit({
+          _tag: 'ApprovalRequested',
+          approval: {
+            _tag: 'Action',
+            id: n as never,
+            title: 't',
+            detail: line,
+            reason: null,
+            options: ['accept', 'decline'],
+          },
+          command: { line, cwd: null },
+        })
+      yield* ask('1', 'npm test -- a')
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      const [approval] = (yield* snapshot(threads, id)).approvals
+      assert.deepInclude(approval, { rules: ['npm test'], options: ['accept', 'acceptInProject', 'decline'] })
+      yield* threads.respond(id, '1' as never, 'acceptInProject')
+      yield* stateIs(threads, id, 'Running')
+      yield* ask('2', 'npm test -- b')
+      yield* ask('3', 'npm test && rm -rf b')
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      const { approvals } = yield* snapshot(threads, id)
+      assert.lengthOf(approvals, 1)
+      assert.deepInclude(approvals[0], { detail: 'npm test && rm -rf b', options: ['accept', 'decline'] })
+      // The agent never hears of the project.
+      assert.deepStrictEqual(
+        calls.filter((call) => call.startsWith('respond')),
+        ['respond 1 "accept"', 'respond 2 "accept"'],
+      )
+      const [project] = (yield* Stream.runHead(threads.workspace).pipe(Effect.map(Option.getOrThrow))).projects
+      if (!project) return assert.fail()
+      assert.deepStrictEqual(project.allowed, ['npm test'])
+      yield* threads.disallow(project.id, 'npm test')
+      yield* ask('4', 'npm test')
+      yield* Effect.sleep('20 millis')
+      assert.lengthOf((yield* snapshot(threads, id)).approvals, 2)
     }),
   )
 

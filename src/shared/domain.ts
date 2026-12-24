@@ -132,7 +132,13 @@ export const Catalog = Schema.Struct({
 })
 export type Catalog = typeof Catalog.Type
 
-export const Project = Schema.Struct({ id: ProjectId, name: Schema.String, path: Schema.String })
+export const Project = Schema.Struct({
+  id: ProjectId,
+  name: Schema.String,
+  path: Schema.String,
+  /** First words of commands that agents may run here without asking, like `npm test`. */
+  allowed: Schema.Array(Schema.String),
+})
 export type Project = typeof Project.Type
 
 /** Runs when a message starts with `/name`. */
@@ -295,7 +301,7 @@ export const Item = Schema.Struct({
 })
 export type Item = typeof Item.Type
 
-export const Decision = Schema.Literals(['accept', 'acceptForSession', 'decline'])
+export const Decision = Schema.Literals(['accept', 'acceptForSession', 'acceptInProject', 'decline'])
 export type Decision = typeof Decision.Type
 
 export const Question = Schema.Struct({
@@ -324,6 +330,8 @@ export const Approval = Schema.Union([
     detail: Schema.String,
     reason: Schema.NullOr(Schema.String),
     options: Schema.Array(Decision),
+    /** What `acceptInProject` adds to what the project allows. */
+    rules: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   Schema.TaggedStruct('Questions', { id: ApprovalId, questions: Schema.Array(Question) }),
 ])

@@ -23,7 +23,7 @@ describe('fuzzy', () => {
 })
 
 describe('chats', () => {
-  const [home, work] = ['home', 'work'].map((id) => ({ id: ProjectId.make(id), name: id, path: `/${id}` }))
+  const [home, work] = ['home', 'work'].map((id) => ({ id: ProjectId.make(id), name: id, path: `/${id}`, allowed: [] }))
   const chat = (id: string, over: Partial<Thread> = {}) =>
     ({
       id: ThreadId.make(id),

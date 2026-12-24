@@ -23,12 +23,23 @@ import type {
 /** `message` is shown to the user as is. */
 export class ProviderError extends Schema.TaggedError<ProviderError>()('ProviderError', { message: Schema.String }) {}
 
+export interface ShellCommand {
+  readonly line: string
+  /** Null for the folder of the thread. */
+  readonly cwd: string | null
+}
+
 export type ProviderEvent =
   | { readonly _tag: 'TurnStarted' }
   | { readonly _tag: 'TurnEnded'; readonly failure: Failure | null }
   | { readonly _tag: 'ItemUpdated'; readonly item: Item }
   | { readonly _tag: 'ItemDelta'; readonly itemId: ItemId; readonly text: string }
-  | { readonly _tag: 'ApprovalRequested'; readonly approval: Approval }
+  | {
+      readonly _tag: 'ApprovalRequested'
+      readonly approval: Approval
+      /** Set when it asks to run just this, and the project may allow that. */
+      readonly command?: ShellCommand | null
+    }
   | { readonly _tag: 'ApprovalResolved'; readonly id: ApprovalId }
   | { readonly _tag: 'ContextUsed'; readonly context: ContextUse | null }
   /** Everything the agent has running in the background now. */

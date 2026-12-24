@@ -176,7 +176,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                 })
                 yield* emit(at('running', []), at('running', ['ls']), at('running', ['ls', 'wc -l files.txt']))
                 const done = emit(at('completed', ['ls', 'wc -l files.txt'], 'There are **3** files.'))
-                yield* Effect.forkIn(Effect.delay(Effect.andThen(done, finish('Three.')), '1 second'), scope)
+                yield* Effect.forkIn(Effect.delay(Effect.andThen(done, finish('Three.')), '3 seconds'), scope)
                 return
               }
               case 'ask':
@@ -202,6 +202,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                       reason: 'Needs network access',
                       options: ['accept', 'acceptForSession', 'decline'],
                     },
+                    command: { line: 'make test', cwd: null },
                   },
                 )
                 return

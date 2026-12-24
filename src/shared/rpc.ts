@@ -54,6 +54,7 @@ export const BackendRpc = RpcGroup.make(
   Rpc.make('WatchThread', { payload: { threadId: ThreadId }, success: ThreadEvent, error: Rejected, stream: true }),
   Rpc.make('AddProject', { payload: { path: Schema.String }, success: Project, error: Rejected }),
   Rpc.make('RenameProject', { payload: { projectId: ProjectId, name: Schema.String }, error: Rejected }),
+  Rpc.make('DisallowCommand', { payload: { projectId: ProjectId, rule: Schema.String }, error: Rejected }),
   Rpc.make('DeleteProject', { payload: { projectId: ProjectId }, error: Rejected }),
   Rpc.make('CreateThread', { payload: { projectId: ProjectId }, success: Thread, error: Rejected }),
   Rpc.make('RenameThread', { payload: { threadId: ThreadId, title: Schema.String }, error: Rejected }),

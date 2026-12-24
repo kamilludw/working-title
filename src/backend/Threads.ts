@@ -59,6 +59,7 @@ import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
+import { missingRules } from './commandRules.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import { forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
@@ -123,6 +124,8 @@ export class Threads extends Context.Service<
     readonly addProject: (path: string) => Effect.Effect<Project, Rejected>
     /** Only in the app: the folder keeps its own name. */
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void, Rejected>
+    /** Agents have to ask again for these commands. */
+    readonly disallow: (id: ProjectId, rule: string) => Effect.Effect<void, Rejected>
     /** With its threads. Never touches the files in the folder. */
     readonly deleteProject: (id: ProjectId) => Effect.Effect<void, Rejected>
     /** In the project's folder without a worktree. */
@@ -413,6 +416,38 @@ export class Threads extends Context.Service<
         return setState(id, { _tag: 'AwaitingApproval', since, approvalId: approval.id })
       }
 
+      const setAllowed = Effect.fnUntraced(function* (
+        id: ProjectId,
+        change: (allowed: ReadonlyArray<string>) => string[],
+      ) {
+        const allowed = change((yield* findProject(id)).allowed)
+        yield* store.setAllowed(id, allowed)
+        yield* SubscriptionRef.update(workspace, (w) => ({
+          ...w,
+          projects: w.projects.map((project) => (project.id === id ? { ...project, allowed } : project)),
+        }))
+      })
+
+      /** Null when the project allows it and the agent has been told so. Otherwise what is left to ask. */
+      const withProject = Effect.fnUntraced(
+        function* (thread: Live, { approval, command }: Extract<ProviderEvent, { _tag: 'ApprovalRequested' }>) {
+          if (approval._tag !== 'Action' || !command) return approval
+          const { id: threadId, projectId } = thread.row
+          const { allowed } = yield* findProject(projectId)
+          const folder = yield* folderOf({ projectId, threadId })
+          const rules = missingRules(command.line, allowed, folder, command.cwd ?? folder)
+          if (rules === null) return approval
+          if (rules.length === 0 && thread.session) {
+            yield* thread.session.api.respond(approval.id, 'accept')
+            return null
+          }
+          const options = approval.options.filter((option) => option !== 'decline')
+          return { ...approval, rules, options: [...options, 'acceptInProject' as const, 'decline' as const] }
+        },
+        // Asking is always right.
+        (effect, _, { approval }) => Effect.orElseSucceed(effect, () => approval),
+      )
+
       const onEvent = Effect.fnUntraced(function* (thread: Live, event: ProviderEvent) {
         switch (event._tag) {
           case 'TurnStarted':
@@ -442,9 +477,12 @@ export class Threads extends Context.Service<
             const { account, id: threadId, projectId, provider } = thread.row
             return yield* store.countTokens({ threadId, turn: message.id, account, provider, projectId }, event)
           }
-          case 'ApprovalRequested':
-            yield* emit(thread, { _tag: 'ApprovalAdded', approval: event.approval })
+          case 'ApprovalRequested': {
+            const approval = yield* withProject(thread, event)
+            if (approval === null) return
+            yield* emit(thread, { _tag: 'ApprovalAdded', approval })
             return yield* refreshRunning(thread)
+          }
           case 'ApprovalResolved':
             if (!thread.transcript.approvals.some((a) => a.id === event.id)) return
             yield* emit(thread, { _tag: 'ApprovalRemoved', id: event.id })
@@ -756,7 +794,7 @@ export class Threads extends Context.Service<
           })
           const known = SubscriptionRef.getUnsafe(workspace).projects.find((project) => project.path === path)
           if (known) return known
-          const project: Project = { id: ProjectId.make(randomUUID()), name: basename(path), path }
+          const project: Project = { id: ProjectId.make(randomUUID()), name: basename(path), path, allowed: [] }
           yield* store.addProject(project)
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, projects: [...w.projects, project] }))
           return project
@@ -864,6 +902,10 @@ export class Threads extends Context.Service<
             projects: w.projects.map((project) => (project.id === id ? { ...project, name } : project)),
           }))
         }, projects.withPermit),
+
+        disallow: Effect.fn('Threads.disallow')(function* (id, rule) {
+          yield* setAllowed(id, (allowed) => allowed.filter((other) => other !== rule))
+        }),
 
         renameThread: Effect.fn('Threads.renameThread')(function* (id, input) {
           const title = yield* nameFrom(input)
@@ -1140,8 +1182,13 @@ export class Threads extends Context.Service<
             return yield* new Rejected({ message: 'This request is no longer waiting for an answer.' })
           // First, or what the agent does with the answers could come before them.
           if (approval._tag === 'Questions') yield* putItem(thread, answeredItem(approval, answer))
+          const inProject = answer === 'acceptInProject'
+          if (inProject && approval._tag === 'Action')
+            yield* setAllowed(thread.row.projectId, (allowed) =>
+              [...new Set([...allowed, ...(approval.rules ?? [])])].sort(),
+            )
           yield* thread.session.api
-            .respond(approvalId, answer)
+            .respond(approvalId, inProject ? 'accept' : answer)
             .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
           yield* onEvent(thread, { _tag: 'ApprovalResolved', id: approvalId })
         }),
