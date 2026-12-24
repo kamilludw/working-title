@@ -2276,6 +2276,35 @@ describe('Accounts', () => {
     }),
   )
 
+  it.live('knows a project whose folder changed its capitals, and lives with one that was added twice', () =>
+    Effect.gen(function* () {
+      const { dir, launch, memory } = yield* setup
+      const [old, now, gone] = ['Shop', 'shop', 'gone'].map((name) => join(realpathSync(dir), name))
+      if (!old || !now || !gone) return
+      mkdirSync(old)
+      // Only on a disk that ignores them, as a Mac's does.
+      if (!existsSync(now)) return
+      mkdirSync(gone)
+      const { quit, threads } = yield* launch
+      const { id: projectId } = yield* threads.addProject(old)
+      const { id: lost } = yield* threads.addProject(gone)
+      renameSync(old, now)
+      rmSync(gone, { recursive: true })
+      assert.strictEqual((yield* threads.addProject(now)).id, projectId)
+      assert.include((yield* Effect.flip(threads.moveProject(lost, now))).message, 'has this folder')
+      yield* quit
+
+      // As the app did before it compared them so.
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      db.prepare('UPDATE projects SET path = ? WHERE id = ?').run(now, lost)
+      db.close()
+      const again = (yield* launch).threads
+      const places = [projectId, lost].map((id) => again.folderOf({ projectId: id, threadId: null }))
+      assert.deepStrictEqual(yield* Effect.all(places), [old, now])
+      assert.deepStrictEqual(memory.moved, [[old, now]])
+    }),
+  )
+
   it.live('lets no agent into a worktree while it is being removed', () =>
     Effect.gen(function* () {
       const { calls, dir, launch, ready } = yield* setup

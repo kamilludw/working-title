@@ -473,6 +473,8 @@ export class Threads extends Context.Service<
           const path = yield* respelled(from)
           if (path === from) return
           yield* memory.move(from, path)
+          // Added twice, before the app knew that it is the same folder. This one goes on under its old name.
+          if (SubscriptionRef.getUnsafe(workspace).projects.some((project) => project.path === path)) return
           yield* store.respellProject(id, path)
           yield* SubscriptionRef.update(workspace, (w) => ({
             ...w,
@@ -482,6 +484,13 @@ export class Threads extends Context.Service<
         respelling.withPermit,
         Effect.uninterruptible,
       )
+      /** The project with this folder, also when only its capitals changed since. */
+      const projectAt = Effect.fnUntraced(function* (path: string) {
+        for (const project of SubscriptionRef.getUnsafe(workspace).projects)
+          if (project.path.toLowerCase() === path.toLowerCase() && (yield* respelled(project.path)) === path)
+            return project
+        return null
+      })
       const projectFolder = Effect.fnUntraced(function* (id: ProjectId) {
         const { path } = yield* findProject(id)
         if (yield* isFolder(path)) return path
@@ -1218,9 +1227,8 @@ export class Threads extends Context.Service<
 
         addProject: Effect.fn('Threads.addProject')(function* (input, own) {
           const path = yield* folderAt(input)
-          const known = SubscriptionRef.getUnsafe(workspace).projects.find(
-            (project) => project.path === path || project.id === own?.id,
-          )
+          const { projects } = SubscriptionRef.getUnsafe(workspace)
+          const known = projects.find(({ id }) => id === own?.id) ?? (yield* projectAt(path))
           if (known) return known
           const project: Project = { id: ProjectId.make(randomUUID()), name: basename(path), ...own, path, allowed: [] }
           yield* store.addProject(project)
@@ -1397,9 +1405,9 @@ export class Threads extends Context.Service<
             if (yield* isFolder(from))
               return yield* new Rejected({ message: `This project’s folder is still there: ${from}` })
             const path = yield* folderAt(input)
-            const { projects, threads } = SubscriptionRef.getUnsafe(workspace)
-            const other = projects.find((project) => project.path === path)
+            const other = yield* projectAt(path)
             if (other) return yield* new Rejected({ message: `The project “${other.name}” has this folder.` })
+            const { threads } = SubscriptionRef.getUnsafe(workspace)
             const stays = (thread: Pick<Thread, 'projectId' | 'worktree'>) =>
               thread.projectId !== id || thread.worktree !== null
             if (threads.some((thread) => !stays(thread) && isActive(thread.state)))
