@@ -11,7 +11,10 @@ interface Choice {
 }
 const NOTHING: Choice = { labels: [], own: '', isOwn: false }
 
-/** Kept while the user looks something up in another chat. By chat and question: agents count their questions from 0. */
+/**
+ * Kept while the user looks something up in another chat. By chat and what is asked: agents count their questions from 0,
+ * and again in each session.
+ */
 const choicesAtom = Atom.family((_: string) => Atom.make<Readonly<Record<string, Choice>>>({}).pipe(Atom.keepAlive))
 
 const answersOf = ({ isOwn, labels, own }: Choice) => [...labels, ...(isOwn && own.trim() !== '' ? [own.trim()] : [])]
@@ -88,7 +91,7 @@ export const QuestionCard = (props: {
   readonly onAnswer: (answer: Answer) => Promise<boolean>
 }) => {
   const { id, questions } = props.approval
-  const [choices, setChoices] = useAtom(choicesAtom(`${props.threadId}/${id}`))
+  const [choices, setChoices] = useAtom(choicesAtom(JSON.stringify([props.threadId, props.approval])))
   const [busy, setBusy] = useState(false)
   const answers = questions.map((question) => [question.id, answersOf(choices[question.id] ?? NOTHING)] as const)
   const isReady = answers.every(([, given]) => given.length > 0)

@@ -20,7 +20,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command, `ask` has questions, `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
+ * `approve` asks before running a command, `ask` has questions (`ask otherwise` other ones with the same ids), `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent.
@@ -212,7 +212,11 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'ask':
                 return yield* emit({
                   _tag: 'ApprovalRequested',
-                  approval: { _tag: 'Questions', id: ApprovalId.make(`questions-${turn}`), questions: QUESTIONS },
+                  approval: {
+                    _tag: 'Questions',
+                    id: ApprovalId.make(`questions-${turn}`),
+                    questions: message === 'ask otherwise' ? OTHER_QUESTIONS : QUESTIONS,
+                  },
                 })
               case 'approve':
                 command = {
@@ -284,6 +288,9 @@ const QUESTIONS: ReadonlyArray<Question> = [
     secret: false,
   },
 ]
+
+/** With the same ids, but other options. */
+const OTHER_QUESTIONS = QUESTIONS.map((question) => ({ ...question, options: [{ label: 'Redis', description: '' }] }))
 
 /** A bit of everything that a transcript can hold. The plan goes on where it was. */
 const work = (id: (name: string) => ItemId) => {

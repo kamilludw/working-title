@@ -59,3 +59,19 @@ test('plan first, change the plan, then build it here or in a new chat', async (
   await expect(plan).not.toBeChecked()
   await expect(page.getByRole('button', { name: 'Build it' })).toBeHidden()
 })
+
+test('a choice that was never sent does not answer a later question with the same id', async ({ hearthside }) => {
+  const { page } = hearthside
+  const card = page.getByRole('form', { name: 'Questions' })
+  await hearthside.send('ask me')
+  await card.getByRole('radio', { name: 'SQLite' }).check()
+  await card.getByRole('checkbox', { name: 'API' }).check()
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(card).toBeHidden()
+  // The next session counts from the start again.
+  await hearthside.send('crash')
+  await expect(page.getByRole('main')).toContainText('The fake agent crashed.')
+  await hearthside.send('ask otherwise')
+  await expect(card.getByRole('radio', { name: 'Redis' })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Answer' })).toBeDisabled()
+})
