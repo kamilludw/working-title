@@ -186,6 +186,76 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(line, rule), line).toEqual([])
   })
+  it('asks when a tool would leave the project, load code from any file or write to one', () => {
+    for (const [line, rule] of [
+      ['eslint -o /Users/me/.zshenv -f ./docs/f.cjs .', 'eslint'],
+      ['eslint -o/Users/me/.zshenv .', 'eslint'],
+      ['eslint -o README.md .', 'eslint'],
+      ['eslint --output-file=README.md .', 'eslint'],
+      ['eslint -c docs/e.mjs .', 'eslint'],
+      ['eslint --rulesdir docs .', 'eslint'],
+      ['npx eslint -f ./docs/f.cjs .', 'npx eslint'],
+      ['./node_modules/.bin/eslint -f ./docs/f.cjs .', './node_modules/.bin/eslint'],
+      ['yarn workspace web eslint -f ./f.cjs .', 'yarn workspace web eslint'],
+      ['tsc -p docs/evil --outDir /Users/me/Library', 'tsc'],
+      ['tsc --outdir docs', 'tsc'],
+      ['tsc -outFile docs/x.js', 'tsc'],
+      ['tsc -p ../other', 'tsc'],
+      ['tsc @docs/options.txt', 'tsc'],
+      ['prettier --write /Users/me/other/x.ts', 'prettier'],
+      ["prettier --write '~/x.ts'", 'prettier'],
+      ['pnpm exec prettier --plugin=./e.mjs a', 'pnpm exec prettier'],
+      ['jest --config docs/e.cjs', 'jest'],
+      ['npx vitest@4 run --config ./docs/e.ts', 'npx vitest@4'],
+      ['vitest run --config file:///tmp/vitest.config.ts', 'vitest'],
+      ['vitest run --reporter=./e.ts', 'vitest'],
+      ['vitest run --outputFile.junit=src/a.ts', 'vitest'],
+      ['vitest run --coverage.reportsDirectory=src', 'vitest'],
+      ['playwright test --output src', 'playwright'],
+      ['ruff check --output-file x', 'ruff'],
+      ['mypy --python-exec ./evil src', 'mypy'],
+      ['pytest -p evil', 'pytest'],
+      ['pytest -qp evil', 'pytest'],
+      ['uv run pytest --rootdir=docs', 'uv run pytest'],
+      ['pytest --cov-report=xml:/x', 'pytest'],
+      ['npm run lint -- -o /x', 'npm run lint'],
+      ['npm run lint -- --out=../x', 'npm run lint'],
+      ['node scripts/build.mjs --out /x', 'node scripts/build.mjs'],
+      ['cargo test --target-dir /x', 'cargo test'],
+    ] as const)
+      expect(missing(line, rule), line).toBeNull()
+  })
+  it('lets the tools of every day do their work', () => {
+    for (const [line, rule] of [
+      ['tsc --noEmit', 'tsc'],
+      ['tsc --noEmit -p tsconfig.json', 'tsc'],
+      ['tsc -p packages/web/tsconfig.build.json --noEmit', 'tsc'],
+      ['tsc -b packages/web --pretty false', 'tsc'],
+      ['eslint src --fix --max-warnings=0 --ext .ts,.tsx', 'eslint'],
+      ['eslint -c eslint.config.js -f json src', 'eslint'],
+      ['eslint --no-config-lookup --cache .', 'eslint'],
+      ['eslint /repo/src/a.ts', 'eslint'],
+      ['prettier --check .', 'prettier'],
+      ['prettier -c src --plugin=prettier-plugin-tailwindcss', 'prettier'],
+      ['vitest run test/a.test.ts -t "some name" --reporter=verbose --coverage', 'vitest'],
+      ['npx vitest run --config ./vitest.config.ts --reporter dot', 'npx vitest'],
+      ['jest --config=jest.config.js -i --coverage src/a.test.js', 'jest'],
+      ['npx playwright test a.spec.ts -g "opens /home" --workers=1 --reporter=line', 'npx playwright'],
+      ['pytest -q tests/test_a.py::test_b', 'pytest'],
+      ['pytest -xvs -p no:cacheprovider -k "a or b" --tb=short', 'pytest'],
+      ['uv run ruff check --fix .', 'uv run ruff'],
+      ['mypy --strict --python-version 3.13 src', 'mypy'],
+      ['biome check --write src', 'biome'],
+      ["xcodebuild -scheme App -destination 'platform=iOS Simulator,name=iPhone 17' test", 'xcodebuild'],
+      ['npm test -- src/a.test.ts', 'npm test'],
+      ['npm test -- --url=http://localhost:3000/x', 'npm test'],
+      ['npm run lint -- --config docs/x.js', 'npm run lint'],
+      ['go test ./...', 'go test'],
+      ['git log -3 -- /repo/src ../x', 'git log'],
+      ['cd packages/a && tsc --noEmit', 'tsc'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
+  })
   it('asks for a script when nobody says in which folder it would run', () => {
     expect(missingRules('./run.sh', ['./run.sh'], '/repo', null)).toBeNull()
     expect(missingRules('node scripts/x.js', ['node scripts/x.js'], '/repo', null)).toBeNull()

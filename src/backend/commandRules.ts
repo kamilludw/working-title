@@ -47,6 +47,34 @@ const RISKY: ReadonlyMap<string, RegExp> = new Map([
   ['yarn', NODE],
   ['bun', NODE],
 ])
+/** Options of the tools that do one thing with which they load code or settings from any file, or write to one. */
+const LOOSE: ReadonlyMap<string, RegExp> = new Map([
+  ['eslint', /^-[a-z]*[cfo]|^--(config|format|rulesdir|resolveplugins|plugin|parser|outputfile)/],
+  ['prettier', /^--(config|plugin)/],
+  // It also reads its options from a file.
+  ['tsc', /^@|^--(out|declarationdir|tsbuildinfofile|generatetrace|generatecpuprofile)/],
+  ['vitest', /^-[a-z]*[cr]|^--(config|root|dir|globalsetup|setupfiles|reporter|outputfile|coverage.reportsd)/],
+  ['jest', /^-[a-z]*c|^--(config|root|globalsetup|globalteardown|setupfiles|reporters|outputfile|coveraged)/],
+  ['playwright', /^-[a-z]*[co]|^--(config|reporter|output)/],
+  ['pytest', /^-[a-z]*[pco]|^--(rootdir|confcutdir|junit|overrideini|basetemp|logfile|pastebin)/],
+  ['ruff', /^-[a-z]*o|^--(config|outputfile)/],
+  ['biome', /^--(configpath|reporter|log)/],
+  // It accepts the start of an option too.
+  ['mypy', /^--(config|pythone|installt|junit|customt|shadow|.*report)/],
+  ['pyright', /^--(pythonpath|venvpath)/],
+  ['rspec', /^-[a-z]*[rfoIO]|^--(require|format|out|options)/],
+  ['rubocop', /^-[a-z]*[rcfo]|^--(require|config|format|out|plugin)/],
+  ['phpunit', /^-[a-z]*[cd]|^--(configuration|bootstrap|log|coverage|extension|testdox.)/],
+  ['xcodebuild', /^--(xcconfig|cc|cplusplus|ld|ldplusplus|swiftexec|libtool)$/],
+  ['swiftlint', /^--(config|output|reporter)/],
+  ['golangci-lint', /^-[a-z]*c|^--(config|out)/],
+  ['shellcheck', /^--rcfile/],
+  ['gofmt', /^--cpuprofile/],
+  ['rustfmt', /^--config/],
+])
+/** Settings files where everybody looks for them. The project was trusted with those. */
+const USUAL =
+  /^(\.\/)?(tsconfig[\w.-]*\.json|(eslint|prettier|vite|vitest|jest|playwright)\.config\.[\w.-]+|\.(eslint|prettier)rc[\w.-]*|pyproject\.toml|(pytest|mypy|tox)\.ini|\.?ruff\.toml|\.(rubocop|swiftlint|golangci)\.ya?ml|phpunit\.xml(\.dist)?)$/
 /** After `--` they have paths, or what goes to the script. */
 const ENDS_OPTIONS = new Set(['git', 'npm', 'pnpm', 'yarn', 'bun'])
 /** What can't be taken back, reaches others or brings in code of others: those are asked each time. */
@@ -105,6 +133,32 @@ const isRisky = (tool: string, args: ReadonlyArray<string>) => {
   return options.some((arg) => RISKY.get(name)?.test(arg))
 }
 
+/** An option as the tables have it, as tools differ in how much of its spelling they mind. */
+const spelling = (arg: string) => {
+  const [name = ''] = arg.split('=', 1)
+  return `--${name.replace(/^-+/, '').replaceAll('-', '').toLowerCase()}`
+}
+/** Whether a tool gets an option of `LOOSE` with anything but a usual settings file or the name of something installed. */
+const isLoose = (tool: string, args: ReadonlyArray<string>) => {
+  const loose = LOOSE.get(basename(tool).replace(/(?<=.)@.*/, ''))
+  return args.some((arg, index) => {
+    if (!loose || !/^[-@]|^\w+=/.test(arg)) return false
+    if (!loose.test(arg.startsWith('--') ? '' : arg) && !loose.test(spelling(arg))) return false
+    const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : (args[index + 1] ?? '')
+    if (/^(-c|--config)(=|$)/.test(arg)) return !USUAL.test(value)
+    if (/^(-f|--(format|reporters?|plugin))(=|$)/.test(arg)) return !/^[a-z][\w-]*$/i.test(value)
+    return !(arg === '-p' && value.startsWith('no:'))
+  })
+}
+/** Whether an argument has a path in it that isn't plainly in the folder. */
+const leaves = (arg: string, folder: string) =>
+  [arg, arg.replace(/^-\w/, ''), ...arg.split(/[=,]|:(?!\/\/)/)].some(
+    (path) =>
+      /^(~|file:)/i.test(path) || path.split('/').includes('..') || (isAbsolute(path) && !isInside(folder, path)),
+  )
+/** Git and the others that reach further have tables of their own. */
+const REACH = new Set(['git', 'gh', 'docker'])
+
 /** The first words of a command that say what it does, or null when saying yes to those would say yes to anything. */
 const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   const [second = '', third = '', ...more] = args
@@ -150,6 +204,14 @@ export const missingRules = (
   )
     return null
   // Made anew, so that a rule from before some check was added doesn't get around it.
-  const rules = parts.filter((part) => !isHarmless(part, folder)).map(({ words }) => ruleOf(words))
+  const rules = parts
+    .filter((part) => !isHarmless(part, folder))
+    .map(({ words }) => {
+      const rule = ruleOf(words)
+      if (rule === null || REACH.has(words[0] ?? '')) return rule
+      const known = rule.split(' ')
+      const args = words.slice(known.length)
+      return args.some((arg) => leaves(arg, folder)) || isLoose(known.at(-1) ?? '', args) ? null : rule
+    })
   return rules.every((rule) => rule !== null) ? [...new Set(rules)].filter((rule) => !allowed.includes(rule)) : null
 }
