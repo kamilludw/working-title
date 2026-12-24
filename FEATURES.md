@@ -101,7 +101,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 
 | Feature | What it is | Purpose | Rationale |
 |---|---|---|---|
-| Project page | Folder, agents, instructions, skills, MCP servers and memory of a project | See what an agent will get | Answers "why did it do that?" |
+| Project page | A project's folder and agents, then in groups what agents know, what they may do, its chats and git | See what an agent will get, and set up the project in one place | Answers "why did it do that?" |
 | Worktrees of a project | On the project page: changes, commits ahead and behind, merged or not, chats and size, with new chat, open and remove | Keep a hundred folders in hand | All that git knows, whoever made them |
 | Clean up worktrees | Ticks those that are clean and merged, also when squashed, and removes them after asking | Get the disk back | Says exactly what would be lost, also in repos inside. Branches stay, unless they are merged and you tick them |
 | Menu bar | Closing the window leaves agents working; the icon has Open, Settings, Close and Quit | Out of the way, not off | Long tasks outlive the window |
