@@ -460,6 +460,59 @@ const fill = async (hearthside: Hearthside) => {
   await hearthside.launch()
 }
 
+test('open an unread chat at the start of its last reply', async ({ hearthside }) => {
+  const titles = ['long', 'short', 'failing']
+  for (const title of titles) {
+    await hearthside.send(title)
+    await expect(hearthside.transcript()).toContainText(`Echo: ${title}`)
+    await hearthside.newThread()
+  }
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  const add = (title: string, status: Item['status'], content: ItemContent) => {
+    const id = randomUUID()
+    const thread = db.prepare('SELECT id FROM threads WHERE title = ?').get(title)
+    const json = JSON.stringify({ id, status, content })
+    db.prepare('INSERT INTO items (threadId, id, json) VALUES (?, ?, ?)').run(thread?.id ?? null, id, json)
+  }
+  const long = { _tag: 'AgentMessage', text: `First line.\n\n${'More.\n\n'.repeat(100)}Last line.` } as const
+  for (const title of ['long', 'failing']) add(title, 'completed', long)
+  add('failing', 'failed', { _tag: 'Check', command: 'pnpm test', output: 'no' })
+  db.exec('UPDATE threads SET unread = 1')
+  db.close()
+  await hearthside.launch()
+
+  const log = hearthside.transcript()
+  const jump = button(hearthside, 'Jump to latest')
+  const open = (title: string) =>
+    hearthside
+      .sidebar()
+      .getByRole('button', { name: `Claude ${title}` })
+      .click()
+  await open('long')
+  await expect(log.getByText('First line.')).toBeInViewport()
+  await expect(jump).toBeVisible()
+  await expect(log.getByText('Echo: long')).not.toBeInViewport()
+  await jump.click()
+  await expect(log.getByText('Last line.')).toBeInViewport()
+
+  await open('short')
+  await expect(log.getByText('Echo: short')).toBeInViewport()
+  await expect(jump).toBeHidden()
+  await box(hearthside).fill('more\n'.repeat(80))
+  await box(hearthside).press('Enter')
+  await expect(jump).toBeHidden()
+
+  // Read by now.
+  await open('long')
+  await expect(log.getByText('Last line.')).toBeInViewport()
+  await expect(jump).toBeHidden()
+
+  await open('failing')
+  await expect(log.getByText('pnpm test')).toBeInViewport()
+  await expect(jump).toBeHidden()
+})
+
 test('come back to where you were reading', async ({ hearthside }) => {
   await fill(hearthside)
   const { page } = hearthside

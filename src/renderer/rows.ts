@@ -25,6 +25,12 @@ export const toRows = (items: ReadonlyArray<Item>): ReadonlyArray<Row> => {
   return rows
 }
 
+/** The agent's last words, when nothing that matters came after them. */
+export const replyAtEnd = (items: ReadonlyArray<Item>) => {
+  const last = items.findLast((item) => !isSilent(item) && (item.content._tag !== 'Check' || item.status === 'failed'))
+  return last?.content._tag === 'AgentMessage' || last?.content._tag === 'Proposal' ? last : null
+}
+
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** Like "Ran 6 commands, read 3 files". */

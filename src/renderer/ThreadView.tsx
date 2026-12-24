@@ -167,6 +167,8 @@ export const ThreadView = ({
     Pick<Thread, 'provider' | 'account' | 'settings' | 'permission' | 'planning'>
   > | null>(null)
   const [renaming, setRenaming] = useState(false)
+  // Looking at it takes that away.
+  const [unread] = useState(saved.unread !== null && saved.state._tag === 'Idle')
   const setDraft = useAtomSet(draftsAtom)
   const setOpened = useAtomSet(openedAtom)
   const saving = useRef(Promise.resolve(true))
@@ -303,10 +305,13 @@ export const ThreadView = ({
         <PanelButtons />
       </header>
       <Transcript
+        // Where it starts depends on what is in it.
+        key={transcript ? 'loaded' : 'loading'}
         controls={controls}
         threadId={threadId}
         items={told}
         working={active}
+        unread={unread}
         waits={thread.state._tag === 'AwaitingApproval'}
         onFound={() => input.current?.focus()}
       >

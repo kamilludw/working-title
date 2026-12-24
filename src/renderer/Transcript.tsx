@@ -18,7 +18,7 @@ import { FindBar } from './FindBar.tsx'
 import { matchesIn, rangesIn } from './finding.ts'
 import { Icon } from './Icon.tsx'
 import { RowView } from './ItemView.tsx'
-import { type Row, toRows } from './rows.ts'
+import { type Row, replyAtEnd, toRows } from './rows.ts'
 import { targetAtom } from './ui.ts'
 
 /** The row at the top, and how far below the top edge it starts. */
@@ -35,6 +35,16 @@ const readingIn = (scroller: Element, log: Element): Reading | null => {
   const row = rows.find((row) => row.getBoundingClientRect().bottom > top) ?? rows.at(-1)
   return row?.dataset.key ? { key: row.dataset.key, offset: row.getBoundingClientRect().top - top } : null
 }
+
+/** Less than there is between rows, so that nothing of the one before it shows. */
+const ABOVE = 12
+/** Where a chat that the user hasn't read yet begins. */
+const startOf = (items: ReadonlyArray<Item>): Reading | null => {
+  const reply = replyAtEnd(items)
+  return reply && { key: reply.id, offset: ABOVE }
+}
+
+const isAtEnd = ({ clientHeight, scrollHeight, scrollTop }: Element) => scrollHeight - scrollTop - clientHeight < 40
 
 /** Rows at the end, and on both sides of a match, that don't wait: a screenful, however small they are. */
 const EAGER = 20
@@ -106,12 +116,15 @@ export const Transcript = ({
   items,
   onFound,
   threadId,
+  unread,
   waits,
   working,
 }: {
   readonly threadId: ThreadId
   readonly items: ReadonlyArray<Item>
   readonly working: boolean
+  /** It finished, and the user hasn't seen that yet. Only counts at first. */
+  readonly unread: boolean
   /** For the user, at the end. */
   readonly waits: boolean
   readonly controls: Ref<TranscriptControls>
@@ -124,8 +137,8 @@ export const Transcript = ({
   const whenNear = useWhenNear(scroller)
   const rows = useMemo(() => toRows(items), [items])
 
-  /** Where the user was before. */
-  const [reading] = useState(() => (waits ? null : (readings.get(threadId) ?? null)))
+  /** Where the user was before, or has yet to read. */
+  const [reading] = useState(() => (waits ? null : (readings.get(threadId) ?? (unread ? startOf(items) : null))))
   // Its row may have joined the one before it.
   const rowOfReading = useMemo(
     () => rows.findIndex(({ items }) => items.some(({ id }) => id === reading?.key)),
@@ -167,6 +180,9 @@ export const Transcript = ({
   useLayoutEffect(() => {
     const [element, content] = [scroller.current, log.current]
     if (!element || !content) return
+    goBack()
+    // A reply that fits is as good as read.
+    if (held.current && !readings.has(threadId) && isAtEnd(element)) follow()
     const observer = new ResizeObserver(() => (following.current ? goToEnd() : goBack()))
     observer.observe(element)
     observer.observe(content)
@@ -179,9 +195,10 @@ export const Transcript = ({
     }
   }, [])
   const onScroll = () => {
-    const { clientHeight, scrollHeight, scrollTop } = scroller.current ?? document.documentElement
+    const element = scroller.current ?? document.documentElement
+    const { scrollTop } = element
     if (held.current?.top === scrollTop) return
-    if (scrollHeight - scrollTop - clientHeight < 40) setFollowing(true)
+    if (isAtEnd(element)) setFollowing(true)
     // Only the user goes up. Rows that grow leave the end further down.
     else if (held.current || scrollTop < lastTop.current) setFollowing(false)
     lastTop.current = scrollTop

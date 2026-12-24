@@ -9,6 +9,7 @@ import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
 import { memoryKey, withMemory } from '../src/backend/SharedContext.ts'
 import { families } from '../src/renderer/families.ts'
 import { markedIn, matching } from '../src/renderer/matching.ts'
+import { replyAtEnd } from '../src/renderer/rows.ts'
 import { resolve, withModel } from '../src/renderer/settings.ts'
 import {
   type Catalog,
@@ -21,6 +22,23 @@ import {
 } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 import { CLEARED, handOver } from '../src/shared/transcript.ts'
+
+it('opens an unread chat at its last reply, unless something came after it', () => {
+  const item = (id: string, content: ItemContent, status: Item['status'] = 'completed'): Item => ({
+    id: ItemId.make(id),
+    status,
+    content,
+  })
+  const asked = item('asked', { _tag: 'UserMessage', text: 'x' })
+  const said = item('said', { _tag: 'AgentMessage', text: 'Done.' })
+  const check = (status: Item['status']) => item('check', { _tag: 'Check', command: 'x', output: '' }, status)
+  expect(replyAtEnd([asked, said])?.id).toBe('said')
+  expect(replyAtEnd([asked, said, check('completed')])?.id).toBe('said')
+  expect(replyAtEnd([asked, item('plan', { _tag: 'Proposal', text: 'x' })])?.id).toBe('plan')
+  for (const last of [asked, check('failed'), item('told', { _tag: 'Notice', text: 'x' })])
+    expect(replyAtEnd([asked, said, last])).toBeNull()
+  expect(replyAtEnd([])).toBeNull()
+})
 
 it('has no atoms in a family of families: nothing would hold the inner one, and they would start anew at any time', () => {
   const nested = /Atom\.family\([^=]*=>\s*(?:\{\s*return\s*)?Atom\.family\(/
