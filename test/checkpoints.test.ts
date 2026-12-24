@@ -342,7 +342,18 @@ describe('checkpoints', () => {
       )
       yield* saveCheckpoint(dir, thread, first)
       yield* forgetCheckpoints(dir, thread)
-      assert.strictEqual((yield* Effect.flip(previewRestore(dir, thread, first)))._tag, 'Rejected')
+      const why = Effect.map(Effect.flip(previewRestore(dir, thread, first)), ({ message }) => message)
+      assert.strictEqual(yield* why, 'Undo needs git, and this folder isn’t in a repo.')
+      execFileSync('git', ['init', '-q'], { cwd: dir })
+      assert.strictEqual(yield* why, 'Undo works from the repo’s first commit on.')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('say when nothing was kept for a message', () =>
+    Effect.gen(function* () {
+      const { dir } = yield* repo
+      const { message } = yield* Effect.flip(previewRestore(join(dir, 'src'), thread, first))
+      assert.strictEqual(message, 'The files of that moment were not kept, or are of another folder.')
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 })

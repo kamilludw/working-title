@@ -108,10 +108,18 @@ export const findCheckpoint = Effect.fnUntraced(function* (cwd: string, thread: 
 })
 type Checkpoint = NonNullable<Effect.Success<ReturnType<typeof findCheckpoint>>>
 const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message: ItemId) {
-  return (
-    (yield* findCheckpoint(cwd, thread, message)) ??
-    (yield* new Rejected({ message: 'The files of that moment were not kept, or are of another folder.' }))
+  const found = yield* findCheckpoint(cwd, thread, message)
+  if (found) return found
+  if ((yield* findRoot(cwd)) !== null)
+    return yield* new Rejected({ message: 'The files of that moment were not kept, or are of another folder.' })
+  yield* git(['rev-parse', '--show-toplevel'], { cwd }).pipe(
+    Effect.mapError((error) =>
+      /not a git repository/i.test(error.message)
+        ? new Rejected({ message: 'Undo needs git, and this folder isn’t in a repo.' })
+        : error,
+    ),
   )
+  return yield* new Rejected({ message: 'Undo works from the repo’s first commit on.' })
 })
 
 /**

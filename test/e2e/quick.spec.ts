@@ -43,6 +43,8 @@ test('scratch chats belong to no project', async ({ hearthside }) => {
   ).toBeVisible()
   await hearthside.send('what is a monad')
   await expect(hearthside.transcript()).toContainText('Echo: what is a monad')
+  await expect(page.getByRole('button', { name: 'New chat from here' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Put the files back to how they were here' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Delete Scratch' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Rename Scratch' })).toHaveCount(0)
 

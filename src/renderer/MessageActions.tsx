@@ -1,7 +1,7 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { useState } from 'react'
-import type { ItemId, Message, PathChange, ThreadId } from '../shared/domain.ts'
+import { type ItemId, type Message, type PathChange, SCRATCH, type ThreadId } from '../shared/domain.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
 import { IconButton } from './Icon.tsx'
@@ -45,12 +45,15 @@ export const MessageActions = (props: {
   return (
     <>
       <span className="flex shrink-0 text-muted">
-        <IconButton
-          icon="undo"
-          label={message === null ? 'Undo this' : 'Put the files back to how they were here'}
-          disabled={working}
-          onClick={() => void preview()}
-        />
+        {/* Its folder is in no repo, so nothing is kept. */}
+        {project?.id !== SCRATCH && (
+          <IconButton
+            icon="undo"
+            label={message === null ? 'Undo this' : 'Put the files back to how they were here'}
+            disabled={working}
+            onClick={() => void preview()}
+          />
+        )}
         {message !== null && <IconButton icon="fork" label="New chat from here" onClick={() => void fork()} />}
         {message !== null && message.text !== '' && (
           <>
