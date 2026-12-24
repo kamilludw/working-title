@@ -11,8 +11,8 @@ import {
   UNSET,
 } from '../shared/domain.ts'
 import { catalogsAtom, modelsAtom } from './backend.ts'
+import { ContextBar } from './ContextBar.tsx'
 import { Icon } from './Icon.tsx'
-import { Meter } from './Meter.tsx'
 import { ModelMenu } from './ModelMenu.tsx'
 import { modelLists } from './modelLists.ts'
 import { Segments, Switch } from './Switch.tsx'
@@ -23,8 +23,6 @@ const PERMISSIONS: Record<Permission, { readonly name: string; readonly title: s
   edit: { name: 'Edit files', title: 'Edits files in the project by itself. Asks before it goes further.' },
   full: { name: 'Full access', title: 'Never asks. It can do anything you can do on this computer.' },
 }
-
-const tokens = new Intl.NumberFormat(undefined, { notation: 'compact' })
 
 /** Which account and model answer the next message, how, and with how much room left. */
 export const AgentPicker = ({
@@ -164,15 +162,7 @@ export const AgentPicker = ({
         </select>
         <Icon name="chevron" className="pointer-events-none absolute right-0 rotate-90" />
       </span>
-      {context && (
-        <span
-          className="ml-auto flex items-center gap-2 tabular-nums"
-          title={`${tokens.format(context.used)} of ${tokens.format(context.size)} tokens of context used`}
-        >
-          <Meter label="Context used" percent={(context.used / context.size) * 100} className="w-20" />
-          {Math.round((context.used / context.size) * 100)}%
-        </span>
-      )}
+      {context && <ContextBar context={context} threadId={thread.id} accounts={accounts} />}
     </div>
   )
 }

@@ -3,6 +3,7 @@ import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import type { Account, Project, ProjectId, Thread, ThreadId, ThreadState } from '../shared/domain.ts'
 import type { ItemAction } from '../shared/menu.ts'
 import { ticketIn } from '../shared/ticket.ts'
+import { momentOf } from './amounts.ts'
 import { needsFilter } from './chats.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -24,7 +25,13 @@ const STATUS: Record<ThreadState['_tag'], Status | null> = {
   Failed: { label: 'Failed', className: 'bg-bad' },
 }
 const UNREAD: Status = { label: 'Unread', className: 'bg-text' }
-const statusOf = ({ state, unread }: Thread) => STATUS[state._tag] ?? (unread === null ? null : UNREAD)
+const LIMITED: Status = { label: 'Plan limit reached', className: 'bg-warn' }
+const statusOf = ({ archived, queue: [next], state, unread }: Thread): Status | null => {
+  if (!archived && next?.at !== undefined && next.at > Date.now())
+    return { label: `Goes on at ${momentOf(next.at)}`, className: 'bg-muted' }
+  if (state._tag === 'Failed' && state.obstacle?._tag === 'Limit') return LIMITED
+  return STATUS[state._tag] ?? (unread === null ? null : UNREAD)
+}
 
 /** What a closed project tells about its threads. */
 const statusOfAll = (threads: ReadonlyArray<Thread>) => {

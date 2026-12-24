@@ -17,12 +17,14 @@ import {
   type Thread,
   type ThreadId,
 } from '../shared/domain.ts'
+import { GO_ON, obstacleIn, takeOver } from '../shared/limits.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { type Call, transcriptAtom } from './backend.ts'
 import { Composer, renameCommand } from './Composer.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
+import { ObstacleCard } from './ObstacleCard.tsx'
 import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
@@ -30,6 +32,7 @@ import { QuestionCard } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
+import { NearLimit } from './Usage.tsx'
 import { draftsAtom, openedAtom } from './ui.ts'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
@@ -168,6 +171,17 @@ export const ThreadView = ({
     compare(threadId)
     return true
   }
+  const items = transcript?.items ?? []
+  // After a switch it is no longer about this account.
+  const obstacle = !active && thread.providerThreadOf === thread.account ? obstacleIn(items) : null
+  /** The button that had the focus is gone then. */
+  const thenFocus = async (going: Promise<boolean>) => {
+    if (await going) input.current?.focus()
+  }
+  const continueWith = async (account: Account, settings: Settings) => {
+    const message = takeOver(items)
+    return (await configure(account, settings)) && send(message, false)
+  }
   const respond = async (approvalId: ApprovalId, answer: Answer) => {
     const done = await call((client) => client('Respond', { threadId, approvalId, answer }))
     // The button that had the focus is gone now.
@@ -216,7 +230,7 @@ export const ThreadView = ({
       <Transcript
         controls={controls}
         threadId={threadId}
-        items={transcript?.items ?? []}
+        items={items}
         working={active}
         onFound={() => input.current?.focus()}
       >
@@ -229,6 +243,16 @@ export const ThreadView = ({
             onAnswer={(answer) => respond(approval.id, answer)}
           />
         ))}
+        {obstacle && (
+          <ObstacleCard
+            obstacle={obstacle}
+            thread={thread}
+            accounts={accounts}
+            onGoOn={() => void thenFocus(send(GO_ON, false))}
+            onWait={() => void thenFocus(call((client) => client('ContinueAfterLimit', { threadId })))}
+            onSwitch={(account, settings) => void thenFocus(continueWith(account, settings))}
+          />
+        )}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
           <p role="status" className="text-muted">
             {thread.state._tag === 'Starting' ? `Starting ${agent}…` : 'Working…'}
@@ -245,6 +269,7 @@ export const ThreadView = ({
           Your next message also sends this chat’s earlier messages to {accountLabel(newcomer, accounts)}.
         </p>
       )}
+      {obstacle?._tag !== 'Limit' && <NearLimit thread={thread} />}
       <GoneFolder thread={thread} call={call} />
       {proposal !== null && !active && (
         <div className="mx-auto flex w-full max-w-3xl items-center gap-2 px-5 pb-2">

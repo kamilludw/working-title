@@ -92,6 +92,10 @@ export const statusAtom = Atom.family((accountId: AccountId) =>
 export const usageAtom = Atom.family((accountId: AccountId) =>
   Backend.runtime.atom(Backend.use((client) => client('AccountUsage', { accountId }))).pipe(Atom.keepAlive),
 )
+export const dailyUsageAtom = Backend.runtime.atom(Backend.use((client) => client('ReadUsage', undefined)))
+export const threadUsageAtom = Atom.family((threadId: ThreadId) =>
+  Backend.runtime.atom(Backend.use((client) => client('ReadThreadUsage', { threadId }))),
+)
 export const projectContextAtom = Atom.family((projectId: ProjectId) =>
   Backend.runtime.atom(Backend.use((client) => client('ReadProjectContext', { projectId }))),
 )

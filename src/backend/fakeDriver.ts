@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -19,12 +20,14 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `ask` has questions, `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
- * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
+ * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `nearly` uses up most of the plan. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say.
  */
 const HOUR = 3_600_000
 /** Each one adds a percent to the usage. */
 let turns = 0
+/** Of the 5 hours, in percent. */
+let used = 80
 const loginOf = (home: string) => join(home, 'login')
 const isSignedIn = (home: Home) => home === null || home.endsWith('local') || existsSync(loginOf(home))
 const driver = (provider: Provider): ProviderDriver => ({
@@ -72,7 +75,7 @@ const driver = (provider: Provider): ProviderDriver => ({
     if (home !== null || provider === 'codex')
       return Effect.succeed([{ period: 'Week', model: null, percent: 12, resetsAt: Date.now() + 26 * HOUR }])
     return Effect.succeed([
-      { period: '5 hours', model: null, percent: 80, resetsAt: Date.now() + 1.5 * HOUR },
+      { period: '5 hours', model: null, percent: used, resetsAt: Date.now() + 1.5 * HOUR },
       { period: 'Week', model: null, percent: 27 + turns, resetsAt: Date.now() + 96 * HOUR },
       { period: 'Week', model: 'Fable', percent: 95, resetsAt: null },
     ])
@@ -82,6 +85,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       const scope = yield* Effect.scope
       const events = yield* Queue.make<ProviderEvent, ProviderError>()
       let turn = 0
+      const conversation = randomUUID()
       const id = (name: string) => ItemId.make(`${resume === null ? 'new' : 'resumed'}-${Date.now()}-${turn}/${name}`)
       const emit = (...all: ReadonlyArray<ProviderEvent>) => Queue.offerAll(events, all)
       let command: Item = {
@@ -101,8 +105,14 @@ const driver = (provider: Provider): ProviderDriver => ({
           ...text.split(/(?<= )/).map((word): ProviderEvent => ({ _tag: 'ItemDelta', itemId: reply, text: word })),
           item('completed', text),
           { _tag: 'ContextUsed', context: { used: 40_000 * turn, size: 200_000 } },
+          tokensUsed(turn),
           { _tag: 'TurnEnded', failure: null },
         )
+      }
+      const tokensUsed = (turn: number): ProviderEvent => {
+        const cost = provider === 'claude' ? 0.21 * turn : null
+        const total = { input: 9_000 * turn, cached: 120_000 * turn, output: 1_500 * turn, cost }
+        return { _tag: 'TokensUsed', conversation, total, first: total }
       }
 
       return {
@@ -138,6 +148,22 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'crash':
                 yield* Queue.fail(events, new ProviderError({ message: 'The fake agent crashed.' }))
                 return
+              case 'limit': {
+                const resetsAt = Date.now() + Number(message.split(' ')[1]) * 1000
+                const obstacle = { _tag: 'Limit', limit: { period: '5 hours', model: null }, resetsAt } as const
+                return yield* emit({
+                  _tag: 'TurnEnded',
+                  failure: { reason: 'You’ve hit your session limit.', obstacle },
+                })
+              }
+              case 'nearly':
+                used = 94
+                return yield* finish('Nearly used up')
+              case 'busy':
+                return yield* emit({
+                  _tag: 'TurnEnded',
+                  failure: { reason: 'API Error: 529 Overloaded.', obstacle: { _tag: 'Busy' } },
+                })
               case 'delegate': {
                 const at = (status: Item['status'], steps: ReadonlyArray<string>, result = ''): ProviderEvent => ({
                   _tag: 'ItemUpdated',

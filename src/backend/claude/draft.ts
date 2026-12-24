@@ -3,7 +3,7 @@ import type { DraftRequest } from '../Driver.ts'
 import { askClaude } from './ask.ts'
 import { flagSettings } from './models.ts'
 import type { Launcher } from './process.ts'
-import { failureOf } from './translate.ts'
+import { reasonOf } from './translate.ts'
 
 export const writeDraft = (
   options: Options & { readonly cwd: string },
@@ -29,7 +29,7 @@ export const writeDraft = (
     async (claude) => {
       for await (const message of claude) {
         if (message.type !== 'result') continue
-        const failure = failureOf(message)
+        const failure = reasonOf(message)
         if (failure !== null || message.subtype !== 'success') throw new Error(failure ?? 'It stopped early.')
         return message.result
       }

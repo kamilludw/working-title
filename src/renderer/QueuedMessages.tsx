@@ -1,4 +1,5 @@
 import type { QueuedMessage } from '../shared/domain.ts'
+import { momentOf } from './amounts.ts'
 import { Icon, IconButton } from './Icon.tsx'
 
 /** What goes to the agent next. Waits for the user when the agent isn't working. */
@@ -15,6 +16,15 @@ export const QueuedMessages = (props: {
         key={message.id}
         className="flex items-center gap-1 py-0.5 pr-1 pl-3 not-first:border-t not-first:border-line"
       >
+        {message.at !== undefined && (
+          <span
+            className="flex shrink-0 items-center gap-1 pr-1 text-muted"
+            title="Goes by itself if the app runs then"
+          >
+            <Icon name="history" />
+            {momentOf(message.at)}
+          </span>
+        )}
         <span className="flex-1 truncate" title={message.text}>
           {message.text}
         </span>

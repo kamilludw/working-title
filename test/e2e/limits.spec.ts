@@ -1,0 +1,122 @@
+import type { Page } from '@playwright/test'
+import { expect, test } from './harness.ts'
+
+const card = (page: Page) => page.getByRole('region', { name: 'Plan limit' })
+const queue = (page: Page) => page.getByRole('list', { name: 'Queue' })
+
+test('continue by itself after a limit', async ({ hearthside }) => {
+  test.setTimeout(60_000)
+  await hearthside.send('limit 3600')
+  await expect(card(hearthside.page)).toContainText('Plan limit reached (5 hours). Resets')
+  await expect(hearthside.sidebar()).toContainText('Plan limit reached')
+  await card(hearthside.page)
+    .getByRole('button', { name: /^Continue at/ })
+    .press('Enter')
+  await expect(queue(hearthside.page)).toContainText('Go on where you stopped.')
+  await expect(hearthside.page.getByLabel('Message', { exact: true })).toBeFocused()
+  await expect(card(hearthside.page).getByRole('button', { name: /^Continue at/ })).toBeHidden()
+
+  await hearthside.restart()
+  const { page } = hearthside
+  await expect(hearthside.sidebar()).toContainText('Goes on at')
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /^Claude limit 3600/ })
+    .click()
+  await queue(page).getByRole('button', { name: 'Delete queued' }).click()
+  await expect(queue(page)).toBeHidden()
+  await expect(card(page).getByRole('button', { name: /^Continue at/ })).toBeVisible()
+
+  // Over in a few seconds: a minute is added to what the agent says.
+  await hearthside.send('limit -45')
+  await card(page)
+    .getByRole('button', { name: /^Continue at/ })
+    .click()
+  await expect(hearthside.transcript()).toContainText('echo: Go on where you stopped.', {
+    timeout: 25_000,
+    ignoreCase: true,
+  })
+  await expect(card(page)).toBeHidden()
+  await expect(queue(page)).toBeHidden()
+})
+
+test('continue with another agent, which gets the message that was not answered', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('limit 3600')
+  await expect(card(page).getByRole('button')).toHaveText([/^Continue at/, 'Continue with Codex'])
+  await card(page).getByRole('button', { name: 'Continue with Codex' }).click()
+  await expect(page.getByRole('button', { name: /^Model: GPT/ })).toBeVisible()
+  await expect(hearthside.transcript().getByText('limit 3600')).toHaveCount(2)
+})
+
+test('continue with the other account of the same agent, once it is signed in', async ({ hearthside }) => {
+  const { page } = hearthside
+  const sections = page.getByRole('navigation', { name: 'Settings' })
+  const anthropic = page.getByRole('region', { name: 'Anthropic' })
+  const open = async () => {
+    await page.keyboard.press('Meta+,')
+    await sections.getByRole('button', { name: 'Anthropic' }).click()
+  }
+  await open()
+  await anthropic.getByRole('button', { name: 'Add account' }).click()
+  await anthropic.getByLabel('New name').press('Enter')
+  await sections.getByRole('button', { name: 'Back' }).click()
+  await hearthside.send('limit 3600')
+  await expect(card(page).getByRole('button')).toHaveText([/^Continue at/, 'Continue with Codex'])
+
+  await open()
+  await anthropic.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByLabel('Code', { exact: true }).fill('ok')
+  await page.getByLabel('Code', { exact: true }).press('Enter')
+  await expect(anthropic).toContainText('me@work.example')
+  await sections.getByRole('button', { name: 'Back' }).click()
+  await card(page).getByRole('button', { name: 'Continue with Claude · Work' }).press('Enter')
+  await expect(page.getByRole('button', { name: /^Model: .* · Work/ })).toBeVisible()
+  await expect(hearthside.transcript().getByText('limit 3600')).toHaveCount(2)
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
+})
+
+test('try again when the service is busy', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('busy')
+  await expect(page.getByRole('region', { name: 'Temporary problem' })).toBeVisible()
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(hearthside.transcript()).toContainText('Echo: Go on where you stopped.')
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden()
+})
+
+test('warn when little of the plan is left', async ({ hearthside }) => {
+  const warning = hearthside.page.getByText(/^Plan limit \(5 hours\): 6% left, resets/)
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await expect(warning).toBeHidden()
+  await hearthside.send('nearly')
+  await expect(warning).toBeVisible()
+})
+
+test('warn while another chat keeps the account busy', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('wait')
+  await expect(page.getByRole('status').filter({ hasText: 'Working' })).toBeVisible()
+  await hearthside.newThread()
+  await hearthside.send('nearly')
+  await expect(page.getByText(/^Plan limit \(5 hours\): 6% left/)).toBeVisible()
+})
+
+test('show the tokens of a chat and of the last days', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('hello')
+  await page.getByRole('button', { name: 'Context and tokens' }).click()
+  const used = page.getByRole('dialog', { name: 'Used in this chat' })
+  await expect(used).toContainText(/11k tokens/i)
+  await expect(used).toContainText(/120k from cache/i)
+  await expect(used).toContainText('Worth about $0.21 at API prices')
+  await page.keyboard.press('Escape')
+  await expect(used).toBeHidden()
+
+  await page.keyboard.press('Meta+,')
+  await page.getByRole('button', { name: 'Usage', exact: true }).click()
+  await expect(page.getByRole('row', { name: /Claude/ })).toContainText('about $0.21')
+  await expect(page.getByRole('row', { name: /shop/ })).toContainText(/11k/i)
+  await expect(page.getByRole('list', { name: 'Tokens per day' }).getByRole('listitem')).toHaveCount(30)
+})

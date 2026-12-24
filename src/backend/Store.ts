@@ -16,10 +16,13 @@ import {
   QueuedMessage,
   Settings,
   ThreadId,
+  TokenUse,
   UNSET,
   Worktree,
 } from '../shared/domain.ts'
+import { usedSince } from '../shared/usage.ts'
 import { backUpBefore } from './backup.ts'
+import type { ProviderEvent } from './Driver.ts'
 
 const ThreadRow = Schema.Struct({
   id: ThreadId,
@@ -53,6 +56,7 @@ const Found = Schema.Struct({
 })
 const Setting = Schema.Struct({ key: Schema.String, value: Schema.String })
 
+const decodeTotals = Schema.decodeUnknownEffect(Schema.Array(TokenUse))
 const decodeFound = Schema.decodeUnknownEffect(Schema.Array(Found))
 const decodeSettings = Schema.decodeUnknownEffect(Schema.Array(Setting))
 const decodeGrants = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ name: Grant })))
@@ -185,6 +189,18 @@ const MIGRATIONS = {
     )`
     yield* sql`ALTER TABLE projects ADD COLUMN branchPattern TEXT`
   }),
+  '0016_usage': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // Without references: what was used stays used when the thread is deleted.
+    yield* sql`CREATE TABLE token_usage (
+      threadId TEXT NOT NULL, turn TEXT NOT NULL, account TEXT NOT NULL, provider TEXT NOT NULL, projectId TEXT NOT NULL,
+      at INTEGER NOT NULL, input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL,
+      PRIMARY KEY (threadId, turn, account)
+    )`
+    yield* sql`CREATE TABLE token_totals (
+      conversation TEXT PRIMARY KEY, input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL
+    )`
+  }),
 }
 const NEWEST = Math.max(...Object.keys(MIGRATIONS).map((name) => Number.parseInt(name, 10)))
 
@@ -220,6 +236,14 @@ export class Store extends Context.Service<
     readonly saveThread: (thread: ThreadRow) => Effect.Effect<void>
     readonly deleteThread: (id: ThreadId) => Effect.Effect<void>
     readonly saveItems: (threadId: ThreadId, items: ReadonlyArray<Item>) => Effect.Effect<void>
+    /** Adds what is new in a running total to a turn, which is named after its message. */
+    readonly countTokens: (
+      turn: Pick<ThreadRow, 'account' | 'provider' | 'projectId'> & {
+        readonly threadId: ThreadId
+        readonly turn: ItemId
+      },
+      report: Extract<ProviderEvent, { _tag: 'TokensUsed' }>,
+    ) => Effect.Effect<void>
     /** The newest items that contain every one of the words, of which at least one needs three letters. */
     readonly search: (words: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<typeof Found.Type>>
     readonly settings: Effect.Effect<ReadonlyArray<typeof Setting.Type>>
@@ -326,6 +350,23 @@ export class Store extends Context.Service<
             }),
             { discard: true },
           ).pipe(sql.withTransaction, Effect.orDie),
+        countTokens: Effect.fnUntraced(
+          function* (turn, { conversation, first, total }) {
+            const [before] = yield* decodeTotals(
+              yield* sql`SELECT input, cached, output, cost FROM token_totals WHERE conversation = ${conversation}`,
+            )
+            yield* sql`INSERT INTO token_totals ${sql.insert({ conversation, ...total })}
+              ON CONFLICT (conversation) DO UPDATE SET ${sql.update(total)}`
+            const used = before ? usedSince(before, total) : first
+            if (!used || used.input + used.cached + used.output === 0) return
+            const at = yield* Clock.currentTimeMillis
+            yield* sql`INSERT INTO token_usage ${sql.insert({ ...turn, at, ...used })}
+              ON CONFLICT (threadId, turn, account) DO UPDATE SET input = input + excluded.input,
+                cached = cached + excluded.cached, output = output + excluded.output,
+                cost = CASE WHEN excluded.cost IS NULL THEN cost ELSE coalesce(cost, 0) + excluded.cost END`
+          },
+          (effect) => effect.pipe(sql.withTransaction, Effect.orDie),
+        ),
         search: (words) => {
           const [long, short] = [words.filter(isLong), words.filter((word) => !isLong(word))]
           if (long.length === 0) return Effect.succeed([])

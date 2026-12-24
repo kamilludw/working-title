@@ -25,7 +25,7 @@ import { listModels, turnSettings } from './models.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
 import { listSkills, messageInput } from './skills.ts'
 import { makeSubagents } from './subagents.ts'
-import { type Ask, type FileChanges, translateNotification, translateRequest } from './translate.ts'
+import { type Ask, type FileChanges, tokensUsed, translateNotification, translateRequest } from './translate.ts'
 import { readUsage } from './usage.ts'
 
 const ThreadStarted = Schema.Struct({
@@ -165,7 +165,15 @@ export const openSession = Effect.fnUntraced(function* (
     events: Stream.fromIterable([...notices, ...clashes].map((text): ProviderEvent => ({ _tag: 'Notice', text }))).pipe(
       Stream.concat(
         incoming.pipe(
-          Stream.mapEffect(translate),
+          Stream.mapEffect((message) =>
+            Effect.map(translate(message), (event) => [
+              message._tag === 'Notification'
+                ? tokensUsed(message.method, message.params, resume !== null && !message.subagent)
+                : null,
+              event,
+            ]),
+          ),
+          Stream.flattenIterable,
           Stream.filter((event) => event !== null),
           Stream.merge(backgroundChanges, { haltStrategy: 'left' }),
         ),
@@ -244,7 +252,7 @@ export const writeDraft = Effect.fnUntraced(function* (
     Stream.takeUntil((event) => event._tag === 'TurnEnded'),
     Stream.runForEach((event) => {
       if (event._tag === 'ApprovalRequested') return session.respond(event.approval.id, 'decline')
-      if (event._tag === 'TurnEnded') failure = event.failure
+      if (event._tag === 'TurnEnded') failure = event.failure?.reason ?? null
       if (event._tag === 'ItemUpdated' && event.item.content._tag === 'AgentMessage') written = event.item.content.text
       return Effect.void
     }),

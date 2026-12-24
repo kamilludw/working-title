@@ -1,0 +1,25 @@
+import { Schema } from 'effect'
+import { Rpc, RpcGroup } from 'effect/rpc'
+import { AccountId, ProjectId, Provider, ThreadId, TokenUse } from '../domain.ts'
+import { Rejected } from '../rejected.ts'
+
+/** What an agent used in a project on a day, which is one like `2026-12-24`. Both may be gone by now. */
+export const DayUse = Schema.Struct({
+  day: Schema.String,
+  provider: Provider,
+  projectId: ProjectId,
+  ...TokenUse.fields,
+})
+export type DayUse = typeof DayUse.Type
+export const AccountUse = Schema.Struct({ account: AccountId, provider: Provider, ...TokenUse.fields })
+
+export const USAGE_DAYS = 30
+
+export const UsageRpc = RpcGroup.make(
+  /** The last `USAGE_DAYS` days. */
+  Rpc.make('ReadUsage', { success: Schema.Array(DayUse) }),
+  /** What a thread used since it began. */
+  Rpc.make('ReadThreadUsage', { payload: { threadId: ThreadId }, success: Schema.Array(AccountUse) }),
+  /** Lets a thread go on by itself once the limit that stopped it is over. Taking the message from its queue cancels. */
+  Rpc.make('ContinueAfterLimit', { payload: { threadId: ThreadId }, error: Rejected }),
+)

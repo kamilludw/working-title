@@ -87,6 +87,32 @@ export const UsageLimit = Schema.Struct({
 })
 export type UsageLimit = typeof UsageLimit.Type
 
+/** What stopped a turn but goes away by itself. */
+export const Obstacle = Schema.Union([
+  /** The plan of the account is used up. What isn't known is null. */
+  Schema.TaggedStruct('Limit', {
+    limit: Schema.NullOr(Schema.Struct({ period: UsageLimit.fields.period, model: UsageLimit.fields.model })),
+    resetsAt: UsageLimit.fields.resetsAt,
+  }),
+  /** The agent's service has too much to do, or a fault of its own. */
+  Schema.TaggedStruct('Busy', {}),
+])
+export type Obstacle = typeof Obstacle.Type
+/** Why a turn failed. `reason` is what the agent says about it. */
+export const Failure = Schema.Struct({ reason: Schema.String, obstacle: Schema.optionalKey(Obstacle) })
+export type Failure = typeof Failure.Type
+
+/** Tokens that an agent used. None of them is in two of the numbers. */
+export const TokenUse = Schema.Struct({
+  input: Schema.Number,
+  /** Input that was read from the cache. */
+  cached: Schema.Number,
+  output: Schema.Number,
+  /** In dollars, at the prices of the API, if the agent tells. */
+  cost: Schema.NullOr(Schema.Number),
+})
+export type TokenUse = typeof TokenUse.Type
+
 const Choice = Schema.Struct({ id: Schema.String, name: Schema.String })
 export const Model = Schema.Struct({
   ...Choice.fields,
@@ -128,7 +154,7 @@ export const ThreadState = Schema.Union([
   Schema.TaggedStruct('Running', {}),
   /** `since`, in milliseconds, is when it first had a question. `approvalId` is the oldest one still open. */
   Schema.TaggedStruct('AwaitingApproval', { since: Schema.Number, approvalId: ApprovalId }),
-  Schema.TaggedStruct('Failed', { reason: Schema.String }),
+  Schema.TaggedStruct('Failed', Failure.fields),
 ])
 export type ThreadState = typeof ThreadState.Type
 
@@ -166,7 +192,12 @@ export type Message = typeof Message.Type
 export const QueuedId = Schema.String.pipe(Schema.brand('QueuedId'))
 export type QueuedId = typeof QueuedId.Type
 /** A message that is sent when the turn ends. */
-export const QueuedMessage = Schema.Struct({ id: QueuedId, ...Message.fields })
+export const QueuedMessage = Schema.Struct({
+  id: QueuedId,
+  ...Message.fields,
+  /** Goes by itself at this moment, as `Date.now()`, unless something else was sent by then. Always the first one. */
+  at: Schema.optionalKey(Schema.Number),
+})
 export type QueuedMessage = typeof QueuedMessage.Type
 
 export const Thread = Schema.Struct({
@@ -246,7 +277,7 @@ export const ItemContent = Schema.Union([
   Schema.TaggedStruct('Answers', {
     answers: Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.NullOr(Schema.String) })),
   }),
-  Schema.TaggedStruct('Notice', { text: Schema.String }),
+  Schema.TaggedStruct('Notice', { text: Schema.String, obstacle: Schema.optionalKey(Obstacle) }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {
     to: Schema.NullOr(Schema.String),

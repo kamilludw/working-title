@@ -6,6 +6,7 @@ import type {
   SDKAssistantMessage,
   SDKMessage,
   SDKPartialAssistantMessage,
+  SDKRateLimitInfo,
   SDKResultMessage,
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk/core'
@@ -15,10 +16,13 @@ import {
   type Approval,
   ApprovalId,
   type BackgroundTask,
+  type Failure,
   type Item,
   type ItemContent,
   ItemId,
   type ItemStatus,
+  type Obstacle,
+  type TokenUse,
 } from '../../shared/domain.ts'
 import { CLEARED } from '../../shared/transcript.ts'
 import type { ProviderEvent } from '../Driver.ts'
@@ -123,7 +127,53 @@ const withResult = (content: ItemContent, output: string, value: unknown): ItemC
 /** What a tool's result holds when a Stop or a "no" ended it. Its text then only tells Claude what to do next. */
 const REJECTED = 'User rejected tool use'
 
-export const failureOf = (result: SDKResultMessage) => {
+const PERIODS: Record<string, Extract<Obstacle, { _tag: 'Limit' }>['limit']> = {
+  five_hour: { period: '5 hours', model: null },
+  seven_day: { period: 'Week', model: null },
+  seven_day_overage_included: { period: 'Week', model: null },
+  seven_day_opus: { period: 'Week', model: 'Opus' },
+  seven_day_sonnet: { period: 'Week', model: 'Sonnet' },
+  overage: { period: 'Extra usage', model: null },
+}
+const limitOf = ({ overageResetsAt, rateLimitType, resetsAt }: SDKRateLimitInfo): Obstacle => {
+  const at = (rateLimitType === 'overage' ? overageResetsAt : undefined) ?? resetsAt
+  // The types don't say that these are seconds, as they are elsewhere.
+  return {
+    _tag: 'Limit',
+    limit: PERIODS[rateLimitType ?? ''] ?? null,
+    resetsAt: at ? (at < 1e12 ? at * 1000 : at) : null,
+  }
+}
+
+/** `rejected` is what Claude last said about the plan, if that was that it is used up. */
+const obstacleOf = (
+  error: SDKAssistantMessage['error'],
+  status: number | null,
+  reason: string,
+  rejected: SDKRateLimitInfo | null,
+): Obstacle | null => {
+  if (error === 'rate_limit' || status === 429) {
+    const limit = rejected && limitOf(rejected)
+    if (limit?._tag === 'Limit' && (limit.resetsAt ?? Number.POSITIVE_INFINITY) > Date.now()) return limit
+    // The service can also have too many requests by itself. Then Claude says that it is "not your usage limit".
+    const isPlan = /(hit|reached) your .*limit|usage limit reached/i.test(reason)
+    return isPlan ? { _tag: 'Limit', limit: null, resetsAt: null } : { _tag: 'Busy' }
+  }
+  return error === 'overloaded' || error === 'server_error' || (status ?? 0) >= 500 ? { _tag: 'Busy' } : null
+}
+
+/** Of every model, also those of subagents. Null for a result that was made up when something broke. */
+const tokensOf = ({ modelUsage, total_cost_usd: cost }: SDKResultMessage): TokenUse | null => {
+  const total = { input: 0, cached: 0, output: 0, cost }
+  for (const use of Object.values(modelUsage ?? {})) {
+    total.input += use.inputTokens + use.cacheCreationInputTokens
+    total.cached += use.cacheReadInputTokens
+    total.output += use.outputTokens
+  }
+  return total.input + total.cached + total.output > 0 ? total : null
+}
+
+export const reasonOf = (result: SDKResultMessage) => {
   if (!result.is_error || result.terminal_reason?.startsWith('aborted')) return null
   const text = result.subtype === 'success' ? result.result : result.errors.join('\n')
   return text || 'The turn failed.'
@@ -135,10 +185,15 @@ export const makeConversation = (
   ourServers: ReadonlyArray<string>,
   /** Where Claude keeps a copy of what it proposes. */
   plansDir: string,
+  isResumed = false,
 ) => {
   let sessionId = initialSessionId
   let open = false
-  let failure: string | null = null
+  let failure: Failure | null = null
+  /** What was wrong with the newest message of this turn. */
+  let error: SDKAssistantMessage['error']
+  /** Only told when it changes, so it stays for later turns. */
+  let rejected: SDKRateLimitInfo | null = null
   const declined = new Set<string>()
   const failedServers = new Set<string>()
   const tools = new Map<string, ItemContent>()
@@ -170,6 +225,7 @@ export const makeConversation = (
     }
     const end: ProviderEvent = { _tag: 'TurnEnded', failure }
     failure = null
+    error = undefined
     tools.clear()
     planning.clear()
     reporting.clear()
@@ -223,7 +279,8 @@ export const makeConversation = (
 
   const onAssistant = (message: SDKAssistantMessage): ReadonlyArray<ProviderEvent> => {
     // The result repeats this text as the reason of the failure.
-    if (message.error) return []
+    error = message.error
+    if (error) return []
     return message.message.content.flatMap((part, index): ReadonlyArray<ProviderEvent> => {
       switch (part.type) {
         case 'text':
@@ -354,10 +411,25 @@ export const makeConversation = (
       case 'conversation_reset':
         used = null
         return [notice(CLEARED), { _tag: 'ContextUsed', context: null }]
-      case 'result':
-        failure = failureOf(message) ?? failure
+      case 'rate_limit_event': {
+        const { isUsingOverage, status } = message.rate_limit_info
+        // With extra usage, Claude goes on after the plan is used up.
+        rejected = status === 'rejected' && !isUsingOverage ? message.rate_limit_info : null
+        return []
+      }
+      case 'result': {
+        const reason = reasonOf(message)
+        if (reason !== null) {
+          const status = message.subtype === 'success' ? (message.api_error_status ?? null) : null
+          const obstacle = obstacleOf(error, status, reason, rejected)
+          failure = { reason, ...(obstacle && { obstacle }) }
+        }
         size = message.modelUsage?.[model]?.contextWindow ?? size
-        return contextUsed()
+        const total = tokensOf(message)
+        if (!total) return contextUsed()
+        const isOld = isResumed && sessionId === initialSessionId
+        return [...contextUsed(), { _tag: 'TokensUsed', conversation: sessionId, total, first: isOld ? null : total }]
+      }
       default:
         return []
     }

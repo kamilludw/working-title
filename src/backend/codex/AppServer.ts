@@ -59,6 +59,7 @@ const SUBAGENT_NOTIFICATIONS = new Set([
   'turn/started',
   'turn/completed',
   'serverRequest/resolved',
+  'thread/tokenUsage/updated',
 ])
 
 const unsupported: Reply = { error: { code: -32601, message: 'Not supported by this client' } }

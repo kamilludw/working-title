@@ -10,6 +10,7 @@ import { Accounts } from './Accounts.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
 import * as Announcements from './Announcements.ts'
 import { attentionHandlers } from './attentionHandlers.ts'
+import { Continuations } from './Continuations.ts'
 import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
 import { findRuntime } from './codex/localModels.ts'
@@ -36,6 +37,7 @@ import { Store } from './Store.ts'
 import { startHandlers } from './start/handlers.ts'
 import { Threads } from './Threads.ts'
 import { terminalHandlers } from './terminal/terminals.ts'
+import { usageHandlers } from './usageHandlers.ts'
 import { Watch } from './Watch.ts'
 import { worktreeHandlers } from './worktrees/handlers.ts'
 
@@ -79,6 +81,7 @@ const handlers = BackendRpc.toLayer(
       ...(yield* gitHandlers),
       ...(yield* historyHandlers),
       ...(yield* attentionHandlers),
+      ...(yield* usageHandlers),
       ...(yield* gitHubHandlers),
       ...(yield* terminalHandlers),
       ...(yield* overviewHandlers),
@@ -144,7 +147,7 @@ const DriverLive =
 const EnvLive = driver === 'fake' ? Layer.sync(LoginEnv, () => process.env as Env) : LoginEnv.layer
 
 const runtime = ManagedRuntime.make(
-  Layer.merge(handlers, Announcements.layer(process.parentPort)).pipe(
+  Layer.mergeAll(handlers, Announcements.layer(process.parentPort), Continuations).pipe(
     Layer.provide(Schedules.layer),
     Layer.provide(Threads.layer),
     Layer.provide(Preferences.layer),

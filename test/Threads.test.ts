@@ -219,6 +219,9 @@ const withoutSearch = (db: DatabaseSync) =>
 const withoutStart = (db: DatabaseSync) =>
   db.exec('DROP TABLE templates; DROP TABLE pairs; ALTER TABLE projects DROP COLUMN branchPattern')
 
+/** The same for migration 16. */
+const withoutUsage = (db: DatabaseSync) => db.exec('DROP TABLE token_usage; DROP TABLE token_totals')
+
 describe('Threads', () => {
   it.live('rejects bad input with a message', () =>
     Effect.gen(function* () {
@@ -447,6 +450,7 @@ describe('Threads', () => {
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
+      withoutUsage(old)
       withoutStart(old)
       withoutSearch(old)
       old.exec("DELETE FROM effect_sql_migrations WHERE migration_id > 1; UPDATE threads SET providerThreadId = 'old'")
@@ -901,7 +905,7 @@ describe('Threads', () => {
         const content = { _tag: 'Command', command: 'pnpm dev', output: '' } as const
         const itemId = ItemId.make(`dev-${failure}`)
         yield* emit({ _tag: 'ItemUpdated', item: { id: itemId, status: 'running', content } })
-        yield* emit({ _tag: 'TurnEnded', failure })
+        yield* emit({ _tag: 'TurnEnded', failure: failure === null ? null : { reason: failure } })
         yield* stateIs(threads, id, failure === null ? 'Idle' : 'Failed')
         return (yield* snapshot(threads, id)).items.find((item) => item.id === itemId)?.status
       })
@@ -1034,6 +1038,7 @@ describe('Threads', () => {
       old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
       old.exec('ALTER TABLE projects DROP COLUMN setup')
+      withoutUsage(old)
       withoutStart(old)
       for (const column of ['pinned', 'archived', 'unread']) old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       withoutSearch(old)

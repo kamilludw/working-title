@@ -16,6 +16,11 @@
   --code-type: light-dark(#0b6e7f, #7fd0dd);
   --good: light-dark(#1a7f37, #6fcf87);
 
+  /* The agents in charts: told apart by everyone, also when colour-blind. */
+  --codex: light-dark(#257de0, #338ced);
+  --claude: light-dark(#f47230, #e76624);
+  --local: light-dark(#00b894, #00a888);
+
   /* The sixteen colours that programs in a terminal choose from. */
   --ansi-selection: light-dark(#cfdef7, #3a4a68);
   --ansi-black: light-dark(#1f1f1f, #4a4a50);
@@ -46,6 +51,9 @@
   --color-warn: var(--warn);
   --color-bad: var(--bad);
   --color-good: var(--good);
+  --color-codex: var(--codex);
+  --color-claude: var(--claude);
+  --color-local: var(--local);
 }
 
 html,
@@ -133,6 +141,9 @@ body {
 }
 .dropdown {
   position-area: top span-right;
+}
+.dropdown-end {
+  position-area: top span-left;
 }
 .anchor {
   anchor-name: --family;

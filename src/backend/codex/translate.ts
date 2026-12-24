@@ -7,6 +7,8 @@ import {
   type ItemContent,
   ItemId,
   type ItemStatus,
+  type Obstacle,
+  type TokenUse,
 } from '../../shared/domain.ts'
 import type { ProviderEvent } from '../Driver.ts'
 import type { Incoming, Reply } from './AppServer.ts'
@@ -47,11 +49,15 @@ type CodexItem = typeof CodexItem.Type
 const ItemEvent = Struct({ turnId: Str, item: CodexItem })
 const Delta = Struct({ turnId: Str, itemId: Str, delta: Str })
 const SummaryPart = Struct({ turnId: Str, itemId: Str, summaryIndex: Schema.Number })
-const TurnCompleted = Struct({ turn: Struct({ status: Str, error: nullable(Struct({ message: Str })) }) })
+const TurnCompleted = Struct({
+  turn: Struct({ status: Str, error: nullable(Struct({ message: Str, codexErrorInfo: optionalKey(Schema.Unknown) })) }),
+})
 const Resolved = Struct({ requestId: Schema.Union([Schema.Number, Str]) })
 const TokenUsage = Struct({
   tokenUsage: Struct({ last: Struct({ totalTokens: Schema.Number }), modelContextWindow: nullable(Schema.Number) }),
 })
+const Breakdown = Struct({ inputTokens: Schema.Number, cachedInputTokens: Schema.Number, outputTokens: Schema.Number })
+const TokensUsed = Struct({ threadId: Str, tokenUsage: Struct({ total: Breakdown, last: Breakdown }) })
 const PlanUpdated = Struct({
   turnId: Str,
   plan: Schema.Array(Struct({ step: Str, status: Schema.Literals(['pending', 'inProgress', 'completed']) })),
@@ -107,16 +113,57 @@ const contentOf = (item: CodexItem): ItemContent => {
 const when = <A>(schema: Schema.Decoder<A>, params: unknown, use: (value: A) => ProviderEvent | null) =>
   Schema.decodeUnknownOption(schema)(params).pipe(Option.map(use), Option.getOrNull)
 
+/** Errors of OpenAI's service, or on the way to it, that say nothing about the request. */
+const TEMPORARY = new Set([
+  'rateLimitExceeded',
+  'serverOverloaded',
+  'internalServerError',
+  'httpConnectionFailed',
+  'responseStreamConnectionFailed',
+  'responseStreamDisconnected',
+  'responseTooManyFailedAttempts',
+])
+/** `info` is a name, or an object with the name as its only key. */
+const obstacleOf = (info: unknown): Obstacle | null => {
+  const name = typeof info === 'object' && info !== null ? Object.keys(info)[0] : info
+  // Codex says when it resets in the text only.
+  if (name === 'usageLimitExceeded') return { _tag: 'Limit', limit: null, resetsAt: null }
+  return typeof name === 'string' && TEMPORARY.has(name) ? { _tag: 'Busy' } : null
+}
+
+/** What a conversation has used so far. Without a cost: Codex doesn't tell. */
+export const tokensUsed = (method: string, params: unknown, isResumed: boolean): ProviderEvent | null => {
+  if (method !== 'thread/tokenUsage/updated') return null
+  const useOf = (it: typeof Breakdown.Type): TokenUse => ({
+    // Codex counts what came from the cache as input too.
+    input: it.inputTokens - it.cachedInputTokens,
+    cached: it.cachedInputTokens,
+    output: it.outputTokens,
+    cost: null,
+  })
+  return when(TokensUsed, params, ({ threadId, tokenUsage: { last, total } }) => ({
+    _tag: 'TokensUsed',
+    conversation: threadId,
+    total: useOf(total),
+    // Not the total: a subagent can start with a copy of the conversation.
+    first: isResumed ? null : useOf(last),
+  }))
+}
+
 /** Null for anything this app has no use for. */
 export const translateNotification = (method: string, params: unknown): ProviderEvent | null => {
   switch (method) {
     case 'turn/started':
       return { _tag: 'TurnStarted' }
     case 'turn/completed':
-      return when(TurnCompleted, params, ({ turn }) => ({
-        _tag: 'TurnEnded',
-        failure: turn.status === 'failed' ? (turn.error?.message ?? 'The turn failed.') : null,
-      }))
+      return when(TurnCompleted, params, ({ turn: { error, status } }) => {
+        if (status !== 'failed') return { _tag: 'TurnEnded', failure: null }
+        const obstacle = obstacleOf(error?.codexErrorInfo)
+        return {
+          _tag: 'TurnEnded',
+          failure: { reason: error?.message ?? 'The turn failed.', ...(obstacle && { obstacle }) },
+        }
+      })
     case 'item/started':
     case 'item/completed':
       return when(ItemEvent, params, ({ item, turnId }) => ({

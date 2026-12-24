@@ -1,0 +1,322 @@
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk/core'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Layer, Option, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+import { Accounts } from '../src/backend/Accounts.ts'
+import { Continuations } from '../src/backend/Continuations.ts'
+import { makeConversation } from '../src/backend/claude/translate.ts'
+import { tokensUsed, translateNotification } from '../src/backend/codex/translate.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import * as fakeDriver from '../src/backend/fakeDriver.ts'
+import { Images } from '../src/backend/Images.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Memory } from '../src/backend/Memory.ts'
+import { Store } from '../src/backend/Store.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import {
+  AccountId,
+  type Item,
+  type ItemContent,
+  ItemId,
+  ProjectId,
+  type ThreadId,
+  type ThreadState,
+  UNSET,
+  type UsageLimit,
+} from '../src/shared/domain.ts'
+import { continuesAt, GO_ON, limitNear, limitReached, obstacleIn, takeOver } from '../src/shared/limits.ts'
+import { dayOf, lastDays, totalOf, usedSince } from '../src/shared/usage.ts'
+
+const HOUR = 3_600_000
+const limit = (percent: number, rest: Partial<UsageLimit> = {}): UsageLimit => ({
+  period: 'Week',
+  model: null,
+  percent,
+  resetsAt: null,
+  ...rest,
+})
+let made = 0
+const item = (content: ItemContent, status: Item['status'] = 'completed'): Item => ({
+  id: ItemId.make(`i${made++}`),
+  status,
+  content,
+})
+const said = (text: string) => item({ _tag: 'UserMessage', text })
+
+describe('what Claude says about a failed turn', () => {
+  const message = (value: object) =>
+    ({ parent_tool_use_id: null, session_id: 's', uuid: 'u', ...value }) as unknown as SDKMessage
+  const state = (value: string) => message({ type: 'system', subtype: 'session_state_changed', state: value })
+  const limits = (rate_limit_info: object) => message({ type: 'rate_limit_event', rate_limit_info })
+  const failed = (error: string, text = 'Boom', rest: object = {}) => [
+    state('running'),
+    message({ type: 'assistant', error, message: { id: 'm', content: [{ type: 'text', text }] } }),
+    message({
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      terminal_reason: 'api_error',
+      result: text,
+      ...rest,
+    }),
+    state('idle'),
+  ]
+  const obstacle = (...messages: ReadonlyArray<SDKMessage>) => {
+    const conversation = makeConversation('s', [], '/home/plans')
+    const end = messages.flatMap((it) => conversation.receive(it)).at(-1)
+    return end?._tag === 'TurnEnded' ? end.failure?.obstacle : 'no end'
+  }
+  const resetsAt = Math.floor(Date.now() / 1000) + 3600
+
+  it('names the limit and when it resets, also in later turns', () => {
+    const rejected = limits({ status: 'rejected', rateLimitType: 'seven_day_opus', resetsAt })
+    const model = { period: 'Week', model: 'Opus' }
+    const expected = { _tag: 'Limit', limit: model, resetsAt: resetsAt * 1000 } as const
+    assert.deepEqual(obstacle(rejected, ...failed('rate_limit')), expected)
+    assert.deepEqual(obstacle(rejected, ...failed('rate_limit'), ...failed('rate_limit')), expected)
+  })
+  it('does not take a busy service for a limit of the plan', () => {
+    const allowed = limits({ status: 'allowed', rateLimitType: 'five_hour', resetsAt })
+    const text = 'Server is temporarily limiting requests (not your usage limit)'
+    assert.deepEqual(obstacle(allowed, ...failed('rate_limit', text)), { _tag: 'Busy' })
+    assert.deepEqual(obstacle(...failed('overloaded')), { _tag: 'Busy' })
+    assert.deepEqual(obstacle(...failed('unknown', 'x', { api_error_status: 503 })), { _tag: 'Busy' })
+  })
+  it('does not blame a used up plan while extra usage pays', () => {
+    const paid = limits({ status: 'rejected', rateLimitType: 'five_hour', resetsAt, isUsingOverage: true })
+    assert.deepEqual(obstacle(paid, ...failed('rate_limit', 'Too many requests')), { _tag: 'Busy' })
+  })
+  it('goes by the newest error: not by one that Claude got over', () => {
+    const [start, busy] = failed('overloaded')
+    const answer = message({ type: 'assistant', message: { id: 'n', content: [{ type: 'text', text: 'Fine again' }] } })
+    const end = message({ type: 'result', subtype: 'error_max_turns', is_error: true, errors: ['Too many turns'] })
+    assert.isUndefined(obstacle(...[start, busy, answer, end, state('idle')].filter((it) => it !== undefined)))
+  })
+  it('knows a limit by its text when nothing else tells', () => {
+    const unknown = { _tag: 'Limit', limit: null, resetsAt: null } as const
+    assert.deepEqual(obstacle(...failed('rate_limit', "You've hit your weekly limit")), unknown)
+  })
+  it('leaves other errors alone, also after a busy turn', () => {
+    assert.isUndefined(obstacle(...failed('overloaded'), ...failed('invalid_request')))
+  })
+
+  const tokens = (isResumed: boolean, ...results: ReadonlyArray<object>) => {
+    const conversation = makeConversation('s', [], '/home/plans', isResumed)
+    return results
+      .flatMap((it) => conversation.receive(message({ type: 'result', subtype: 'success', is_error: false, ...it })))
+      .filter((event) => event._tag === 'TokensUsed')
+  }
+  it('counts the tokens of every model', () => {
+    const use = { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 30, cacheCreationInputTokens: 4 }
+    const result = { modelUsage: { big: use, small: use }, total_cost_usd: 0.5 }
+    const total = { input: 10, cached: 60, output: 4, cost: 0.5 }
+    assert.deepEqual(tokens(false, result, { modelUsage: {}, total_cost_usd: 0 }), [
+      { _tag: 'TokensUsed', conversation: 's', total, first: total },
+    ])
+    assert.deepEqual(tokens(true, result), [{ _tag: 'TokensUsed', conversation: 's', total, first: null }])
+  })
+})
+
+describe('what Codex says about a failed turn', () => {
+  const obstacle = (codexErrorInfo: unknown) => {
+    const params = { turn: { status: 'failed', error: { message: 'Boom', codexErrorInfo } } }
+    const end = translateNotification('turn/completed', params)
+    return end?._tag === 'TurnEnded' ? end.failure?.obstacle : 'no end'
+  }
+  it('tells a used up plan from a service that is busy', () => {
+    assert.deepEqual(obstacle('usageLimitExceeded'), { _tag: 'Limit', limit: null, resetsAt: null })
+    assert.deepEqual(obstacle('serverOverloaded'), { _tag: 'Busy' })
+    assert.deepEqual(obstacle({ responseStreamDisconnected: { httpStatusCode: 502 } }), { _tag: 'Busy' })
+    for (const other of ['badRequest', { somethingNew: {} }, null, undefined]) assert.isUndefined(obstacle(other))
+  })
+  it('counts what came from the cache once', () => {
+    const [last, total] = [10, 100].map((n) => ({ inputTokens: 5 * n, cachedInputTokens: 4 * n, outputTokens: n }))
+    const params = { threadId: 't', tokenUsage: { last, total } }
+    assert.deepEqual(tokensUsed('thread/tokenUsage/updated', params, false), {
+      _tag: 'TokensUsed',
+      conversation: 't',
+      total: { input: 100, cached: 400, output: 100, cost: null },
+      first: { input: 10, cached: 40, output: 10, cost: null },
+    })
+  })
+})
+
+describe('limits', () => {
+  it('that are reached: the one over last, those of a model only without a general one', () => {
+    const [first, last] = [limit(100, { period: '5 hours', resetsAt: 1 }), limit(100, { resetsAt: 2 })]
+    const model = limit(100, { model: 'Fable', resetsAt: 3 })
+    assert.strictEqual(limitReached([first, model, last, limit(99)]), last)
+    assert.strictEqual(limitReached([model, limit(99)]), model)
+    assert.isNull(limitReached([limit(99)]))
+  })
+  it('that are near: only those that count for the model and are not over', () => {
+    assert.isNull(limitNear([limit(90), limit(95, { model: 'Fable' }), limit(99, { resetsAt: 5 })], 'Opus 5.6', 10))
+    const model = limit(95, { model: 'Opus' })
+    assert.strictEqual(limitNear([limit(93, { resetsAt: 20 }), model], 'Opus 5.6', 10), model)
+  })
+  it('matter until there is a newer message', () => {
+    const busy = item({ _tag: 'Notice', text: 'x', obstacle: { _tag: 'Busy' } }, 'failed')
+    assert.deepEqual(obstacleIn([said('a'), busy, item({ _tag: 'Notice', text: 'Restored' })]), { _tag: 'Busy' })
+    assert.isNull(obstacleIn([said('a'), busy, said('b')]))
+    assert.isNull(obstacleIn([said('a'), busy, said('b'), item({ _tag: 'Notice', text: 'other' }, 'failed')]))
+  })
+  it('make another agent go on, with the messages themselves when nothing was done', () => {
+    const answered = [said('a'), item({ _tag: 'AgentMessage', text: 'b' }), said('c')]
+    assert.deepEqual(takeOver(answered), GO_ON)
+    assert.deepEqual(takeOver([said('a'), said(GO_ON.text), said('a')]), { text: 'a', images: [] })
+  })
+})
+
+describe('usage', () => {
+  const use = (n: number, cost: number | null = null) => ({ input: n, cached: n, output: n, cost })
+  it('is what a total grew by, or all of it when the agent began again', () => {
+    assert.deepEqual(usedSince(use(3, 1), use(5, 1.5)), use(2, 0.5))
+    assert.deepEqual(usedSince(use(3, 1), use(2, 0.2)), use(2, 0.2))
+  })
+  it('has a cost only when one of its parts has', () => {
+    assert.deepEqual(totalOf([use(1), use(2, 0.5)]), use(3, 0.5))
+    assert.isNull(totalOf([use(1)]).cost)
+  })
+  it('goes by the days of the calendar, also when the clocks change', () => {
+    const days = lastDays(new Date(2027, 3, 5, 0, 30), 30).map(dayOf)
+    assert.deepEqual([days.length, days[0], days[29], new Set(days).size], [30, '2027-03-07', '2027-04-05', 30])
+  })
+})
+
+const layerOn = (dir: string) =>
+  Continuations.pipe(
+    Layer.provideMerge(Threads.layer),
+    Layer.provide(Accounts.layer(join(dir, 'accounts'))),
+    Layer.provide(fakeDriver.layer),
+    Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+    Layer.provide(Images.layer(join(dir, 'images'))),
+    Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, process.env as Env)))),
+    Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
+    Layer.fresh,
+  )
+const temporary = Effect.acquireRelease(
+  Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'limits-')))),
+  (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+)
+const threadOf = Effect.fnUntraced(function* (id: ThreadId) {
+  const workspace = Option.getOrThrow(yield* Stream.runHead((yield* Threads).workspace))
+  return workspace.threads.find((thread) => thread.id === id)
+})
+const until = Effect.fnUntraced(function* (id: ThreadId, tag: ThreadState['_tag']) {
+  yield* (yield* Threads).workspace.pipe(
+    Stream.takeUntil(({ threads }) => threads.find((thread) => thread.id === id)?.state._tag === tag),
+    Stream.runDrain,
+  )
+})
+const start = Effect.fnUntraced(function* (dir: string, text: string) {
+  const threads = yield* Threads
+  const project = yield* threads.addProject(dir)
+  const { id } = yield* threads.createThread(project.id)
+  yield* threads.configureThread(id, AccountId.make('claude'), UNSET)
+  yield* threads.sendTurn(id, text)
+  return id
+})
+
+describe('going on after a limit', () => {
+  it.effect('waits in the queue, also after a restart, until the limit is over', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* TestClock.setTime(Date.now())
+      const id = yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const id = yield* start(dir, 'limit 3600')
+        yield* until(id, 'Failed')
+        const { state } = (yield* threadOf(id)) ?? {}
+        const obstacle = state?._tag === 'Failed' ? state.obstacle : undefined
+        assert.strictEqual(obstacle?._tag, 'Limit')
+        yield* threads.continueAfterLimit(id)
+        // Twice is still one message.
+        yield* threads.continueAfterLimit(id)
+        const queue = (yield* threadOf(id))?.queue ?? []
+        assert.deepEqual(
+          queue.map(({ at, text }) => [text, at]),
+          [[GO_ON.text, continuesAt(obstacle?._tag === 'Limit' ? (obstacle.resetsAt ?? 0) : 0)]],
+        )
+        return id
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust(HOUR)
+        assert.strictEqual((yield* threadOf(id))?.queue.length, 1)
+        yield* TestClock.adjust('2 minutes')
+        assert.strictEqual((yield* threadOf(id))?.queue.length, 0)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+
+  it.effect('does not surprise anyone long after, and is dropped when something else is sent', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* TestClock.setTime(Date.now())
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const id = yield* start(dir, `limit ${-13 * 3600}`)
+        yield* until(id, 'Failed')
+        yield* threads.continueAfterLimit(id)
+        yield* TestClock.adjust('1 minute')
+        assert.strictEqual((yield* threadOf(id))?.queue.length, 1)
+        yield* threads.sendTurn(id, 'busy')
+        yield* until(id, 'Failed')
+        assert.strictEqual((yield* threadOf(id))?.queue.length, 0)
+        assert.match((yield* Effect.flip(threads.continueAfterLimit(id))).message, /not known/)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+})
+
+describe('counting tokens', () => {
+  it.effect('adds what is new to the turn, and outlives the thread', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* Effect.gen(function* () {
+        const [store, threads] = [yield* Store, yield* Threads]
+        const id = yield* start(dir, 'hello')
+        yield* until(id, 'Idle')
+        yield* threads.sendTurn(id, 'again')
+        yield* until(id, 'Idle')
+        yield* threads.deleteThread(id)
+
+        const use = (n: number) => ({ input: n, cached: 0, output: 0, cost: null })
+        const count = (turn: string, total: number, first: number | null) =>
+          store.countTokens(
+            {
+              threadId: id,
+              turn: ItemId.make(turn),
+              account: AccountId.make('codex'),
+              provider: 'codex',
+              projectId: ProjectId.make('p'),
+            },
+            { _tag: 'TokensUsed', conversation: 'c', total: use(total), first: first === null ? null : use(first) },
+          )
+        // Resumed from before the app counted.
+        yield* count('a', 1000, null)
+        yield* count('b', 1005, null)
+        yield* count('b', 1007, null)
+        yield* count('b', 1007, null)
+        // Began again.
+        yield* count('c', 3, null)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+      const db = new DatabaseSync(join(dir, 'data.db'), { readOnly: true })
+      const rows = db.prepare('SELECT provider, input, cost FROM token_usage ORDER BY rowid').all()
+      db.close()
+      assert.deepEqual(
+        rows.map(({ cost, input, provider }) => [provider, input, cost]),
+        [
+          ['claude', 9000, 0.21],
+          ['claude', 9000, 0.21],
+          ['codex', 7, null],
+          ['codex', 3, null],
+        ],
+      )
+    }),
+  )
+})
