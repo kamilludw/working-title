@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
-import { type ReactNode, useContext, useEffect } from 'react'
+import { useContext, useEffect } from 'react'
 import {
   type Account,
   type Catalog,
@@ -36,7 +36,6 @@ export const AgentPicker = ({
   onChange,
   onPermission,
   onPlanning,
-  children,
 }: {
   readonly thread: Thread
   readonly accounts: ReadonlyArray<Account>
@@ -44,8 +43,6 @@ export const AgentPicker = ({
   readonly onChange: (account: Account, settings: Settings) => void
   readonly onPermission: (permission: Permission) => void
   readonly onPlanning: (planning: boolean) => void
-  /** At the start of the row. */
-  readonly children?: ReactNode
 }) => {
   const { permission, planning, projectId, provider, settings } = thread
   // After a switch the next message starts a new conversation.
@@ -84,8 +81,7 @@ export const AgentPicker = ({
   const model = now?.model?.name ?? id ?? `${PROVIDER_NAMES[provider]} default`
   const hasTwo = accounts.filter((other) => other.provider === provider).length > 1
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center gap-x-4 px-5 pb-3 text-xs text-muted">
-      {children}
+    <>
       <ModelMenu
         provider={provider}
         account={thread.account}
@@ -173,6 +169,6 @@ export const AgentPicker = ({
         <Icon name="chevron" className="pointer-events-none absolute right-0 rotate-90" />
       </span>
       {context && <ContextBar context={context} threadId={thread.id} provider={provider} accounts={accounts} />}
-    </div>
+    </>
   )
 }

@@ -246,6 +246,14 @@ test('ask both agents the same, and keep one', async ({ hearthside }) => {
   expect(branchIn(second)).toBe('ADPLAT-9-write-codex')
 })
 
+test('ask both takes no room from the message box', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = await box(hearthside).boundingBox()
+  const both = await page.getByRole('button', { name: 'Ask both' }).boundingBox()
+  if (!message || !both) throw new Error()
+  expect(both.y).toBeGreaterThan(message.y + message.height)
+})
+
 test('compare whether the check passed too', async ({ hearthside }) => {
   const { page } = hearthside
   await openProject(hearthside)

@@ -1,6 +1,15 @@
 import { RegistryContext, useAtom, useAtomValue } from '@effect/atom-react'
 import { Effect, Exit } from 'effect'
-import { type KeyboardEvent, type RefObject, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   type ImageId,
   type Item,
@@ -59,6 +68,8 @@ export const Composer = (props: {
   readonly onAskBoth: ((message: Message) => Promise<boolean>) | null
   readonly onStop: () => void
   readonly onPlanning: (planning: boolean) => void
+  /** The choices below the box. */
+  readonly children: ReactNode
 }) => {
   const { active, call, input, onAskBoth, thread } = props
   const { background, id: threadId, projectId, provider, queue } = thread
@@ -249,7 +260,7 @@ export const Composer = (props: {
     }
   }
   return (
-    <div className="mx-auto w-full max-w-3xl px-5 pb-2">
+    <div className="mx-auto w-full max-w-3xl px-5 pb-3">
       {background.length > 0 && (
         <ul aria-label="Running in the background" className="mb-2 rounded-lg border border-line text-xs">
           {background.map(({ id, name }) => (
@@ -357,17 +368,6 @@ export const Composer = (props: {
             Stop
           </button>
         )}
-        {onAskBoth && !making && (
-          <button
-            type="button"
-            disabled={blocked}
-            className="h-11 rounded-lg border border-line px-4 hover:bg-panel disabled:opacity-40"
-            title="Send to Claude and Codex, and compare"
-            onClick={() => void send(onAskBoth)}
-          >
-            Ask both
-          </button>
-        )}
         {(!active || !isEmpty) && (
           <button
             type="button"
@@ -377,6 +377,20 @@ export const Composer = (props: {
             onClick={() => void send((message) => props.onSend(message, false))}
           >
             {active || making ? 'Queue' : 'Send'}
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 pt-2 text-xs text-muted">
+        {props.children}
+        {onAskBoth && !making && (
+          <button
+            type="button"
+            disabled={blocked}
+            className="order-last rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-40"
+            title="Send to Claude and Codex, and compare"
+            onClick={() => void send(onAskBoth)}
+          >
+            Ask both
           </button>
         )}
       </div>

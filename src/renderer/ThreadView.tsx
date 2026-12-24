@@ -418,14 +418,6 @@ export const ThreadView = ({
         onAskBoth={twin || (thread.providerThreadOf === null && !active) ? askBoth : null}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
         onPlanning={plan}
-      />
-      <AgentPicker
-        thread={thread}
-        accounts={accounts}
-        disabled={active}
-        onChange={configure}
-        onPermission={permit}
-        onPlanning={plan}
       >
         <WherePicker
           thread={thread}
@@ -436,10 +428,18 @@ export const ThreadView = ({
             return done
           }}
         />
+        <AgentPicker
+          thread={thread}
+          accounts={accounts}
+          disabled={active}
+          onChange={configure}
+          onPermission={permit}
+          onPlanning={plan}
+        />
         <span className="order-last flex flex-wrap gap-x-4 empty:hidden">
           <CareSwitches thread={thread} />
         </span>
-      </AgentPicker>
+      </Composer>
     </>
   )
 }
