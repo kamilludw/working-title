@@ -43,6 +43,8 @@ export const ChatSearch = (props: {
   readonly onClose: () => void
 }) => {
   const workspace = useAtomValue(workspaceAtom)
+  const [typed, setTyped] = useState('')
+  /** What is searched for: it follows once the user pauses. */
   const [query, setQuery] = useState('')
   const result = useAtomValue(searchAtom(query))
   const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -59,6 +61,7 @@ export const ChatSearch = (props: {
       : hits === null
         ? 'Searching…'
         : null
+  const found = AsyncResult.isSuccess(result) || AsyncResult.isFailure(result)
   return (
     <Palette
       label="Search all chats"
@@ -78,8 +81,10 @@ export const ChatSearch = (props: {
         })
       }
       note={note}
+      stale={typed !== query || (isLongEnough(query) && !found)}
       onQuery={(next) => {
         clearTimeout(typing.current)
+        setTyped(next.trim())
         typing.current = setTimeout(setQuery, 120, next.trim())
       }}
       onClose={props.onClose}

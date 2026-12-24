@@ -271,4 +271,13 @@ test('filter many chats, and search in all of them', async ({ hearthside }) => {
   await page.keyboard.press('Enter')
   await expect(heading(page, 'About ADPLAT-1234')).toBeVisible()
   await expect(hearthside.transcript().getByText('About ADPLAT-1234').first()).toBeInViewport()
+
+  // Enter waits for what was typed last, not for what is still listed.
+  await page.keyboard.press('Meta+Shift+k')
+  await page.keyboard.type('plat-12')
+  await expect(search.getByRole('option')).toHaveCount(2)
+  await search.getByRole('combobox').fill('longer name')
+  await page.keyboard.press('Enter')
+  await expect(heading(page, 'the last one, with a longer name')).toBeVisible()
+  await expect(search).toBeHidden()
 })

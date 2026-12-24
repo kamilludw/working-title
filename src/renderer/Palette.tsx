@@ -1,4 +1,13 @@
-import { Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Fragment,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { IconButton, type IconName } from './Icon.tsx'
 import { useModal } from './useModal.ts'
 
@@ -27,6 +36,8 @@ export const Palette = (props: {
   readonly choicesFor: (query: string) => ReadonlyArray<Choice>
   /** Instead of the choices, say while they load. */
   readonly note?: string | null
+  /** The choices are still those for what was typed before. Enter waits for the right ones. */
+  readonly stale?: boolean
   readonly initial?: string
   readonly onQuery?: (query: string) => void
   readonly onClose: () => void
@@ -36,6 +47,7 @@ export const Palette = (props: {
   const list = useId()
   const [query, setQuery] = useState(props.initial ?? '')
   const [index, setIndex] = useState(0)
+  const [picking, setPicking] = useState(false)
   const choices = props.choicesFor(query)
   const at = Math.min(index, choices.length - 1)
   useLayoutEffect(() => {
@@ -48,10 +60,16 @@ export const Palette = (props: {
     close()
     choice.run()
   }
+  useEffect(() => {
+    if (!picking || props.stale) return
+    setPicking(false)
+    pick(choices[0])
+  }, [picking, props.stale])
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
     if (step && choices.length > 0) setIndex((at + step + choices.length) % choices.length)
+    else if (event.key === 'Enter' && props.stale) setPicking(true)
     else if (event.key === 'Enter')
       pick(event.metaKey || event.ctrlKey ? (choices[at]?.other ?? choices[at]) : choices[at])
     else return
@@ -81,6 +99,7 @@ export const Palette = (props: {
         onChange={({ target }) => {
           setQuery(target.value)
           setIndex(0)
+          setPicking(false)
           props.onQuery?.(target.value)
         }}
         onKeyDown={onKeyDown}
@@ -93,7 +112,8 @@ export const Palette = (props: {
         aria-label={props.label}
         // Or Tab would stop here, as it scrolls.
         tabIndex={-1}
-        className="max-h-[50vh] overflow-y-auto p-1 text-[13px]"
+        // Only when it takes a while, or it would flash with every letter.
+        className={`max-h-[50vh] overflow-y-auto p-1 text-[13px] ${props.stale ? 'opacity-50 transition-opacity delay-200' : ''}`}
       >
         {choices.map((choice, row) => (
           <Fragment key={choice.id}>
