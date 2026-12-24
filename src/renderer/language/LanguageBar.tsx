@@ -102,7 +102,12 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
             title={withKeys('Previous problem', 'previous-problem')}
             onClick={actions.previous}
           />
-          <IconButton icon="arrowDown" label="Next problem" title="Next problem F8" onClick={actions.next} />
+          <IconButton
+            icon="arrowDown"
+            label="Next problem"
+            title={withKeys('Next problem', 'next-problem')}
+            onClick={actions.next}
+          />
           {place.threadId !== null && (
             <button
               type="button"

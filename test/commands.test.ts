@@ -132,6 +132,10 @@ describe('shortcuts', () => {
     assert.strictEqual(written(press('F6', 'F6', 'shiftKey')), '⇧F6')
     assert.strictEqual(written(press('Backspace', 'Backspace')), '⌫')
     assert.isNull(written(press('Shift', 'ShiftLeft', 'shiftKey', 'metaKey')))
+    // What ⌥ makes of a key is not what is on it.
+    assert.strictEqual(written(press('Dead', 'KeyE', 'metaKey', 'altKey')), '⌘⌥E')
+    assert.strictEqual(written(press('“', 'BracketLeft', 'metaKey', 'altKey')), '⌘⌥[')
+    assert.isNull(written(press('Dead', 'Equal')))
     for (const { keys } of COMMANDS) if (keys) assert.match(keys, /^⌃?⌘?⇧?⌥?(?:F\d+|[^⌃⌘⇧⌥])$/u)
   })
 
@@ -140,6 +144,7 @@ describe('shortcuts', () => {
     assert.strictEqual(acceleratorOf('⌃⌘⇧⌥↓'), 'Ctrl+CmdOrCtrl+Shift+Alt+Down')
     assert.strictEqual(acceleratorOf('⌘⇧+'), 'CmdOrCtrl+Shift+Plus')
     assert.isNull(acceleratorOf('⌘⌥«'))
+    assert.isNull(acceleratorOf('⌘AudioVolumeUp'))
     assert.isNull(acceleratorOf(undefined))
   })
 
@@ -150,7 +155,7 @@ describe('shortcuts', () => {
     const taken = changeKeys(own, 'pin', '⌘J')
     assert.deepStrictEqual(taken, { pin: '⌘J', terminal: null })
     assert.isUndefined(shortcutsWith(taken).terminal)
-    assert.deepStrictEqual(changeKeys(taken, 'terminal', '⌘J'), { pin: null })
+    assert.deepStrictEqual(changeKeys(taken, 'terminal', '⌘J'), {})
     assert.deepStrictEqual(changeKeys(own, 'pin', null), {})
     assert.deepStrictEqual(changeKeys({}, 'terminal', null), { terminal: null })
     assert.deepStrictEqual(changeKeys({ terminal: null }, 'terminal', '⌘J'), {})
@@ -177,13 +182,25 @@ describe('shortcuts', () => {
     assert.isNull(why('reload-preview', '⌘R'))
     assert.strictEqual(why('pin', '⌘J'), 'terminal')
     assert.strictEqual(why('pin', '⌘Q'), 'macOS uses ⌘Q.')
-    for (const keys of ['⌘←', '⌥⌫', '⌘⏎', '⌘⇧↑', '⏎', '⇧⇥', '⌘⇧Space'])
+    for (const keys of ['⌘←', '⌥⌫', '⌘⏎', '⌘⇧↑', '⏎', '⇧⇥', '⌘⇧Space', '⌘⇧Q', '⌘⇧⌥Q', '⌘F5'])
       assert.strictEqual(why('pin', keys), `macOS uses ${keys}.`)
     assert.strictEqual(why('pin', '⌘0'), 'The menu uses ⌘0.')
+    assert.strictEqual(why('pin', '⌘+'), 'The menu uses ⌘+.')
     assert.strictEqual(why('pin', '⌃C'), 'The terminal uses ⌃C.')
     assert.strictEqual(why('pin', 'X'), 'X types. Hold ⌘ too.')
     assert.strictEqual(why('pin', '⌥Z'), '⌥Z types. Hold ⌘ too.')
     assert.strictEqual(why('take-part', '↑'), 'macOS uses ↑.')
+  })
+
+  it('has no keys written in a tooltip, where they would stay when the user changes them', () => {
+    const inTooltips = globSync('src/renderer/**/*.{ts,tsx}').flatMap((file) =>
+      [...readFileSync(file, 'utf8').matchAll(/title="[^"]* ([^" ]+)"/g)].map(([, last]) => last),
+    )
+    assert.isNotEmpty(inTooltips)
+    assert.deepStrictEqual(
+      COMMANDS.filter(({ keys }) => inTooltips.includes(keys)),
+      [],
+    )
   })
 
   it('gives no two commands the same, and has them in one list', () => {

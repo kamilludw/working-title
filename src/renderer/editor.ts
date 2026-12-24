@@ -91,7 +91,7 @@ const look = EditorView.theme({
   '.cm-content': { caretColor: 'var(--text)' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
   '.cm-gutters': { backgroundColor: 'var(--bg)', color: 'var(--muted)', border: 'none' },
-  '.cm-lineNumbers .cm-gutterElement': { padding: '0 8px 0 12px', opacity: '0.7' },
+  '.cm-lineNumbers .cm-gutterElement': { padding: '0 8px 0 12px' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text)' },
   // Under the selection, which is drawn behind the text.
   '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--panel) 60%, transparent)' },
@@ -180,10 +180,11 @@ export const editorShortcuts = NAMES.flatMap(([run, title]) => {
   return binding ? [{ id: title, title, keys: inSigns(binding) }] : []
 })
 /** What some keys do in the editor, or null. */
-export const editorUse = (keys: string) =>
-  KEYS.some((binding) => inSigns(binding) === keys)
-    ? `The editor uses ${keys}${editorShortcuts.find((one) => one.keys === keys)?.title.replace(/^/, ': ') ?? ''}.`
-    : null
+export const editorUse = (keys: string) => {
+  if (!KEYS.some((binding) => inSigns(binding) === keys)) return null
+  const known = editorShortcuts.find((one) => one.keys === keys)
+  return `The editor uses ${keys}${known ? `: ${known.title}` : ''}.`
+}
 
 /** Folds what goes on below a line. */
 export const folding: Extension = [

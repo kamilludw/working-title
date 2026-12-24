@@ -64,6 +64,8 @@ describe('shortcuts pressed in the page', () => {
     assert.isFalse(isForPage(press('c', 'KeyC', ['metaKey']), keys))
     assert.isFalse(isForPage(press('B', 'KeyB', ['metaKey']), keys))
     assert.isTrue(isForPage(press('Y', 'KeyY', ['metaKey', 'shiftKey']), keys))
+    // It would open nothing there, and pages use it.
+    assert.isFalse(isForPage(press('Enter', 'Enter', ['ctrlKey']), keys))
     // Only while a file is open.
     assert.isFalse(isForPage(press('F2', 'F2', []), keys))
   })

@@ -103,10 +103,10 @@ export const QuickAsk = () => {
           className={`${BUTTON} text-muted hover:text-text`}
           onClick={() => ask('open')}
         >
-          Open ⌘↵
+          Open ⌘⏎
         </button>
         <button type="button" disabled={!canAsk} className={`${BUTTON} bg-accent text-bg`} onClick={() => ask('close')}>
-          Ask ↵
+          Ask ⏎
         </button>
       </div>
     </main>
