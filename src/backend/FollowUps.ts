@@ -1,6 +1,6 @@
 import { Cause, Clock, Context, Effect, Layer, Option, Schedule, Schema, type Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { isActive, type Thread, type ThreadId } from '../shared/domain.ts'
+import { isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp } from '../shared/followUp.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { Threads } from './Threads.ts'
@@ -13,10 +13,6 @@ const LATE = 12 * 3_600_000
 
 /** A form has no seconds. */
 const isSameMinute = (a: number, b: number) => Math.floor(a / 60_000) === Math.floor(b / 60_000)
-
-/** Sending would drop a “Continue at …”, so that goes first. One that hasn’t gone a minute after its time won’t. */
-const isFree = ({ queue: [next], state }: Thread, now: number) =>
-  !isActive(state) && (next?.at === undefined || next.at + 60_000 < now)
 
 /** Sends a message to a chat at a set moment, for as long as the app runs. A chat has at most one. */
 export class FollowUps extends Context.Service<
@@ -42,12 +38,24 @@ export class FollowUps extends Context.Service<
       /** Those that came due while the app ran but their chat was busy, with their moment. They are never too late. */
       const waited = new Map<ThreadId, number>()
 
+      /** When each “Continue at …” was first seen to be due: after a start or a sleep that is long after its time. */
+      const continuing = new Map<QueuedId, number>()
+      /** Sending would drop it, so it goes first. One that hasn’t gone within a minute won’t. */
+      const goesOnFirst = ({ queue: [next] }: Thread, now: number) => {
+        if (next?.at === undefined) return false
+        if (next.at > now) return true
+        const seen = continuing.get(next.id) ?? now
+        continuing.set(next.id, seen)
+        return now - seen < 60_000
+      }
+
       const send = Effect.fnUntraced(function* ({ text, threadId }: FollowUp) {
+        const { permission, worktree } = yield* threads.findThread(threadId)
         const items = (yield* threads.peek(threadId))?.items ?? []
         // The worktree failed before the chat began. Without the user, nothing works in the project folder instead.
-        if (items.at(-1)?.status === 'failed' && !items.some(({ content }) => content._tag === 'UserMessage'))
+        const isNew = !items.some(({ content }) => content._tag === 'UserMessage')
+        if (worktree === null && isNew && items.at(-1)?.status === 'failed')
           return yield* new Rejected({ message: 'This chat has no worktree.' })
-        const { permission } = yield* threads.findThread(threadId)
         if (permission === 'full') {
           if (yield* threads.isNeeded(threadId))
             return yield* new Rejected({
@@ -71,8 +79,10 @@ export class FollowUps extends Context.Service<
           if (at > now) continue
           const thread = yield* threads.findThread(threadId)
           const isLate = now - at > LATE && waited.get(threadId) !== at
-          if (!isFree(thread, now) || (yield* threads.isPreparing(threadId))) {
-            if (!isLate) waited.set(threadId, at)
+          const isBusy = isActive(thread.state) || (yield* threads.isPreparing(threadId))
+          if (isBusy || goesOnFirst(thread, now)) {
+            // Its line says that it goes when the chat is done.
+            if (isBusy || !isLate) waited.set(threadId, at)
             continue
           }
           // First, so that one that can't be sent doesn't try again every time.

@@ -31,7 +31,9 @@ export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; rea
   // As it was when the form opened: it may be sent meanwhile.
   const [current] = useState(useFollowUp(thread.id))
   // What was typed about one that has gone isn't about the next.
-  const { finish, form, kept } = useFormDraft(`follow-up/${thread.id}/${current?.at ?? 'new'}`)
+  const { finish, form, kept } = useFormDraft(
+    `follow-up/${thread.id}/${current ? `${current.at}/${current.text}` : 'new'}`,
+  )
   const now = Date.now()
   const keptAt = kept?.at && new Date(kept.at).getTime() > now ? kept.at : null
   const submit = async (event: FormEvent<HTMLFormElement>) => {

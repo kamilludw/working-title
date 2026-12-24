@@ -21,7 +21,9 @@ import { Rejected } from '../src/shared/rejected.ts'
 const at = (text: string) => new Date(text).getTime()
 
 const layerOn = (dir: string) =>
-  Layer.merge(Continuations, FollowUps.layer).pipe(
+  // One after the other, as in the app: which is first to look after a start matters.
+  Continuations.pipe(
+    Layer.provideMerge(FollowUps.layer),
     Layer.provideMerge(Threads.layer),
     Layer.provide(Accounts.layer(join(dir, 'accounts'))),
     Layer.provide(fakeDriver.layer),
@@ -214,6 +216,30 @@ describe('FollowUps', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('let “Continue at …” go first after a restart too', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const now = Date.now()
+      yield* TestClock.setTime(now)
+      const id = yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id } = yield* chat(dir)
+        yield* threads.sendTurn(id, 'limit 3600')
+        yield* until(id, 'Failed')
+        yield* threads.continueAfterLimit(id)
+        yield* followUps.save({ threadId: id, text: 'and now?', at: now + 5_400_000 })
+        return id
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+      yield* TestClock.setTime(now + 10_800_000)
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust('10 seconds')
+        yield* until(id, 'Idle')
+        yield* TestClock.adjust('30 seconds')
+        assert.deepStrictEqual((yield* said(id)).slice(-2), [GO_ON.text, 'and now?'])
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('wait for a worktree that is being made, and don’t go to the project folder without it', () =>
     Effect.gen(function* () {
       const dir = yield* folder
@@ -223,6 +249,7 @@ describe('FollowUps', () => {
         const { id, projectId } = yield* chat(dir)
         const { id: failing } = yield* threads.createThread(projectId)
         const { id: other } = yield* threads.createThread(projectId)
+        const { id: lucky } = yield* threads.createThread(projectId)
         const made = yield* Deferred.make<void>()
         const worktree = { path: dir, base: null }
         yield* threads.prepareWorktree(id, Effect.as(Deferred.await(made), { worktree, notices: [] }))
@@ -243,6 +270,14 @@ describe('FollowUps', () => {
           '(This follow-up could not be sent. This chat has no worktree.\n\nand now?)',
         ])
         assert.deepStrictEqual(yield* waiting, [])
+
+        // It got one the second time.
+        yield* threads.prepareWorktree(lucky, new Rejected({ message: 'No room.' }))
+        yield* TestClock.adjust('1 minute')
+        yield* threads.prepareWorktree(lucky, Effect.succeed({ worktree, notices: [] }))
+        yield* followUps.save({ threadId: lucky, text: 'and then?', at: at('2026-12-23T09:00') })
+        yield* TestClock.setTime(at('2026-12-23T09:01'))
+        assert.deepStrictEqual(yield* said(lucky), ['(No room.)', 'and then?'])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )
