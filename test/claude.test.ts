@@ -449,6 +449,12 @@ describe('Claude set-up', () => {
       },
     })
   })
+  it('leaves the settings, hooks and MCP servers of a stranger’s code out', () => {
+    const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
+    const input = { cwd: '/r', context, bridge: '/b', mcpServers: {}, permission: 'ask', grants: [] } as const
+    expect(queryOptions({ ...input, isFork: true })).toMatchObject({ settingSources: ['user'] })
+    expect(queryOptions({ ...input, isFork: false })).not.toHaveProperty('settingSources')
+  })
   it('lets Claude change the shared memory, and nothing else, once the user granted that', () => {
     const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
     const { permissionMode, settings } = queryOptions({

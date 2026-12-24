@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
@@ -14,6 +23,7 @@ import { Store } from '../src/backend/Store.ts'
 import { startHandlers } from '../src/backend/start/handlers.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { worktreeHandlers } from '../src/backend/worktrees/handlers.ts'
+import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
 import { AccountId, type Thread, type ThreadId, UNSET } from '../src/shared/domain.ts'
 
 const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
@@ -230,6 +240,27 @@ describe('asking both', () => {
       yield* threads.configureThread(again, CODEX, UNSET)
       yield* start.AskBoth({ threadId: again, message: { text: 'Fix the price', images: [] } })
       assert.strictEqual(branchOf(git, yield* answered(again)), 'try/fix-the-price-codex-2')
+    }).pipe(Effect.scoped),
+  )
+  it.live('gives a stranger’s code neither secrets nor the setup command, also in the second folder', () =>
+    Effect.gen(function* () {
+      const { answered, dir, pairs, shop, start, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      writeFileSync(join(shop, '.gitignore'), '.env\n')
+      writeFileSync(join(shop, '.worktreeinclude'), '.env\n')
+      writeFileSync(join(shop, '.env'), 'KEY=1\n')
+      const one = yield* start.StartThread({
+        ...{ projectId, accountId: CLAUDE, settings: UNSET, title: 'New thread', branch: 'theirs', text: null },
+      })
+      const { worktree } = yield* until(one, ({ worktree }) => worktree !== null)
+      assert.isTrue(existsSync(join(worktree?.path ?? '', '.env')))
+      yield* Effect.promise(() => markAsFork(worktree?.path ?? ''))
+      yield* worktrees.SetSetup({ projectId, command: `touch '${join(dir, 'ran')}'` })
+      yield* start.AskBoth({ threadId: one, message: { text: 'go', images: [] } })
+      const other = (yield* answered((yield* pairs)[0]?.other ?? one)).worktree?.path ?? ''
+      assert.notStrictEqual(other, worktree?.path)
+      assert.isTrue(yield* Effect.promise(() => isFromFork(other)))
+      assert.deepStrictEqual([join(other, '.env'), join(dir, 'ran')].map(existsSync), [false, false])
     }).pipe(Effect.scoped),
   )
   it.live('sends to neither when one can’t get it', () =>

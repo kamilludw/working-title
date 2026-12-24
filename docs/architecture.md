@@ -107,7 +107,7 @@ flowchart LR
 - Claude: "Allow for this session" uses the rule Claude suggests, but never saves it to a settings file (Claude's own default is the repo's). For edits Claude suggests `acceptEdits`, which also lets it run `rm` in the project without asking, so we grant an `Edit(//<project>/**)` rule instead; Claude still asks for `.git`, `.claude`, `.mcp.json` and dotfiles such as `.zshrc`. The card says what is covered.
 - Limit: with Claude's own sandbox on, a command allowed for the session may also run outside it.
 - Codex subagents run in their own threads; `thread/read.parentThreadId` routes their requests to the parent.
-- Adding a folder asks whether the user trusts it, and only trusted ones are added: Claude loads a project's hooks and MCP servers without asking.
+- Adding a folder asks whether the user trusts it, and only trusted ones are added: Claude loads a project's hooks and MCP servers without asking. In a fork's worktree it gets `settingSources: ['user']` instead (ADR 42).
 - Credentials: owned by each CLI. User signs in via the CLI's own flow (`claude auth login`, Codex login) run unmodified with plain pipes; status via `claude auth status` / Codex `account/read`. App stores no keys or tokens, never reads credential files, never uses `--bare` (breaks OAuth), and sets `CLAUDE_CONFIG_DIR` / `CODEX_HOME` only for an added account (ADR 28).
 
 ## Agent lifecycle and cancellation
@@ -183,7 +183,7 @@ flowchart LR
 - Memory text is data: injected under a heading saying so.
 
 ### Trust
-- Codex `thread/start` with `cwd` writes `trusted` to `~/.codex/config.toml` when no trust level is set and the sandbox can write cwd. Every folder in the app is trusted, so we pass `projects.<cwd>.trust_level = "trusted"` in `thread/start.config` and nothing is written ([spike](research/spike.md)).
+- Codex `thread/start` with `cwd` writes `trusted` to `~/.codex/config.toml` when no trust level is set and the sandbox can write cwd. Every folder in the app is trusted but a fork's worktree (ADR 42, `untrusted`), so we pass `projects.<cwd>.trust_level = "trusted"` in `thread/start.config` and nothing is written ([spike](research/spike.md)).
 
 ### Precedence and conflicts
 - Additive, not overriding: Claude still loads `~/.claude/CLAUDE.md` and repo CLAUDE.md; Codex still loads `~/.codex/AGENTS.md`. Native user files stay per tool.

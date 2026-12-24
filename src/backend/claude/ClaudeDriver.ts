@@ -20,6 +20,7 @@ import { agentEnv, type Env, LoginEnv } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
+import { isFromFork } from '../worktrees/head.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
 import { queryOptions, resolveServers } from './config.ts'
@@ -241,8 +242,9 @@ export const make = (bridges: string) =>
       const context = yield* SharedContext.load(cwd)
       const mcp = resolveServers(context.mcpServers, env)
       const { bridge, skipped } = yield* shareSkills(env, cwd, home)
+      const isFork = yield* Effect.promise(() => isFromFork(cwd))
       const options = {
-        ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers, permission, grants }),
+        ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers, permission, grants, isFork }),
         env: envOf(env, home),
         pathToClaudeCodeExecutable: binary,
       }

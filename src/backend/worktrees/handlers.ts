@@ -8,13 +8,16 @@ import { makeGitHub } from '../github/handlers.ts'
 import { LoginEnv } from '../LoginEnv.ts'
 import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
-import { readHead } from './head.ts'
+import { isFromFork, readHead } from './head.ts'
 import { copyIncluded } from './include.ts'
 import * as Repo from './repo.ts'
 
 const SETUP_TIMEOUT = 900_000
 /** Of what a failed setup command said. */
 const MAX_OUTPUT = 2_000
+
+const FROM_FORK =
+  'From a fork: no ignored files were copied, and the setup command did not run. Language servers and the project’s own agent settings stay off here.'
 
 const foldersOf = ({ projects, threads }: Workspace) => [
   ...new Set([...projects.map(({ path }) => path), ...threads.flatMap(({ worktree }) => worktree?.path ?? [])]),
@@ -189,11 +192,14 @@ export const worktreeHandlers = Effect.gen(function* () {
     CreateWorktree: Effect.fnUntraced(function* ({ threadId, branch: input, from }) {
       const project = yield* projectOf(threadId)
       const branch = yield* Repo.branchFrom(project.path, input).pipe(run)
-      const start = from
-        ? (yield* git(['rev-parse', 'HEAD'], {
-            cwd: yield* threads.folderOf({ projectId: project.id, threadId: from }),
-          }).pipe(run)).trim()
-        : null
+      const folder = from ? yield* threads.folderOf({ projectId: project.id, threadId: from }) : null
+      const start =
+        folder === null
+          ? null
+          : {
+              commit: (yield* git(['rev-parse', 'HEAD'], { cwd: folder }).pipe(run)).trim(),
+              isFork: yield* Effect.promise(() => isFromFork(folder)),
+            }
       const reservation = `${project.path}\0${branch}`
       if (reserved.has(reservation))
         return yield* new Rejected({ message: `${branch} is being made for another chat.` })
@@ -204,7 +210,11 @@ export const worktreeHandlers = Effect.gen(function* () {
         project,
         branch,
         (onAdd) =>
-          Effect.map(Repo.addWorktree(project.path, branch, onAdd, start), (made) => ({ ...made, equip: true })),
+          Effect.map(Repo.addWorktree(project.path, branch, onAdd, start), ({ notices, worktree }) => ({
+            worktree,
+            equip: !start?.isFork,
+            notices: start?.isFork ? [...notices, FROM_FORK] : notices,
+          })),
         release,
       ).pipe(Effect.onError(() => release))
     }),
@@ -220,13 +230,10 @@ export const worktreeHandlers = Effect.gen(function* () {
           worktree,
           // A stranger's code must not run, or get at the user's secrets, before anybody has looked at it.
           equip: isNew && !isFork,
-          notices:
-            isNew && isFork
-              ? [...notices, 'From a fork: no ignored files were copied, and the setup command did not run.']
-              : notices,
+          notices: isNew && isFork ? [...notices, FROM_FORK] : notices,
         })),
       )
-      return { thread: yield* threads.findThread(id), title, author, url, base: `${source.remote}/${source.base}` }
+      return { thread: yield* threads.findThread(id), author, url, base: `${source.remote}/${source.base}` }
     }),
 
     MoveThread: Effect.fnUntraced(function* ({ threadId, path }) {

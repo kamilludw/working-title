@@ -208,7 +208,7 @@ test('review a pull request from a fork in a chat and a folder of its own', asyn
   await inbox.getByRole('combobox').press('Meta+Enter')
 
   await expect(page.getByRole('heading', { level: 1, name: '#20 Show prices with VAT' })).toBeVisible()
-  await expect(message(hearthside)).toHaveValue(/^Review pull request #20, “Show prices with VAT” by @cat/)
+  await expect(message(hearthside)).toHaveValue(/^Review pull request #20 by @cat/)
   const panel = page.getByRole('complementary', { name: 'Pull request' })
   await expect(panel.getByRole('heading', { name: 'Show prices with VAT #20' })).toBeVisible()
   await expect(page.getByRole('button', { name: /^Works in/ })).toContainText('pr-20-vat')

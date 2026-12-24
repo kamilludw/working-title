@@ -101,7 +101,6 @@ export const WorktreesRpc = RpcGroup.make(
     payload: { projectId: ProjectId, number: Schema.Int },
     success: Schema.Struct({
       thread: Thread,
-      title: Schema.String,
       author: Schema.String,
       url: Schema.String,
       /** What to compare it with there, such as `origin/main`. */
