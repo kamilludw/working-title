@@ -61,6 +61,13 @@ export interface SessionConfig {
   readonly grants: ReadonlyArray<Grant>
 }
 
+/** Something to write that belongs to no conversation. */
+export interface DraftRequest {
+  readonly instructions: string
+  readonly text: string
+  readonly settings: Settings
+}
+
 export interface ProviderDriver {
   /** The session, and any process behind it that nothing else uses, lives as long as the scope. */
   readonly start: (config: SessionConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
@@ -68,6 +75,8 @@ export interface ProviderDriver {
   readonly models: (cwd: string, home: Home) => Effect.Effect<Catalog, ProviderError>
   /** The skills that are installed for a project, without the agent's own commands. Slow too. */
   readonly skills: (cwd: string, home: Home) => Effect.Effect<ReadonlyArray<Skill>, ProviderError>
+  /** Asks once. The agent has no tools, may do nothing, doesn't see the project, and keeps nothing. */
+  readonly draft: (request: DraftRequest, home: Home) => Effect.Effect<string, ProviderError>
   readonly status: (home: Home) => Effect.Effect<AccountStatus, ProviderError>
   /** Empty when the account has no plan with limits. Costs nothing, but may have to start the agent. */
   readonly usage: (home: Home) => Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError>

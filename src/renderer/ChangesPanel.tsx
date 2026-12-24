@@ -22,6 +22,8 @@ import {
 } from './changes.ts'
 import { useAppCommands } from './commands.ts'
 import { DiffView, type Review } from './DiffView.tsx'
+import { DraftButton, useDraft } from './DraftButton.tsx'
+import { commitDraftAtom } from './drafts.ts'
 import { CommitList, CommitView, Stashes } from './History.tsx'
 import { shownCommitAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
@@ -429,10 +431,12 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   const taken = staged ?? groups[0]
   const files = taken ? taken.files.length + taken.unlisted : 0
   const conflicts = groups.some((group) => group.files.some(({ status }) => status === 'conflicted'))
-  const blocked = busy || conflicts || message.trim() === '' || (files === 0 && !amend)
+  const all = staged === undefined && files > 0
+  const { drafted, failure, stop, write, writing } = useDraft(commitDraftAtom(place))
+  const blocked = busy || writing || conflicts || message.trim() === '' || (files === 0 && !amend)
   const commit = () => {
     if (blocked) return
-    run({ _tag: 'Commit', message, amend: amend?.commit ?? null, all: staged === undefined && files > 0 })
+    run({ _tag: 'Commit', message, amend: amend?.commit ?? null, all })
   }
   const toggle = () => {
     // The old message is there to change, but never in place of a new one.
@@ -450,19 +454,37 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
         commit()
       }}
     >
-      <textarea
-        aria-label="Commit message"
-        placeholder="Commit message"
-        disabled={busy}
-        className="field-sizing-content max-h-40 min-h-9 w-full resize-none rounded-lg border border-line bg-panel px-3 py-1.5 disabled:opacity-60"
-        value={message}
-        onChange={(event) => setMessage(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
-          event.preventDefault()
-          if (!event.repeat) commit()
-        }}
-      />
+      <div className="flex items-start rounded-lg border border-line bg-panel has-focus-visible:outline-2 has-focus-visible:outline-accent">
+        <textarea
+          aria-label="Commit message"
+          placeholder={writing ? 'Writing…' : 'Commit message'}
+          disabled={busy}
+          readOnly={writing}
+          className="field-sizing-content max-h-40 min-h-8.5 min-w-0 flex-1 resize-none bg-transparent py-1.5 pl-3 outline-none read-only:text-muted disabled:opacity-60"
+          value={message}
+          onChange={(event) => setMessage(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            if (!event.repeat) commit()
+          }}
+        />
+        <span className="p-1">
+          <DraftButton
+            command="Write commit message"
+            writing={writing}
+            disabled={busy || conflicts || (files === 0 && !amend)}
+            onWrite={() => write({ amend: amend?.commit ?? null, all })}
+            onStop={stop}
+            onBack={
+              drafted && drafted.before.trim() !== '' && drafted.written === message
+                ? () => setMessage(drafted.before)
+                : null
+            }
+          />
+        </span>
+      </div>
+      {failure !== null && <p className="mt-1 text-xs text-bad">{failure}</p>}
       <div className="mt-1.5 flex items-center gap-2">
         <label className={`flex items-center gap-1.5 text-xs ${amend && pushed ? 'text-warn' : 'text-muted'}`}>
           <input

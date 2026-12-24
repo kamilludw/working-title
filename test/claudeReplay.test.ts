@@ -9,6 +9,7 @@ import { Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { openSession } from '../src/backend/claude/ClaudeDriver.ts'
 import { queryOptions } from '../src/backend/claude/config.ts'
+import { writeDraft } from '../src/backend/claude/draft.ts'
 import { listModels } from '../src/backend/claude/models.ts'
 import type { Launcher } from '../src/backend/claude/process.ts'
 import { readUsage } from '../src/backend/claude/usage.ts'
@@ -533,6 +534,52 @@ describe('Claude edge cases', () => {
       yield* settle
       assert.strictEqual(sent.length, before)
       assert.lengthOf(events, 3)
+    }),
+  )
+})
+
+describe('a draft of Claude', () => {
+  const request = { instructions: 'Be short.', text: 'What changed?', settings: { ...UNSET, model: 'haiku' } }
+  /** Answers the message with the result. */
+  const answering = (result: object) => {
+    const sent: Array<Line> = []
+    const claude = fakeClaude((line, say) => {
+      sent.push(line)
+      if (line.type === 'user')
+        return say(init, { type: 'result', duration_ms: 1, session_id: 's', uuid: 'u', ...result })
+      const response = { account: { apiProvider: 'firstParty' }, models: [], settings_applied: true }
+      say({ type: 'control_response', response: { subtype: 'success', request_id: line.request_id, response } })
+    })
+    let args: ReadonlyArray<string> = []
+    const launcher: Launcher = {
+      ...claude.launcher,
+      spawn: (options) => {
+        args = options.args
+        return claude.launcher.spawn()
+      },
+    }
+    return { launcher, sent, args: () => args }
+  }
+
+  it.live('is asked for without tools, and is the result', () =>
+    Effect.gen(function* () {
+      const { args, launcher, sent } = answering({ subtype: 'success', is_error: false, result: 'Fix it' })
+      assert.strictEqual(yield* writeDraft(OPTIONS, launcher, request), 'Fix it')
+      const [message] = sent.filter(({ type }) => type === 'user')
+      assert.include(JSON.stringify(message), 'What changed?')
+      assert.include(JSON.stringify(sent), 'Be short.')
+
+      for (const arg of ['--model=haiku', '--tools=', '--setting-sources=', '--permission-mode=dontAsk'])
+        assert.include(args(), arg)
+      assert.include(args(), '--no-session-persistence')
+    }),
+  )
+
+  it.live('fails with the reason', () =>
+    Effect.gen(function* () {
+      const { launcher } = answering({ subtype: 'success', is_error: true, result: 'You’ve hit your limit' })
+      const error = yield* Effect.flip(writeDraft(OPTIONS, launcher, request))
+      assert.strictEqual(error.message, 'Claude did not write a draft. You’ve hit your limit')
     }),
   )
 })

@@ -28,6 +28,7 @@ import {
 import { Rejected } from './rejected.ts'
 import { AttentionRpc } from './rpc/attention.ts'
 import { ContextRpc } from './rpc/context.ts'
+import { DraftRpc } from './rpc/draft.ts'
 import { FilesRpc } from './rpc/files.ts'
 import { GitRpc } from './rpc/git.ts'
 import { GitHubRpc } from './rpc/gitHub.ts'
@@ -114,4 +115,5 @@ export const BackendRpc = RpcGroup.make(
   UndoRpc,
   WorktreesRpc,
   HistoryRpc,
+  DraftRpc,
 )

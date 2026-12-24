@@ -4,21 +4,23 @@ import { ProviderError } from '../Driver.ts'
 import type { Launcher } from './process.ts'
 import { requireSignIn } from './signIn.ts'
 
+/** Never says anything, and ends with the process. */
+const silence = async function* () {
+  await new Promise(() => {})
+}
+
 /**
- * Asks a Claude that is started just for this. It never gets a message, so it costs nothing. `what` completes "Claude
- * did not".
+ * Asks a Claude that is started just for this. Without a `message` it costs nothing. `what` completes "Claude did not".
  */
 export const askClaude = Effect.fnUntraced(function* <A>(
   options: Options,
   launcher: Launcher,
   what: string,
   ask: (claude: Query, models: ReadonlyArray<ModelInfo>) => Promise<A>,
+  message: string | null = null,
 ) {
   const claude = query({
-    // Never says anything, and ends with the process.
-    prompt: (async function* () {
-      await new Promise(() => {})
-    })(),
+    prompt: message ?? silence(),
     options: {
       ...options,
       persistSession: false,
@@ -39,7 +41,7 @@ export const askClaude = Effect.fnUntraced(function* <A>(
     Effect.tap(({ account }) => requireSignIn(account)),
     Effect.andThen(({ models }) => Effect.tryPromise({ try: () => ask(claude, models), catch: failed })),
     Effect.timeoutOrElse({
-      duration: '30 seconds',
+      duration: message === null ? '30 seconds' : '2 minutes',
       orElse: () => new ProviderError({ message: `Claude did not ${what} in time.` }),
     }),
   )

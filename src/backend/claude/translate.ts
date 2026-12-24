@@ -122,7 +122,7 @@ const withResult = (content: ItemContent, output: string, value: unknown): ItemC
 /** What a tool's result holds when a Stop or a "no" ended it. Its text then only tells Claude what to do next. */
 const REJECTED = 'User rejected tool use'
 
-const failureOf = (result: SDKResultMessage) => {
+export const failureOf = (result: SDKResultMessage) => {
   if (!result.is_error || result.terminal_reason?.startsWith('aborted')) return null
   const text = result.subtype === 'success' ? result.result : result.errors.join('\n')
   return text || 'The turn failed.'

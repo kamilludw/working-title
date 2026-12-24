@@ -4,7 +4,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Fiber, Queue, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
-import { openSession } from '../src/backend/codex/CodexDriver.ts'
+import { openSession, writeDraft } from '../src/backend/codex/CodexDriver.ts'
 import { threadParams } from '../src/backend/codex/config.ts'
 import { listModels } from '../src/backend/codex/models.ts'
 import { itemId } from '../src/backend/codex/translate.ts'
@@ -699,6 +699,50 @@ describe('Codex edge cases', () => {
         configs.map((config) => config.mcp_servers),
         [MCP, { other: MCP.other }],
       )
+    }),
+  )
+})
+
+describe('a draft of Codex', () => {
+  const request = { instructions: 'Be short.', text: 'What changed?', settings: { ...UNSET, model: 'luna' } }
+  const own = { 'config/read': { config: { mcp_servers: { mail: { command: 'mail' } } } } }
+  const item = { type: 'agentMessage', id: 'a', text: 'Fix it' }
+
+  it.effect('is asked for in a thread that is forgotten, without tools', () =>
+    Effect.gen(function* () {
+      const { push, requests, server } = yield* scripted({ ...signedIn, ...own })
+      const writing = yield* Effect.forkScoped(writeDraft(server, '/tmp', null, request))
+      yield* settle
+      yield* push(started)
+      yield* push({ method: 'item/completed', params: { threadId: 't', turnId: '1', item } })
+      yield* push(completed)
+      assert.strictEqual(yield* Fiber.join(writing), 'Fix it')
+      const [thread] = requests('thread/start')
+      assert.include(thread?.params, { ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', cwd: '/tmp' })
+      assert.deepInclude(thread?.params?.config, { mcp_servers: { mail: { enabled: false } }, web_search: 'disabled' })
+      assert.include(requests('turn/start')[0]?.params, { model: 'luna' })
+    }),
+  )
+
+  it.effect('stops when nobody waits for it, and fails with the reason', () =>
+    Effect.gen(function* () {
+      const { push, requests, server } = yield* scripted({ ...signedIn, ...own })
+      const stopped = yield* Effect.forkScoped(Effect.scoped(writeDraft(server, '/tmp', null, request)))
+      yield* settle
+      yield* push(started)
+      yield* settle
+      yield* Fiber.interrupt(stopped)
+      assert.strictEqual(requests('turn/interrupt').length, 1)
+
+      const failing = yield* Effect.forkScoped(Effect.scoped(writeDraft(server, '/tmp', null, request)))
+      yield* settle
+      yield* push(started)
+      const error = { message: 'Usage limit reached' }
+      yield* push({
+        method: 'turn/completed',
+        params: { threadId: 't', turn: { id: '1', status: 'failed', error } },
+      })
+      assert.include((yield* Effect.flip(Fiber.join(failing))).message, 'Usage limit reached')
     }),
   )
 })

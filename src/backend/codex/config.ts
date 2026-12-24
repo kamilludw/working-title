@@ -110,7 +110,11 @@ export const introFor = (memoryDir: string, permission: Permission, grants: Read
       ]
     : []
 
-export type ThreadParams = ReturnType<typeof threadParams>
+/** What a session has to know about its own parameters. */
+export interface ThreadParams {
+  readonly cwd: string
+  readonly config: { readonly mcp_servers: Readonly<Record<string, unknown>>; readonly [key: string]: unknown }
+}
 export const threadParams = (
   cwd: string,
   context: SharedContext,
@@ -143,3 +147,24 @@ export const threadParams = (
     },
   }
 }
+
+/** Of a thread that only writes. `ownServers` are the MCP servers in the user's own Codex config. */
+export const draftParams = (
+  cwd: string,
+  instructions: string,
+  ownServers: ReadonlyArray<string>,
+  runtime: Runtime | null,
+) => ({
+  approvalPolicy: 'never',
+  sandbox: 'read-only',
+  cwd,
+  ephemeral: true,
+  developerInstructions: instructions,
+  config: {
+    mcp_servers: Object.fromEntries(ownServers.map((name) => [name, { enabled: false }])),
+    features: { shell_tool: false, unified_exec: false },
+    web_search: 'disabled',
+    ...(runtime && runtimeConfig(runtime)),
+    projects: { [cwd]: { trust_level: 'trusted' } },
+  },
+})
