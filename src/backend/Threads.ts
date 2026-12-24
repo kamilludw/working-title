@@ -369,14 +369,15 @@ export class Threads extends Context.Service<
           yield* saveCutOff(row, withoutWorktree('stopped'))
       if (waiting.length > 0) yield* savePreparing
 
+      const limited = yield* store.limited
       const workspace = yield* SubscriptionRef.make<Omit<Workspace, 'accounts'>>({
         grants: yield* store.grants,
         projects: yield* store.projects,
-        threads: (yield* store.threads).map(({ providerThreadId: _, memorySeen: __, ...row }) => ({
-          ...row,
-          state: { _tag: 'Idle' },
-          background: [],
-        })),
+        threads: (yield* store.threads).map(({ providerThreadId: _, memorySeen: __, ...row }) => {
+          // Of all that can go wrong only this has yet to go on, perhaps the next day.
+          const limit = limited.get(row.id)
+          return { ...row, state: limit ? { _tag: 'Failed', ...limit } : { _tag: 'Idle' }, background: [] }
+        }),
       })
 
       const models = yield* Cache.makeWith(

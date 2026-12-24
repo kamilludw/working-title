@@ -5,6 +5,7 @@ import {
   Account,
   AccountId,
   ContextUse,
+  type Failure,
   Grant,
   Item,
   ItemId,
@@ -332,6 +333,8 @@ export class Store extends Context.Service<
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
     /** The newest item of a thread that says something, with when anything last happened. Empty when there is none. */
     readonly lastWord: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
+    /** Why the last turn failed, of every thread that the limit of a plan keeps from going on. */
+    readonly limited: Effect.Effect<ReadonlyMap<ThreadId, Failure>>
     readonly addProject: (project: Project) => Effect.Effect<void>
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void>
     /** The command that prepares every new worktree of a project. */
@@ -422,6 +425,32 @@ export class Store extends Context.Service<
             ),
             Effect.orDie,
           ),
+        // Like `lastWord`, but for all threads at once, as the app waits for it when it starts.
+        limited: sql<{ id: ThreadId; json: string }>`SELECT id, json FROM (
+            SELECT id, (
+              SELECT json FROM items
+              WHERE seq IN (SELECT seq FROM items WHERE threadId = threads.id ORDER BY seq DESC LIMIT 50) AND (
+                json ->> '$.content._tag' IN ('UserMessage', 'AgentMessage', 'Proposal')
+                OR (json ->> '$.content._tag' = 'Notice' AND json ->> '$.status' = 'failed')
+              )
+              ORDER BY seq DESC LIMIT 1
+            ) AS json FROM threads
+          ) WHERE json ->> '$.content.obstacle._tag' = 'Limit'`.pipe(
+          Effect.flatMap(
+            Effect.forEach(({ id, json }) => Effect.map(decodeItem(json), ({ content }) => ({ id, content }))),
+          ),
+          Effect.map(
+            (all) =>
+              new Map(
+                all.flatMap(({ content, id }) =>
+                  content._tag === 'Notice' && content.obstacle
+                    ? [[id, { reason: content.text, obstacle: content.obstacle }] as const]
+                    : [],
+                ),
+              ),
+          ),
+          Effect.orDie,
+        ),
         addProject: ({ allowed, ...project }) =>
           sql`INSERT INTO projects ${sql.insert({ ...project, allowed: JSON.stringify(allowed) })}`.pipe(
             Effect.asVoid,

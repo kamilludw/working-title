@@ -349,6 +349,30 @@ describe('going on after a limit', () => {
     }),
   )
 
+  it.effect('is still to be seen after a restart, until the chat goes on', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* TestClock.setTime(Date.now())
+      const id = yield* Effect.gen(function* () {
+        const id = yield* start(dir, 'limit 3600')
+        yield* until(id, 'Failed')
+        return id
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+
+      yield* Effect.gen(function* () {
+        const { state } = (yield* threadOf(id)) ?? {}
+        assert.deepInclude(state, { _tag: 'Failed', reason: 'You’ve hit your session limit.' })
+        assert.strictEqual(state?._tag === 'Failed' ? state.obstacle?._tag : null, 'Limit')
+        yield* (yield* Threads).sendTurn(id, 'more')
+        yield* until(id, 'Idle')
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+
+      yield* Effect.gen(function* () {
+        assert.strictEqual((yield* threadOf(id))?.state._tag, 'Idle')
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+
   it.effect('does not surprise anyone long after, and is dropped when something else is sent', () =>
     Effect.gen(function* () {
       const dir = yield* temporary

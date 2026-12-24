@@ -47,6 +47,16 @@ test('continue by itself after a limit', async ({ hearthside }) => {
   await expect(queue(page)).toBeHidden()
 })
 
+test('a used-up plan still looks like one after a restart', async ({ hearthside }) => {
+  await hearthside.send('limit 3600')
+  await expect(hearthside.sidebar()).toContainText('Plan limit reached')
+  await hearthside.restart()
+  await expect(hearthside.sidebar()).toContainText('Plan limit reached')
+  await hearthside.page.keyboard.press('Meta+Shift+d')
+  const line = hearthside.page.locator('[data-open]').getByText(/^Plan limit reached \(5 hours\)\. Resets/)
+  await expect(line).toHaveClass(/text-muted/)
+})
+
 test('continue with another agent, which gets the message that was not answered', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.send('limit 3600')
