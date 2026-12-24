@@ -164,57 +164,88 @@ export const App = () => {
     if (next.now === null) showOverview()
     else setOpened(next.now)
   }
-  /** What is behind a dialog doesn't change. */
-  const isUncovered = () => document.querySelector('dialog[open]') === null
   /** Tickets need a repo. */
   const ticketed = AsyncResult.isSuccess(workspace) ? workspace.value.projects.filter(({ id }) => id !== SCRATCH) : []
   const anyProject = ticketed.find(({ id }) => id === openedProject?.id) ?? ticketed[0]
 
   useShortcuts()
   useAppCommands([
-    { id: 'palette', title: 'Commands and chats', keys: '⌘K', hidden: true, run: () => showPalette('commands') },
+    {
+      id: 'palette',
+      title: 'Commands and chats',
+      keys: '⌘K',
+      hidden: true,
+      overDialog: true,
+      run: () => showPalette('commands'),
+    },
     {
       id: 'sidebar',
       title: sidebar ? 'Hide the sidebar' : 'Show the sidebar',
       keys: '⌘B',
       run: () => setSidebar(!sidebar),
     },
-    { id: 'overview', title: 'Overview', keys: '⌘⇧D', run: showOverview },
-    { id: 'back', title: 'Back', keys: '⌘[', when: isUncovered, run: () => go('back') },
-    { id: 'forward', title: 'Forward', keys: '⌘]', when: isUncovered, run: () => go('forward') },
+    { id: 'overview', title: 'Overview', keys: '⌘⇧D', overDialog: true, run: showOverview },
+    { id: 'back', title: 'Back', keys: '⌘[', run: () => go('back') },
+    { id: 'forward', title: 'Forward', keys: '⌘]', run: () => go('forward') },
     { id: 'settings', title: 'Settings', keys: '⌘,', run: () => setSettings('codex') },
     ...(place
-      ? [{ id: 'new-thread', title: 'New chat', keys: '⌘N', run: () => void createThread(place.projectId) }]
+      ? [
+          {
+            id: 'new-thread',
+            title: 'New chat',
+            keys: '⌘N',
+            overDialog: true,
+            run: () => void createThread(place.projectId),
+          },
+        ]
       : []),
     { id: 'new-scratch', title: 'New scratch chat', run: () => void createThread(null) },
     ...(anyProject
-      ? [{ id: 'tickets', title: 'Start from a ticket', keys: '⌘⇧N', run: () => showPalette('tickets') }]
+      ? [
+          {
+            id: 'tickets',
+            title: 'Start from a ticket',
+            keys: '⌘⇧N',
+            overDialog: true,
+            run: () => showPalette('tickets'),
+          },
+        ]
       : []),
     { id: 'add-project', title: 'Add project', run: () => void addProject() },
-    { id: 'shortcuts', title: 'Keyboard shortcuts', keys: '⌘⇧?', run: () => showPalette('shortcuts') },
-    { id: 'search-chats', title: 'Search all chats', keys: '⌘⇧K', run: () => showPalette('search') },
+    {
+      id: 'shortcuts',
+      title: 'Keyboard shortcuts',
+      keys: '⌘⇧?',
+      overDialog: true,
+      run: () => showPalette('shortcuts'),
+    },
+    { id: 'search-chats', title: 'Search all chats', keys: '⌘⇧K', overDialog: true, run: () => showPalette('search') },
     {
       id: 'next-needing',
       title: 'Next chat that needs you',
       keys: '⌘⇧A',
+      overDialog: true,
       run: () => openThread(nextNeeding(AsyncResult.isSuccess(workspace) ? workspace.value.threads : [], opened)),
     },
     {
       id: 'next-chat',
       title: 'Next chat',
       keys: '⌘⌥↓',
+      overDialog: true,
       run: () => openThread(neighbour(inOrder(groups), opened, 1)?.id),
     },
     {
       id: 'previous-chat',
       title: 'Previous chat',
       keys: '⌘⌥↑',
+      overDialog: true,
       run: () => openThread(neighbour(inOrder(groups), opened, -1)?.id),
     },
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((nth) => ({
       id: `chat-${nth}`,
       title: `Chat ${nth}`,
       keys: `⌘${nth}`,
+      overDialog: true,
       hidden: true,
       run: () => openThread(inOrder(groups)[nth - 1]?.id),
     })),

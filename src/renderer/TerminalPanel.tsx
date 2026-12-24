@@ -127,7 +127,13 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
   const openPreview = useOpenPreview(place)
   const view = active && viewOf(active.id, place, run, openPreview)
 
-  useEffect(() => focusMessage, [])
+  // Unless the user is typing somewhere else.
+  useEffect(
+    () => () => {
+      if (!document.activeElement?.matches('input, textarea, [contenteditable]')) focusMessage()
+    },
+    [],
+  )
 
   useEffect(() => {
     if (focus === null || !loaded) return

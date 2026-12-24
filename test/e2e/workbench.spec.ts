@@ -81,3 +81,35 @@ test('a panel that fills the window makes way for what is opened', async ({ hear
   await page.keyboard.press('Meta+n')
   await expect(chat).toBeVisible()
 })
+
+test('a message can still be typed when the storage is full', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.evaluate(() => {
+    for (let size = 4_000_000; size >= 1; size = Math.floor(size / 2))
+      try {
+        for (let nth = 0; ; nth++) localStorage.setItem(`full-${size}-${nth}`, 'x'.repeat(size))
+      } catch {}
+  })
+  const message = page.getByLabel('Message', { exact: true })
+  await message.pressSequentially('hello there')
+  await expect(message).toHaveValue('hello there')
+})
+
+test('shortcuts leave what is behind a dialog alone', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+k')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Meta+b')
+  await page.keyboard.press('Meta+Shift+e')
+  // Another dialog instead of this one is fine.
+  await page.keyboard.press('Meta+Shift+k')
+  await expect(page.getByRole('dialog', { name: 'Search all chats' })).toBeVisible()
+  await expect(dialog).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(hearthside.sidebar()).toBeVisible()
+  await expect(page.getByRole('complementary', { name: 'Files' })).toBeHidden()
+  await page.keyboard.press('Meta+b')
+  await expect(hearthside.sidebar()).toBeHidden()
+})

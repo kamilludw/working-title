@@ -259,3 +259,20 @@ test('closing a tab shows the next one, and problems show when the terminal fill
   await page.keyboard.press('Meta+Shift+j')
   await expect(page.getByRole('alert')).toContainText('is not there any more')
 })
+
+test('hiding the terminal leaves the focus in the code', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1700, 900))
+  await hearthside.panel('Files')
+  await page.getByRole('treeitem', { name: 'README.md' }).click()
+  const code = page.locator('.cm-content')
+  await expect(code).toBeFocused()
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
+  await code.click()
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toBeHidden()
+  await page.keyboard.type('zzz')
+  await expect(code).toContainText('zzz')
+})
