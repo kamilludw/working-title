@@ -1541,6 +1541,32 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('says at once that a message can’t be sent again while the worktree is being made', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, ready } = yield* setup
+      yield* Deferred.fail(ready, new ProviderError({ message: 'no agent' }))
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Failed')
+      const starts = () => calls.filter((call) => call.startsWith('start')).length
+      const made = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }, Rejected>()
+      yield* threads.prepareWorktree(id, Deferred.await(made))
+      const { message } = yield* Effect.flip(threads.sendAgain(id)).pipe(Effect.timeout('5 seconds'))
+      assert.include(message, 'still being made')
+      mkdirSync(join(dir, 'one'))
+      yield* Deferred.succeed(made, { worktree: { path: join(dir, 'one'), base: 'main' }, notices: ['Mind this.'] })
+      yield* Effect.flatMap(threads.isPreparing(id), (is) => (is ? Effect.fail('not yet') : Effect.void)).pipe(
+        Effect.retry(Schedule.spaced('5 millis')),
+        Effect.timeout('5 seconds'),
+      )
+      assert.strictEqual(starts(), 1)
+      yield* threads.sendAgain(id)
+      yield* stateIs(threads, id, 'Failed')
+      assert.strictEqual(starts(), 2)
+    }),
+  )
+
   it.live('leaves a message to send again that a quit kept from the agent', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

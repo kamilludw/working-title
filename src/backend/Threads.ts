@@ -1568,6 +1568,8 @@ export class Threads extends Context.Service<
           const thread = yield* open(id)
           const unsent = unsentIn(thread.transcript.items)
           if (unsent === null) return yield* nothingUnsent
+          // Waiting for it would look as if nothing happened.
+          if (preparing.has(id)) return yield* beingMade
           yield* claimTurn(thread)
           yield* orGiveUp(thread, beginTurn(thread, unsent, unsent.by, true))
           return unsent
