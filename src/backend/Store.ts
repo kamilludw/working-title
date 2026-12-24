@@ -76,7 +76,22 @@ const decodeThreads = Schema.decodeUnknownEffect(Schema.Array(ThreadRow))
 const encodeThread = Schema.encodeEffect(ThreadRow)
 const ItemJson = Schema.fromJsonString(Item)
 const encodeItem = Schema.encodeEffect(ItemJson)
-const decodeItem = Schema.decodeUnknownEffect(ItemJson)
+const decodeKnown = Schema.decodeUnknownEffect(ItemJson)
+const decodeUnknown = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ id: Item.fields.id, at: Item.fields.at })),
+)
+/** One that a newer version made must not cost an older one the whole chat. */
+const decodeItem = (json: string) =>
+  Effect.catch(decodeKnown(json), () =>
+    Effect.map(
+      decodeUnknown(json),
+      (item): Item => ({
+        ...item,
+        status: 'completed',
+        content: { _tag: 'Notice', text: 'Made by a newer Hearthside.' },
+      }),
+    ),
+  )
 
 /** What can be searched in the item that `json` has: what was said or answered, commands and the paths of changed files. */
 const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'

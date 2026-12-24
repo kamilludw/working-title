@@ -842,6 +842,41 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('shows the rest of a chat with something a newer version made, and leaves that as it is', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.quit
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      const add = (item: { id: string; content: object }) => {
+        const json = JSON.stringify({ status: 'failed', at: 5, ...item })
+        db.prepare('INSERT INTO items (threadId, id, json, at) VALUES (?, ?, ?, 5)').run(id, item.id, json)
+        return json
+      }
+      add({ id: 'old', content: { _tag: 'AgentMessage', text: 'known' } })
+      const newer = [
+        add({ id: 'new', content: { _tag: 'Hologram' } }),
+        add({ id: 'newest', content: { _tag: 'Notice', text: 'Cut', obstacle: { _tag: 'Eclipse' } } }),
+      ]
+      const { quit, threads } = yield* launch
+      const newerOne = 'completed 5 Made by a newer Hearthside.'
+      assert.deepStrictEqual(
+        (yield* snapshot(threads, id)).items.map(
+          ({ at, content, status }) => `${status} ${at} ${'text' in content && content.text}`,
+        ),
+        ['failed 5 known', newerOne, newerOne],
+      )
+      yield* quit
+      const saved = db.prepare("SELECT json FROM items WHERE id LIKE 'new%' ORDER BY seq").all()
+      db.close()
+      assert.deepStrictEqual(
+        saved.map(({ json }) => json),
+        newer,
+      )
+    }),
+  )
+
   it.live('saves what a quit cuts off before it waits for the agents', () =>
     Effect.gen(function* () {
       const { calls, conversation, dir, emit, launch, ready } = yield* setup
