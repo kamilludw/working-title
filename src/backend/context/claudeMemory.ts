@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { copyFile, readdir, readFile, stat, utimes } from 'node:fs/promises'
+import { copyFile, readdir, readFile, realpath, rename, stat, symlink, utimes } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 import { Effect } from 'effect'
@@ -63,20 +63,38 @@ const bringNewer = async (from: string, to: string) => {
   await utimes(to, theirs.at, theirs.at)
 }
 
-/** Joins two memories of one project: it may have been at `to` before, or share the repo with one that moved already. */
-const joinMemory = (from: string, to: string) =>
-  attempt('copy the notes', async () => {
-    const indexes = await Promise.all([from, to].map(readIndex))
-    for (const name of [INDEX, ...(await notesIn(from))]) await bringNewer(join(from, name), join(to, name))
-    // Both may have notes that the newer index doesn't know.
-    for (const index of indexes) {
-      const known = await readIndex(to)
-      await addLines(
-        to,
-        index,
-        (await notesIn(to)).filter((name) => !known.includes(`](${name})`)),
-      )
-    }
+/** Joins two memories of one project: it may have been at `to` before. */
+const joinMemory = async (from: string, to: string) => {
+  const indexes = await Promise.all([from, to].map(readIndex))
+  for (const name of [INDEX, ...(await notesIn(from))]) await bringNewer(join(from, name), join(to, name))
+  // Both may have notes that the newer index doesn't know.
+  for (const index of indexes) {
+    const known = await readIndex(to)
+    await addLines(
+      to,
+      index,
+      (await notesIn(to)).filter((name) => !known.includes(`](${name})`)),
+    )
+  }
+}
+
+/**
+ * Makes `from` lead to `to`, for all that still knows the old place: a worktree that git has not repaired, or an agent
+ * that was started before. The old folder stays under another name.
+ */
+const leadTo = (from: string, to: string) =>
+  attempt('bring the notes along', async () => {
+    // Another project in the same repo moved already.
+    if ((await realpath(from).catch(missing)) === to) return
+    await joinMemory(from, to)
+    const kept = `${from}.${Date.now()}.old`
+    const isThere = (await rename(from, kept).catch(missing)) !== null
+    await symlink(to, from).catch(async (error) => {
+      if (isThere) await rename(kept, from)
+      throw error
+    })
+    // Again, for a note that was written meanwhile.
+    await joinMemory(kept, to)
   }).pipe(saving.withPermit)
 
 /** Where `root` was before `from` became `to`: what both end with didn't change. A submodule's root isn't above it. */
@@ -90,11 +108,11 @@ const rootBefore = (root: string, from: string, to: string) => {
   return `${root}${sep}`.startsWith(`${now}${sep}`) ? `${before.join(sep)}${root.slice(now.length)}` : root
 }
 
-/** The memory is kept by the path of the repo, so a project that is somewhere else now gets a copy. */
+/** The memory is kept by the path of the repo, so that of a project that is somewhere else now moves too. */
 export const moveMemory = Effect.fnUntraced(
   function* (from: string, to: string) {
     const root = yield* repoRoot(to)
-    yield* joinMemory(memoryDirOf(rootBefore(root, from, to)), yield* findMemory(to))
+    yield* leadTo(memoryDirOf(rootBefore(root, from, to)), yield* findMemory(to))
   },
   Effect.mapError(({ message }) => new Rejected({ message })),
 )

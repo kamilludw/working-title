@@ -1,9 +1,11 @@
+import { execFileSync } from 'node:child_process'
 import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -15,7 +17,7 @@ import { Effect } from 'effect'
 import { bringNotes, claudeMemoryDir, missingClaudeNotes, moveMemory } from '../src/backend/context/claudeMemory.ts'
 import { addMcpServer, listMcpServers, removeMcpServer, words } from '../src/backend/context/mcpServers.ts'
 import { listMemory, listSharedSkills, readDoc, saveDoc } from '../src/backend/context/sharedDocs.ts'
-import { memoryKey } from '../src/backend/SharedContext.ts'
+import { findMemory, memoryKey } from '../src/backend/SharedContext.ts'
 import { ProjectId } from '../src/shared/domain.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 
@@ -128,7 +130,48 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
-  it.effect('keep the newer notes when a project is moved back', () =>
+  it.effect('are one memory for a moved project and its worktrees, whatever still writes to the old place', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const git = (...args: ReadonlyArray<string>) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, stdio: 'pipe' })
+      git('init', '-q', 'shop')
+      git('-C', 'shop', 'commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'x')
+      git('-C', 'shop', 'worktree', 'add', '-q', '../tree')
+      const [shop, store, tree] = [join(dir, 'shop'), join(dir, 'store'), join(dir, 'tree')]
+      const old = yield* findMemory(shop)
+      const oldName = `.agents/memory/${memoryKey(shop)}`
+      write(`${oldName}/tea.md`, 'tea')
+      write(`${oldName}/kept.txt`, 'not a note')
+      renameSync(shop, store)
+      yield* moveMemory(shop, store)
+
+      const memory = yield* findMemory(store)
+      assert.notStrictEqual(memory, old)
+      assert.strictEqual(yield* findMemory(tree), memory)
+      // An agent that was started before still knows the old path.
+      write(`${oldName}/milk.md`, 'milk')
+      git('-C', 'store', 'worktree', 'repair', tree)
+      assert.strictEqual(yield* findMemory(tree), memory)
+      assert.deepStrictEqual(readdirSync(memory).sort(), ['milk.md', 'tea.md'])
+      const [kept = ''] = readdirSync(join(dir, '.agents/memory')).filter((name) => name.endsWith('.old'))
+      assert.strictEqual(read(`.agents/memory/${kept}/tea.md`), 'tea')
+      assert.strictEqual(read(`.agents/memory/${kept}/kept.txt`), 'not a note')
+
+      // Another project in the same repo moves too. What was deleted meanwhile stays so.
+      rmSync(join(memory, 'tea.md'))
+      yield* moveMemory(join(shop, 'app'), join(store, 'app'))
+      renameSync(store, shop)
+      yield* moveMemory(store, shop)
+      assert.strictEqual(yield* findMemory(shop), memory)
+      assert.deepStrictEqual(readdirSync(memory), ['milk.md'])
+      // Somebody threw it away.
+      rmSync(memory, { recursive: true })
+      assert.strictEqual(yield* findMemory(shop), memory)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('keep the newer notes when a project moves to where it was before', () =>
     Effect.gen(function* () {
       const { dir, read, write } = yield* home
       const [shop, store] = ['shop', 'store'].map((name) => `.agents/memory/${memoryKey(join(dir, name))}`)
@@ -141,9 +184,6 @@ describe('shared docs', () => {
       old(`${shop}/tea.md`, 'old')
       old(`${shop}/milk.md`, 'milk')
       old(`${shop}/MEMORY.md`, '# Rules\nUse npm.\n- [Tea](tea.md) — hook\n- [Milk](milk.md)\n')
-      yield* moveMemory(join(dir, 'shop'), join(dir, 'store'))
-      assert.strictEqual(read(`${store}/MEMORY.md`), read(`${shop}/MEMORY.md`))
-
       write(`${store}/tea.md`, 'new')
       write(`${store}/jam.md`, 'jam')
       write(`${store}/MEMORY.md`, '# Rules\nUse pnpm.\n- [Tea](tea.md) — better\n- [Jam](jam.md)\n')
@@ -156,7 +196,7 @@ describe('shared docs', () => {
       )
       assert.strictEqual(read(`${shop}/tea.md.1000000.old`), 'old')
       const files = readdirSync(join(dir, `${shop}`))
-      // Another project in the same repo moves too, and its old copy changes nothing.
+      // Another project in the same repo moves too.
       yield* moveMemory(join(dir, 'store'), join(dir, 'shop'))
       write(`${shop}/tea.md`, 'newest')
       yield* moveMemory(join(dir, 'store'), join(dir, 'shop'))

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readlink, realpath, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Effect, Schema } from 'effect'
@@ -99,8 +99,12 @@ export const memoryDirOf = (root: string) => join(homedir(), '.agents/memory', m
 export const findMemory = Effect.fnUntraced(function* (cwd: string) {
   const dir = memoryDirOf(yield* repoRoot(cwd))
   return yield* Effect.tryPromise({
-    // The sandbox compares real paths.
-    try: () => mkdir(dir, { recursive: true }).then(() => realpath(dir)),
+    try: async () => {
+      // A link after the project moved, perhaps to a folder that was thrown away.
+      await mkdir(await readlink(dir).catch(() => dir), { recursive: true })
+      // The sandbox compares real paths.
+      return realpath(dir)
+    },
     catch: unreadable,
   })
 })
