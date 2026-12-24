@@ -25,7 +25,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Context bar | How full the agent's context is | Know when to start a new chat | Quality drops before the agent says so |
 | Left running | Above the message box: what the agent has running in the background, such as a dev server, with a Stop for each | See what an agent left behind, and end it without asking the agent | It's the agents' own list, so nothing is guessed from processes |
 | Idle agents stop | After half an hour without a message a chat's agent is stopped; your next message brings it back where it was | Open as many chats as you like: each agent takes some 250 MB | Not while it has a command or a timer running. What you allowed "for this session" is asked again |
-| Schedules | On a project's page: a chat that starts by itself on chosen days, or once on a date. Can be run by hand too | Morning checks, and "look again next week" | One missed by less than 12 hours starts when the app does; an older one has lost its point. Never with full access, as nobody is watching |
+| Schedules | On a project's page: a chat that starts by itself on chosen days, or once on a date. Can be run by hand too | Morning checks, and "look again next week" | One missed by less than 12 hours starts when the app does; an older one has lost its point. Never with full access, as nobody is watching. One that can't start says why in its chat |
 | Message queue | Enter while the agent works queues the message; edit or bin it above the box. ⌘Enter stops the agent and sends now | Think ahead without waiting | After Stop, a failure or a restart the queue waits for you: what you wrote for one situation may be wrong in the next |
 | Message box keys | Escape twice stops the agent, ⌘↑ in an empty box brings back the last message | Hands stay on the keyboard | Twice, because one Escape is too easily meant for something else |
 | `@` files | Completes the files of the chat's folder and inserts the path | Point at a file without typing its path | Asked from git, so ignored files stay out; a plain path is what both agents understand |
@@ -126,7 +126,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Open at login | A switch in Settings → General | There after a restart, for schedules too | macOS keeps the setting |
 | Health | Settings → Health: versions, agents, git, GitHub sign-in, sizes and what runs, with what to do. Copy report | Find out what is wrong | The report has no names, addresses or home folder |
 | Log | What went wrong in the background, in a file of at most 1 MB and the one before it. Show log in Finder | Look into a crash later | Kinds of errors and places in the code, not messages, file contents or tokens |
-| Restart after a crash | When the background process stops, the window says so and offers Restart. With the window closed it starts again by itself | Never a dead page | What stopped with it should not go unnoticed; schedules should go on |
+| Restart after a crash | When the background process stops, the window says so and offers Restart. With the window closed it starts again by itself. A chat that was working says that it was cut off, and is unread | Never a dead page | What stopped with it should not go unnoticed; schedules should go on |
 | First run | One page with whether each agent is signed in, Add project and New scratch chat | Know what is missing before the first chat | |
 
 ## Files

@@ -61,6 +61,8 @@ const setup = Effect.gen(function* () {
   /** Whether the agent left something running. */
   const leftRunning = { is: false }
   const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
+  /** Whether the agent has lost its old conversations. */
+  const forgotten = { is: false }
   const ready = yield* Deferred.make<void, ProviderError>()
   let events = yield* Queue.make<ProviderEvent, ProviderError>()
   /** Whether listing models works. */
@@ -120,6 +122,7 @@ const setup = Effect.gen(function* () {
           return conversation.closing ? Effect.delay(close, conversation.closing) : close
         })
         yield* Deferred.await(ready)
+        if (resume !== null && forgotten.is) return yield* new ProviderError({ message: 'not found', isLost: true })
         events = yield* Queue.make<ProviderEvent, ProviderError>()
         return {
           get providerThreadId() {
@@ -182,6 +185,7 @@ const setup = Effect.gen(function* () {
     login,
     conversation,
     leftRunning,
+    forgotten,
     ready,
     launch,
     emit: (event: ProviderEvent) => Queue.offer(events, event),
@@ -498,7 +502,11 @@ describe('Threads', () => {
       yield* stateIs(threads, id, 'Running')
       assert.deepStrictEqual(
         calls.filter((call) => call !== 'closed'),
-        ['start null', 'start null', 'turn b'],
+        [
+          'start null',
+          'start null',
+          'turn <not_received>\nSent before this message, but it never reached you:\n\nUser: a\n</not_received> b',
+        ],
       )
     }),
   )
@@ -597,7 +605,8 @@ describe('Threads', () => {
         workspace?.threads.map(({ title, state }) => [title, state._tag]),
         [['a title', 'Idle']],
       )
-      const last = (yield* snapshot(threads, id)).items.at(-1)
+      const [last, notice] = (yield* snapshot(threads, id)).items.slice(-2)
+      assert.include(JSON.stringify(notice?.content), 'was quit while the agent was working')
       assert.approximately(last?.at ?? 0, Date.now(), 5_000)
       assert.deepStrictEqual(last, { ...reply('interrupted', 'half a sen'), at: last?.at ?? 0 })
     }),
@@ -929,8 +938,14 @@ describe('Threads', () => {
       // An agent that waits is stopped too, and the thread stays usable for who has it open.
       yield* rest.emit({ _tag: 'TurnEnded', failure: null })
       yield* stateIs(threads, id, 'Idle')
+      yield* rest.emit({ _tag: 'BackgroundChanged', tasks: [{ id: 'dev', name: 'dev server' }] })
+      yield* threads.workspace.pipe(
+        Stream.takeUntil((w) => w.threads.some(({ background }) => background.length > 0)),
+        Stream.runDrain,
+      )
       yield* threads.archive(id, true)
       assert.strictEqual(calls.at(-1), 'closed')
+      assert.deepStrictEqual((yield* threadOf(threads, id))?.background, [])
       yield* threads.sendTurn(id, 'd')
       yield* stateIs(threads, id, 'Running')
       yield* rest.emit({ _tag: 'ItemUpdated', item: reply('completed', 'back') })
@@ -1103,6 +1118,61 @@ describe('Threads', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('makes up for changes to the database that an earlier build skipped', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      yield* newThread(first.threads, dir)
+      yield* first.quit
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      withoutCare(db)
+      db.exec('ALTER TABLE threads DROP COLUMN queue; DELETE FROM effect_sql_migrations WHERE migration_id IN (9, 17)')
+      yield* (yield* launch).quit
+      assert.isTrue(existsSync(join(dir, 'data.db.20')))
+      db.exec('SELECT queue FROM threads; SELECT * FROM care; SELECT checkCommand FROM projects')
+      db.close()
+      yield* (yield* launch).quit
+    }),
+  )
+
+  it.live('hands its own messages to an agent that no longer has the conversation', () =>
+    Effect.gen(function* () {
+      const { calls, dir, forgotten, launch, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* chat(rest, first.threads, id, 'a')
+      yield* first.quit
+      forgotten.is = true
+      const { threads } = yield* launch
+      yield* chat(rest, threads, id, 'b')
+      assert.deepStrictEqual(
+        calls.filter((call) => call.startsWith('start')),
+        ['start null', 'start provider-1', 'start null'],
+      )
+      assert.match(calls.findLast((call) => call.startsWith('turn')) ?? '', /<earlier_conversation>.*User: a.* b$/s)
+    }),
+  )
+
+  it.live('remembers which chats are working, for when the app crashes', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      const working = () => db.prepare("SELECT value FROM settings WHERE key = 'working'").get()?.value
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      assert.strictEqual(working(), JSON.stringify([id]))
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      assert.strictEqual(working(), '[]')
+      db.close()
+      yield* quit
+    }),
+  )
+
   it.live('gives threads from before accounts the account of their agent', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup
@@ -1176,12 +1246,42 @@ describe('going back', () => {
         if (restored) yield* threads.restoreFiles(id, restored.id)
         assert.strictEqual(readFileSync(file, 'utf8'), 'two')
 
+        const worktree = { path: dir, base: null }
+        yield* threads.setPermission(id, 'full')
+        yield* threads.configureThread(id, CODEX, { ...UNSET, model: 'm', speed: 'fast', ultracode: true })
         const fork = yield* threads.forkThread(id, message.id)
+        assert.strictEqual(fork.permission, 'ask')
+        assert.deepStrictEqual(fork.settings, { ...UNSET, model: 'm' })
+        const own = yield* threads.createThread(fork.projectId, worktree)
+        yield* threads.configureThread(own.id, CODEX, UNSET)
+        yield* threads.sendTurn(own.id, 'there')
+        yield* stateIs(threads, own.id, 'Running')
+        const [there] = (yield* snapshot(threads, own.id)).items
+        if (there) assert.deepStrictEqual((yield* threads.forkThread(own.id, there.id)).worktree, worktree)
+        yield* threads.deleteThread(own.id)
         const texts = (yield* snapshot(threads, fork.id)).items.map(({ content }) =>
           'text' in content ? content.text : '',
         )
         assert.include(texts, 'one')
         assert.notInclude(texts, 'two')
+
+        // The window that asked is gone: it is finished all the same.
+        const count = (yield* snapshot(threads, id)).items.length
+        const asking = yield* Effect.forkChild(threads.restoreFiles(id, message.id))
+        yield* stateIs(threads, id, 'Starting')
+        yield* Fiber.interrupt(asking)
+        assert.strictEqual(readFileSync(file, 'utf8'), 'one')
+        assert.lengthOf((yield* snapshot(threads, id)).items, count + 1)
+
+        // What is sent meanwhile goes when the files are there.
+        const again = yield* Effect.forkChild(threads.restoreFiles(id, message.id))
+        yield* stateIs(threads, id, 'Starting')
+        yield* threads.queueMessage(id, { text: 'meanwhile', images: [] }, 'now')
+        yield* Fiber.join(again)
+        yield* stateIs(threads, id, 'Running')
+        assert.match(calls.at(-1) ?? '', /^turn .*meanwhile$/s)
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
 
         yield* threads.sendTurn(id, 'busy')
         assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id))).message, 'Wait until')
@@ -1743,6 +1843,65 @@ describe('Messages', () => {
       yield* emit(ended)
       yield* stateIs(threads, id, 'Idle')
       assert.deepStrictEqual(yield* queued(threads, id), ['e', 'later'])
+    }),
+  )
+
+  it.live('sends the first message when the one that could not wait is taken back', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, ready } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* threads.queueMessage(id, say('b'), 'now')
+      const [second] = (yield* threadOf(threads, id))?.queue ?? []
+      if (!second) return assert.fail('not queued')
+      yield* threads.unqueueMessage(id, second.id)
+      yield* Deferred.succeed(ready, undefined)
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual(turnsIn(calls), ['turn a'])
+    }),
+  )
+
+  it.live('goes on with the queue after a turn that the agent began itself, also when the one before was stopped', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.interrupt(id)
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      yield* threads.queueMessage(id, say('b'), 'afterTurn')
+      yield* emit(ended)
+      yield* turnIs(calls, 'b')
+    }),
+  )
+
+  it.live('tells the agent about messages that never reached it, with their images', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      const { images, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const image = yield* images.add(id, Buffer.from('\x89PNG\r\n\x1a\nrest', 'latin1').toString('base64'))
+      for (const text of ['one', 'two']) {
+        yield* threads.sendTurn(id, text, [image])
+        yield* threads.interrupt(id)
+        if (text === 'one') yield* Deferred.succeed(ready, undefined)
+        yield* stateIs(threads, id, 'Idle')
+      }
+      yield* threads.sendTurn(id, 'two again')
+      yield* stateIs(threads, id, 'Running')
+      const sent = calls.at(-1) ?? ''
+      assert.match(sent, /^turn <not_received>.*User: one\n<\/not_received> (news 0 )?two again \S+$/s)
+      assert.include(sent, join(dir, 'images', id, image))
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      yield* threads.sendTurn(id, 'three')
+      yield* turnIs(calls, 'three')
     }),
   )
 

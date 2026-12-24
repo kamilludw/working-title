@@ -247,17 +247,11 @@ export const make = (bridges: string) =>
         pathToClaudeCodeExecutable: binary,
       }
       const notices = [...mcp.notices, ...skipped]
-      const open = (resume: string | null, notices: ReadonlyArray<string>) =>
-        Effect.flatMap(makeLauncher, (launcher) => openSession(options, launcher, resume, notices))
-      return yield* open(resume, notices).pipe(
-        Effect.catchTag('ProviderError', (error) =>
-          resume !== null && error.message.startsWith('No conversation found')
-            ? open(null, [
-                ...notices,
-                'Claude no longer has this conversation on disk, so it starts without the messages above.',
-              ])
-            : Effect.fail(error),
-        ),
+      return yield* openSession(options, yield* makeLauncher, resume, notices).pipe(
+        Effect.mapError(({ message }) => {
+          const isLost = resume !== null && message.startsWith('No conversation found')
+          return new ProviderError({ message, isLost })
+        }),
       )
     })
     const models = Effect.fn('ClaudeDriver.models')(function* (cwd: string, home: Home) {

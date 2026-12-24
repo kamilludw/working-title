@@ -22,7 +22,11 @@ import type {
 import type { Conversation, ConversationId } from '../shared/rpc/bringIn.ts'
 
 /** `message` is shown to the user as is. */
-export class ProviderError extends Schema.TaggedError<ProviderError>()('ProviderError', { message: Schema.String }) {}
+export class ProviderError extends Schema.TaggedError<ProviderError>()('ProviderError', {
+  message: Schema.String,
+  /** The agent no longer has the conversation it was to go on with. */
+  isLost: Schema.optionalKey(Schema.Boolean),
+}) {}
 
 export interface ShellCommand {
   readonly line: string

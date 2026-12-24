@@ -115,6 +115,29 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('is a chat that a crash cut off, but not one that the user quit', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const [crashed, stopped] = [yield* first.newThread, yield* first.newThread]
+      yield* first.threads.sendTurn(stopped, 'wait')
+      yield* first.until(() => JSON.stringify(first.busy()).includes(stopped))
+      yield* first.quit
+      const next = yield* launch
+      assert.isNumber((yield* next.threadOf(stopped))?.unread)
+      assert.deepStrictEqual(next.news(), [])
+      yield* next.quit
+      // As a crash would leave it.
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      db.prepare("UPDATE settings SET value = ? WHERE key = 'working'").run(JSON.stringify([crashed]))
+      db.close()
+      const last = yield* launch
+      yield* last.until(() => last.news().length > 0)
+      const [news] = last.news()
+      assert.deepInclude(news, { threadId: crashed, body: 'The app stopped while the agent was working.' })
+    }),
+  )
+
   it.live('is nothing while two chats are compared', () =>
     Effect.gen(function* () {
       const first = yield* (yield* setup).launch
@@ -227,6 +250,7 @@ describe('what the user hears about', () => {
         }).pipe(
           Layer.provide(
             Layer.mock(Threads, {
+              cutOff: [],
               workspace: SubscriptionRef.changes(workspace),
               isLookedAt: () => false,
               watch: () => Stream.succeed({ _tag: 'Snapshot', items: [], approvals: [] }),

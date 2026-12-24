@@ -109,13 +109,12 @@ export const layer = (main: MainPort) =>
 
       const onWorkspace = Effect.fnUntraced(function* ({ threads: all }: Workspace, index: number) {
         tellBusy(all)
-        // What was unread when the app was closed is no news.
+        // What was unread when the app was closed is no news, but that it crashed is.
         if (index === 0) {
           for (const thread of all) {
             const news = newsIn(thread)
-            if (news !== null) told.set(thread.id, news)
+            if (news !== null && !threads.cutOff.includes(thread.id)) told.set(thread.id, news)
           }
-          return
         }
         const present = new Set(all.map(({ id }) => id))
         for (const threadId of told.keys())

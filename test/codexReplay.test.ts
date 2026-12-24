@@ -708,6 +708,17 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('says when it no longer has the conversation, and not when something else is wrong', () =>
+    Effect.gen(function* () {
+      const lost = Effect.fnUntraced(function* (message: string) {
+        const { server } = yield* scripted({ ...signedIn, 'thread/resume': new Error(message) })
+        return (yield* Effect.flip(openSession(server, PARAMS, 'old', []))).isLost
+      })
+      assert.isTrue(yield* lost('no rollout found for thread id old'))
+      assert.isFalse(yield* lost('model is not supported'))
+    }),
+  )
+
   it.effect('drops an MCP server that clashes with one of Codex’s own', () =>
     Effect.gen(function* () {
       const { requests, server } = yield* scripted({

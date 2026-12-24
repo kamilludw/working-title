@@ -1,7 +1,7 @@
 import { cp, lstat, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Effect, Semaphore } from 'effect'
+import { Effect, Schema, Semaphore } from 'effect'
 import type { ItemId, PathChange, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { git, tryGit } from './git.ts'
@@ -22,6 +22,10 @@ const WHO = Object.fromEntries(
 /** The user's hooks are for the user's commits. */
 export const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
 const paths = (output: string) => output.split('\0').filter((path) => path !== '')
+
+/** The message of a checkpoint's commit: all worktrees of a repo see each other's. */
+const About = Schema.fromJsonString(Schema.Struct({ root: Schema.String, leftOut: Schema.Array(Schema.String) }))
+const readAbout = Schema.decodeUnknownEffect(About)
 
 /** The top folder of the repo around `cwd`, or null without one or before its first commit. */
 export const findRoot = Effect.fnUntraced(function* (cwd: string) {
@@ -52,8 +56,9 @@ const snapshot = Effect.fnUntraced(function* (root: string) {
     const sizes = await Promise.all(untracked.map((path) => stat(join(root, path)).catch(() => null)))
     return untracked.filter((_, index) => (sizes[index]?.size ?? 0) > MAX_NEW_FILE)
   })
-  const without = [...large, ...untracked.filter((path) => path.endsWith('/'))]
-  const pathspecs = [':/', ...without.map((path) => `:(top,exclude,literal)${path}`)]
+  // Only another repo is listed as a folder.
+  const leftOut = [...large, ...untracked.filter((path) => path.endsWith('/'))]
+  const pathspecs = [':/', ...leftOut.map((path) => `:(top,exclude,literal)${path}`)]
   yield* git([...QUIET, 'add', '-A', '--sparse', '--', ...pathspecs], {
     cwd: root,
     env,
@@ -61,8 +66,7 @@ const snapshot = Effect.fnUntraced(function* (root: string) {
   })
   const tree = (yield* git(['write-tree'], { cwd: root, env })).trim()
   const head = (yield* git(['rev-parse', 'HEAD'], { cwd: root })).trim()
-  // Remembers what it left out.
-  const input = large.join('\0')
+  const input = JSON.stringify({ root, leftOut } satisfies typeof About.Type)
   return (yield* git([...QUIET, 'commit-tree', tree, '-p', head, '-F', '-'], { cwd: root, env, input })).trim()
 }, Effect.scoped)
 
@@ -78,9 +82,14 @@ const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message
   const { code, stdout } = root
     ? yield* tryGit(['rev-parse', '--verify', '--quiet', refOf(thread, message)], { cwd: root })
     : { code: 1, stdout: '' }
-  if (root === null || code !== 0)
-    return yield* new Rejected({ message: 'The files of that moment were not kept, or are of another folder.' })
-  return { root, commit: stdout.trim() }
+  const notKept = new Rejected({ message: 'The files of that moment were not kept, or are of another folder.' })
+  if (root === null || code !== 0) return yield* notKept
+  const commit = stdout.trim()
+  const text = (yield* git(['log', '-1', '--no-show-signature', '--format=%B', commit], { cwd: root })).trimEnd()
+  // Older ones only have the paths of what was left out.
+  const about = yield* Effect.orElseSucceed(readAbout(text), () => ({ root, leftOut: paths(text) }))
+  if (about.root !== root) return yield* notKept
+  return { root, commit, leftOut: about.leftOut }
 })
 
 /** Of what `git diff --raw` says about a path. */
@@ -119,10 +128,14 @@ const isTaken = async (root: string, path: string, known: ReadonlySet<number>) =
  * What to do to get from the snapshot `now` to `commit`. Files that one of them left out stay as they are: nobody
  * could bring them back.
  */
-const planRestore = Effect.fnUntraced(function* (root: string, now: string, commit: string) {
-  const leftOut = new Set(paths((yield* git(['log', '-1', '--format=%B', commit], { cwd: root })).trimEnd()))
+const planRestore = Effect.fnUntraced(function* (
+  { commit, leftOut, root }: Effect.Success<ReturnType<typeof find>>,
+  now: string,
+) {
+  const wasLeftOut = (path: string) =>
+    leftOut.some((other) => (other.endsWith('/') ? path.startsWith(other) : path === other))
   const changes = (yield* changesBetween(root, now, commit)).filter(
-    ({ kind, path }) => kind !== 'delete' || !leftOut.has(path),
+    ({ kind, path }) => kind !== 'delete' || !wasLeftOut(path),
   )
   return yield* Effect.promise(async () => {
     const going = changes.filter(({ kind }) => kind === 'delete')
@@ -136,8 +149,8 @@ const planRestore = Effect.fnUntraced(function* (root: string, now: string, comm
 
 /** What going back to before a message would do to the files. */
 export const previewRestore = Effect.fn('previewRestore')(function* (cwd: string, thread: ThreadId, message: ItemId) {
-  const { commit, root } = yield* find(cwd, thread, message)
-  return yield* planRestore(root, yield* snapshot(root), commit)
+  const then = yield* find(cwd, thread, message)
+  return yield* planRestore(then, yield* snapshot(then.root))
 })
 
 /**
@@ -152,11 +165,12 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
   /** Runs before the first file changes, so that it can be undone when it fails halfway. */
   onStart: (changes: ReadonlyArray<PathChange>) => Effect.Effect<void, E, R> = () => Effect.void,
 ) {
-  const { commit, root } = yield* find(cwd, thread, message)
+  const then = yield* find(cwd, thread, message)
+  const { commit, root } = then
   return yield* Effect.gen(function* () {
     const now = yield* snapshot(root)
     yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
-    const changes = yield* planRestore(root, now, commit)
+    const changes = yield* planRestore(then, now)
     yield* onStart(changes)
     const env = yield* ownIndex(root)
     yield* git([...QUIET, 'read-tree', commit], { cwd: root, env })
