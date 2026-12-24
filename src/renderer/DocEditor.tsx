@@ -1,6 +1,7 @@
-import { useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import type { KeyboardEvent } from 'react'
+import { type KeyboardEvent, useContext } from 'react'
 import type { SharedDoc } from '../shared/rpc/context.ts'
 import { docAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
@@ -23,15 +24,23 @@ export const DocEditor = (props: {
   const result = useAtomValue(atom)
   const reload = useAtomRefresh(atom)
   const call = useCall()
-  const [edited, setEdited] = useAtom(editedAtom(props.doc))
+  const unsaved = editedAtom(props.doc)
+  const [edited, setEdited] = useAtom(unsaved)
+  const registry = useContext(RegistryContext)
   if (AsyncResult.isFailure(result)) return <p className="text-bad">{messageOf(result.cause)}</p>
   if (!AsyncResult.isSuccess(result)) return <p className="text-muted">Loading…</p>
   const { text, version } = edited ?? result.value
   const save = async () => {
-    if (!edited) return
-    const saved = await call((client) => client('SaveDoc', { doc: props.doc, ...edited }))
+    // Not what was drawn last: keys can come faster than that.
+    const sent = registry.get(unsaved)
+    if (!sent) return
+    const saved = await call((client) =>
+      Effect.map(client('SaveDoc', { doc: props.doc, ...sent }), ({ version }) =>
+        // What was typed meanwhile stays.
+        registry.update(unsaved, (now) => (now === null || now === sent ? null : { ...now, version })),
+      ),
+    )
     if (!saved) return
-    setEdited(null)
     reload()
     props.onSaved?.()
   }

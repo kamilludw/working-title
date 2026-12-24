@@ -7,7 +7,8 @@ import { Rejected } from '../../shared/rejected.ts'
 import type { MemoryNote, SharedDoc } from '../../shared/rpc/context.ts'
 
 export const agentsDir = () => join(homedir(), '.agents')
-const versionOf = (text: string) => createHash('sha256').update(text).digest('hex')
+/** An empty one is like none: the app makes one itself when it starts. */
+const versionOf = (text: string) => (text === '' ? null : createHash('sha256').update(text).digest('hex'))
 export const missing = (error: NodeJS.ErrnoException) => {
   if (error.code === 'ENOENT') return null
   throw error
@@ -60,8 +61,8 @@ export const readDoc = Effect.fn('readDoc')(function* <R>(
   memoryOf: Effect.Effect<string, Rejected, R>,
 ) {
   const path = yield* pathOf(doc, memoryOf)
-  const text = yield* attempt('read it', () => readFile(path, 'utf8').catch(missing))
-  return text === null ? { text: '', version: null } : { text, version: versionOf(text) }
+  const text = (yield* attempt('read it', () => readFile(path, 'utf8').catch(missing))) ?? ''
+  return { text, version: versionOf(text) }
 })
 
 export const saveDoc = <R>(

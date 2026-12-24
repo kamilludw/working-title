@@ -16,6 +16,23 @@ test('edit what both agents know: instructions, MCP servers, skills and memory',
   await expect(page.getByRole('button', { name: 'Save' })).toBeHidden()
   expect(readFileSync(join(agents, 'AGENTS.md'), 'utf8')).toBe('Be brief.')
 
+  // Typed, saved and typed on, faster than the page is drawn.
+  await instructions.evaluate((box: HTMLTextAreaElement) => {
+    const type = (text: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text)
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    type('Be kind.')
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true }))
+    type('Be kind. And brief.')
+  })
+  await expect.poll(() => readFileSync(join(agents, 'AGENTS.md'), 'utf8')).toBe('Be kind.')
+  await page.waitForTimeout(300)
+  await expect(instructions).toHaveValue('Be kind. And brief.')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('button', { name: 'Save' })).toBeHidden()
+  expect(readFileSync(join(agents, 'AGENTS.md'), 'utf8')).toBe('Be kind. And brief.')
+
   // An agent writes it while the user does.
   await instructions.fill('Be very brief.')
   writeFileSync(join(agents, 'AGENTS.md'), 'Agent was here.')
