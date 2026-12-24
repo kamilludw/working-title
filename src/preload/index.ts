@@ -31,6 +31,7 @@ export interface RemovedWorktree {
   /** What only exists there. */
   readonly files: number
   readonly commits: number
+  readonly repositories: number
   readonly chats: number
 }
 

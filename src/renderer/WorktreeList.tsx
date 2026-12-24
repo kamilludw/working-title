@@ -49,7 +49,7 @@ const Size = (props: { readonly projectId: ProjectId; readonly path: string }) =
   return <span>{AsyncResult.isSuccess(size) ? sizeOf(size.value) : '?'}</span>
 }
 
-const isLossless = ({ commits, files }: Loss) => commits + files === 0
+const isLossless = ({ commits, files, repositories }: Loss) => commits + files + repositories === 0
 
 const Facts = ({ gone, state }: { readonly gone: boolean; readonly state: WorktreeState | null | undefined }) => {
   if (state === undefined) return <span>…</span>
@@ -60,6 +60,7 @@ const Facts = ({ gone, state }: { readonly gone: boolean; readonly state: Worktr
       {gone && <span className="text-warn">folder gone</span>}
       {loss.files > 0 && <span className="text-warn">{loss.files} changed</span>}
       {loss.commits > 0 && <span className="text-warn">{count(loss.commits, 'loose commit')}</span>}
+      {loss.repositories > 0 && <span className="text-warn">{count(loss.repositories, 'repo')} inside</span>}
       {merged ? (
         <span className="text-accent">merged</span>
       ) : (
