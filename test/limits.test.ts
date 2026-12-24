@@ -113,7 +113,7 @@ describe('what Claude says about a failed turn', () => {
       failed('rate_limit', 'x', { ...result, ...rest })
         .flatMap((it) => conversation.receive(it))
         .at(-1)
-    const failure = { reason: 'The turn failed.', obstacle: { _tag: 'Busy' } } as const
+    const failure = { reason: 'Claude stopped without saying why. Try again.', obstacle: { _tag: 'Busy' } } as const
     for (const rest of [{}, { errors: null }, { errors: { text: 'new' } }, { errors: [], terminal_reason: { id: 1 } }])
       assert.deepEqual(end(rest), { _tag: 'TurnEnded', failure })
     assert.deepEqual(end({ subtype: 'success', result: { text: 'new' } }), { _tag: 'TurnEnded', failure })
