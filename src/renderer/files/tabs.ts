@@ -104,8 +104,8 @@ export const move = (tabs: Tabs, from: string, to: string): Tabs => {
 
 export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 export const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
-/** Null outside of one. */
-export const homeOf = (path: string) => /^\/(?:Users|home)\/[^/]+(?=\/|$)/.exec(path)?.[0] ?? null
+/** Null outside of one: macOS has `/Users/Shared` for all users. */
+export const homeOf = (path: string) => /^\/(?:Users|home)\/(?!Shared(?:\/|$))[^/]+(?=\/|$)/.exec(path)?.[0] ?? null
 /** An absolute path, from `~` when it is in a home folder. */
 export const fromHome = (path: string) => {
   const home = homeOf(path)

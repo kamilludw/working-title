@@ -50,6 +50,7 @@ describe('projects in the palette', () => {
     assert.strictEqual(inPalette(project('shop', '/Users/kim/code/shop')).detail, '~/code')
     assert.strictEqual(inPalette(project('shop', '/Users/kim/shop')).detail, '~')
     assert.strictEqual(inPalette(project('shop', '/srv/Users/kim/shop')).detail, '/srv/Users/kim')
+    assert.strictEqual(inPalette(project('shop', '/Users/Shared/code/shop')).detail, '/Users/Shared/code')
     assert.strictEqual(inPalette(project('Shop', '/Users/kim/code/shop-web')).detail, '~/code/shop-web')
   })
 })
