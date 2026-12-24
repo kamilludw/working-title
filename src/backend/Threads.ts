@@ -975,10 +975,10 @@ export class Threads extends Context.Service<
           const goesOn = providerThreadId !== null && account.id === providerThreadOf
           const shown = goesOn
             ? []
-            : Transcript.imagesToHandOver(thread.transcript.items).filter((image) => !added.includes(image))
+            : Transcript.imagesToHandOver(thread.transcript.items).filter(({ image }) => !added.includes(image))
           // Many a local model can't take any, and would refuse the message.
-          const usable = shown.filter(
-            (image) => account.provider !== 'local' && existsSync(images.pathOf(row.id, image)),
+          const usable = shown.flatMap(({ image, isTold }) =>
+            isTold && account.provider !== 'local' && existsSync(images.pathOf(row.id, image)) ? [image] : [],
           )
           const attached = usable.slice(Math.max(0, usable.length + added.length - MOST_HANDED_OVER))
           const history = goesOn ? null : Transcript.handOver(thread.transcript.items, [...attached, ...added])

@@ -387,7 +387,20 @@ describe('handing a thread over', () => {
     const [a, b] = ['a', 'b'].map((id) => ImageId.make(`${id.repeat(36)}.png`))
     if (!a || !b) throw new Error('unreachable')
     const sent = (...images: ReadonlyArray<ImageId>): ItemContent => ({ _tag: 'UserMessage', text: '', images })
-    expect(imagesToHandOver(items(sent(a), sent(b), sent(a), agent('ok'), user('b')))).toEqual([b, a])
+    expect(imagesToHandOver(items(sent(a), sent(b), sent(a), agent('ok'), user('b')))).toEqual([
+      { image: b, isTold: true },
+      { image: a, isTold: true },
+    ])
+  })
+  it('only takes images along whose message is not cut off', () => {
+    const image = ImageId.make(`${'a'.repeat(36)}.png`)
+    const isTold = [100, 59_700, 59_900, 59_960, 60_000, 70_000].map((length) => {
+      const chat = items({ _tag: 'UserMessage', text: 'look', images: [image] }, agent('x'.repeat(length)), user('b'))
+      const [shown] = imagesToHandOver(chat)
+      if (shown?.isTold) expect(handOver(chat, [image])).toContain('[images: 1, attached as number 1]')
+      return shown?.isTold
+    })
+    expect(isTold).toEqual([true, true, false, false, false, false])
   })
   it('never cuts a character in half', () => {
     const text = handOver(items(user('😀'.repeat(50_000)), agent('.'), user('b')))

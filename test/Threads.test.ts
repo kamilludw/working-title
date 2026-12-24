@@ -3053,6 +3053,13 @@ describe('Messages', () => {
       const local = yield* say('four', [])
       assert.isTrue(local.endsWith('four'))
       assert.include((yield* notices).at(-1), 'It doesn’t get 7 of the images.')
+
+      // The text that names the images is cut off.
+      yield* say('long '.repeat(12_100), [])
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      const cut = yield* say('five', [own])
+      assert.isTrue(cut.endsWith(`five ${paths([own])}`))
+      assert.include((yield* notices).at(-1), 'It doesn’t get 6 of the images.')
     }),
   )
 

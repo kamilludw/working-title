@@ -75,6 +75,8 @@ export const CLEARED = 'Claude no longer sees the messages above.'
 export const TAKES_OVER = 'takes over. It gets the messages above, but not what commands and tools returned.'
 /** Most of a conversation that is handed over, in characters: about 15,000 tokens. */
 const MAX_HANDED_OVER = 60_000
+/** The lines that number the images. They get longer once it is known which ones go along. */
+const ROOM_FOR_IMAGE_LINES = 200
 /** The notices after which an agent only has a summary of what was before. */
 export const SUMMARISED = {
   claude: 'Claude summarised the conversation so far to free up space.',
@@ -134,10 +136,25 @@ const lineFor = ({ content, status }: Item, attached: ReadonlyArray<ImageId>): s
   }
 }
 
-/** The user's images in what `handOver` tells, the oldest first. A message that was sent again has the same ones. */
+const textOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>) =>
+  items
+    .map((item) => lineFor(item, attached))
+    .filter(Boolean)
+    .join('\n\n')
+
+/**
+ * The user's images before the new message, the oldest first, and whether `handOver` still tells which message each
+ * belongs to. A message that was sent again has the same ones.
+ */
 export const imagesToHandOver = (items: ReadonlyArray<Item>) => {
-  const all = toHandOver(items.slice(0, -1)).flatMap(imagesIn)
-  return all.filter((image, at) => all.lastIndexOf(image) === at)
+  const earlier = toHandOver(items.slice(0, -1))
+  const all = earlier.flatMap((item, at) => {
+    const images = imagesIn(item)
+    const isTold =
+      images.length > 0 && textOf(earlier.slice(at + 1), []).length < MAX_HANDED_OVER - ROOM_FOR_IMAGE_LINES
+    return images.map((image) => ({ image, isTold }))
+  })
+  return all.filter(({ image }, at) => all.findLastIndex((other) => other.image === image) === at)
 }
 
 /**
@@ -147,10 +164,7 @@ export const imagesToHandOver = (items: ReadonlyArray<Item>) => {
 export const handOver = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId> = []) => {
   const earlier = toHandOver(items.slice(0, -1))
   if (earlier.length === 0) return null
-  const text = earlier
-    .map((item) => lineFor(item, attached))
-    .filter(Boolean)
-    .join('\n\n')
+  const text = textOf(earlier, attached)
   const kept = text.length <= MAX_HANDED_OVER ? text : `[…]\n${text.slice(-MAX_HANDED_OVER).toWellFormed()}`
   return `<earlier_conversation>\nAnother agent worked on this until now. For context:\n\n${kept}\n</earlier_conversation>`
 }
