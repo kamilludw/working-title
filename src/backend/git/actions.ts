@@ -57,7 +57,7 @@ const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>,
 }
 
 /** All worktrees share the stashes, so by now it may have another number, or be gone. */
-export const findStash = Effect.fnUntraced(function* (root: string, commit: Commit) {
+const findStash = Effect.fnUntraced(function* (root: string, commit: Commit) {
   const at = (yield* git(['stash', 'list', '--format=%H'], { cwd: root })).split('\n').indexOf(commit)
   return at === -1 ? yield* new Rejected({ message: 'This stash is no longer there.' }) : `stash@{${at}}`
 })

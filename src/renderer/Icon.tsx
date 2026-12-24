@@ -50,7 +50,7 @@ const PATHS = {
   laptop: 'M3.5 3.5h9V10h-9zM1.8 12.5h12.4',
   minus: 'M3 8h10',
   /** Three dots. */
-  more: 'M3.5 8h.01M8 8h.01M12.5 8h.01',
+  more: 'M3 8a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M7.5 8a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M12 8a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0',
   /** A list with a mark at each line. */
   overview: 'M2.5 4h.1M5.5 4h8M2.5 8h.1M5.5 8h8M2.5 12h.1M5.5 12h8',
   pencil: 'M10.8 2.7l2.5 2.5-7.8 7.8-3.2.7.7-3.2zM9.2 4.3l2.5 2.5',

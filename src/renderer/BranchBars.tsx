@@ -16,8 +16,12 @@ const MAX_NAMED = 3
 export const BlockedBar = ({ place }: { readonly place: Place }) => {
   const [blocked, setBlocked] = useAtom(blockedAtom(place))
   const { busy, run } = useSlowAction(place)
+  const undisturbed = useUndisturbed(place)
   if (blocked === null) return null
   const { action, paths } = blocked
+  const stash = async () => {
+    if (await undisturbed()) run({ ...action, stash: true })
+  }
   const more = paths.length - MAX_NAMED
   return (
     <section aria-label="Not switched" className="flex shrink-0 items-start gap-2 border-t border-line px-3 py-2">
@@ -30,7 +34,7 @@ export const BlockedBar = ({ place }: { readonly place: Place }) => {
           {more > 0 && ` and ${more} more`}
         </p>
       </div>
-      <button type="button" disabled={busy} className={BUTTON} onClick={() => run({ ...action, stash: true })}>
+      <button type="button" disabled={busy} className={BUTTON} onClick={() => void stash()}>
         Stash and switch
       </button>
       <IconButton icon="close" label="Dismiss" onClick={() => setBlocked(null)} />
@@ -40,7 +44,7 @@ export const BlockedBar = ({ place }: { readonly place: Place }) => {
 
 /** The last step that moved a branch or discarded something, with its way back. */
 export const UndoBar = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
-  const [undo, setUndo] = useUndo(place, repository.commit)
+  const [undo, setUndo] = useUndo(place, repository)
   const { busy, run } = useSlowAction(place)
   const undisturbed = useUndisturbed(place)
   const call = useCall()
@@ -78,7 +82,7 @@ export const DivergedBar = ({ place, repository }: { readonly place: Place; read
   const { base, branch, stopped, upstream } = repository
   const { busy, run } = useSlowAction(place)
   const call = useCall()
-  const isOwn = branch !== null && upstream !== null && upstream.from.endsWith(`/${branch}`)
+  const isOwn = branch !== null && upstream !== null && upstream.from.replace(/^[^/]+\//, '') === branch
   // The backend knows better which one is the main branch, and refuses it.
   const isApart = isOwn && upstream.ahead > 0 && upstream.behind > 0 && upstream.from !== base?.from && !stopped
   const push = async () => {

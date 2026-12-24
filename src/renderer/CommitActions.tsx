@@ -30,7 +30,7 @@ export const CommitActions = (props: {
   const menu = useRef<HTMLDivElement>(null)
   if (!AsyncResult.isSuccess(result) || repository.stopped) return null
   const later = result.value
-  const here = branch ?? 'here'
+  const here = branch ?? 'HEAD'
   const joined = AsyncResult.isSuccess(unpushed) ? unpushed.value.findIndex((it) => it.commit === commit) + 1 : 0
   const act = async (action: BranchAction) => {
     menu.current?.hidePopover()
@@ -89,7 +89,7 @@ export const CommitActions = (props: {
             </Item>
             {later !== null && later.all > 0 && (
               <Item icon="history" title="What came later stays, as staged changes" onPick={() => void reset()}>
-                Reset {here} to here, keep changes
+                Reset to here, keep changes
               </Item>
             )}
             {joined > 1 && (
@@ -98,7 +98,7 @@ export const CommitActions = (props: {
                 onPick={() => {
                   menu.current?.hidePopover()
                   setShown(null)
-                  setSquashing(joined)
+                  setSquashing(commit)
                 }}
               >
                 Squash the last {joined}…

@@ -22,7 +22,7 @@ export const SquashButton = ({ place, repository }: { readonly place: Place; rea
   const [squashing, setSquashing] = useAtom(squashingAtom(place))
   const { busy } = useSlowAction(place)
   const isPossible = commits.length > 1 && squashing === null
-  const start = () => setSquashing(2)
+  const start = () => setSquashing(commits[1]?.commit ?? null)
   useAppCommands(isPossible && !busy ? [{ id: 'git-Squash', title: 'Squash commits…', run: start }] : [])
   if (!isPossible) return null
   return (
@@ -42,7 +42,8 @@ export const Squash = ({ place, repository }: { readonly place: Place; readonly 
   const [written, setWritten] = useState<string | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   useEffect(() => input.current?.focus(), [])
-  const count = Math.min(squashing ?? 0, commits.length)
+  // By the commit, as an agent can add others meanwhile. None when it was pushed.
+  const count = commits.findIndex(({ commit }) => commit === squashing) + 1
   const marked = commits.slice(0, count)
   const message =
     written ??
@@ -76,7 +77,7 @@ export const Squash = ({ place, repository }: { readonly place: Place; readonly 
                 checked={index < count}
                 disabled={busy}
                 // They have to be next to each other, up to the last one.
-                onChange={() => setSquashing(Math.max(2, index < count ? index : index + 1))}
+                onChange={() => setSquashing(commits[Math.max(1, index < count ? index - 1 : index)]?.commit ?? null)}
               />
               <span className={`min-w-0 flex-1 truncate ${index < count ? '' : 'text-muted'}`} title={subject}>
                 {subject || 'No message'}

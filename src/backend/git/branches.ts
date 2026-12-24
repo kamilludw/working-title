@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs'
-import { Effect, Stream } from 'effect'
+import { Effect, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Branch, BranchAction, BranchEvent, Replaced, WayBack } from '../../shared/rpc/branches.ts'
 import { Commit } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
 import { addsNothing, branchFrom, defaultBranch } from '../worktrees/repo.ts'
-import { dropStash, findStash } from './actions.ts'
+import { dropStash } from './actions.ts'
 import { readStatus } from './changes.ts'
+import { QUIET } from './checkpoints.ts'
 import { git, loudGit, tryGit } from './git.ts'
 import { findBranch, untilConflicts } from './operations.ts'
 import { readStopped } from './stopped.ts'
@@ -191,7 +192,12 @@ const settledAt = Effect.fnUntraced(function* (root: string, tip: Commit) {
   const status = yield* readStatus(root)
   if ((yield* readStopped(root, status)) !== null) return yield* fail('Finish or abort what is going on first.')
   if (status.commit !== tip) return yield* fail('There is another commit by now. Nothing was done.')
+  return status.branch
 })
+
+/** Moves the branch and nothing else, unless somebody moved it meanwhile. */
+const moveTip = (root: string, from: Commit, to: Commit, why: string) =>
+  git(['update-ref', '-m', why, 'HEAD', to, from], { cwd: root })
 
 const IN_THE_WAY = /(?:local changes to the following files|untracked working tree files) would be .+:\n((?:\t.+\n?)+)/g
 /** The files that keep git from switching. */
@@ -202,33 +208,43 @@ export const filesInTheWay = (said: string) => [
 /** Runs `git switch`. When changes are in its way, `stash` puts them away first, and brings them back if that is no help. */
 const switchTo = Effect.fnUntraced(function* (root: string, args: ReadonlyArray<string>, name: string, stash: boolean) {
   const old = yield* commitAt(root, 'HEAD')
-  const isLoose = (yield* readBranch(root)) === null
-  // Only git's log would still know it.
-  const isAlone = isLoose && old !== null && (yield* count(root, old, '--not', '--branches', '--tags', ...PUSHED)) > 0
-  const way: WayBack | null = isAlone ? { _tag: 'Loose', commit: old } : null
-  const run = said(loudGit(['switch', ...args], { cwd: root }))
+  const branch = yield* readBranch(root)
+  const way = Effect.gen(function* () {
+    if (branch !== null || old === null) return null
+    // Only git's log would still know it.
+    const isAlone = (yield* count(root, old, '--not', '--branches', '--tags', ...PUSHED)) > 0
+    return isAlone ? ({ _tag: 'Loose', commit: old } satisfies WayBack) : null
+  })
+  const run = Stream.concat(said(loudGit(['switch', ...args], { cwd: root })), done(way))
   if (!stash)
-    return Stream.concat(run, done(Effect.succeed(way))).pipe(
+    return run.pipe(
       Stream.catch((error) => {
         const paths = filesInTheWay(error.message)
         return paths.length > 0 ? Stream.succeed<BranchEvent>({ _tag: 'Blocked', paths }) : Stream.fail(error)
       }),
     )
-  const before = yield* commitAt(root, 'refs/stash')
-  const push = loudGit(['stash', 'push', '--include-untracked', `--message=Before switching to ${name}`], { cwd: root })
+  const message = `Before switching to ${name}`
+  // All worktrees share the stashes, so the newest one may be somebody else's.
+  const newest = Effect.map(git(['stash', 'list', '--format=%H %gs'], { cwd: root }), (listed) => {
+    const line = lines(listed).find((line) => line.endsWith(`: ${message}`))
+    return line === undefined ? null : Commit.make(line.slice(0, line.indexOf(' ')))
+  })
+  const before = yield* newest
+  const push = loudGit(['stash', 'push', '--include-untracked', `--message=${message}`], { cwd: root })
   const bringBack = Effect.gen(function* () {
-    const made = yield* commitAt(root, 'refs/stash')
-    if (made === null || made === before) return
-    yield* findStash(root, made)
-    yield* git(['stash', 'apply', '--index', made], { cwd: root, timeout: TIMEOUT })
+    const made = yield* newest
+    // When only the repo's hook failed, the other branch is there already, where they may not fit.
+    if (made === null || made === before || (yield* readBranch(root)) !== branch) return
+    // A stopped git takes a moment to let go.
+    yield* Effect.retry(git(['stash', 'apply', '--index', made], { cwd: root, timeout: TIMEOUT }), {
+      times: 10,
+      schedule: Schedule.spaced('200 millis'),
+    })
     yield* dropStash(root, made)
   })
   return Stream.concat(
     said(push),
-    run.pipe(
-      Stream.onExit((exit) => (exit._tag === 'Failure' ? Effect.ignore(bringBack) : Effect.void)),
-      Stream.concat(done(Effect.succeed(way))),
-    ),
+    run.pipe(Stream.onExit((exit) => (exit._tag === 'Failure' ? Effect.ignore(bringBack) : Effect.void))),
   )
 })
 
@@ -287,7 +303,7 @@ const deleteBranch = Effect.fnUntraced(function* (root: string, name: string, co
 const pick = Effect.fnUntraced(function* (root: string, command: 'revert' | 'cherry-pick', commit: Commit) {
   const old = yield* commitAt(root, 'HEAD')
   if (old === null) return yield* fail('There is no commit yet.')
-  yield* settledAt(root, old)
+  const branch = yield* settledAt(root, old)
   const parents = (yield* git(['rev-parse', `${commit}^@`], { cwd: root })).trim().split('\n')
   // Of a merge, it is about what that brought into the branch.
   const args = [command, ...(command === 'revert' ? ['--no-edit'] : []), ...(parents.length > 1 ? ['-m', '1'] : [])]
@@ -308,17 +324,17 @@ const pick = Effect.fnUntraced(function* (root: string, command: 'revert' | 'che
     ),
     done(
       Effect.map(commitAt(root, 'HEAD'), (tip): WayBack | null =>
-        tip === null || tip === old ? null : { _tag: 'Tip', from: tip, to: old, files: true },
+        tip === null || tip === old ? null : { _tag: 'Tip', branch, from: tip, to: old, files: true },
       ),
     ),
   )
 })
 
 const reset = Effect.fnUntraced(function* (root: string, commit: Commit, tip: Commit) {
-  yield* settledAt(root, tip)
+  const branch = yield* settledAt(root, tip)
   if ((yield* countLater(root, commit, tip)) === null) return yield* fail('This commit is not in the branch.')
-  yield* git(['reset', '--soft', commit], { cwd: root })
-  return { _tag: 'Tip', from: commit, to: tip, files: false } satisfies WayBack
+  yield* moveTip(root, tip, commit, `reset: moving to ${commit}`)
+  return { _tag: 'Tip', branch, from: commit, to: tip, files: false } satisfies WayBack
 })
 
 const squash = Effect.fnUntraced(function* (
@@ -326,7 +342,7 @@ const squash = Effect.fnUntraced(function* (
   { message, oldest, tip }: Extract<BranchAction, { _tag: 'Squash' }>,
 ) {
   if (message.trim() === '') return yield* fail('Write a message first.')
-  yield* settledAt(root, tip)
+  const branch = yield* settledAt(root, tip)
   const joined = (yield* listUnpushed(root, tip)).findIndex(({ commit }) => commit === oldest) + 1
   if (joined < 2) return yield* fail('These commits can’t be joined: some are pushed, or a merge.')
   const about = yield* git(['log', '-1', '--no-show-signature', '--format=%an%n%ae%n%aI%n%P', oldest, '--'], {
@@ -347,17 +363,21 @@ const squash = Effect.fnUntraced(function* (
     { cwd: root, input: `${message.trim()}\n`, env: { GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_AUTHOR_DATE } },
   )
   const commit = Commit.make(made.trim())
-  yield* git(['update-ref', '-m', `squash: ${joined} commits`, 'HEAD', commit, tip], { cwd: root })
-  return { _tag: 'Tip', from: commit, to: tip, files: false } satisfies WayBack
+  yield* moveTip(root, tip, commit, `squash: ${joined} commits`)
+  return { _tag: 'Tip', branch, from: commit, to: tip, files: false } satisfies WayBack
 })
 
 const goBack = Effect.fnUntraced(function* (root: string, way: WayBack) {
   switch (way._tag) {
-    case 'Tip':
-      yield* settledAt(root, way.from)
-      // `--keep` refuses when that would cost the user a change.
-      yield* git(['reset', way.files ? '--keep' : '--soft', way.to], { cwd: root, timeout: TIMEOUT })
+    case 'Tip': {
+      const { branch, files, from, to } = way
+      if ((yield* settledAt(root, from)) !== branch) return yield* fail('This is another branch by now.')
+      // Unlike `git reset --keep`, it leaves alone what is staged. It also refuses when a change would be lost.
+      const args = ['switch', ...(branch === null ? ['--detach'] : ['--no-track', '-C', branch]), to]
+      if (files) yield* git([...QUIET, ...args], { cwd: root, timeout: TIMEOUT })
+      else yield* moveTip(root, from, to, `undo: moving to ${to}`)
       return nothing
+    }
     case 'Loose':
       return Stream.concat(said(loudGit(['switch', '--detach', way.commit], { cwd: root })), nothing)
     case 'Deleted': {

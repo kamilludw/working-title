@@ -147,7 +147,7 @@ test('squash, reset, revert and force push', async ({ hearthside }) => {
   await panel.getByRole('button', { name: 'History', exact: true }).last().click()
   await expect(commits).toHaveCount(4)
   await expect(panel.getByRole('img', { name: 'Not pushed' })).toHaveCount(0)
-  await act(1, /^Reset basket/)
+  await act(1, /^Reset to here/)
   await expect(undo).toContainText('Reset to')
   expect(hearthside.git('diff', '--cached', '--name-only')).toBe('basket.ts')
   hearthside.git('commit', '-qm', 'Fix it well')
@@ -176,4 +176,58 @@ test('cherry-pick a commit of another branch, into a conflict', async ({ hearths
   await page.getByRole('button', { name: 'Cherry-pick onto main' }).click()
   await expect(panel.getByRole('button', { name: 'Abort' })).toBeVisible()
   await expect.poll(() => hearthside.git('status', '--porcelain')).toBe('UU README.md')
+})
+
+test('changes are not stashed under an agent without asking', async ({ hearthside }) => {
+  hearthside.git('checkout', '-qb', 'basket')
+  commit(hearthside, 'Add a basket', { 'README.md': '# Basket\n' })
+  hearthside.git('checkout', '-q', 'main')
+  hearthside.write('README.md', '# Mine\n')
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'Branch: ' }).click()
+  await hearthside.page
+    .getByRole('dialog', { name: 'Branches' })
+    .getByRole('button', { name: 'basket' })
+    .first()
+    .click()
+  const stash = panel.getByRole('button', { name: 'Stash and switch' })
+  await expect(stash).toBeEnabled()
+  await hearthside.send('/wait')
+  await expect(hearthside.page.getByRole('button', { name: 'Stop' }).first()).toBeVisible()
+  const asked = () =>
+    hearthside.app.evaluate(({ dialog }) => {
+      const messages: Array<string> = []
+      dialog.showMessageBox = async (...args: ReadonlyArray<unknown>) => {
+        messages.push((args.at(-1) as { message: string }).message)
+        return { response: 1, checkboxChecked: false }
+      }
+      Object.assign(globalThis, { messages })
+    })
+  await asked()
+  await stash.click()
+  await expect
+    .poll(() => hearthside.app.evaluate(() => (globalThis as { messages?: ReadonlyArray<string> }).messages))
+    .toEqual(['An agent is working in this folder.'])
+  expect(hearthside.git('stash', 'list')).toBe('')
+  expect(branch(hearthside)).toBe('main')
+})
+
+test('squash still means the marked commits after an agent adds one', async ({ hearthside }) => {
+  withRemote(hearthside)
+  hearthside.git('checkout', '-qb', 'basket')
+  for (const text of ['one', 'two', 'three']) commit(hearthside, `Basket ${text}`, { 'basket.ts': `${text}\n` })
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'History' }).click()
+  await panel.getByRole('button', { name: 'Squash…' }).click()
+  const form = panel.getByRole('form', { name: 'Squash' })
+  await expect(form.getByRole('button', { name: 'Squash 2' })).toBeEnabled()
+  commit(hearthside, 'Basket four', { 'basket.ts': 'four\n' })
+  await expect(form.getByRole('checkbox')).toHaveCount(4)
+  await expect(form.getByRole('checkbox', { name: 'Basket two' })).toBeChecked()
+  await expect(form.getByRole('checkbox', { name: 'Basket one' })).not.toBeChecked()
+  await form.getByRole('button', { name: 'Squash 3' }).click()
+  await expect(form).toBeHidden()
+  expect(hearthside.git('log', '--format=%s', 'main..')).toBe('Basket two\nBasket one')
 })
