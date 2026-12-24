@@ -21,6 +21,7 @@ import { CLAUDE, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import { askClaude } from './ask.ts'
+import * as History from './askHistory.ts'
 import { queryOptions, resolveServers } from './config.ts'
 import { writeDraft } from './draft.ts'
 import { flagSettings, listModels } from './models.ts'
@@ -293,6 +294,8 @@ export const make = (bridges: string) =>
           Effect.flatMap((binary) => readStatus(binary, envOf(home))),
           Effect.provideContext(services),
         ),
+      conversations: (folders, home) => History.listConversations(folders, envOf(home)),
+      adopt: (id, folders, home) => History.adopt(id, folders, envOf(home)),
       signIn: (home, codes) =>
         Stream.unwrap(
           Effect.map(locate(CLAUDE, env), (binary) =>

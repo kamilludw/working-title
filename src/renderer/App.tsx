@@ -12,6 +12,7 @@ import {
   type Workspace,
 } from '../shared/domain.ts'
 import { BackendStopped } from './BackendStopped.tsx'
+import { BringIn } from './BringIn.tsx'
 import { workspaceAtom } from './backend.ts'
 import { ChatSearch } from './ChatSearch.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
@@ -343,6 +344,7 @@ export const App = () => {
       {settings === null && place && <QuickOpen place={place} />}
       {place && <PullRequestInbox place={place} onChoose={() => setSettings(null)} />}
       {settings === null && place && <TerminalCommands place={place} />}
+      <BringIn onOpen={() => setSettings(null)} />
       {palette && (
         <CommandPalette
           onOpen={(id) => {

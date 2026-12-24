@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect, Layer, Queue, Stream } from 'effect'
@@ -15,13 +15,15 @@ import {
   type Question,
   UNSET,
 } from '../shared/domain.ts'
+import type { Conversation } from '../shared/rpc/bringIn.ts'
 import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `ask` has questions, `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
- * which model wrote it; `crash` and `wait` anywhere in its request do what they say.
+ * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
+ * file `HEARTHSIDE_CONVERSATIONS`, by agent.
  */
 const HOUR = 3_600_000
 /** Each one adds a percent to the usage. */
@@ -30,7 +32,35 @@ let turns = 0
 let used = 80
 const loginOf = (home: string) => join(home, 'login')
 const isSignedIn = (home: Home) => home === null || home.endsWith('local') || existsSync(loginOf(home))
+const keptBy = (provider: Provider, folders: ReadonlyArray<string>) => {
+  const file = process.env.HEARTHSIDE_CONVERSATIONS
+  if (file === undefined) return []
+  const all: Partial<Record<Provider, ReadonlyArray<Conversation>>> = JSON.parse(readFileSync(file, 'utf8'))
+  return (all[provider] ?? []).filter(({ cwd }) => folders.includes(cwd))
+}
 const driver = (provider: Provider): ProviderDriver => ({
+  conversations: (folders, home) =>
+    process.env.HEARTHSIDE_CONVERSATIONS && !isSignedIn(home)
+      ? new ProviderError({ message: 'Not signed in.' })
+      : Effect.sync(() => keptBy(provider, folders)),
+  adopt: (id, folders) =>
+    Effect.suspend(() => {
+      const kept = keptBy(provider, folders).find((other) => other.id === id)
+      if (!kept) return new ProviderError({ message: 'It is gone.' })
+      const { at, cwd, title } = kept
+      const item = (name: string, content: ItemContent): Item => ({
+        id: ItemId.make(name),
+        status: 'completed',
+        content,
+        at,
+      })
+      const items = [
+        item('asked', { _tag: 'UserMessage', text: title }),
+        item('looked', { _tag: 'Command', command: 'ls', output: 'README.md' }),
+        item('answered', { _tag: 'AgentMessage', text: 'Answered in a terminal.' }),
+      ]
+      return Effect.succeed({ providerThreadId: `copy of ${id}`, cwd, title, items })
+    }),
   status: (home) =>
     Effect.sync(() =>
       isSignedIn(home)

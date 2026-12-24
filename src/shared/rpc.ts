@@ -28,6 +28,7 @@ import {
 import { Rejected } from './rejected.ts'
 import { AttentionRpc } from './rpc/attention.ts'
 import { BranchRpc } from './rpc/branches.ts'
+import { BringInRpc } from './rpc/bringIn.ts'
 import { CareRpc } from './rpc/care.ts'
 import { ConflictRpc } from './rpc/conflicts.ts'
 import { ContextRpc } from './rpc/context.ts'
@@ -136,4 +137,5 @@ export const BackendRpc = RpcGroup.make(
   BranchRpc,
   PartsRpc,
   VersionsRpc,
+  BringInRpc,
 )

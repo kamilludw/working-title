@@ -1,0 +1,372 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Layer, Queue, Stream } from 'effect'
+import { Accounts } from '../src/backend/Accounts.ts'
+import { bringInHandlers } from '../src/backend/bringIn/handlers.ts'
+import { shorten } from '../src/backend/bringIn/shorten.ts'
+import { listConversations as askForConversations } from '../src/backend/claude/askHistory.ts'
+import * as Claude from '../src/backend/claude/history.ts'
+import * as AppServer from '../src/backend/codex/AppServer.ts'
+import * as Codex from '../src/backend/codex/history.ts'
+import type { ProviderError } from '../src/backend/Driver.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import * as fakeDriver from '../src/backend/fakeDriver.ts'
+import { Images } from '../src/backend/Images.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Memory } from '../src/backend/Memory.ts'
+import { Store } from '../src/backend/Store.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import { AccountId, type Item, ItemId, type ThreadId } from '../src/shared/domain.ts'
+import { ConversationId } from '../src/shared/rpc/bringIn.ts'
+
+const folder = Effect.acquireRelease(
+  Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'bring-')))),
+  (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+)
+const uuid = (number: number) => ConversationId.make(`00000000-0000-4000-8000-${String(number).padStart(12, '0')}`)
+const summary = (items: ReadonlyArray<Item>) =>
+  items.map(({ content, status }) => {
+    const text = 'text' in content ? content.text : 'output' in content ? content.output : ''
+    return `${content._tag} ${status} ${text}`.trim()
+  })
+
+describe('shortening', () => {
+  const item = (name: string, tag: 'UserMessage' | 'AgentMessage', text = name): Item => ({
+    id: ItemId.make(name),
+    status: 'completed',
+    content: { _tag: tag, text },
+  })
+  const turns = (count: number, text?: string) =>
+    Array.from({ length: count }, (_, turn) => [
+      item(`q${turn}`, 'UserMessage'),
+      item(`a${turn}`, 'AgentMessage', text),
+      item(`b${turn}`, 'AgentMessage'),
+    ]).flat()
+
+  it('leaves a short one alone', () => {
+    const items = turns(3)
+    assert.strictEqual(shorten(items, 'Claude'), items)
+    assert.deepStrictEqual(shorten([], 'Claude'), [])
+  })
+
+  it('begins at a message of the user, and says that there was more', () => {
+    const [notice, first, ...rest] = shorten(turns(400), 'Claude')
+    assert.deepInclude(notice?.content, { text: 'Earlier messages are left out here. Claude still has them.' })
+    assert.strictEqual(first?.content._tag, 'UserMessage')
+    assert.strictEqual(rest.at(-1)?.id, 'b399')
+    assert.isAtMost(rest.length, 500)
+    assert.strictEqual(shorten(turns(2), 'Codex', true)[0]?.content._tag, 'Notice')
+  })
+
+  it('counts long texts, but always has the last one', () => {
+    assert.isBelow(shorten(turns(100, 'x'.repeat(100_000)), 'Claude').length, 70)
+    const [, last, ...none] = shorten([item('q', 'UserMessage'), item('a', 'AgentMessage', 'x'.repeat(3e6))], 'Claude')
+    assert.deepStrictEqual([last?.id, none], ['a', []])
+  })
+})
+
+describe('Claude', () => {
+  /** Writes a conversation as Claude Code does. */
+  const write = (home: string, cwd: string, number: number, entries: ReadonlyArray<object>, entrypoint = 'cli') => {
+    const dir = join(home, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
+    mkdirSync(dir, { recursive: true })
+    let parentUuid: string | null = null
+    const lines = entries.map((entry, index) => {
+      const line = {
+        ...{ parentUuid, isSidechain: false, userType: 'external', cwd, sessionId: uuid(number), version: '2.1.354' },
+        ...{ entrypoint, uuid: uuid(number * 1000 + index), timestamp: new Date(1e12 + index * 1000).toISOString() },
+        ...entry,
+      }
+      parentUuid = line.uuid
+      return JSON.stringify(line)
+    })
+    const file = join(dir, `${uuid(number)}.jsonl`)
+    writeFileSync(file, `${lines.join('\n')}\n`)
+    return file
+  }
+  /** The worker has an environment of its own for this. */
+  const homeIs = (home: string) =>
+    Effect.acquireRelease(
+      Effect.sync(() => (process.env.CLAUDE_CONFIG_DIR = home)),
+      () => Effect.sync(() => delete process.env.CLAUDE_CONFIG_DIR),
+    )
+  const user = (content: unknown, more = {}) => ({ type: 'user', message: { role: 'user', content }, ...more })
+  const claude = (...content: ReadonlyArray<object>) => ({
+    type: 'assistant',
+    message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content, usage: {} },
+  })
+  const text = (text: string) => ({ type: 'text', text })
+  const bash = (id: string, command: string) => ({ type: 'tool_use', id, name: 'Bash', input: { command } })
+  const result = (id: string, content: string, is_error = false) =>
+    user([{ type: 'tool_result', tool_use_id: id, content, is_error }])
+
+  it.live('lists what began elsewhere, and copies one without touching it', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const [shop, other, home] = ['shop', 'other', 'home'].map((name) => join(dir, name)) as [
+        ...[string, string, string],
+      ]
+      for (const path of [shop, other]) mkdirSync(path)
+      const file = write(home, shop, 1, [
+        user('Fix the price'),
+        claude(text('Looking.'), bash('t1', 'ls')),
+        result('t1', 'README.md'),
+        claude({ type: 'thinking', thinking: '' }, bash('t2', 'rm x')),
+        result('t2', "The user doesn't want to proceed with this tool use.", true),
+        user('Caveat', { isMeta: true }),
+        user('<command-name>/review</command-name>\n<command-args>12</command-args>'),
+        user('<local-command-stdout>ok</local-command-stdout>'),
+        user('<task-notification>x</task-notification>', { origin: { kind: 'task-notification' } }),
+        claude({ type: 'tool_use', id: 't3', name: 'ExitPlanMode', input: { plan: 'Do it' } }),
+        user([text('[Request interrupted by user]')]),
+        user([text('look'), { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aaaa' } }]),
+        claude(bash('t4', 'sleep 9')),
+      ])
+      write(home, shop, 2, [user('ours'), claude(text('x'))], 'sdk-ts')
+      write(home, other, 3, [user('elsewhere')])
+      yield* homeIs(home)
+      const list = Effect.promise(() => Claude.listConversations([shop]))
+      const listed = yield* list
+      assert.deepStrictEqual(
+        listed.map(({ cwd, id, title }) => ({ cwd, id, title })),
+        [{ cwd: shop, id: uuid(1), title: 'Fix the price' }],
+      )
+      const before = readFileSync(file, 'utf8')
+      const { cwd, items, providerThreadId, title } =
+        (yield* Effect.promise(() => Claude.adopt(uuid(1), [other, shop]))) ?? assert.fail()
+      assert.deepStrictEqual([cwd, title], [shop, 'Fix the price'])
+      assert.notStrictEqual(providerThreadId, uuid(1))
+      assert.deepStrictEqual(summary(items), [
+        'UserMessage completed Fix the price',
+        'AgentMessage completed Looking.',
+        'Command completed README.md',
+        'Command declined',
+        'UserMessage completed /review 12',
+        'Proposal completed Do it',
+        'UserMessage completed look\n\n[image]',
+        'Command running',
+      ])
+      assert.strictEqual(items[0]?.at, 1e12)
+      assert.strictEqual(readFileSync(file, 'utf8'), before)
+      // The copy is the app's.
+      assert.include(readdirSync(join(file, '..')), `${providerThreadId}.jsonl`)
+      assert.lengthOf(yield* list, 1)
+
+      // The window can't have one of another folder.
+      assert.isNull(yield* Effect.promise(() => Claude.adopt(uuid(3), [shop])))
+    }),
+  )
+
+  it.live(
+    'asks in a thread of its own, with the folder of the account',
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* folder
+        write(join(dir, 'work'), dir, 1, [user('At work')])
+        const env = { PATH: process.env.PATH ?? '', HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'work') }
+        const [found] = yield* askForConversations([dir], env)
+        assert.strictEqual(found?.title, 'At work')
+      }),
+    // Here it loads everything from its sources.
+    60_000,
+  )
+
+  it.live('says that Claude summarised what came before', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      write(dir, dir, 1, [
+        user('before'),
+        claude(text('old')),
+        { type: 'system', subtype: 'compact_boundary', parentUuid: null, content: '', compactMetadata: {} },
+        user('A summary', { isCompactSummary: true }),
+        claude(text('new')),
+      ])
+      yield* homeIs(dir)
+      const { items } = (yield* Effect.promise(() => Claude.adopt(uuid(1), [dir]))) ?? assert.fail()
+      assert.deepStrictEqual(summary(items), [
+        'Notice completed Claude summarised the conversation before this to free up space.',
+        'AgentMessage completed new',
+      ])
+    }),
+  )
+})
+
+describe('Codex', () => {
+  type Json = Record<string, unknown>
+  const scripted = (answers: Record<string, (params: Json) => unknown>) =>
+    Effect.gen(function* () {
+      const incoming = yield* Queue.make<string, ProviderError>()
+      const sent: Array<{ method: string; params: Json }> = []
+      const server = yield* AppServer.make({
+        send: (line) =>
+          Effect.suspend(() => {
+            const { id, method, params } = JSON.parse(line)
+            if (id === undefined) return Effect.void
+            sent.push({ method, params })
+            const result = answers[method]?.(params) ?? {}
+            const answer = result instanceof Error ? { error: { message: result.message } } : { result }
+            return Effect.asVoid(Queue.offer(incoming, JSON.stringify({ id, ...answer })))
+          }),
+        lines: Stream.fromQueue(incoming),
+        kill: Effect.void,
+      })
+      return { server, sent }
+    })
+  const thread = (number: number, more = {}) => ({
+    ...{ id: uuid(number), preview: `Question ${number}`, name: null, cwd: '/shop', updatedAt: 1000 - number },
+    ...{ originator: 'codex_cli_rs', parentThreadId: null, ephemeral: false, ...more },
+  })
+  const EDITOR = '# Context from my IDE setup:\n\n## Open tabs:\n- a.ts\n\n## My request for Codex:\nTidy up\n'
+
+  it.effect('lists page by page what began elsewhere', () =>
+    Effect.gen(function* () {
+      const first = [
+        thread(1, { name: 'Prices' }),
+        thread(2, { originator: 'hearthside' }),
+        thread(3, { parentThreadId: 'x' }),
+        thread(4, { preview: '' }),
+        { id: 'new shape' },
+      ]
+      const { sent, server } = yield* scripted({
+        'thread/list': ({ cursor }) =>
+          cursor ? { data: [thread(5, { preview: EDITOR })], nextCursor: null } : { data: first, nextCursor: 'more' },
+      })
+      assert.deepStrictEqual(yield* Codex.listConversations(server, ['/shop', '/shop-2']), [
+        { id: uuid(1), title: 'Prices', cwd: '/shop', at: 999_000 },
+        { id: uuid(5), title: 'Tidy up', cwd: '/shop', at: 995_000 },
+      ])
+      const lists = sent.filter(({ method }) => method === 'thread/list')
+      assert.deepStrictEqual(lists[0]?.params.cwd, ['/shop', '/shop-2'])
+      assert.lengthOf(lists, 2)
+    }),
+  )
+
+  it.effect('reads the end of one', () =>
+    Effect.gen(function* () {
+      const said = (id: string, content: ReadonlyArray<Json>) => ({ type: 'userMessage', id, content })
+      const turn = (id: string, ...items: ReadonlyArray<Json>) => ({ id, startedAt: 5, status: 'completed', items })
+      const newest = turn(
+        '2',
+        said('a', [
+          { type: 'text', text: EDITOR },
+          { type: 'localImage', path: '/x.png' },
+        ]),
+        { type: 'reasoning', id: 'b', summary: [] },
+        {
+          ...{ type: 'commandExecution', id: 'c', command: "/bin/zsh -lc 'ls'", status: 'failed' },
+          aggregatedOutput: 'no',
+        },
+        { type: 'futureThing', id: 'd' },
+        { type: 'agentMessage', id: 'e', text: 'Done.', startedAtMs: 7000 },
+      )
+      const oldest = turn('1', said('a', [{ type: 'text', text: 'Hello' }]))
+      const { sent, server } = yield* scripted({
+        'thread/read': ({ threadId }) =>
+          threadId === uuid(9) ? new Error('thread not loaded') : { thread: thread(1) },
+        'thread/turns/list': ({ cursor }) =>
+          cursor ? { data: [oldest], nextCursor: null } : { data: [newest], nextCursor: 'more' },
+      })
+      const { cwd, items, title } = yield* Codex.readConversation(server, uuid(1), ['/shop'])
+      assert.deepStrictEqual([cwd, title], ['/shop', 'Question 1'])
+      assert.deepStrictEqual(summary(items), [
+        'UserMessage completed Hello',
+        'UserMessage completed Tidy up\n\n[image]',
+        'Command failed no',
+        'AgentMessage completed Done.',
+      ])
+      assert.deepStrictEqual(
+        items.map(({ at }) => at),
+        [5000, 5000, 5000, 7000],
+      )
+      for (const asked of [
+        Codex.readConversation(server, uuid(9), ['/shop']),
+        Codex.readConversation(server, uuid(1), ['/x']),
+      ])
+        assert.include((yield* Effect.flip(asked)).message, 'no longer has')
+      assert.isFalse(sent.some(({ method }) => method === 'thread/fork'))
+    }),
+  )
+})
+
+const CLAUDE = AccountId.make('claude')
+it.live(
+  'makes a chat of a conversation, where it was, once',
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const [shop, tree] = [join(dir, 'shop'), join(dir, 'shop-prices')]
+      mkdirSync(shop)
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: shop })
+      git('init', '-qb', 'main')
+      git('-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-qm', 'First', '--allow-empty')
+      git('worktree', 'add', '-q', tree)
+      const long = 'Please make the price in the basket the same as the price on the page of the product'
+      const kept = [
+        { id: uuid(1), title: 'Prices', cwd: tree, at: 3 },
+        { id: uuid(2), title: long, cwd: shop, at: 2 },
+        { id: uuid(3), title: 'Another project', cwd: dir, at: 1 },
+      ]
+      const file = join(dir, 'conversations.json')
+      writeFileSync(file, JSON.stringify({ claude: kept }))
+      yield* Effect.acquireRelease(
+        Effect.sync(() => (process.env.HEARTHSIDE_CONVERSATIONS = file)),
+        () => Effect.sync(() => delete process.env.HEARTHSIDE_CONVERSATIONS),
+      )
+      const context = yield* Layer.build(
+        Threads.layer.pipe(
+          Layer.provideMerge(Accounts.layer(join(dir, 'accounts'))),
+          Layer.provideMerge(fakeDriver.layer),
+          Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+          Layer.provideMerge(Images.layer(join(dir, 'images'))),
+          Layer.provideMerge(Exec.layer),
+          Layer.provideMerge(Layer.succeed(LoginEnv, { ...process.env, HOME: dir } as Env)),
+          Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
+          Layer.fresh,
+        ),
+      )
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const { BringIn, ListConversations } = yield* bringInHandlers
+        const { id: projectId } = yield* threads.addProject(shop)
+        const of = { projectId, accountId: CLAUDE }
+        const list = Effect.map(ListConversations(of), (all) => all.map(({ id }) => id))
+        const saying = (id: ThreadId, text: string) =>
+          threads.watch(id).pipe(
+            Stream.takeUntil((event) => JSON.stringify(event).includes(text)),
+            Stream.runDrain,
+            Effect.timeout('30 seconds'),
+          )
+        assert.deepStrictEqual(yield* list, [uuid(1), uuid(2)])
+
+        const chat = yield* BringIn({ ...of, id: uuid(1) })
+        assert.deepInclude(chat, {
+          ...{
+            projectId,
+            account: CLAUDE,
+            providerThreadOf: CLAUDE,
+            title: 'Prices',
+            permission: 'ask',
+            context: null,
+          },
+          worktree: { path: tree, base: 'main' },
+        })
+        assert.deepStrictEqual(yield* list, [uuid(2)])
+        assert.include((yield* Effect.flip(BringIn({ ...of, id: uuid(1) }))).message, 'already')
+        assert.include((yield* Effect.flip(BringIn({ ...of, id: uuid(3) }))).message, 'gone')
+        yield* saying(chat.id, 'Answered in a terminal.')
+        // The agent has it all, so nobody has to tell it.
+        yield* threads.sendTurn(chat.id, 'go on')
+        yield* saying(chat.id, 'Resumed echo: go on')
+
+        const other = yield* BringIn({ ...of, id: uuid(2) })
+        assert.isNull(other.worktree)
+        assert.strictEqual(other.title, 'make the price in the basket the same as')
+        yield* threads.deleteThread(chat.id)
+        assert.deepStrictEqual(yield* list, [uuid(1)])
+      }).pipe(Effect.provideContext(context))
+    }).pipe(Effect.scoped),
+  60_000,
+)

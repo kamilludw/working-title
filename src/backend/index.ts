@@ -11,6 +11,7 @@ import { Accounts } from './Accounts.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
 import * as Announcements from './Announcements.ts'
 import { attentionHandlers } from './attentionHandlers.ts'
+import { bringInHandlers } from './bringIn/handlers.ts'
 import { Continuations } from './Continuations.ts'
 import { careHandlers } from './care/handlers.ts'
 import * as ClaudeDriver from './claude/ClaudeDriver.ts'
@@ -154,6 +155,7 @@ const handlers = BackendRpc.toLayer(
       ...(yield* languageHandlers),
       ...worktrees,
       ...(yield* draftHandlers),
+      ...(yield* bringInHandlers),
       ...(yield* startHandlers(worktrees.CreateWorktree)),
       ...(yield* scratchHandlers(join(dataDir, 'scratch'))),
       ...(yield* healthHandlers(dataDir, terminals.WatchTerminals())),

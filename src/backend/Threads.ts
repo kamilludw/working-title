@@ -19,6 +19,7 @@ import {
   SubscriptionRef,
 } from 'effect'
 import {
+  type Account,
   AccountId,
   type Answer,
   type ApprovalId,
@@ -162,6 +163,14 @@ export class Threads extends Context.Service<
     readonly restoreFiles: (id: ThreadId, message: ItemId) => Effect.Effect<void, Rejected>
     /** A new thread with what came before a message. */
     readonly forkThread: (id: ThreadId, message: ItemId) => Effect.Effect<Thread, Rejected>
+    /** A new thread that goes on with an agent's conversation from elsewhere. */
+    readonly adoptThread: (
+      projectId: ProjectId,
+      account: Account,
+      conversation: Pick<ThreadRow, 'providerThreadId' | 'title' | 'worktree'> & {
+        readonly items: ReadonlyArray<Item>
+      },
+    ) => Effect.Effect<Thread, Rejected>
     readonly pin: (id: ThreadId, on: boolean) => Effect.Effect<void, Rejected>
     /** Also stops its agent. The next message brings it back. */
     readonly archive: (id: ThreadId, on: boolean) => Effect.Effect<void, Rejected>
@@ -927,6 +936,35 @@ export class Threads extends Context.Service<
           yield* store.saveItems(fork.id, transcript.items.slice(0, index).map(interruptIfRunning))
           const { memorySeen: _, providerThreadId: __, ...shown } = fork
           const thread: Thread = { ...shown, state: { _tag: 'Idle' }, background: [] }
+          yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
+          return thread
+        }, projects.withPermit),
+
+        adoptThread: Effect.fn('Threads.adoptThread')(function* (projectId, account, conversation) {
+          yield* findProject(projectId)
+          const { items, providerThreadId, title, worktree } = conversation
+          const latest = SubscriptionRef.getUnsafe(workspace).threads.find((thread) => thread.account === account.id)
+          const row = {
+            id: ThreadId.make(randomUUID()),
+            projectId,
+            provider: account.provider,
+            account: account.id,
+            providerThreadOf: account.id,
+            settings: latest ? { ...latest.settings, speed: null, ultracode: null } : UNSET,
+            // Whatever it was allowed elsewhere.
+            permission: 'ask',
+            planning: false,
+            context: null,
+            worktree,
+            queue: [],
+            title,
+            pinned: false,
+            archived: false,
+            unread: null,
+          } as const
+          yield* store.saveThread({ ...row, providerThreadId, memorySeen: null })
+          yield* store.saveItems(row.id, items.map(interruptIfRunning))
+          const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),

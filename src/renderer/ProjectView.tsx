@@ -3,6 +3,7 @@ import { Cause } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type ReactNode, useRef, useState } from 'react'
 import { type Account, accountLabel, type Project, SCRATCH, type Thread, UNSET } from '../shared/domain.ts'
+import { Elsewhere } from './BringIn.tsx'
 import { catalogsAtom, projectContextAtom } from './backend.ts'
 import { CheckCommand } from './Care.tsx'
 import { IconButton } from './Icon.tsx'
@@ -128,6 +129,9 @@ export const ProjectView = (props: {
           </Row>
           <Row name="Schedules">
             <Schedules projectId={project.id} accounts={accounts} />
+          </Row>
+          <Row name="Elsewhere">
+            <Elsewhere project={project} />
           </Row>
           <Row name="Templates">
             <Templates projectId={project.id} />
