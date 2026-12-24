@@ -215,6 +215,20 @@ describe('Claude items', () => {
     expect(switched('session')).toEqual([{ _tag: 'Notice', text: 'Switched to X.' }])
     expect(switched('local')).toEqual([])
   })
+  it('says once when Claude plans with another model than the chosen one', () => {
+    const begin = (model: string, permissionMode: string) =>
+      message({ type: 'system', subtype: 'init', mcp_servers: [], model, permissionMode })
+    const answer = (model: string, more = {}) =>
+      message({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm', model } }, ...more })
+    const [haiku, sonnet] = ['claude-haiku-5-5', 'claude-sonnet-5-6']
+    expect(feed(begin(haiku, 'plan'), answer(sonnet), answer(sonnet), begin(haiku, 'plan'), answer(sonnet))).toEqual([
+      { _tag: 'Notice', text: 'Claude plans with Sonnet 5.6, not Haiku 5.5.' },
+    ])
+    expect(feed(begin('claude-opus-5-6[1m]', 'plan'), answer('claude-opus-5-6-20261101'))).toEqual([])
+    expect(feed(begin(haiku, 'plan'), answer(sonnet, { parent_tool_use_id: 'a' }))).toEqual([])
+    expect(feed(begin(haiku, 'plan'), answer('my-proxy'))).toEqual([])
+    expect(feed(begin(haiku, 'default'), answer(sonnet))).toEqual([])
+  })
   it('shows only lines that the edit has', () => {
     const diff = (old_string: string, new_string: string) => {
       const [item] = items(feed(toolUse('e', 'Edit', { file_path: '/r/a', old_string, new_string })))

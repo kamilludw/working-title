@@ -139,6 +139,14 @@ const withResult = (content: ItemContent, output: string, value: unknown): ItemC
   }
 }
 
+/** `claude-sonnet-5-6` as people say it. Null for what isn't named like that. */
+const modelName = (id: string) => {
+  const [, family, major, minor] = /claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?/.exec(id) ?? []
+  return family
+    ? `${family.charAt(0).toUpperCase()}${family.slice(1)} ${[major, minor].filter(Boolean).join('.')}`
+    : null
+}
+
 /** What a tool's result holds when a Stop or a "no" ended it. Its text then only tells Claude what to do next. */
 const REJECTED = 'User rejected tool use'
 
@@ -230,6 +238,9 @@ export const makeConversation = (
   /** The model as Claude names it when it reports usage, and how much fits in it. */
   let model = ''
   let size: number | null = null
+  let isPlanning = false
+  /** The other model that Claude planned with, as the user was told. */
+  let planner: string | null = null
   /** Everything the newest request and its answer had in them. */
   let used: number | null = null
   /** Until a request gets through. */
@@ -263,6 +274,14 @@ export const makeConversation = (
   const contextUsed = (): ReadonlyArray<ProviderEvent> =>
     used === null || size === null ? [] : [{ _tag: 'ContextUsed', context: { used, size } }]
 
+  /** For planning, Claude may pick a dearer model than the user did. */
+  const plansWith = (id: string): ReadonlyArray<ProviderEvent> => {
+    const [chosen, actual] = [modelName(model), modelName(id)]
+    if (!isPlanning || !chosen || !actual || actual === chosen || actual === planner) return []
+    planner = actual
+    return [notice(`Claude plans with ${actual}, not ${chosen}.`)]
+  }
+
   const onStream = ({ event }: SDKPartialAssistantMessage): ReadonlyArray<ProviderEvent> => {
     switch (event.type) {
       case 'message_start': {
@@ -271,9 +290,10 @@ export const makeConversation = (
         used = usage
           ? usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
           : null
-        if (!isRetrying) return []
+        const planned = plansWith(event.message.model ?? '')
+        if (!isRetrying) return planned
         isRetrying = false
-        return [{ _tag: 'Retrying', retry: null }]
+        return [{ _tag: 'Retrying', retry: null }, ...planned]
       }
       case 'message_delta':
         if (used !== null) used += event.usage.output_tokens
@@ -370,6 +390,7 @@ export const makeConversation = (
         sessionId = message.session_id
         const switched = model !== '' && model !== message.model
         model = message.model
+        isPlanning = message.permissionMode === 'plan'
         // How much fits in the new one is only known when its first turn ends.
         if (switched) size = null
         const failed = message.mcp_servers.filter(
