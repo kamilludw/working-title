@@ -381,6 +381,19 @@ ipcMain.handle('confirm-remove-account', async (event, name: string) => {
   return response === 0
 })
 
+ipcMain.handle('confirm-delete-template', async (event, name: string) => {
+  if (!isOurs(event) || !window) return false
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: `Delete the template “${name}”?`,
+    detail: 'It can’t be brought back.',
+    buttons: ['Delete', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
 ipcMain.handle('confirm-discard', async (event, path: string, untracked: boolean) => {
   if (!isOurs(event) || !window) return false
   const { response } = await dialog.showMessageBox(window, {
@@ -442,6 +455,8 @@ ipcMain.handle('set-appearance', (event, appearance: Appearance) => {
 ipcMain.handle('copy', (event, text: string) => {
   if (isOurs(event)) clipboard.writeText(text)
 })
+
+ipcMain.handle('read-clipboard', (event) => (isOurs(event) ? clipboard.readText() : ''))
 
 ipcMain.handle('open-folder', async (event, path: string) => {
   if (!isOurs(event)) return null

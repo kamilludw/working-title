@@ -1,0 +1,242 @@
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const box = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
+const sibling = ({ project }: Hearthside, name: string) => join(dirname(project), name)
+const branchIn = (folder: string) =>
+  execFileSync('git', ['branch', '--show-current'], { cwd: folder, encoding: 'utf8' }).trim()
+const openProject = (hearthside: Hearthside) =>
+  hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+const selected = (hearthside: Hearthside) =>
+  box(hearthside).evaluate((it: HTMLTextAreaElement) => it.value.slice(it.selectionStart, it.selectionEnd))
+const dialog = ({ page }: Hearthside) => page.getByRole('dialog', { name: 'Start from a ticket' })
+
+test('keep prompts as templates, and fill in their blanks', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Prompt templates' }).click()
+  await page.getByRole('button', { name: 'Add template' }).click()
+  await page.keyboard.type('Fix a ticket')
+  await page
+    .getByLabel('Template message')
+    .fill('Fix {{ticket}} on {{branch}} with {{clipboard}}. Look at {{where}}, then {{what to check}}. {{selection}}')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Fix a ticket' })).toBeVisible()
+  await page.getByRole('button', { name: 'Back' }).click()
+
+  await openProject(hearthside)
+  await page.getByRole('button', { name: 'Add template' }).click()
+  await page.keyboard.type('Only here')
+  await page.getByLabel('Template message').fill('Tidy up')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Tidy up')).toBeVisible()
+  await expect(page.getByText('Fix a ticket')).toBeHidden()
+  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+
+  await hearthside.send('take the red one')
+  await expect(hearthside.transcript()).toContainText('Echo: take the red one')
+  await hearthside.app.evaluate(({ clipboard }) => clipboard.writeText('a {{hammer}}'))
+  await hearthside.transcript().getByText('Echo: take the red one').click({ clickCount: 3 })
+  await box(hearthside).click()
+  await page.keyboard.type('/fix')
+  await expect(page.getByRole('option', { name: 'Fix a ticket' })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Enter')
+  const filled =
+    'Fix {{ticket}} on main with a {{hammer}}. Look at {{where}}, then {{what to check}}. Echo: take the red one'
+  await expect(box(hearthside)).toHaveValue(filled)
+  // Nothing was sent, and Tab goes through what is left.
+  await expect.poll(() => selected(hearthside)).toBe('{{ticket}}')
+  await page.keyboard.type('IT-1')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  expect(await selected(hearthside)).toBe('{{where}}')
+  await page.keyboard.press('Shift+Tab')
+  expect(await selected(hearthside)).toBe('{{hammer}}')
+  await expect(box(hearthside)).toHaveValue(filled.replace('{{ticket}}', 'IT-1'))
+  await box(hearthside).fill('/only')
+  await page.keyboard.press('Enter')
+  await expect(box(hearthside)).toHaveValue('Tidy up')
+
+  await page.getByRole('button', { name: 'Save as template' }).click()
+  await expect(page.getByLabel('Template message')).toHaveValue('take the red one')
+  await page.getByLabel('Name', { exact: true }).fill('Red')
+  await page.getByLabel('For', { exact: true }).selectOption('shop')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await hearthside.restart()
+  await openProject(hearthside)
+  await hearthside.answer(0)
+  await hearthside.page.getByRole('button', { name: 'Delete Only here' }).click()
+  await expect(hearthside.page.getByRole('button', { name: 'Delete Only here' })).toBeHidden()
+  await hearthside.page.getByRole('button', { name: 'Change Red' }).click()
+  await expect(hearthside.page.getByLabel('Template message')).toHaveValue('take the red one')
+})
+
+test('start from tickets, each in a worktree of its own', async ({ hearthside }) => {
+  const bin = join(hearthside.home, 'bin')
+  mkdirSync(bin)
+  const asked = join(hearthside.home, 'asked')
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh\ncase "$1 $2" in "issue view") echo "$@" >> '${asked}'; echo '{"title":"Fix the price","body":"It is wrong"}';; *) exit 1;; esac\n`,
+  )
+  chmodSync(join(bin, 'gh'), 0o755)
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
+  const { page } = hearthside
+
+  await expect(box(hearthside)).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  const tickets = dialog(hearthside).getByLabel('Tickets')
+  await expect(tickets).toBeFocused()
+  const issue = 'https://github.com/acme/shop/issues/12'
+  await tickets.fill(`ADPLAT-7 Add a till\n${issue}\n\ntidy docs`)
+  await expect(dialog(hearthside).getByRole('list', { name: 'Branches' }).getByRole('listitem')).toHaveText([
+    'ADPLAT-7-add-a-till',
+    '12-…',
+    'tidy-docs',
+  ])
+  await dialog(hearthside).getByRole('button', { name: 'Start 3' }).click()
+  await expect(dialog(hearthside)).toBeHidden()
+  await expect(page.getByRole('heading', { level: 1, name: 'ADPLAT-7 Add a till' })).toBeVisible()
+  await expect(hearthside.transcript()).toContainText('Echo: Work on ADPLAT-7 Add a till')
+  await hearthside.sidebar().getByText('#12 Fix the price').click()
+  await expect(hearthside.transcript()).toContainText('It is wrong')
+  expect(readFileSync(asked, 'utf8').trim()).toBe(`issue view --json=title,body -- ${issue}`)
+  await hearthside.sidebar().getByText('tidy docs').click()
+  await expect(hearthside.transcript()).toContainText('Echo: tidy docs')
+  expect(branchIn(sibling(hearthside, 'shop-adplat7'))).toBe('ADPLAT-7-add-a-till')
+
+  // Only filling the box, from ⌘K, with a pattern and a template of the project.
+  await openProject(hearthside)
+  await page.getByLabel('Ticket branches').fill('feature.{{ticket}}.{{slug}}')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Add template' }).click()
+  await page.keyboard.type('Plan')
+  await page.getByLabel('Template message').fill('Plan {{ticket}} on {{branch}}. Mind {{what}}.')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Change Plan' })).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+K')
+  await page.keyboard.type('start from a ticket')
+  await page.keyboard.press('Enter')
+  await dialog(hearthside).getByLabel('Template').selectOption('Plan')
+  await dialog(hearthside).getByRole('button', { name: 'Model: Opus 5.6' }).click()
+  await page.getByRole('group', { name: 'Codex' }).getByRole('menuitem').first().click()
+  await page.keyboard.press('Enter')
+  await expect(dialog(hearthside).getByRole('button', { name: 'Model: GPT-6-Sol' })).toBeVisible()
+  await tickets.fill('ADPLAT-7 Add a till\nadplat-8')
+  await expect(dialog(hearthside).getByRole('button', { name: 'Start 2' })).toBeDisabled()
+  hearthside.git('worktree', 'add', '-q', '-b', 'feature.adplat-7.add-a-till', '../elsewhere')
+  await dialog(hearthside).getByRole('button', { name: 'Make 2 chats' }).click()
+  // What failed stays, to try again.
+  await expect(dialog(hearthside).getByRole('alert')).toContainText('already open in elsewhere')
+  await expect(tickets).toHaveValue('ADPLAT-7 Add a till')
+  await page.keyboard.press('Escape')
+  await hearthside.sidebar().getByText('ADPLAT-8', { exact: true }).first().click()
+  await expect(box(hearthside)).toHaveValue('Plan ADPLAT-8 on feature.adplat-8. Mind {{what}}.')
+  await expect(page.getByRole('button', { name: 'Model: GPT-6-Sol' })).toBeVisible()
+  await expect(hearthside.transcript()).not.toContainText('Echo')
+})
+
+test('close the window for tickets while the chats are being made', async ({ hearthside }) => {
+  const bin = join(hearthside.home, 'bin')
+  mkdirSync(bin)
+  const go = join(hearthside.home, 'go')
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh\nwhile [ ! -e '${go}' ]; do sleep 0.05; done\necho '{"title":"Fix the price","body":""}'\n`,
+  )
+  chmodSync(join(bin, 'gh'), 0o755)
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
+  const { page } = hearthside
+  await expect(box(hearthside)).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await dialog(hearthside).getByLabel('Tickets').fill('https://github.com/acme/shop/issues/12')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(dialog(hearthside).getByRole('button', { name: 'Starting…' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog(hearthside)).toBeHidden()
+
+  // Opened again, it is still busy with the same ones, so they can't be started twice.
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await expect(dialog(hearthside).getByRole('button', { name: 'Starting…' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  writeFileSync(go, '')
+  await expect(hearthside.sidebar().getByText('#12 Fix the price')).toHaveCount(1)
+  await expect(page.getByRole('heading', { level: 1, name: 'New thread' })).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await expect(dialog(hearthside).getByLabel('Tickets')).toHaveValue('')
+})
+
+test('compare says why an agent can’t start, and ends when one is deleted', async ({ hearthside }) => {
+  const { page } = hearthside
+  await openProject(hearthside)
+  // Git can't have this branch next to `main`.
+  await page.getByLabel('Ticket branches').fill('main/{{slug}}')
+  await page.keyboard.press('Enter')
+  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+  await box(hearthside).fill('Fix it')
+  await page.getByRole('button', { name: 'Ask both' }).click()
+  for (const name of ['Claude', 'Codex'])
+    await expect(page.getByRole('region', { name, exact: true })).toContainText('refs/heads/main')
+
+  await page.getByRole('button', { name: 'Open the chat with Claude' }).click()
+  await expect(page.getByRole('button', { name: 'Compare' })).toBeVisible()
+  const deleting = hearthside.sidebar().getByRole('button', { name: 'Delete New thread' })
+  await deleting.first().press('Enter')
+  await expect(deleting).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Compare' })).toBeHidden()
+})
+
+test('ask both agents the same, and keep one', async ({ hearthside }) => {
+  const { page } = hearthside
+  await box(hearthside).fill('write ADPLAT-9')
+  await page.getByRole('button', { name: 'Ask both' }).click()
+  const [claude, codex] = ['Claude', 'Codex'].map((name) => page.getByRole('region', { name, exact: true }))
+  if (!claude || !codex) throw new Error()
+  for (const side of [claude, codex]) {
+    await expect(side).toContainText('Wrote it.')
+    await expect(side.getByRole('button', { name: /1 file/ })).toContainText('+1−0')
+  }
+  // Both are in front of the user, so neither is news.
+  await expect(hearthside.sidebar()).not.toContainText('Unread')
+  await expect(claude).toContainText('ADPLAT-9-write-claude')
+  await expect(codex).toContainText('ADPLAT-9-write-codex')
+
+  await claude.getByRole('button', { name: 'Open the chat with Claude' }).click()
+  await box(hearthside).fill('approve this')
+  await page.getByRole('button', { name: 'Ask both' }).click()
+  for (const side of [claude, codex]) await side.getByRole('button', { name: 'Allow once' }).click()
+  for (const side of [claude, codex]) await expect(side).toContainText('You chose accept')
+  await codex.getByRole('button', { name: /1 file/ }).click()
+  await expect(page.getByRole('complementary', { name: 'Changes' })).toContainText('ADPLAT-9')
+  await page.getByRole('button', { name: 'Close Changes' }).click()
+  await page.getByRole('button', { name: 'Compare' }).click()
+
+  // Keeping one archives the other at once, but its folder only goes after the usual question.
+  await hearthside.app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async (...args: ReadonlyArray<unknown>) => {
+      Object.assign(globalThis, { asked: args.at(-1) })
+      return { response: 0, checkboxChecked: false }
+    }
+  })
+  const folders = hearthside
+    .git('worktree', 'list', '--porcelain')
+    .split('\n')
+    .flatMap((line) => (line.startsWith('worktree ') ? [line.slice(9)] : []))
+    .slice(1)
+  expect(folders).toHaveLength(2)
+  await codex.getByRole('button', { name: 'Keep Codex’s' }).click()
+  await expect(box(hearthside)).toBeVisible()
+  await expect
+    .poll(() => hearthside.app.evaluate(() => JSON.stringify((globalThis as { asked?: unknown }).asked) ?? ''))
+    .toContain('You lose 1 changed file')
+  await expect(page.getByRole('button', { name: 'Compare' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Ask both' })).toBeHidden()
+  await expect(hearthside.sidebar().getByText('Archived')).toBeVisible()
+  const [first = '', second = ''] = folders
+  await expect.poll(() => existsSync(first)).toBe(false)
+  expect(branchIn(second)).toBe('ADPLAT-9-write-codex')
+})

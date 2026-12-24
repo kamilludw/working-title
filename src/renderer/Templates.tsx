@@ -1,0 +1,116 @@
+import { useAtomValue } from '@effect/atom-react'
+import { type FormEvent, useState } from 'react'
+import type { Project, ProjectId } from '../shared/domain.ts'
+import { KNOWN } from '../shared/placeholders.ts'
+import type { Template } from '../shared/rpc/start.ts'
+import { useCall } from './call.ts'
+import { IconButton } from './Icon.tsx'
+import { templatesAtom } from './startAtoms.ts'
+
+const FIELD = 'rounded border border-line bg-panel px-2 py-1'
+type Draft = Omit<Template, 'id'> & { readonly id: Template['id'] | null }
+
+export const TemplateForm = (props: {
+  readonly template: Draft
+  /** Lets the user choose between this project and all of them. */
+  readonly project?: Project | undefined
+  readonly onClose: () => void
+}) => {
+  const { project, template } = props
+  const call = useCall()
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const saved = {
+      id: template.id,
+      projectId: project ? (form.get('scope') === 'all' ? null : project.id) : template.projectId,
+      name: String(form.get('name')),
+      text: String(form.get('text')),
+    }
+    if (await call((client) => client('SaveTemplate', saved))) props.onClose()
+  }
+  return (
+    <form aria-label="Template" className="w-full space-y-2 py-2" onSubmit={submit}>
+      <div className="flex gap-2">
+        <input
+          // biome-ignore lint/a11y/noAutofocus: the user just asked for this form.
+          autoFocus
+          required
+          name="name"
+          aria-label="Name"
+          placeholder="Name"
+          defaultValue={template.name}
+          className={`${FIELD} min-w-0 flex-1`}
+        />
+        {project && (
+          <select name="scope" aria-label="For" className={FIELD}>
+            <option value="all">Every project</option>
+            <option value="project">{project.name}</option>
+          </select>
+        )}
+      </div>
+      <textarea
+        required
+        name="text"
+        aria-label="Template message"
+        placeholder="Fix {{ticket}}. Check {{what to check}} first."
+        defaultValue={template.text}
+        className={`${FIELD} field-sizing-content max-h-[50vh] min-h-24 w-full resize-none`}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="submit" className="rounded border border-line px-2 py-0.5 hover:bg-panel">
+          Save
+        </button>
+        <button type="button" className="px-1 text-muted hover:text-text" onClick={props.onClose}>
+          Cancel
+        </button>
+        <span className="ml-auto text-xs text-muted">
+          {KNOWN.map((name) => `{{${name}}}`).join(' ')} or {'{{your own blank}}'}
+        </span>
+      </div>
+    </form>
+  )
+}
+
+/** The templates of a project, or those that every project has. */
+export const Templates = ({ projectId }: { readonly projectId: ProjectId | null }) => {
+  const templates = useAtomValue(templatesAtom).filter((template) => template.projectId === projectId)
+  const call = useCall()
+  const [editing, setEditing] = useState<Template['id'] | 'new' | null>(null)
+  const close = () => setEditing(null)
+  const remove = async ({ id, name }: Template) =>
+    (await window.bridge.confirmDeleteTemplate(name)) && (await call((client) => client('DeleteTemplate', { id })))
+  return (
+    <>
+      <ul>
+        {templates.map((template) =>
+          editing === template.id ? (
+            <li key={template.id}>
+              <TemplateForm template={template} onClose={close} />
+            </li>
+          ) : (
+            <li key={template.id} className="flex items-center gap-1">
+              <span className="max-w-[50%] shrink-0 truncate">{template.name}</span>
+              <span className="min-w-0 flex-1 truncate px-1 text-muted">{template.text}</span>
+              <IconButton icon="pencil" label={`Change ${template.name}`} onClick={() => setEditing(template.id)} />
+              <IconButton icon="trash" label={`Delete ${template.name}`} onClick={() => void remove(template)} />
+            </li>
+          ),
+        )}
+      </ul>
+      {editing === 'new' ? (
+        <TemplateForm template={{ id: null, projectId, name: '', text: '' }} onClose={close} />
+      ) : (
+        editing === null && (
+          <button
+            type="button"
+            className="rounded border border-line px-2 py-0.5 hover:bg-panel"
+            onClick={() => setEditing('new')}
+          >
+            Add template
+          </button>
+        )
+      )}
+    </>
+  )
+}

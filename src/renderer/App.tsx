@@ -6,6 +6,7 @@ import { type ItemId, isActive, type Project, type ProjectId, type ThreadId, typ
 import { workspaceAtom } from './backend.ts'
 import { ChatSearch } from './ChatSearch.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
+import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
 import { inOrder, neighbour, nextNeeding } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
@@ -15,6 +16,8 @@ import { PullRequestInbox } from './PullRequestInbox.tsx'
 import { Panel } from './panels.tsx'
 import { Settings, type SettingsSection, SettingsSidebar } from './Settings.tsx'
 import { Sidebar } from './Sidebar.tsx'
+import { StartTickets } from './StartTickets.tsx'
+import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
 import { TerminalCommands } from './terminal/TerminalCommands.tsx'
@@ -22,6 +25,7 @@ import { UsageRefresh } from './Usage.tsx'
 import {
   groupsAtom,
   openedAtom,
+  openedProjectAtom,
   openedThreadAtom,
   panelAtom,
   placeAtom,
@@ -41,7 +45,10 @@ export const App = () => {
   const [settings, setSettings] = useState<SettingsSection | null>(null)
   const [palette, setPalette] = useState(false)
   const [searching, setSearching] = useState(false)
+  const [ticketing, setTicketing] = useState(false)
+  const [compared, setCompared] = useAtom(comparedAtom)
   const openedThread = useAtomValue(openedThreadAtom)
+  const twin = useAtomValue(twinAtom(openedThread?.id ?? null))
   const groups = useAtomValue(groupsAtom)
   const setTarget = useAtomSet(targetAtom)
   const [error, setError] = useAtom(errorAtom)
@@ -56,9 +63,10 @@ export const App = () => {
   useEffect(() => window.bridge.onOpenSettings(() => setSettings((section) => section ?? 'codex')), [])
 
   /** One at a time. */
-  const showPalette = (which: 'commands' | 'search') => {
+  const showPalette = (which: 'commands' | 'search' | 'tickets') => {
     setPalette(which === 'commands')
     setSearching(which === 'search')
+    setTicketing(which === 'tickets')
   }
   const openThread = (id: ThreadId | undefined) => {
     if (id === undefined) return
@@ -66,10 +74,13 @@ export const App = () => {
     setSettings(null)
     setPalette(false)
     setSearching(false)
+    setTicketing(false)
     setOpened(id)
   }
   useEffect(() => window.bridge.onOpenThread(openThread), [])
-  useLooking(settings === null ? (openedThread?.id ?? null) : null)
+  /** The one beside the opened thread, when they are compared. */
+  const rival = openedThread && compared === openedThread.id ? twin : null
+  useLooking(settings === null ? (openedThread?.id ?? null) : null, settings === null ? (rival?.id ?? null) : null)
 
   const archiveThread = (threadId: ThreadId, on: boolean) => {
     if (on && threadId === opened) {
@@ -97,6 +108,9 @@ export const App = () => {
       ),
     )
 
+  const openedProject = useAtomValue(openedProjectAtom)
+  const anyProject = openedProject ?? (AsyncResult.isSuccess(workspace) ? workspace.value.projects[0] : undefined)
+
   useShortcuts()
   useAppCommands([
     { id: 'palette', title: 'Commands and chats', keys: '⌘K', hidden: true, run: () => showPalette('commands') },
@@ -109,6 +123,9 @@ export const App = () => {
     { id: 'settings', title: 'Settings', keys: '⌘,', run: () => setSettings('codex') },
     ...(place
       ? [{ id: 'new-thread', title: 'New chat', keys: '⌘N', run: () => void createThread(place.projectId) }]
+      : []),
+    ...(anyProject
+      ? [{ id: 'tickets', title: 'Start from a ticket', keys: '⌘⇧N', run: () => showPalette('tickets') }]
       : []),
     { id: 'add-project', title: 'Add project', keys: '⌘⇧O', run: () => void addProject() },
     { id: 'search-chats', title: 'Search all chats', keys: '⌘⇧K', run: () => showPalette('search') },
@@ -208,6 +225,8 @@ export const App = () => {
           >
             {settings !== null ? (
               <Settings section={settings} accounts={accounts} grants={grants} call={call} />
+            ) : thread && rival ? (
+              <CompareView sides={[thread, rival]} threads={threads} />
             ) : thread ? (
               <ThreadView key={thread.id} thread={thread} accounts={accounts} call={call} />
             ) : project ? (
@@ -250,10 +269,21 @@ export const App = () => {
           onClose={() => setPalette(false)}
         />
       )}
+      {ticketing && anyProject && (
+        <StartTickets
+          project={anyProject}
+          projects={projects}
+          accounts={accounts}
+          threads={threads}
+          onOpen={openThread}
+          onClose={() => setTicketing(false)}
+        />
+      )}
       {searching && (
         <ChatSearch
           onOpen={(threadId: ThreadId, itemId: ItemId) => {
             setTarget({ threadId, itemId })
+            setCompared(null)
             openThread(threadId)
           }}
           onClose={() => setSearching(false)}

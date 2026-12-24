@@ -1,12 +1,15 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { Effect, Option, Stream } from 'effect'
+import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useState } from 'react'
 import { isActive, type Project, type ProjectId, type Thread } from '../shared/domain.ts'
 import type { ListedWorktree, Loss, WorktreeState } from '../shared/rpc/worktrees.ts'
+import { BRANCH_PATTERN } from '../shared/ticket.ts'
 import { Backend, type Call } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
+import { branchPatternAtom } from './startAtoms.ts'
 import { openedAtom } from './ui.ts'
 import { branchOf, nameOf, setupAtom, statesAtom, worktreesAtom } from './worktrees.ts'
 
@@ -112,31 +115,12 @@ export const WorktreeList = ({
   const remove = (which: ReadonlyArray<ListedWorktree>, known: ReadonlyMap<string, WorktreeState | null>): Call => {
     const wanted = which.flatMap((worktree) => {
       const state = known.get(worktree.path)
-      return state ? [{ ...worktree, state }] : []
+      return state ? [{ worktree, state, chats: chatsIn(worktree.path).length }] : []
     })
     return Effect.fnUntraced(function* (client) {
-      const answer = yield* Effect.promise(() =>
-        window.bridge.confirmRemoveWorktrees(
-          wanted.map(({ branch, path, state }) => ({
-            name: nameOf(path),
-            mergedBranch: state.merged ? branch : null,
-            ...state.loss,
-            chats: chatsIn(path).length,
-          })),
-        ),
-      )
-      if (answer === null) return
-      const paths = wanted.map(({ path }) => path)
-      const problems: Array<string> = []
-      for (const [done, { path, state }] of wanted.entries()) {
-        setRemoving({ paths, done })
-        yield* client('RemoveWorktree', {
-          projectId,
-          path,
-          losing: state.loss,
-          deleteBranch: answer.deleteBranches && state.merged,
-        }).pipe(Effect.catch(({ message }) => Effect.sync(() => problems.push(`${nameOf(path)}: ${message}`))))
-      }
+      const paths = wanted.map(({ worktree }) => worktree.path)
+      const problems = yield* removeWorktrees(client, projectId, wanted, (done) => setRemoving({ paths, done }))
+      if (problems === null) return
       setTicked(null)
       setRemoving(null)
       refresh()
@@ -146,14 +130,8 @@ export const WorktreeList = ({
   /** Looks again first: the list may be old by now. */
   const removeOne = (worktree: ListedWorktree) =>
     call((client) =>
-      client('InspectWorktrees', { projectId, path: worktree.path }).pipe(
-        Stream.runHead,
-        Effect.flatMap((found) => {
-          const state = Option.getOrNull(found)?.state
-          return state
-            ? remove([worktree], new Map([[worktree.path, state]]))(client)
-            : Effect.fail({ message: `${worktree.path} can’t be read, so it stays.` })
-        }),
+      inspectWorktree(client, projectId, worktree.path).pipe(
+        Effect.flatMap((state) => remove([worktree], new Map([[worktree.path, state]]))(client)),
       ),
     )
   const newChat = (path: string) =>
@@ -285,28 +263,61 @@ export const WorktreeList = ({
   )
 }
 
+/** Saves when the user leaves it, or on Enter. */
+const SavedInput = (props: {
+  readonly label: string
+  readonly placeholder: string
+  readonly value: string
+  readonly onSave: (text: string) => Promise<void>
+}) => (
+  <input
+    key={props.value}
+    aria-label={props.label}
+    placeholder={props.placeholder}
+    spellCheck={false}
+    defaultValue={props.value}
+    className="w-full rounded border border-line bg-panel px-2 py-1 font-mono text-xs"
+    onKeyDown={({ currentTarget, key, nativeEvent }) => {
+      if (key === 'Enter' && !nativeEvent.isComposing) currentTarget.blur()
+    }}
+    onBlur={({ target }) => {
+      if (target.value.trim() !== props.value) void props.onSave(target.value)
+    }}
+  />
+)
+
 /** The command that prepares every new worktree of a project. Only the user sets it, never the repo. */
 export const SetupCommand = ({ projectId }: { readonly projectId: ProjectId }) => {
   const saved = useAtomValue(setupAtom(projectId))
   const refresh = useAtomRefresh(setupAtom(projectId))
   const call = useCall()
   if (!AsyncResult.isSuccess(saved)) return null
-  const command = saved.value ?? ''
-  const save = async (text: string) => {
-    if (text.trim() !== command && (await call((client) => client('SetSetup', { projectId, command: text })))) refresh()
-  }
   return (
-    <input
-      key={command}
-      aria-label="Setup command"
+    <SavedInput
+      label="Setup command"
       placeholder="Runs in every new worktree, such as pnpm install"
-      spellCheck={false}
-      defaultValue={command}
-      className="w-full rounded border border-line bg-panel px-2 py-1 font-mono text-xs"
-      onKeyDown={({ currentTarget, key, nativeEvent }) => {
-        if (key === 'Enter' && !nativeEvent.isComposing) currentTarget.blur()
+      value={saved.value ?? ''}
+      onSave={async (command) => {
+        if (await call((client) => client('SetSetup', { projectId, command }))) refresh()
       }}
-      onBlur={({ target }) => void save(target.value)}
+    />
+  )
+}
+
+/** How the branches for a project's tickets are named. */
+export const BranchPattern = ({ projectId }: { readonly projectId: ProjectId }) => {
+  const saved = useAtomValue(branchPatternAtom(projectId))
+  const refresh = useAtomRefresh(branchPatternAtom(projectId))
+  const call = useCall()
+  if (!AsyncResult.isSuccess(saved)) return null
+  return (
+    <SavedInput
+      label="Ticket branches"
+      placeholder={`${BRANCH_PATTERN}, or {{ticket}} in small letters`}
+      value={saved.value ?? ''}
+      onSave={async (pattern) => {
+        if (await call((client) => client('SetBranchPattern', { projectId, pattern }))) refresh()
+      }}
     />
   )
 }

@@ -9,19 +9,23 @@ import {
   type QueuedMessage,
   type Thread,
 } from '../shared/domain.ts'
+import { fill, namesIn, nextBlank, type Range } from '../shared/placeholders.ts'
+import { ticketIn } from '../shared/ticket.ts'
 import type { Call } from './backend.ts'
 import { CompletionMenu } from './CompletionMenu.tsx'
 import { errorAtom } from './call.ts'
 import { IconButton } from './Icon.tsx'
 import { readImage } from './imageFile.ts'
-import { markedIn } from './matching.ts'
+import { markedIn, withTemplates } from './matching.ts'
 import { mentionAt, mentionFile } from './mentions.ts'
 import { Picture } from './Picture.tsx'
 import { QueuedMessages } from './QueuedMessages.tsx'
-import { draftAtom, draftImagesAtom, placeOf } from './ui.ts'
+import { forgetSelection, lastSelection } from './selection.ts'
+import { templatesAtom } from './startAtoms.ts'
+import { draftAtom, draftImagesAtom, openedProjectAtom, placeOf } from './ui.ts'
 import { useCommands } from './useCommands.ts'
 import { useFiles } from './useFiles.ts'
-import { makingAtom } from './worktrees.ts'
+import { headAtom, makingAtom } from './worktrees.ts'
 
 /** The new name in `/rename new name`, empty without one. Null for any other message. */
 export const renameCommand = ({ images, text }: Message) => {
@@ -51,12 +55,18 @@ export const Composer = (props: {
   readonly call: (request: Call) => Promise<boolean>
   /** `now` doesn't wait for the turn to end. */
   readonly onSend: (message: Message, now: boolean) => Promise<boolean>
+  /** Sends it to another agent too. Null when that can't be. */
+  readonly onAskBoth: ((message: Message) => Promise<boolean>) | null
   readonly onStop: () => void
   readonly onPlanning: (planning: boolean) => void
 }) => {
-  const { active, call, input, thread } = props
+  const { active, call, input, onAskBoth, thread } = props
   const { id: threadId, projectId, provider, queue } = thread
-  const making = useAtomValue(makingAtom(threadId)) !== null
+  const preparing = useAtomValue(makingAtom(threadId))
+  const making = preparing !== null
+  const project = useAtomValue(openedProjectAtom)
+  const head = useAtomValue(headAtom(thread.worktree?.path ?? project?.path ?? null))
+  const templates = useAtomValue(templatesAtom)
   const [text, setText] = useAtom(draftAtom(threadId))
   const [images, setImages] = useAtom(draftImagesAtom(threadId))
   const setError = useAtomSet(errorAtom)
@@ -71,17 +81,19 @@ export const Composer = (props: {
   const [closed, setClosed] = useState(false)
   const [moved, setMoved] = useState<string | null>(null)
   const [caret, setCaret] = useState(text.length)
-  /** Where the caret goes once the text that was put there is shown. */
-  const nextCaret = useRef<number | null>(null)
+  /** What is selected once the text that was put there is shown. */
+  const nextSelection = useRef<Range | null>(null)
   useLayoutEffect(() => {
-    const at = nextCaret.current
-    nextCaret.current = null
-    if (at !== null) input.current?.setSelectionRange(at, at)
+    const next = nextSelection.current
+    nextSelection.current = null
+    if (next) input.current?.setSelectionRange(next.from, next.to)
   }, [text, input])
 
   const query = closed ? null : (/^\/(\S*)$/.exec(text)?.[1] ?? null)
   const mention = closed ? null : mentionAt(text, caret)
-  const { commands, note } = useCommands({ projectId, accountId: thread.account }, query)
+  const { commands: skills, note } = useCommands({ projectId, accountId: thread.account }, query)
+  const own = templates.filter((template) => template.projectId === null || template.projectId === projectId)
+  const commands = query === null ? [] : withTemplates(skills, own, query)
   const { files, note: filesNote } = useFiles(placeOf(projectId, threadId), mention?.query ?? null)
 
   const change = (value: string, at = value.length) => {
@@ -90,10 +102,23 @@ export const Composer = (props: {
     setText(value)
     setCaret(at)
   }
-  const put = (value: string, at = value.length) => {
-    change(value, at)
-    nextCaret.current = at
+  const put = (value: string, selected: Range = { from: value.length, to: value.length }) => {
+    change(value, selected.from)
+    nextSelection.current = selected
     input.current?.focus()
+  }
+  /** Puts it in the box, with what the app knows filled in and the first thing it doesn't selected. */
+  const putTemplate = async (template: string) => {
+    const clipboard = namesIn(template).includes('clipboard') ? await window.bridge.readClipboard() : ''
+    const branch = preparing?.branch ?? (head?._tag === 'Branch' ? head.name : null)
+    const values = {
+      branch,
+      ticket: branch && ticketIn(branch),
+      selection: lastSelection() || null,
+      clipboard: clipboard || null,
+    }
+    const value = fill(template, values)
+    put(value, nextBlank(value, { from: 0, to: 0 }) ?? undefined)
   }
   const completing = mention
     ? {
@@ -106,25 +131,34 @@ export const Composer = (props: {
         marked: Math.max(0, files.indexOf(moved ?? '')),
         choose: (path: string) => {
           const { caret, text: next } = mentionFile(text, mention, path)
-          put(next, caret)
+          put(next, { from: caret, to: caret })
         },
       }
     : {
         label: 'Commands',
         note,
-        completions: commands.map(({ description, name }) => ({ id: name, name: `/${name}`, detail: description })),
+        completions: commands.map(({ detail, id, name, template }) => ({
+          id,
+          name: template ? name : `/${name}`,
+          detail,
+          aside: template ? 'Template' : undefined,
+        })),
         marked: markedIn(commands, query ?? '', moved),
-        choose: (name: string) => put(`/${name} `),
+        choose: (id: string) => {
+          const template = commands.find((command) => command.id === id)?.template
+          if (template) void putTemplate(template.text)
+          else put(`/${id} `)
+        },
       }
   const { choose, completions, marked } = completing
   const choice = completions[marked]
 
-  const send = async (now: boolean) => {
+  const send = async (deliver: (message: Message) => Promise<boolean>) => {
     if (blocked) return
     // At once, or what is typed next would go too.
     change('')
     setImages([])
-    if (await props.onSend({ text, images }, now)) return
+    if (await deliver({ text, images })) return forgetSelection()
     setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
     setImages((added) => [...images, ...added])
   }
@@ -151,7 +185,7 @@ export const Composer = (props: {
     if (message.text === '') return
     setText((typed) => [message.text, typed].filter(Boolean).join('\n\n'))
     setCaret(message.text.length)
-    nextCaret.current = message.text.length
+    nextSelection.current = { from: message.text.length, to: message.text.length }
   }
   const takeBack = async (message: QueuedMessage) => {
     if (await call((client) => client('UnqueueMessage', { threadId, id: message.id }))) edit(message)
@@ -178,12 +212,17 @@ export const Composer = (props: {
     else return false
     return true
   }
-  const onKeyDown = (event: KeyboardEvent) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const { key, metaKey } = event
     if (!metaKey && inMenu(event)) return event.preventDefault()
     // `isComposing`: Enter also confirms a word in Japanese, Chinese and Korean input.
     if (event.nativeEvent.isComposing) return
-    if (key === 'Escape' && active && !event.repeat) {
+    const { selectionEnd: to, selectionStart: from } = event.currentTarget
+    const blank = key === 'Tab' ? nextBlank(text, { from, to }, event.shiftKey ? -1 : 1) : null
+    if (blank) {
+      event.preventDefault()
+      event.currentTarget.setSelectionRange(blank.from, blank.to)
+    } else if (key === 'Escape' && active && !event.repeat) {
       if (event.timeStamp - escaped.current < TWICE) props.onStop()
       escaped.current = event.timeStamp
     } else if (key === 'ArrowUp' && metaKey && text === '' && images.length === 0) {
@@ -195,7 +234,7 @@ export const Composer = (props: {
     } else if (key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       // An Enter held down from elsewhere, say after renaming the thread, must not send the draft.
-      if (!event.repeat) void send(metaKey)
+      if (!event.repeat) void send((message) => props.onSend(message, metaKey))
     }
   }
   return (
@@ -286,13 +325,24 @@ export const Composer = (props: {
             Stop
           </button>
         )}
+        {onAskBoth && !making && (
+          <button
+            type="button"
+            disabled={blocked}
+            className="h-11 rounded-lg border border-line px-4 hover:bg-panel disabled:opacity-40"
+            title="Send to Claude and Codex, and compare"
+            onClick={() => void send(onAskBoth)}
+          >
+            Ask both
+          </button>
+        )}
         {(!active || !isEmpty) && (
           <button
             type="button"
             disabled={blocked}
             className="h-11 rounded-lg bg-accent px-4 text-bg disabled:opacity-40"
             title={active ? 'Send when the agent is done (⌘↵ stops it and sends now)' : undefined}
-            onClick={() => void send(false)}
+            onClick={() => void send((message) => props.onSend(message, false))}
           >
             {active || making ? 'Queue' : 'Send'}
           </button>

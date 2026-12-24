@@ -34,6 +34,7 @@ import { GitHubRpc } from './rpc/gitHub.ts'
 import { HistoryRpc } from './rpc/history.ts'
 import { LanguageRpc } from './rpc/language.ts'
 import { SchedulesRpc } from './rpc/schedules.ts'
+import { StartRpc } from './rpc/start.ts'
 import { TerminalRpc } from './rpc/terminal.ts'
 import { UndoRpc } from './rpc/undo.ts'
 import { WorktreesRpc } from './rpc/worktrees.ts'
@@ -109,6 +110,7 @@ export const BackendRpc = RpcGroup.make(
   TerminalRpc,
   GitHubRpc,
   SchedulesRpc,
+  StartRpc,
   UndoRpc,
   WorktreesRpc,
   HistoryRpc,

@@ -26,6 +26,7 @@ import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { QuestionCard } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
+import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
 import { draftsAtom, openedAtom } from './ui.ts'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
@@ -70,6 +71,17 @@ const ApprovalCard = (props: {
   )
 }
 
+/** Whatever the agent waits for. */
+export const ApprovalView = (props: {
+  readonly approval: Approval
+  readonly onAnswer: (answer: Answer) => Promise<boolean>
+}) =>
+  props.approval._tag === 'Questions' ? (
+    <QuestionCard approval={props.approval} onAnswer={props.onAnswer} />
+  ) : (
+    <ApprovalCard approval={props.approval} onDecide={props.onAnswer} />
+  )
+
 export const ThreadView = ({
   thread: saved,
   accounts,
@@ -102,6 +114,8 @@ export const ThreadView = ({
       ? accounts.find(({ id }) => id === thread.account)
       : undefined
 
+  const twin = useAtomValue(twinAtom(threadId))
+  const compare = useAtomSet(comparedAtom)
   const steps = transcript?.items.findLast(({ content }) => content._tag === 'Plan')
   useEffect(() => input.current?.focus(), [])
 
@@ -142,6 +156,12 @@ export const ThreadView = ({
     if (!(await saving.current)) return false
     controls.current?.follow()
     return call((client) => client('SendTurn', { threadId, message, when: now ? 'now' : 'afterTurn' }))
+  }
+  const askBoth = async (message: Message) => {
+    if (renameCommand(message) !== null) return send(message, false)
+    if (!(await saving.current) || !(await call((client) => client('AskBoth', { threadId, message })))) return false
+    compare(threadId)
+    return true
   }
   const respond = async (approvalId: ApprovalId, answer: Answer) => {
     const done = await call((client) => client('Respond', { threadId, approvalId, answer }))
@@ -185,6 +205,7 @@ export const ThreadView = ({
             {thread.archived && <span className="shrink-0 text-xs text-muted">Archived</span>}
           </>
         )}
+        {twin && <IconButton icon="columns" label="Compare" onClick={() => compare(threadId)} />}
         <PanelButtons />
       </header>
       <Transcript
@@ -195,13 +216,9 @@ export const ThreadView = ({
         onFound={() => input.current?.focus()}
       >
         {AsyncResult.isFailure(result) && <p className="text-bad">Could not load this thread. Restart the app.</p>}
-        {transcript?.approvals.map((approval) =>
-          approval._tag === 'Questions' ? (
-            <QuestionCard key={approval.id} approval={approval} onAnswer={(answer) => respond(approval.id, answer)} />
-          ) : (
-            <ApprovalCard key={approval.id} approval={approval} onDecide={(answer) => respond(approval.id, answer)} />
-          ),
-        )}
+        {transcript?.approvals.map((approval) => (
+          <ApprovalView key={approval.id} approval={approval} onAnswer={(answer) => respond(approval.id, answer)} />
+        ))}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
           <p role="status" className="text-muted">
             {thread.state._tag === 'Starting' ? `Starting ${agent}…` : 'Working…'}
@@ -242,6 +259,8 @@ export const ThreadView = ({
         latest={transcript?.items.findLast(({ content }) => content._tag === 'UserMessage')}
         call={call}
         onSend={send}
+        // A second agent can't join halfway.
+        onAskBoth={twin || (thread.providerThreadOf === null && !active) ? askBoth : null}
         onStop={() => void call((client) => client('Interrupt', { threadId }))}
         onPlanning={plan}
       />

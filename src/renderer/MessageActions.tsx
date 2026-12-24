@@ -1,10 +1,11 @@
-import { useAtomSet } from '@effect/atom-react'
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { useState } from 'react'
 import type { ItemId, Message, PathChange, ThreadId } from '../shared/domain.ts'
 import { useCall } from './call.ts'
 import { IconButton } from './Icon.tsx'
-import { draftsAtom, openedAtom } from './ui.ts'
+import { TemplateForm } from './Templates.tsx'
+import { draftsAtom, openedAtom, openedProjectAtom } from './ui.ts'
 
 const VERBS: Record<PathChange['kind'], string> = { add: 'comes back', delete: 'goes', update: 'changes back' }
 
@@ -20,6 +21,8 @@ export const MessageActions = (props: {
   const call = useCall()
   const open = useAtomSet(openedAtom)
   const setDraft = useAtomSet(draftsAtom)
+  const project = useAtomValue(openedProjectAtom)
+  const [saving, setSaving] = useState(false)
   const [changes, setChanges] = useState<ReadonlyArray<PathChange> | null>(null)
   const at = { threadId, itemId }
   const preview = () =>
@@ -48,7 +51,17 @@ export const MessageActions = (props: {
           onClick={() => void preview()}
         />
         {message !== null && <IconButton icon="fork" label="New thread from here" onClick={() => void fork()} />}
+        {message !== null && message.text !== '' && (
+          <IconButton icon="bookmark" label="Save as template" onClick={() => setSaving(true)} />
+        )}
       </span>
+      {saving && message && project && (
+        <TemplateForm
+          template={{ id: null, projectId: null, name: '', text: message.text }}
+          project={project}
+          onClose={() => setSaving(false)}
+        />
+      )}
       {changes && (
         <section aria-label="Put files back" className="w-full space-y-2 rounded-lg border border-line p-3">
           {changes.length === 0 ? (

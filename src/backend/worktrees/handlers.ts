@@ -3,6 +3,7 @@ import type { Project, ProjectId, ThreadId, Workspace, Worktree } from '../../sh
 import { Rejected } from '../../shared/rejected.ts'
 import { type Folders, type Head, type Making, WorktreesRpc } from '../../shared/rpc/worktrees.ts'
 import { Exec } from '../Exec.ts'
+import { git } from '../git/git.ts'
 import { makeGitHub } from '../github/handlers.ts'
 import { LoginEnv } from '../LoginEnv.ts'
 import { Store } from '../Store.ts'
@@ -31,6 +32,8 @@ export const worktreeHandlers = Effect.gen(function* () {
   const making = yield* SubscriptionRef.make<ReadonlyArray<Making>>([])
   /** So that two new ones never pick the same folder. */
   const adding = yield* Semaphore.make(1)
+  /** Branches of new ones, with the project's folder. Git doesn't know them until they are checked out. */
+  const reserved = new Set<string>()
   const measuring = yield* Semaphore.make(2)
   const run = Effect.provideService(Exec, exec)
   const gitHub = makeGitHub()
@@ -107,6 +110,8 @@ export const worktreeHandlers = Effect.gen(function* () {
       Rejected,
       Exec
     >,
+    /** Always runs, also when the thread is deleted before its turn. */
+    after: Effect.Effect<unknown> = Effect.void,
   ) {
     const others = SubscriptionRef.update(making, (all) => all.filter((it) => it.threadId !== threadId))
     const step = (step: string) =>
@@ -129,7 +134,7 @@ export const worktreeHandlers = Effect.gen(function* () {
       )
       return { worktree, notices: [...notices, copied, setup].filter((text) => text !== null) }
     })
-    yield* threads.prepareWorktree(threadId, make.pipe(run, Effect.ensuring(others)))
+    yield* threads.prepareWorktree(threadId, make.pipe(run, Effect.ensuring(Effect.andThen(others, after))))
   })
 
   const heads = threads.workspace.pipe(
@@ -180,12 +185,27 @@ export const worktreeHandlers = Effect.gen(function* () {
     MeasureWorktree: ({ projectId, path }) =>
       find(projectId, path).pipe(Effect.andThen(measuring.withPermit(Repo.measure(path).pipe(run)))),
 
-    CreateWorktree: Effect.fnUntraced(function* ({ threadId, branch: input }) {
+    CreateWorktree: Effect.fnUntraced(function* ({ threadId, branch: input, from }) {
       const project = yield* projectOf(threadId)
       const branch = yield* Repo.branchFrom(project.path, input).pipe(run)
-      yield* prepare(threadId, project, branch, (onAdd) =>
-        Effect.map(Repo.addWorktree(project.path, branch, onAdd), (made) => ({ ...made, equip: true })),
-      )
+      const start = from
+        ? (yield* git(['rev-parse', 'HEAD'], {
+            cwd: yield* threads.folderOf({ projectId: project.id, threadId: from }),
+          }).pipe(run)).trim()
+        : null
+      const reservation = `${project.path}\0${branch}`
+      if (reserved.has(reservation))
+        return yield* new Rejected({ message: `${branch} is being made for another chat.` })
+      reserved.add(reservation)
+      const release = Effect.sync(() => reserved.delete(reservation))
+      yield* prepare(
+        threadId,
+        project,
+        branch,
+        (onAdd) =>
+          Effect.map(Repo.addWorktree(project.path, branch, onAdd, start), (made) => ({ ...made, equip: true })),
+        release,
+      ).pipe(Effect.onError(() => release))
     }),
 
     ReviewPullRequest: Effect.fnUntraced(function* ({ projectId, number }) {

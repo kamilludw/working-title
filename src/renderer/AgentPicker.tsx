@@ -1,10 +1,8 @@
 import { RegistryContext, useAtomValue } from '@effect/atom-react'
-import { Cause } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type ReactNode, useContext, useEffect } from 'react'
 import {
   type Account,
-  accountLabel,
   type Model,
   type Permission,
   PROVIDER_NAMES,
@@ -16,6 +14,7 @@ import { catalogsAtom, modelsAtom } from './backend.ts'
 import { Icon } from './Icon.tsx'
 import { Meter } from './Meter.tsx'
 import { ModelMenu } from './ModelMenu.tsx'
+import { modelLists } from './modelLists.ts'
 import { Segments, Switch } from './Switch.tsx'
 import { resolve, withModel } from './settings.ts'
 
@@ -71,13 +70,6 @@ export const AgentPicker = ({
   // Coming back from Settings can be so quick that the old answer is still there.
   useEffect(retry, [])
 
-  const listOf = (id: Account['id']) => {
-    const result = results.get(id)
-    if (!result) return { models: [], note: null }
-    if (AsyncResult.isSuccess(result)) return { models: result.value.models, note: null }
-    const [error] = AsyncResult.isFailure(result) ? Cause.prettyErrors(result.cause) : []
-    return { models: [], note: AsyncResult.isInitial(result) ? 'Loading…' : (error?.message ?? 'Not available') }
-  }
   const pick = (next: Account, model: Model) => {
     const catalog = results.get(next.id)
     if (!catalog || !AsyncResult.isSuccess(catalog)) return
@@ -97,9 +89,7 @@ export const AgentPicker = ({
         current={id}
         label={account ? (hasTwo ? `${model} · ${account.name}` : model) : 'Account removed'}
         disabled={disabled}
-        lists={accounts
-          .toSorted((a, b) => a.provider.localeCompare(b.provider))
-          .map((other) => ({ account: other, name: accountLabel(other, accounts), ...listOf(other.id) }))}
+        lists={modelLists(accounts, results)}
         onPick={pick}
       />
       {efforts.length > 0 && (

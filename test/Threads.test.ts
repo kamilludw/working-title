@@ -208,6 +208,10 @@ const withoutSearch = (db: DatabaseSync) =>
   db.exec(`DROP TRIGGER items_added; DROP TRIGGER items_changed; DROP TRIGGER items_deleted;
     DROP TABLE item_search; DROP VIEW item_texts; ALTER TABLE items DROP COLUMN at; DROP TABLE settings`)
 
+/** The same for migration 15. */
+const withoutStart = (db: DatabaseSync) =>
+  db.exec('DROP TABLE templates; DROP TABLE pairs; ALTER TABLE projects DROP COLUMN branchPattern')
+
 describe('Threads', () => {
   it.live('rejects bad input with a message', () =>
     Effect.gen(function* () {
@@ -436,6 +440,7 @@ describe('Threads', () => {
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
+      withoutStart(old)
       withoutSearch(old)
       old.exec("DELETE FROM effect_sql_migrations WHERE migration_id > 1; UPDATE threads SET providerThreadId = 'old'")
       const upgraded = yield* launch
@@ -964,6 +969,7 @@ describe('Threads', () => {
       old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
       old.exec('ALTER TABLE projects DROP COLUMN setup')
+      withoutStart(old)
       for (const column of ['pinned', 'archived', 'unread']) old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       withoutSearch(old)
       old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')

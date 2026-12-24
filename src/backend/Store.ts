@@ -174,6 +174,17 @@ const MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN planning INTEGER NOT NULL DEFAULT 0`
   }),
+  '0015_start': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE templates (
+      id TEXT PRIMARY KEY, projectId TEXT REFERENCES projects(id) ON DELETE CASCADE, name TEXT NOT NULL, text TEXT NOT NULL
+    )`
+    yield* sql`CREATE TABLE pairs (
+      one TEXT NOT NULL UNIQUE REFERENCES threads(id) ON DELETE CASCADE,
+      other TEXT NOT NULL UNIQUE REFERENCES threads(id) ON DELETE CASCADE
+    )`
+    yield* sql`ALTER TABLE projects ADD COLUMN branchPattern TEXT`
+  }),
 }
 const NEWEST = Math.max(...Object.keys(MIGRATIONS).map((name) => Number.parseInt(name, 10)))
 

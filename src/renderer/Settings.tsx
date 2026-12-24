@@ -12,6 +12,7 @@ import { RenameInput } from './RenameInput.tsx'
 import { SharedContext } from './SharedContext.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
 import { Switch } from './Switch.tsx'
+import { Templates } from './Templates.tsx'
 import { UsageDetails } from './Usage.tsx'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 hover:bg-panel'
@@ -205,7 +206,7 @@ const AccountRow = (props: {
 }
 
 /** One of the sections in the sidebar. */
-export type SettingsSection = Provider | 'permissions' | 'context' | 'notifications' | 'appearance'
+export type SettingsSection = Provider | 'permissions' | 'context' | 'templates' | 'notifications' | 'appearance'
 
 const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
   [
@@ -217,6 +218,7 @@ const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly nam
 const OTHERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: IconName }> = [
   { section: 'permissions', name: 'Permissions', icon: 'shield' },
   { section: 'context', name: 'Shared context', icon: 'files' },
+  { section: 'templates', name: 'Prompt templates', icon: 'bookmark' },
   { section: 'notifications', name: 'Notifications', icon: 'bell' },
   { section: 'appearance', name: 'Appearance', icon: 'contrast' },
 ]
@@ -396,6 +398,8 @@ export const Settings = (props: {
             <LocalModels />
           ) : section === 'context' ? (
             <SharedContext />
+          ) : section === 'templates' ? (
+            <Templates projectId={null} />
           ) : section === 'permissions' ? (
             <Permissions grants={props.grants} call={props.call} />
           ) : section === 'notifications' ? (

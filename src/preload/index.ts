@@ -44,6 +44,7 @@ const bridge = {
   confirmRemoveWorktrees: (
     worktrees: ReadonlyArray<RemovedWorktree>,
   ): Promise<{ readonly deleteBranches: boolean } | null> => ipcRenderer.invoke('confirm-remove-worktrees', worktrees),
+  confirmDeleteTemplate: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-delete-template', name),
   confirmRemoveAccount: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-remove-account', name),
   /** `untracked` files go to the Trash; the changes to others are gone for good. */
   confirmDiscard: (path: string, untracked: boolean): Promise<boolean> =>
@@ -62,6 +63,8 @@ const bridge = {
   appearance: (): Promise<Appearance> => ipcRenderer.invoke('appearance'),
   setAppearance: (appearance: Appearance): Promise<void> => ipcRenderer.invoke('set-appearance', appearance),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
+  /** The text on the clipboard, if any. */
+  readClipboard: (): Promise<string> => ipcRenderer.invoke('read-clipboard'),
   /** Shows the right-click menu of a project or thread at the pointer. Null when nothing was chosen. */
   itemMenu: (actions: ReadonlyArray<ItemAction>): Promise<ItemAction | null> =>
     ipcRenderer.invoke('item-menu', actions),

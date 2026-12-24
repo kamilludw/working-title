@@ -1,0 +1,69 @@
+import { Schema } from 'effect'
+import { Rpc, RpcGroup } from 'effect/rpc'
+import { AccountId, Message, ProjectId, Settings, ThreadId } from '../domain.ts'
+import { Rejected } from '../rejected.ts'
+
+export const TemplateId = Schema.String.pipe(Schema.brand('TemplateId'))
+export type TemplateId = typeof TemplateId.Type
+
+/** A message the user keeps, with `{{placeholders}}`. */
+export const Template = Schema.Struct({
+  id: TemplateId,
+  /** Null for one that every project has. */
+  projectId: Schema.NullOr(ProjectId),
+  name: Schema.String,
+  text: Schema.String,
+})
+export type Template = typeof Template.Type
+
+/** Two threads that got the same message, until the user keeps one. */
+export const Pair = Schema.Struct({ one: ThreadId, other: ThreadId })
+export type Pair = typeof Pair.Type
+
+/** Of a GitHub issue. */
+export const Issue = Schema.Struct({ title: Schema.String, body: Schema.String })
+export type Issue = typeof Issue.Type
+
+const { id: _, ...template } = Template.fields
+
+/** The ways to begin: templates, tickets, and asking two agents. */
+export const StartRpc = RpcGroup.make(
+  Rpc.make('WatchTemplates', { success: Schema.Array(Template), stream: true }),
+  /** A new one when `id` is null. */
+  Rpc.make('SaveTemplate', { payload: { id: Schema.NullOr(TemplateId), ...template }, error: Rejected }),
+  Rpc.make('DeleteTemplate', { payload: { id: TemplateId } }),
+  /** How branches for tickets are named. Null: as `BRANCH_PATTERN`. */
+  Rpc.make('ReadBranchPattern', {
+    payload: { projectId: ProjectId },
+    success: Schema.NullOr(Schema.String),
+    error: Rejected,
+  }),
+  Rpc.make('SetBranchPattern', { payload: { projectId: ProjectId, pattern: Schema.String }, error: Rejected }),
+  /** Null when `gh` can't tell. */
+  Rpc.make('ReadIssue', {
+    payload: { projectId: ProjectId, url: Schema.String },
+    success: Schema.NullOr(Issue),
+    error: Rejected,
+  }),
+  /** A new thread, with a worktree for `branch` when the project is a repo. Sends `text`, if any, once that is there. */
+  Rpc.make('StartThread', {
+    payload: {
+      projectId: ProjectId,
+      accountId: AccountId,
+      settings: Settings,
+      title: Schema.String,
+      branch: Schema.String,
+      text: Schema.NullOr(Schema.String),
+    },
+    success: ThreadId,
+    error: Rejected,
+  }),
+  Rpc.make('WatchPairs', { success: Schema.Array(Pair), stream: true }),
+  /**
+   * Sends a message to both threads of a pair. A thread without a conversation first gets another one with the other
+   * agent, and in a repo each has a worktree of its own.
+   */
+  Rpc.make('AskBoth', { payload: { threadId: ThreadId, message: Message }, error: Rejected }),
+  /** Ends the pair and archives the other thread, which is returned. */
+  Rpc.make('KeepThread', { payload: { threadId: ThreadId }, success: ThreadId, error: Rejected }),
+)

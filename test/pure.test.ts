@@ -302,7 +302,7 @@ describe('/ menu', () => {
     expect(names('zzz')).toEqual([])
   })
   it('marks what the user moved to, or else the first that starts with the text', () => {
-    const list = [skill('Review-pr'), skill('code-review')]
+    const list = [skill('Review-pr'), skill('code-review')].map((it) => ({ ...it, id: it.name }))
     expect(markedIn(list, 'review', null)).toBe(0)
     expect(markedIn(list, 'review', 'code-review')).toBe(1)
     expect(markedIn(list, 'review', 'gone')).toBe(0)

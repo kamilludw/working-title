@@ -281,8 +281,16 @@ const checkOut = Effect.fnUntraced(function* (
   }
 })
 
-/** Makes a folder next to the main one with `branch` in it. A new branch starts at the default one, as it is on the remote now. */
-export const addWorktree = Effect.fnUntraced(function* (cwd: string, branch: string, onAdd: Effect.Effect<void>) {
+/**
+ * Makes a folder next to the main one with `branch` in it. A new branch starts at the commit `start`, or else at the
+ * default one, as it is on the remote now.
+ */
+export const addWorktree = Effect.fnUntraced(function* (
+  cwd: string,
+  branch: string,
+  onAdd: Effect.Effect<void>,
+  start: string | null = null,
+) {
   const isLocal = yield* exists(cwd, `${LOCAL}${branch}`)
   const hasOrigin = (yield* tryGit(['remote', 'get-url', 'origin'], { cwd })).code === 0
   const known = yield* defaultBranch(cwd)
@@ -301,7 +309,7 @@ export const addWorktree = Effect.fnUntraced(function* (cwd: string, branch: str
       ? null
       : isRemote
         ? { options: ['--track'], start: `origin/${branch}` }
-        : { options: ['--no-track'], start: base ?? 'HEAD' },
+        : { options: ['--no-track'], start: start ?? base ?? 'HEAD' },
   )
   const stale = problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]
   return { worktree: { path, base }, notices: [...stale, ...notices] }
