@@ -36,11 +36,14 @@ const unpushedOf = Atom.family((place: Place) =>
 export const unpushedAtom = (place: Place, { commit, upstream }: Position) =>
   unpushedOf(place)(JSON.stringify({ commit, upstream }))
 
-/** How many of the last commits are being joined. Null while that isn't being done. */
-export const squashingAtom = Atom.family((_: Place) => Atom.make<number | null>(null).pipe(Atom.keepAlive))
+/** The oldest of the last commits that are being joined. Null while that isn't being done. */
+export const squashingAtom = Atom.family((_: Place) => Atom.make<Commit | null>(null).pipe(Atom.keepAlive))
 
 /** The last step that can be taken back, and what it was. */
-export type Undo = { readonly text: string } & ({ readonly way: WayBack } | { readonly discarded: Discarded })
+export type Undo = { readonly text: string } & (
+  | { readonly way: WayBack }
+  | { readonly discarded: Discarded; readonly lines: number }
+)
 export const undoAtom = Atom.family((_: Place) => Atom.make<Undo | null>(null).pipe(Atom.keepAlive))
 /** What git didn't do, because it would have to overwrite these files. */
 export const blockedAtom = Atom.family((_: Place) =>
@@ -123,9 +126,10 @@ export const useUndisturbed = (place: Place) => {
 }
 
 /** The step that can be taken back now: only the last one, and only while the branch is still where that left it. */
-export const useUndo = (place: Place, tip: Commit | null) => {
+export const useUndo = (place: Place, { branch, commit }: Pick<Repository, 'branch' | 'commit'>) => {
   const undo = useAtomValue(undoAtom(place))
   const set = useAtomSet(undoAtom(place))
-  const isPast = undo !== null && 'way' in undo && undo.way._tag === 'Tip' && undo.way.from !== tip
+  const way = undo !== null && 'way' in undo && undo.way._tag === 'Tip' ? undo.way : null
+  const isPast = way !== null && (way.from !== commit || way.branch !== branch)
   return [isPast ? null : undo, set] as const
 }

@@ -171,6 +171,19 @@ describe('branches', () => {
       assert.match(git('status', '--porcelain'), /^M {2}a\.txt$/m)
     }))
 
+  test('keep the changes stashed when only a hook fails after switching', ({ commit, git, root, run, text, write }) =>
+    Effect.gen(function* () {
+      git('switch', '-qc', 'feature')
+      commit('Two', { 'a.txt': 'one\nTWO\nthree\n' })
+      git('switch', '-q', 'main')
+      write('a.txt', 'mine\n')
+      writeFileSync(join(root, '.git/hooks/post-checkout'), '#!/bin/sh\necho no luck\nexit 1\n', { mode: 0o755 })
+      assert.match(yield* refusal(run(to('feature', { stash: true }))), /no luck/)
+      assert.strictEqual(git('branch', '--show-current'), 'feature')
+      assert.strictEqual(text('a.txt'), 'one\nTWO\nthree\n')
+      assert.match(git('stash', 'list'), /Before switching to feature$/)
+    }))
+
   it('tell which files are in the way', () => {
     const files = '\ta b.txt\n\tc.txt\n'
     const said = `error: Your local changes to the following files would be overwritten by checkout:\n${files}Please commit your changes or stash them before you switch branches.\nerror: The following untracked working tree files would be overwritten by checkout:\n\td\nPlease move or remove them before you switch branches.\nAborting\n`
@@ -186,7 +199,9 @@ describe('branches', () => {
       assert.notStrictEqual(tip(), loose)
       yield* goBack(way)
       assert.strictEqual(tip(), loose)
-      git('branch', 'kept')
+      const make = { _tag: 'NewBranch', name: 'kept', start: { _tag: 'Here' }, stash: false } as const
+      assert.isNull(yield* step(make))
+      git('switch', '-q', '--detach')
       assert.isNull(yield* step(to('main')))
     }))
 
@@ -321,9 +336,17 @@ describe('commits', () => {
       assert.strictEqual(text('a.txt'), 'one\ntwo\nthree\n')
       assert.match(yield* refusal(run({ _tag: 'Revert', commit: two })), /Nothing of it is left/)
       assert.isFalse(existsSync(join(root, '.git/REVERT_HEAD')))
+      git('switch', '-qc', 'next')
+      assert.match(yield* refusal(goBack(way)), /another branch by now/)
+      git('switch', '-q', 'main')
+      git('add', 'b.txt')
+      write('b.txt', 'nor this\n')
       yield* goBack(way)
       assert.strictEqual(tip(), two)
-      assert.strictEqual(text('b.txt'), 'not committed\n')
+      assert.strictEqual(git('branch', '--show-current'), 'main')
+      assert.strictEqual(text('b.txt'), 'nor this\n')
+      assert.strictEqual(git('show', ':b.txt'), 'not committed')
+      git('reset', '-q')
 
       git('switch', '-qc', 'other', 'HEAD~1')
       yield* step({ _tag: 'CherryPick', commit: two })

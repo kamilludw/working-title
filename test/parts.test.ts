@@ -250,6 +250,17 @@ describe('parts of a file', () => {
       assert.strictEqual(staged('a.txt'), old)
     }))
 
+  test('are not taken when git stores another text than the file has', ({ apply, commit, git, text, write }) =>
+    Effect.gen(function* () {
+      git('config', 'filter.loud.clean', 'tr a-z A-Z')
+      git('config', 'filter.loud.smudge', 'tr A-Z a-z')
+      commit({ '.gitattributes': 'a.txt filter=loud\n', 'a.txt': 'a\nb\n' })
+      write('a.txt', 'a\nc\n')
+      for (const how of ['stage', 'discard'] as const)
+        assert.match(yield* refusal(apply(how, 'a.txt', [part(1, 2, 1, 2)])), /another form/)
+      assert.strictEqual(text('a.txt'), 'a\nc\n')
+    }))
+
   test('come back after discarding, next to what changed since', ({ apply, commit, root, text, write }) =>
     Effect.gen(function* () {
       commit({ 'a.txt': old })

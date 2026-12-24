@@ -95,7 +95,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Force push | Offered when your branch and its own copy on the server have parted. Asks first, with the commits it would replace | Finish after an amend, squash or rebase | Only replaces what the app last saw there, and never the main branch |
 | Commits | From one in History: revert, cherry-pick (search its hash in the branch menu when it is on another branch), new branch, reset the branch to it and keep the changes | Fix the order of things where you see it | Asks before taking pushed commits off. Conflicts open as after a merge |
 | Squash | Mark the last commits that aren't pushed, and make one of them with a message you can edit | A tidy branch before the review | Keeps the oldest one's author, and what you staged |
-| Undo | Takes back the last delete, discard, force push, or step that moved the branch | Try without fear | Only while the branch is still where that left it |
+| Undo | Takes back the last delete, discard, force push, or step that moved the branch | Try without fear | Only while the same branch is still where that left it. Discards in a row in one file come back together |
 
 ## The app
 

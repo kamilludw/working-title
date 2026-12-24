@@ -60,8 +60,17 @@ export const usePartActions = (place: Place, comparison: Comparison, file: Chang
         Effect.tap((discarded) =>
           Effect.sync(() => {
             if (discarded === null) return
-            const lines = count(parts)
-            setUndo({ text: `Discarded ${lines === 1 ? '1 line' : `${lines} lines`} of ${nameOf(path)}`, discarded })
+            setUndo((last) => {
+              // Several in a row are taken back together, or only the last one could be.
+              const before = last && 'discarded' in last && last.discarded.path === path ? last : null
+              const isNext = before?.discarded.after === discarded.before
+              const lines = count(parts) + (isNext ? before.lines : 0)
+              return {
+                text: `Discarded ${lines === 1 ? '1 line' : `${lines} lines`} of ${nameOf(path)}`,
+                discarded: isNext ? { ...discarded, before: before.discarded.before } : discarded,
+                lines,
+              }
+            })
           }),
         ),
       ),

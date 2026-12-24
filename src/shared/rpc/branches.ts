@@ -20,8 +20,13 @@ export type Branch = typeof Branch.Type
 
 /** What takes a step back, as long as nothing came after it. */
 export const WayBack = Schema.Union([
-  /** From the commit `from` to the one before the step. `files` when the step changed those too. */
-  Schema.TaggedStruct('Tip', { from: Commit, to: Commit, files: Schema.Boolean }),
+  /** From the commit `from` to the one before the step, on the same branch. `files` when the step changed those too. */
+  Schema.TaggedStruct('Tip', {
+    branch: Schema.NullOr(Schema.String),
+    from: Commit,
+    to: Commit,
+    files: Schema.Boolean,
+  }),
   /** A loose commit that no branch has. */
   Schema.TaggedStruct('Loose', { commit: Commit }),
   /** `follows` is the branch it had on a server. */

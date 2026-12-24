@@ -163,6 +163,10 @@ export const applyParts = Effect.fnUntraced(function* (
   if (!isPlain(staged) || (how === 'unstage' ? !isPlain(last) : info !== null && !info.isFile()))
     return yield* onlyWhole('is a link')
 
+  const ready = how !== 'unstage' && after !== null ? yield* stagedForm(root, path) : after
+  const plain = (text: string | null) => text?.split(LINE_END).join('\n')
+  if (plain(ready) !== plain(after)) return yield* onlyWhole('is stored in another form by git')
+
   const forwards = parts.map((part) => ({ out: part.before, in: part.after }))
   const backwards = parts.map((part) => ({ out: part.after, in: part.before }))
 
@@ -174,9 +178,6 @@ export const applyParts = Effect.fnUntraced(function* (
     return discarded
   }
 
-  const ready = how === 'stage' && after !== null ? yield* stagedForm(root, path) : after
-  const plain = (text: string | null) => text?.split(LINE_END).join('\n')
-  if (plain(ready) !== plain(after)) return yield* onlyWhole('is stored in another form by git')
   const old = how === 'stage' ? before : after
   const now = how === 'stage' ? take(before, ready, forwards) : take(after, before, backwards)
   if (old === now) return yield* new Rejected({ message: 'There is nothing to take here.' })
