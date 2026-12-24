@@ -1,6 +1,6 @@
 import { Cause, Clock, Context, Effect, Layer, Option, Schedule, Schema, type Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { isActive, type ThreadId } from '../shared/domain.ts'
+import { isActive, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp } from '../shared/followUp.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { Threads } from './Threads.ts'
@@ -10,6 +10,10 @@ const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSty
 
 /** Later than this its moment has passed, and an agent that starts by itself would be a surprise. */
 const LATE = 12 * 3_600_000
+
+/** Sending would drop a “Continue at …”, so that goes first. One that hasn’t gone a minute after its time won’t. */
+const isFree = ({ queue: [next], state }: Thread, now: number) =>
+  !isActive(state) && (next?.at === undefined || next.at + 60_000 < now)
 
 /** Sends a message to a chat at a set moment, for as long as the app runs. A chat has at most one. */
 export class FollowUps extends Context.Service<
@@ -55,13 +59,12 @@ export class FollowUps extends Context.Service<
         for (const followUp of SubscriptionRef.getUnsafe(all)) {
           const { at, text, threadId } = followUp
           if (at > now) continue
-          // Waits for its turn to end, as another permission needs that too.
-          const { archived, state } = yield* threads.findThread(threadId)
-          if (isActive(state)) continue
+          const thread = yield* threads.findThread(threadId)
+          if (!isFree(thread, now)) continue
           // First, so that one that can't be sent doesn't try again every time.
           yield* remove(threadId)
           // Nobody looks in the archive.
-          if (archived) yield* threads.archive(threadId, false)
+          if (thread.archived) yield* threads.archive(threadId, false)
           if (now - at > LATE) {
             const why = `This follow-up was not sent, as the app wasn’t running at ${moment.format(at)}.`
             yield* threads.tell(threadId, `${why}\n\n${text}`)

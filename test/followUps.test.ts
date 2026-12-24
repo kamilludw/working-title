@@ -5,6 +5,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
+import { Continuations } from '../src/backend/Continuations.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
@@ -14,11 +15,12 @@ import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import type { ThreadId, ThreadState } from '../src/shared/domain.ts'
+import { GO_ON } from '../src/shared/limits.ts'
 
 const at = (text: string) => new Date(text).getTime()
 
 const layerOn = (dir: string) =>
-  FollowUps.layer.pipe(
+  Layer.merge(Continuations, FollowUps.layer).pipe(
     Layer.provideMerge(Threads.layer),
     Layer.provide(Accounts.layer(join(dir, 'accounts'))),
     Layer.provide(fakeDriver.layer),
@@ -170,6 +172,40 @@ describe('FollowUps', () => {
         const { permission, unread } = yield* threads.findThread(full)
         assert.strictEqual(permission, 'full')
         assert.isNumber(unread)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('let “Continue at …” go first', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const now = Date.now()
+      yield* TestClock.setTime(now)
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id, projectId } = yield* chat(dir)
+        const { id: archived } = yield* threads.createThread(projectId)
+        for (const thread of [id, archived]) {
+          yield* threads.sendTurn(thread, 'limit 3600')
+          yield* until(thread, 'Failed')
+          yield* threads.continueAfterLimit(thread)
+        }
+        const [next] = (yield* threads.findThread(id)).queue
+        if (next?.at === undefined) return assert.fail('nothing goes on')
+        yield* followUps.save({ threadId: id, text: 'and now?', at: now + 1_800_000 })
+        yield* followUps.save({ threadId: archived, text: 'and here?', at: next.at })
+        yield* threads.archive(archived, true)
+        yield* TestClock.setTime(next.at - 1_000)
+        assert.lengthOf((yield* threads.findThread(id)).queue, 1)
+        assert.deepStrictEqual(yield* waiting, ['and now?', 'and here?'])
+        yield* TestClock.adjust('10 seconds')
+        yield* until(id, 'Idle')
+        yield* TestClock.adjust('30 seconds')
+        assert.deepStrictEqual((yield* said(id)).slice(-2), [GO_ON.text, 'and now?'])
+        // Nothing goes on by itself in the archive.
+        assert.deepStrictEqual(yield* waiting, ['and here?'])
+        yield* TestClock.adjust('1 minute')
+        assert.strictEqual((yield* said(archived)).at(-1), 'and here?')
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )
