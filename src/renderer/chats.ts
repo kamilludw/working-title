@@ -1,4 +1,4 @@
-import type { Project, ProjectId, Thread, ThreadId } from '../shared/domain.ts'
+import { type Project, type ProjectId, SCRATCH, type Thread, type ThreadId } from '../shared/domain.ts'
 
 /** A project as the sidebar shows it. */
 export interface Group {
@@ -13,6 +13,12 @@ export interface Group {
 /** With fewer chats, looking is faster than typing. */
 export const needsFilter = (threads: ReadonlyArray<Thread>) => threads.filter(({ archived }) => !archived).length > 15
 
+/** Those of the user, and then Scratch, once there is a chat in it. */
+export const shownProjects = (projects: ReadonlyArray<Project>, threads: ReadonlyArray<Thread>) => [
+  ...projects.filter(({ id }) => id !== SCRATCH),
+  ...projects.filter(({ id }) => id === SCRATCH && threads.some(({ projectId }) => projectId === SCRATCH)),
+]
+
 /** A filter shows what it finds, also in projects that are closed, and nothing else. */
 export const arrange = (
   { projects, threads }: { readonly projects: ReadonlyArray<Project>; readonly threads: ReadonlyArray<Thread> },
@@ -25,7 +31,7 @@ export const arrange = (
   const wanted = view.filter.trim().toLowerCase()
   const isFiltered = wanted !== '' && needsFilter(threads)
   const found = isFiltered ? threads.filter(({ title }) => title.toLowerCase().includes(wanted)) : threads
-  const groups = projects.map((project) => {
+  const groups = shownProjects(projects, threads).map((project) => {
     const own = found.filter(({ projectId }) => projectId === project.id)
     const active = own.filter(({ archived }) => !archived)
     return {

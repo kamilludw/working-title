@@ -2,7 +2,7 @@ import { useAtomValue } from '@effect/atom-react'
 import { Cause } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type ReactNode, useRef, useState } from 'react'
-import { type Account, accountLabel, type Project, type Thread, UNSET } from '../shared/domain.ts'
+import { type Account, accountLabel, type Project, SCRATCH, type Thread, UNSET } from '../shared/domain.ts'
 import { catalogsAtom, projectContextAtom } from './backend.ts'
 import { IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -64,7 +64,9 @@ export const ProjectView = (props: {
         ) : (
           <>
             <h1 className="truncate font-semibold">{project.name}</h1>
-            <IconButton ref={pencil} icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
+            {project.id !== SCRATCH && (
+              <IconButton ref={pencil} icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
+            )}
           </>
         )}
         <PanelButtons />

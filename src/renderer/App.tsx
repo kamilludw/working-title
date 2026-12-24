@@ -2,13 +2,22 @@ import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useRef, useState } from 'react'
-import { type ItemId, isActive, type Project, type ProjectId, type ThreadId, type Workspace } from '../shared/domain.ts'
+import {
+  type ItemId,
+  isActive,
+  type Project,
+  type ProjectId,
+  SCRATCH,
+  type ThreadId,
+  type Workspace,
+} from '../shared/domain.ts'
+import { BackendStopped } from './BackendStopped.tsx'
 import { workspaceAtom } from './backend.ts'
 import { ChatSearch } from './ChatSearch.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
 import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
-import { inOrder, neighbour, nextNeeding } from './chats.ts'
+import { inOrder, neighbour, nextNeeding, shownProjects } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { ExportChat, exportedAtom } from './ExportChat.tsx'
 import { QuickOpen } from './files/QuickOpen.tsx'
@@ -40,6 +49,7 @@ import {
   wideAtom,
 } from './ui.ts'
 import { useLooking } from './useLooking.ts'
+import { Welcome } from './Welcome.tsx'
 
 export const App = () => {
   const workspace = useAtomValue(workspaceAtom)
@@ -68,6 +78,9 @@ export const App = () => {
   useEffect(() => {
     trail.current = visit(trail.current, opened)
   }, [opened])
+
+  const [stopped, setStopped] = useState(false)
+  useEffect(() => window.bridge.onBackendStopped(() => setStopped(true)), [])
 
   // Whatever section is open already is fine.
   useEffect(() => window.bridge.onOpenSettings(() => setSettings((section) => section ?? 'codex')), [])
@@ -119,9 +132,10 @@ export const App = () => {
       await call((client) => client('AddProject', { path }).pipe(Effect.tap(({ id }) => Effect.sync(() => show(id)))))
     })
   }, [known])
-  const createThread = (projectId: ProjectId) =>
+  /** Null for one without a project. */
+  const createThread = (projectId: ProjectId | null) =>
     call((client) =>
-      client('CreateThread', { projectId }).pipe(
+      (projectId === null ? client('CreateScratchChat', undefined) : client('CreateThread', { projectId })).pipe(
         Effect.tap((created) =>
           Effect.sync(() => {
             setSettings(null)
@@ -151,7 +165,9 @@ export const App = () => {
   }
   /** What is behind a dialog doesn't change. */
   const isUncovered = () => document.querySelector('dialog[open]') === null
-  const anyProject = openedProject ?? (AsyncResult.isSuccess(workspace) ? workspace.value.projects[0] : undefined)
+  /** Tickets need a repo. */
+  const ticketed = AsyncResult.isSuccess(workspace) ? workspace.value.projects.filter(({ id }) => id !== SCRATCH) : []
+  const anyProject = ticketed.find(({ id }) => id === openedProject?.id) ?? ticketed[0]
 
   useShortcuts()
   useAppCommands([
@@ -169,6 +185,7 @@ export const App = () => {
     ...(place
       ? [{ id: 'new-thread', title: 'New chat', keys: '⌘N', run: () => void createThread(place.projectId) }]
       : []),
+    { id: 'new-scratch', title: 'New scratch chat', run: () => void createThread(null) },
     ...(anyProject
       ? [{ id: 'tickets', title: 'Start from a ticket', keys: '⌘⇧N', run: () => showPalette('tickets') }]
       : []),
@@ -217,12 +234,12 @@ export const App = () => {
       : []),
   ])
 
-  if (AsyncResult.isFailure(workspace))
-    return <p className="p-10 text-bad">Lost the connection to the background process. Restart the app.</p>
+  if (stopped || AsyncResult.isFailure(workspace)) return <BackendStopped />
   if (!AsyncResult.isSuccess(workspace)) return null
   const { accounts, grants, projects, threads }: Workspace = workspace.value
   const thread = threads.find(({ id }) => id === opened)
   const project = projects.find(({ id }) => id === opened)
+  const isFirstRun = shownProjects(projects, threads).length === 0 && !thread && !project
   const toExport = threads.find(({ id }) => id === exported)
 
   const deleteProject = async ({ id, name, path }: Project) =>
@@ -235,7 +252,7 @@ export const App = () => {
   const openFolder = async ({ path }: Project) => setError(await window.bridge.openFolder(path))
 
   return (
-    <div className="flex h-full" data-bare={!sidebar && settings === null}>
+    <div className="flex h-full" data-bare={(!sidebar || isFirstRun) && settings === null}>
       {accounts.map((account) => (
         <UsageRefresh
           key={account.id}
@@ -246,14 +263,15 @@ export const App = () => {
       {settings !== null ? (
         <SettingsSidebar section={settings} onSelect={setSettings} onBack={() => setSettings(null)} />
       ) : (
-        sidebar && (
+        sidebar &&
+        !isFirstRun && (
           <Sidebar
             accounts={accounts}
             threads={threads}
             selected={opened}
             onSelect={setOpened}
             onSelectProject={setOpened}
-            overview={projects.length === 0 ? null : { selected: !thread && !project, onSelect: showOverview }}
+            overview={{ selected: !thread && !project, onSelect: showOverview }}
             onOpenSettings={(account) => setSettings(account?.provider ?? 'codex')}
             onAddProject={addProject}
             onCreateThread={createThread}
@@ -289,8 +307,13 @@ export const App = () => {
                 onOpenFolder={() => openFolder(project)}
                 onDisallow={(rule) => void call((client) => client('DisallowCommand', { projectId: project.id, rule }))}
               />
-            ) : projects.length === 0 ? (
-              <div className="drag grid flex-1 place-items-center text-muted">Add a project folder to start.</div>
+            ) : isFirstRun ? (
+              <Welcome
+                accounts={accounts}
+                onAddProject={addProject}
+                onNewScratchChat={() => createThread(null)}
+                onOpenSettings={() => setSettings('codex')}
+              />
             ) : (
               <Overview
                 projects={projects}
@@ -333,7 +356,7 @@ export const App = () => {
       {ticketing && anyProject && (
         <StartTickets
           project={anyProject}
-          projects={projects}
+          projects={ticketed}
           accounts={accounts}
           threads={threads}
           onOpen={openThread}

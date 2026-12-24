@@ -1,0 +1,161 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, type Hearthside, test } from './harness.ts'
+
+type Shared = { shortcuts: Record<string, () => void>; takenShortcuts: Array<string> }
+
+const command = async ({ page }: Hearthside, name: string) => {
+  await page.keyboard.press('Meta+k')
+  await page.getByRole('combobox', { name: 'Commands and chats' }).fill(name)
+  await page.getByRole('option', { name }).first().click()
+}
+const openSettings = async ({ page }: Hearthside, section: string) => {
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: section }).click()
+}
+/** Presses the shortcut, as any app would. */
+const press = ({ app }: Hearthside, keys: string) =>
+  app.evaluate((_, keys) => (globalThis as unknown as Shared).shortcuts[keys]?.(), keys)
+const registered = ({ app }: Hearthside) => app.evaluate(() => Object.keys((globalThis as unknown as Shared).shortcuts))
+const quickPage = async ({ app }: Hearthside) => {
+  await expect.poll(() => app.windows().filter((it) => it.url().endsWith('quick.html')).length).toBe(1)
+  const found = app.windows().find((it) => it.url().endsWith('quick.html'))
+  if (!found) throw new Error('no window')
+  return found
+}
+const isQuickShown = ({ app }: Hearthside) =>
+  app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().some((it) => it.webContents.getURL().endsWith('quick.html') && it.isVisible()),
+  )
+const killBackend = ({ app }: Hearthside) =>
+  app.evaluate(({ app }) => {
+    const backend = app.getAppMetrics().find(({ name }) => name === 'Hearthside backend')
+    if (backend) process.kill(backend.pid, 'SIGKILL')
+  })
+
+test('scratch chats belong to no project', async ({ hearthside }) => {
+  const { page } = hearthside
+  await expect(hearthside.sidebar()).not.toContainText('Scratch')
+  await command(hearthside, 'New scratch chat')
+  await hearthside.send('what is a monad')
+  await expect(hearthside.transcript()).toContainText('Echo: what is a monad')
+  await expect(hearthside.sidebar()).toContainText('Scratch')
+  await expect(page.getByRole('button', { name: 'Delete Scratch' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Rename Scratch' })).toHaveCount(0)
+
+  // The panels work in its folder, which is no repository.
+  await hearthside.panel('Changes')
+  await expect(page.getByText('Not a git repository')).toBeVisible()
+  await hearthside.panel('Changes')
+  await hearthside.panel('Files')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await hearthside.panel('Files')
+  await hearthside.panel('Terminal')
+  await expect(page.getByRole('region', { name: 'Terminal' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  await hearthside.restart()
+  await expect(hearthside.sidebar()).toContainText('Scratch')
+})
+
+test('ask from any app', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  expect(await registered(hearthside)).toEqual([])
+  await openSettings(hearthside, 'General')
+  await app.evaluate(() => {
+    ;(globalThis as unknown as Shared).takenShortcuts = ['Alt+Space']
+  })
+  const choices = page.getByRole('group', { name: 'Quick ask' })
+  await choices.getByText('⌥Space', { exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText('macOS or another app uses ⌥Space already. Choose another one.')
+  await choices.getByText('⌥⇧Space', { exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(await registered(hearthside)).toEqual(['Alt+Shift+Space'])
+  await expect(page.getByRole('switch', { name: 'Open at login' })).toBeDisabled()
+
+  await press(hearthside, 'Alt+Shift+Space')
+  const quick = await quickPage(hearthside)
+  const box = quick.getByLabel('Message')
+  await box.fill('half a thought')
+  await box.press('Escape')
+  await expect.poll(() => isQuickShown(hearthside)).toBe(false)
+  await press(hearthside, 'Alt+Shift+Space')
+  await expect.poll(() => isQuickShown(hearthside)).toBe(true)
+  await expect(box).toHaveValue('half a thought')
+
+  // In the background.
+  await quick.getByLabel('Project').selectOption('shop')
+  await box.fill('first question')
+  await box.press('Enter')
+  await expect.poll(() => isQuickShown(hearthside)).toBe(false)
+  await expect(page.getByRole('region', { name: 'General' })).toBeVisible()
+
+  // And in the main window.
+  await press(hearthside, 'Alt+Shift+Space')
+  await expect(box).toHaveValue('')
+  await expect(quick.getByLabel('Project').locator('option:checked')).toHaveText('shop')
+  await quick.getByLabel('Project').selectOption('Scratch')
+  await box.fill('second question')
+  await box.press('Meta+Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: second question')
+  await expect.poll(() => isQuickShown(hearthside)).toBe(false)
+  await expect(hearthside.sidebar()).toContainText('first question')
+
+  // It has the same walls as the main window.
+  expect(await quick.evaluate(() => typeof (globalThis as Record<string, unknown>).require)).toBe('undefined')
+
+  await hearthside.restart()
+  await expect.poll(() => registered(hearthside)).toEqual(['Alt+Shift+Space'])
+})
+
+test('health says what is there, and nothing private', async ({ hearthside }) => {
+  const { app, home, page } = hearthside
+  await openSettings(hearthside, 'Health')
+  const health = page.getByRole('region', { name: 'Health' })
+  await expect(health).toContainText('Electron')
+  await expect(health).toContainText('Database')
+  await app.evaluate(({ shell }) => {
+    shell.showItemInFolder = (path) => {
+      ;(globalThis as Record<string, unknown>).shown = path
+    }
+  })
+  await health.getByRole('button', { name: 'Show log in Finder' }).click()
+  const log = join(home, 'data/logs/backend.log')
+  await expect.poll(() => app.evaluate(() => (globalThis as Record<string, unknown>).shown)).toBe(log)
+  // The clipboard belongs to whoever uses this computer.
+  await app.evaluate(({ clipboard }) => {
+    clipboard.writeText = async (text: string) => {
+      ;(globalThis as Record<string, unknown>).copied = text
+    }
+  })
+  await health.getByRole('button', { name: 'Copy report' }).click()
+  await expect(health.getByRole('button', { name: 'Copied' })).toBeVisible()
+  const report = String(await app.evaluate(() => (globalThis as Record<string, unknown>).copied))
+  expect(report).toMatch(/^Hearthside: /)
+  for (const word of [home, 'shop', 'test@example.com']) expect(report).not.toContain(word)
+})
+
+test('say so when the background process stops, and restart it', async ({ hearthside }) => {
+  const { home, page } = hearthside
+  await hearthside.send('a secret question')
+  await expect(hearthside.transcript()).toContainText('Echo: a secret question')
+  await killBackend(hearthside)
+  await expect(page.getByRole('alert')).toContainText('background process stopped')
+  await page.getByRole('button', { name: 'Restart' }).click()
+  await expect(hearthside.sidebar()).toContainText('a secret question')
+  const log = readFileSync(join(home, 'data/logs/backend.log'), 'utf8')
+  expect(log).toMatch(/started .*\n.* stopped with code .*\n.* started /)
+  expect(log).not.toContain('secret question')
+})
+
+test('start by itself again while nobody looks', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
+  const pid = () =>
+    app.evaluate(({ app }) => app.getAppMetrics().find(({ name }) => name === 'Hearthside backend')?.pid ?? null)
+  const before = await pid()
+  await killBackend(hearthside)
+  await expect.poll(async () => ![before, null].includes(await pid())).toBe(true)
+  await app.evaluate(({ app }) => void app.emit('activate'))
+  await expect(page.getByRole('navigation')).toContainText('shop')
+})

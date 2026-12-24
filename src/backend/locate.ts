@@ -33,7 +33,7 @@ export const compareVersions = (a: string, b: string): number => {
   return 0
 }
 
-interface Cli {
+export interface Cli {
   readonly name: string
   readonly command: string
   readonly minimum: string
@@ -70,17 +70,22 @@ export const CLAUDE: Cli = {
   install: 'Install Claude Code or the Claude desktop app',
 }
 
-/** First copy that is new enough: the login shell's `PATH`, then the desktop app. */
-export const locate = Effect.fn('locate')(function* (cli: Cli, env: Env) {
+interface Copy {
+  readonly path: string
+  readonly version: string
+}
+
+/** The first copy that is new enough: on the login shell's `PATH`, then in the desktop app. And those that aren't. */
+export const lookFor = Effect.fn('lookFor')(function* (cli: Cli, env: Env) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const onPath = (env.PATH ?? '')
     .split(delimiter)
     .filter(Boolean)
     .map((dir) => join(dir, cli.command))
-  const tooOld: Array<string> = []
-  for (const candidate of new Set([...onPath, ...(yield* Effect.promise(() => cli.bundled(env)))])) {
+  const tooOld: Array<Copy> = []
+  for (const path of new Set([...onPath, ...(yield* Effect.promise(() => cli.bundled(env)))])) {
     const executable = yield* Effect.promise(() =>
-      access(candidate, constants.X_OK).then(
+      access(path, constants.X_OK).then(
         () => true,
         () => false,
       ),
@@ -88,7 +93,7 @@ export const locate = Effect.fn('locate')(function* (cli: Cli, env: Env) {
     if (!executable) continue
     const output = yield* spawner
       .string(
-        ChildProcess.make(candidate, ['--version'], {
+        ChildProcess.make(path, ['--version'], {
           env: agentEnv(env, []),
           stderr: 'ignore',
           forceKillAfter: '1 second',
@@ -100,13 +105,20 @@ export const locate = Effect.fn('locate')(function* (cli: Cli, env: Env) {
       )
     const version = parseVersion(output)
     if (version === null) continue
-    if (compareVersions(version, cli.minimum) >= 0) return candidate
-    tooOld.push(`${candidate} is ${version}`)
+    if (compareVersions(version, cli.minimum) >= 0) return { found: { path, version } satisfies Copy, tooOld }
+    tooOld.push({ path, version })
   }
+  return { found: null, tooOld }
+})
+
+/** The path of the copy to run. */
+export const locate = Effect.fn('locate')(function* (cli: Cli, env: Env) {
+  const { found, tooOld } = yield* lookFor(cli, env)
+  if (found) return found.path
   return yield* new ProviderError({
     message:
       tooOld.length > 0
-        ? `${cli.name} is too old: ${tooOld.join(', ')}. Version ${cli.minimum} or newer is needed.`
+        ? `${cli.name} is too old: ${tooOld.map(({ path, version }) => `${path} is ${version}`).join(', ')}. Version ${cli.minimum} or newer is needed.`
         : `${cli.name} was not found. ${cli.install}, then try again.`,
   })
 })

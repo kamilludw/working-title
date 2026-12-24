@@ -140,6 +140,8 @@ export const Project = Schema.Struct({
   allowed: Schema.Array(Schema.String),
 })
 export type Project = typeof Project.Type
+/** The project of the chats that belong to none. The app made its folder, so it can't be renamed or deleted. */
+export const SCRATCH = ProjectId.make('scratch')
 
 /** Runs when a message starts with `/name`. */
 export const Skill = Schema.Struct({ name: Schema.String, description: Schema.String })

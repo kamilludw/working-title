@@ -1,10 +1,11 @@
 import { join } from 'node:path'
 import { BrowserWorkerRunner } from '@effect/platform-browser'
 import { NodeServices } from '@effect/platform-node'
-import { Effect, Layer, ManagedRuntime } from 'effect'
+import { Effect, Layer, Logger, ManagedRuntime } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { RpcServer } from 'effect/rpc'
 import type { MessagePortMain } from 'electron'
+import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { BackendRpc } from '../shared/rpc.ts'
 import { Accounts } from './Accounts.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
@@ -26,21 +27,34 @@ import { Watcher } from './files/Watcher.ts'
 import { gitHandlers } from './git/handlers.ts'
 import { historyHandlers } from './git/historyHandlers.ts'
 import { gitHubHandlers } from './github/handlers.ts'
+import { healthHandlers } from './health.ts'
 import { Images } from './Images.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { languageHandlers } from './language/handlers.ts'
+import { describeError, makeLogger } from './log.ts'
 import { Memory } from './Memory.ts'
 import { overviewHandlers } from './overview/handlers.ts'
 import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
 import { Schedules } from './Schedules.ts'
 import { Store } from './Store.ts'
+import { scratchHandlers } from './scratch.ts'
 import { startHandlers } from './start/handlers.ts'
 import { Threads } from './Threads.ts'
 import { terminalHandlers } from './terminal/terminals.ts'
 import { usageHandlers } from './usageHandlers.ts'
 import { Watch } from './Watch.ts'
 import { worktreeHandlers } from './worktrees/handlers.ts'
+
+const [dataDir, driver] = process.argv.slice(2)
+if (!dataDir) throw new Error('missing data directory')
+const log = (text: string) => appendToLog(logFileIn(dataDir), text)
+// Node would only print it, where nobody looks in the packaged app.
+process.on('uncaughtException', (error) => {
+  console.error(error)
+  log(`uncaught ${describeError(error)}`)
+  process.exit(1)
+})
 
 /** Electron's Node-side port has the web `MessagePort`'s behaviour but an EventEmitter's interface. */
 const toWebPort = (port: MessagePortMain) => {
@@ -71,6 +85,7 @@ const handlers = BackendRpc.toLayer(
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const worktrees = yield* worktreeHandlers
     const nameChat = yield* makeNamer
+    const terminals = yield* terminalHandlers
     return {
       ...(yield* contextHandlers),
       WatchSchedules: () => schedules.all,
@@ -85,7 +100,7 @@ const handlers = BackendRpc.toLayer(
       ...(yield* attentionHandlers),
       ...(yield* usageHandlers),
       ...(yield* gitHubHandlers),
-      ...(yield* terminalHandlers),
+      ...terminals,
       ...(yield* overviewHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
@@ -129,12 +144,11 @@ const handlers = BackendRpc.toLayer(
       ...worktrees,
       ...(yield* draftHandlers),
       ...(yield* startHandlers(worktrees.CreateWorktree)),
+      ...(yield* scratchHandlers(join(dataDir, 'scratch'))),
+      ...(yield* healthHandlers(dataDir, terminals.WatchTerminals())),
     }
   }),
 )
-
-const [dataDir, driver] = process.argv.slice(2)
-if (!dataDir) throw new Error('missing data directory')
 
 const DriverLive =
   driver === 'fake'
@@ -166,6 +180,7 @@ const runtime = ManagedRuntime.make(
     Layer.provide(EnvLive),
     Layer.provide(NodeServices.layer),
     Layer.provide(Store.layer(join(dataDir, 'data.db'))),
+    Layer.provideMerge(Logger.layer([Logger.defaultLogger, makeLogger(log)])),
   ),
 )
 
@@ -174,6 +189,7 @@ let stopping = false
 runtime.runPromise(Effect.void).catch((error) => {
   if (stopping) return
   console.error(error)
+  log(`could not start: ${describeError(error)}`)
   process.exit(1)
 })
 
