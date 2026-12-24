@@ -58,6 +58,8 @@ export const WorktreeState = Schema.Struct({
   behind: Schema.NullOr(Schema.Number),
   /** Whether the default branch has the work of its branch, also when that was squashed. */
   merged: Schema.Boolean,
+  /** Commits that no server is known to have, 0 once merged. Null without a server. */
+  unpushed: Schema.NullOr(Schema.Number),
   /** When its last commit was made, in milliseconds. */
   committedAt: Schema.NullOr(Schema.Number),
 })

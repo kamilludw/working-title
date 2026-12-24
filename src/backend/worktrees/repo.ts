@@ -184,6 +184,11 @@ const countSubmodules = Effect.fnUntraced(function* (path: string) {
   return said.split('\n').filter((line) => line !== '').length
 })
 
+const countUnpushed = Effect.fnUntraced(function* (cwd: string, commit: string) {
+  const count = Number(yield* git(['rev-list', '--count', commit, '--not', '--remotes'], { cwd }))
+  return count === 0 || (yield* git(['remote'], { cwd })) !== '' ? count : null
+})
+
 /** `cwd` is another folder of the repo, as this one may be gone. */
 export const inspect = Effect.fnUntraced(function* (
   cwd: string,
@@ -210,13 +215,16 @@ export const inspect = Effect.fnUntraced(function* (
       : Number(yield* git(['rev-list', '--count', commit, '--not', '--branches', '--tags', '--remotes'], { cwd }))
   const repositories = nested + (gone ? 0 : yield* countSubmodules(path))
   const loss = { files, commits, repositories }
-  if (empty) return { loss, ahead: null, behind: null, merged: false, committedAt: null } satisfies WorktreeState
+  const none = { loss, ahead: null, behind: null, merged: false }
+  if (empty) return { ...none, unpushed: 0, committedAt: null } satisfies WorktreeState
   const committedAt = Number(yield* git(['log', '-1', '--format=%ct', commit, '--'], { cwd })) * 1000
-  if (base === null) return { loss, ahead: null, behind: null, merged: false, committedAt } satisfies WorktreeState
+  if (base === null)
+    return { ...none, unpushed: yield* countUnpushed(cwd, commit), committedAt } satisfies WorktreeState
   const counts = yield* git(['rev-list', '--left-right', '--count', `${base}...${commit}`, '--'], { cwd })
   const [behind = 0, ahead = 0] = counts.trim().split('\t').map(Number)
   const merged = yield* isMerged(cwd, worktree, base, ahead, onGitHub)
-  return { loss, ahead, behind, merged, committedAt } satisfies WorktreeState
+  const unpushed = merged ? 0 : yield* countUnpushed(cwd, commit)
+  return { loss, ahead, behind, merged, unpushed, committedAt } satisfies WorktreeState
 })
 
 export const measure = Effect.fnUntraced(function* (path: string) {

@@ -50,18 +50,25 @@ const Size = (props: { readonly projectId: ProjectId; readonly path: string }) =
   return <span>{AsyncResult.isSuccess(size) ? sizeOf(size.value) : '?'}</span>
 }
 
+/** Whether this Mac has work of it that no server has. */
+const isOnlyHere = (state: WorktreeState | null | undefined) => !!state && (!isLossless(state.loss) || !!state.unpushed)
 const isLossless = ({ commits, files, repositories }: Loss) => commits + files + repositories === 0
 
 const Facts = ({ gone, state }: { readonly gone: boolean; readonly state: WorktreeState | null | undefined }) => {
   if (state === undefined) return <span>…</span>
   if (state === null) return <span className="text-warn">can’t be read</span>
-  const { ahead, behind, loss, merged } = state
+  const { ahead, behind, loss, merged, unpushed } = state
   return (
     <>
       {gone && <span className="text-warn">folder gone</span>}
       {loss.files > 0 && <span className="text-warn">{loss.files} changed</span>}
       {loss.commits > 0 && <span className="text-warn">{count(loss.commits, 'loose commit')}</span>}
       {loss.repositories > 0 && <span className="text-warn">{count(loss.repositories, 'repo')} inside</span>}
+      {!!unpushed && (
+        <span className="text-warn" title={`${count(unpushed, 'commit')} on no server`}>
+          {unpushed} not pushed
+        </span>
+      )}
       {merged ? (
         <span className="text-accent">merged</span>
       ) : (
@@ -91,6 +98,7 @@ export const WorktreeList = ({
   const setOpened = useAtomSet(openedAtom)
   const setError = useAtomSet(errorAtom)
   const [all, setAll] = useState(false)
+  const [onlyHere, setOnlyHere] = useState(false)
   const [sizes, setSizes] = useState(false)
   /** The paths that are ticked, while cleaning up. */
   const [ticked, setTicked] = useState<ReadonlySet<string> | null>(null)
@@ -150,7 +158,11 @@ export const WorktreeList = ({
     else next.delete(path)
     setTicked(next)
   }
-  const shown = all || ticked ? worktrees : worktrees.slice(0, FEW)
+  const here = worktrees
+    .filter(({ path }) => isOnlyHere(states.get(path)))
+    .toSorted((a, b) => (states.get(a.path)?.committedAt ?? 0) - (states.get(b.path)?.committedAt ?? 0))
+  const listed = onlyHere && !ticked ? here : worktrees
+  const shown = all || ticked || onlyHere ? listed : listed.slice(0, FEW)
   return (
     <div className="space-y-2">
       <div className="flex gap-4">
@@ -174,6 +186,18 @@ export const WorktreeList = ({
             <button type="button" className={LINK} aria-pressed={sizes} onClick={() => setSizes(!sizes)}>
               {sizes ? 'Hide sizes' : 'Show sizes'}
             </button>
+            {(here.length > 0 || onlyHere) && (
+              <button
+                type="button"
+                disabled={looking}
+                className={`${LINK} aria-pressed:text-text`}
+                aria-pressed={onlyHere}
+                title="Changes and commits that no server has, the oldest first"
+                onClick={() => setOnlyHere(!onlyHere)}
+              >
+                Only here ({here.length})
+              </button>
+            )}
             {worktrees.length > 1 && (
               <button
                 type="button"
@@ -258,7 +282,7 @@ export const WorktreeList = ({
           )
         })}
       </ul>
-      {shown.length < worktrees.length && (
+      {shown.length < listed.length && (
         <button type="button" className={LINK} onClick={() => setAll(true)}>
           Show all {worktrees.length}
         </button>

@@ -218,6 +218,29 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('counts the commits that no server has, unless they are merged or there is no server', () =>
+    Effect.gen(function* () {
+      const { add, commit, git, shop, stateOf, tools } = yield* setup
+      yield* Effect.gen(function* () {
+        const [never, pushed, squashed] = yield* Effect.forEach(['never', 'pushed', 'squashed'], add)
+        if (!never || !pushed || !squashed) return
+        for (const folder of [never, pushed, squashed]) commit(folder, { [`${folder.at(-1)}.txt`]: '1' })
+        git(pushed, 'push', '-q', 'origin', 'pushed')
+        git(shop, 'merge', '-q', '--squash', 'squashed')
+        git(shop, 'commit', '-qm', 'Squashed')
+        git(shop, 'push', '-q', 'origin', 'main')
+        const unpushed = (path: string) => Effect.map(stateOf(path), (state) => state.unpushed)
+        assert.strictEqual(yield* unpushed(never), 1)
+        assert.strictEqual(yield* unpushed(pushed), 0)
+        assert.strictEqual(yield* unpushed(squashed), 0)
+        commit(pushed, { 'more.txt': '1' })
+        assert.strictEqual(yield* unpushed(pushed), 1)
+        git(shop, 'remote', 'remove', 'origin')
+        assert.isNull(yield* unpushed(never))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('knows what would be lost, and refuses to lose it unasked', () =>
     Effect.gen(function* () {
       const { add, commit, git, shop, stateOf, tools, write } = yield* setup

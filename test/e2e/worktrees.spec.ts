@@ -219,6 +219,31 @@ test('close the terminals of a worktree that is removed', async ({ hearthside })
   await expect(page.getByRole('alert')).toBeHidden()
 })
 
+test('find the work that is only on this Mac', async ({ hearthside }) => {
+  const { home, page } = hearthside
+  hearthside.git('init', '-q', '--bare', join(home, 'remote.git'))
+  hearthside.git('remote', 'add', 'origin', join(home, 'remote.git'))
+  hearthside.git('push', '-q', 'origin', 'main')
+  hearthside.git('worktree', 'add', '-q', '-b', 'forgotten', '../shop-forgotten')
+  commit(sibling(hearthside, 'shop-forgotten'), 'work.txt')
+  // What was used last comes first, by a clock that may be as slow as a second.
+  await page.waitForTimeout(1_100)
+  for (let i = 1; i <= 11; i++) hearthside.git('worktree', 'add', '-q', '-b', `new${i}`, `../shop-new${i}`)
+  await openProject(hearthside)
+  const list = page
+    .getByRole('main')
+    .getByRole('listitem')
+    .filter({ hasText: /^(main|new|forgotten)/ })
+  await expect(list).toHaveCount(10)
+  await expect(list.filter({ hasText: 'forgotten' })).toHaveCount(0)
+  const onlyHere = page.getByRole('button', { name: 'Only here (1)' })
+  await onlyHere.click()
+  await expect(list).toHaveCount(1)
+  await expect(list).toContainText('forgotten1 not pushed')
+  await onlyHere.click()
+  await expect(list).toHaveCount(10)
+})
+
 test('ask GitHub what is merged, and stay out of folders without a repo', async ({ hearthside }) => {
   const { home } = hearthside
   await createWorktree(hearthside, 'shipped')
