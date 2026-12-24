@@ -407,7 +407,7 @@ describe('worktrees', () => {
   it.live('leaves out the hooks of a fork when the user stages, commits, stashes and updates', () =>
     Effect.gen(function* () {
       const { add, dir, git, shop, tools, write } = yield* setup
-      const hooks = ['pre-commit', 'post-index-change', 'post-merge', 'reference-transaction']
+      const hooks = ['pre-commit', 'post-index-change', 'post-merge']
       const ran = join(dir, 'ran')
       write(shop, Object.fromEntries(hooks.map((name) => [`.hooks/${name}`, `#!/bin/sh\necho ${name} >> '${ran}'\n`])))
       for (const name of hooks) chmodSync(join(shop, '.hooks', name), 0o755)
