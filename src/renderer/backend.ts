@@ -102,6 +102,9 @@ export const docAtom = Atom.family((doc: SharedDoc) =>
 export const memoryAtom = Atom.family((projectId: ProjectId) =>
   Backend.runtime.atom(Backend.use((client) => client('ListMemory', { projectId }))),
 )
+export const claudeNotesAtom = Atom.family((projectId: ProjectId) =>
+  Backend.runtime.atom(Backend.use((client) => client('CountClaudeNotes', { projectId }))),
+)
 export const mcpServersAtom = Backend.runtime.atom(Backend.use((client) => client('ListMcpServers', undefined)))
 export const sharedSkillsAtom = Backend.runtime.atom(Backend.use((client) => client('ListSharedSkills', undefined)))
 export const schedulesAtom = Backend.runtime.atom(

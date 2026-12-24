@@ -4,7 +4,7 @@ A minimal IDE for agentic dev, built with Electron, TypeScript and Effect. One w
 
 ## Run
 
-Status: early v1. Claude and Codex threads, macOS.
+Status: macOS, in daily development. Claude, Codex and local models.
 
 Needs Node 24, pnpm and a signed-in Claude or Codex (the CLI, or the Claude / ChatGPT desktop app).
 
@@ -27,25 +27,36 @@ Each thread has a permission, below the message box:
 
 Your own Claude settings can allow more. A new thread never starts with full access. Settings → Permissions → Memory lets agents change the shared memory without asking, in every thread.
 
-Type `/` for the installed skills of the thread's agent. When another thread changes the project's memory, the agent is told with your next message.
+## Use
 
-The bar next to it shows how full the agent's context is. Above "Add project" is each account's plan usage: the limit it will hit first. Click it for all limits. Click a project's name for its folder, agents, instructions, skills, MCP servers and memory.
+Every feature, and why it is there: [FEATURES.md](FEATURES.md). The main keys:
 
-Agent, model, effort, speed and Ultracode are set per thread too. A new thread copies the account, model, effort and permission of the newest one in its project, or anywhere if the project has none. Switching agent or account mid-thread gives the new one the earlier messages, but not what commands and tools returned. Closing the window (⌘W) leaves the app in the menu bar, where agents keep working; ⌘Q quits, ⌘, opens Settings. Right-click a thread or project, or use its pencil, to rename it, or type `/rename new name` in the thread; the folder keeps its name. The sidebar fits its longest name. Deleting a thread removes it from the app; Claude and Codex keep their own copy. A project is tied to the folder it was added with. Deleting it deletes its threads, never the folder.
+| Keys | |
+|---|---|
+| ⌘K | every command, chat and project |
+| ⌘P | open a file; `name:line`, `@symbol`, `#symbol` |
+| ⌘⇧F | search in files |
+| ⌘N, ⌘⇧N | new chat, new chat from a ticket |
+| ⌘⇧E, ⌘⇧G, ⌘⇧R, ⌘⇧B, ⌘J | files, changes, pull request, preview, terminal of the open chat |
+| ⌘⇧P | all pull requests that wait for you |
+| ⌘, | settings |
+| ⌘W, ⌘Q | close to the menu bar (agents keep working), quit |
 
-The first choice below the message box is where a chat works: the project folder, or a worktree next to it. Files listed in `.worktreeinclude` are copied to a new one, and the project page has a command to run in it. That page also lists all worktrees and cleans up merged ones, with `gh` if you have it.
+Good to know:
 
-Settings (the gear) → Providers: each agent can have a second account, say for work, which you sign in to there. It shares `~/.agents`, including memory, with your own account, but not your `~/.claude` or `~/.codex` settings, plugins and permission rules. Removing it signs it out and deletes its folder; your threads stay.
-
-Changes (⌘⇧G) shows what changed in the chat's folder, uncommitted or on the whole branch. Click a file for its diff. Click a line number, or select lines and press Enter, to comment; "Send to chat" puts all comments in the message box. Commit with ⌘Enter: what is staged, or everything when nothing is.
+- A project is tied to its folder. Deleting a chat or a project never deletes files; Claude and Codex keep their own copy of a conversation.
+- A chat works in the project folder or in a worktree next to it. Files listed in `.worktreeinclude` are copied to a new one.
+- Switching agent or account halfway gives the new one the earlier messages, not what commands and tools returned.
+- A second account (Settings → Providers) shares `~/.agents`, including memory, but not your `~/.claude` or `~/.codex` settings. Removing it signs it out and deletes its folder; your chats stay.
+- Pull requests need `gh`, signed in. Language servers are the project's own or the ones on your PATH.
 
 ## Goals
 
 - Drive the user's installed `claude` (Agent SDK) and `codex` (`codex app-server`) in the background, plus local models (Ollama / LM Studio), behind one adapter contract.
 - Projects → threads sidebar; streaming transcript; inline approvals.
-- Worktree per thread, per-turn diffs, undo via hidden git refs.
+- Worktree per thread when you want one, diffs, undo via hidden git refs.
 - Local SQLite. No account, no telemetry.
-- Small: measurable cold-start, idle-memory and LOC budgets.
+- Small.
 - Policy-clean auth: user signs in to each CLI; we never read, store or relay tokens.
 - Shared context: one set of instructions (AGENTS.md), skills, memory and MCP for Claude and Codex.
 
@@ -53,7 +64,7 @@ Changes (⌘⇧G) shows what changed in the chat's folder, uncommitted or on the
 
 - Mobile, web or remote clients; relays; cloud sandboxes.
 - Our own agent loop (v1).
-- Many providers, issue trackers, forges beyond `gh`.
+- Many providers, forges beyond `gh`. Tickets are only read: a GitHub issue's text with `gh`, others by their key.
 - Kanban, voice.
 
 ## Docs

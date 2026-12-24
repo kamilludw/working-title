@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
+import { bringClaudeMemory, claudeMemoryDir, missingClaudeNotes } from '../src/backend/context/claudeMemory.ts'
 import { addMcpServer, listMcpServers, removeMcpServer, words } from '../src/backend/context/mcpServers.ts'
 import { listMemory, listSharedSkills, readDoc, saveDoc } from '../src/backend/context/sharedDocs.ts'
 import { ProjectId } from '../src/shared/domain.ts'
@@ -67,6 +68,32 @@ describe('shared docs', () => {
       for (const file of ['../.agents/mcp.json', '../x.md', '.hidden.md', 'notes.txt'])
         yield* Effect.flip(readDoc({ _tag: 'Memory', projectId, file }, memory))
       yield* Effect.flip(readDoc({ _tag: 'Skill', name: '..' }, none))
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('bring in what Claude remembers, without touching what is there', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const from = claudeMemoryDir('/Users/me/my.repo')
+      assert.strictEqual(from, join(dir, '.claude/projects/-Users-me-my-repo/memory'))
+      const to = join(dir, 'shared')
+      const theirs = '.claude/projects/-Users-me-my-repo/memory'
+      mkdirSync(to)
+      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
+
+      write(`${theirs}/new.md`, 'new')
+      write(`${theirs}/same.md`, 'theirs')
+      write(`${theirs}/sub/deep.md`, 'deep')
+      write(`${theirs}/MEMORY.md`, '# Memory Index\n\n- [New](new.md) — hook\n- [Same](same.md) — theirs\n')
+      write('shared/same.md', 'ours')
+      write('shared/MEMORY.md', '- [Same](same.md) — ours')
+      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), ['new.md'])
+      yield* bringClaudeMemory(from, to)
+      assert.strictEqual(read('shared/new.md'), 'new')
+      assert.strictEqual(read('shared/same.md'), 'ours')
+      assert.strictEqual(read('shared/MEMORY.md'), '- [Same](same.md) — ours\n- [New](new.md) — hook\n')
+      assert.strictEqual(read(`${theirs}/new.md`), 'new')
+      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
     }).pipe(Effect.scoped),
   )
 

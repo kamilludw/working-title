@@ -3,7 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import type { ProjectId } from '../shared/domain.ts'
 import type { SharedDoc } from '../shared/rpc/context.ts'
-import { mcpServersAtom, memoryAtom, sharedSkillsAtom } from './backend.ts'
+import { claudeNotesAtom, mcpServersAtom, memoryAtom, sharedSkillsAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
 import { DocEditor } from './DocEditor.tsx'
 import { Icon, IconButton } from './Icon.tsx'
@@ -48,6 +48,25 @@ const same = (doc: SharedDoc) => {
 
 const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
 
+/** Offers the notes Claude took outside this app. */
+const ClaudeNotes = ({ onBrought, projectId }: { readonly onBrought: () => void; readonly projectId: ProjectId }) => {
+  const atom = claudeNotesAtom(projectId)
+  const count = AsyncResult.getOrElse(useAtomValue(atom), () => 0)
+  const refresh = useAtomRefresh(atom)
+  const call = useCall()
+  if (count === 0) return null
+  const bring = async () => {
+    await call((client) => client('BringClaudeNotes', { projectId }))
+    refresh()
+    onBrought()
+  }
+  return (
+    <button type="button" className="mt-1 rounded border border-line px-2 py-0.5 hover:bg-panel" onClick={bring}>
+      Copy {count} {count === 1 ? 'note' : 'notes'} from Claude’s own memory
+    </button>
+  )
+}
+
 /** What the agents remember about a project. */
 export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) => {
   const atom = memoryAtom(projectId)
@@ -55,21 +74,31 @@ export const MemoryNotes = ({ projectId }: { readonly projectId: ProjectId }) =>
   const refresh = useAtomRefresh(atom)
   if (AsyncResult.isFailure(notes)) return <p className="text-bad">{messageOf(notes.cause)}</p>
   if (!AsyncResult.isSuccess(notes)) return 'Loading…'
-  if (notes.value.length === 0) return 'None'
   const edit = (file: string) => (
     <DocEditor doc={same({ _tag: 'Memory', projectId, file })} label={file} onSaved={refresh} />
   )
+  const more = <ClaudeNotes projectId={projectId} onBrought={refresh} />
+  if (notes.value.length === 0)
+    return (
+      <>
+        <p>None</p>
+        {more}
+      </>
+    )
   return (
-    <ul>
-      {notes.value.map(({ changedAt, description, file, name }) => (
-        <Foldable key={file} title={name} detail={description} at={day.format(changedAt)}>
-          {() => edit(file)}
+    <>
+      <ul>
+        {notes.value.map(({ changedAt, description, file, name }) => (
+          <Foldable key={file} title={name} detail={description} at={day.format(changedAt)}>
+            {() => edit(file)}
+          </Foldable>
+        ))}
+        <Foldable title="Index" detail="What agents see first">
+          {() => edit('MEMORY.md')}
         </Foldable>
-      ))}
-      <Foldable title="Index" detail="What agents see first">
-        {() => edit('MEMORY.md')}
-      </Foldable>
-    </ul>
+      </ul>
+      {more}
+    </>
   )
 }
 

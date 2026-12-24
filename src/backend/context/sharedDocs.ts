@@ -8,11 +8,11 @@ import type { MemoryNote, SharedDoc } from '../../shared/rpc/context.ts'
 
 export const agentsDir = () => join(homedir(), '.agents')
 const versionOf = (text: string) => createHash('sha256').update(text).digest('hex')
-const missing = (error: NodeJS.ErrnoException) => {
+export const missing = (error: NodeJS.ErrnoException) => {
   if (error.code === 'ENOENT') return null
   throw error
 }
-const attempt = <A>(what: string, run: () => Promise<A>) =>
+export const attempt = <A>(what: string, run: () => Promise<A>) =>
   Effect.tryPromise({
     try: run,
     catch: (error) => (error instanceof Rejected ? error : new Rejected({ message: `Could not ${what}: ${error}` })),
@@ -52,7 +52,8 @@ const pathOf = <R>(
   }
 }
 
-const saving = Semaphore.makeUnsafe(1)
+/** Held while changing something in `~/.agents`. */
+export const saving = Semaphore.makeUnsafe(1)
 
 export const readDoc = Effect.fn('readDoc')(function* <R>(
   doc: SharedDoc,

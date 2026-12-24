@@ -52,3 +52,21 @@ test('edit what both agents know: instructions, MCP servers, skills and memory',
   await expect.poll(() => readFileSync(note, 'utf8')).toBe('No tea.')
   expect(existsSync(join(agents, 'memory', project, 'MEMORY.md'))).toBe(false)
 })
+
+test('copy the notes Claude took outside the app', async ({ hearthside }) => {
+  const { home, page, project } = hearthside
+  const claude = join(home, '.claude/projects', project.replace(/[^a-zA-Z0-9]/g, '-'), 'memory')
+  mkdirSync(claude, { recursive: true })
+  writeFileSync(join(claude, 'tea.md'), '---\nname: tea\ndescription: How to make it\n---\nBoil water.\n')
+  writeFileSync(join(claude, 'MEMORY.md'), '- [Tea](tea.md) — boil water\n')
+
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  const copy = page.getByRole('button', { name: 'Copy 1 note from Claude' })
+  await copy.click()
+  await expect(page.getByRole('button', { name: 'tea How to make it' })).toBeVisible()
+  await expect(copy).toBeHidden()
+  const memory = join(home, '.agents/memory')
+  const [folder = ''] = readdirSync(memory)
+  expect(readFileSync(join(memory, folder, 'MEMORY.md'), 'utf8')).toBe('- [Tea](tea.md) — boil water\n')
+  expect(existsSync(join(claude, 'tea.md'))).toBe(true)
+})

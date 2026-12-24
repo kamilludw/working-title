@@ -69,7 +69,8 @@ const createIfMissing = (file: string, text: string) =>
     if (error.code !== 'EEXIST') throw error
   })
 
-const repoRoot = Effect.fnUntraced(function* (cwd: string) {
+/** The main checkout, also from a worktree. */
+export const repoRoot = Effect.fnUntraced(function* (cwd: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const gitDir = yield* spawner
     .string(

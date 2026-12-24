@@ -39,6 +39,10 @@ export const ContextRpc = RpcGroup.make(
   /** `version` is what `ReadDoc` or the last save returned. */
   Rpc.make('SaveDoc', { payload: { doc: SharedDoc, ...DocText.fields }, success: DocText, error: Rejected }),
   Rpc.make('ListMemory', { payload: { projectId: ProjectId }, success: Schema.Array(MemoryNote), error: Rejected }),
+  /** How many notes Claude has of its own about this project that aren't in the shared memory. */
+  Rpc.make('CountClaudeNotes', { payload: { projectId: ProjectId }, success: Schema.Number, error: Rejected }),
+  /** Copies them. */
+  Rpc.make('BringClaudeNotes', { payload: { projectId: ProjectId }, error: Rejected }),
   Rpc.make('ListSharedSkills', { success: Schema.Array(Schema.String), error: Rejected }),
   Rpc.make('ListMcpServers', { success: Schema.Array(McpServerInfo), error: Rejected }),
   Rpc.make('AddMcpServer', {
