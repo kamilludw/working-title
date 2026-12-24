@@ -1,5 +1,5 @@
 import { constants } from 'node:fs'
-import { copyFile, readdir, readFile } from 'node:fs/promises'
+import { copyFile, readdir, readFile, stat, utimes } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 import { Effect } from 'effect'
@@ -27,6 +27,16 @@ const missingNotes = async (from: string, to: string) => {
 export const missingClaudeNotes = (from: string, to: string) =>
   attempt("read Claude's memory", () => missingNotes(from, to))
 
+const readIndex = async (dir: string) => (await readFile(join(dir, INDEX), 'utf8').catch(missing)) ?? ''
+
+/** Adds the lines of another index that link to these notes. */
+const addLines = async (dir: string, index: string, names: ReadonlyArray<string>) => {
+  const lines = index.split('\n').filter((line) => names.some((name) => line.includes(`](${name})`)))
+  if (lines.length === 0) return
+  const before = (await readIndex(dir)).trimEnd()
+  await replaceFile(join(dir, INDEX), `${[...(before === '' ? [] : [before]), ...lines].join('\n')}\n`)
+}
+
 /** Copies the notes that `to` has no file for, with their lines in the index. */
 export const bringNotes = (from: string, to: string) =>
   attempt('copy the notes', async () => {
@@ -36,14 +46,38 @@ export const bringNotes = (from: string, to: string) =>
       await copyFile(join(from, name), join(to, name), constants.COPYFILE_EXCL).catch((error) => {
         if (error.code !== 'EEXIST') throw error
       })
-    const [theirs, ours] = await Promise.all(
-      [from, to].map(async (dir) => (await readFile(join(dir, INDEX), 'utf8').catch(missing)) ?? ''),
-    )
-    const lines = (theirs ?? '').split('\n').filter((line) => names.some((name) => line.includes(`](${name})`)))
-    if (lines.length === 0) return
-    const before = (ours ?? '').trimEnd()
-    await replaceFile(join(to, INDEX), `${[...(before === '' ? [] : [before]), ...lines].join('\n')}\n`)
-  }).pipe(saving.withPermit, Effect.asVoid)
+    await addLines(to, await readIndex(from), names)
+  }).pipe(saving.withPermit)
+
+const readDated = async (path: string) => {
+  const text = await readFile(path, 'utf8').catch(missing)
+  return text === null || text.trim() === '' ? null : { text, at: (await stat(path)).mtime }
+}
+/** Copies a file unless the one that is there is newer. An older one is kept under a name that isn't a note's. */
+const bringNewer = async (from: string, to: string) => {
+  const [theirs, ours] = await Promise.all([readDated(from), readDated(to)])
+  if (theirs === null || theirs.text === ours?.text || (ours && ours.at >= theirs.at)) return
+  if (ours) await copyFile(to, `${to}.${ours.at.getTime()}.old`)
+  await replaceFile(to, theirs.text)
+  // Or else a copy would seem newer than a note that was changed since.
+  await utimes(to, theirs.at, theirs.at)
+}
+
+/** Joins two memories of one project: it may have been at `to` before, or share the repo with one that moved already. */
+const joinMemory = (from: string, to: string) =>
+  attempt('copy the notes', async () => {
+    const indexes = await Promise.all([from, to].map(readIndex))
+    for (const name of [INDEX, ...(await notesIn(from))]) await bringNewer(join(from, name), join(to, name))
+    // Both may have notes that the newer index doesn't know.
+    for (const index of indexes) {
+      const known = await readIndex(to)
+      await addLines(
+        to,
+        index,
+        (await notesIn(to)).filter((name) => !known.includes(`](${name})`)),
+      )
+    }
+  }).pipe(saving.withPermit)
 
 /** Where `root` was before `from` became `to`: what both end with didn't change. A submodule's root isn't above it. */
 const rootBefore = (root: string, from: string, to: string) => {
@@ -60,7 +94,7 @@ const rootBefore = (root: string, from: string, to: string) => {
 export const moveMemory = Effect.fnUntraced(
   function* (from: string, to: string) {
     const root = yield* repoRoot(to)
-    yield* bringNotes(memoryDirOf(rootBefore(root, from, to)), yield* findMemory(to))
+    yield* joinMemory(memoryDirOf(rootBefore(root, from, to)), yield* findMemory(to))
   },
   Effect.mapError(({ message }) => new Rejected({ message })),
 )

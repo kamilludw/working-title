@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
@@ -116,6 +125,43 @@ describe('shared docs', () => {
       yield* moveMemory(join(dir, 'old/apps/web'), join(dir, 'new/apps/web'))
       assert.strictEqual(read(`${memoryOf('new')}/milk.md`), 'milk')
       assert.strictEqual(read(`${memoryOf('old')}/milk.md`), 'milk')
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('keep the newer notes when a project is moved back', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const [shop, store] = ['shop', 'store'].map((name) => `.agents/memory/${memoryKey(join(dir, name))}`)
+      const old = (path: string, text: string) => {
+        write(path, text)
+        utimesSync(join(dir, path), 1_000, 1_000)
+      }
+      write('shop/.git/HEAD', 'ref: refs/heads/main')
+      write('store/.git/HEAD', 'ref: refs/heads/main')
+      old(`${shop}/tea.md`, 'old')
+      old(`${shop}/milk.md`, 'milk')
+      old(`${shop}/MEMORY.md`, '# Rules\nUse npm.\n- [Tea](tea.md) — hook\n- [Milk](milk.md)\n')
+      yield* moveMemory(join(dir, 'shop'), join(dir, 'store'))
+      assert.strictEqual(read(`${store}/MEMORY.md`), read(`${shop}/MEMORY.md`))
+
+      write(`${store}/tea.md`, 'new')
+      write(`${store}/jam.md`, 'jam')
+      write(`${store}/MEMORY.md`, '# Rules\nUse pnpm.\n- [Tea](tea.md) — better\n- [Jam](jam.md)\n')
+      yield* moveMemory(join(dir, 'store'), join(dir, 'shop'))
+      assert.strictEqual(read(`${shop}/tea.md`), 'new')
+      assert.strictEqual(read(`${shop}/jam.md`), 'jam')
+      assert.strictEqual(
+        read(`${shop}/MEMORY.md`),
+        '# Rules\nUse pnpm.\n- [Tea](tea.md) — better\n- [Jam](jam.md)\n- [Milk](milk.md)\n',
+      )
+      assert.strictEqual(read(`${shop}/tea.md.1000000.old`), 'old')
+      const files = readdirSync(join(dir, `${shop}`))
+      // Another project in the same repo moves too, and its old copy changes nothing.
+      yield* moveMemory(join(dir, 'store'), join(dir, 'shop'))
+      write(`${shop}/tea.md`, 'newest')
+      yield* moveMemory(join(dir, 'store'), join(dir, 'shop'))
+      assert.strictEqual(read(`${shop}/tea.md`), 'newest')
+      assert.deepStrictEqual(readdirSync(join(dir, `${shop}`)), files)
     }).pipe(Effect.scoped),
   )
 
