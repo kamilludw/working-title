@@ -79,6 +79,12 @@ test('problems follow the text, and go to the chat', async ({ hearthside }) => {
     'Problems:\n- total.ts:1 error: BAD is not good (fake 7)\n- total.ts:3 warning: MEH is not good (fake 7)\n- total.ts:3 error: BAD is not good (fake 7)',
   )
   await expect(message).toBeFocused()
+
+  await message.fill('Why?')
+  await editor.locator('.cm-line').first().click()
+  await page.keyboard.press('Meta+l')
+  await expect(message).toHaveValue('Why?\n\n`total.ts:1`')
+  await expect(message).toBeFocused()
 })
 
 test('what a name is, where it is from and where it is used', async ({ hearthside }) => {
@@ -231,6 +237,28 @@ test('formats, and fixes', async ({ hearthside }) => {
     .toBe('GOOD')
   await page.keyboard.press('Shift+Alt+KeyF')
   await expect(bar.getByRole('status')).toHaveText('Nothing to format.')
+})
+
+test('formats when it saves, once that is on', async ({ hearthside }) => {
+  const { bar, editor, onDisk, open, page } = await setUp(hearthside)
+  hearthside.write('tidy.ts', 'one\n')
+  await open('tidy.ts')
+  await expect(bar).toHaveText('TypeScript')
+  await editor.locator('.cm-line').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('   ')
+  await page.keyboard.press('Meta+s')
+  await expect.poll(() => onDisk('tidy.ts')).toBe('one   \n')
+
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('Format on save')
+  await page.keyboard.press('Enter')
+  await expect(bar.getByRole('status')).toContainText('formatted when you save')
+  await editor.locator('.cm-line').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('two  ')
+  await page.keyboard.press('Meta+s')
+  await expect.poll(() => onDisk('tidy.ts')).toBe('one   two\n')
 })
 
 test('leaves a file alone that changed while its fixes were listed', async ({ hearthside }) => {

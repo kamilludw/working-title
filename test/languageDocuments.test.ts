@@ -2,7 +2,7 @@ import { setDiagnostics } from '@codemirror/lint'
 import { ChangeSet, EditorState, Text } from '@codemirror/state'
 import { describe, expect, it } from '@effect/vitest'
 import { placeProblems } from '../src/renderer/language/documents.ts'
-import { problemsAsText } from '../src/renderer/language/useActions.ts'
+import { problemsAsText, selectionAsText } from '../src/renderer/language/useActions.ts'
 import type { Problem } from '../src/shared/rpc/language.ts'
 
 const at = (line: number, from: number, to: number): Problem => ({
@@ -67,4 +67,16 @@ it('writes the problems of a file for an agent, without the hints', () => {
   expect(problemsAsText('src/a.ts', state.update(setDiagnostics(state, found)).state)).toBe(
     'Problems:\n- src/a.ts:1 error: Bad\n- src/a.ts:2 warning: Two\n  lines (biome x)',
   )
+})
+
+it('gives an agent the selected lines and where they are', () => {
+  const doc = `one\n${'two\n'.repeat(99)}`
+  const text = (anchor: number, head = anchor, isUnsaved = false) =>
+    selectionAsText('a.ts', EditorState.create({ doc, selection: { anchor, head } }), isUnsaved)
+  expect(text(5)).toBe('`a.ts:2`')
+  expect(text(1, 2)).toBe('`a.ts:1`\n```\none\n```\n')
+  // Not the line that it only touches.
+  expect(text(0, 8)).toBe('`a.ts:1-2`\n```\none\ntwo\n```\n')
+  expect(text(0, 300)).toBe('`a.ts:1-75`')
+  expect(text(0, 300, true)).toContain('one\ntwo\n')
 })

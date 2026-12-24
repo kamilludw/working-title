@@ -106,6 +106,8 @@ export const previewAtom = Atom.family((key: string) => saved(`drawn-${key}`, is
 export const comparedAtom = Atom.family((_: string) => Atom.make<Against | null>(null).pipe(Atom.keepAlive))
 
 /** Whether long lines are wrapped, in prose and in code. */
+/** Whether a language server formats a file before it is saved. */
+export const formatOnSaveAtom = saved('format-on-save', false)
 export const wrapAtom = saved('word-wrap', { prose: true, code: false })
 export const kindOfText = (path: string) => (/\.(md|markdown|txt)$/i.test(path) ? 'prose' : 'code')
 

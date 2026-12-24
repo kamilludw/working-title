@@ -6,11 +6,12 @@ import { Effect } from 'effect'
 import { useContext, useMemo } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { applyChanges, changedLines, toChanges } from '../../shared/edits.ts'
+import { inCodeBlock } from '../../shared/failure.ts'
 import type { SearchMatch } from '../../shared/rpc/files.ts'
 import type { Edits } from '../../shared/rpc/language.ts'
 import { errorAtom, useCall } from '../call.ts'
 import { countOf } from '../files/FileSearch.tsx'
-import { browsingAtom, bufferAtom, folderAtom, unsavedAtom } from '../files/state.ts'
+import { browsingAtom, bufferAtom, folderAtom, formatOnSaveAtom, unsavedAtom } from '../files/state.ts'
 import { type Buffers, views } from '../files/useBuffers.ts'
 import { openFile } from '../openFile.ts'
 import { addToDraft } from '../review.ts'
@@ -18,6 +19,21 @@ import { draftAtom, panelAtom, wideAtom } from '../ui.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
 import { problemsIn } from './extension.ts'
 import { fixesAtom, foundAtom, noteAtom, startsAtom } from './state.ts'
+
+/** The agent reads longer ones itself. */
+const MAX_LINES = 60
+/** The selected lines as text for an agent, or only where the cursor is. */
+export const selectionAsText = (path: string, { doc, selection }: EditorState, isUnsaved: boolean) => {
+  const { empty, from, to } = selection.main
+  const first = doc.lineAt(from)
+  if (empty) return `\`${path}:${first.number}\``
+  const touched = doc.lineAt(to)
+  // A selection of whole lines ends at the start of the next one.
+  const last = to === touched.from ? doc.lineAt(to - 1) : touched
+  const at = `\`${path}:${first.number}${first.number === last.number ? '' : `-${last.number}`}\``
+  if (last.number - first.number >= MAX_LINES && !isUnsaved) return at
+  return `${at}\n${inCodeBlock(doc.sliceString(first.from, last.to))}`
+}
 
 /** The problems of a file as text for an agent. */
 export const problemsAsText = (path: string, state: EditorState) =>
@@ -138,6 +154,26 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
       view.focus()
     }
 
+    /** What would change, or why that isn't known. */
+    const formatting = async (
+      view: EditorView,
+      known: NonNullable<ReturnType<typeof openDocuments.get>>,
+    ): Promise<Answer<ReturnType<typeof toChanges>>> => {
+      const options = { insertSpaces: view.state.facet(indentUnit) !== '\t', tabSize: view.state.tabSize }
+      const answer = await known.ask((client, open) => client('FormatDocument', { ...open, ...options }))
+      return answer._tag === 'Failed' ? answer : { ...answer, value: toChanges(answer.doc.toString(), answer.value) }
+    }
+
+    const toChat = (text: string) => {
+      if (place.threadId === null) return say('Open a chat first.')
+      const draft = draftAtom(place.threadId)
+      registry.set(draft, addToDraft(registry.get(draft), text))
+      registry.set(wideAtom, false)
+      // On a narrow window the panel hides the chat.
+      if (window.matchMedia('(width < 1100px)').matches) registry.set(panelAtom, null)
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
+    }
+
     return {
       goToDefinition: (at: number) => {
         const view = views.get(file)
@@ -181,17 +217,26 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
       }),
       format: withView(async (view, known) => {
         if (view.state.readOnly) return say('This file is read-only.')
-        const unit = view.state.facet(indentUnit)
-        const options = { insertSpaces: unit !== '\t', tabSize: view.state.tabSize }
-        const answer = current(
-          await known.ask((client, open) => client('FormatDocument', { ...open, ...options })),
-          view,
-        )
-        const changes = answer && toChanges(view.state.doc.toString(), answer.value)
+        const answer = current(await formatting(view, known), view)
         if (!answer) return
-        if (!changes?.length) return say('Nothing to format.')
-        buffers.edit(path, [...changes])
+        if (!answer.value?.length) return say('Nothing to format.')
+        buffers.edit(path, [...answer.value])
       }),
+      /** Saves, formatted first when the user wants that and it doesn't take long. */
+      save: async () => {
+        const view = views.get(file)
+        const known = openDocuments.get(file)
+        const isReady = known?.state()?.servers.some(({ state }) => state._tag === 'Ready')
+        if (registry.get(formatOnSaveAtom) && view && known && isReady && registry.get(unsavedAtom(file))) {
+          const answer = await Promise.race([
+            formatting(view, known),
+            new Promise<null>((late) => setTimeout(late, 1_500, null)),
+          ])
+          if (answer?._tag === 'Answer' && answer.value?.length && answer.doc.eq(view.state.doc))
+            buffers.edit(path, [...answer.value])
+        }
+        await buffers.save(path)
+      },
       quickFixes: withView(async (view, known) => {
         const { main } = view.state.selection
         const { from, to } = view.state.doc.lineAt(main.head)
@@ -212,15 +257,13 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
       }),
       next: step(1),
       previous: step(-1),
-      sendToChat: () => {
+      sendProblems: () => {
         const buffer = registry.get(bufferAtom(file))
-        if (place.threadId === null || !buffer) return
-        const draft = draftAtom(place.threadId)
-        registry.set(draft, addToDraft(registry.get(draft), problemsAsText(path, buffer)))
-        registry.set(wideAtom, false)
-        // On a narrow window the panel hides the chat.
-        if (window.matchMedia('(width < 1100px)').matches) registry.set(panelAtom, null)
-        requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus())
+        if (buffer) toChat(problemsAsText(path, buffer))
+      },
+      sendSelection: () => {
+        const view = views.get(file)
+        if (view) toChat(selectionAsText(path, view.state, registry.get(unsavedAtom(file))))
       },
       restart: async () => {
         if (await call((client) => client('StopLanguageServers', { place })))
