@@ -25,6 +25,8 @@ import { targetAtom } from './ui.ts'
 interface Reading {
   readonly key: string
   readonly offset: number
+  /** The start of a reply that may fit. That only shows once it is in sight: a panel can hide the chat. */
+  readonly mayFit?: boolean
 }
 /** Where the user was in chats that they left. Not there for those that they left at the end. */
 const readings = new Map<ThreadId, Reading>()
@@ -38,10 +40,9 @@ const readingIn = (scroller: Element, log: Element): Reading | null => {
 
 /** Less than there is between rows, so that nothing of the one before it shows. */
 const ABOVE = 12
-/** Where a chat that the user hasn't read yet begins. */
-const startOf = (items: ReadonlyArray<Item>): Reading | null => {
+const startOfReply = (items: ReadonlyArray<Item>): Reading | null => {
   const reply = replyAtEnd(items)
-  return reply && { key: reply.id, offset: ABOVE }
+  return reply && { key: reply.id, offset: ABOVE, mayFit: true }
 }
 
 const isAtEnd = ({ clientHeight, scrollHeight, scrollTop }: Element) => scrollHeight - scrollTop - clientHeight < 40
@@ -115,18 +116,15 @@ export const Transcript = ({
   controls,
   items,
   onFound,
+  opensAt,
   threadId,
-  unread,
-  waits,
   working,
 }: {
   readonly threadId: ThreadId
   readonly items: ReadonlyArray<Item>
   readonly working: boolean
-  /** It finished, and the user hasn't seen that yet. Only counts at first. */
-  readonly unread: boolean
-  /** For the user, at the end. */
-  readonly waits: boolean
+  /** Only counts at first. `before` is where the user left it. */
+  readonly opensAt: 'before' | 'reply' | 'end'
   readonly controls: Ref<TranscriptControls>
   /** The user is done with finding. */
   readonly onFound: () => void
@@ -137,8 +135,10 @@ export const Transcript = ({
   const whenNear = useWhenNear(scroller)
   const rows = useMemo(() => toRows(items), [items])
 
-  /** Where the user was before, or has yet to read. */
-  const [reading] = useState(() => (waits ? null : (readings.get(threadId) ?? (unread ? startOf(items) : null))))
+  const [reading] = useState(() => {
+    if (opensAt === 'end') return null
+    return opensAt === 'reply' ? startOfReply(items) : (readings.get(threadId) ?? null)
+  })
   // Its row may have joined the one before it.
   const rowOfReading = useMemo(
     () => rows.findIndex(({ items }) => items.some(({ id }) => id === reading?.key)),
@@ -168,6 +168,10 @@ export const Transcript = ({
     if (!element || !row || !held.current) return
     element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - held.current.offset
     held.current.top = element.scrollTop
+    if (!held.current.mayFit || element.clientHeight === 0) return
+    // A reply that fits is as good as read.
+    if (isAtEnd(element)) follow()
+    else held.current = { ...held.current, mayFit: false }
   }
   // It may have gone meanwhile, with a message that was taken back.
   useLayoutEffect(() => {
@@ -181,8 +185,6 @@ export const Transcript = ({
     const [element, content] = [scroller.current, log.current]
     if (!element || !content) return
     goBack()
-    // A reply that fits is as good as read.
-    if (held.current && !readings.has(threadId) && isAtEnd(element)) follow()
     const observer = new ResizeObserver(() => (following.current ? goToEnd() : goBack()))
     observer.observe(element)
     observer.observe(content)

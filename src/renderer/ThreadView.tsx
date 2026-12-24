@@ -168,7 +168,7 @@ export const ThreadView = ({
   > | null>(null)
   const [renaming, setRenaming] = useState(false)
   // Looking at it takes that away.
-  const [unread] = useState(saved.unread !== null && saved.state._tag === 'Idle')
+  const [unread] = useState(saved.unread !== null)
   const setDraft = useAtomSet(draftsAtom)
   const setOpened = useAtomSet(openedAtom)
   const saving = useRef(Promise.resolve(true))
@@ -265,6 +265,9 @@ export const ThreadView = ({
     return done
   }
 
+  /** What is new goes before where the user was. Only a reply is read from its start. */
+  const isNews = unread || thread.state._tag === 'AwaitingApproval'
+  const opensAt = !isNews ? 'before' : thread.state._tag === 'Idle' ? 'reply' : 'end'
   const last = transcript?.items.findLast(({ content }) => ['UserMessage', 'Proposal'].includes(content._tag))?.content
   const proposal = thread.planning && last?._tag === 'Proposal' ? last.text : null
   const build = async () => {
@@ -311,8 +314,7 @@ export const ThreadView = ({
         threadId={threadId}
         items={told}
         working={active}
-        unread={unread}
-        waits={thread.state._tag === 'AwaitingApproval'}
+        opensAt={opensAt}
         onFound={() => input.current?.focus()}
       >
         {AsyncResult.isFailure(result) && <p className="text-bad">Could not load this chat. Restart the app.</p>}

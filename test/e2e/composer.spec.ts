@@ -493,6 +493,11 @@ test('open an unread chat at the start of its last reply', async ({ hearthside }
   await expect(log.getByText('First line.')).toBeInViewport()
   await expect(jump).toBeVisible()
   await expect(log.getByText('Echo: long')).not.toBeInViewport()
+  // Not read yet, so it stays there.
+  await hearthside.sidebar().getByRole('button', { name: 'Claude New chat' }).click()
+  await expect(log.getByText('First line.')).toBeHidden()
+  await open('long')
+  await expect(log.getByText('First line.')).toBeInViewport()
   await jump.click()
   await expect(log.getByText('Last line.')).toBeInViewport()
 
@@ -511,6 +516,51 @@ test('open an unread chat at the start of its last reply', async ({ hearthside }
   await open('failing')
   await expect(log.getByText('pnpm test')).toBeInViewport()
   await expect(jump).toBeHidden()
+})
+
+test('open an unread chat at what is new, not where you were reading', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await page.getByLabel('Check command').fill('until test -f go; do sleep 0.1; done; exit 1')
+  await page.getByLabel('Check command').press('Enter')
+  await hearthside.newThread()
+  await hearthside.send(`long\n${'More.\n\n'.repeat(100)}Fix what it found.`)
+  const log = hearthside.transcript()
+  const check = log.getByText('until test -f go')
+  const jump = button(hearthside, 'Jump to latest')
+  await expect(check).toBeInViewport()
+  await log.hover()
+  await page.mouse.wheel(0, -1_500)
+  await expect(jump).toBeVisible()
+  await expect(check).not.toBeInViewport()
+
+  await hearthside.newThread()
+  hearthside.write('go', '')
+  const chat = hearthside.sidebar().getByRole('button', { name: 'Claude long' })
+  await expect(chat).toContainText('Unread')
+  await chat.click()
+  await expect(check).toBeInViewport()
+  await expect(jump).toBeHidden()
+})
+
+test('open an unread chat at its last reply once a panel no longer hides it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  // Takes three seconds.
+  await hearthside.send('delegate')
+  await expect(button(hearthside, 'Stop')).toBeVisible()
+  await hearthside.send(`First line.\n\n${'More.\n\n'.repeat(100)}Last line.`)
+  await expect(queue(hearthside)).toHaveCount(1)
+  await hearthside.newThread()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'Claude delegate' })).toContainText('Unread')
+  await hearthside.panel('Files')
+  await button(hearthside, 'Fill the window').click()
+  await page.keyboard.press('Meta+[')
+  await expect(page.getByText('Echo: First line.')).toBeAttached()
+  await expect(log).toBeHidden()
+  await button(hearthside, 'Close Files').click()
+  await expect(log.getByText('Echo: First line.')).toBeInViewport()
+  await expect(button(hearthside, 'Jump to latest')).toBeVisible()
 })
 
 test('come back to where you were reading', async ({ hearthside }) => {
