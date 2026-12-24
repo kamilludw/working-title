@@ -94,6 +94,13 @@ export const neighbour = (chats: ReadonlyArray<Thread>, opened: string | null, s
   return chats[(at + step + chats.length) % chats.length]
 }
 
+/** Where to go from a chat that leaves the sidebar. Undefined when none is in sight around it, say in a closed project. */
+export const nextAfter = (chats: ReadonlyArray<Thread>, leaving: ThreadId) => {
+  if (!chats.some(({ id }) => id === leaving)) return undefined
+  const next = neighbour(chats, leaving, 1)?.id
+  return next === leaving ? undefined : next
+}
+
 /** The chat that has waited longest for an answer, or else to be read. Never the open one, so that asking again goes on. */
 export const nextNeeding = (threads: ReadonlyArray<Thread>, opened: string | null): ThreadId | undefined => {
   const others = threads.filter(({ archived, id }) => !archived && id !== opened)

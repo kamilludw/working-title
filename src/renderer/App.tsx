@@ -20,7 +20,7 @@ import { ChatSearch } from './ChatSearch.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
 import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
-import { inOrder, isUnused, neighbour, nextNeeding, shownProjects } from './chats.ts'
+import { inOrder, isUnused, neighbour, nextAfter, nextNeeding, shownProjects } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { hasMenuFocus, openMenu } from './contextMenu.ts'
 import { DayReport } from './DayReport.tsx'
@@ -126,8 +126,7 @@ export const App = () => {
   const archiveThread = (threadId: ThreadId, on: boolean) => {
     if (on && threadId === opened) {
       const others = inOrder(groups).filter((chat) => !chat.archived || chat.id === threadId)
-      const next = neighbour(others, threadId, 1)
-      setOpened(next && next.id !== threadId ? next.id : (openedThread?.projectId ?? null))
+      setOpened(nextAfter(others, threadId) ?? openedThread?.projectId ?? null)
     }
     void call((client) => client('ArchiveThread', { threadId, on }))
   }

@@ -1,6 +1,14 @@
 import { globSync, readFileSync } from 'node:fs'
 import { assert, describe, it } from '@effect/vitest'
-import { arrange, finishing, inOrder, neighbour, nextNeeding, shownProjects } from '../src/renderer/chats.ts'
+import {
+  arrange,
+  finishing,
+  inOrder,
+  neighbour,
+  nextAfter,
+  nextNeeding,
+  shownProjects,
+} from '../src/renderer/chats.ts'
 import { best, score } from '../src/renderer/fuzzy.ts'
 import { type ChangedKeys, COMMANDS, changeKeys, problemWith, shortcutsWith } from '../src/shared/commands.ts'
 import { ApprovalId, ProjectId, QueuedId, SCRATCH, type Thread, ThreadId } from '../src/shared/domain.ts'
@@ -89,6 +97,13 @@ describe('chats', () => {
     assert.strictEqual(neighbour(threads, null, 1)?.id, 'a')
     assert.strictEqual(neighbour(threads, 'home', -1)?.id, 'b')
     assert.isUndefined(neighbour([], null, 1))
+  })
+
+  it('goes on from a chat that is archived, but not to another project when its own is closed', () => {
+    const threads = [chat('a'), chat('b')]
+    assert.strictEqual(nextAfter(threads, ThreadId.make('b')), 'a')
+    assert.isUndefined(nextAfter(threads, ThreadId.make('hidden')))
+    assert.isUndefined(nextAfter([chat('a')], ThreadId.make('a')))
   })
 
   it('goes to who waits longest for an answer, then to what is unread, but not to the open one', () => {
