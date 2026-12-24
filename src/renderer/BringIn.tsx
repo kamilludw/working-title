@@ -1,7 +1,7 @@
-import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { type Account, type AccountId, accountLabel, type Project, type ProjectId } from '../shared/domain.ts'
 import type { Conversation } from '../shared/rpc/bringIn.ts'
 import { age, dateOf } from './ages.ts'
@@ -68,6 +68,7 @@ const detailOf = ({ account, cwd }: Kept, project: Project, accounts: ReadonlyAr
 
 const useBringIn = (projectId: ProjectId | undefined) => {
   const call = useCall()
+  const registry = useContext(RegistryContext)
   const open = useAtomSet(openedAtom)
   const setState = useAtomSet(stateAtom)
   return async ({ account, id, title }: Kept) => {
@@ -78,6 +79,8 @@ const useBringIn = (projectId: ProjectId | undefined) => {
         Effect.tap((thread) => Effect.sync(() => open(thread.id))),
       ),
     )
+    // It is kept for a moment, and would still offer this one.
+    registry.refresh(conversationsAtom({ projectId, accountId: account.id }))
     setState(CLOSED)
   }
 }
