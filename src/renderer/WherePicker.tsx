@@ -3,12 +3,12 @@ import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { isActive, type Project, type ProjectId, SCRATCH, type Thread } from '../shared/domain.ts'
-import type { Head } from '../shared/rpc/worktrees.ts'
+import { type Head, mayHang } from '../shared/rpc/worktrees.ts'
 import { onMenuKey } from './BranchMenu.tsx'
 import type { Call } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
 import { best } from './fuzzy.ts'
-import { Icon, type IconName } from './Icon.tsx'
+import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { openedAtom, openedProjectAtom } from './ui.ts'
 import { branchOf, headAtom, makingAtom, nameOf, worktreesAtom } from './worktrees.ts'
 
@@ -184,6 +184,14 @@ export const WherePicker = ({
         <Icon name="branch" />
         <span className="max-w-60 truncate">{making.branch}</span>
         <span>{making.step}…</span>
+        {mayHang(making) && (
+          <IconButton
+            icon="stop"
+            label="Stop"
+            title={`Stop ${making.step === 'Setting up' ? 'the setup' : 'the checkout'}. Messages wait then`}
+            onClick={() => void call((client) => client('StopWorktree', { threadId: thread.id }))}
+          />
+        )}
       </span>
     )
 

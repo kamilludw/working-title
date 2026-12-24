@@ -1,11 +1,19 @@
 import { Cache, Effect, Exit, Fiber, Option, Schedule, Semaphore, Stream, SubscriptionRef } from 'effect'
 import type { Project, ProjectId, ThreadId, Workspace, Worktree } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import { type Folders, type Head, type ListedWorktree, type Making, WorktreesRpc } from '../../shared/rpc/worktrees.ts'
+import {
+  type Folders,
+  type Head,
+  type ListedWorktree,
+  type Making,
+  mayHang,
+  WorktreesRpc,
+} from '../../shared/rpc/worktrees.ts'
 import { Exec } from '../Exec.ts'
 import { git } from '../git/git.ts'
 import { makeGitHub } from '../github/handlers.ts'
 import { LoginEnv } from '../LoginEnv.ts'
+import { repoRoot } from '../SharedContext.ts'
 import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
 import { isFromFork, readHead } from './head.ts'
@@ -19,6 +27,10 @@ const MAX_OUTPUT = 2_000
 
 const FROM_FORK =
   'Treated as from a fork: no ignored files were copied, and the setup command did not run. Language servers and the project’s own agent settings stay off here, and the app’s git buttons run no hooks.'
+
+const checkoutStopped = new Rejected({
+  message: 'You stopped the checkout. This chat works where it did unless you choose another folder.',
+})
 
 const foldersOf = ({ projects, threads }: Workspace) => [
   ...new Set([...projects.map(({ path }) => path), ...threads.flatMap(({ worktree }) => worktree?.path ?? [])]),
@@ -35,8 +47,16 @@ export const worktreeHandlers = Effect.gen(function* () {
   const ports = yield* Ports
   const scope = yield* Effect.scope
   const making = yield* SubscriptionRef.make<ReadonlyArray<Making>>([])
-  /** So that two new ones never pick the same folder. */
-  const adding = yield* Semaphore.make(1)
+  /** By repo, so that two new ones never pick the same folder. A hook that hangs holds up no other repo. */
+  const adding = new Map<string, Semaphore.Semaphore>()
+  const turnIn = Effect.fnUntraced(function* (cwd: string) {
+    const root = yield* repoRoot(cwd).pipe(Effect.orElseSucceed(() => cwd))
+    const turn = adding.get(root) ?? Semaphore.makeUnsafe(1)
+    adding.set(root, turn)
+    return turn
+  })
+  /** What ends the command that runs for a new one now. */
+  const stops = new Map<ThreadId, Effect.Effect<void>>()
   /** Branches of new ones, with the project's folder. Git doesn't know them until they are checked out. */
   const reserved = new Set<string>()
   const measuring = yield* Semaphore.make(2)
@@ -98,8 +118,9 @@ export const worktreeHandlers = Effect.gen(function* () {
     const command = yield* store.setup(projectId)
     if (command === null) return null
     const env = yield* login
+    const { run } = yield* Exec
     // The user's own command line, so it needs their shell.
-    const { code, stderr, stdout } = yield* exec.run(env.SHELL ?? '/bin/zsh', ['-c', command], {
+    const { code, stderr, stdout } = yield* run(env.SHELL ?? '/bin/zsh', ['-c', command], {
       cwd,
       env: yield* ports.envOf(projectId, cwd),
       timeout: SETUP_TIMEOUT,
@@ -124,17 +145,33 @@ export const worktreeHandlers = Effect.gen(function* () {
     /** Always runs, also when the thread is deleted before its turn. */
     after: Effect.Effect<unknown> = Effect.void,
   ) {
+    let stopped = false
+    /** Runs the same commands, but the user can stop them. The others go on. */
+    const stoppable = Exec.of({
+      run: Effect.fnUntraced(function* (...command) {
+        const running = yield* Effect.forkChild(exec.run(...command))
+        const stop = Effect.suspend(() => {
+          stopped = true
+          return Fiber.interrupt(running)
+        })
+        stops.set(threadId, stop)
+        const exit = yield* Fiber.await(running).pipe(Effect.onInterrupt(() => Fiber.interrupt(running)))
+        return yield* Exit.hasInterrupts(exit) ? new Rejected({ message: 'It was stopped.' }) : exit
+      }),
+    })
     const others = SubscriptionRef.update(making, (all) => all.filter((it) => it.threadId !== threadId))
-    const step = (step: string, path: string | null = null) =>
+    const step = (step: Making['step'], path: string | null = null) =>
       SubscriptionRef.update(making, (all) => [
         ...all.filter((it) => it.threadId !== threadId),
         { threadId, branch, step, path },
       ])
     const make = Effect.fnUntraced(function* (at: (path: string) => Effect.Effect<void>) {
       yield* step('Fetching')
-      const { equip, notices, worktree } = yield* adding.withPermit(add(step('Checking out')))
+      const { equip, notices, worktree } = yield* (yield* turnIn(cwd)).withPermit(
+        add(step('Checking out')).pipe(Effect.mapError((error) => (stopped ? checkoutStopped : error))),
+      )
       yield* at(worktree.path)
-      if (!equip) return { worktree, notices }
+      if (!equip) return { worktree, notices, stopped }
       yield* step('Copying files', worktree.path)
       const copied = yield* copyIncluded(cwd, worktree.path).pipe(
         Effect.as(null),
@@ -142,11 +179,23 @@ export const worktreeHandlers = Effect.gen(function* () {
       )
       yield* step('Setting up', worktree.path)
       const setup = yield* setUp(projectId, worktree.path).pipe(
-        Effect.catch(({ message }) => Effect.succeed(`The setup command failed. ${message}`)),
+        Effect.catch(({ message }) => Effect.succeed(`The setup command did not finish. ${message}`)),
       )
-      return { worktree, notices: [...notices, copied, setup].filter((text) => text !== null) }
+      return { worktree, notices: [...notices, copied, setup].filter((text) => text !== null), stopped }
     })
-    yield* threads.prepareWorktree(threadId, (at) => make(at).pipe(run, Effect.ensuring(Effect.andThen(others, after))))
+    const deleted = threads.workspace.pipe(
+      Stream.filter(({ threads }) => !threads.some(({ id }) => id === threadId)),
+      Stream.runHead,
+      Effect.andThen(new Rejected({ message: 'This chat no longer exists.' })),
+    )
+    const forget = Effect.sync(() => stops.delete(threadId))
+    yield* threads.prepareWorktree(threadId, (at) =>
+      make(at).pipe(
+        Effect.provideService(Exec, stoppable),
+        Effect.raceFirst(deleted),
+        Effect.ensuring(Effect.all([others, forget, after])),
+      ),
+    )
   })
 
   const heads = threads.workspace.pipe(
@@ -251,6 +300,12 @@ export const worktreeHandlers = Effect.gen(function* () {
         })),
       )
       return { thread: yield* threads.findThread(id), author, url, base: `${source.remote}/${source.base}` }
+    }),
+
+    StopWorktree: Effect.fnUntraced(function* ({ threadId }) {
+      const step = SubscriptionRef.getUnsafe(making).find((it) => it.threadId === threadId)
+      // It may be a step further by now.
+      if (step && mayHang(step)) yield* stops.get(threadId) ?? Effect.void
     }),
 
     MoveThread: Effect.fnUntraced(function* ({ threadId, path }) {

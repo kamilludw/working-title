@@ -86,10 +86,20 @@ const setup = Effect.gen(function* () {
             : first.items.flatMap(({ content }) => (content._tag === 'AgentMessage' ? [content.text] : []))
         }),
       )
+    const notices = (id: ThreadId) =>
+      threads.watch(id).pipe(
+        Stream.runHead,
+        Effect.map((event) => {
+          const first = Option.getOrThrow(event)
+          return first._tag !== 'Snapshot'
+            ? []
+            : first.items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : []))
+        }),
+      )
     const pairs = Effect.map(Stream.runHead(start.WatchPairs()), Option.getOrThrow)
     return {
       ...{ dir, shop, plain, git, fakeGh, images: yield* Images, threads, worktrees, start },
-      ...{ all, until, answered, said, pairs },
+      ...{ all, until, answered, said, notices, pairs },
     }
   }).pipe(Effect.provideContext(context))
 })
@@ -180,6 +190,82 @@ describe('worktrees', () => {
       )
       yield* remove
       assert.isFalse(existsSync(path))
+    }).pipe(Effect.scoped),
+  )
+
+  const eventually = (is: () => boolean) =>
+    Effect.sync(is).pipe(
+      Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }),
+      Effect.timeout('20 seconds'),
+    )
+  const isAlive = (pid: number) => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  /** Leaves the number of its process in `file`, and never ends. */
+  const hang = (file: string) => `echo $$ > '${file}.new'; mv '${file}.new' '${file}'; while :; do sleep 0.1; done`
+  const pidIn = (file: string) => Number(readFileSync(file, 'utf8'))
+
+  it.live('can be stopped while they are set up, and their message waits then', () =>
+    Effect.gen(function* () {
+      const { dir, notices, shop, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const begun = join(dir, 'begun')
+      yield* worktrees.SetSetup({ projectId, command: hang(begun) })
+      const { id } = yield* threads.createThread(projectId)
+      yield* worktrees.StopWorktree({ threadId: id })
+      yield* worktrees.CreateWorktree({ threadId: id, branch: 'two' })
+      yield* threads.queueMessage(id, { text: 'go', images: [] }, 'afterTurn')
+      yield* eventually(() => existsSync(begun))
+      yield* worktrees.StopWorktree({ threadId: id })
+      const thread = yield* until(id, ({ worktree }) => worktree !== null)
+      assert.isFalse(isAlive(pidIn(begun)))
+      assert.strictEqual(thread.worktree?.path, `${shop}-two`)
+      yield* Effect.sleep('200 millis')
+      assert.deepStrictEqual(yield* notices(id), ['The setup command did not finish. It was stopped.'])
+      const { queue, state } = yield* threads.findThread(id)
+      assert.deepStrictEqual([state._tag, queue.map(({ text }) => text)], ['Idle', ['go']])
+      yield* threads.sendQueued(id)
+      yield* until(id, ({ queue }) => queue.length === 0)
+
+      // Deleting the chat ends it too.
+      const { id: other } = yield* threads.createThread(projectId)
+      rmSync(begun)
+      yield* worktrees.CreateWorktree({ threadId: other, branch: 'three' })
+      yield* eventually(() => existsSync(begun))
+      yield* threads.deleteThread(other)
+      const pid = pidIn(begun)
+      yield* eventually(() => !isAlive(pid))
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('hold up no other project with a checkout hook that hangs, and stay when that is stopped', () =>
+    Effect.gen(function* () {
+      const { dir, git, notices, shop, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const begun = join(dir, 'begun')
+      writeFileSync(join(shop, '.git/hooks/post-checkout'), `#!/bin/sh\n${hang(begun)}\n`, { mode: 0o755 })
+      const { id } = yield* threads.createThread(projectId)
+      yield* worktrees.CreateWorktree({ threadId: id, branch: 'two' })
+      yield* threads.queueMessage(id, { text: 'go', images: [] }, 'afterTurn')
+      yield* eventually(() => existsSync(begun))
+
+      const elsewhere = join(dir, 'elsewhere')
+      git(dir, 'init', '-qb', 'main', elsewhere)
+      git(elsewhere, 'commit', '-q', '--allow-empty', '-m', 'First')
+      const { id: other } = yield* threads.createThread((yield* threads.addProject(elsewhere)).id)
+      yield* worktrees.CreateWorktree({ threadId: other, branch: 'two' })
+      yield* until(other, ({ worktree }) => worktree !== null)
+
+      yield* worktrees.StopWorktree({ threadId: id })
+      const thread = yield* until(id, ({ worktree }) => worktree !== null)
+      assert.strictEqual(branchOf(git, thread), 'two')
+      assert.deepStrictEqual(yield* notices(id), ['The checkout hook did not finish. It was stopped.'])
+      yield* Effect.sleep('200 millis')
+      assert.lengthOf((yield* threads.findThread(id)).queue, 1)
     }).pipe(Effect.scoped),
   )
 })

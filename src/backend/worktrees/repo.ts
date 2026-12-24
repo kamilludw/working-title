@@ -343,13 +343,24 @@ const checkOut = Effect.fnUntraced(function* (
     worktrees.map((other) => other.path),
   )
   const what = from ? [...from.options, '-b', branch, '--', path, from.start] : ['--', path, branch]
-  const added = yield* tryGit([...before, 'worktree', 'add', ...what], { cwd, timeout: FOLDER_TIMEOUT })
-  // Git takes the folder away again when it fails, but not when only the repo's checkout hook does.
-  if (added.code !== 0 && !existsSync(path))
-    return yield* new Rejected({ message: added.stderr.trim() || 'git worktree add failed.' })
+  // Git takes the folder away again when it fails, unless it is killed. It locks the folder until all files are there.
+  const tidy = Effect.gen(function* () {
+    const dir = yield* Effect.promise(() => gitDirOf(path).catch(() => null))
+    if (dir !== null && existsSync(join(dir, 'locked')))
+      yield* tryGit(['worktree', 'remove', '--force', '--force', '--', path], { cwd, timeout: FOLDER_TIMEOUT })
+  }).pipe(Effect.ignore)
+  const problem = yield* tryGit([...before, 'worktree', 'add', ...what], { cwd, timeout: FOLDER_TIMEOUT }).pipe(
+    Effect.map(({ code, stderr }) => (code === 0 ? null : { hook: 'failed.\n', why: stderr.trim() })),
+    Effect.catch(({ message }) => Effect.succeed({ hook: 'did not finish. ', why: message })),
+    Effect.onInterrupt(() => tidy),
+  )
+  if (problem !== null) yield* tidy
+  // What is still there has all files: only the repo's checkout hook went wrong.
+  if (problem !== null && !existsSync(path))
+    return yield* new Rejected({ message: problem.why || 'git worktree add failed.' })
   return {
     path: yield* Effect.promise(() => realpath(path)),
-    notices: added.code === 0 ? [] : [`The checkout hook failed.\n${added.stderr.trim()}`],
+    notices: problem === null ? [] : [`The checkout hook ${problem.hook}${problem.why}`],
   }
 })
 

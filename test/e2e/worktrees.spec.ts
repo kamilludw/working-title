@@ -305,6 +305,23 @@ test('keep a worktree that is still being made', async ({ hearthside }) => {
   await expect(bin).toBeEnabled()
 })
 
+test('stop a setup that never ends, and send the message anyway', async ({ hearthside }) => {
+  const { page } = hearthside
+  await openProject(hearthside)
+  await page.getByLabel('Setup command').fill('while :; do sleep 0.1; done')
+  await page.keyboard.press('Enter')
+  await page.getByRole('navigation').getByText('New chat', { exact: true }).click()
+  await createWorktree(hearthside, 'two')
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Setting up')
+  await hearthside.send('hello')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(where(hearthside)).toHaveText('two')
+  await expect(hearthside.transcript()).toContainText('The setup command did not finish. It was stopped.')
+  await expect(hearthside.transcript()).not.toContainText('Echo: hello')
+  await page.getByRole('button', { name: 'Send queued' }).click()
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+})
+
 test('close the terminals of a worktree that is removed', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.git('worktree', 'add', '-q', '-b', 'two', '../shop-two')

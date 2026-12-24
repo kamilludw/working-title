@@ -85,6 +85,7 @@ import { Ports } from './worktrees/Ports.ts'
 
 const gone = new Rejected({ message: 'This chat no longer exists.' })
 const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
+const setupStopped = new Rejected({ message: 'You stopped the setup of this chat’s worktree. Send it again to go on.' })
 const beingRemoved = new Rejected({ message: 'This worktree is being removed.' })
 const inSettings = new Rejected({ message: 'This account is being signed in or removed in Settings.' })
 const builtIn = new Rejected({ message: 'Scratch is part of the app. Delete its chats instead.' })
@@ -224,13 +225,17 @@ export class Threads extends Context.Service<
     readonly moveThread: (id: ThreadId, worktree: Worktree | null) => Effect.Effect<void, Rejected>
     /**
      * Moves a thread without a conversation to a worktree that has yet to be made. Messages are queued until then.
-     * `make` calls `at` once there is a folder, which nobody can remove from then on.
+     * `make` calls `at` once there is a folder, which nobody can remove from then on. `stopped`: the user cut something
+     * off, so messages go on waiting.
      */
     readonly prepareWorktree: (
       id: ThreadId,
       make: (
         at: (path: string) => Effect.Effect<void>,
-      ) => Effect.Effect<{ readonly worktree: Worktree; readonly notices: ReadonlyArray<string> }, Rejected>,
+      ) => Effect.Effect<
+        { readonly worktree: Worktree; readonly notices: ReadonlyArray<string>; readonly stopped?: boolean },
+        Rejected
+      >,
     ) => Effect.Effect<void, Rejected>
     readonly isPreparing: (id: ThreadId) => Effect.Effect<boolean>
     /** Stops the agents in a worktree and keeps them out during `remove`. Fails when one is working, or the worktree isn’t ready. */
@@ -1508,12 +1513,13 @@ export class Threads extends Context.Service<
           yield* savePreparing.pipe(
             Effect.andThen(make(at)),
             Effect.flatMap(
-              Effect.fnUntraced(function* ({ notices, worktree }) {
-                if (!isThere()) return
+              Effect.fnUntraced(function* ({ notices, stopped = false, worktree }) {
+                if (!isThere()) return stopped
                 yield* drop(thread)
                 yield* choose(thread, { worktree })
                 yield* patchThread(id, { worktree })
                 for (const text of notices) yield* say(text)
+                return stopped
               }),
             ),
             Effect.catchCauseIf(Cause.hasDies, (cause) =>
@@ -1524,6 +1530,7 @@ export class Threads extends Context.Service<
             ),
             Effect.tapError(({ message }) => say(message, 'failed')),
             Effect.onInterrupt(() => say(withoutWorktree('was quit'), 'failed')),
+            Effect.flatMap((stopped) => (stopped ? setupStopped : Effect.void)),
             Effect.onExit((exit) => {
               preparing.delete(id)
               // Last, or a crash in between would go unnoticed.

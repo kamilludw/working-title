@@ -345,6 +345,23 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('leaves nothing behind when git is ended halfway through a checkout', () =>
+    Effect.gen(function* () {
+      const { add, commit, dir, git, shop, tools } = yield* setup
+      commit(shop, { '.gitattributes': 'big.txt filter=big\n', 'big.txt': '1\n' })
+      git(shop, 'push', '-q', 'origin', 'main')
+      // Git can't tidy up after itself then.
+      git(shop, 'config', 'filter.big.smudge', 'kill -9 $(ps -o pgid= -p $$)')
+      yield* Effect.gen(function* () {
+        yield* Effect.flip(add('two'))
+        assert.isFalse(existsSync(join(dir, 'shop-two')))
+        assert.lengthOf(yield* Repo.listWorktrees(shop, []), 1)
+        git(shop, 'config', '--unset', 'filter.big.smudge')
+        assert.strictEqual(yield* add('two'), join(dir, 'shop-two'))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('makes one where another was deleted by hand', () =>
     Effect.gen(function* () {
       const { add, dir, tools } = yield* setup
