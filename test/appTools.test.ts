@@ -276,6 +276,40 @@ describe('follow_up', () => {
     }).pipe(Effect.scoped),
   )
 
+  effectIt.live('never replaces one that the user wasn’t told of', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id: projectId } = yield* threads.addProject(dir)
+        const { id } = yield* threads.createThread(projectId)
+        const at = new Date('2099-12-31T09:30').getTime()
+        yield* threads.sendTurn(id, 'remind 2099-12-31T09:30 The agent’s')
+        yield* until(id, 'AwaitingApproval')
+        yield* followUps.save({ threadId: id, at, text: 'The user’s' })
+        const [approval] = (yield* threads.peek(id))?.approvals ?? []
+        if (!approval) return assert.fail('no question')
+        yield* threads.respond(id, approval.id, 'accept')
+        yield* until(id, 'Idle')
+        assert.include(yield* lastSaid(id), 'Error: The follow-up of this chat changed meanwhile.')
+        assert.deepStrictEqual(yield* kept, ['The user’s'])
+
+        // Two at once, that both were to be the first.
+        yield* followUps.remove(id)
+        const wanted = { threadId: id, at, text: 'one' }
+        const results = yield* Effect.all(
+          [wanted, { ...wanted, text: 'two' }].map((one) => Effect.exit(followUps.save(one, { replaces: null }))),
+          { concurrency: 2 },
+        )
+        assert.deepStrictEqual(
+          results.map(({ _tag }) => _tag),
+          ['Success', 'Failure'],
+        )
+        assert.deepStrictEqual(yield* kept, ['one'])
+      }).pipe(Effect.provide(layerOn(dir)))
+    }).pipe(Effect.scoped),
+  )
+
   effectIt.live('says so when the user can’t be asked any more', () =>
     Effect.gen(function* () {
       const dir = yield* folder

@@ -160,7 +160,7 @@ describe('what the user hears about', () => {
       yield* threads.sendTurn(threadId, 'approve this')
       yield* until(() => news().length > 0)
       const [asked] = news()
-      assert.deepInclude(asked, { title: 'approve this', body: 'Run this command?\nmake test' })
+      assert.deepInclude(asked, { title: 'approve this', body: 'Run this command?\nmake test\nNeeds network access' })
       assert.deepStrictEqual(busy(), {
         _tag: 'BusyChats',
         chats: [{ threadId, title: 'approve this', needsYou: true }],
@@ -276,7 +276,7 @@ describe('what the user hears about', () => {
       title: 't',
       state: { _tag: 'AwaitingApproval', since: 0, approvalId },
     } as Thread
-    const ask = (detail: string) =>
+    const ask = (detail: string, reason: string | null = null) =>
       Announcements.notification(
         thread,
         {
@@ -287,7 +287,7 @@ describe('what the user hears about', () => {
               id: approvalId,
               title: 'Run this?',
               detail,
-              reason: null,
+              reason,
               options: ['accept', 'decline'],
             },
           ],
@@ -298,6 +298,11 @@ describe('what the user hears about', () => {
     const long = ask(`echo ${'a'.repeat(200)}; rm -rf ~`)
     assert.deepInclude(long, { approvalId: null })
     assert.isTrue(long._tag === 'Notify' && long.body.endsWith('…'))
+    assert.deepInclude(ask('make test', 'It writes to /tmp.'), {
+      body: 'Run this?\nmake test\nIt writes to /tmp.',
+      approvalId,
+    })
+    assert.deepInclude(ask('make test', 'why '.repeat(50)), { approvalId: null })
   })
 
   it('is the end of a reply, without its markup', () => {

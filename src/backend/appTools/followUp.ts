@@ -48,7 +48,7 @@ export const followUpTool = Layer.effectDiscard(
       const now = yield* Clock.currentTimeMillis
       if (time <= now) return `Error: that has passed. It is ${localTime(now)} now.`
       const all = Option.getOrThrow(yield* Stream.runHead(followUps.all))
-      const other = all.find((followUp) => followUp.threadId === threadId)
+      const other = all.find((followUp) => followUp.threadId === threadId) ?? null
       const isLowered = (yield* threads.findThread(threadId)).permission === 'full'
       const reasons = [
         ...(isLowered ? ['Runs with Edit files, not Full access.'] : []),
@@ -62,7 +62,7 @@ export const followUpTool = Layer.effectDiscard(
       if (answer === null)
         return 'Error: the user was not asked, as this chat’s turn had ended. Say in your report that a follow-up is still wanted.'
       if (answer !== 'accept') return 'The user said no. Don’t ask again unless they want it.'
-      yield* followUps.save({ threadId, at: time, text })
+      yield* followUps.save({ threadId, at: time, text }, { replaces: other })
       const limits = isLowered ? ' It runs with Edit files, not Full access, so commands may wait for the user.' : ''
       return `You get that message on ${localTime(time)}. Until then there is nothing to wait for.${limits}`
     })

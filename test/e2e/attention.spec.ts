@@ -106,7 +106,7 @@ test('hear about chats out of sight, and answer from outside the window', async 
     .toEqual([
       {
         title: 'slow one',
-        body: 'Run this command?\nmake test',
+        body: 'Run this command?\nmake test\nNeeds network access',
         silent: true,
         actions: ['Allow once', 'Decline'],
       },

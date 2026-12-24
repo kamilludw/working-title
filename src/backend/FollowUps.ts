@@ -1,4 +1,16 @@
-import { Cause, Clock, Context, Effect, Layer, Option, Schedule, Schema, Stream, SubscriptionRef } from 'effect'
+import {
+  Cause,
+  Clock,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Schedule,
+  Schema,
+  Semaphore,
+  Stream,
+  SubscriptionRef,
+} from 'effect'
 import { SqlClient } from 'effect/sql'
 import { isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp } from '../shared/followUp.ts'
@@ -14,13 +26,18 @@ const LATE = 12 * 3_600_000
 /** A form has no seconds. */
 const isSameMinute = (a: number, b: number) => Math.floor(a / 60_000) === Math.floor(b / 60_000)
 
+const isSame = (a: FollowUp, b: FollowUp) => a.at === b.at && a.text === b.text
+
 /** Sends a message to a chat at a set moment, for as long as the app runs. A chat has at most one. */
 export class FollowUps extends Context.Service<
   FollowUps,
   {
     readonly all: Stream.Stream<ReadonlyArray<FollowUp>>
-    /** Replaces the one the chat has. */
-    readonly save: (followUp: FollowUp) => Effect.Effect<void, Rejected>
+    /**
+     * Replaces the one the chat has. When the user agreed to an agent's, `asked` has the one that was to be replaced
+     * then, and another is left alone.
+     */
+    readonly save: (followUp: FollowUp, asked?: { readonly replaces: FollowUp | null }) => Effect.Effect<void, Rejected>
     readonly remove: (id: ThreadId) => Effect.Effect<void>
   }
 >()('hearthside/backend/FollowUps') {
@@ -34,6 +51,8 @@ export class FollowUps extends Context.Service<
       const reload = Effect.flatMap(read, (rows) => SubscriptionRef.set(all, rows))
       const remove = (id: ThreadId) =>
         sql`DELETE FROM follow_ups WHERE threadId = ${id}`.pipe(Effect.orDie, Effect.andThen(reload))
+
+      const saving = yield* Semaphore.make(1)
 
       /** Those that came due while the app ran but their chat was busy, with their moment. They are never too late. */
       const waited = new Map<ThreadId, number>()
@@ -109,9 +128,11 @@ export class FollowUps extends Context.Service<
 
       return FollowUps.of({
         all: SubscriptionRef.changes(all),
-        save: Effect.fn('FollowUps.save')(function* (wanted) {
+        save: Effect.fn('FollowUps.save')(function* (wanted, asked) {
           if (wanted.text.trim() === '') return yield* new Rejected({ message: 'Write a message first.' })
           const current = SubscriptionRef.getUnsafe(all).find(({ threadId }) => threadId === wanted.threadId)
+          if (asked && current && (asked.replaces === null || !isSame(current, asked.replaces)))
+            return yield* new Rejected({ message: 'The follow-up of this chat changed meanwhile.' })
           // One that waits for its chat can still be corrected.
           const kept = current && isSameMinute(current.at, wanted.at) ? current.at : null
           if (kept === null && wanted.at <= (yield* Clock.currentTimeMillis))
@@ -121,7 +142,7 @@ export class FollowUps extends Context.Service<
           yield* sql`INSERT INTO follow_ups ${sql.insert(followUp)}
             ON CONFLICT (threadId) DO UPDATE SET ${sql.update(followUp, ['threadId'])}`.pipe(Effect.orDie)
           yield* reload
-        }),
+        }, saving.withPermit),
         remove,
       })
     }),

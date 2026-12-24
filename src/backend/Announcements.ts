@@ -52,8 +52,8 @@ export const notification = (thread: Thread, { approvals, items }: Transcript, s
     if (!approval) return { ...about, body: 'Needs an answer.', approvalId: null }
     if (approval._tag === 'Questions')
       return { ...about, body: cut(approval.questions.map(({ text }) => text).join('\n')), approvalId: null }
-    const { detail, id, options, title } = approval
-    const question = [title, detail].filter(Boolean).join('\n')
+    const { detail, id, options, reason, title } = approval
+    const question = [title, detail, reason].filter(Boolean).join('\n')
     // Nobody should allow what they can't see.
     if (question.length > LONGEST) return { ...about, body: cut(question), approvalId: null }
     const isAnswerable = options.includes('accept') && options.includes('decline')
