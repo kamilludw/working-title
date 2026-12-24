@@ -88,6 +88,13 @@ export const startKeepingFocus = () => {
   })
   // Before what they do. A form can also be sent with a key.
   for (const press of ['click', 'submit']) document.addEventListener(press, () => hold(true), true)
+  // A press moves the focus, so a key held down too long would press the next button too.
+  document.addEventListener(
+    'keydown',
+    (event) =>
+      event.repeat && event.key === 'Enter' && event.target instanceof HTMLButtonElement && event.preventDefault(),
+    true,
+  )
   // To somewhere else, where maybe nothing can have it.
   document.addEventListener('pointerdown', ({ target }) => {
     if (!(target instanceof Node && held?.target.contains(target))) release()

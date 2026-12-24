@@ -6,6 +6,7 @@ const openProject = (hearthside: Hearthside) =>
   hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
 
 test('delete chats one after another with the keyboard', async ({ hearthside }) => {
+  const { page } = hearthside
   const remove = (name: string) => button(hearthside, `Delete ${name}`)
   for (const name of ['one', 'two', 'three', 'four']) {
     if (name !== 'one') await hearthside.newThread()
@@ -14,19 +15,26 @@ test('delete chats one after another with the keyboard', async ({ hearthside }) 
     await expect(hearthside.transcript()).toContainText('Echo: hello')
   }
   // Newest first, and the open one is `four`.
-  await remove('three').press('Enter')
+  await remove('three').focus()
+  await page.keyboard.down('Enter')
   await expect(remove('three')).toBeHidden()
   await expect(remove('two')).toBeFocused()
-  await hearthside.page.keyboard.press('Enter')
+  // Held too long.
+  await page.keyboard.down('Enter')
+  await page.waitForTimeout(300)
+  await expect(remove('two')).toBeFocused()
+  await page.keyboard.up('Enter')
+  await page.keyboard.press('Enter')
   await expect(remove('one')).toBeFocused()
-  await hearthside.page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
   await expect(remove('one')).toBeHidden()
   await expect(remove('four')).toBeFocused()
   // The last one, while it isn't open.
   await openProject(hearthside)
   await remove('four').press('Enter')
   await expect(remove('four')).toBeHidden()
-  await expect(button(hearthside, 'New chat in shop')).toBeFocused()
+  // The project's page has one with the same name.
+  await expect(hearthside.sidebar().getByRole('button', { name: 'New chat in shop' })).toBeFocused()
 })
 
 test('the focus goes on from what is deleted above the message box', async ({ hearthside }) => {
@@ -69,6 +77,25 @@ test('the focus goes on from what is deleted above the message box', async ({ he
   await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).press('Enter')
   await expect(page.getByRole('alert')).toBeHidden()
   await expect(message(hearthside)).toBeFocused()
+})
+
+test('a held Enter deletes one, not the next ones too', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('wait')
+  await expect(button(hearthside, 'Stop')).toBeVisible()
+  for (const text of ['first', 'second', 'third']) await hearthside.send(text)
+  const remove = page.getByRole('button', { name: 'Delete queued' })
+  await expect(remove).toHaveCount(3)
+  await remove.first().focus()
+  await page.keyboard.down('Enter')
+  await expect(remove).toHaveCount(2)
+  await expect(remove.first()).toBeFocused()
+  await page.keyboard.down('Enter')
+  await page.waitForTimeout(500)
+  await expect(remove).toHaveCount(2)
+  await page.keyboard.up('Enter')
+  await page.keyboard.press('Enter')
+  await expect(remove).toHaveCount(1)
 })
 
 test('the focus stays in a list whose form closes or whose row goes', async ({ hearthside }) => {

@@ -340,8 +340,6 @@ export const Sidebar = (props: {
       ref={frame}
       aria-label="Chats"
       style={width === null ? undefined : { minWidth: `min(${width}px, 40vw)` }}
-      // Deleting moves the focus, so a key held down too long would press the next button.
-      onKeyDown={(event) => event.repeat && event.key === 'Enter' && event.preventDefault()}
     >
       <div className="px-2 pb-2">
         <button
