@@ -539,6 +539,9 @@ export class Threads extends Context.Service<
         return { reason, obstacle: { _tag: 'Limit', limit: { period, model }, resetsAt } } satisfies Failure
       })
 
+      /** Whether the user has to be told of what happens in a thread. */
+      const isMissed = ({ row }: Live) => !row.archived && !lookedAt.includes(row.id)
+
       /** Takes the session from a thread, so that its next turn starts a new one. The agent stops in the background. */
       const drop = (thread: Live) => {
         const { session } = thread
@@ -572,7 +575,10 @@ export class Threads extends Context.Service<
             item: { id: ItemId.make(randomUUID()), status: 'failed', content, at: yield* Clock.currentTimeMillis },
           })
         }
-        yield* patchThread(id, { queue: thread.row.queue, state: { _tag: 'Failed', reason } })
+        // Saved with whatever can be saved next.
+        if (isMissed(thread)) thread.row = { ...thread.row, unread: Date.now() }
+        const { queue, unread } = thread.row
+        yield* patchThread(id, { queue, unread, state: { _tag: 'Failed', reason } })
         yield* Effect.ignoreCause(noteWorking)
         return reason
       })
@@ -618,7 +624,7 @@ export class Threads extends Context.Service<
         thread.workingSince = null
         yield* noteWorking
         // Whoever stops a message right after sending it knows.
-        const isNews = !(stopped && Date.now() - startedAt < 5_000) && !thread.row.archived && !lookedAt.includes(id)
+        const isNews = !(stopped && Date.now() - startedAt < 5_000) && isMissed(thread)
         const unread = isNews ? Date.now() : thread.row.unread
         if (isNews) yield* saveRow(thread, { unread })
         yield* patchThread(id, {
@@ -918,7 +924,7 @@ export class Threads extends Context.Service<
 
       const markUnread = Effect.fnUntraced(function* (id: ThreadId) {
         const thread = yield* open(id)
-        if (thread.row.archived || lookedAt.includes(id)) return
+        if (!isMissed(thread)) return
         const unread = Date.now()
         yield* saveRow(thread, { unread })
         yield* patchThread(id, { unread })
@@ -1344,8 +1350,10 @@ export class Threads extends Context.Service<
           lookedAt = ids
           for (const { id, unread } of SubscriptionRef.getUnsafe(workspace).threads) {
             if (unread === null || !ids.includes(id)) continue
-            yield* saveRow(yield* open(id), { unread: null })
+            const thread = yield* open(id)
             yield* patchThread(id, { unread: null })
+            // It has been read, also when that can't be saved.
+            yield* Effect.ignoreCause(saveRow(thread, { unread: null }), { log: 'Error' })
           }
         }),
         isLookedAt: (id) => lookedAt.includes(id),

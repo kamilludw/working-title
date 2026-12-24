@@ -1391,12 +1391,21 @@ describe('Threads', () => {
         Effect.timeout('5 seconds'),
       )
 
+      // Nobody looked, so it is news. It no longer is once they do, saved or not.
+      const unread = Effect.map(threads.findThread(id), ({ unread }) => unread)
+      assert.isNumber(yield* unread)
+      disk.mend()
+      disk.fail('threads')
+      yield* threads.look([id])
+      assert.isNull(yield* unread)
+
       // The message can't be saved either.
       assert.include((yield* Effect.flip(threads.sendTurn(id, 'b'))).message, 'The disk is full')
       assert.deepStrictEqual(yield* stateNow(threads, id), full)
       disk.mend()
       disk.fail('threads', 'odd')
       assert.include((yield* Effect.flip(threads.sendTurn(id, 'c'))).message, 'could not be saved. odd')
+      assert.isNull(yield* unread)
       disk.mend()
 
       yield* threads.sendTurn(id, 'd')
