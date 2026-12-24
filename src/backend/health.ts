@@ -9,7 +9,7 @@ import { type Health, HealthRpc, type Installed } from '../shared/rpc/health.ts'
 import type { Terminal } from '../shared/rpc/terminal.ts'
 import { Exec } from './Exec.ts'
 import { problemOf, tryGh } from './github/gh.ts'
-import { type Env, LoginEnv } from './LoginEnv.ts'
+import { type Env, LoginEnv, ShellAnswered } from './LoginEnv.ts'
 import { installedServers } from './language/known.ts'
 import { CLAUDE, type Cli, CODEX, lookFor } from './locate.ts'
 import { Threads } from './Threads.ts'
@@ -82,6 +82,7 @@ export const healthHandlers = Effect.fnUntraced(function* (
   const threads = yield* Threads
   const exec = yield* Exec
   const login = yield* LoginEnv
+  const hasAnswered = yield* ShellAnswered
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const installed = (cli: Cli) =>
     Effect.flatMap(login, (env) => readInstalled(cli, env)).pipe(
@@ -108,6 +109,7 @@ export const healthHandlers = Effect.fnUntraced(function* (
         gitHub: gh._tag === 'Found' ? yield* Effect.provideService(readGitHub, Exec, exec) : null,
         languages,
         shell: tilde((yield* login).SHELL ?? '/bin/zsh'),
+        shellAnswered: yield* hasAnswered,
         ...(yield* Effect.promise(() => readSizes(dataDir))),
         running: {
           agents: yield* threads.agents,

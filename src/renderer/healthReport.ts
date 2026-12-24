@@ -51,7 +51,13 @@ export const healthRows = (health: Health): ReadonlyArray<HealthRow> => {
       value: health.languages.map(({ name, server, wanted }) => `${name}: ${server ?? `no ${wanted}`}`).join(' · '),
       advice: null,
     },
-    { name: 'Login shell', value: health.shell, advice: null },
+    {
+      name: 'Login shell',
+      value: health.shell,
+      advice: health.shellAnswered
+        ? null
+        : 'It has not told your environment, so what is on your PATH may be missing. Check again in a minute.',
+    },
     { name: 'Database', value: sizeOf(health.database), advice: null },
     { name: 'Images', value: sizeOf(health.images), advice: null },
     {

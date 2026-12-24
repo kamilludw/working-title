@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Stream } from 'effect'
+import { Context, Deferred, Effect, Layer, Option, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 export type Env = Readonly<Record<string, string>>
@@ -24,55 +24,92 @@ export const isBasic = (name: string) => ALLOWED.has(name) || name.startsWith('L
 export const agentEnv = (env: Env, extra: ReadonlyArray<string>): Env =>
   Object.fromEntries(Object.entries(env).filter(([name]) => isBasic(name) || extra.includes(name)))
 
+/** Whether the login shell has told its environment. Until then others only get the app's own. */
+export const ShellAnswered = Context.Reference<Effect.Effect<boolean>>('hearthside/backend/ShellAnswered', {
+  defaultValue: () => Effect.succeed(true),
+})
+
 /**
  * The environment of the user's login shell. Apps opened from Finder don't inherit it, notably `PATH`. It can take
- * seconds to get, so whoever needs it waits, and nobody else.
+ * seconds to get, so whoever needs it waits, and nobody else. Not for ever: on a busy Mac it may come later than `wait`,
+ * and is then for whoever asks after that. A shell that fails, or takes longer than `limit`, is asked again when
+ * somebody needs it, once per `limit` at most.
  */
 export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('hearthside/backend/LoginEnv') {
-  static readonly layer = Layer.effect(
-    LoginEnv,
-    Effect.gen(function* () {
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-      const own = Object.fromEntries(
-        Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined),
-      )
-      const script = `printf ${MARK}; /usr/bin/env -0; printf ${MARK}`
-      const output = spawner
-        .spawn(
-          ChildProcess.make(own.SHELL ?? '/bin/zsh', ['-ilc', script], {
-            env: own,
-            stdin: 'ignore',
-            stderr: 'ignore',
-            forceKillAfter: '1 second',
-          }),
+  static readonly layerWith = ({ limit, wait }: { readonly limit: number; readonly wait: number }) =>
+    Layer.effectContext(
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        const scope = yield* Effect.scope
+        const own = Object.fromEntries(
+          Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined),
         )
-        .pipe(
-          Effect.flatMap((handle) =>
-            handle.stdout.pipe(
-              Stream.decodeText(),
-              Stream.scan(
-                () => '',
-                (text, chunk) => text + chunk,
+        const script = `printf ${MARK}; /usr/bin/env -0; printf ${MARK}`
+        const output = spawner
+          .spawn(
+            ChildProcess.make(own.SHELL ?? '/bin/zsh', ['-ilc', script], {
+              env: own,
+              stdin: 'ignore',
+              stderr: 'ignore',
+              forceKillAfter: '1 second',
+            }),
+          )
+          .pipe(
+            Effect.flatMap((handle) =>
+              handle.stdout.pipe(
+                Stream.decodeText(),
+                Stream.scan(
+                  () => '',
+                  (text, chunk) => text + chunk,
+                ),
+                // Not until the output ends: a background job in a startup file can hold it open.
+                Stream.takeUntil((text) => text.split(MARK).length > 2),
+                Stream.runLast,
               ),
-              // Not until the output ends: a background job in a startup file can hold it open.
-              Stream.takeUntil((text) => text.split(MARK).length > 2),
-              Stream.runLast,
             ),
+            Effect.map(Option.getOrElse(() => '')),
+            Effect.scoped,
+            Effect.timeout(limit),
+          )
+        let told: Env | null = null
+        let isAsking = false
+        let askedAt = Number.NEGATIVE_INFINITY
+        /** Nobody waits for more than the first answer, or every use of git would with a shell that hangs. */
+        const waited = yield* Deferred.make<void>()
+        const read = output.pipe(
+          Effect.map(parseEnv),
+          Effect.filterOrFail(
+            (env) => env !== null,
+            () => 'it told no environment',
           ),
-          Effect.map(Option.getOrElse(() => '')),
-          Effect.scoped,
-          Effect.timeout('8 seconds'),
+          Effect.tap((env) => Effect.sync(() => (told = { ...own, ...env }))),
+          Effect.catch((error) => Effect.logWarning('could not read the login shell environment', error)),
+          Effect.ensuring(
+            Effect.suspend(() => {
+              isAsking = false
+              return Deferred.succeed(waited, undefined)
+            }),
+          ),
         )
-      const login = yield* output.pipe(
-        Effect.map(parseEnv),
-        Effect.catch((error) =>
-          Effect.as(Effect.logWarning('could not read the login shell environment', error), null),
-        ),
-        Effect.map((env): Env => ({ ...own, ...env })),
-        Effect.cached,
-      )
-      yield* Effect.forkScoped(login)
-      return login
-    }),
-  )
+        const ask = Effect.suspend(() => {
+          if (told || isAsking || Date.now() - askedAt < limit) return Effect.void
+          isAsking = true
+          askedAt = Date.now()
+          return Effect.forkIn(read, scope)
+        })
+        yield* ask
+        yield* Effect.forkScoped(Effect.delay(Deferred.succeed(waited, undefined), wait))
+        const login = ask.pipe(
+          Effect.andThen(Deferred.await(waited)),
+          Effect.andThen(Effect.sync((): Env => told ?? own)),
+        )
+        return Context.make(LoginEnv, login).pipe(
+          Context.add(
+            ShellAnswered,
+            Effect.sync(() => told !== null),
+          ),
+        )
+      }),
+    )
+  static readonly layer = LoginEnv.layerWith({ wait: 8_000, limit: 60_000 })
 }

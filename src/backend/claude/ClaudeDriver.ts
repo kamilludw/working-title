@@ -10,13 +10,14 @@ import { AgentProcesses } from '../AgentProcesses.ts'
 import {
   type DraftRequest,
   type Home,
+  orNotRead,
   type ProviderDriver,
   ProviderError,
   type ProviderEvent,
   type Session,
 } from '../Driver.ts'
 import { imageTypeOf } from '../Images.ts'
-import { agentEnv, type Env, LoginEnv } from '../LoginEnv.ts'
+import { agentEnv, type Env, LoginEnv, ShellAnswered } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
@@ -253,6 +254,7 @@ export const openSession = Effect.fnUntraced(function* (
 export const make = (bridges: string) =>
   Effect.gen(function* () {
     const login = yield* LoginEnv
+    const hasAnswered = yield* ShellAnswered
     // Not the scope this is made in, or every process would live as long as the app.
     const services = Context.pick(
       ChildProcessSpawner.ChildProcessSpawner,
@@ -341,7 +343,7 @@ export const make = (bridges: string) =>
       return yield* writeDraft(options, yield* makeLauncher, request)
     }, Effect.scoped)
     return {
-      start: (config) => Effect.provideContext(start(config), services),
+      start: (config) => start(config).pipe(orNotRead(hasAnswered), Effect.provideContext(services)),
       draft: (request, home) => Effect.provideContext(draft(request, home), services),
       models: (cwd, home) => Effect.provideContext(models(cwd, home), services),
       skills: (cwd, home) => Effect.provideContext(skills(cwd, home), services),

@@ -8,12 +8,13 @@ import { findClaudeSkills } from '../claude/skills.ts'
 import {
   type DraftRequest,
   type Home,
+  orNotRead,
   type ProviderDriver,
   ProviderError,
   type ProviderEvent,
   type Session,
 } from '../Driver.ts'
-import { agentEnv, type Env, LoginEnv } from '../LoginEnv.ts'
+import { agentEnv, type Env, LoginEnv, ShellAnswered } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
@@ -293,6 +294,7 @@ export const writeDraft = Effect.fnUntraced(function* (
 /** `findRuntime` is where to find models on this computer. Null: the models are OpenAI's. */
 export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runtime, ProviderError> | null) {
   const login = yield* LoginEnv
+  const hasAnswered = yield* ShellAnswered
   // Not the scope this is made in, or every process would live as long as the app.
   const services = Context.pick(
     ChildProcessSpawner.ChildProcessSpawner,
@@ -364,7 +366,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       const params = threadParams(cwd, context, mcp, permission, grants, runtime, isFork)
       const intro = introFor(context.memoryDir, permission, grants)
       return yield* openSession(server, params, resume, mcp.notices, intro)
-    }),
+    }, orNotRead(hasAnswered)),
     draft: Effect.fn('CodexDriver.draft')(function* (request, home) {
       const runtime = findRuntime && (yield* findRuntime)
       return yield* writeDraft(yield* startServer(tmpdir(), home, []), tmpdir(), runtime, request)

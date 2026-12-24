@@ -1,4 +1,4 @@
-import { Context, type Effect, Schema, type Scope, type Stream } from 'effect'
+import { Context, Effect, Schema, type Scope, type Stream } from 'effect'
 import type {
   AccountStatus,
   Answer,
@@ -29,6 +29,18 @@ export class ProviderError extends Schema.TaggedError<ProviderError>()('Provider
   /** The agent no longer has the conversation it was to go on with. */
   isLost: Schema.optionalKey(Schema.Boolean),
 }) {}
+
+/** Without the login shell's environment an agent may look for its conversations in the wrong folder. */
+export const orNotRead =
+  (hasAnswered: Effect.Effect<boolean>) =>
+  <A, R>(start: Effect.Effect<A, ProviderError, R>) =>
+    Effect.flatMap(hasAnswered, (knows) =>
+      Effect.mapError(start, (error) =>
+        error.isLost && !knows
+          ? new ProviderError({ message: 'Your login shell has not answered yet. Try again.' })
+          : error,
+      ),
+    )
 
 export interface ShellCommand {
   readonly line: string

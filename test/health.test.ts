@@ -117,6 +117,7 @@ const healthy: Health = {
     { name: 'Go', server: 'gopls', wanted: 'gopls' },
   ],
   shell: '/bin/zsh',
+  shellAnswered: true,
   database: 1_500_000,
   images: 0,
   backups: { count: 2, bytes: 3_000 },
@@ -142,6 +143,11 @@ describe('health', () => {
         'Running: Agents: 1 · Terminals: 2',
       ].join('\n'),
     )
+  })
+
+  it('says so when the login shell has not answered', () => {
+    assert.notInclude(reportOf(healthy), 'has not told')
+    assert.include(reportOf({ ...healthy, shellAnswered: false }), 'Login shell: /bin/zsh (It has not told')
   })
 
   it('never names the home folder', () => {

@@ -24,6 +24,8 @@ export const Health = Schema.Struct({
     Schema.Struct({ name: Schema.String, server: Schema.NullOr(Schema.String), wanted: Schema.String }),
   ),
   shell: Schema.String,
+  /** Whether it has told its environment. */
+  shellAnswered: Schema.Boolean,
   /** In bytes. */
   database: Schema.Number,
   images: Schema.Number,
