@@ -57,8 +57,11 @@ const Found = Schema.Struct({
 })
 /** How many chats a search lists. */
 const LISTED = 50
-/** How many matches a search looks at, the newest: grouping them holds up everything else. 5,000 of 10 KB take 0.05 s. */
-const LOOKED_AT = 5_000
+/**
+ * How many matches a search groups, the newest: that holds up everything else. 5,000 of 10 KB take 0.05 s. Words too
+ * short for the index are looked for in every match of the others, or older chats would be missing: 120,000 take 0.4 s.
+ */
+const GROUPED = 5_000
 const Setting = Schema.Struct({ key: Schema.String, value: Schema.String })
 
 const decodeTotals = Schema.decodeUnknownEffect(Schema.Array(TokenUse))
@@ -494,19 +497,19 @@ export class Store extends Context.Service<
           const [long, short] = [words.filter(isLong), words.filter((word) => !isLong(word))]
           if (long.length === 0) return Effect.succeed({ found: [], cut: false })
           const all = long.map((word) => `"${word.replaceAll('"', '""')}"`).join(' ')
-          const matches = sql`SELECT rowid AS seq FROM item_search
-            WHERE item_search MATCH ${all} ORDER BY rowid DESC LIMIT ${LOOKED_AT}`
-          const narrowed =
-            short.length === 0
-              ? sql`SELECT seq FROM matches`
-              : sql`SELECT seq FROM matches JOIN item_texts USING (seq)
-                  WHERE ${sql.and(short.map((word) => sql`instr(lower(text), lower(${word})) > 0`))}`
           return Effect.gen(function* () {
-            // What an item is, and its text, are only read for the chats that are listed: both are inside its JSON.
+            // What an item is, and its text, are inside its JSON: without short words, only read for the chats that are listed.
             const found = yield* decodeFound(
               yield* sql`WITH
-                matches AS MATERIALIZED (${matches}),
-                hits AS MATERIALIZED (SELECT seq, threadId FROM (${narrowed}) JOIN items USING (seq)),
+                hits AS MATERIALIZED (
+                  SELECT items.seq, threadId
+                  FROM item_search JOIN items ON items.seq = item_search.rowid JOIN item_texts ON item_texts.seq = items.seq
+                  WHERE ${sql.and([
+                    sql`item_search MATCH ${all}`,
+                    ...short.map((word) => sql`instr(lower(item_texts.text), lower(${word})) > 0`),
+                  ])}
+                  ORDER BY item_search.rowid DESC LIMIT ${GROUPED}
+                ),
                 chats AS MATERIALIZED (
                   SELECT threadId, max(seq) AS newest, count(*) - 1 AS more FROM hits
                   GROUP BY threadId ORDER BY newest DESC LIMIT ${LISTED + 1}
@@ -522,9 +525,8 @@ export class Store extends Context.Service<
                 SELECT items.threadId, items.id AS itemId, items.at, item_texts.text, more
                 FROM shown JOIN items USING (seq) JOIN item_texts USING (seq) ORDER BY newest DESC`,
             )
-            if (found.length > LISTED) return { found: found.slice(0, LISTED), cut: true }
-            const [looked] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM (${matches})`
-            return { found, cut: looked?.count === LOOKED_AT }
+            const grouped = found.reduce((sum, { more }) => sum + 1 + more, 0)
+            return { found: found.slice(0, LISTED), cut: found.length > LISTED || grouped === GROUPED }
           }).pipe(Effect.orDie)
         },
         settings: sql`SELECT key, value FROM settings`.pipe(Effect.flatMap(decodeSettings), Effect.orDie),

@@ -411,6 +411,22 @@ describe('search', () => {
     }),
   )
 
+  it.live('finds a chat by a short word, however many newer matches the long one has', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const { newThread, store } = yield* launch
+      const [old, busy] = [yield* newThread, yield* newThread]
+      yield* store.saveItems(old, [item('m', { _tag: 'UserMessage', text: 'needle mv' })])
+      yield* store.saveItems(
+        busy,
+        Array.from({ length: 5_000 }, (_, nth) => command(nth)),
+      )
+      const { cut, found } = yield* store.search(['needle', 'mv'])
+      assert.deepStrictEqual([found.map(({ threadId }) => threadId), cut], [[old], false])
+      assert.isTrue((yield* store.search(['needle'])).cut)
+    }),
+  )
+
   it.live('says when there are more chats than it lists', () =>
     Effect.gen(function* () {
       const { launch } = yield* setup
