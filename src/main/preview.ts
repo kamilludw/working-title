@@ -92,10 +92,13 @@ export const makePreview = (app: {
     }, 50)
   }
 
-  const scaleOf = ({ viewport, width }: PreviewPlace) => {
-    const wanted = VIEWPORTS[viewport].width
+  /** How wide the view is, in the window's own pixels. */
+  const widthOf = ({ viewport, width }: PreviewPlace) =>
+    Math.round(Math.min(width, VIEWPORTS[viewport].width ?? width) * (app.window()?.webContents.getZoomFactor() ?? 1))
+  const scaleOf = (at: PreviewPlace) => {
+    const [wanted, width] = [VIEWPORTS[at.viewport].width, widthOf(at)]
     // A little less than it could be, or rounding would leave the page a pixel short of its breakpoint.
-    return wanted === null || wanted <= width ? 1 : Math.floor(width) / (wanted + 0.5)
+    return wanted === null || wanted === width ? 1 : width / (wanted + 0.5)
   }
   /** Puts the view where it belongs. A viewport wider than the panel is made smaller, not cut off. */
   const arrange = () => {
@@ -104,11 +107,11 @@ export const makePreview = (app: {
     const shown = uncovered && place !== null && place.width >= 1 && state.shown && state.failure === null
     if (place !== null && shown) {
       const zoom = window.webContents.getZoomFactor()
-      const width = Math.min(place.width, VIEWPORTS[place.viewport].width ?? place.width)
+      const width = widthOf(place)
       current.view.setBounds({
-        x: Math.round((place.x + (place.width - width) / 2) * zoom),
+        x: Math.round(place.x * zoom + (place.width * zoom - width) / 2),
         y: Math.round(place.y * zoom),
-        width: Math.round(width * zoom),
+        width,
         height: Math.round(place.height * zoom),
       })
     }

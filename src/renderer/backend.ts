@@ -77,12 +77,8 @@ export const filesAtom = Atom.family((place: Place) =>
     .pipe(Atom.setIdleTTL('10 minutes')),
 )
 /** An image of a message, as something the page may show. */
-export const imageAtom = Atom.family((threadId: ThreadId) =>
-  Atom.family((id: ImageId) =>
-    Backend.runtime
-      .atom(Backend.use((client) => client('ReadImage', { threadId, id })))
-      .pipe(Atom.setIdleTTL('1 minute')),
-  ),
+export const imageAtom = Atom.family((of: { readonly threadId: ThreadId; readonly id: ImageId }) =>
+  Backend.runtime.atom(Backend.use((client) => client('ReadImage', of))).pipe(Atom.setIdleTTL('1 minute')),
 )
 /** The models of every account in a project. */
 export const catalogsAtom = Atom.family((projectId: ProjectId) =>

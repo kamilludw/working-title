@@ -127,21 +127,19 @@ export interface Row {
   readonly level: number
   readonly expanded: boolean
 }
-const entriesAtom = Atom.family((place: Place) =>
-  Atom.family((path: string) =>
-    Backend.runtime.atom((get) => {
-      // A chat can move to another folder.
-      get(folderAtom(place))
-      return Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFolder', { place, path }))))
-    }),
-  ),
+const entriesAtom = Atom.family((of: { readonly place: Place; readonly path: string }) =>
+  Backend.runtime.atom((get) => {
+    // A chat can move to another folder.
+    get(folderAtom(of.place))
+    return Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFolder', of))))
+  }),
 )
 /** The tree as lines from top to bottom. Follows the disk for the folders that are open. */
 export const treeAtom = Atom.family((place: Place) =>
   Atom.make((get): AsyncResult.AsyncResult<ReadonlyArray<Row>, unknown> => {
     const expanded = new Set(get(expandedAtom(get(folderAtom(place)))))
     const rowsOf = (folder: string, level: number, ignored: boolean): ReadonlyArray<Row> =>
-      AsyncResult.getOrElse(get(entriesAtom(place)(folder)), () => []).flatMap((entry) => {
+      AsyncResult.getOrElse(get(entriesAtom({ place, path: folder })), () => []).flatMap((entry) => {
         const path = within(folder, entry.name)
         const row = {
           path,
@@ -153,7 +151,7 @@ export const treeAtom = Atom.family((place: Place) =>
         }
         return row.expanded ? [row, ...rowsOf(path, level + 1, row.ignored)] : [row]
       })
-    return AsyncResult.map(get(entriesAtom(place)('')), () => rowsOf('', 1, false))
+    return AsyncResult.map(get(entriesAtom({ place, path: '' })), () => rowsOf('', 1, false))
   }),
 )
 

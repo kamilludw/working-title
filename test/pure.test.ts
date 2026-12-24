@@ -1,3 +1,4 @@
+import { globSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { bare } from '../src/backend/codex/command.ts'
 import { introFor, threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
@@ -20,6 +21,13 @@ import {
 } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 import { CLEARED } from '../src/shared/transcript.ts'
+
+it('has no atoms in a family of families: nothing would hold the inner one, and they would start anew at any time', () => {
+  const nested = /Atom\.family\([^=]*=>\s*(?:\{\s*return\s*)?Atom\.family\(/
+  expect('Atom.family((a: A) =>\n  Atom.family((b) => c))').toMatch(nested)
+  for (const file of globSync('src/renderer/**/*.{ts,tsx}'))
+    expect(readFileSync(file, 'utf8'), file).not.toMatch(nested)
+})
 
 describe('versions', () => {
   it('orders by semver', () => {
