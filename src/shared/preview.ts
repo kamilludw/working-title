@@ -60,6 +60,21 @@ export interface Problem {
   readonly times: number
 }
 
+/** How many different problems are kept, and how much of each. */
+const PROBLEMS = 100
+const PROBLEM_LENGTH = 1_000
+export const shorten = (text: unknown, length: number) => {
+  const all = String(text)
+  return all.length > length ? `${all.slice(0, length)}…` : all
+}
+export const withProblem = (problems: ReadonlyArray<Problem>, kind: Problem['kind'], said: string) => {
+  const text = shorten(said, PROBLEM_LENGTH)
+  const last = problems.at(-1)
+  return last?.kind === kind && last.text === text
+    ? [...problems.slice(0, -1), { ...last, times: last.times + 1 }]
+    : [...problems, { kind, text, times: 1 }].slice(-PROBLEMS)
+}
+
 export interface PreviewState {
   /** Of the visit that this is about. */
   readonly visit: string

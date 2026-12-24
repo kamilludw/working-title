@@ -63,6 +63,9 @@ export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
   }
 }
 
+/** How the names of what agents do in their preview begin. */
+export const PREVIEW_NAME = 'Preview: '
+
 /** The notice after which an agent has forgotten the messages before it, because the user asked for that. */
 export const CLEARED = 'Claude no longer sees the messages above.'
 

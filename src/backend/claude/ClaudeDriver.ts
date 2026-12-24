@@ -7,6 +7,7 @@ import { Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
+import { pastProxies } from '../agentPreview/access.ts'
 import {
   type DraftRequest,
   type Home,
@@ -234,6 +235,7 @@ export const make = (bridges: string) =>
       grants,
       home,
       permission,
+      preview,
       resume,
     }: Parameters<ProviderDriver['start']>[0]) {
       const binary = yield* locate(CLAUDE, env)
@@ -241,8 +243,16 @@ export const make = (bridges: string) =>
       const mcp = resolveServers(context.mcpServers, env)
       const { bridge, skipped } = yield* shareSkills(cwd, home)
       const options = {
-        ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers, permission, grants }),
-        env: envOf(home),
+        ...queryOptions({
+          cwd,
+          context,
+          bridge,
+          mcpServers: mcp.servers,
+          permission,
+          grants,
+          ...(preview && { preview }),
+        }),
+        env: { ...envOf(home), ...(preview && pastProxies(env)) },
         pathToClaudeCodeExecutable: binary,
       }
       const notices = [...mcp.notices, ...skipped]

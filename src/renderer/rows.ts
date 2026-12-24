@@ -1,4 +1,5 @@
 import type { Item } from '../shared/domain.ts'
+import { PREVIEW_NAME } from '../shared/transcript.ts'
 
 /** What the transcript shows as one thing: an item, or several commands and tools in a row. */
 export interface Row {
@@ -28,19 +29,21 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 
 /** Like "Ran 6 commands, read 3 files". */
 export const summaryOf = (items: ReadonlyArray<Item>) => {
-  let [commands, searches, others] = [0, 0, 0]
+  let [commands, searches, previews, others] = [0, 0, 0, 0]
   const files = new Set<string>()
   for (const { content } of items) {
     if (content._tag === 'Command') commands++
     else if (content._tag !== 'Tool') continue
     else if (content.name.startsWith('Read ')) files.add(content.name)
     else if (/^(Grep|Glob|WebSearch|Web search)\b/.test(content.name)) searches++
+    else if (content.name.startsWith(PREVIEW_NAME)) previews++
     else others++
   }
   const text = [
     commands > 0 && `ran ${count(commands, 'command', 'commands')}`,
     files.size > 0 && `read ${count(files.size, 'file', 'files')}`,
     searches > 0 && `searched ${searches === 1 ? 'once' : `${searches} times`}`,
+    previews > 0 && `used the preview ${previews === 1 ? 'once' : `${previews} times`}`,
     others > 0 && `used ${count(others, 'tool', 'tools')}`,
   ]
     .filter(Boolean)

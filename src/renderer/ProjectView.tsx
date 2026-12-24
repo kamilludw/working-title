@@ -9,6 +9,7 @@ import { CheckCommand } from './Care.tsx'
 import { IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
+import { AgentsSwitch } from './preview/AgentsSwitch.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { Schedules } from './Schedules.tsx'
 import { MemoryNotes } from './SharedContext.tsx'
@@ -148,6 +149,9 @@ export const ProjectView = (props: {
           )}
           <Row name="Check">
             <CheckCommand projectId={project.id} />
+          </Row>
+          <Row name="Preview">
+            <AgentsSwitch projectId={project.id} />
           </Row>
           {isRepo && (
             <Row name="Worktrees">

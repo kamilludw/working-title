@@ -10,6 +10,7 @@ import { BackendRpc } from '../shared/rpc.ts'
 import { Accounts } from './Accounts.ts'
 import { AgentProcesses } from './AgentProcesses.ts'
 import * as Announcements from './Announcements.ts'
+import { agentPreviewHandlers, layer as agentPreviewLayer } from './agentPreview/layer.ts'
 import { attentionHandlers } from './attentionHandlers.ts'
 import { bringInHandlers } from './bringIn/handlers.ts'
 import { Continuations } from './Continuations.ts'
@@ -156,6 +157,7 @@ const handlers = BackendRpc.toLayer(
       ...worktrees,
       ...(yield* draftHandlers),
       ...(yield* bringInHandlers),
+      ...(yield* agentPreviewHandlers(terminals.WatchServers)),
       ...(yield* startHandlers(worktrees.CreateWorktree)),
       ...(yield* scratchHandlers(join(dataDir, 'scratch'))),
       ...(yield* healthHandlers(dataDir, terminals.WatchTerminals())),
@@ -181,6 +183,7 @@ const runtime = ManagedRuntime.make(
   Layer.mergeAll(handlers, Announcements.layer(process.parentPort), Continuations).pipe(
     Layer.provide(Schedules.layer),
     Layer.provide(Threads.layer),
+    Layer.provide(agentPreviewLayer),
     Layer.provide(Preferences.layer),
     Layer.provide(Watcher.layer),
     Layer.provide(Desktop.layer),

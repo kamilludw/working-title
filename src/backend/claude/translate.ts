@@ -25,6 +25,7 @@ import {
   type TokenUse,
 } from '../../shared/domain.ts'
 import { CLEARED } from '../../shared/transcript.ts'
+import { PREVIEW_SERVER } from '../agentPreview/access.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { withStep } from '../subagents.ts'
 import { isPlanTool, makePlan } from './plan.ts'
@@ -291,7 +292,8 @@ export const makeConversation = (
         case 'thinking':
           return [finishBlock('Reasoning', part.thinking, `${message.uuid}/${index}`)]
         case 'tool_use': {
-          if (part.name === ASK || part.name === PROPOSE) return []
+          // The app shows by itself what it does in the preview.
+          if (part.name === ASK || part.name === PROPOSE || part.name.startsWith(`mcp__${PREVIEW_SERVER}__`)) return []
           const content = contentOf(part.name, part.input)
           if (content._tag === 'FileChange' && content.changes.every(({ path }) => isInside(plansDir, path))) return []
           tools.set(part.id, content)
