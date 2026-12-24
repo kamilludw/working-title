@@ -34,7 +34,6 @@ Known limits
 
 Still to do
 - Shared memory: what happens when two agents write `MEMORY.md` at once.
-- Project page: say when AGENTS.md and CLAUDE.md are both there, as Codex only reads the first.
 - Signed, notarised build; updates.
 
 Not doing

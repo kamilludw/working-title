@@ -18,6 +18,7 @@ import { CODEX, locate } from '../locate.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
 import * as AppServer from './AppServer.ts'
+import { skippedInstructions } from './claudeMd.ts'
 import { bare } from './command.ts'
 import { draftParams, introFor, type ThreadParams, threadParams, translateServers } from './config.ts'
 import { catalogOf, type Runtime } from './localModels.ts'
@@ -301,7 +302,9 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
   const accountKey = (home: Home) => JSON.stringify([home ?? homedir(), home, []])
 
   const load = Effect.fnUntraced(function* (cwd: string) {
-    const context = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
+    const shared = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
+    const skipped = yield* Effect.promise(() => skippedInstructions(cwd))
+    const context = { ...shared, instructions: [shared.instructions, skipped].filter(Boolean).join('\n\n') }
     return { context, mcp: translateServers(context.mcpServers, env) }
   })
 

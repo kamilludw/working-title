@@ -180,7 +180,7 @@ flowchart LR
 
 ### Precedence and conflicts
 - Additive, not overriding: Claude still loads `~/.claude/CLAUDE.md` and repo CLAUDE.md; Codex still loads `~/.codex/AGENTS.md`. Native user files stay per tool.
-- Dir with both AGENTS.md and CLAUDE.md: Claude reads both, Codex only AGENTS.md → no warning yet.
+- Dir with both AGENTS.md and CLAUDE.md: Claude reads both, Codex only AGENTS.md → we add the CLAUDE.md to its `developerInstructions`, unless it only imports or repeats the other (`src/backend/codex/claudeMd.ts`).
 - Skills: Claude ≥2.1.309 runs a bridged skill that clashes with a native one as `<repo-key>:<name>` (bridge folder name); Codex lists both. A notice names skipped ones.
 - MCP same name: Codex merges `thread/start.config` into user/project config field by field and fails when command and URL mix, so that server is dropped from ours with a notice; Claude: SDK `mcpServers` wins for `reconnectMcpServer`/`toggleMcpServer` name resolution (≥2.1.257); load-time precedence unverified.
 - Edits to `~/.agents/AGENTS.md`: Claude's system-prompt snapshot → new threads or after compaction; Codex → new threads.

@@ -51,7 +51,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 
 | Feature | What it is | Purpose | Rationale |
 |---|---|---|---|
-| One context | `~/.agents` holds instructions, skills, memory and MCP servers for both agents. Codex also gets the skills in `.claude/skills`, of the project and your own | Teach once | Your repos and your own CLI settings stay untouched |
+| One context | `~/.agents` holds instructions, skills, memory and MCP servers for both agents. Codex also gets the skills in `.claude/skills`, of the project and your own, and a CLAUDE.md that stands next to an AGENTS.md | Teach once | Your repos and your own CLI settings stay untouched |
 | Memory news | Open chats are told what other chats changed in the memory | No reloading by hand | Agents only read memory when they start |
 | Edit the shared context | Settings → Shared context: instructions, MCP servers and skills. A project's page has its memory notes | Teach and correct agents without hunting for files | A save never overwrites what an agent wrote meanwhile. MCP servers take the names of secrets, never the secrets |
 | Claude's earlier memory | A button on a project's page copies the notes Claude took about it outside the app | Start with what Claude already knows, in Codex too | A copy, and only on your click: Claude's own notes stay as they are, and notes already here are never replaced |
