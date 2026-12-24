@@ -21,6 +21,7 @@ import {
   type ItemContent,
   ItemId,
   type ItemStatus,
+  isRefusal,
   type Obstacle,
   type Retry,
   type TokenUse,
@@ -618,7 +619,12 @@ export const translateAction = (name: string, input: Record<string, unknown>, op
     approval: describe(),
     answer: (answer: Answer): PermissionResult =>
       answer !== 'accept' && answer !== 'acceptForSession'
-        ? { behavior: 'deny', message: 'The user declined this.' }
+        ? {
+            behavior: 'deny',
+            message: isRefusal(answer)
+              ? `The user declined this and said: ${answer.because}`
+              : 'The user declined this.',
+          }
         : { behavior: 'allow', ...(answer === 'acceptForSession' && grant && { updatedPermissions: grant.updates }) },
   }
 }
@@ -636,7 +642,7 @@ export const translateAsk = (name: string, input: Record<string, unknown>, optio
       }),
     },
     answer: (answer) => {
-      if (typeof answer === 'string')
+      if (typeof answer === 'string' || isRefusal(answer))
         return { behavior: 'deny', message: 'The user skipped these questions. Use your own judgement.' }
       const answers = Object.fromEntries(Object.entries(answer).map(([id, given]) => [id, given.join(', ')]))
       return { behavior: 'allow', updatedInput: { ...input, answers } }

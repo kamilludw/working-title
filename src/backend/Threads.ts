@@ -35,6 +35,7 @@ import {
   ItemId,
   type ItemStatus,
   isActive,
+  isRefusal,
   type Message,
   NEW_REVIEW,
   NEW_THREAD,
@@ -46,6 +47,7 @@ import {
   ProjectId,
   QueuedId,
   type QueuedMessage,
+  type Refusal,
   SCRATCH,
   type Settings,
   type SignInStep,
@@ -73,7 +75,7 @@ import { findRoot, forgetCheckpoints, previewRestore, restoreCheckpoint, saveChe
 import { missedBefore } from './handOver.ts'
 import { Images } from './Images.ts'
 import { Memory } from './Memory.ts'
-import { answeredItem } from './questions.ts'
+import { answeredItem, refusedItem } from './questions.ts'
 import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
 import { isFromFork, mayHideRepo } from './worktrees/head.ts'
@@ -243,7 +245,7 @@ export class Threads extends Context.Service<
     readonly askUser: (
       id: ThreadId,
       question: { readonly title: string; readonly detail: string; readonly reason: string | null },
-    ) => Effect.Effect<'accept' | 'decline' | null, Rejected>
+    ) => Effect.Effect<'accept' | 'decline' | Refusal | null, Rejected>
     /** Says something in an idle thread that the user should hear about wherever they are. */
     readonly tell: (id: ThreadId, text: string) => Effect.Effect<void, Rejected>
     /** Only while the thread is idle. `by` when it isn't the user who sends it. */
@@ -1057,6 +1059,26 @@ export class Threads extends Context.Service<
         yield* orGiveUp(thread, beginTurn(thread, message, by))
       })
 
+      const queueMessage = Effect.fn('Threads.queueMessage')(function* (
+        id: ThreadId,
+        message: Message,
+        when: 'afterTurn' | 'now',
+      ) {
+        const thread = yield* open(id)
+        const making = preparing.has(id)
+        if (!isActive(stateOf(id)) && !making) return yield* sendTurn(id, message.text, message.images)
+        if (isEmpty(message)) return yield* nothingToSend
+        thread.held = false
+        const at = when === 'now' ? thread.steering : thread.row.queue.length
+        const queued = { id: QueuedId.make(randomUUID()), ...message }
+        yield* setQueue(thread, thread.row.queue.toSpliced(at, 0, queued), choose)
+        if (when === 'afterTurn' || making) return
+        thread.stopped = false
+        thread.steering++
+        // It is queued now, so if the agent can't be stopped it goes when the turn ends.
+        if (thread.steering === 1) yield* Effect.ignore(stopTurn(thread))
+      })
+
       return Threads.of({
         workspace: Stream.zipLatestWith(accounts.changes, SubscriptionRef.changes(workspace), (accounts, rest) => ({
           accounts,
@@ -1506,21 +1528,7 @@ export class Threads extends Context.Service<
 
         sendTurn,
 
-        queueMessage: Effect.fn('Threads.queueMessage')(function* (id, message, when) {
-          const thread = yield* open(id)
-          const making = preparing.has(id)
-          if (!isActive(stateOf(id)) && !making) return yield* sendTurn(id, message.text, message.images)
-          if (isEmpty(message)) return yield* nothingToSend
-          thread.held = false
-          const at = when === 'now' ? thread.steering : thread.row.queue.length
-          const queued = { id: QueuedId.make(randomUUID()), ...message }
-          yield* setQueue(thread, thread.row.queue.toSpliced(at, 0, queued), choose)
-          if (when === 'afterTurn' || making) return
-          thread.stopped = false
-          thread.steering++
-          // It is queued now, so if the agent can't be stopped it goes when the turn ends.
-          if (thread.steering === 1) yield* Effect.ignore(stopTurn(thread))
-        }),
+        queueMessage,
 
         unqueueMessage: Effect.fn('Threads.unqueueMessage')(function* (id, message) {
           const thread = yield* open(id)
@@ -1580,28 +1588,32 @@ export class Threads extends Context.Service<
               return onEvent(thread, { _tag: 'ApprovalResolved', id: approval.id })
             }),
           )
-          return given === null || given === 'accept' ? given : 'decline'
+          return given === null || given === 'accept' || isRefusal(given) ? given : 'decline'
         }),
         respond: Effect.fn('Threads.respond')(function* (id, approvalId, answer) {
           const thread = yield* open(id)
           const approval = thread.transcript.approvals.find((approval) => approval.id === approvalId)
           if (!thread.session || !approval)
             return yield* new Rejected({ message: 'This request is no longer waiting for an answer.' })
+          const asked = thread.asking.get(approvalId)
+          // Codex takes no reason, so it gets that as a message.
+          const message = isRefusal(answer) && !asked && thread.row.provider !== 'claude' ? answer.because : null
           // First, or what the agent does with the answers could come before them.
           if (approval._tag === 'Questions') yield* putItem(thread, answeredItem(approval, answer))
+          else if (isRefusal(answer) && message === null) yield* putItem(thread, refusedItem(approval.title, answer))
           const inProject = answer === 'acceptInProject'
           if (inProject && approval._tag === 'Action')
             yield* setAllowed(thread.row.projectId, (allowed) =>
               [...new Set([...allowed, ...(approval.rules ?? [])])].sort(),
             )
-          const asked = thread.asking.get(approvalId)
           thread.asking.delete(approvalId)
           yield* asked
             ? Deferred.succeed(asked, answer)
             : thread.session.api
-                .respond(approvalId, inProject ? 'accept' : answer)
+                .respond(approvalId, inProject ? 'accept' : message === null ? answer : 'decline')
                 .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
           yield* onEvent(thread, { _tag: 'ApprovalResolved', id: approvalId })
+          if (message !== null) yield* queueMessage(id, { text: message, images: [] }, 'now')
         }),
 
         signIn: (id) =>

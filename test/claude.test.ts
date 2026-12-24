@@ -368,6 +368,14 @@ describe('Claude requests', () => {
     })
     expect(answer('decline')).toMatchObject({ behavior: 'deny' })
   })
+  it('tells why the user said no', () => {
+    const { answer } = ask('Bash', { command: 'npm i' })
+    expect(answer('decline')).toEqual({ behavior: 'deny', message: 'The user declined this.' })
+    expect(answer({ _tag: 'Refusal', because: 'Use pnpm.' })).toEqual({
+      behavior: 'deny',
+      message: 'The user declined this and said: Use pnpm.',
+    })
+  })
   it('offers it only when Claude has a rule for it', () => {
     const options = (extra: object) => ask('Bash', { command: 'x' }, extra).approval.options
     expect(options({})).toEqual(['accept', 'decline'])

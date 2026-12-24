@@ -81,6 +81,43 @@ test('send at once with ⌘Enter, and bring back the last message with ⌘↑', 
   await expect(queue(hearthside)).toHaveCount(0)
 })
 
+test('decline and say why, with what is in the message box', async ({ hearthside }) => {
+  const why = button(hearthside, 'Decline and say why')
+  const message = box(hearthside)
+  await hearthside.send('approve this')
+  await expect(button(hearthside, 'Decline')).toBeVisible()
+  await expect(why).toBeHidden()
+  await message.fill('Use pnpm.')
+  await expect(why).toBeVisible()
+  await message.fill('')
+  await expect(why).toBeHidden()
+
+  await message.fill('Use pnpm.')
+  await why.press('Enter')
+  await expect(hearthside.transcript()).toContainText(/Run this command\?\s*Use pnpm\..*You said no: Use pnpm\./s)
+  await expect(message).toHaveValue('')
+  await expect(message).toBeFocused()
+
+  // The next message may wait in the box: a plain no leaves it there.
+  await hearthside.send('approve again')
+  await message.fill('Then this.')
+  await button(hearthside, 'Decline').click()
+  await expect(hearthside.transcript()).toContainText('You chose decline')
+  await expect(message).toHaveValue('Then this.')
+
+  // What can't be passed on comes back.
+  await hearthside.send('approve more')
+  await expect(button(hearthside, 'Decline')).toBeVisible()
+  await message.fill('Because.')
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.exec("CREATE TRIGGER broken BEFORE INSERT ON items BEGIN SELECT RAISE(FAIL, 'odd'); END")
+  await why.click()
+  await expect(hearthside.page.getByRole('alert')).toBeVisible()
+  await expect(message).toHaveValue('Because.')
+  db.exec('DROP TRIGGER broken')
+  db.close()
+})
+
 test('go on when a choice can’t be saved', async ({ hearthside }) => {
   const { page } = hearthside
   const permissions = page.getByRole('combobox', { name: 'Permissions' })

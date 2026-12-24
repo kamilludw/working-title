@@ -1,5 +1,5 @@
 import { Clock, Effect, Fiber, Layer, Option, Stream } from 'effect'
-import type { ThreadId } from '../../shared/domain.ts'
+import { isRefusal, type ThreadId } from '../../shared/domain.ts'
 import { FollowUps } from '../FollowUps.ts'
 import { Threads } from '../Threads.ts'
 import { AppTools } from './access.ts'
@@ -61,6 +61,7 @@ export const followUpTool = Layer.effectDiscard(
       })
       if (answer === null)
         return 'Error: the user was not asked, as this chat’s turn had ended. Say in your report that a follow-up is still wanted.'
+      if (isRefusal(answer)) return `The user declined this and said: ${answer.because}`
       if (answer !== 'accept') return 'The user said no. Don’t ask again unless they want it.'
       yield* followUps.save({ threadId, at: time, text }, { replaces: other })
       const limits = isLowered ? ' It runs with Edit files, not Full access, so commands may wait for the user.' : ''

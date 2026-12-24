@@ -20,7 +20,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { ThreadId, type ThreadState } from '../src/shared/domain.ts'
+import { type Answer, ThreadId, type ThreadState } from '../src/shared/domain.ts'
 
 const done = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: false })
 
@@ -245,7 +245,7 @@ describe('follow_up', () => {
         const { id: projectId } = yield* threads.addProject(dir)
         const { id } = yield* threads.createThread(projectId)
         yield* threads.setPermission(id, 'full')
-        const ask = Effect.fnUntraced(function* (text: string, answer: 'accept' | 'decline') {
+        const ask = Effect.fnUntraced(function* (text: string, answer: Answer) {
           yield* threads.sendTurn(id, text)
           yield* until(id, 'AwaitingApproval')
           const [approval] = (yield* threads.peek(id))?.approvals ?? []
@@ -267,6 +267,10 @@ describe('follow_up', () => {
         assert.match(second.reason ?? '', /not Full access\.\nReplaces the one of .*: Look at the run$/)
         assert.deepStrictEqual(yield* kept, ['Look at the run'])
         assert.include(yield* lastSaid(id), 'said no')
+
+        yield* ask('remind 2099-12-30T09:30 Another', { _tag: 'Refusal', because: 'At 10, please.' })
+        assert.deepStrictEqual(yield* kept, ['Look at the run'])
+        assert.include(yield* lastSaid(id), 'said: At 10, please.')
 
         yield* threads.setPermission(id, 'ask')
         const third = yield* ask('remind 2099-12-30T09:30 Another', 'accept')

@@ -7,6 +7,7 @@ import {
   type ItemContent,
   ItemId,
   type ItemStatus,
+  isRefusal,
   type Obstacle,
   type TokenUse,
 } from '../../shared/domain.ts'
@@ -413,7 +414,7 @@ export const translateRequest = (
             answer: (given) => ({
               result: {
                 answers:
-                  typeof given === 'string'
+                  typeof given === 'string' || isRefusal(given)
                     ? {}
                     : Object.fromEntries(Object.entries(given).map(([id, answers]) => [id, { answers }])),
               },

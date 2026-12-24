@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { type Answer, type Approval, type Item, ItemId } from '../shared/domain.ts'
+import { type Answer, type Approval, type Item, ItemId, isRefusal, type Refusal } from '../shared/domain.ts'
 
 type Questions = Extract<Approval, { _tag: 'Questions' }>
 
 /** What stays in the transcript once the user has answered an agent's questions, or skipped them. */
 export const answeredItem = ({ questions }: Questions, answer: Answer): Item => {
-  const answers = typeof answer === 'string' ? null : answer
+  const answers = typeof answer === 'string' || isRefusal(answer) ? null : answer
   return {
     id: ItemId.make(randomUUID()),
     status: answers ? 'completed' : 'declined',
@@ -18,3 +18,10 @@ export const answeredItem = ({ questions }: Questions, answer: Answer): Item => 
     },
   }
 }
+
+/** What stays of a request that the user declined with a reason. */
+export const refusedItem = (question: string, { because }: Refusal): Item => ({
+  id: ItemId.make(randomUUID()),
+  status: 'completed',
+  content: { _tag: 'Answers', answers: [{ question, answer: because }] },
+})

@@ -441,6 +441,53 @@ describe('Threads', () => {
     }),
   )
 
+  for (const account of [CLAUDE, CODEX])
+    it.live(`passes on why the user said no: ${account}`, () =>
+      Effect.gen(function* () {
+        const { calls, dir, emit, launch, ready } = yield* setup
+        yield* Deferred.succeed(ready, undefined)
+        const { threads } = yield* launch
+        const id = yield* newThread(threads, dir)
+        yield* threads.configureThread(id, account, UNSET)
+        yield* threads.sendTurn(id, 'a')
+        yield* stateIs(threads, id, 'Running')
+        const rest = {
+          title: 'Run this command?',
+          detail: 'npm i',
+          reason: null,
+          options: ['accept', 'decline'],
+        } as const
+        const approval = { _tag: 'Action', id: ApprovalId.make('1'), ...rest } as const
+        yield* emit({ _tag: 'ApprovalRequested', approval })
+        yield* stateIs(threads, id, 'AwaitingApproval')
+        const refusal = { _tag: 'Refusal', because: 'Use pnpm.' } as const
+        yield* threads.respond(id, approval.id, refusal)
+        yield* stateIs(threads, id, 'Running')
+        const { items } = yield* snapshot(threads, id)
+        const answers = items.filter(({ content }) => content._tag === 'Answers')
+        const since = () => calls.slice(calls.findIndex((call) => call.startsWith('respond')))
+        if (account === CLAUDE) {
+          assert.deepStrictEqual(since(), [`respond 1 ${JSON.stringify(refusal)}`])
+          assert.deepStrictEqual(
+            answers.map(({ content }) => content),
+            [{ _tag: 'Answers', answers: [{ question: 'Run this command?', answer: 'Use pnpm.' }] }],
+          )
+          return
+        }
+        // Codex has no place for a reason, so its turn makes room for a message.
+        assert.deepStrictEqual(since(), ['respond 1 "decline"', 'interrupt'])
+        assert.deepStrictEqual(answers, [])
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* Effect.suspend(() => (calls.at(-1)?.startsWith('turn') ? Effect.void : Effect.fail('not yet'))).pipe(
+          Effect.retry(Schedule.spaced('5 millis')),
+          Effect.timeout('5 seconds'),
+        )
+        assert.lengthOf(since(), 3)
+        assert.match(since()[2] ?? '', /Use pnpm\.$/)
+        assert.deepStrictEqual((yield* threads.findThread(id)).queue, [])
+      }),
+    )
+
   it.live('runs a command that the project allows without asking, in all its chats', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, ready } = yield* setup

@@ -369,8 +369,12 @@ export type Question = typeof Question.Type
 /** By the id of the question: the labels that were chosen, and what the user wrote. */
 export const Answers = Schema.Record(Schema.String, Schema.Array(Schema.String))
 export type Answers = typeof Answers.Type
-/** For questions, any decision means that the user skips them. */
-export const Answer = Schema.Union([Decision, Answers])
+/** No, and what the user said about it. */
+export const Refusal = Schema.TaggedStruct('Refusal', { because: Schema.String })
+export type Refusal = typeof Refusal.Type
+export const isRefusal = Schema.is(Refusal)
+/** For questions, anything but answers means that the user skips them. */
+export const Answer = Schema.Union([Decision, Refusal, Answers])
 export type Answer = typeof Answer.Type
 
 /** What an agent waits for the user for. */

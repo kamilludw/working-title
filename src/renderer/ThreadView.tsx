@@ -1,4 +1,4 @@
-import { useAtomSet, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
@@ -37,7 +37,7 @@ import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
 import { NearLimit } from './Usage.tsx'
-import { draftsAtom, openedAtom } from './ui.ts'
+import { draftAtom, draftImagesAtom, draftsAtom, openedAtom } from './ui.ts'
 import { nextCard, useAnswering } from './useAnswering.ts'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
@@ -61,15 +61,49 @@ const AlwaysAllow = (props: { readonly rules: ReadonlyArray<string> }) => (
   </>
 )
 
+const CARD_BUTTON = 'rounded border border-line px-3 py-1 hover:bg-panel disabled:opacity-50'
+
+/** Takes the reason from the message box. A plain no leaves that alone, as it may hold the next message. */
+const DeclineWhy = (props: {
+  readonly thread: Pick<Thread, 'id' | 'provider'>
+  readonly busy: boolean
+  readonly onDecide: (answer: Answer) => Promise<boolean>
+}) => {
+  const { id, provider } = props.thread
+  const [text, setText] = useAtom(draftAtom(id))
+  const images = useAtomValue(draftImagesAtom(id))
+  if (text.trim() === '' || images.length > 0) return null
+  const decline = async () => {
+    // At once, or what is typed next would go too.
+    setText('')
+    if (!(await props.onDecide({ _tag: 'Refusal', because: text })))
+      setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
+  }
+  return (
+    <button
+      type="button"
+      disabled={props.busy}
+      className={CARD_BUTTON}
+      title={`Sends what is in the message box${provider === 'claude' ? '' : `. ${PROVIDER_NAMES[provider]} may stop for it`}`}
+      onClick={() => void decline()}
+    >
+      Decline and say why
+    </button>
+  )
+}
+
 const ApprovalCard = (props: {
   readonly approval: Extract<Approval, { _tag: 'Action' }>
-  readonly onDecide: (decision: Decision) => Promise<boolean>
+  readonly boxOf: Pick<Thread, 'id' | 'provider'> | undefined
+  readonly onDecide: (answer: Answer) => Promise<boolean>
 }) => {
   const { approval } = props
   const [busy, setBusy] = useState(false)
-  const decide = async (decision: Decision) => {
+  const decide = async (answer: Answer) => {
     setBusy(true)
-    if (!(await props.onDecide(decision))) setBusy(false)
+    const done = await props.onDecide(answer)
+    if (!done) setBusy(false)
+    return done
   }
   return (
     <section
@@ -87,13 +121,7 @@ const ApprovalCard = (props: {
       {approval.reason && <p className="text-muted">{approval.reason}</p>}
       <div className="flex flex-wrap gap-2">
         {approval.options.map((option) => (
-          <button
-            key={option}
-            type="button"
-            disabled={busy}
-            className="rounded border border-line px-3 py-1 hover:bg-panel disabled:opacity-50"
-            onClick={() => decide(option)}
-          >
+          <button key={option} type="button" disabled={busy} className={CARD_BUTTON} onClick={() => decide(option)}>
             {option === 'acceptInProject' && approval.rules ? (
               <AlwaysAllow rules={approval.rules} />
             ) : (
@@ -101,6 +129,7 @@ const ApprovalCard = (props: {
             )}
           </button>
         ))}
+        {props.boxOf && <DeclineWhy thread={props.boxOf} busy={busy} onDecide={decide} />}
       </div>
     </section>
   )
@@ -110,12 +139,14 @@ const ApprovalCard = (props: {
 export const ApprovalView = (props: {
   readonly threadId: ThreadId
   readonly approval: Approval
+  /** The chat whose message box is next to it. */
+  readonly boxOf?: Pick<Thread, 'id' | 'provider'>
   readonly onAnswer: (answer: Answer) => Promise<boolean>
 }) =>
   props.approval._tag === 'Questions' ? (
     <QuestionCard threadId={props.threadId} approval={props.approval} onAnswer={props.onAnswer} />
   ) : (
-    <ApprovalCard approval={props.approval} onDecide={props.onAnswer} />
+    <ApprovalCard approval={props.approval} boxOf={props.boxOf} onDecide={props.onAnswer} />
   )
 
 export const ThreadView = ({
@@ -281,6 +312,7 @@ export const ThreadView = ({
             key={approval.id}
             threadId={threadId}
             approval={approval}
+            boxOf={thread}
             onAnswer={(answer) => respond(approval.id, answer)}
           />
         ))}

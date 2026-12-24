@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { type Options, type PermissionResult, query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk/core'
 import { Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
-import { type ApprovalId, type ContextUse, UNSET } from '../../shared/domain.ts'
+import { type ApprovalId, type ContextUse, isRefusal, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import {
@@ -244,7 +244,7 @@ export const openSession = Effect.fnUntraced(function* (
         if (!waiting) return
         asks.delete(id)
         waiting.resolve(waiting.ask.answer(answer))
-        if (answer === 'decline') conversation.declined(id)
+        if (answer === 'decline' || isRefusal(answer)) conversation.declined(id)
         emit([{ _tag: 'ApprovalResolved', id }])
       }),
     stopTask: (id) => Effect.tryPromise({ try: () => claude.stopTask(id), catch: failed }),

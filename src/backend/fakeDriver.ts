@@ -10,6 +10,7 @@ import {
   type Item,
   type ItemContent,
   ItemId,
+  isRefusal,
   type PlanStep,
   PROVIDER_NAMES,
   type Provider,
@@ -337,7 +338,7 @@ const driver = (provider: Provider): ProviderDriver => ({
           Effect.gen(function* () {
             if (command.content._tag === 'Command' && command.content.command === '')
               return yield* finish(`You said ${JSON.stringify(decision)}`)
-            const declined = decision === 'decline'
+            const declined = decision === 'decline' || isRefusal(decision)
             yield* emit({
               _tag: 'ItemUpdated',
               item: {
@@ -346,7 +347,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                 content: { _tag: 'Command', command: 'make test', output: declined ? '' : 'ok' },
               },
             })
-            yield* finish(`You chose ${decision}`)
+            yield* finish(isRefusal(decision) ? `You said no: ${decision.because}` : `You chose ${decision}`)
           }),
       } satisfies Session
     }),
