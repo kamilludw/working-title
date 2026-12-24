@@ -88,8 +88,17 @@ const KNOWN: ReadonlyArray<{
   { languages: ['go'], candidates: [{ name: 'gopls', command: 'gopls', args: [] }] },
   {
     languages: ['rust'],
-    // Rustup would install the toolchain that a project asks for.
-    candidates: [{ name: 'rust-analyzer', command: 'rust-analyzer', args: [], env: { RUSTUP_AUTO_INSTALL: '0' } }],
+    candidates: [
+      {
+        name: 'rust-analyzer',
+        command: 'rust-analyzer',
+        args: [],
+        // Rustup has one that only says it isn't installed.
+        version: /^rust-analyzer /,
+        // Or it would install the toolchain that a project asks for.
+        env: { RUSTUP_AUTO_INSTALL: '0' },
+      },
+    ],
   },
   {
     languages: ['terraform', 'terraform-vars'],
@@ -135,8 +144,8 @@ export const findServers = Effect.fn('language.find')(function* (
     if (!(yield* Effect.promise(() => isExecutable(file)))) return false
     // Asking takes a moment, for every file that is shown.
     if (!candidate.version || isRunning(file)) return true
-    const { version } = candidate
-    return yield* exec.run(file, ['--version'], { cwd: root, timeout: 10_000 }).pipe(
+    const { env, version } = candidate
+    return yield* exec.run(file, ['--version'], { cwd: root, timeout: 10_000, ...(env && { env }) }).pipe(
       Effect.map(({ stdout }) => version.test(stdout)),
       Effect.orElseSucceed(() => false),
     )
