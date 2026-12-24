@@ -64,7 +64,7 @@ import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
-import { missingRules } from './commandRules.ts'
+import { foldersOf, missingRules } from './commandRules.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import { findRoot, forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
@@ -74,7 +74,7 @@ import { Memory } from './Memory.ts'
 import { answeredItem } from './questions.ts'
 import { Store, type ThreadRow } from './Store.ts'
 import { titleFrom } from './title.ts'
-import { isFromFork } from './worktrees/head.ts'
+import { isFromFork, mayHideRepo } from './worktrees/head.ts'
 import { Ports } from './worktrees/Ports.ts'
 
 const gone = new Rejected({ message: 'This chat no longer exists.' })
@@ -565,6 +565,8 @@ export class Threads extends Context.Service<
           if (yield* Effect.promise(() => isFromFork(folder))) return approval
           const rules = missingRules(command.line, allowed, folder, command.cwd)
           if (rules === null) return approval
+          for (const at of foldersOf(command.line, command.cwd ?? folder))
+            if (yield* Effect.promise(() => mayHideRepo(folder, at))) return approval
           if (rules.length === 0 && thread.session) {
             yield* thread.session.api.respond(approval.id, 'accept')
             return null

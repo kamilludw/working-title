@@ -7,6 +7,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -473,6 +474,50 @@ describe('Threads', () => {
       yield* ask('4', 'npm test')
       yield* Effect.sleep('20 millis')
       assert.lengthOf((yield* snapshot(threads, id)).approvals, 2)
+    }),
+  )
+
+  it.live('asks for an allowed command that goes to a folder that looks like a repository itself', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      for (const folder of ['docs/trap/deep', 'src', 'away']) mkdirSync(join(dir, folder), { recursive: true })
+      writeFileSync(join(dir, 'docs/trap/HEAD'), 'ref: refs/heads/main\n')
+      symlinkSync(tmpdir(), join(dir, 'away/out'))
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const ask = (n: string, line: string, cwd: string | null = null) =>
+        emit({
+          _tag: 'ApprovalRequested',
+          approval: {
+            ...{ _tag: 'Action', id: n as never, title: 't', detail: line, reason: null },
+            options: ['accept', 'decline'],
+          },
+          command: { line, cwd },
+        })
+      yield* ask('1', 'git status')
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      yield* threads.respond(id, '1' as never, 'acceptInProject')
+      yield* stateIs(threads, id, 'Running')
+      yield* ask('2', 'cd src && git status')
+      yield* ask('3', 'cd docs && git status')
+      yield* ask('4', 'git status', join(realpathSync(dir), 'src'))
+      yield* ask('5', 'cd docs/trap && git status')
+      yield* ask('6', 'cd docs/trap/deep && git status')
+      yield* ask('7', 'git status', join(realpathSync(dir), 'docs/trap'))
+      yield* ask('8', 'cd away/out && git status')
+      yield* Stream.fromEffectSchedule(snapshot(threads, id), Schedule.spaced('20 millis')).pipe(
+        Stream.takeUntil(({ approvals }) => approvals.length === 4),
+        Stream.runDrain,
+        Effect.timeout('5 seconds'),
+      )
+      assert.deepStrictEqual(
+        calls.filter((call) => call.startsWith('respond')),
+        [1, 2, 3, 4].map((n) => `respond ${n} "accept"`),
+      )
+      for (const approval of (yield* snapshot(threads, id)).approvals) assert.notProperty(approval, 'rules')
     }),
   )
 

@@ -1,5 +1,5 @@
-import { access, readFile, stat, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { access, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { dirname, join, relative, resolve } from 'node:path'
 import type { Head } from '../../shared/rpc/worktrees.ts'
 
 /** Where git keeps the state of a checkout: in the repo itself for the main one, elsewhere for the others. */
@@ -24,6 +24,23 @@ export const isFromFork = (folder: string) =>
       () => true,
       () => false,
     )
+
+/**
+ * Whether git in a folder below `top` could take that, or one between, for a repository without files of its own, whose
+ * config and hooks came with a commit. Also when a link leads out of `top`.
+ */
+export const mayHideRepo = async (top: string, folder: string) => {
+  const [root, start] = await Promise.all([top, folder].map((path) => realpath(path).catch(() => null)))
+  // Nothing runs in a folder that isn't there.
+  if (!root || !start) return false
+  if (relative(root, start).split('/')[0] === '..') return true
+  for (let at = start; at !== root; at = dirname(at)) {
+    // Git looks for this one first, and no commit can bring it.
+    if (await stat(join(at, '.git')).catch(() => null)) return false
+    if ((await stat(join(at, 'HEAD')).catch(() => null))?.isFile()) return true
+  }
+  return false
+}
 
 /** Reads files instead of asking git, as this runs all the time for many folders. */
 export const readHead = async (folder: string): Promise<Head> => {

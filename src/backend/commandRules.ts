@@ -124,6 +124,12 @@ const isHarmless = ({ piped, words }: Part, folder: string) => {
   return piped && /^(head|tail|grep|wc|cat)$/.test(tool) && !args.some((arg) => /\/|\.\./.test(arg))
 }
 
+/** Every folder that a line goes to, when it starts in `at`. */
+export const foldersOf = (line: string, at: string) => [
+  at,
+  ...(partsOf(line) ?? []).flatMap(({ words: [tool, to = ''] }) => (tool === 'cd' ? [resolve(at, to)] : [])),
+]
+
 const runsAnything = (word: string) => RUNS_ANYTHING.has(basename(word).replace(/(?<=.)@.*/, ''))
 const isRisky = (tool: string, args: ReadonlyArray<string>) => {
   const name = basename(tool)
@@ -195,6 +201,9 @@ export const missingRules = (
 ): ReadonlyArray<string> | null => {
   const parts = partsOf(line)
   if (parts === null || (at !== null && !isInside(folder, at))) return null
+  const cds = parts.filter(({ words: [tool] }) => tool === 'cd').slice(1)
+  // Where that goes depends on the one before.
+  if (cds.some(({ words: [, to = ''] }) => !isAbsolute(to))) return null
   // In another folder the same path is another script.
   const moves =
     at !== folder || parts.some(({ words: [tool, to = ''] }) => tool === 'cd' && resolve(folder, to) !== folder)

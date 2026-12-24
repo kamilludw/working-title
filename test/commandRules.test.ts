@@ -89,6 +89,7 @@ describe('missingRules', () => {
       'cd /elsewhere && npm test',
       'cd .. && npm test',
       'cd - && npm test',
+      'cd a && cd b && npm test',
       'cat /etc/passwd',
       'cd src && ./run.sh',
       'cd src && node a/b.js',
@@ -252,6 +253,7 @@ describe('missingRules', () => {
       ['npm run lint -- --config docs/x.js', 'npm run lint'],
       ['go test ./...', 'go test'],
       ['git log -3 -- /repo/src ../x', 'git log'],
+      ['cd /repo/a && tsc && cd /repo/b && tsc', 'tsc'],
       ['cd packages/a && tsc --noEmit', 'tsc'],
     ] as const)
       expect(missing(line, rule), line).toEqual([])
