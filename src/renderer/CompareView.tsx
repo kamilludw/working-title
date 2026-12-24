@@ -1,7 +1,7 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isActive, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
 import { progressOf } from './amounts.ts'
 import { catalogsAtom, transcriptAtom } from './backend.ts'
@@ -16,6 +16,7 @@ import { resolve } from './settings.ts'
 import { comparedAtom } from './startAtoms.ts'
 import { ApprovalView } from './ThreadView.tsx'
 import { openedAtom, panelAtom, placeOf } from './ui.ts'
+import { useAnswering } from './useAnswering.ts'
 import { headAtom, makingAtom } from './worktrees.ts'
 
 /** What a thread changed since its branch began, as one line. */
@@ -58,6 +59,8 @@ const Side = (props: {
   const making = useAtomValue(makingAtom(threadId))
   const head = useAtomValue(headAtom(thread.worktree?.path ?? null))
   const transcript = AsyncResult.isSuccess(result) ? result.value : null
+  const section = useRef<HTMLElement>(null)
+  useAnswering(threadId, transcript !== null, section)
   const agent = PROVIDER_NAMES[provider]
   const model = catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, thread.settings).model?.name : null
   const items = transcript?.items ?? []
@@ -71,7 +74,11 @@ const Side = (props: {
       ? progressOf(agent, state)
       : null
   return (
-    <section aria-label={agent} className="flex min-w-0 flex-1 flex-col not-first:border-l not-first:border-line">
+    <section
+      ref={section}
+      aria-label={agent}
+      className="flex min-w-0 flex-1 flex-col not-first:border-l not-first:border-line"
+    >
       <div className="flex items-center gap-2 border-b border-line px-5 py-2">
         <ProviderIcon provider={provider} />
         <h2 className="shrink-0 font-semibold">{model ?? agent}</h2>

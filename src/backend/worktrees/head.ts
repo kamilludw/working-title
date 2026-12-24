@@ -1,4 +1,4 @@
-import { access, readFile, realpath, stat, writeFile } from 'node:fs/promises'
+import { access, lstat, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import type { Head } from '../../shared/rpc/worktrees.ts'
 
@@ -37,7 +37,9 @@ export const mayHideRepo = async (top: string, folder: string) => {
   for (let at = start; at !== root; at = dirname(at)) {
     // Git looks for this one first, and no commit can bring it.
     if (await stat(join(at, '.git')).catch(() => null)) return false
-    if ((await stat(join(at, 'HEAD')).catch(() => null))?.isFile()) return true
+    // Not `stat`: a link that points nowhere will do for git.
+    const head = await lstat(join(at, 'HEAD')).catch(() => null)
+    if (head && !head.isDirectory()) return true
   }
   return false
 }

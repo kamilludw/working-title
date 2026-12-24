@@ -318,4 +318,12 @@ test('the shortcut for the next chat that waits lands on what it asks', async ({
   await page.keyboard.press('Enter')
   await expect(hearthside.transcript()).toContainText('You chose accept')
   await expect(message).toBeFocused()
+
+  // Out from behind a terminal that fills the window.
+  await row(hearthside, 'ask that').click()
+  await hearthside.panel('Terminal')
+  await page.getByRole('button', { name: 'Fill the window' }).click()
+  await expect(questions).toBeHidden()
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(questions).toBeFocused()
 })

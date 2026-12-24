@@ -483,8 +483,11 @@ describe('Threads', () => {
       yield* Deferred.succeed(ready, undefined)
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
-      for (const folder of ['docs/trap/deep', 'src', 'away']) mkdirSync(join(dir, folder), { recursive: true })
+      for (const folder of ['docs/trap/deep', 'docs/linked', 'src', 'away'])
+        mkdirSync(join(dir, folder), { recursive: true })
       writeFileSync(join(dir, 'docs/trap/HEAD'), 'ref: refs/heads/main\n')
+      // Git only reads where this one points.
+      symlinkSync('refs/heads/nope', join(dir, 'docs/linked/HEAD'))
       symlinkSync(tmpdir(), join(dir, 'away/out'))
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
@@ -508,8 +511,9 @@ describe('Threads', () => {
       yield* ask('6', 'cd docs/trap/deep && git status')
       yield* ask('7', 'git status', join(realpathSync(dir), 'docs/trap'))
       yield* ask('8', 'cd away/out && git status')
+      yield* ask('9', 'cd docs/linked && git status')
       yield* Stream.fromEffectSchedule(snapshot(threads, id), Schedule.spaced('20 millis')).pipe(
-        Stream.takeUntil(({ approvals }) => approvals.length === 4),
+        Stream.takeUntil(({ approvals }) => approvals.length === 5),
         Stream.runDrain,
         Effect.timeout('5 seconds'),
       )

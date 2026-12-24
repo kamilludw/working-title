@@ -49,8 +49,11 @@ const RISKY: ReadonlyMap<string, RegExp> = new Map([
 ])
 /** Options of the tools that do one thing with which they load code or settings from any file, or write to one. */
 const LOOSE: ReadonlyMap<string, RegExp> = new Map([
-  ['eslint', /^-[a-z]*[cfo]|^--(config|format|rulesdir|resolveplugins|plugin|parser|outputfile)/],
-  ['prettier', /^--(config|plugin)/],
+  [
+    'eslint',
+    /^-[a-z]*[cfo]|^--(config|format|rulesdir|resolveplugins|plugin|parser|outputfile|cachefile|cachelocation)/,
+  ],
+  ['prettier', /^--(config|plugin|cachelocation)/],
   // It also reads its options from a file.
   ['tsc', /^@|^--(out|declarationdir|tsbuildinfofile|generatetrace|generatecpuprofile)/],
   ['vitest', /^-[a-z]*[cr]|^--(config|root|dir|globalsetup|setupfiles|reporter|outputfile|coverage.reportsd)/],
@@ -75,6 +78,8 @@ const LOOSE: ReadonlyMap<string, RegExp> = new Map([
 /** Settings files where everybody looks for them. The project was trusted with those. */
 const USUAL =
   /^(\.\/)?(tsconfig[\w.-]*\.json|(eslint|prettier|vite|vitest|jest|playwright)\.config\.[\w.-]+|\.(eslint|prettier)rc[\w.-]*|pyproject\.toml|(pytest|mypy|tox)\.ini|\.?ruff\.toml|\.(rubocop|swiftlint|golangci)\.ya?ml|phpunit\.xml(\.dist)?)$/
+/** Where caches go. Anywhere else one could replace a file. */
+const CACHES = /^(\.\/)?(node_modules\/|\.(eslint|prettier)cache$)/
 /** After `--` they have paths, or what goes to the script. */
 const ENDS_OPTIONS = new Set(['git', 'npm', 'pnpm', 'yarn', 'bun'])
 /** What can't be taken back, reaches others or brings in code of others: those are asked each time. */
@@ -151,7 +156,8 @@ const isLoose = (tool: string, args: ReadonlyArray<string>) => {
     if (!loose || !/^[-@]|^\w+=/.test(arg)) return false
     if (!loose.test(arg.startsWith('--') ? '' : arg) && !loose.test(spelling(arg))) return false
     const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : (args[index + 1] ?? '')
-    if (/^(-c|--config)(=|$)/.test(arg)) return !USUAL.test(value)
+    if (/^(-c|--config(-file|uration)?)(=|$)/.test(arg)) return !USUAL.test(value)
+    if (/^--cache-/.test(arg)) return !CACHES.test(value)
     if (/^(-f|--(format|reporters?|plugin))(=|$)/.test(arg)) return !/^[a-z][\w-]*$/i.test(value)
     return !(arg === '-p' && value.startsWith('no:'))
   })

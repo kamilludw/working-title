@@ -250,7 +250,9 @@ export const App = () => {
           chats.some((chat) => chat.id === id && chat.state._tag === 'AwaitingApproval')
         const next = nextNeeding(chats, opened) ?? [openedThread?.id].find((id) => id && isWaiting(id))
         openThread(next)
-        if (next && isWaiting(next)) setAnswering(next)
+        if (!next || !isWaiting(next)) return
+        registry.set(terminalTallAtom, false)
+        setAnswering(next)
       },
     },
     {
