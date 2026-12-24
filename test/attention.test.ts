@@ -131,7 +131,7 @@ describe('what the user hears about', () => {
       const first = yield* launch
       const [crashed, stopped] = [yield* first.newThread, yield* first.newThread]
       yield* first.threads.sendTurn(stopped, 'wait')
-      yield* first.until(() => JSON.stringify(first.busy()).includes(stopped))
+      yield* first.until(() => JSON.stringify(first.busy() ?? null).includes(stopped))
       yield* first.quit
       const next = yield* launch
       assert.isNumber((yield* next.threadOf(stopped))?.unread)
