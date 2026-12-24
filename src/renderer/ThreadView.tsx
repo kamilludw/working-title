@@ -10,6 +10,7 @@ import {
   accountLabel,
   type Decision,
   isActive,
+  isRefusal,
   type Message,
   type Permission,
   PROVIDER_NAMES,
@@ -257,6 +258,8 @@ export const ThreadView = ({
     const done = await call((client) => client('Respond', { threadId, approvalId, answer }))
     // The button that had the focus is gone now.
     if (done) (nextCard(approvalId) ?? input.current)?.focus()
+    // This one too, and its text is back in the box.
+    else if (isRefusal(answer)) input.current?.focus()
     return done
   }
 
