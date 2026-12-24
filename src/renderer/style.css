@@ -6,15 +6,15 @@
   --panel: light-dark(#f5f5f4, #232326);
   --line: light-dark(#e3e2e0, #36363a);
   --text: light-dark(#1f1f1f, #ececec);
-  --muted: light-dark(#6b6a68, #a0a0a5);
-  --accent: light-dark(#1f5fd0, #86b0ff);
+  --muted: light-dark(#646361, #a0a0a5);
+  --accent: light-dark(#1e5dcc, #86b0ff);
   --warn: light-dark(#8a5300, #f0b45a);
   --bad: light-dark(#b3261e, #ff8f87);
   --code-keyword: light-dark(#8a3ab9, #cf9df5);
   --code-string: light-dark(#1d7036, #8fd19e);
   --code-value: light-dark(#a04a00, #f0b45a);
   --code-type: light-dark(#0b6e7f, #7fd0dd);
-  --good: light-dark(#1a7f37, #6fcf87);
+  --good: light-dark(#187031, #6fcf87);
 
   /* The agents in charts: told apart by everyone, also when colour-blind. */
   --codex: light-dark(#257de0, #338ced);

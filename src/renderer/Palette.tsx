@@ -87,7 +87,14 @@ export const Palette = (props: {
         // What is typed goes after what it opened with.
         onFocus={({ target }) => target.setSelectionRange(target.value.length, target.value.length)}
       />
-      <div id={list} role="listbox" aria-label={props.label} className="max-h-[50vh] overflow-y-auto p-1 text-[13px]">
+      <div
+        id={list}
+        role="listbox"
+        aria-label={props.label}
+        // Or Tab would stop here, as it scrolls.
+        tabIndex={-1}
+        className="max-h-[50vh] overflow-y-auto p-1 text-[13px]"
+      >
         {choices.map((choice, row) => (
           <Fragment key={choice.id}>
             {choice.group !== undefined && choice.group !== choices[row - 1]?.group && (
@@ -124,7 +131,7 @@ export const Palette = (props: {
                 <IconButton
                   icon={choice.other.icon}
                   label={choice.other.label}
-                  title={`${choice.other.label} ⌘↩`}
+                  title={`${choice.other.label} ⌘⏎`}
                   tabIndex={-1}
                   onClick={(event) => {
                     event.stopPropagation()

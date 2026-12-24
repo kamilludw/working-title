@@ -199,7 +199,7 @@ export const WorktreeList = ({
           const [name, branch, state, kept] = [nameOf(path), branchOf(worktree), states.get(path), keptFor(worktree)]
           const chats = chatsIn(path).length
           return (
-            <li key={path} className={`flex items-center gap-x-3 ${ticked ? '' : 'flex-wrap'}`}>
+            <li key={path} data-row className={`flex items-center gap-x-3 ${ticked ? '' : 'flex-wrap'}`}>
               {/* biome-ignore lint/a11y/noLabelWithoutControl: it labels the checkbox when there is one. */}
               <label
                 className={`flex min-w-0 flex-1 items-center gap-2 has-disabled:opacity-50 ${ticked ? '' : 'basis-48'}`}

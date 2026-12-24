@@ -13,6 +13,7 @@ import type { ItemAction } from '../shared/menu.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import { momentOf } from './amounts.ts'
 import { needsFilter } from './chats.ts'
+import { keysOf } from './commands.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
@@ -147,6 +148,7 @@ const ThreadRow = (props: {
   )
   return (
     <li
+      data-row
       data-selected={props.selected}
       className="flex items-center rounded hover:bg-line/60 data-[selected=true]:bg-line"
     >
@@ -154,6 +156,7 @@ const ThreadRow = (props: {
         <button
           ref={select}
           type="button"
+          data-main
           aria-current={props.selected}
           // Keeps its place while renaming, so that the sidebar's width stays the same.
           className={`flex w-full items-center gap-2 rounded py-1 pl-2 text-left ${renaming ? 'invisible' : ''}`}
@@ -212,6 +215,7 @@ const ProjectHeader = (props: {
   const isOwn = project.id !== SCRATCH
   return (
     <header
+      data-row
       data-selected={props.selected}
       className="mb-1 flex items-center rounded hover:bg-line/60 data-[selected=true]:bg-line"
     >
@@ -228,6 +232,7 @@ const ProjectHeader = (props: {
         <button
           ref={select}
           type="button"
+          data-main
           aria-current={props.selected}
           className={`flex w-full items-center gap-2 rounded px-2 text-left ${renaming ? 'invisible' : ''}`}
           onClick={props.onSelect}
@@ -324,8 +329,9 @@ export const Sidebar = (props: {
       <div className="px-2 pb-2">
         <button
           type="button"
+          data-row
           aria-current={props.overview.selected}
-          title="⌘⇧D"
+          title={keysOf('overview')}
           className="flex w-full items-center gap-2 rounded py-1 pl-2 text-left hover:bg-line/60 aria-[current=true]:bg-line"
           onClick={props.overview.onSelect}
         >
@@ -336,6 +342,7 @@ export const Sidebar = (props: {
       {isFilterable && (
         <div className="px-2 pb-2">
           <input
+            data-row
             aria-label="Filter chats"
             placeholder="Filter chats"
             // Its usual size would widen the sidebar.
@@ -378,6 +385,7 @@ export const Sidebar = (props: {
               <>
                 <button
                   type="button"
+                  data-row
                   aria-expanded={archiveOpen}
                   className="flex w-full items-center gap-2 rounded py-1 pl-2 text-left text-xs text-muted hover:text-text"
                   onClick={() => setOpenArchives(withOr(openArchives, project.id, !archiveOpen))}

@@ -1,8 +1,8 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
+import { walkTabs } from './arrows.ts'
 import { scopeAtom } from './changes.ts'
-import { declareCommands } from './commands.ts'
 import { MatchList, SearchBox, SearchResults, walkResults } from './files/FileSearch.tsx'
 import { FileTree } from './files/FileTree.tsx'
 import { FileView } from './files/FileView.tsx'
@@ -31,12 +31,6 @@ import { documentStateAtom } from './language/documents.ts'
 import { OpenDocuments } from './language/OpenDocuments.tsx'
 import { foundAtom } from './language/state.ts'
 import { panelAtom } from './ui.ts'
-
-// Not ⌘W, which is the window's.
-const COMMANDS = declareCommands('Files', {
-  'close-file': { title: 'Close file', keys: '⌘⌥W' },
-  'open-beside': { title: 'Open this file beside', keys: '⌘\\' },
-})
 
 const Tab = (props: {
   readonly file: string
@@ -129,7 +123,7 @@ const HistoryButtons = ({ path, place }: { readonly place: Place; readonly path:
   }
   useHalfCommands([
     { id: 'blame', title: blaming ? 'Hide blame' : 'Show blame', run: () => setBlaming(!blaming) },
-    { id: 'file-history', title: 'History of this file', run: showHistory },
+    { id: 'file-history', run: showHistory },
   ])
   return (
     <span className="flex">
@@ -158,13 +152,11 @@ const useViewCommands = (place: Place, path: string, isSplit: boolean) => {
   const { compareWithBase, compareWithClipboard, compareWithFile, openBeside } = useFileActions(place)
   const setTabs = useAtomSet(tabsAtom(useAtomValue(folderAtom(place))))
   useHalfCommands([
-    { ...COMMANDS['open-beside'], run: () => openBeside(path) },
-    ...(isSplit
-      ? [{ id: 'other-half', title: 'Go to the other half of the editor', run: () => setTabs(switchHalf) }]
-      : []),
-    { id: 'compare-file', title: 'Compare with a file…', run: () => compareWithFile(path) },
-    { id: 'compare-clipboard', title: 'Compare with the clipboard', run: () => void compareWithClipboard(path) },
-    { id: 'compare-base', title: 'Compare with the base branch', run: () => compareWithBase(path) },
+    { id: 'open-beside', run: () => openBeside(path) },
+    ...(isSplit ? [{ id: 'other-half' as const, run: () => setTabs(switchHalf) }] : []),
+    { id: 'compare-file', run: () => compareWithFile(path) },
+    { id: 'compare-clipboard', run: () => void compareWithClipboard(path) },
+    { id: 'compare-base', run: () => compareWithBase(path) },
   ])
 }
 
@@ -180,18 +172,19 @@ const HalfView = (props: {
   const file = `${folder}/${shown}`
   const setTabs = useAtomSet(tabsAtom(folder))
   const { run } = useFileActions(place)
-  useHalfCommands([{ ...COMMANDS['close-file'], run: () => void buffers.close(shown) }])
+  useHalfCommands([{ id: 'close-file', run: () => void buffers.close(shown) }])
   useViewCommands(place, shown, isSplit)
   const names = Map.groupBy(open, nameOf)
   return (
     <>
       <div
-        className={`flex h-9 shrink-0 items-center gap-1 border-b border-line px-2 ${half.isActive ? '' : 'opacity-60'}`}
+        className={`flex h-9 shrink-0 items-center gap-1 border-b border-line px-2 ${half.isActive ? '' : 'text-muted'}`}
       >
         {side === 'left' || !isSplit ? <TreeToggle isSplit={isSplit} /> : null}
         <div
           role="tablist"
           aria-label="Open files"
+          onKeyDown={walkTabs}
           className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]"
         >
           {open.map((path) => (

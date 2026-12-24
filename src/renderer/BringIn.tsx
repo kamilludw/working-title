@@ -118,8 +118,7 @@ export const BringIn = (props: { readonly onOpen: () => void }) => {
     project
       ? [
           {
-            id: 'bring-in',
-            title: 'Bring in a conversation',
+            id: 'bring-in' as const,
             run: () => setState((now) => (now._tag === 'Bringing' ? now : { _tag: 'Choosing', project })),
           },
         ]

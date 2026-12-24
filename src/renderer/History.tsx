@@ -49,7 +49,13 @@ const Unpushed = () => (
 
 const CommitRow = ({ commit: it, onShow }: { readonly commit: LoggedCommit; readonly onShow: () => void }) => (
   <li>
-    <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-panel" onClick={onShow}>
+    <button
+      type="button"
+      data-row
+      data-main
+      className="block w-full px-3 py-1.5 text-left hover:bg-panel"
+      onClick={onShow}
+    >
       <span className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate" title={it.subject}>
           {it.subject || 'No message'}
@@ -184,6 +190,7 @@ export const Stashes = ({ place }: { readonly place: Place }) => {
     <section aria-label="Stashes" className="border-t border-line">
       <button
         type="button"
+        data-row
         aria-expanded={open}
         className="flex h-8 w-full items-center gap-2 px-3 text-xs hover:bg-panel"
         onClick={() => setOpen(!open)}
@@ -195,7 +202,7 @@ export const Stashes = ({ place }: { readonly place: Place }) => {
       {open && (
         <ul>
           {stashes.map((stash) => (
-            <li key={stash.commit} className="flex h-7 items-center pr-3 hover:bg-panel">
+            <li key={stash.commit} data-row className="flex h-7 items-center pr-3 hover:bg-panel">
               <button
                 type="button"
                 className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left"

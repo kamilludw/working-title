@@ -26,25 +26,6 @@ export const portOf = (address: string) => {
   return Number(url?.port || (url?.protocol === 'https:' ? 443 : 80))
 }
 
-const ARROWS: Record<string, string> = { ArrowDown: '↓', ArrowUp: '↑' }
-export interface KeyPress {
-  readonly key: string
-  readonly code: string
-  readonly metaKey: boolean
-  readonly ctrlKey: boolean
-  readonly altKey: boolean
-  readonly shiftKey: boolean
-  readonly repeat: boolean
-}
-/** Whether a press is one of `shortcuts`, written as the app's commands have them: `⌘⇧F`. */
-export const isShortcut = (press: KeyPress, shortcuts: ReadonlyArray<string>) => {
-  const key = /^(?:Key|Digit)(.)$/.exec(press.code)?.[1] ?? ARROWS[press.key] ?? press.key
-  const held = [press.metaKey && '⌘', press.ctrlKey && '⌃', press.altKey && '⌥', press.shiftKey && '⇧']
-  const inOrder = (keys: string) => [...keys.toUpperCase()].sort().join('')
-  const pressed = inOrder(held.filter(Boolean).join('') + key)
-  return shortcuts.some((keys) => inOrder(keys) === pressed)
-}
-
 export const VIEWPORTS = {
   full: { name: 'Full size', width: null },
   tablet: { name: 'Tablet', width: 768 },

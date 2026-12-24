@@ -13,7 +13,7 @@ import {
   useState,
 } from 'react'
 import type { Item, ItemId, ThreadId } from '../shared/domain.ts'
-import { declareCommands, useAppCommands } from './commands.ts'
+import { useAppCommands } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
 import { matchesIn, rangesIn } from './finding.ts'
 import { Icon } from './Icon.tsx'
@@ -84,8 +84,6 @@ export interface TranscriptControls {
   readonly follow: () => void
 }
 
-const COMMANDS = declareCommands('App', { find: { title: 'Find in chat', keys: '⌘F' } })
-
 /** The items of a chat, and after them whatever is happening now. */
 export const Transcript = ({
   children,
@@ -148,7 +146,7 @@ export const Transcript = ({
   const match = matches[at]
   useAppCommands([
     {
-      ...COMMANDS.find,
+      id: 'find',
       when: () => !isElsewhere(),
       run: () => {
         setQuery((query) => query ?? '')

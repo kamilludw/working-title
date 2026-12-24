@@ -6,8 +6,8 @@ import { Effect, Exit, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import { localAddress } from '../../shared/preview.ts'
 import type { TerminalEvent, TerminalId } from '../../shared/rpc/terminal.ts'
+import { isShortcut } from '../../shared/shortcuts.ts'
 import type { Call } from '../backend.ts'
-import { isPressed } from '../commands.ts'
 import { openFile } from '../openFile.ts'
 import { pathsIn } from './text.ts'
 
@@ -30,7 +30,7 @@ export interface TerminalView {
 /** The keys that a terminal wants for itself, although the app has a command for them. */
 export const OWN_KEYS = '⌘K'
 /** What a Mac's own text fields do, as shells understand it. */
-const EDITING = { '⌘ArrowLeft': '\x01', '⌘ArrowRight': '\x05', '⌘Backspace': '\x15' }
+const EDITING = { '⌘←': '\x01', '⌘→': '\x05', '⌘⌫': '\x15' }
 
 /** How a screen answers questions about itself, such as where the cursor is. Of all keys only ⇧F3 looks like it. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminals are controlled by them.
@@ -171,8 +171,8 @@ const makeView = (
     true,
   )
   terminal.attachCustomKeyEventHandler((event) => {
-    const input = Object.entries(EDITING).find(([keys]) => isPressed(event, keys))?.[1]
-    const clears = isPressed(event, '⌘K')
+    const input = Object.entries(EDITING).find(([keys]) => isShortcut(event, keys))?.[1]
+    const clears = isShortcut(event, '⌘K')
     if (input === undefined && !clears) return true
     event.preventDefault()
     if (event.type !== 'keydown') return false

@@ -277,6 +277,28 @@ test('go around in it, with the app’s shortcuts, and find it back after a rest
   await expect.poll(() => inPage(hearthside, 'innerWidth')).toBe(390)
 })
 
+test('the user’s own shortcuts work in it too', async ({ hearthside, port }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+,')
+  await page.getByRole('navigation').getByRole('button', { name: 'Shortcuts' }).click()
+  const change = async (title: string, keys: string) => {
+    await page.getByRole('button', { name: `${title}: ` }).click()
+    await page.keyboard.press(keys)
+    await expect(page.getByRole('button', { name: `Press the keys for ${title}` })).toBeHidden()
+  }
+  await change('Show or hide the sidebar', 'Meta+Shift+Y')
+  await change('Reload the preview', 'F7')
+  await page.keyboard.press('Meta+[')
+  await hearthside.panel('Preview')
+  await visit(hearthside, `localhost:${port}`)
+  await expect.poll(() => heading(hearthside)).toBe('Shop')
+  await inPage(hearthside, "document.querySelector('h1').textContent = 'Old'")
+  await send(hearthside, [{ type: 'keyDown', keyCode: 'F7' }])
+  await expect.poll(() => heading(hearthside)).toBe('Shop')
+  await send(hearthside, [{ type: 'keyDown', keyCode: 'Y', modifiers: ['meta', 'shift'] }])
+  await expect(page.getByRole('navigation')).toBeHidden()
+})
+
 test('hand an element, a screenshot and the console to the agent', async ({ hearthside, port }) => {
   const { page } = hearthside
   await hearthside.panel('Preview')

@@ -93,7 +93,7 @@ export const DivergedBar = ({ place, repository }: { readonly place: Place; read
     if (await window.bridge.confirmGit({ _tag: 'ForcePush', from, commits: subjects, unlisted }))
       run({ _tag: 'ForcePush', branch, tip, seen })
   }
-  useAppCommands(isApart && !busy ? [{ id: 'git-ForcePush', title: 'Force push…', run: () => void push() }] : [])
+  useAppCommands(isApart && !busy ? [{ id: 'git-ForcePush', run: () => void push() }] : [])
   if (!isApart) return null
   return (
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3 text-xs text-muted">

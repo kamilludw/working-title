@@ -57,7 +57,7 @@ const MatchRow = (props: {
       <button
         type="button"
         data-result
-        className={`flex h-full min-w-0 flex-1 items-center gap-2 pr-3 text-left font-mono focus-visible:bg-line focus-visible:outline-none ${included ? '' : 'opacity-50'}`}
+        className={`flex h-full min-w-0 flex-1 items-center gap-2 pr-3 text-left font-mono focus-visible:bg-line focus-visible:outline-none ${included ? '' : 'text-muted'}`}
         onClick={props.onOpen}
       >
         <span className="min-w-6 shrink-0 text-right text-muted">{match.line}</span>
@@ -126,7 +126,7 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
         />
         <button
           type="button"
-          title="Replace ⌘↩"
+          title="Replace ⌘⏎"
           disabled={!isReady}
           className="shrink-0 rounded border border-line px-2 py-1 text-xs hover:bg-line disabled:opacity-40"
           onClick={() => void run()}

@@ -1,9 +1,10 @@
 import { globSync, readFileSync } from 'node:fs'
 import { assert, describe, it } from '@effect/vitest'
 import { arrange, inOrder, neighbour, nextNeeding, shownProjects } from '../src/renderer/chats.ts'
-import { isPressed } from '../src/renderer/commands.ts'
 import { best, score } from '../src/renderer/fuzzy.ts'
+import { type ChangedKeys, COMMANDS, changeKeys, problemWith, shortcutsWith } from '../src/shared/commands.ts'
 import { ApprovalId, ProjectId, SCRATCH, type Thread, ThreadId } from '../src/shared/domain.ts'
+import { acceleratorOf, isShortcut, written } from '../src/shared/shortcuts.ts'
 
 describe('fuzzy', () => {
   it('wants the letters in order, and prefers runs and beginnings of words', () => {
@@ -106,20 +107,99 @@ describe('chats', () => {
   })
 })
 
-it('knows the arrows of a shortcut', () => {
-  const event = { key: 'ArrowDown', code: 'ArrowDown', metaKey: true, ctrlKey: false, shiftKey: false, altKey: true }
-  assert.isTrue(isPressed(event, '⌘⌥↓', true))
-  assert.isFalse(isPressed(event, '⌘⌥↑', true))
-  assert.isFalse(isPressed({ ...event, altKey: false }, '⌘⌥↓', true))
-})
+describe('shortcuts', () => {
+  const press = (key: string, code: string, ...held: ReadonlyArray<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>) => ({
+    key,
+    code,
+    ...{ metaKey: false, ctrlKey: false, altKey: false, shiftKey: false },
+    ...Object.fromEntries(held.map((one) => [one, true])),
+  })
 
-it('gives no two commands the same shortcut', () => {
-  const keys = globSync('src/renderer/**/*.{ts,tsx}').flatMap((file) =>
-    [...readFileSync(file, 'utf8').matchAll(/\bkeys: '([^']+)'/g)].map(([, keys]) => keys),
-  )
-  assert.isAbove(keys.length, 20)
-  assert.deepStrictEqual(
-    keys.filter((one, at) => keys.indexOf(one) !== at),
-    [],
-  )
+  it('knows which keys were pressed', () => {
+    const down = press('ArrowDown', 'ArrowDown', 'metaKey', 'altKey')
+    assert.isTrue(isShortcut(down, '⌘⌥↓', true))
+    assert.isFalse(isShortcut(down, '⌘⌥↑', true))
+    assert.isFalse(isShortcut({ ...down, altKey: false }, '⌘⌥↓', true))
+    assert.isTrue(isShortcut(press('s', 'KeyS'), 'S', true))
+    assert.isTrue(isShortcut(press('k', 'KeyK', 'ctrlKey'), '⌘K', false))
+    assert.isFalse(isShortcut(press('k', 'KeyK', 'metaKey'), undefined, true))
+  })
+
+  it('writes them as the commands have them', () => {
+    assert.strictEqual(written(press('ƒ', 'KeyF', 'altKey', 'shiftKey')), '⇧⌥F')
+    assert.strictEqual(written(press('?', 'Slash', 'metaKey', 'shiftKey')), '⌘⇧?')
+    assert.strictEqual(written(press('ArrowUp', 'ArrowUp', 'altKey', 'metaKey')), '⌘⌥↑')
+    assert.strictEqual(written(press('F6', 'F6', 'shiftKey')), '⇧F6')
+    assert.strictEqual(written(press('Backspace', 'Backspace')), '⌫')
+    assert.isNull(written(press('Shift', 'ShiftLeft', 'shiftKey', 'metaKey')))
+    for (const { keys } of COMMANDS) if (keys) assert.match(keys, /^⌃?⌘?⇧?⌥?(?:F\d+|[^⌃⌘⇧⌥])$/u)
+  })
+
+  it('writes them for a menu', () => {
+    assert.strictEqual(acceleratorOf('⌘,'), 'CmdOrCtrl+,')
+    assert.strictEqual(acceleratorOf('⌃⌘⇧⌥↓'), 'Ctrl+CmdOrCtrl+Shift+Alt+Down')
+    assert.strictEqual(acceleratorOf('⌘⇧+'), 'CmdOrCtrl+Shift+Plus')
+    assert.isNull(acceleratorOf('⌘⌥«'))
+    assert.isNull(acceleratorOf(undefined))
+  })
+
+  it('changes, takes over, removes and resets keys', () => {
+    const own = changeKeys({}, 'pin', '⌘⇧Y')
+    assert.deepStrictEqual(own, { pin: '⌘⇧Y' })
+    assert.strictEqual(shortcutsWith(own).pin, '⌘⇧Y')
+    const taken = changeKeys(own, 'pin', '⌘J')
+    assert.deepStrictEqual(taken, { pin: '⌘J', terminal: null })
+    assert.isUndefined(shortcutsWith(taken).terminal)
+    assert.deepStrictEqual(changeKeys(taken, 'terminal', '⌘J'), { pin: null })
+    assert.deepStrictEqual(changeKeys(own, 'pin', null), {})
+    assert.deepStrictEqual(changeKeys({}, 'terminal', null), { terminal: null })
+    assert.deepStrictEqual(changeKeys({ terminal: null }, 'terminal', '⌘J'), {})
+  })
+
+  it('has the user’s keys go before new standard ones, and ignores commands it doesn’t know', () => {
+    const changed: ChangedKeys = { archive: '⌘J', gone: '⌘K' }
+    assert.strictEqual(shortcutsWith(changed).archive, '⌘J')
+    assert.isUndefined(shortcutsWith(changed).terminal)
+    assert.strictEqual(shortcutsWith(changed).palette, '⌘K')
+  })
+
+  it('says why keys can’t be had', () => {
+    const why = (id: 'pin' | 'take-part' | 'terminal' | 'reload-preview', keys: string) => {
+      const problem = problemWith(id, keys, shortcutsWith({}))
+      return problem?._tag === 'Taken' ? problem.by : (problem?.why ?? null)
+    }
+    assert.isNull(why('pin', '⌘⇧Y'))
+    assert.isNull(why('pin', 'F7'))
+    assert.isNull(why('pin', '⌘⌥←'))
+    assert.isNull(why('take-part', 'X'))
+    assert.isNull(why('take-part', '⌘⇧Y'))
+    assert.isNull(why('terminal', '⌘J'))
+    assert.isNull(why('reload-preview', '⌘R'))
+    assert.strictEqual(why('pin', '⌘J'), 'terminal')
+    assert.strictEqual(why('pin', '⌘Q'), 'macOS uses ⌘Q.')
+    for (const keys of ['⌘←', '⌥⌫', '⌘⏎', '⌘⇧↑', '⏎', '⇧⇥', '⌘⇧Space'])
+      assert.strictEqual(why('pin', keys), `macOS uses ${keys}.`)
+    assert.strictEqual(why('pin', '⌘0'), 'The menu uses ⌘0.')
+    assert.strictEqual(why('pin', '⌃C'), 'The terminal uses ⌃C.')
+    assert.strictEqual(why('pin', 'X'), 'X types. Hold ⌘ too.')
+    assert.strictEqual(why('pin', '⌥Z'), '⌥Z types. Hold ⌘ too.')
+    assert.strictEqual(why('take-part', '↑'), 'macOS uses ↑.')
+  })
+
+  it('gives no two commands the same, and has them in one list', () => {
+    const inFiles = (files: string) =>
+      globSync(files).flatMap((file) =>
+        [...readFileSync(file, 'utf8').matchAll(/\bkeys: '([^']+)'/g)].map(([, keys]) => keys),
+      )
+    assert.deepStrictEqual(
+      inFiles('src/renderer/**/*.{ts,tsx}').filter((keys) => keys !== '⌘1–9'),
+      [],
+    )
+    const keys = inFiles('src/shared/commands.ts')
+    assert.isAbove(keys.length, 20)
+    assert.deepStrictEqual(
+      keys.filter((one, at) => keys.indexOf(one) !== at),
+      [],
+    )
+  })
 })

@@ -23,7 +23,7 @@ export const SquashButton = ({ place, repository }: { readonly place: Place; rea
   const { busy } = useSlowAction(place)
   const isPossible = commits.length > 1 && squashing === null
   const start = () => setSquashing(2)
-  useAppCommands(isPossible && !busy ? [{ id: 'git-Squash', title: 'Squash commits…', run: start }] : [])
+  useAppCommands(isPossible && !busy ? [{ id: 'git-Squash', run: start }] : [])
   if (!isPossible) return null
   return (
     <button type="button" disabled={busy} className={`ml-auto ${BUTTON}`} onClick={start}>
@@ -113,7 +113,7 @@ export const Squash = ({ place, repository }: { readonly place: Place; readonly 
           <button
             type="submit"
             disabled={isBlocked}
-            title="Squash ⌘↩"
+            title="Squash ⌘⏎"
             className="rounded-lg bg-accent px-3 py-1 text-bg disabled:opacity-40"
           >
             Squash {count}

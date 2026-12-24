@@ -2,10 +2,22 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { GitQuestion } from '../main/gitQuestions.ts'
 import type { FileAction, FileMenuOf } from '../main/index.ts'
 import type { Appearance } from '../shared/appearance.ts'
+import type { Shortcuts } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import type { General, QuickAskKeys } from '../shared/general.ts'
 import type { ItemAction } from '../shared/menu.ts'
-import type { KeyPress, PickedElement, PreviewAction, PreviewPlace, PreviewState } from '../shared/preview.ts'
+import type { PickedElement, PreviewAction, PreviewPlace, PreviewState } from '../shared/preview.ts'
+import type { KeyPress } from '../shared/shortcuts.ts'
+
+/** Where the last right-click was, or what stands for it with the keyboard. */
+let clicked = { x: 0, y: 0 }
+window.addEventListener(
+  'contextmenu',
+  ({ clientX, clientY }) => {
+    clicked = { x: clientX, y: clientY }
+  },
+  true,
+)
 
 /** Lets the page listen to a channel, also to the last message from before it was ready. */
 const listenTo = <A extends ReadonlyArray<unknown>>(channel: string) => {
@@ -93,21 +105,22 @@ const bridge = {
   saveMarkdown: (name: string, text: string): Promise<boolean> => ipcRenderer.invoke('save-markdown', name, text),
   /** The text on the clipboard, if any. */
   readClipboard: (): Promise<string> => ipcRenderer.invoke('read-clipboard'),
-  /** Shows the right-click menu of a project or thread at the pointer. Null when nothing was chosen. */
+  /** Shows the right-click menu of a project or thread where that was clicked. Null when nothing was chosen. */
   itemMenu: (actions: ReadonlyArray<ItemAction>): Promise<ItemAction | null> =>
-    ipcRenderer.invoke('item-menu', actions),
+    ipcRenderer.invoke('item-menu', actions, clicked),
   /** In Finder, or whatever the system uses. Resolves to what went wrong, or null. */
   openFolder: (path: string): Promise<string | null> => ipcRenderer.invoke('open-folder', path),
-  /** Shows the right-click menu of a file or folder at the pointer. */
-  fileMenu: (of: FileMenuOf): Promise<FileAction | null> => ipcRenderer.invoke('file-menu', of),
+  /** Shows the right-click menu of a file or folder where that was clicked. */
+  fileMenu: (of: FileMenuOf): Promise<FileAction | null> => ipcRenderer.invoke('file-menu', of, clicked),
   /** What to do with a file's unsaved text before it is closed. */
   confirmCloseFile: (name: string): Promise<'save' | 'discard' | 'cancel'> =>
     ipcRenderer.invoke('confirm-close-file', name),
+  /** The keys of the app's commands, for the menu and for while the preview's page has the focus. */
+  setShortcuts: (shortcuts: Shortcuts): void => ipcRenderer.send('shortcuts', shortcuts),
   /** The page of a dev server, that the main process shows over ours. */
   preview: {
-    /** `visit` comes back in what `onState` hears about it. `shortcuts` are the app's, also while that page has the focus. */
-    open: (visit: string, url: string, shortcuts: ReadonlyArray<string>): Promise<void> =>
-      ipcRenderer.invoke('preview-open', visit, url, shortcuts),
+    /** `visit` comes back in what `onState` hears about it. */
+    open: (visit: string, url: string): Promise<void> => ipcRenderer.invoke('preview-open', visit, url),
     /** Shows it there. */
     place: (place: PreviewPlace): Promise<void> => ipcRenderer.invoke('preview-place', place),
     /** Hides it until it is placed again. Resolves to a picture of it, as a `data:` URL. */

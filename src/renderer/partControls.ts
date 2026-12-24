@@ -1,9 +1,10 @@
 import { standardKeymap } from '@codemirror/commands'
 import { getChunks, goToNextChunk, goToPreviousChunk } from '@codemirror/merge'
-import type { EditorState, Extension } from '@codemirror/state'
+import { type EditorState, type Extension, Prec } from '@codemirror/state'
 import { EditorView, highlightActiveLine, keymap } from '@codemirror/view'
+import type { CommandId } from '../shared/commands.ts'
 import type { Part } from '../shared/rpc/parts.ts'
-import { declareCommands } from './commands.ts'
+import { isCommand, withKeys } from './commands.ts'
 import { drawIcon, type IconName } from './Icon.tsx'
 import { chosenOf, partsOf, type Shown } from './parts.ts'
 
@@ -13,11 +14,6 @@ export interface PartActions {
   readonly ways: ReadonlyArray<Taking>
   readonly take: (how: Taking, parts: ReadonlyArray<Part>) => void
 }
-
-declareCommands('Changes', {
-  'take-part': { title: 'Stage or unstage the change or selected lines', keys: 'S' },
-  'discard-part': { title: 'Discard them', keys: '⌫' },
-})
 
 const LOOKS: Readonly<Record<Taking, { readonly icon: IconName; readonly name: string }>> = {
   stage: { icon: 'plus', name: 'Stage' },
@@ -62,6 +58,12 @@ export const makePartControls = (shown: Shown, latest: () => PartActions | null)
     return true
   }
   const takeSelected = (how: Taking) => run((ways) => ways.find((way) => way === how))
+  const COMMANDS: ReadonlyArray<readonly [CommandId, (view: EditorView) => boolean]> = [
+    ['take-part', run((ways) => ways.find((way) => way !== 'discard'))],
+    ['discard-part', takeSelected('discard')],
+    ['next-change', goToNextChunk],
+    ['previous-change', goToPreviousChunk],
+  ]
 
   /** Of the change that the old lines at `button` belong to. */
   const takeAt = (view: EditorView, button: HTMLElement, how: Taking) => {
@@ -80,7 +82,7 @@ export const makePartControls = (shown: Shown, latest: () => PartActions | null)
     // Every change has them, and there are keys.
     button.tabIndex = -1
     button.ariaLabel = `${name} this change`
-    button.title = `${name} ${how === 'discard' ? '⌫' : 'S'}`
+    button.title = withKeys(name, how === 'discard' ? 'discard-part' : 'take-part')
     button.append(drawIcon(icon))
     button.onmousedown = (event) => event.preventDefault()
     button.onclick = () => {
@@ -103,13 +105,13 @@ export const makePartControls = (shown: Shown, latest: () => PartActions | null)
         .filter((how) => partsIn(state, how).length > 0)
         .map((how) => ({ name: LOOKS[how].name, run: takeSelected(how) })),
     extension: [
-      keymap.of([
-        { key: 's', run: run((ways) => ways.find((way) => way !== 'discard')) },
-        { key: 'Backspace', run: takeSelected('discard') },
-        { key: 'Alt-F5', run: goToNextChunk },
-        { key: 'Shift-Alt-F5', run: goToPreviousChunk },
-        ...standardKeymap,
-      ]),
+      // Before the usual keys, which have ⌫ too.
+      Prec.high(
+        EditorView.domEventHandlers({
+          keydown: (event, view) => COMMANDS.some(([id, run]) => isCommand(event, id) && run(view)),
+        }),
+      ),
+      keymap.of(standardKeymap),
       highlightActiveLine(),
       EditorView.theme({
         // Says where the keys work.

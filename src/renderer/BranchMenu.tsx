@@ -308,7 +308,7 @@ export const BranchMenu = ({ place, repository }: { readonly place: Place; reado
   const menu = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const toggle = () => button.current && menu.current?.togglePopover({ source: button.current })
-  useAppCommands(busy ? [] : [{ id: 'git-Branches', title: 'Switch branch…', run: toggle }])
+  useAppCommands(busy ? [] : [{ id: 'git-Branches', run: toggle }])
   return (
     <>
       <button

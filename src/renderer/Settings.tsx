@@ -2,6 +2,7 @@ import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Cause, Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import type { Shortcuts } from '../shared/commands.ts'
 import { type Account, AccountId, type Grant, type HostedProvider, type Provider } from '../shared/domain.ts'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
 import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
@@ -12,6 +13,7 @@ import { NotificationSettings } from './NotificationSettings.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SharedContext } from './SharedContext.tsx'
+import { ShortcutSettings } from './ShortcutSettings.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
 import { Switch } from './Switch.tsx'
 import { Templates } from './Templates.tsx'
@@ -168,7 +170,7 @@ const AccountRow = (props: {
           />
         ) : (
           <>
-            <h4 className="max-w-60 truncate font-semibold">{name}</h4>
+            <h2 className="max-w-60 truncate font-semibold">{name}</h2>
             <IconButton ref={rename} icon="pencil" label={`Rename ${name}`} onClick={() => props.onRenaming(true)} />
           </>
         )}
@@ -211,7 +213,16 @@ const AccountRow = (props: {
 
 /** One of the sections in the sidebar. */
 export type SettingsSection =
-  Provider | 'general' | 'health' | 'usage' | 'permissions' | 'context' | 'templates' | 'notifications' | 'appearance'
+  | Provider
+  | 'general'
+  | 'health'
+  | 'usage'
+  | 'permissions'
+  | 'context'
+  | 'templates'
+  | 'notifications'
+  | 'appearance'
+  | 'shortcuts'
 
 const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
   [
@@ -228,6 +239,7 @@ const OTHERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: 
   { section: 'templates', name: 'Prompt templates', icon: 'bookmark' },
   { section: 'notifications', name: 'Notifications', icon: 'bell' },
   { section: 'appearance', name: 'Appearance', icon: 'contrast' },
+  { section: 'shortcuts', name: 'Shortcuts', icon: 'keyboard' },
   { section: 'health', name: 'Health', icon: 'pulse' },
 ]
 
@@ -239,6 +251,7 @@ const SectionButton = (props: {
 }) => (
   <button
     type="button"
+    data-row
     aria-current={props.current}
     className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-line/60 aria-[current=true]:bg-line"
     onClick={props.onSelect}
@@ -259,6 +272,7 @@ export const SettingsSidebar = (props: {
       <div className="flex-1 overflow-y-auto px-2">
         <button
           type="button"
+          data-row
           className="mb-2 flex w-full items-center gap-2 rounded px-2 py-1 text-left text-muted hover:text-text"
           onClick={props.onBack}
         >
@@ -268,6 +282,7 @@ export const SettingsSidebar = (props: {
         <h2 className="flex pb-1 font-semibold">
           <button
             type="button"
+            data-row
             aria-expanded={open}
             className="flex w-full items-center gap-2 rounded px-2 py-1 text-left"
             onClick={() => setOpen(!open)}
@@ -391,6 +406,7 @@ export const Settings = (props: {
   readonly section: SettingsSection
   readonly accounts: ReadonlyArray<Account>
   readonly grants: ReadonlyArray<Grant>
+  readonly shortcuts: Shortcuts
   readonly call: (request: Call) => Promise<boolean>
 }) => {
   const { section } = props
@@ -420,6 +436,8 @@ export const Settings = (props: {
             <NotificationSettings call={props.call} />
           ) : section === 'appearance' ? (
             <AppearanceSettings />
+          ) : section === 'shortcuts' ? (
+            <ShortcutSettings shortcuts={props.shortcuts} call={props.call} />
           ) : (
             <Accounts key={section} provider={section} accounts={props.accounts} call={props.call} />
           )}

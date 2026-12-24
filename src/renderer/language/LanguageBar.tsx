@@ -1,7 +1,7 @@
 import { useAtom, useAtomValue } from '@effect/atom-react'
 import type { Place } from '../../shared/domain.ts'
 import type { DocumentState } from '../../shared/rpc/language.ts'
-import { declareCommands } from '../commands.ts'
+import { withKeys } from '../commands.ts'
 import { useHalfCommands } from '../files/half.ts'
 import { bufferAtom, folderAtom, quickOpenAtom } from '../files/state.ts'
 import { views } from '../files/useBuffers.ts'
@@ -12,18 +12,6 @@ import { documentStateAtom } from './documents.ts'
 import { isPackage, problemsIn } from './extension.ts'
 import { fixesAtom, noteAtom } from './state.ts'
 import type { Actions } from './useActions.ts'
-
-const COMMANDS = declareCommands('Code', {
-  definition: { title: 'Go to definition', keys: 'F12' },
-  references: { title: 'Find references', keys: '⇧F12' },
-  'rename-symbol': { title: 'Rename symbol', keys: 'F2' },
-  'quick-fix': { title: 'Quick fixes', keys: '⌘.' },
-  format: { title: 'Format file', keys: '⇧⌥F' },
-  'next-problem': { title: 'Next problem', keys: 'F8' },
-  'previous-problem': { title: 'Previous problem', keys: '⇧F8' },
-  'file-symbols': { title: 'Symbols in this file', keys: '⌘⇧O' },
-  'project-symbols': { title: 'Symbols in the project', keys: '⌘T' },
-})
 
 const Server = ({ name, state }: DocumentState['servers'][number]) => {
   if (state._tag === 'Ready') return <span className="shrink-0 text-muted">{name}</span>
@@ -66,17 +54,17 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
   const isFocused = () => views.get(file)?.dom.contains(document.activeElement) ?? false
   const inEditor = { when: isFocused }
   useHalfCommands([
-    { ...COMMANDS.definition, ...inEditor, run: actions.goToDefinitionHere },
-    { ...COMMANDS.references, ...inEditor, run: actions.findReferences },
-    { ...COMMANDS['rename-symbol'], ...inEditor, run: actions.rename },
-    { ...COMMANDS['quick-fix'], ...inEditor, run: actions.quickFixes },
-    { ...COMMANDS.format, ...inEditor, run: actions.format },
-    { ...COMMANDS['next-problem'], run: actions.next },
-    { ...COMMANDS['previous-problem'], run: actions.previous },
+    { id: 'definition', ...inEditor, run: actions.goToDefinitionHere },
+    { id: 'references', ...inEditor, run: actions.findReferences },
+    { id: 'rename-symbol', ...inEditor, run: actions.rename },
+    { id: 'quick-fix', ...inEditor, run: actions.quickFixes },
+    { id: 'format', ...inEditor, run: actions.format },
+    { id: 'next-problem', run: actions.next },
+    { id: 'previous-problem', run: actions.previous },
     // Elsewhere these keys add a project.
-    { ...COMMANDS['file-symbols'], ...inEditor, run: () => setQuickOpen('@') },
-    { ...COMMANDS['project-symbols'], run: () => setQuickOpen('#') },
-    { id: 'restart-language', title: 'Restart language servers', run: () => void actions.restart() },
+    { id: 'file-symbols', ...inEditor, run: () => setQuickOpen('@') },
+    { id: 'project-symbols', run: () => setQuickOpen('#') },
+    { id: 'restart-language', run: () => void actions.restart() },
   ])
 
   const servers = state?.servers ?? []
@@ -108,7 +96,12 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
           <span className={errors > 0 ? 'text-bad' : 'text-warn'}>
             {problems.length} {problems.length === 1 ? 'problem' : 'problems'}
           </span>
-          <IconButton icon="arrowUp" label="Previous problem" title="Previous problem ⇧F8" onClick={actions.previous} />
+          <IconButton
+            icon="arrowUp"
+            label="Previous problem"
+            title={withKeys('Previous problem', 'previous-problem')}
+            onClick={actions.previous}
+          />
           <IconButton icon="arrowDown" label="Next problem" title="Next problem F8" onClick={actions.next} />
           {place.threadId !== null && (
             <button

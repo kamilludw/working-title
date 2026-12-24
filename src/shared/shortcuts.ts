@@ -1,0 +1,59 @@
+export interface KeyPress {
+  readonly key: string
+  readonly code: string
+  readonly metaKey: boolean
+  readonly ctrlKey: boolean
+  readonly altKey: boolean
+  readonly shiftKey: boolean
+  readonly repeat: boolean
+}
+type Press = Omit<KeyPress, 'repeat'>
+
+const SIGNS: Readonly<Record<string, string>> = {
+  ArrowDown: '↓',
+  ArrowUp: '↑',
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  Backspace: '⌫',
+  Delete: '⌦',
+  Enter: '⏎',
+  Tab: '⇥',
+  Escape: 'Esc',
+  ' ': 'Space',
+}
+const isOnlyHeld = (key: string) => /^(?:Meta|Control|Alt|Shift|CapsLock|Fn|Dead|Process|Unidentified)$/.test(key)
+/** With ⌥ or ⇧ held, `key` is another character. */
+const keyOf = ({ code, key }: Press) =>
+  /^(?:Key|Digit)(.)$/.exec(code)?.[1] ?? SIGNS[key] ?? (key.length === 1 ? key.toUpperCase() : key)
+
+/** What was pressed, as a Mac shows it: `⌘⇧F`. Null while keys are only held. */
+export const written = (press: Press) => {
+  if (isOnlyHeld(press.key)) return null
+  const held = [press.ctrlKey && '⌃', press.metaKey && '⌘', press.shiftKey && '⇧', press.altKey && '⌥']
+  return held.filter(Boolean).join('') + keyOf(press)
+}
+
+const isMac = globalThis.navigator?.platform?.startsWith('Mac') ?? true
+
+/** Whether `keys` were pressed. Elsewhere than on a Mac, Ctrl stands for ⌘. */
+export const isShortcut = (press: Press, keys: string | undefined, mac = isMac) => {
+  if (keys === undefined) return false
+  const key = keys.replace(/[⌘⇧⌥⌃]/g, '')
+  return (
+    (mac ? press.metaKey : press.ctrlKey) === keys.includes('⌘') &&
+    (!mac || press.ctrlKey === keys.includes('⌃')) &&
+    press.shiftKey === keys.includes('⇧') &&
+    press.altKey === keys.includes('⌥') &&
+    (keyOf(press) === key || press.key === key)
+  )
+}
+
+const MODIFIERS: Readonly<Record<string, string>> = { '⌃': 'Ctrl', '⌘': 'CmdOrCtrl', '⇧': 'Shift', '⌥': 'Alt' }
+const MENU_KEYS: Readonly<Record<string, string>> = { '↓': 'Down', '↑': 'Up', '←': 'Left', '→': 'Right', '+': 'Plus' }
+/** As Electron's menus want them. Null when a menu can't show them. */
+export const acceleratorOf = (keys: string | undefined) => {
+  if (keys === undefined) return null
+  const [, held = '', key = ''] = /^([⌃⌘⇧⌥]*)(.+)$/u.exec(keys) ?? []
+  const name = MENU_KEYS[key] ?? key
+  return /^[!-~]+$/.test(name) ? [...[...held].map((sign) => MODIFIERS[sign]), name].join('+') : null
+}

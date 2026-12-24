@@ -5,6 +5,8 @@ import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import { failureAsText, inCodeBlock } from '../shared/failure.ts'
 import type { Command, Terminal, TerminalId } from '../shared/rpc/terminal.ts'
+import { walkTabs } from './arrows.ts'
+import { withKeys } from './commands.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { useOpenPreview } from './preview/state.ts'
 import { addToDraft } from './review.ts'
@@ -170,6 +172,7 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
 
   return (
     <section
+      data-area
       aria-label="Terminal"
       className={`flex shrink-0 flex-col border-t border-line ${tall ? 'h-full' : 'h-[35%]'}`}
     >
@@ -177,6 +180,7 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
         <div
           role="tablist"
           aria-label="Terminals"
+          onKeyDown={walkTabs}
           className="flex min-w-0 overflow-x-auto text-xs [scrollbar-width:none]"
         >
           {terminals.map((terminal) => (
@@ -203,7 +207,12 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
             </div>
           ))}
         </div>
-        <IconButton icon="plus" label="New terminal" title="New terminal ⌘⇧J" onClick={() => void open(null)} />
+        <IconButton
+          icon="plus"
+          label="New terminal"
+          title={withKeys('New terminal', 'new-terminal')}
+          onClick={() => void open(null)}
+        />
         <IconButton icon="play" label="Run a project command" onClick={() => setChoosing(true)} />
         {active?.command && active.state._tag === 'Ended' && (
           <IconButton icon="retry" label="Run again" onClick={() => void open(active.command)} />
@@ -220,7 +229,12 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
             setFocus('any')
           }}
         />
-        <IconButton icon="close" label="Hide the terminal" title="Hide the terminal ⌘J" onClick={() => toggle(false)} />
+        <IconButton
+          icon="close"
+          label="Hide the terminal"
+          title={withKeys('Hide the terminal', 'terminal')}
+          onClick={() => toggle(false)}
+        />
       </header>
       {view ? (
         <Screen key={active.id} view={view} threadId={place.threadId} />
