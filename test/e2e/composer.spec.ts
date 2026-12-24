@@ -81,6 +81,22 @@ test('send at once with ⌘Enter, and bring back the last message with ⌘↑', 
   await expect(queue(hearthside)).toHaveCount(0)
 })
 
+test('go on when a choice can’t be saved', async ({ hearthside }) => {
+  const { page } = hearthside
+  const permissions = page.getByRole('combobox', { name: 'Permissions' })
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.exec("CREATE TRIGGER broken BEFORE INSERT ON threads BEGIN SELECT RAISE(FAIL, 'odd'); END")
+  await permissions.selectOption('Full access')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(permissions).toHaveValue('ask')
+  db.exec('DROP TRIGGER broken')
+  db.close()
+  await hearthside.send('settings please')
+  await expect(hearthside.transcript()).toContainText('"permission":"ask"')
+})
+
 test('name a file with @', async ({ hearthside }) => {
   const { page } = hearthside
   const message = box(hearthside)

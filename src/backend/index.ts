@@ -228,7 +228,8 @@ runtime.runPromise(Effect.void).catch((error) => {
 
 /** Serves one window until its port closes. */
 const serve = (port: MessagePort) =>
-  RpcServer.make(BackendRpc).pipe(
+  // A request that dies, as when the disk is full, fails alone. Otherwise the window loses everything it watches.
+  RpcServer.make(BackendRpc, { disableFatalDefects: true }).pipe(
     // Not a layer: layers are shared by reference, and every window needs its own connection.
     Effect.provideServiceEffect(RpcServer.Protocol, RpcServer.makeProtocolWorkerRunner),
     Effect.provide(BrowserWorkerRunner.layerMessagePort(port)),
