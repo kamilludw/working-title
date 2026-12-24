@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Effect, Option, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
-import { version as appVersion } from '../../package.json'
+import { VERSION } from '../shared/build.ts'
 import { type Health, HealthRpc, type Installed } from '../shared/rpc/health.ts'
 import type { Terminal } from '../shared/rpc/terminal.ts'
 import { newestDay } from './backup.ts'
@@ -103,7 +103,7 @@ export const healthHandlers = Effect.fnUntraced(function* (
       )
       const open = Option.getOrElse(yield* Stream.runHead(terminals), () => [])
       return {
-        app: appVersion,
+        app: VERSION,
         electron: process.versions.electron ?? '',
         agents: [
           { provider: 'claude', installed: claude },

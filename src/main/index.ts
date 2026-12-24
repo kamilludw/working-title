@@ -26,6 +26,7 @@ import {
 import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
 import type { Bridge, RemovedWorktree } from '../preload/index.ts'
 import type { Appearance } from '../shared/appearance.ts'
+import { VERSION } from '../shared/build.ts'
 import { type Shortcuts, shortcutsWith } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
@@ -85,7 +86,7 @@ const startBackend = () => {
     },
   )
   backend = child
-  appendToLog(LOG_FILE, `started ${app.getVersion()}`)
+  appendToLog(LOG_FILE, `started ${VERSION}`)
   child.on('message', async (message: DesktopRequest | ToMain) => {
     if ('_tag' in message) return attention.receive(message)
     const { action, id, path } = message

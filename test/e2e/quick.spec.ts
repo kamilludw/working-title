@@ -145,7 +145,8 @@ test('health says what is there, and nothing private', async ({ hearthside }) =>
   await health.getByRole('button', { name: 'Copy report' }).click()
   await expect(health.getByRole('button', { name: 'Copied' })).toBeVisible()
   const report = String(await app.evaluate(() => (globalThis as Record<string, unknown>).copied))
-  expect(report).toMatch(/^Hearthside: /)
+  const [, version = 'none'] = /^Hearthside: (\S+ · [0-9a-f]{7,}, \d+ \w{3})\n/.exec(report) ?? []
+  expect(readFileSync(log, 'utf8')).toContain(`started ${version}\n`)
   for (const word of [home, 'shop', 'test@example.com']) expect(report).not.toContain(word)
 })
 
