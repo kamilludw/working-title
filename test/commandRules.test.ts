@@ -222,6 +222,8 @@ describe('missingRules', () => {
       ['bun test --preload ./docs/e.ts', 'bun test'],
       ['bun test -r ./docs/e.ts', 'bun test'],
       ['bun test --config=docs/b.toml', 'bun test'],
+      ['bun test --reporter=junit --reporter-outfile=src/a.ts', 'bun test'],
+      ['bun test --coverage --coverage-dir src', 'bun test'],
       ['rake test -f docs/evil.rake', 'rake test'],
       ['rake test -r./docs/e.rb', 'rake test'],
       ["rake test -e 'x'", 'rake test'],
