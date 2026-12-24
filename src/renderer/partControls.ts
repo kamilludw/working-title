@@ -1,5 +1,5 @@
 import { getChunks } from '@codemirror/merge'
-import { type EditorState, type Extension, Prec } from '@codemirror/state'
+import { type EditorState, Prec } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import type { CommandId } from '../shared/commands.ts'
 import type { Part } from '../shared/rpc/parts.ts'
@@ -28,6 +28,49 @@ const selectedLines = ({ doc, selection: { main } }: EditorState) => {
   const to = last.from === main.to ? last.number - 1 : last.number
   return { from: doc.lineAt(main.from).number - 1, to }
 }
+
+/** A button at the old lines of a change. `run` gets the number of that change, first to last. */
+export const changeButton = (
+  look: { readonly icon: IconName; readonly label: string; readonly title: string },
+  run: (view: EditorView, change: number) => void,
+) => {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.ariaLabel = look.label
+  button.title = look.title
+  button.append(drawIcon(look.icon))
+  button.onmousedown = (event) => event.preventDefault()
+  button.onclick = () => {
+    const editor = button.closest<HTMLElement>('.cm-editor')
+    const view = editor && EditorView.findFromDOM(editor)
+    const old = button.closest<HTMLElement>('.cm-deletedChunk')
+    if (!view || !old) return
+    const at = view.posAtDOM(old)
+    const change = getChunks(view.state)?.chunks.findIndex(({ fromB }) => fromB === at) ?? -1
+    if (change !== -1) run(view, change)
+  }
+  return button
+}
+export const changeButtons = EditorView.theme({
+  '.cm-deletedChunk .cm-chunkButtons': {
+    display: 'flex',
+    gap: '4px',
+    insetInlineEnd: '4px',
+    zIndex: '1',
+    font: '12px system-ui, sans-serif',
+  },
+  '.cm-chunkButtons button': {
+    padding: '3px',
+    color: 'var(--muted)',
+    cursor: 'default',
+    backgroundColor: 'var(--bg)',
+    border: '1px solid var(--line)',
+    borderRadius: '4px',
+    margin: '0',
+  },
+  '.cm-chunkButtons button:hover': { color: 'var(--text)', backgroundColor: 'var(--panel)' },
+  '.cm-chunkButtons svg': { width: '12px', height: '12px' },
+})
 
 /** For a diff that shows `shown`. `latest` gives what can be done now. */
 export const makePartControls = (shown: Shown, latest: () => PartActions | null) => {
@@ -62,31 +105,15 @@ export const makePartControls = (shown: Shown, latest: () => PartActions | null)
     ['discard-part', takeSelected('discard')],
   ]
 
-  /** Of the change that the old lines at `button` belong to. */
-  const takeAt = (view: EditorView, button: HTMLElement, how: Taking) => {
-    const old = button.closest<HTMLElement>('.cm-deletedChunk')
-    if (!old) return
-    const at = view.posAtDOM(old)
-    const index = getChunks(view.state)?.chunks.findIndex(({ fromB }) => fromB === at) ?? -1
-    const part = partsOf(view.state, shown)[index]
-    if (part) latest()?.take(how, [part])
-  }
-
   const iconButton = (how: Taking) => {
-    const button = document.createElement('button')
     const { icon, name } = LOOKS[how]
-    button.type = 'button'
+    const title = withKeys(name, how === 'discard' ? 'discard-part' : 'take-part')
+    const button = changeButton({ icon, label: `${name} this change`, title }, ({ state }, change) => {
+      const part = partsOf(state, shown)[change]
+      if (part) latest()?.take(how, [part])
+    })
     // Every change has them, and there are keys.
     button.tabIndex = -1
-    button.ariaLabel = `${name} this change`
-    button.title = withKeys(name, how === 'discard' ? 'discard-part' : 'take-part')
-    button.append(drawIcon(icon))
-    button.onmousedown = (event) => event.preventDefault()
-    button.onclick = () => {
-      const editor = button.closest<HTMLElement>('.cm-editor')
-      const view = editor && EditorView.findFromDOM(editor)
-      if (view) takeAt(view, button, how)
-    }
     return button
   }
 
@@ -101,33 +128,11 @@ export const makePartControls = (shown: Shown, latest: () => PartActions | null)
       (latest()?.ways ?? [])
         .filter((how) => partsIn(state, how).length > 0)
         .map((how) => ({ name: LOOKS[how].name, run: takeSelected(how) })),
-    extension: [
-      // Before the usual keys, which have ⌫ too.
-      Prec.high(
-        EditorView.domEventHandlers({
-          keydown: (event, view) => COMMANDS.some(([id, run]) => isCommand(event, id) && run(view)),
-        }),
-      ),
-      EditorView.theme({
-        '.cm-deletedChunk .cm-chunkButtons': {
-          display: 'flex',
-          gap: '4px',
-          insetInlineEnd: '4px',
-          zIndex: '1',
-          font: '12px system-ui, sans-serif',
-        },
-        '.cm-chunkButtons button': {
-          padding: '3px',
-          color: 'var(--muted)',
-          cursor: 'default',
-          backgroundColor: 'var(--bg)',
-          border: '1px solid var(--line)',
-          borderRadius: '4px',
-          margin: '0',
-        },
-        '.cm-chunkButtons button:hover': { color: 'var(--text)', backgroundColor: 'var(--panel)' },
-        '.cm-chunkButtons svg': { width: '12px', height: '12px' },
+    // Before the usual keys, which have ⌫ too.
+    extension: Prec.high(
+      EditorView.domEventHandlers({
+        keydown: (event, view) => COMMANDS.some(([id, run]) => isCommand(event, id) && run(view)),
       }),
-    ] satisfies Extension,
+    ),
   }
 }

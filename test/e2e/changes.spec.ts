@@ -342,7 +342,7 @@ test('go through the changes of all files with one key, and back', async ({ hear
   hearthside.write('c.ts', 'new\nfile\n')
   await hearthside.panel('Changes')
   const panel = page.getByRole('complementary', { name: 'Changes' })
-  const at = panel.locator('.cm-focused .cm-activeLine')
+  const at = panel.locator('.cm-content:focus .cm-activeLine')
   const walk = async () => {
     await file(page, 'a.ts').focus()
     for (const text of ['changed 20', 'changed 70', 'new', 'new']) {
@@ -360,4 +360,56 @@ test('go through the changes of all files with one key, and back', async ({ hear
   await walk()
   await panel.getByRole('button', { name: 'Whole branch' }).click()
   await walk()
+})
+
+test('comment on lines that are gone', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('checkout', '-qb', 'feature')
+  prepare(hearthside)
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Third')
+  hearthside.git('checkout', '-qb', 'next')
+  hearthside.git('branch', '-f', 'main', 'next~1')
+  hearthside.write('src/new/more.ts', 'export {}\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByRole('button', { name: 'Whole branch' }).click()
+  await file(page, 'cart.ts').click()
+  const removed = panel.getByRole('button', { name: 'Comment on the removed lines' })
+  await expect(removed).toHaveCount(1)
+  await removed.click()
+  const comment = panel.getByRole('textbox', { name: 'Comment', exact: true })
+  await expect(comment).toBeFocused()
+  await page.keyboard.type('Still used')
+  const [old, box, now] = await Promise.all([
+    panel.locator('.cm-deletedChunk').boundingBox(),
+    comment.boundingBox(),
+    panel.locator('.cm-line', { hasText: 'total' }).boundingBox(),
+  ])
+  expect(box?.y).toBeGreaterThan(old?.y ?? 0)
+  expect(box?.y).toBeLessThan(now?.y ?? 0)
+
+  // It stays with them when others go too.
+  hearthside.write(
+    'src/cart.ts',
+    `// Prices\n${lines(60, (n) => (n < 30 ? `export const price${n} = ${n} // cents` : `new ${n}`))}`,
+  )
+  await expect(panel.locator('.cm-deletedChunk', { hasText: 'price31' })).toBeVisible()
+  await expect(comment).toHaveValue('Still used')
+  await file(page, 'old.txt').click()
+  await panel.getByLabel('Diff of old.txt').getByText('old').click()
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Keep it')
+  await panel.getByRole('button', { name: 'Send to chat' }).click()
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(
+    [
+      'Review comments:',
+      '- old.txt:1 (removed)',
+      '  > old',
+      '  Keep it',
+      '- src/cart.ts:30 (removed)',
+      '  > export const price30 = 30 // cents',
+      '  Still used',
+    ].join('\n'),
+  )
 })

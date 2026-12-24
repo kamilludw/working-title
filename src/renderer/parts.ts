@@ -61,3 +61,21 @@ export const chosenOf = (part: Part, chosen: Lines, shown: Shown, back: boolean,
   }
   return { before: back ? { from: before.from, to: before.from } : before, after: lines }
 }
+
+/** The old lines of a change. */
+export const removedIn = (state: EditorState, change: number) => {
+  const chunk = getChunks(state)?.chunks[change]
+  if (!chunk || chunk.fromA === chunk.toA) return null
+  const before = getOriginalDoc(state)
+  return { line: before.lineAt(chunk.fromA).number, quote: before.sliceString(chunk.fromA, chunk.endA) }
+}
+/** Where there is room for something about a line of the old text: below the old lines of its change, or below itself. */
+export const roomAt = (state: EditorState, oldLine: number) => {
+  const { chunks } = getChunks(state) ?? { chunks: [] }
+  const { from } = getOriginalDoc(state).line(oldLine)
+  const change = chunks.find(({ fromA, toA }) => fromA <= from && from < toA)
+  // Those lines are a widget at -1.
+  if (change) return { at: Math.min(change.fromB, state.doc.length), side: -0.5 }
+  const last = chunks.findLast(({ toA }) => toA <= from)
+  return { at: state.doc.lineAt(from + (last ? last.toB - last.toA : 0)).to, side: 1 }
+}

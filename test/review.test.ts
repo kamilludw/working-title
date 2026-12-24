@@ -39,6 +39,10 @@ describe('review comments', () => {
   it('say which commit they are about', () => {
     expect(toMessage([comment({ commit: 'abcdef1234' })], '')).toContain('- src/a.ts:1 (in abcdef1)\n')
   })
+  it('say when their lines are gone', () => {
+    expect(toMessage([comment({ removed: true, line: 4 })], '')).toContain('- src/a.ts:4 (removed)\n')
+    expect(toMessage([comment({ removed: true, commit: 'abcdef1234' })], '')).toContain(':1 (removed) (in abcdef1)\n')
+  })
   it('have paths from the folder the agent works in', () => {
     const pathFrom = (prefix: string, path: string) => /- (.*):1/.exec(toMessage([comment({ path })], prefix))?.[1]
     expect(pathFrom('apps/shop/', 'apps/shop/src/a.ts')).toBe('src/a.ts')

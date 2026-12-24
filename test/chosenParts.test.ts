@@ -2,7 +2,7 @@ import { unifiedMergeView } from '@codemirror/merge'
 import { EditorState, Text } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
 import { take } from '../src/backend/git/parts.ts'
-import { chosenOf, partsOf } from '../src/renderer/parts.ts'
+import { chosenOf, partsOf, removedIn, roomAt } from '../src/renderer/parts.ts'
 import type { Part } from '../src/shared/rpc/parts.ts'
 
 const stateOf = (before: string, after: string) =>
@@ -72,5 +72,21 @@ describe('the parts of a diff', () => {
     if (!part) return
     const chosen = chosenOf(part, { from: 1, to: 2 }, 'removed', false, 3)
     assert.deepStrictEqual(chosen, { before: { from: 1, to: 2 }, after: { from: 0, to: 0 } })
+  })
+})
+
+describe('the old lines of a change', () => {
+  const state = stateOf('1\n2\n3\n4\n5\n6', '1\nB\n4\n5\nnew\n6')
+  it('are known with where they were', () => {
+    assert.deepStrictEqual(removedIn(state, 0), { line: 2, quote: '2\n3' })
+    assert.isNull(removedIn(state, 1))
+    assert.deepStrictEqual(removedIn(stateOf('1\n2\n3\n', '1\n'), 0), { line: 2, quote: '2\n3' })
+  })
+  it('have their room below them, and what stayed has it below itself', () => {
+    const lineAt = (oldLine: number) => {
+      const { at, side } = roomAt(state, oldLine)
+      return `${side > 0 ? 'below' : 'above'} ${state.doc.lineAt(at).text}`
+    }
+    assert.deepStrictEqual([1, 2, 3, 4, 6].map(lineAt), ['below 1', 'above B', 'above B', 'below 4', 'below 6'])
   })
 })

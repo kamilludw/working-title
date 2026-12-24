@@ -18,7 +18,8 @@ import { createPortal } from 'react-dom'
 import { codeTheme } from './codeTheme.ts'
 import { isCommand } from './commands.ts'
 import { IconButton } from './Icon.tsx'
-import { makePartControls, type PartActions } from './partControls.ts'
+import { changeButton, changeButtons, makePartControls, type PartActions } from './partControls.ts'
+import { removedIn, roomAt } from './parts.ts'
 import { findQuote, isWritten, type ReviewComment } from './review.ts'
 import { enterIn, goToChange, type Step, stepIn } from './steps.ts'
 
@@ -36,7 +37,7 @@ const changeFrom = (old: Text, now: Text) => {
   return ChangeSet.of({ from: start, to: a.length - end, insert: b.slice(start, b.length - end) }, a.length)
 }
 
-/** Room under a line for what React renders into `element`. */
+/** Room for what React renders into `element`. */
 class Below extends WidgetType {
   readonly element: HTMLElement
   constructor(element: HTMLElement) {
@@ -53,16 +54,22 @@ class Below extends WidgetType {
     return true
   }
 }
-const setBelow = StateEffect.define<ReadonlyArray<{ readonly line: number; readonly element: HTMLElement }>>()
+interface Room {
+  readonly at: number
+  /** Below the line when it is above 0. */
+  readonly side: number
+  readonly element: HTMLElement
+}
+const setBelow = StateEffect.define<ReadonlyArray<Room>>()
 const below = StateField.define<DecorationSet>({
   create: () => Decoration.none,
-  update: (now, { changes, effects, newDoc }) =>
+  update: (now, { changes, effects }) =>
     effects.reduce(
       (decorations, effect) =>
         effect.is(setBelow)
           ? Decoration.set(
-              effect.value.map(({ element, line }) =>
-                Decoration.widget({ widget: new Below(element), block: true, side: 1 }).range(newDoc.line(line).to),
+              effect.value.map(({ at, element, side }) =>
+                Decoration.widget({ widget: new Below(element), block: true, side }).range(at),
               ),
               true,
             )
@@ -72,9 +79,8 @@ const below = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 })
 
-/** Opens the unchanged lines around `line`, or what is below it would stay hidden. */
-const reveal = (view: EditorView, line: number) => {
-  const at = view.state.doc.line(line).from
+/** Opens the unchanged lines around `at`, or what is there would stay hidden. */
+const reveal = (view: EditorView, at: number) => {
   for (const set of view.state.facet(EditorView.decorations)) {
     if (typeof set === 'function') continue
     set.between(at, at, (from, to, { spec }) => {
@@ -94,6 +100,8 @@ const theme = EditorView.theme({
     backgroundColor: 'color-mix(in srgb, var(--bad) 11%, transparent)',
   },
   '.cm-deletedChunk': { paddingLeft: '6px' },
+  // One where only new lines are has nothing to say something about.
+  '.cm-deletedChunk:not(:has(.cm-deletedLine)) .comment-removed': { display: 'none' },
   '&.cm-merge-b .cm-changedText': { background: 'color-mix(in srgb, var(--good) 28%, transparent)' },
   '& .cm-deletedChunk .cm-deletedText': { background: 'color-mix(in srgb, var(--bad) 26%, transparent)' },
   '.cm-insertedLine, .cm-deletedLine, .cm-deletedLine del': { textDecoration: 'none' },
@@ -135,7 +143,7 @@ export interface Steps {
 
 export interface Review {
   readonly comments: ReadonlyArray<ReviewComment>
-  readonly add: (comment: Pick<ReviewComment, 'line' | 'quote'>) => void
+  readonly add: (comment: Pick<ReviewComment, 'line' | 'quote' | 'removed'>) => void
   readonly change: (id: string, change: Partial<Pick<ReviewComment, 'line' | 'text'>>) => void
   readonly remove: (id: string) => void
 }
@@ -219,11 +227,30 @@ const LoadedDiff = ({
       else if (last > first && state.doc.line(last).from === to) last--
       const quote = state.sliceDoc(state.doc.line(first).from, state.doc.line(last).to)
       made.current = true
-      latest.current?.add({ line: first, quote })
+      latest.current?.add({ line: first, quote, ...(after === null && { removed: true }) })
       return true
+    }
+    const removedButton = () => {
+      const look = { icon: 'chat', label: 'Comment on the removed lines', title: 'Comment' } as const
+      const button = changeButton(look, ({ state }, change) => {
+        const removed = removedIn(state, change)
+        if (!removed) return
+        made.current = true
+        latest.current?.add({ ...removed, removed: true })
+      })
+      button.className = 'comment-removed'
+      return button
     }
     const shown = before === null ? 'added' : after === null ? 'removed' : 'both'
     const parts = latestActions.current && makePartControls(shown, () => latestActions.current)
+    /** `unifiedMergeView` has room for two, one that accepts and one that rejects. */
+    const mergeControls = (kind: 'accept' | 'reject') => {
+      const both = document.createElement('span')
+      both.style.display = 'contents'
+      if (kind === 'accept' && latest.current) both.append(removedButton())
+      if (parts) both.append(parts.mergeControls(kind))
+      return both
+    }
     const openAt = ({ state }: EditorView, at: number | null) => {
       if (at === null || !latestOpen.current) return false
       latestOpen.current(state.doc.lineAt(at).number)
@@ -298,11 +325,12 @@ const LoadedDiff = ({
           before !== null && after !== null
             ? unifiedMergeView({
                 original: toText(before),
-                mergeControls: parts?.mergeControls ?? false,
+                mergeControls: parts || latest.current ? mergeControls : false,
                 collapseUnchanged: { margin: 3, minSize: 5 },
                 diffConfig: { scanLimit: 1_000, timeout: 200 },
               })
             : EditorView.editorAttributes.of({ class: after === null ? 'only-removed' : 'only-added' }),
+          changeButtons,
           below,
           language ?? [],
           theme,
@@ -316,17 +344,26 @@ const LoadedDiff = ({
 
   const text = toText(after ?? before ?? '')
   const lines = review?.comments.length ? text.toJSON() : []
+  const isBoth = before !== null && after !== null
+  const oldLines = isBoth && review?.comments.some(({ removed }) => removed) ? toText(before).toJSON() : []
   const placed = review?.comments.map((comment) => {
     const element = elements.current.get(comment.id) ?? document.createElement('div')
     elements.current.set(comment.id, element)
-    const found = findQuote(lines, comment)
-    return { comment, element, found, line: found ?? Math.min(comment.line, text.lines) }
+    const isOld = isBoth && comment.removed === true
+    const found = findQuote(isOld ? oldLines : lines, comment)
+    return {
+      comment,
+      element,
+      found,
+      isOld: isOld && found !== null,
+      line: found ?? Math.min(comment.line, text.lines),
+    }
   })
 
   useLayoutEffect(() => {
     if (!view) return
     const changes = changeFrom(view.state.doc, text)
-    const original = before !== null && after !== null ? changeFrom(getOriginalDoc(view.state), toText(before)) : null
+    const original = isBoth ? changeFrom(getOriginalDoc(view.state), toText(before)) : null
     if (changes || original)
       view.dispatch({
         ...(changes && { changes }),
@@ -345,28 +382,27 @@ const LoadedDiff = ({
   const places = placed?.map(({ comment, line }) => `${comment.id} ${line}`).join()
   useLayoutEffect(() => {
     if (!view || !placed) return
-    for (const { line } of placed) reveal(view, line)
-    view.dispatch({
-      effects: setBelow.of(
-        placed.map(({ comment, element, line }) => {
-          // A comment is under the last of its lines.
-          const last = Math.min(line + comment.quote.split('\n').length - 1, view.state.doc.lines)
-          return { line: last, element }
-        }),
-      ),
+    const rooms = placed.map(({ comment, element, isOld, line }): Room => {
+      if (isOld) return { ...roomAt(view.state, line), element }
+      // Under the last of its lines.
+      const last = Math.min(line + comment.quote.split('\n').length - 1, view.state.doc.lines)
+      return { at: view.state.doc.line(last).to, side: 1, element }
     })
+    for (const { at } of rooms) reveal(view, at)
+    view.dispatch({ effects: setBelow.of(rooms) })
     const sizes = new ResizeObserver(() => view.requestMeasure())
     for (const { element } of placed) sizes.observe(element)
     if (made.current) placed.at(-1)?.element.querySelector('textarea')?.focus()
     made.current = false
     return () => sizes.disconnect()
-  }, [view, places])
+    // What is gone moves with the changes and not with its lines.
+  }, [view, places, before, after])
 
   // The agent may have moved the lines since.
   useEffect(() => {
     if (!isFile) return
     for (const { comment, found } of placed ?? [])
-      if (found !== null && found !== comment.line) review?.change(comment.id, { line: found })
+      if (found !== null && !comment.removed && found !== comment.line) review?.change(comment.id, { line: found })
   }, [isFile, places])
 
   return (
