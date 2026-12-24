@@ -73,7 +73,12 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
       }
       case 'Good':
         yield* remember(step.key)
-        yield* threads.tell(id, `${name}: all checks passed and nothing is open.`)
+        yield* threads.tell(
+          id,
+          step.open === 0
+            ? `${name}: all checks passed and nothing is open.`
+            : `${name}: all checks passed. ${step.open === 1 ? '1 comment is' : `${step.open} comments are`} still open.`,
+        )
         return true
       case 'GiveUp':
         yield* switchOff

@@ -28,8 +28,8 @@ export type Step =
   | { readonly _tag: 'Wait' }
   /** `keys` name what the message is about, so that it is never sent again. */
   | { readonly _tag: 'Ask'; readonly news: News; readonly keys: ReadonlyArray<string> }
-  /** `key` does the same for what the user hears. */
-  | { readonly _tag: 'Good'; readonly key: string }
+  /** `key` does the same for what the user hears. `open` counts the comments that the agent has had or doesn't get. */
+  | { readonly _tag: 'Good'; readonly key: string; readonly open: number }
   | { readonly _tag: 'GiveUp' }
   | { readonly _tag: 'Over'; readonly state: 'merged' | 'closed' }
 
@@ -62,10 +62,9 @@ const newsIn = (pullRequest: PullRequest, seen: ReadonlySet<string>, since: numb
   conflicts: pullRequest.mergeability === 'conflicts' && !seen.has(keyOf(pullRequest, 'conflicts')),
 })
 
-const isGood = ({ checks, mergeability, review, threads }: PullRequest) =>
+const isGood = ({ checks, mergeability, review }: PullRequest) =>
   checks.length > 0 &&
   checks.every(({ state }) => state === 'passed' || state === 'skipped') &&
-  threads.length === 0 &&
   review !== 'changesRequested' &&
   mergeability !== 'conflicts' &&
   mergeability !== 'checking'
@@ -91,8 +90,11 @@ export const nextStep = (
     ...(news.conflicts ? [keyOf(pullRequest, 'conflicts')] : []),
   ]
   if (keys.length > 0) return care.sent >= MESSAGES ? { _tag: 'GiveUp' } : { _tag: 'Ask', news, keys }
-  const key = keyOf(pullRequest, 'good')
-  return isGood(pullRequest) && !seen.has(key) ? { _tag: 'Good', key } : { _tag: 'Wait' }
+  const open = pullRequest.threads.length
+  const [good, goodOpen] = [keyOf(pullRequest, 'good'), keyOf(pullRequest, 'good but open')]
+  // Comments that come after it are news, settling them is not.
+  const isTold = seen.has(goodOpen) || (open === 0 && seen.has(good))
+  return isGood(pullRequest) && !isTold ? { _tag: 'Good', key: open === 0 ? good : goodOpen, open } : { _tag: 'Wait' }
 }
 
 /** One message about all of it. `logs` has the end of the log of a check, by its id, where there is one. */

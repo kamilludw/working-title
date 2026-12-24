@@ -216,16 +216,31 @@ describe('looking after a pull request', () => {
     const good = pullRequestOf({ commits: passed })
     const step = stepFor(good)
     assert(step._tag === 'Good')
+    assert.strictEqual(step.open, 0)
     assert.strictEqual(stepFor(good, [step.key])._tag, 'Wait')
+    // A bot's review often comes last. Settling what it says is no news.
+    const reviewed = pullRequestOf({ commits: passed, ...threadWith(['bot', 'c1']) })
+    const again = stepFor(reviewed, [step.key])
+    assert(again._tag === 'Good')
+    assert.strictEqual(again.open, 1)
+    for (const now of [reviewed, good]) assert.strictEqual(stepFor(now, [again.key])._tag, 'Wait')
     for (const open of [
       {},
       { commits: checksOf([checkRun('unit', 'SUCCESS'), checkRun('slow', null)]) },
       { commits: checksOf([checkRun('unit', 'CANCELLED')]) },
       { commits: passed, reviewDecision: 'CHANGES_REQUESTED' },
       { commits: passed, mergeable: 'UNKNOWN' },
-      { commits: passed, ...threadWith(['stranger', 'c1']) },
+      { commits: passed, reviewDecision: 'CHANGES_REQUESTED', ...threadWith(['bot', 'c1']) },
     ])
       assert.strictEqual(stepFor(pullRequestOf(open))._tag, 'Wait')
+  })
+
+  it('says that all is well once the agent has had the comments, though they are still open', () => {
+    const pullRequest = pullRequestOf({ commits: passed, ...threadWith(['team', 'c1']) })
+    assert.strictEqual(stepFor(pullRequest)._tag, 'Ask')
+    const step = stepFor(pullRequest, ['c1'])
+    assert(step._tag === 'Good')
+    assert.strictEqual(step.open, 1)
   })
 
   it('ends with it, and waits while another branch is checked out', () => {
