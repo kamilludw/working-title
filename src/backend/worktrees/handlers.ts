@@ -18,7 +18,7 @@ const SETUP_TIMEOUT = 900_000
 const MAX_OUTPUT = 2_000
 
 const FROM_FORK =
-  'From a fork: no ignored files were copied, and the setup command did not run. Language servers and the project’s own agent settings stay off here.'
+  'Treated as from a fork: no ignored files were copied, and the setup command did not run. Language servers and the project’s own agent settings stay off here.'
 
 const foldersOf = ({ projects, threads }: Workspace) => [
   ...new Set([...projects.map(({ path }) => path), ...threads.flatMap(({ worktree }) => worktree?.path ?? [])]),
@@ -225,10 +225,10 @@ export const worktreeHandlers = Effect.gen(function* () {
         project,
         branch,
         (onAdd) =>
-          Effect.map(Repo.addWorktree(project.path, branch, onAdd, start), ({ notices, worktree }) => ({
+          Effect.map(Repo.addWorktree(project.path, branch, onAdd, start), ({ isFork, notices, worktree }) => ({
             worktree,
-            equip: !start?.isFork,
-            notices: start?.isFork ? [...notices, FROM_FORK] : notices,
+            equip: !isFork,
+            notices: isFork ? [...notices, FROM_FORK] : notices,
           })),
         release,
       ).pipe(Effect.onError(() => release))

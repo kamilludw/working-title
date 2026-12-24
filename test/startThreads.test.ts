@@ -291,6 +291,38 @@ describe('asking both', () => {
       assert.deepStrictEqual([join(other, '.env'), join(dir, 'ran')].map(existsSync), [false, false])
     }).pipe(Effect.scoped),
   )
+  it.live('knows a stranger’s branch again when its first folder is gone', () =>
+    Effect.gen(function* () {
+      const { dir, git, shop, start, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const hook = join(shop, '.hooks/post-checkout')
+      mkdirSync(join(shop, '.hooks'))
+      writeFileSync(hook, `#!/bin/sh\ntouch '${dir}/hook-ran'\n`)
+      chmodSync(hook, 0o755)
+      writeFileSync(join(shop, '.gitignore'), '.env\n')
+      git(shop, 'add', '.')
+      git(shop, 'commit', '-qm', 'Hooks')
+      git(shop, 'config', 'core.hooksPath', '.hooks')
+      writeFileSync(join(shop, '.worktreeinclude'), '.env\n')
+      writeFileSync(join(shop, '.env'), 'KEY=1\n')
+      yield* worktrees.SetSetup({ projectId, command: `touch '${dir}/setup-ran'` })
+      for (const branch of ['pr-7-theirs', 'mine']) git(shop, 'branch', branch)
+      git(shop, 'config', 'branch.pr-7-theirs.merge', 'refs/pull/7/head')
+      const open = Effect.fnUntraced(function* (branch: string) {
+        const id = yield* start.StartThread({
+          ...{ projectId, accountId: CLAUDE, settings: UNSET, title: 'New chat', branch, text: null },
+        })
+        const { worktree } = yield* until(id, ({ worktree }) => worktree !== null)
+        const path = worktree?.path ?? ''
+        return [
+          yield* Effect.promise(() => isFromFork(path)),
+          ...[join(path, '.env'), join(dir, 'hook-ran'), join(dir, 'setup-ran')].map(existsSync),
+        ]
+      })
+      assert.deepStrictEqual(yield* open('pr-7-theirs'), [true, false, false, false])
+      assert.deepStrictEqual(yield* open('mine'), [false, true, true, true])
+    }).pipe(Effect.scoped),
+  )
   it.live('sends to neither when one can’t get it', () =>
     Effect.gen(function* () {
       const { answered, pairs, said, shop, start, threads } = yield* setup

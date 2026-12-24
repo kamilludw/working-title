@@ -140,6 +140,7 @@ describe('worktrees', () => {
         assert.isTrue(existsSync(worktree.path))
         git(shop, 'remote', 'remove', 'origin')
         assert.deepStrictEqual(yield* Repo.addWorktree(shop, 'y', Effect.void), {
+          isFork: false,
           notices: [],
           worktree: { path: join(dir, 'shop-y'), base: 'main' },
         })

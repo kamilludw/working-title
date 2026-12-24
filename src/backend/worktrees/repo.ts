@@ -288,6 +288,12 @@ const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
 // A repo can bring its own hooks, and a fork's are a stranger's.
 const hooksOff = (isFork: boolean) => (isFork ? ['-c', 'core.hooksPath=/dev/null'] : [])
 
+/** Whether a branch has what somebody sent as a pull request, as `checkOutPullRequest` notes it. */
+const followsPull = (cwd: string, branch: string) =>
+  tryGit(['config', '--get', `branch.${branch}.merge`], { cwd }).pipe(
+    Effect.map(({ stdout }) => stdout.startsWith('refs/pull/')),
+  )
+
 /** Makes a folder next to the main one with `branch` in it, which is a new one unless `from` is null. */
 const checkOut = Effect.fnUntraced(function* (
   cwd: string,
@@ -315,7 +321,7 @@ const checkOut = Effect.fnUntraced(function* (
 
 /**
  * Makes a folder next to the main one with `branch` in it. A new branch starts at the commit of `from`, or else at
- * the default one, as it is on the remote now.
+ * the default one, as it is on the remote now. `isFork`: whether its code is, or may be, a stranger's.
  */
 export const addWorktree = Effect.fnUntraced(function* (
   cwd: string,
@@ -324,6 +330,7 @@ export const addWorktree = Effect.fnUntraced(function* (
   from: { readonly commit: string; readonly isFork: boolean } | null = null,
 ) {
   const isLocal = yield* exists(cwd, `${LOCAL}${branch}`)
+  const isFork = from?.isFork || (isLocal && (yield* followsPull(cwd, branch)))
   const hasOrigin = (yield* tryGit(['remote', 'get-url', 'origin'], { cwd })).code === 0
   const known = yield* defaultBranch(cwd)
   const wanted = known?.startsWith('origin/') ? [known.slice('origin/'.length), branch] : [branch]
@@ -342,11 +349,11 @@ export const addWorktree = Effect.fnUntraced(function* (
       : isRemote
         ? { options: ['--track'], start: `origin/${branch}` }
         : { options: ['--no-track'], start: from?.commit ?? base ?? 'HEAD' },
-    hooksOff(from?.isFork ?? false),
+    hooksOff(isFork),
   )
-  if (from?.isFork) yield* Effect.promise(() => markAsFork(path))
+  if (isFork) yield* Effect.promise(() => markAsFork(path))
   const stale = problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]
-  return { worktree: { path, base }, notices: [...stale, ...notices] }
+  return { worktree: { path, base }, isFork, notices: [...stale, ...notices] }
 })
 
 export interface PullRequestSource {
