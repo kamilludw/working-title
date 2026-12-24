@@ -384,13 +384,18 @@ describe('checks after a turn', () => {
         const unread = (id: ThreadId) => Effect.map(threads.findThread(id), (thread) => thread.unread)
         yield* care.SetCheckCommand({ projectId, command: 'sleep 1; exit 1' })
         const id = yield* newThread
+        const isUnderway = Effect.map(Stream.runHead(threads.isUnderway), Option.getOrThrow)
+        assert.isFalse(yield* isUnderway)
         yield* threads.sendTurn(id, 'write a.txt')
         yield* idle(id)
+        // The Mac has to stay awake for it.
+        yield* until(isUnderway, (is) => is)
         // Read what the agent said, then went elsewhere.
         yield* threads.look([id])
         yield* threads.look([])
         yield* lastly(id, 'check failed')
         yield* until(unread(id), (at) => at !== null)
+        yield* until(isUnderway, (is) => !is)
 
         yield* threads.look([id])
         yield* threads.sendTurn(id, 'write b.txt')

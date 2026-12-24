@@ -211,6 +211,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
             // Its folder goes.
             Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning('no check', cause),
           ),
+          threads.underway,
         ),
       ),
     ),

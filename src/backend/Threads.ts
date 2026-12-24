@@ -238,6 +238,9 @@ export class Threads extends Context.Service<
       >,
     ) => Effect.Effect<void, Rejected>
     readonly isPreparing: (id: ThreadId) => Effect.Effect<boolean>
+    /** Whether the app itself works on something for a thread that is idle: a worktree that is being made, or `underway`. */
+    readonly isUnderway: Stream.Stream<boolean>
+    readonly underway: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     /** Stops the agents in a worktree and keeps them out during `remove`. Fails when one is working, or the worktree isn’t ready. */
     readonly vacate: (worktree: string, remove: Effect.Effect<void, Rejected>) => Effect.Effect<void, Rejected>
     /** Something else that needs a worktree, or any other folder. It is interrupted before the worktree goes. */
@@ -349,6 +352,13 @@ export class Threads extends Context.Service<
         ThreadId,
         { readonly ready: Deferred.Deferred<void, Rejected>; readonly path: string | null }
       >()
+      const worksOn = yield* SubscriptionRef.make(0)
+      const underway = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+        Effect.acquireUseRelease(
+          SubscriptionRef.update(worksOn, (count) => count + 1),
+          () => work,
+          () => SubscriptionRef.update(worksOn, (count) => count - 1),
+        )
       /** Worktrees that are being removed. */
       const leaving = new Set<string>()
       /** What `workIn` runs, and where. */
@@ -1542,11 +1552,17 @@ export class Threads extends Context.Service<
                 isThere() && !thread.row.archived && thread.row.queue.length > 0 ? sendFirst(thread) : Effect.void,
               ),
             ),
+            underway,
             Effect.forkIn(scope),
           )
         }),
 
         isPreparing: (id) => Effect.sync(() => preparing.has(id)),
+        isUnderway: SubscriptionRef.changes(worksOn).pipe(
+          Stream.map((count) => count > 0),
+          Stream.changes,
+        ),
+        underway,
 
         vacate: Effect.fn('Threads.vacate')(function* (path, remove) {
           if (leaving.has(path)) return yield* beingRemoved

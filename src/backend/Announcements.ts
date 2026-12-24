@@ -99,9 +99,11 @@ export const layer = (main: MainPort) =>
       /** The news of each thread that has been dealt with. */
       const told = new Map<ThreadId, string>()
       let busy = ''
+      let all: ReadonlyArray<Thread> = []
+      let isUnderway = false
 
-      const tellBusy = (all: ReadonlyArray<Thread>) => {
-        const message = { _tag: 'BusyChats', chats: busyChats(all), working: isWorking(all) } as const
+      const tellBusy = () => {
+        const message = { _tag: 'BusyChats', chats: busyChats(all), working: isUnderway || isWorking(all) } as const
         const next = JSON.stringify(message)
         if (next !== busy) main.postMessage(message)
         busy = next
@@ -124,8 +126,9 @@ export const layer = (main: MainPort) =>
         if (snapshot?._tag === 'Snapshot') main.postMessage(notification(thread, snapshot, sound))
       })
 
-      const onWorkspace = Effect.fnUntraced(function* ({ threads: all }: Workspace, index: number) {
-        tellBusy(all)
+      const onWorkspace = Effect.fnUntraced(function* (workspace: Workspace, index: number) {
+        all = workspace.threads
+        tellBusy()
         // What was unread when the app was closed is no news, but that it crashed is.
         if (index === 0) {
           for (const thread of all) {
@@ -143,6 +146,16 @@ export const layer = (main: MainPort) =>
       })
 
       yield* threads.workspace.pipe(Stream.mapEffect(onWorkspace), Stream.runDrain, Effect.forkScoped)
+      yield* threads.isUnderway.pipe(
+        Stream.runForEach((is) =>
+          Effect.sync(() => {
+            if (is === isUnderway) return
+            isUnderway = is
+            tellBusy()
+          }),
+        ),
+        Effect.forkScoped,
+      )
 
       const run = Effect.runForkWith(yield* Effect.context())
       const onMessage = ({ data }: { readonly data: unknown }) => {

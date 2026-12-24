@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Effect, Exit, Layer, Option, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
+import { Context, Deferred, Effect, Exit, Layer, Option, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
 import { Accounts } from '../src/backend/Accounts.ts'
 import * as Announcements from '../src/backend/Announcements.ts'
 import { Exec } from '../src/backend/Exec.ts'
@@ -519,6 +519,28 @@ it('counts a chat as working unless it waits for the user or for the plan', () =
   for (const state of [{ _tag: 'Starting' }, { _tag: 'Running' }, busy] as const)
     assert.isTrue(isWorking(...quiet, state))
 })
+
+it.live('counts a worktree that is being made as work, also while no chat works', () =>
+  Effect.gen(function* () {
+    const { dir, launch } = yield* setup
+    const { busy, newThread, quit, threads, until } = yield* launch
+    const isWorking = () => {
+      const message = busy()
+      return message?._tag === 'BusyChats' && message.working
+    }
+    const id = yield* newThread
+    yield* until(() => busy() !== undefined)
+    assert.isFalse(isWorking())
+    const made = yield* Deferred.make<void>()
+    yield* threads.prepareWorktree(id, () =>
+      Effect.as(Deferred.await(made), { worktree: { path: dir, base: null }, notices: [] }),
+    )
+    yield* until(isWorking)
+    yield* Deferred.succeed(made, undefined)
+    yield* until(() => !isWorking())
+    yield* quit
+  }).pipe(Effect.scoped),
+)
 
 it('keeps the Mac awake while a chat works, on mains power and if the user wants that', () => {
   const held = new Set<number>()
