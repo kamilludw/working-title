@@ -100,6 +100,7 @@ const GROUPS = {
   Changes: {
     'take-part': { title: 'Stage or unstage the change or selected lines', keys: 'S' },
     'discard-part': { title: 'Discard the change or selected lines', keys: '⌫' },
+    'open-line': { title: 'Open this line in the editor', keys: 'O' },
     draft: { title: 'Write commit message or pull request' },
     'second-opinion': { title: 'Review with the other agent' },
     'git-Fetch': { title: 'Fetch' },

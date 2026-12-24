@@ -4,7 +4,8 @@ import { Atom } from 'effect/reactivity'
 import type { Place } from '../shared/domain.ts'
 import type { Commit, Repository } from '../shared/rpc/git.ts'
 import { Backend } from './backend.ts'
-import { openFilesAtom, openKey, scopeAtom } from './changes.ts'
+import { openKey } from './changedFiles.ts'
+import { openFilesAtom, scopeAtom } from './changes.ts'
 import { panelAtom, placeOf, saved } from './ui.ts'
 
 /** What the Changes panel shows instead of a list. */

@@ -111,6 +111,8 @@ test('create a pull request from the branch, as a draft', async ({ gitHub, heart
 })
 
 test('hand failing checks and review comments to the agent', async ({ gitHub, hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('src/checkout/payment.ts', 'export const pay = 1\n'.repeat(50))
   gitHub.set(BUSY)
   await hearthside.panel('Pull request')
   const panel = panelOf(hearthside)
@@ -148,6 +150,14 @@ test('hand failing checks and review comments to the agent', async ({ gitHub, he
   await thread.scrollIntoViewIfNeeded()
   await thread.getByRole('button', { name: 'Resolve' }).click()
   await expect(thread).toBeHidden()
+
+  // The other one leads to its file.
+  const other = panel.getByRole('listitem', { name: 'src/checkout/payment.ts:41' })
+  await other.getByRole('button', { name: 'src/checkout/payment.ts:41', exact: true }).click()
+  await expect(
+    page.getByRole('complementary', { name: 'Files' }).getByRole('tab', { name: 'payment.ts' }),
+  ).toBeVisible()
+  await hearthside.panel('Pull request')
 
   await panel.getByRole('button', { name: 'Run failed again' }).click()
   await expect(panel.getByRole('region', { name: 'Failing' })).toBeHidden()

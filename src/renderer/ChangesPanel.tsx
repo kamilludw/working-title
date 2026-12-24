@@ -1,6 +1,16 @@
-import { useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  memo,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { isActive, type Place, type ThreadId } from '../shared/domain.ts'
 import { type ChangedFile, type Comparison, type Distance, endsInFiles, type Repository } from '../shared/rpc/git.ts'
 import { BlockedBar, DivergedBar, UndoBar } from './BranchBars.tsx'
@@ -10,6 +20,7 @@ import { BRANCH_DOING, squashingAtom } from './branches.ts'
 import { CommitActions } from './CommitActions.tsx'
 import { ConflictView } from './ConflictView.tsx'
 import { messageOf } from './call.ts'
+import { editable, openKey, spotIn } from './changedFiles.ts'
 import {
   amendAtom,
   type ChangesScope,
@@ -19,9 +30,9 @@ import {
   messageAtom,
   NO_COMMENTS,
   openFilesAtom,
-  openKey,
   reviewAtom,
   scopeAtom,
+  spotsAtom,
 } from './changes.ts'
 import { isUnused, sharing } from './chats.ts'
 import { useAppCommands } from './commands.ts'
@@ -32,6 +43,7 @@ import { commitDraftAtom } from './drafts.ts'
 import { CommitList, CommitView, Stashes } from './History.tsx'
 import { shownCommitAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { openFile } from './openFile.ts'
 import { isWritten, type ReviewComment, toMessage } from './review.ts'
 import { Squash, SquashButton } from './Squash.tsx'
 import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
@@ -116,10 +128,13 @@ const FileDiff = ({
   place,
   comparison,
   file,
+  local,
 }: {
   readonly place: Place
   readonly comparison: Comparison
   readonly file: ChangedFile
+  /** Its path in the editor, null when it can't be opened there. */
+  readonly local: string | null
 }) => {
   const { from, path, submodule } = file
   const atom = diffAtom(diffKey(place, { comparison, from, path, submodule }))
@@ -149,6 +164,8 @@ const FileDiff = ({
         review={review}
         isFile={endsInFiles(comparison)}
         actions={actions}
+        // What is staged can have other lines than the file.
+        onOpen={local === null ? null : (line) => openFile(place, local, endsInFiles(comparison) ? line : undefined)}
       />
     </div>
   )
@@ -159,12 +176,14 @@ const FileRow = memo(
     place,
     comparison,
     file,
+    prefix,
     open,
     busy,
   }: {
     readonly place: Place
     readonly comparison: Comparison
     readonly file: ChangedFile
+    readonly prefix: string
     readonly open: boolean
     /** While git is at something else, which can take minutes. */
     readonly busy: boolean
@@ -173,6 +192,7 @@ const FileRow = memo(
     const setOpen = useAtomSet(openFilesAtom(place))
     const { from, lines, path, status, submodule } = file
     const { color, letter } = STATUS[status]
+    const local = editable(comparison, file, prefix)
     const slash = path.lastIndexOf('/') + 1
     const paths = from === null ? [path] : [from, path]
     const toggle = () =>
@@ -191,7 +211,7 @@ const FileRow = memo(
       await git({ _tag: untracked ? 'Trash' : 'Restore', path })
     }
     return (
-      <li>
+      <li data-file={openKey(comparison, path)}>
         <div
           data-row
           className={`flex h-7 items-center pr-3 hover:bg-panel ${open ? 'sticky top-0 z-10 border-b border-line bg-bg' : ''}`}
@@ -212,6 +232,9 @@ const FileRow = memo(
             </span>
             {lines && <Lines {...lines} />}
           </button>
+          {local && (
+            <IconButton icon="files" label={`Open ${path}`} title="Open" onClick={() => openFile(place, local)} />
+          )}
           {comparison._tag === 'Unstaged' && discardable && (
             <IconButton
               icon={untracked ? 'trash' : 'undo'}
@@ -242,7 +265,7 @@ const FileRow = memo(
         </div>
         {open && (
           <div className="border-b border-line">
-            <FileDiff place={place} comparison={comparison} file={file} />
+            <FileDiff place={place} comparison={comparison} file={file} local={local} />
           </div>
         )}
       </li>
@@ -253,8 +276,12 @@ const FileRow = memo(
     a.place === b.place &&
     a.open === b.open &&
     a.busy === b.busy &&
+    a.prefix === b.prefix &&
     JSON.stringify([a.comparison, a.file]) === JSON.stringify([b.comparison, b.file]),
 )
+
+/** The `openKey` of the file that the list goes to, which has to be drawn for that. */
+const Wanted = createContext<string | null>(null)
 
 const ROW_HEIGHT = 28
 const ROWS_AT_ONCE = 100
@@ -268,10 +295,14 @@ const Rows = ({
   readonly first: boolean
   readonly place: Place
   readonly comparison: Comparison
+  readonly prefix: string
   readonly opened: ReadonlySet<string>
   readonly busy: boolean
 }) => {
+  const { busy, comparison, opened, place, prefix } = of
   const [near, setNear] = useState(first)
+  const wanted = useContext(Wanted)
+  if (!near && files.some(({ path }) => openKey(comparison, path) === wanted)) setNear(true)
   const placeholder = useRef<HTMLLIElement>(null)
   useEffect(() => {
     if (near || !placeholder.current) return
@@ -282,7 +313,6 @@ const Rows = ({
     observer.observe(placeholder.current)
     return () => observer.disconnect()
   }, [near])
-  const { busy, comparison, opened, place } = of
   if (!near) return <li ref={placeholder} aria-hidden="true" style={{ height: files.length * ROW_HEIGHT }} />
   return files.map((file) => (
     <FileRow
@@ -290,6 +320,7 @@ const Rows = ({
       place={place}
       comparison={comparison}
       file={file}
+      prefix={prefix}
       open={opened.has(openKey(comparison, file.path))}
       busy={busy}
     />
@@ -344,11 +375,13 @@ const GROUP_NAMES: Record<Comparison['_tag'], string> = {
 const Files = ({
   place,
   group,
+  prefix,
   heading,
   name = GROUP_NAMES[group.comparison._tag],
 }: {
   readonly place: Place
   readonly group: Group
+  readonly prefix: string
   readonly heading: boolean
   readonly name?: string
 }) => {
@@ -374,6 +407,7 @@ const Files = ({
             first={index === 0}
             place={place}
             comparison={comparison}
+            prefix={prefix}
             opened={opened}
             busy={busy}
           />
@@ -608,6 +642,7 @@ const ChangeList = ({
           key={group.comparison._tag}
           place={place}
           group={group}
+          prefix={repository.prefix}
           heading={groups.length > 1 || conflicts.length > 0}
         />
       ))}
@@ -623,6 +658,78 @@ const ChangeList = ({
       {scope === 'turn' && groups.length > 0 && <OthersHere place={place} />}
       {scope === 'uncommitted' && <Stashes place={place} />}
     </>
+  )
+}
+
+/** What else moves while diffs are read, at most. */
+const SETTLING = 3_000
+
+/** What a scope shows. It starts where the user left it. */
+const Scroller = ({
+  place,
+  scope,
+  repository,
+  hidden,
+}: {
+  readonly place: Place
+  readonly scope: ChangesScope
+  readonly repository: Repository
+  readonly hidden: boolean
+}) => {
+  const registry = useContext(RegistryContext)
+  const scroller = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const [left] = useState(() => registry.get(spotsAtom(place))[scope] ?? null)
+  // The first list can still be the one from before.
+  const target = spotIn(repository.groups, left)
+  const latest = useRef(target)
+  latest.current = target
+  /** Whether it is still on the way there. */
+  const going = useRef(left !== null)
+  const stop = () => {
+    going.current = false
+  }
+  useLayoutEffect(() => {
+    const [list, inside] = [scroller.current, content.current]
+    if (!list || !inside) return
+    const rows = () => [...list.querySelectorAll<HTMLElement>('[data-file]')]
+    const above = (row: HTMLElement) => list.getBoundingClientRect().top - row.getBoundingClientRect().top
+    const observer = new ResizeObserver(() => {
+      const target = latest.current
+      const row = going.current && target && rows().find((row) => row.dataset.file === target.key)
+      if (row) list.scrollTop += target.offset - above(row)
+    })
+    observer.observe(inside)
+    const timer = setTimeout(stop, SETTLING)
+    // Never against the user.
+    for (const by of ['wheel', 'pointerdown', 'keydown']) list.addEventListener(by, stop, { passive: true })
+    return () => {
+      observer.disconnect()
+      clearTimeout(timer)
+      // Behind a commit or a tall terminal nothing has a place.
+      if (list.clientHeight === 0) return
+      const row = rows().findLast((row) => above(row) >= 0) ?? rows()[0]
+      const here = list.scrollTop > 0 && row?.dataset.file ? { key: row.dataset.file, offset: above(row) } : null
+      registry.update(spotsAtom(place), (spots) => ({ ...spots, [scope]: going.current ? latest.current : here }))
+    }
+  }, [])
+  return (
+    <div
+      ref={scroller}
+      data-scroller
+      // Hidden and not gone, so that it is still where it was scrolled to.
+      className={`min-h-0 flex-1 overflow-y-auto ${hidden ? 'hidden' : ''}`}
+    >
+      <div ref={content}>
+        <Wanted value={target?.key ?? null}>
+          {scope === 'history' ? (
+            <CommitList place={place} repository={repository} />
+          ) : (
+            <ChangeList place={place} repository={repository} scope={scope} />
+          )}
+        </Wanted>
+      </div>
+    </div>
   )
 }
 
@@ -749,23 +856,18 @@ const RepositoryView = ({
             shown={shown}
             actions={<CommitActions place={place} commit={shown.commit} repository={repository} />}
           >
-            {(group, name) => <Files key={name} place={place} group={group} heading name={name} />}
+            {(group, name) => <Files key={name} place={place} group={group} prefix={prefix} heading name={name} />}
           </CommitView>
         </div>
       )}
       {isSquashing && <Squash place={place} repository={repository} />}
-      {/* Hidden and not gone, so that it is still where it was scrolled to. */}
-      <div
+      <Scroller
         key={scope}
-        data-scroller
-        className={`min-h-0 flex-1 overflow-y-auto ${shown || conflict || isSquashing ? 'hidden' : ''}`}
-      >
-        {scope === 'history' ? (
-          <CommitList place={place} repository={repository} />
-        ) : (
-          <ChangeList place={place} repository={repository} scope={scope} />
-        )}
-      </div>
+        place={place}
+        scope={scope}
+        repository={repository}
+        hidden={shown !== null || conflict !== null || isSquashing}
+      />
       {place.threadId && <ReviewBar threadId={place.threadId} prefix={prefix} />}
       <UndoBar place={place} repository={repository} />
       <BlockedBar place={place} />

@@ -2,9 +2,10 @@ import { Effect, Stream } from 'effect'
 import { Atom } from 'effect/reactivity'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import type { BranchAction } from '../shared/rpc/branches.ts'
-import type { Comparison, DiffOf, GitAction, Repository } from '../shared/rpc/git.ts'
+import type { DiffOf, GitAction, Repository } from '../shared/rpc/git.ts'
 import { Backend } from './backend.ts'
 import { isBranchAction, runBranchAction } from './branches.ts'
+import type { Spot } from './changedFiles.ts'
 import type { ReviewComment } from './review.ts'
 import { placeOf, saved } from './ui.ts'
 
@@ -42,8 +43,10 @@ export const diffAtom = Atom.family((key: string) => {
 const NOTHING_OPEN: ReadonlySet<string> = new Set()
 /** The files whose diff is shown. */
 export const openFilesAtom = Atom.family((_: Place) => Atom.make(NOTHING_OPEN).pipe(Atom.keepAlive))
-export const openKey = (comparison: Comparison, path: string) =>
-  `${comparison._tag === 'InCommit' ? comparison.commit : comparison._tag} ${path}`
+/** Where the lists were left. */
+export const spotsAtom = Atom.family((_: Place) =>
+  Atom.make<Readonly<Partial<Record<ChangesScope, Spot | null>>>>({}).pipe(Atom.keepAlive),
+)
 
 /** The message of the next commit. */
 export const messageAtom = Atom.family(({ projectId, threadId }: Place) => saved(`commit-${projectId}/${threadId}`, ''))

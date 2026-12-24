@@ -213,3 +213,77 @@ test('stays quick and in place with thousands of files', async ({ hearthside }) 
   await expect(panel).toContainText('5,001 files')
   expect(await scroller.evaluate((element) => element.scrollTop)).toBe(70_000)
 })
+
+test('go from a diff to the same line in the editor, and come back to the same place', async ({ hearthside }) => {
+  const { page } = hearthside
+  const names = Array.from({ length: 20 }, (_, n) => `src/part${String(n + 1).padStart(2, '0')}.ts`)
+  const write = (first: string) => {
+    for (const name of names)
+      hearthside.write(
+        name,
+        lines(60, (n) => (n === 30 ? first : `export const price${n} = ${n}`)),
+      )
+  }
+  write('export const old = 1')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Parts')
+  hearthside.git('checkout', '-qb', 'feature')
+  write('export const total = 2')
+  hearthside.write('gone.txt', 'gone\n')
+  hearthside.git('add', 'gone.txt')
+  rmSync(join(hearthside.project, 'README.md'))
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(panel.getByRole('button', { name: 'Open README.md' })).toHaveCount(0)
+  for (const name of ['part03.ts', 'part08.ts', 'part12.ts', 'part14.ts', 'part15.ts', 'part16.ts', 'part17.ts'])
+    await file(page, name).click()
+  const row = panel.locator('li[data-file="Unstaged src/part12.ts"]')
+  await expect(panel.locator('.cm-line', { hasText: 'total' })).toHaveCount(7)
+  const scroller = panel.locator('[data-scroller]')
+  const offset = () =>
+    row.evaluate(
+      (element) =>
+        element.getBoundingClientRect().top - (element.closest('[data-scroller]')?.getBoundingClientRect().top ?? 0),
+    )
+  await row.evaluate((element) => element.scrollIntoView())
+  await scroller.evaluate((element) => element.scrollBy(0, 40))
+  const before = await offset()
+  expect(Math.round(before)).toBe(-40)
+  const isBack = async () => {
+    await expect(row.locator('.cm-line', { hasText: 'total' })).toBeVisible()
+    await expect.poll(async () => Math.abs((await offset()) - before)).toBeLessThan(2)
+  }
+
+  await row.locator('.cm-line', { hasText: 'total' }).click()
+  await page.keyboard.press('o')
+  const files = page.getByRole('complementary', { name: 'Files' })
+  await expect(files.locator('.cm-activeLine')).toHaveText('export const total = 2')
+  await hearthside.panel('Changes')
+  await isBack()
+  await row.locator('.cm-line', { hasText: 'price29' }).click({ modifiers: ['Meta'] })
+  await expect(files.locator('.cm-activeLine')).toContainText('price29')
+  await hearthside.panel('Changes')
+  await isBack()
+
+  await panel.getByRole('button', { name: 'Whole branch' }).click()
+  await file(page, 'part02.ts').click()
+  await panel.locator('.cm-line', { hasText: 'total' }).click()
+  await page.keyboard.press('o')
+  await expect(files.getByRole('tab', { name: 'part02.ts' })).toHaveAttribute('aria-selected', 'true')
+  await expect(files.locator('.cm-activeLine')).toHaveText('export const total = 2')
+  await hearthside.panel('Changes')
+  await panel.getByRole('button', { name: 'Uncommitted' }).click()
+  await isBack()
+
+  // Gone meanwhile: the next one is at the top.
+  await hearthside.panel('Files')
+  hearthside.git('checkout', 'src/part12.ts')
+  await hearthside.panel('Changes')
+  const next = panel.locator('li[data-file="Unstaged src/part13.ts"]')
+  await expect
+    .poll(async () => {
+      const [row, list] = await Promise.all([next.boundingBox(), scroller.boundingBox()])
+      return Math.abs((row?.y ?? 0) - (list?.y ?? 0))
+    })
+    .toBeLessThan(2)
+})

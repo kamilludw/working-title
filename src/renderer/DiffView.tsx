@@ -2,11 +2,12 @@ import { standardKeymap } from '@codemirror/commands'
 import { LanguageDescription, type LanguageSupport } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { getOriginalDoc, originalDocChangeEffect, uncollapseUnchanged, unifiedMergeView } from '@codemirror/merge'
-import { ChangeSet, EditorState, StateEffect, StateField, Text } from '@codemirror/state'
+import { ChangeSet, EditorState, Prec, StateEffect, StateField, Text } from '@codemirror/state'
 import {
   Decoration,
   type DecorationSet,
   EditorView,
+  highlightActiveLine,
   keymap,
   lineNumbers,
   showTooltip,
@@ -15,6 +16,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { codeTheme } from './codeTheme.ts'
+import { isCommand } from './commands.ts'
 import { IconButton } from './Icon.tsx'
 import { makePartControls, type PartActions } from './partControls.ts'
 import { findQuote, isWritten, type ReviewComment } from './review.ts'
@@ -81,6 +83,9 @@ const reveal = (view: EditorView, line: number) => {
 }
 
 const theme = EditorView.theme({
+  // Says where the keys work.
+  '.cm-activeLine': { backgroundColor: 'transparent' },
+  '&.cm-focused .cm-activeLine': { boxShadow: 'inset 2px 0 var(--accent)' },
   '&.cm-merge-b .cm-changedLine, &.only-added .cm-line': {
     backgroundColor: 'color-mix(in srgb, var(--good) 13%, transparent)',
   },
@@ -163,6 +168,7 @@ const LoadedDiff = ({
   review,
   isFile,
   actions = null,
+  onOpen = null,
 }: {
   readonly path: string
   readonly before: string | null
@@ -174,6 +180,8 @@ const LoadedDiff = ({
   readonly isFile: boolean
   /** Null where nothing can be staged or discarded. */
   readonly actions?: PartActions | null
+  /** Opens a line in the editor. Null where the file isn't there. */
+  readonly onOpen?: ((line: number) => void) | null
 }) => {
   const parent = useRef<HTMLDivElement>(null)
   const [view, setView] = useState<EditorView | null>(null)
@@ -184,6 +192,8 @@ const LoadedDiff = ({
   latest.current = review
   const latestActions = useRef(actions)
   latestActions.current = actions
+  const latestOpen = useRef(onOpen)
+  latestOpen.current = onOpen
 
   useLayoutEffect(() => {
     /** Comments on the selected lines, or on `line` when that is none of them. */
@@ -200,6 +210,11 @@ const LoadedDiff = ({
     }
     const shown = before === null ? 'added' : after === null ? 'removed' : 'both'
     const parts = latestActions.current && makePartControls(shown, () => latestActions.current)
+    const openAt = ({ state }: EditorView, at: number | null) => {
+      if (at === null || !latestOpen.current) return false
+      latestOpen.current(state.doc.lineAt(at).number)
+      return true
+    }
     const tooltip = (state: EditorState) => {
       const { main } = state.selection
       const buttons = [
@@ -243,9 +258,18 @@ const LoadedDiff = ({
           latest.current
             ? [
                 EditorView.editorAttributes.of({ class: 'commentable' }),
-                keymap.of([{ key: 'Enter', run: (view) => comment(view) }, ...standardKeymap]),
+                keymap.of([{ key: 'Enter', run: (view) => comment(view) }]),
               ]
             : [],
+          // Before the usual keys, and a click that would only move the cursor.
+          Prec.high(
+            EditorView.domEventHandlers({
+              keydown: (event, view) => isCommand(event, 'open-line') && openAt(view, view.state.selection.main.head),
+              mousedown: (event, view) => event.metaKey && event.button === 0 && openAt(view, view.posAtCoords(event)),
+            }),
+          ),
+          keymap.of(standardKeymap),
+          highlightActiveLine(),
           parts?.extension ?? [],
           showTooltip.compute(['selection', 'doc'], tooltip),
           before !== null && after !== null

@@ -185,6 +185,7 @@ test('go through the window without a mouse', async ({ hearthside }) => {
   await expect(file('b')).toBeFocused()
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
   await expect(focused).toHaveAccessibleName('Stage b.ts')
   await page.keyboard.press('Enter')
   await expect(changes.getByRole('button', { name: 'Unstage b.ts' })).toBeVisible()

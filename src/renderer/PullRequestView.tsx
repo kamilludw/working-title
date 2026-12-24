@@ -16,6 +16,7 @@ import { LookAfter } from './Care.tsx'
 import { useCall } from './call.ts'
 import { changesAtoms, scopeAtom } from './changes.ts'
 import { FinishChat } from './FinishChat.tsx'
+import { FileLink } from './files/FileLink.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
 import { replyAtom } from './pullRequestAtoms.ts'
@@ -183,6 +184,8 @@ const CommentView = ({
 
 const Thread = (props: {
   readonly thread: ReviewThread
+  /** Whether the files of the pull request are those of the chat. */
+  readonly isHere: boolean
   readonly address: (() => Promise<boolean>) | null
   readonly act: (action: PullRequestAction) => Promise<boolean>
 }) => {
@@ -211,7 +214,7 @@ const Thread = (props: {
     <li aria-label={where} className="rounded-lg border border-line">
       <div className="flex min-h-9 items-center gap-2 border-b border-line px-3 text-xs">
         <code className="min-w-0 truncate font-mono" title={where}>
-          {where}
+          {props.isHere && !thread.outdated ? <FileLink text={where}>{where}</FileLink> : where}
         </code>
         <span className="flex-1 text-muted">{thread.outdated && 'outdated'}</span>
         {props.address && <AskButton label="Address" name={`Address ${where}`} ask={props.address} />}
@@ -515,7 +518,13 @@ export const PullRequestView = (props: {
         >
           <ul className="space-y-3">
             {threads.map((thread) => (
-              <Thread key={thread.id} thread={thread} address={address([thread])} act={act} />
+              <Thread
+                key={thread.id}
+                thread={thread}
+                isHere={pullRequest.isHere}
+                address={address([thread])}
+                act={act}
+              />
             ))}
           </ul>
         </Section>

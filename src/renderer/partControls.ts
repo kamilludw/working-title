@@ -1,7 +1,6 @@
-import { standardKeymap } from '@codemirror/commands'
 import { getChunks, goToNextChunk, goToPreviousChunk } from '@codemirror/merge'
 import { type EditorState, type Extension, Prec } from '@codemirror/state'
-import { EditorView, highlightActiveLine, keymap } from '@codemirror/view'
+import { EditorView } from '@codemirror/view'
 import type { CommandId } from '../shared/commands.ts'
 import type { Part } from '../shared/rpc/parts.ts'
 import { isCommand, withKeys } from './commands.ts'
@@ -111,12 +110,7 @@ export const makePartControls = (shown: Shown, latest: () => PartActions | null)
           keydown: (event, view) => COMMANDS.some(([id, run]) => isCommand(event, id) && run(view)),
         }),
       ),
-      keymap.of(standardKeymap),
-      highlightActiveLine(),
       EditorView.theme({
-        // Says where the keys work.
-        '.cm-activeLine': { backgroundColor: 'transparent' },
-        '&.cm-focused .cm-activeLine': { boxShadow: 'inset 2px 0 var(--accent)' },
         '.cm-deletedChunk .cm-chunkButtons': {
           display: 'flex',
           gap: '4px',
