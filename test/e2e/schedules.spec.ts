@@ -94,6 +94,24 @@ test('follow up in a chat later', async ({ hearthside }) => {
   await expect(form.getByLabel('Date and time')).toHaveValue('2098-01-03T09:30')
 })
 
+test('a chat that only has a follow-up is in use', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('follow up')
+  await page.keyboard.press('Enter')
+  const form = page.getByRole('dialog', { name: 'Follow up' })
+  await form.getByLabel('Message').fill('did the nightly run pass?')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await expect(form).toBeHidden()
+  // There, no chat shows its follow-up.
+  await hearthside.sidebar().getByRole('button', { name: 'Overview' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
+  await page.keyboard.press('Meta+n')
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
+  await expect(page.getByRole('region', { name: 'Follow-up' })).toBeHidden()
+  await expect(hearthside.sidebar().getByRole('button', { name: /^(Claude|Codex) New chat/ })).toHaveCount(2)
+})
+
 test('an agent asks to follow up', async ({ hearthside }) => {
   await hearthside.send('remind 2099-12-31T09:30 did the nightly run pass?')
   const question = hearthside.page.getByRole('region', { name: 'Follow up Thu, 31 Dec 2099, 09:30?' })

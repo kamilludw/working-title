@@ -15,7 +15,7 @@ import { goToArea, keepFocus, useLostRows } from './areas.ts'
 import { walkRows } from './arrows.ts'
 import { BackendStopped } from './BackendStopped.tsx'
 import { BringIn } from './BringIn.tsx'
-import { workspaceAtom } from './backend.ts'
+import { followUpsAtom, workspaceAtom } from './backend.ts'
 import { ChatSearch } from './ChatSearch.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
 import { CompareView } from './CompareView.tsx'
@@ -155,7 +155,9 @@ export const App = () => {
     })
   }, [known])
   const registry = useContext(RegistryContext)
-  /** One that was never used, so that they don't pile up. A worktree or a pin is a choice, and so is a draft. */
+  // Read here, as most pages don't show them.
+  const followUps = useAtomValue(followUpsAtom)
+  /** One that was never used, so that they don't pile up. A worktree or a pin is a choice, and so are a draft and a follow-up. */
   const emptyChatIn = (projectId: ProjectId) =>
     AsyncResult.getOrElse(workspace, () => ({ threads: [] })).threads.find(
       (thread) =>
@@ -165,6 +167,7 @@ export const App = () => {
         !thread.pinned &&
         thread.worktree === null &&
         !registry.get(makingsAtom)?.some(({ threadId }) => threadId === thread.id) &&
+        !AsyncResult.getOrElse(followUps, () => []).some(({ threadId }) => threadId === thread.id) &&
         registry.get(draftAtom(thread.id)).trim() === '' &&
         registry.get(draftImagesAtom(thread.id)).length === 0,
     )
