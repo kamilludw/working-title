@@ -47,7 +47,7 @@ const RISKY: ReadonlyMap<string, RegExp> = new Map([
   ['pnpm', NODE],
   ['yarn', NODE],
   ['bun', new RegExp(`${NODE.source}|^-[cr]|^--(config|preload|require|import)`)],
-  ['rake', /^-[^-]*[eEfgGIpRr]|^--(e|l|ra|re|sy)/],
+  ['rake', /^-[^-]*[eEfgGIpRr]|^--(e|l|ra|re|sy)|^\w+=/],
 ])
 /** Options of the tools that do one thing with which they load code or settings from any file, or write to one. */
 const LOOSE: ReadonlyMap<string, RegExp> = new Map([

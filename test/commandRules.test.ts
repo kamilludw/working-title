@@ -225,6 +225,8 @@ describe('missingRules', () => {
       ['rake test -f docs/evil.rake', 'rake test'],
       ['rake test -r./docs/e.rb', 'rake test'],
       ["rake test -e 'x'", 'rake test'],
+      ['rake test RUBYOPT=-r./docs/e.rb', 'rake test'],
+      ['rake test PATH=./docs', 'rake test'],
       ['rake test --rakefile docs/evil.rake', 'rake test'],
     ] as const)
       expect(missing(line, rule), line).toBeNull()
