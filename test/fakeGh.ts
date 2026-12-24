@@ -92,6 +92,8 @@ export interface GitHubState {
   readonly permission?: string
   readonly pullRequests: ReadonlyArray<ReturnType<typeof rawPullRequest>>
   readonly moreChecks?: ReturnType<typeof checksOf>
+  readonly login?: string
+  readonly workedOn?: Record<'opened' | 'merged' | 'reviewed', ReadonlyArray<unknown>>
   readonly inbox?: Record<'toReview' | 'mine' | 'assigned', ReadonlyArray<unknown>>
   /** For `gh run view --log-failed`. Null while the run goes on. */
   readonly failedLog?: string | null
@@ -175,6 +177,11 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
       thread.isResolved = true
       save()
       return say({ data: { resolveReviewThread: { thread: { id: variables.thread } } } })
+    }
+    if (query.includes('opened: search')) {
+      const lists = Object.entries(state.workedOn ?? { opened: [], merged: [], reviewed: [] })
+      const answers = lists.map(([name, nodes]) => [name, { nodes }])
+      return say({ data: { viewer: { login: state.login ?? 'ana' }, ...Object.fromEntries(answers) } })
     }
     if (query.includes('toReview: search')) {
       const lists = Object.entries(state.inbox).map(([name, nodes]) => [name, { nodes }])

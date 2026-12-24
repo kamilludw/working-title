@@ -32,6 +32,7 @@ import { PanelButtons } from './panels.tsx'
 import { QuestionCard } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { comparedAtom, twinAtom } from './startAtoms.ts'
+import { ThreadTicket } from './TicketLink.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
 import { NearLimit } from './Usage.tsx'
 import { draftsAtom, openedAtom } from './ui.ts'
@@ -240,6 +241,7 @@ export const ThreadView = ({
           <>
             <h1 className="truncate font-semibold">{thread.title}</h1>
             <IconButton icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
+            <ThreadTicket threadId={threadId} />
             {thread.archived && <span className="shrink-0 text-xs text-muted">Archived</span>}
           </>
         )}

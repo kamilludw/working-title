@@ -7,6 +7,7 @@ import { Elsewhere } from './BringIn.tsx'
 import { catalogsAtom, projectContextAtom } from './backend.ts'
 import { CheckCommand } from './Care.tsx'
 import { IconButton } from './Icon.tsx'
+import { PortsSwitch } from './Ports.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
 import { RenameInput } from './RenameInput.tsx'
@@ -14,6 +15,7 @@ import { Schedules } from './Schedules.tsx'
 import { MemoryNotes } from './SharedContext.tsx'
 import { resolve } from './settings.ts'
 import { Templates } from './Templates.tsx'
+import { TicketAddress } from './TicketLink.tsx'
 import { BranchPattern, SetupCommand, WorktreeList } from './WorktreeList.tsx'
 import { headAtom } from './worktrees.ts'
 
@@ -136,6 +138,11 @@ export const ProjectView = (props: {
           <Row name="Templates">
             <Templates projectId={project.id} />
           </Row>
+          {project.id !== SCRATCH && (
+            <Row name="Tickets">
+              <TicketAddress projectId={project.id} />
+            </Row>
+          )}
           {isRepo && (
             <>
               <Row name="Branches">
@@ -150,9 +157,14 @@ export const ProjectView = (props: {
             <CheckCommand projectId={project.id} />
           </Row>
           {isRepo && (
-            <Row name="Worktrees">
-              <WorktreeList project={project} threads={threads} />
-            </Row>
+            <>
+              <Row name="Ports">
+                <PortsSwitch projectId={project.id} />
+              </Row>
+              <Row name="Worktrees">
+                <WorktreeList project={project} threads={threads} />
+              </Row>
+            </>
           )}
           {AsyncResult.isFailure(context) && (
             <p className="py-3 text-bad">{Cause.prettyErrors(context.cause)[0]?.message}</p>

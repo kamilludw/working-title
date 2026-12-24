@@ -4,8 +4,9 @@ import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.
 import { failureAsText } from '../../shared/failure.ts'
 import { Exec } from '../Exec.ts'
 import { readBranch, readRemotes } from '../github/branch.ts'
-import { LoginEnv } from '../LoginEnv.ts'
+import { type Env, LoginEnv } from '../LoginEnv.ts'
 import { type Finished, Threads } from '../Threads.ts'
+import { Ports } from '../worktrees/Ports.ts'
 import type { CareStore } from './CareStore.ts'
 import { afterFailure, wasFixing } from './fixing.ts'
 
@@ -21,6 +22,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const threads = yield* Threads
   const exec = yield* Exec
   const login = yield* LoginEnv
+  const ports = yield* Ports
   const running = yield* FiberMap.make<ThreadId>()
   /** So that two chats in one folder never check it at the same time. */
   const folders = new Map<string, Semaphore.Semaphore>()
@@ -75,7 +77,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       )
   }, Effect.uninterruptible)
 
-  const check = Effect.fnUntraced(function* (threadId: ThreadId, cwd: string, command: string) {
+  const check = Effect.fnUntraced(function* (threadId: ThreadId, cwd: string, command: string, extra: Env) {
     const id = ItemId.make(randomUUID())
     let said = ''
     const put = (status: Item['status'], more = '') =>
@@ -95,6 +97,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       const env = yield* login
       return yield* exec.run(env.SHELL ?? '/bin/zsh', ['-c', command], {
         cwd,
+        env: extra,
         timeout: (MINUTES + 1) * 60_000,
         onOutput: (text) => {
           said = `${said}${text}`.slice(-MAX_OUTPUT)
@@ -141,8 +144,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     const cwd = yield* threads.folderOf({ projectId, threadId })
     const outcome = yield* Effect.gen(function* () {
       if (yield* hasChanged(finished)) {
-        if (!(yield* isStrange(cwd)))
-          return yield* threads.workIn(cwd, turnOf(cwd).withPermit(check(threadId, cwd, command)))
+        if (!(yield* isStrange(cwd))) {
+          const env = yield* ports.envOf(projectId, cwd)
+          return yield* threads.workIn(cwd, turnOf(cwd).withPermit(check(threadId, cwd, command, env)))
+        }
         const isSaid = ({ content }: Item) => content._tag === 'Notice' && content.text === STRANGE
         if (!(yield* itemsOf(threadId)).some(isSaid))
           yield* threads.putItem(threadId, {

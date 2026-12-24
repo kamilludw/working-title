@@ -220,6 +220,15 @@ const MIGRATIONS = {
       threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, conversation TEXT NOT NULL
     )`
   }),
+  '0022_work': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE projects ADD COLUMN ticketAddress TEXT`
+    yield* sql`ALTER TABLE projects ADD COLUMN ports INTEGER NOT NULL DEFAULT 0`
+    // By folder, not by project: two projects can be of the same repo.
+    yield* sql`CREATE TABLE ports (folder TEXT PRIMARY KEY, port INTEGER NOT NULL UNIQUE)`
+    // Or finding the chats of a day would read every message there is.
+    yield* sql`CREATE INDEX items_by_time ON items (at, threadId)`
+  }),
 }
 
 /**

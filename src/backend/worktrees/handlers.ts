@@ -1,7 +1,7 @@
 import { Cache, Effect, Exit, Fiber, Option, Schedule, Semaphore, Stream, SubscriptionRef } from 'effect'
 import type { Project, ProjectId, ThreadId, Workspace, Worktree } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
-import { type Folders, type Head, type Making, WorktreesRpc } from '../../shared/rpc/worktrees.ts'
+import { type Folders, type Head, type ListedWorktree, type Making, WorktreesRpc } from '../../shared/rpc/worktrees.ts'
 import { Exec } from '../Exec.ts'
 import { git } from '../git/git.ts'
 import { makeGitHub } from '../github/handlers.ts'
@@ -10,6 +10,7 @@ import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
 import { isFromFork, readHead } from './head.ts'
 import { copyIncluded } from './include.ts'
+import { Ports } from './Ports.ts'
 import * as Repo from './repo.ts'
 
 const SETUP_TIMEOUT = 900_000
@@ -31,6 +32,7 @@ export const worktreeHandlers = Effect.gen(function* () {
   const store = yield* Store
   const login = yield* LoginEnv
   const exec = yield* Exec
+  const ports = yield* Ports
   const scope = yield* Effect.scope
   const making = yield* SubscriptionRef.make<ReadonlyArray<Making>>([])
   /** So that two new ones never pick the same folder. */
@@ -95,6 +97,7 @@ export const worktreeHandlers = Effect.gen(function* () {
     // The user's own command line, so it needs their shell.
     const { code, stderr, stdout } = yield* exec.run(env.SHELL ?? '/bin/zsh', ['-c', command], {
       cwd,
+      env: yield* ports.envOf(projectId, cwd),
       timeout: SETUP_TIMEOUT,
     })
     return code === 0
@@ -156,11 +159,19 @@ export const worktreeHandlers = Effect.gen(function* () {
     whenDifferent,
   )
 
+  /** In the order of their paths, so that the list has them in some order too. */
+  const givePorts = (projectId: ProjectId, worktrees: ReadonlyArray<ListedWorktree>) =>
+    ports.give(projectId, worktrees.map(({ path }) => path).sort())
+
   return WorktreesRpc.of({
     WatchFolders: () =>
       Stream.zipLatestWith(heads, SubscriptionRef.changes(making), (heads, making): Folders => ({ heads, making })),
 
-    ListWorktrees: ({ projectId }) => list(projectId).pipe(Effect.map(({ worktrees }) => worktrees)),
+    ListWorktrees: Effect.fnUntraced(function* ({ projectId }) {
+      const { worktrees } = yield* list(projectId)
+      yield* givePorts(projectId, worktrees)
+      return worktrees
+    }),
 
     InspectWorktrees: ({ projectId, path }) =>
       Stream.unwrap(
@@ -271,6 +282,12 @@ export const worktreeHandlers = Effect.gen(function* () {
     SetSetup: Effect.fnUntraced(function* ({ projectId, command }) {
       yield* threads.findProject(projectId)
       yield* store.setSetup(projectId, command.trim() || null)
+    }),
+    WatchPorts: () => ports.changes,
+    SetPorts: Effect.fnUntraced(function* ({ on, projectId }) {
+      const { worktrees } = yield* list(projectId)
+      yield* ports.setOn(projectId, on)
+      yield* givePorts(projectId, worktrees)
     }),
   })
 })

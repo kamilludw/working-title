@@ -20,6 +20,7 @@ import type {
   UsageLimit,
 } from '../shared/domain.ts'
 import type { Conversation, ConversationId } from '../shared/rpc/bringIn.ts'
+import type { Env } from './LoginEnv.ts'
 
 /** `message` is shown to the user as is. */
 export class ProviderError extends Schema.TaggedError<ProviderError>()('ProviderError', {
@@ -91,6 +92,8 @@ export interface SessionConfig {
   readonly resume: string | null
   readonly permission: Permission
   readonly grants: ReadonlyArray<Grant>
+  /** Variables for this folder only. */
+  readonly env?: Env
 }
 
 /** Something to write that belongs to no conversation. */

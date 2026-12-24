@@ -86,7 +86,7 @@ body {
 }
 
 /* Inside `.drag`, clicks would move the window. */
-.drag :is(button, input) {
+.drag :is(a, button, input) {
   -webkit-app-region: no-drag;
 }
 

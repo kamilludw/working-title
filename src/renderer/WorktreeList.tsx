@@ -8,6 +8,7 @@ import { BRANCH_PATTERN } from '../shared/ticket.ts'
 import { Backend, type Call } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { usePorts } from './Ports.tsx'
 import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
 import { branchPatternAtom } from './startAtoms.ts'
 import { openedAtom } from './ui.ts'
@@ -85,6 +86,7 @@ export const WorktreeList = ({
   const result = useAtomValue(worktreesAtom(projectId))
   const refresh = useAtomRefresh(worktreesAtom(projectId))
   const inspected = useAtomValue(statesAtom(projectId))
+  const ports = usePorts(projectId)
   const call = useCall()
   const setOpened = useAtomSet(openedAtom)
   const setError = useAtomSet(errorAtom)
@@ -222,6 +224,7 @@ export const WorktreeList = ({
               </label>
               <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-muted">
                 <Facts gone={gone} state={state} />
+                {ports[path] !== undefined && <span title="Its first port">:{ports[path]}</span>}
                 {chats > 0 && <span>{count(chats, 'chat')}</span>}
                 {sizes && !gone && <Size projectId={projectId} path={path} />}
                 <span className="w-9 text-right" title="Since the last commit">

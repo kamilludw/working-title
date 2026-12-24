@@ -237,6 +237,11 @@ const withoutUsage = (db: DatabaseSync) =>
 /** The same for migration 17. */
 const withoutCare = (db: DatabaseSync) => db.exec('DROP TABLE care; ALTER TABLE projects DROP COLUMN checkCommand')
 
+/** The same for migration 22. */
+const withoutWork = (db: DatabaseSync) =>
+  db.exec(`DROP TABLE ports; DROP INDEX items_by_time;
+    ALTER TABLE projects DROP COLUMN ports; ALTER TABLE projects DROP COLUMN ticketAddress`)
+
 describe('Threads', () => {
   it.live('rejects bad input with a message', () =>
     Effect.gen(function* () {
@@ -566,6 +571,7 @@ describe('Threads', () => {
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
+      withoutWork(old)
       withoutUsage(old)
       withoutCare(old)
       withoutStart(old)
@@ -1217,6 +1223,7 @@ describe('Threads', () => {
       old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
       old.exec('ALTER TABLE projects DROP COLUMN setup')
+      withoutWork(old)
       withoutUsage(old)
       withoutCare(old)
       withoutStart(old)

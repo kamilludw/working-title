@@ -1,9 +1,36 @@
 import { fill, namesIn } from './placeholders.ts'
 
+/** Not the names of standards and models, such as UTF-8. */
+const KEY = /(?<![A-Za-z0-9])(?!(?:AES|CVE|GPT|HTTP|ISO|PEP|RFC|SHA|TLS|UTF)-)[A-Z][A-Z0-9]+-\d+(?![A-Za-z0-9])/
+
 /** The key of the ticket that a branch is for, as in `feature.ADPLAT-1234.fix-x`. */
-export const ticketIn = (branch: string) =>
-  // Not the names of standards, such as UTF-8.
-  /(?<![A-Za-z0-9])(?!(?:AES|CVE|ISO|RFC|SHA|UTF)-)[A-Z][A-Z0-9]+-\d+(?![A-Za-z0-9])/.exec(branch)?.[0] ?? null
+export const ticketIn = (branch: string) => KEY.exec(branch)?.[0] ?? null
+
+/** A text in pieces: every second one is a ticket's key. */
+export const splitAtTickets = (text: string) => text.split(new RegExp(`(${KEY.source})`))
+
+const PLACEHOLDER = '{{TICKET}}'
+
+/** The address of a ticket. Null when that isn't one on the web, over https. */
+export const ticketUrl = (address: string, key: string) => {
+  // The placeholder is behind the host, so that no key decides whose page opens.
+  if (!/^https:\/\/[^\s/?#@\\{]+\/\S*$/.test(address) || !address.includes(PLACEHOLDER)) return null
+  return URL.parse(address.replaceAll(PLACEHOLDER, key))?.href ?? null
+}
+
+/** Where the tickets of a project are, from what the user typed: such an address, or that of one ticket. Null for neither. */
+export const ticketAddressFrom = (typed: string) => {
+  const text = typed.trim().replaceAll('{{ticket}}', PLACEHOLDER)
+  if (text.includes(PLACEHOLDER)) return ticketUrl(text, 'A-1') === null ? null : text
+  const key = ticketIn(text)
+  const host = URL.parse(text)?.host
+  if (key === null || host === undefined) return null
+  // Jira's boards and lists have addresses of their own for a ticket. What follows a key is mostly its title.
+  const address = host.endsWith('.atlassian.net')
+    ? `https://${host}/browse/${PLACEHOLDER}`
+    : text.slice(0, text.indexOf(key)) + PLACEHOLDER
+  return text.startsWith('https://') && ticketUrl(address, key) !== null ? address : null
+}
 
 /** Something to work on, as the user named it: by its key, its address, or in a few words. */
 export interface Ticket {

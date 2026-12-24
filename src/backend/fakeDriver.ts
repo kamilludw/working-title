@@ -115,7 +115,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       { period: 'Week', model: 'Fable', percent: 95, resetsAt: null },
     ])
   },
-  start: ({ cwd, grants, permission, resume }) =>
+  start: ({ cwd, env, grants, permission, resume }) =>
     Effect.gen(function* () {
       const scope = yield* Effect.scope
       const events = yield* Queue.make<ProviderEvent, ProviderError>()
@@ -179,6 +179,8 @@ const driver = (provider: Provider): ProviderDriver => ({
                 return yield* emit(...work(id))
               case 'settings':
                 return yield* finish(JSON.stringify({ ...settings, permission, grants }))
+              case 'port':
+                return yield* finish(`On port ${env?.PORT ?? 'of its choice'}`)
               case 'write':
                 writeFileSync(join(cwd, message.split(' ')[1] ?? ''), message)
                 return yield* finish(`Wrote it. ${before.join(' ')}`)

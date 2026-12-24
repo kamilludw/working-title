@@ -128,6 +128,8 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Log | What went wrong in the background, in a file of at most 1 MB and the one before it. Show log in Finder | Look into a crash later | Kinds of errors and places in the code, not messages, file contents or tokens |
 | Restart after a crash | When the background process stops, the window says so and offers Restart. With the window closed it starts again by itself. A chat that was working says that it was cut off, and is unread | Never a dead page | What stopped with it should not go unnoticed; schedules should go on |
 | First run | One page with whether each agent is signed in, Add project and New scratch chat | Know what is missing before the first chat | |
+| Ticket links | One address per project, such as `https://example.atlassian.net/browse/{{TICKET}}`. Then the key of a chat's branch or title opens the ticket: next to the title, in the overview, the pull request, the day report and ⌘K, and so do keys in messages | From the work to its ticket in one click | Suggested once you started from a ticket's address. Only https, with the host written out. Never in code or in other links |
+| What I did | In ⌘K: your commits, pull requests and chats of a day, by project and ticket, and the tokens used. ← and → change the day, one button adds everything since the last working day. Copy gives Markdown | The stand-up and the time sheet, without looking back yourself | Read from git, the app's own data and, only reading, `gh`; no agent, and nothing is sent. Commits of all branches count once, however often they were rebased, on the day they were written |
 
 ## Files
 
@@ -188,13 +190,14 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Links | Web links open in the browser, those to this computer in the preview (with ⌘ in the browser too), and paths such as `src/app.ts:12` in the app | From an error to the line in a click | Only files that exist in the chat's folder become links |
 | Send to chat | A selection goes to the message box as a code block | Show the agent what you see | Nothing is sent until you do |
 | Send failure to chat | For a command that failed: the end of its output, marked as output | The agent sees what you see | You send it, after reading |
+| A port per worktree | A switch per project: each worktree gets ten ports of its own, and `PORT` and `HEARTHSIDE_PORT` say the first in its terminals, commands, setup, check and chats. The list of worktrees shows it | Run the dev servers of several worktrees at once | Off by default. Between 41000 and 48999, the same until the worktree is gone, never shared between projects, and none that are in use. The project's own folder keeps its defaults |
 
 ## Preview
 
 | Feature | What it is | Purpose | Rationale |
 |---|---|---|---|
 | Preview panel (⌘⇧B) | The web app you are building, next to the chat, with back, forward, reload (⌘R), developer tools and "Open in the browser" | See what the agent made without leaving | Only pages of this computer: `localhost`, `127.0.0.1`, `[::1]`, `*.localhost` and `*.test`. All else opens in your browser, which is made for the internet |
-| Finds your server | Opens the server that runs in the chat's terminals; with several, you choose. Each chat remembers its last address | No port to look up | Looks every two seconds, and only while the panel is visible |
+| Finds your server | Opens the server on the worktree's own port, whoever started it, or the one that runs in the chat's terminals; with several, you choose. Each chat remembers its last address | No port to look up | Looks every two seconds, and only while the panel is visible |
 | Comes back by itself | Loads again when the server was restarted. Without one it says that nothing is listening, and offers the project's commands | No reloading by hand | A new process on the same port is a restart, however quick |
 | Tablet and phone | One button goes from full size to 768 and 390 pixels wide | Check a layout | Made smaller where the panel is narrower, so that the page still gets that width |
 | Pick element | Click something in the page: its selector, HTML, React component with its file, and a picture go to the message box | "This button" without describing it | Marked as data for the agent. The file is only known in development builds |

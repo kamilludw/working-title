@@ -25,6 +25,7 @@ import { CHECKS } from '../PullRequestInbox.tsx'
 import { chosenPullRequestAtom } from '../pullRequestAtoms.ts'
 import { allGoodFor } from '../pullRequests.ts'
 import { ApprovalView } from '../ThreadView.tsx'
+import { TicketLink } from '../TicketLink.tsx'
 import { placeOf } from '../ui.ts'
 import { useFresh } from '../useFresh.ts'
 import { headAtom, makingAtom } from '../worktrees.ts'
@@ -186,6 +187,7 @@ const Row = memo(
               </span>
             )}
           </button>
+          <TicketLink projectId={place.projectId} texts={[branch, title]} tabIndex={tabIndex} />
           {onScreen && !making && <Totals place={place} working={props.working} state={props.state} />}
           {pullRequest && (
             <PullRequestButton

@@ -3,6 +3,7 @@ import type { Place, ProjectId } from '../../shared/domain.ts'
 import { GitHubError, type PullRequestAction, type PullRequestAnswer } from '../../shared/pullRequest.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { BranchPullRequests } from '../../shared/rpc/overview.ts'
+import type { Span } from '../../shared/rpc/report.ts'
 import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
 import {
@@ -223,6 +224,21 @@ export const makeGitHub = () => {
     return Q.toInbox(yield* graphql(Q.Inbox)(repo, Q.INBOX, lists, { cwd }))
   })
 
+  /** What the user did here between two moments. */
+  const workedOn = Effect.fnUntraced(function* (cwd: string, span: Span) {
+    const repo = yield* repoOf(cwd, yield* readRemotes(cwd))
+    const all = `repo:${repo.owner}/${repo.name} is:pr`
+    const from = new Date(span.from).toISOString()
+    // Both ends count for GitHub.
+    const during = `${from}..${new Date(span.to - 1).toISOString()}`
+    const lists = {
+      opened: `${all} author:@me created:${during}`,
+      merged: `${all} author:@me merged:${during}`,
+      reviewed: `${all} reviewed-by:@me -author:@me updated:>=${from}`,
+    }
+    return Q.toWorkedOn(yield* graphql(Q.WorkedOn)(repo, Q.WORKED_ON, lists, { cwd }), span)
+  })
+
   /** The pull requests of many branches, with one question per repo. `cwd` is the folder of the project. */
   const ofBranches = Effect.fnUntraced(function* (
     wanted: ReadonlyArray<{ readonly projectId: ProjectId; readonly cwd: string; readonly branch: string }>,
@@ -293,7 +309,7 @@ export const makeGitHub = () => {
     return { found: all, problems: [...new Set(failures.map(({ message }) => message))] }
   })
 
-  return { read, source, create, change, failedLog, inbox, ofBranches }
+  return { read, source, create, change, failedLog, inbox, workedOn, ofBranches }
 }
 
 export type GitHub = ReturnType<typeof makeGitHub>

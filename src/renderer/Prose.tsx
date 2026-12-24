@@ -1,8 +1,12 @@
+import { useAtomValue } from '@effect/atom-react'
 import Markdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { CodeBlock } from './CodeBlock.tsx'
 import { Diagram } from './Diagram.tsx'
 import { FileLink, InLink } from './files/FileLink.tsx'
+import { linkTickets } from './linkTickets.ts'
+import { ticketAddressesAtom } from './TicketLink.tsx'
+import { placeAtom } from './ui.ts'
 
 const plugins = [remarkGfm]
 /** The path in a link, without `#a-heading`. GitHub's `#L12` is a line. */
@@ -46,10 +50,15 @@ const components: Components = {
 }
 
 /** What somebody else wrote, as Markdown. */
-export const Prose = (props: { readonly text: string; readonly plugins?: NonNullable<Options['remarkPlugins']> }) => (
-  <div className="prose">
-    <Markdown remarkPlugins={[...plugins, ...(props.plugins ?? [])]} components={components}>
-      {props.text}
-    </Markdown>
-  </div>
-)
+export const Prose = (props: { readonly text: string; readonly plugins?: NonNullable<Options['remarkPlugins']> }) => {
+  const addresses = useAtomValue(ticketAddressesAtom)
+  const address = addresses[useAtomValue(placeAtom)?.projectId ?? '']
+  const own: Options['remarkPlugins'] = address === undefined ? [] : [[linkTickets, address]]
+  return (
+    <div className="prose">
+      <Markdown remarkPlugins={[...plugins, ...(props.plugins ?? []), ...own]} components={components}>
+        {props.text}
+      </Markdown>
+    </div>
+  )
+}

@@ -1,11 +1,14 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import type { Place, ThreadId } from '../shared/domain.ts'
+import { PORTS } from '../shared/ports.ts'
 import { localAddress, type PreviewState, type Problem, portOf, VIEWPORTS, type Viewport } from '../shared/preview.ts'
 import type { Server } from '../shared/rpc/terminal.ts'
 import { errorAtom } from './call.ts'
 import { appCommands, declareCommands, useAppCommands } from './commands.ts'
+import { folderAtom } from './files/state.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
+import { usePorts } from './Ports.tsx'
 import { PageFrame } from './preview/PageFrame.tsx'
 import {
   addressAtom,
@@ -255,10 +258,15 @@ const Preview = ({ place }: { readonly place: Place }) => {
   // Or the menu's own ⌘R would reload the whole window.
   useAppCommands([{ ...COMMANDS['reload-preview'], run: () => void preview.do('reload') }])
 
-  const only = servers?.length === 1 ? servers[0] : undefined
+  const own = usePorts(place.projectId)[useAtomValue(folderAtom(place))]
+  const [first] = servers ?? []
+  // Its worktree's, or else the only one.
+  const best =
+    servers?.find(({ port }) => own !== undefined && port >= own && port < own + PORTS.each) ??
+    (servers?.length === 1 ? first : undefined)
   useEffect(() => {
-    if (address === null && only) visit(`http://localhost:${only.port}/`)
-  }, [address, only?.port])
+    if (address === null && best) visit(`http://localhost:${best.port}/`)
+  }, [address, best?.port])
 
   const port = address === null ? null : portOf(address)
   const failure = state?.failure ?? null

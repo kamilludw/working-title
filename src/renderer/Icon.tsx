@@ -17,6 +17,7 @@ const PATHS = {
   case: 'M1.5 12L4.5 4l3 8M2.5 9.5h4M14 7.4V12M14 9.7a2.2 2.2 0 10-4.4 0 2.2 2.2 0 004.4 0z',
   /** Bars. */
   chart: 'M2.5 13.5h11M4.5 11V8M8 11V3.5M11.5 11V6',
+  chat: 'M2 3h12v8.5H7.5L4.5 14v-2.5H2z',
   check: 'M3 8.5l3.2 3.2L13 4.8',
   /** Lines, with who wrote them on the left. */
   blame: 'M3.5 3.2a1.3 1.3 0 100 2.6 1.3 1.3 0 000-2.6zM1.5 11.5V10a2 2 0 014 0v1.5M8.5 4.5h6M8.5 8h6M8.5 11.5h6',
@@ -32,6 +33,8 @@ const PATHS = {
   code: 'M5 4.5L1.5 8 5 11.5M11 4.5L14.5 8 11 11.5M9.2 3L6.8 13',
   /** Side by side. */
   columns: 'M2 3h12v10H2zM8 3v10',
+  /** A dot on a line. */
+  commit: 'M8 5.3a2.7 2.7 0 100 5.4 2.7 2.7 0 000-5.4zM1.5 8h3.8M10.7 8h3.8',
   copy: 'M6 5.5h7.5v8H6zM10 5.5v-3H2.5v8H6',
   diff: 'M8 2v8M4 6h8M4 13.5h8',
   dot: 'M8 5a3 3 0 100 6 3 3 0 000-6z',

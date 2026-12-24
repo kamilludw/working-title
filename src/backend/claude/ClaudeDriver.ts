@@ -232,6 +232,7 @@ export const make = (bridges: string) =>
 
     const start = Effect.fn('ClaudeDriver.start')(function* ({
       cwd,
+      env: extra,
       grants,
       home,
       permission,
@@ -245,7 +246,7 @@ export const make = (bridges: string) =>
       const isFork = yield* Effect.promise(() => isFromFork(cwd))
       const options = {
         ...queryOptions({ cwd, context, bridge, mcpServers: mcp.servers, permission, grants, isFork }),
-        env: envOf(env, home),
+        env: { ...envOf(env, home), ...extra },
         pathToClaudeCodeExecutable: binary,
       }
       const notices = [...mcp.notices, ...skipped]

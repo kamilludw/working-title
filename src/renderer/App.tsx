@@ -20,6 +20,7 @@ import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
 import { inOrder, neighbour, nextNeeding, shownProjects } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
+import { DayReport } from './DayReport.tsx'
 import { ExportChat, exportedAtom } from './ExportChat.tsx'
 import { QuickOpen } from './files/QuickOpen.tsx'
 import { Farewells, useDeleteThread } from './Leaving.tsx'
@@ -34,6 +35,7 @@ import { StartTickets } from './StartTickets.tsx'
 import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
+import { TicketCommands } from './TicketLink.tsx'
 import { TerminalCommands } from './terminal/TerminalCommands.tsx'
 import { goAlong, type Stop, type Trail, visit } from './trail.ts'
 import { UsageRefresh } from './Usage.tsx'
@@ -378,6 +380,8 @@ export const App = () => {
       {settings === null && place && <QuickOpen place={place} />}
       {place && <PullRequestInbox place={place} onChoose={() => setSettings(null)} />}
       {settings === null && place && <TerminalCommands place={place} />}
+      <TicketCommands />
+      <DayReport onOpen={openThread} />
       <BringIn onOpen={() => setSettings(null)} />
       {palette && <CommandPalette onOpen={show} onClose={() => setPalette(false)} />}
       {toExport && <ExportChat thread={toExport} onClose={() => setExported(null)} />}
