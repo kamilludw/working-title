@@ -78,6 +78,8 @@ describe('commands of Codex', () => {
   it('are shown without the shell around them', () => {
     expect(bare("/bin/zsh -lc 'cat a.txt'")).toBe('cat a.txt')
     expect(bare('bash -c pwd')).toBe('pwd')
+    expect(bare('/opt/homebrew/bin/bash -lc pwd')).toBe('pwd')
+    expect(bare('/usr/local/bin/zsh -lc pwd')).toBe('pwd')
     expect(bare(`/bin/zsh -lc "echo 'a' \\"\\$HOME\\""`)).toBe(`echo 'a' "$HOME"`)
     expect(bare("/bin/zsh -lc 'a\nb'")).toBe('a\nb')
   })
@@ -88,6 +90,10 @@ describe('commands of Codex', () => {
       `/bin/zsh -lc 'a' 'b'`,
       `/bin/zsh -lc 'a'"'"'b'`,
       'zsh script.sh',
+      // The project's own, whatever it does.
+      "/tmp/shop/tools/bash -lc 'git status'",
+      "tools/bash -lc 'git status'",
+      "/repo/bin/zsh -lc 'git status'",
     ])
       expect(bare(command)).toBe(command)
   })
