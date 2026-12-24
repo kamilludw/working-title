@@ -1,5 +1,5 @@
 import { memo, type ReactNode, useState } from 'react'
-import { ERRANDS, type Item, type ItemStatus, type ThreadId } from '../shared/domain.ts'
+import { ERRANDS, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
 import { Diff } from './Diff.tsx'
@@ -20,21 +20,32 @@ const STATUS: Record<ItemStatus, string | null> = {
   interrupted: 'stopped',
 }
 
+/** Items that are open, also once they join a row, which draws them anew. */
+const opened = new Set<ItemId>()
+
 /** One line that opens. What is in it only exists while it is open: a long chat has megabytes of output. */
 const Details = (props: {
   readonly summary: ReactNode
   readonly status?: ItemStatus
+  /** What it shows: one item, or several that each open by themselves. */
+  readonly of: ReadonlyArray<ItemId>
   /** Opens it. The user can still close it. */
   readonly revealed: boolean
   readonly className: string
   readonly children: ReactNode
 }) => {
-  const [open, setOpen] = useState(props.revealed)
-  const [revealed, setRevealed] = useState(props.revealed)
+  const wanted = props.revealed || props.of.some((id) => opened.has(id))
+  const [open, setOpen] = useState(wanted)
+  const [revealed, setRevealed] = useState(wanted)
   // Not in an effect: what is in here has to be there before the transcript looks for the text in it.
-  if (revealed !== props.revealed) {
-    setRevealed(props.revealed)
-    if (props.revealed) setOpen(true)
+  if (revealed !== wanted) {
+    setRevealed(wanted)
+    if (wanted) setOpen(true)
+  }
+  const toggle = (open: boolean) => {
+    setOpen(open)
+    if (!open) for (const id of props.of) opened.delete(id)
+    else if (props.of.length === 1) for (const id of props.of) opened.add(id)
   }
   const status = props.status && STATUS[props.status]
   return (
@@ -42,7 +53,7 @@ const Details = (props: {
       className="rounded-lg border border-line"
       open={open}
       // React also tells it about those inside it.
-      onToggle={(event) => event.target === event.currentTarget && setOpen(event.newState === 'open')}
+      onToggle={(event) => event.target === event.currentTarget && toggle(event.newState === 'open')}
     >
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs">
         <Icon name="chevron" className={`text-muted ${open ? 'rotate-90' : ''}`} />
@@ -110,6 +121,7 @@ const CheckView = (props: {
       <div className="min-w-0 flex-1">
         <Details
           status={item.status}
+          of={[item.id]}
           revealed={revealed}
           className="px-3 py-2"
           summary={
@@ -146,14 +158,19 @@ const ItemView = ({
   readonly working: boolean
 }) => {
   const { content, status } = item
-  const details = { status, revealed, className: 'space-y-3 px-3 py-2' }
+  const details = { status, of: [item.id], revealed, className: 'space-y-3 px-3 py-2' }
   switch (content._tag) {
     case 'UserMessage':
       if (content.by !== undefined)
         return (
           <div className="flex flex-wrap items-start gap-1">
             <div className="min-w-0 flex-1">
-              <Details revealed={revealed} className="px-3 py-2" summary={<span>{ERRANDS[content.by]}</span>}>
+              <Details
+                of={[item.id]}
+                revealed={revealed}
+                className="px-3 py-2"
+                summary={<span>{ERRANDS[content.by]}</span>}
+              >
                 <Output>{content.text}</Output>
               </Details>
             </div>
@@ -329,7 +346,12 @@ export const RowView = memo(
     ))
     if (items.length === 1) return views
     return (
-      <Details summary={summaryOf(items)} revealed={revealed !== null} className="space-y-2 p-2">
+      <Details
+        summary={summaryOf(items)}
+        of={items.map(({ id }) => id)}
+        revealed={revealed !== null}
+        className="space-y-2 p-2"
+      >
         {views}
       </Details>
     )

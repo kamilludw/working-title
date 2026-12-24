@@ -284,6 +284,44 @@ test('read what the agent did', async ({ hearthside }) => {
   await expect(box(hearthside)).toBeFocused()
 })
 
+test('what is open stays open when more joins it', async ({ hearthside }) => {
+  const log = hearthside.transcript()
+  const output = (text: string) => log.locator('pre', { hasText: text })
+  const run = async () => {
+    await hearthside.send('approve another')
+    await expect(button(hearthside, 'Allow once')).toBeVisible()
+  }
+  const joined = log.getByText('Ran 2 commands')
+  await run()
+  await log.getByText('ls', { exact: true }).click()
+  await expect(output('README.md')).toBeVisible()
+  await button(hearthside, 'Allow once').click()
+  await expect(joined).toBeVisible()
+  await expect(output('README.md')).toBeVisible()
+  await expect(output('ok')).toHaveCount(0)
+
+  // Closed, it is no different from others.
+  await joined.click()
+  await expect(output('README.md')).toHaveCount(0)
+  await joined.click()
+  await expect(log.getByText('ls', { exact: true })).toBeVisible()
+  await expect(output('README.md')).toHaveCount(0)
+  await joined.click()
+
+  // One that still runs.
+  await run()
+  await log.locator('summary', { hasText: 'make test' }).click()
+  await button(hearthside, 'Allow once').click()
+  await expect(joined).toHaveCount(2)
+  await expect(output('ok')).toBeVisible()
+  await expect(output('README.md')).toHaveCount(0)
+
+  await run()
+  await button(hearthside, 'Allow once').click()
+  await expect(joined).toHaveCount(3)
+  await expect(log.locator('pre')).toHaveCount(1)
+})
+
 test('still follow the agent after finding something at the end', async ({ hearthside }) => {
   await hearthside.send('hello')
   await expect(hearthside.transcript()).toContainText('Echo: hello')
