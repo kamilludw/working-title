@@ -451,7 +451,8 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
           if (event._tag !== 'Output') return Effect.void
           received += event.data.length
           largest = Math.max(largest, event.data.length)
-          last = event.data.slice(-200)
+          // The prompt can come on its own, right behind what is looked for.
+          last = (last + event.data).slice(-1_000)
           return Effect.sleep('1 millis')
         }),
       )
