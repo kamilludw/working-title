@@ -17,8 +17,7 @@ export const HealthPage = () => {
   return (
     <>
       <p className="pb-3 text-muted">
-        Whether everything that the app needs is there, and what to do if not. The report is for when you ask somebody
-        for help.
+        Whether the app has what it needs, and what to do if not. Copy the report when you ask for help.
       </p>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1.5">
         {healthRows(health.value).map(({ advice, name, value }) => (

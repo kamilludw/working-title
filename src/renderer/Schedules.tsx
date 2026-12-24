@@ -149,9 +149,9 @@ const ScheduleForm = (props: {
         </select>
       </div>
       <About>
-        Starts a new chat with this message. With Ask first it stops and waits for you before it changes anything. With
-        Edit files it changes files by itself, but still waits before it runs commands that you haven’t always allowed.
-        It uses the model of your latest chat if that has the same agent, or else the agent’s default.
+        Starts a new chat with this message, and the model of your latest chat if that has the same agent, or else the
+        agent’s default. Ask first waits before any change; Edit files still waits before commands you haven’t always
+        allowed.
       </About>
       <div className="flex gap-2">
         <button

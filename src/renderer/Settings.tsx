@@ -348,10 +348,9 @@ const LocalModels = () => {
 }
 
 const ACCOUNTS: Record<HostedProvider, string> = {
-  codex:
-    'The logins that Codex runs with here, and how much of their plans is used. The first is the one of Codex on this Mac, so you change it there.',
+  codex: 'Codex’s accounts and how much of each plan is used. The first is this Mac’s own login; change it in Codex.',
   claude:
-    'The logins that Claude runs with here, and how much of their plans is used. The first is the one of Claude on this Mac, so you change it there.',
+    'Claude’s accounts and how much of each plan is used. The first is this Mac’s own login; change it in Claude.',
 }
 
 const Accounts = (props: {

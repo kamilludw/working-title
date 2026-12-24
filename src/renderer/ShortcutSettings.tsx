@@ -148,8 +148,8 @@ export const ShortcutSettings = (props: {
   return (
     <div className="space-y-4">
       <p className="text-muted">
-        The keys of every command. Click a command’s keys to press others, or the bin to have none. Most commands are
-        also in the command palette{shortcuts.palette && ` (${shortcuts.palette})`} whenever they can be used.
+        Click a command’s keys to change them, or the bin to have none. Most commands are also in the command palette
+        {shortcuts.palette && ` (${shortcuts.palette})`} whenever they can be used.
       </p>
       <div className="flex gap-2">
         <input

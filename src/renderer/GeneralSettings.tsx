@@ -34,10 +34,7 @@ export const GeneralSettings = () => {
             macOS or another app uses {quickAsk.keys} already. Choose another one.
           </p>
         ) : (
-          <About>
-            These keys open a small window over whatever app you are in, to ask an agent something without coming here.
-            Also in the menu bar.
-          </About>
+          <About>Opens a small window over any app, to ask an agent something. Also in the menu bar.</About>
         )}
       </div>
       <div>
@@ -50,8 +47,8 @@ export const GeneralSettings = () => {
           />
         </div>
         <About>
-          On mains power, this Mac doesn’t go to sleep until the chats are done. The screen still turns off, and closing
-          the lid still puts it to sleep.
+          On mains power, this Mac stays awake until the chats are done. The screen still turns off, and closing the lid
+          still puts it to sleep.
         </About>
       </div>
       <div>

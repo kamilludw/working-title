@@ -261,8 +261,8 @@ export const SharedContext = () => (
       <Skills />
     </Block>
     <p className="text-muted">
-      New chats get changes at once. Open ones get them after half an hour without work, or when the app starts again.
-      Only Codex chats keep the instructions that they began with.
+      New chats get changes at once, open ones after half an hour without work or when the app starts again. Codex chats
+      keep the instructions they began with.
     </p>
   </>
 )

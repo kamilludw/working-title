@@ -32,7 +32,7 @@ export const AppearanceSettings = () => {
       />
       <span />
       <div className="pb-2">
-        <About>The colours of the app. System goes along with macOS, also when that changes in the evening.</About>
+        <About>System follows macOS.</About>
       </div>
       <span>Size</span>
       <Segments
