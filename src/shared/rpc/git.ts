@@ -15,10 +15,15 @@ export const Comparison = Schema.Union([
   Schema.TaggedStruct('Unstaged', {}),
   /** From where the branch started to the files. */
   Schema.TaggedStruct('SinceBase', { commit: Commit }),
+  /** From what was kept before a chat's newest message to the files. */
+  Schema.TaggedStruct('SinceMessage', { commit: Commit }),
   /** What one commit did. `parent` is null for the first one of all. */
   Schema.TaggedStruct('InCommit', { commit: Commit, parent: Schema.NullOr(Commit) }),
 ])
 export type Comparison = typeof Comparison.Type
+/** Whether one side is the file as it is now. */
+export const endsInFiles = ({ _tag }: Comparison) =>
+  _tag === 'Unstaged' || _tag === 'SinceBase' || _tag === 'SinceMessage'
 
 /** Paths are relative to the top folder of the repo. */
 export const ChangedFile = Schema.Struct({
@@ -75,6 +80,8 @@ export const Repository = Schema.TaggedStruct('Repository', {
   /** From the top folder of the repo to the folder of the place: empty, or ends with a slash. */
   prefix: Schema.String,
   groups: Schema.Array(ChangedGroup),
+  /** Whether the files from before the chat's newest message were kept. Only for the changes since then. */
+  turnKept: Schema.Boolean,
 })
 export type Repository = typeof Repository.Type
 export const Changes = Schema.Union([Schema.TaggedStruct('NoRepository', {}), Repository])
@@ -134,7 +141,7 @@ export type GitAction = typeof GitAction.Type
 export const GitRpc = RpcGroup.make(
   /** Emits again whenever they change. */
   Rpc.make('WatchChanges', {
-    payload: { place: Place, scope: Schema.Literals(['uncommitted', 'branch']) },
+    payload: { place: Place, scope: Schema.Literals(['uncommitted', 'turn', 'branch']) },
     success: Changes,
     error: Rejected,
     stream: true,

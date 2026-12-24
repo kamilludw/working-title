@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect } from 'effect'
+import type { ItemId, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import {
   type ChangedFile,
@@ -10,6 +11,7 @@ import {
   type Comparison,
   type Distance,
 } from '../../shared/rpc/git.ts'
+import { findCheckpoint, indexSince } from './checkpoints.ts'
 import { git, tryGit } from './git.ts'
 import { readStopped } from './stopped.ts'
 
@@ -148,15 +150,20 @@ export const comparing = (comparison: Comparison) => {
     case 'Unstaged':
       return []
     case 'SinceBase':
+    case 'SinceMessage':
       return [comparison.commit]
     case 'InCommit':
       return [comparison.parent ?? EMPTY_TREES[comparison.commit.length] ?? '', comparison.commit]
   }
 }
 
-const readGroup = Effect.fnUntraced(function* (root: string, comparison: Comparison) {
+const readGroup = Effect.fnUntraced(function* (root: string, comparison: Comparison, env: Record<string, string> = {}) {
   const options = ['--raw', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']
-  return parseDiff(yield* git(['diff', ...options, ...comparing(comparison), '--'], { cwd: root }))
+  return parseDiff(yield* git(['diff', ...options, ...comparing(comparison), '--'], { cwd: root, env }))
+})
+const cut = (files: ReadonlyArray<ChangedFile>) => ({
+  files: files.slice(0, MAX_FILES),
+  unlisted: Math.max(0, files.length - MAX_FILES),
 })
 
 /** What a commit changed. */
@@ -164,12 +171,26 @@ export const readCommitted = Effect.fnUntraced(function* (
   root: string,
   comparison: Extract<Comparison, { _tag: 'InCommit' }>,
 ) {
-  const files = yield* readGroup(root, comparison)
-  const listed = files.slice(0, MAX_FILES)
-  return { comparison, files: listed, unlisted: files.length - listed.length } satisfies ChangedGroup
+  return { comparison, ...cut(yield* readGroup(root, comparison)) } satisfies ChangedGroup
 })
 
-const readOnce = Effect.fnUntraced(function* (folder: string, base: string | null, scope: 'uncommitted' | 'branch') {
+/** What a chat's newest message changed. Without a message there is nothing to compare with. */
+interface Turn {
+  readonly thread: ThreadId
+  readonly message: ItemId | null
+}
+const readTurn = Effect.fnUntraced(function* (root: string, { message, thread }: Turn) {
+  const kept = message && (yield* findCheckpoint(root, thread, message))
+  if (!kept) return null
+  const comparison = { _tag: 'SinceMessage', commit: Commit.make(kept.commit) } as const
+  return { comparison, ...cut(yield* readGroup(root, comparison, yield* indexSince(kept))) } satisfies ChangedGroup
+}, Effect.scoped)
+
+const readOnce = Effect.fnUntraced(function* (
+  folder: string,
+  base: string | null,
+  scope: 'uncommitted' | 'branch' | Turn,
+) {
   const at = yield* findRoot(folder)
   if (at === null) return { changes: { _tag: 'NoRepository' } satisfies Changes, settled: true }
   const { prefix, root } = at
@@ -206,10 +227,13 @@ const readOnce = Effect.fnUntraced(function* (folder: string, base: string | nul
   const comparisons: ReadonlyArray<Comparison> =
     scope === 'uncommitted'
       ? [{ _tag: 'Staged' }, { _tag: 'Unstaged' }]
-      : compared
+      : scope === 'branch' && compared
         ? [{ _tag: 'SinceBase', commit: compared.commit }]
         : []
-  const groups = yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })
+  const turn = typeof scope === 'object' ? yield* readTurn(root, scope) : null
+  const groups: ReadonlyArray<ChangedGroup> = turn
+    ? [turn]
+    : yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })
   // Last, as it also tells whether all of this is about one commit.
   const [head = '', ...message] =
     commit === null
@@ -220,6 +244,7 @@ const readOnce = Effect.fnUntraced(function* (folder: string, base: string | nul
       ...{ _tag: 'Repository', branch, commit, message: message.join('\n').trim(), upstream, stopped, prefix },
       base: compared?.distance ?? null,
       groups: groups.filter(({ files }) => files.length > 0),
+      turnKept: turn !== null,
     } satisfies Changes,
     settled:
       (commit === null || head === commit) &&

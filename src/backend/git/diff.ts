@@ -2,7 +2,7 @@ import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import type { Comparison, Diff, DiffOf } from '../../shared/rpc/git.ts'
+import { type Comparison, type Diff, type DiffOf, endsInFiles } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
 import { comparing, isBinary, MAX_FILE_SIZE } from './changes.ts'
 import { git } from './git.ts'
@@ -62,6 +62,7 @@ const copiesFor = (
       // Of a conflicted file there is no staged version, but there is our own.
       return [[`:0:${before}`, `:2:${before}`], []]
     case 'SinceBase':
+    case 'SinceMessage':
       return [[`${comparison.commit}:${before}`], []]
     case 'InCommit':
       return [comparison.parent === null ? [] : [`${comparison.parent}:${before}`], [`${comparison.commit}:${path}`]]
@@ -76,7 +77,6 @@ const readSides = Effect.fnUntraced(function* (root: string, { comparison, from,
     cwd: root,
     input: names.map((name) => `${name}\0`).join(''),
   })).split('\0')
-  const isFile = comparison._tag === 'Unstaged' || comparison._tag === 'SinceBase'
   const copyOf = (wanted: ReadonlyArray<string>) =>
     wanted
       .map((name): Side | null => {
@@ -91,7 +91,7 @@ const readSides = Effect.fnUntraced(function* (root: string, { comparison, from,
       .find((side) => side !== null) ?? null
   return {
     before: copyOf(old),
-    after: isFile ? yield* fileSide(root, path) : copyOf(now),
+    after: endsInFiles(comparison) ? yield* fileSide(root, path) : copyOf(now),
   }
 })
 

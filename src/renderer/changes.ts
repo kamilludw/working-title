@@ -8,10 +8,10 @@ import { isBranchAction, runBranchAction } from './branches.ts'
 import type { ReviewComment } from './review.ts'
 import { placeOf, saved } from './ui.ts'
 
-export type ChangesScope = 'uncommitted' | 'branch' | 'history'
+export type ChangesScope = 'uncommitted' | 'turn' | 'branch' | 'history'
 export const scopeAtom = saved<ChangesScope>('changes-scope', 'uncommitted')
 
-const watchChanges = (scope: 'uncommitted' | 'branch') =>
+const watchChanges = (scope: 'uncommitted' | 'turn' | 'branch') =>
   Atom.family((place: Place) =>
     Backend.runtime.atom(
       Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchChanges', { place, scope })))),
@@ -20,6 +20,7 @@ const watchChanges = (scope: 'uncommitted' | 'branch') =>
 const uncommittedAtom = watchChanges('uncommitted')
 export const changesAtoms = {
   uncommitted: uncommittedAtom,
+  turn: watchChanges('turn'),
   branch: watchChanges('branch'),
   // For the branch, and to know when there are new commits.
   history: uncommittedAtom,

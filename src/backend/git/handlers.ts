@@ -1,5 +1,5 @@
 import { Effect, Option, Semaphore, Stream } from 'effect'
-import type { Place } from '../../shared/domain.ts'
+import type { Item, ItemId, Place, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { FileVersion } from '../../shared/rpc/files.ts'
 import type { DiffOf, GitAction } from '../../shared/rpc/git.ts'
@@ -37,6 +37,23 @@ export const wantedBase =
       }),
     )
 
+/** The user messages that the agent has: one that is still on its way has nothing kept yet. */
+const isSent = ({ content, status }: Item) => content._tag === 'UserMessage' && status !== 'running'
+/** The newest message that a chat's agent got, and every next one. */
+const newestMessage = (threads: Threads['Service'], id: ThreadId) =>
+  threads.watch(id).pipe(
+    Stream.scan(
+      (): ItemId | null => null,
+      (newest, event) => {
+        if (event._tag === 'Snapshot') return event.items.findLast(isSent)?.id ?? null
+        return event._tag === 'ItemUpserted' && isSent(event.item) ? event.item.id : newest
+      },
+    ),
+    // The seed.
+    Stream.drop(1),
+    Stream.changes,
+  )
+
 /** What answers `GitRpc`. */
 export const gitHandlers = Effect.gen(function* () {
   const threads = yield* Threads
@@ -49,15 +66,24 @@ export const gitHandlers = Effect.gen(function* () {
   const baseOf = wantedBase(threads)
 
   return {
-    WatchChanges: ({ place, scope }: { readonly place: Place; readonly scope: 'uncommitted' | 'branch' }) =>
+    WatchChanges: ({ place, scope }: { readonly place: Place; readonly scope: 'uncommitted' | 'turn' | 'branch' }) =>
       Effect.all([threads.folderOf(place), baseOf(place)]).pipe(
         Effect.flatMap(([folder, base]) =>
           Effect.map(findRoot(folder), (at) => [folder, base, at?.root ?? folder] as const),
         ),
         Effect.map(([folder, base, root]) => {
-          const read = unhurried(readChanges(folder, base, scope))
-          return watch.changes(root).pipe(
-            Stream.mapEffect(() => read),
+          const reading = (scope: Parameters<typeof readChanges>[2]) => {
+            const read = unhurried(readChanges(folder, base, scope))
+            return Stream.mapEffect(watch.changes(root), () => read)
+          }
+          const { threadId: thread } = place
+          const changes =
+            scope !== 'turn'
+              ? reading(scope)
+              : thread === null
+                ? Stream.fail(new Rejected({ message: 'Only a chat has a last turn.' }))
+                : Stream.switchMap(newestMessage(threads, thread), (message) => reading({ thread, message }))
+          return changes.pipe(
             // Most of what an agent touches is ignored by git or already in the list.
             Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
           )

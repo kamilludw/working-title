@@ -48,6 +48,11 @@ export const ownIndex = (root: string) =>
     return { GIT_INDEX_FILE: index, ...WHO }
   })
 
+/** For `git add`: all of the repo but these. */
+const allBut = (left: ReadonlyArray<string>) => ['--', ':/', ...left.map((path) => `:(top,exclude,literal)${path}`)]
+/** Only another repo is listed as a folder. */
+const isRepo = (path: string) => path.endsWith('/')
+
 /** Commits everything in the folder, except what git ignores and repos inside, without the user's branch or index noticing. */
 const snapshot = Effect.fnUntraced(function* (root: string) {
   const env = yield* ownIndex(root)
@@ -56,10 +61,8 @@ const snapshot = Effect.fnUntraced(function* (root: string) {
     const sizes = await Promise.all(untracked.map((path) => stat(join(root, path)).catch(() => null)))
     return untracked.filter((_, index) => (sizes[index]?.size ?? 0) > MAX_NEW_FILE)
   })
-  // Only another repo is listed as a folder.
-  const leftOut = [...large, ...untracked.filter((path) => path.endsWith('/'))]
-  const pathspecs = [':/', ...leftOut.map((path) => `:(top,exclude,literal)${path}`)]
-  yield* git([...QUIET, 'add', '-A', '--sparse', '--', ...pathspecs], {
+  const leftOut = [...large, ...untracked.filter(isRepo)]
+  yield* git([...QUIET, 'add', '-A', '--sparse', ...allBut(leftOut)], {
     cwd: root,
     env,
     timeout: 20_000,
@@ -77,19 +80,40 @@ export const saveCheckpoint = Effect.fn('saveCheckpoint')(function* (cwd: string
   yield* git([...QUIET, 'update-ref', refOf(thread, message), yield* snapshot(root)], { cwd: root })
 })
 
-const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message: ItemId) {
+/** What was kept before a message. Null when nothing was, or in another folder. */
+export const findCheckpoint = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message: ItemId) {
   const root = yield* findRoot(cwd)
   const { code, stdout } = root
     ? yield* tryGit(['rev-parse', '--verify', '--quiet', refOf(thread, message)], { cwd: root })
     : { code: 1, stdout: '' }
-  const notKept = new Rejected({ message: 'The files of that moment were not kept, or are of another folder.' })
-  if (root === null || code !== 0) return yield* notKept
+  if (root === null || code !== 0) return null
   const commit = stdout.trim()
   const text = (yield* git(['log', '-1', '--no-show-signature', '--format=%B', commit], { cwd: root })).trimEnd()
   // Older ones only have the paths of what was left out.
   const about = yield* Effect.orElseSucceed(readAbout(text), () => ({ root, leftOut: paths(text) }))
-  if (about.root !== root) return yield* notKept
-  return { root, commit, leftOut: about.leftOut }
+  return about.root === root ? { root, commit, leftOut: about.leftOut } : null
+})
+type Checkpoint = NonNullable<Effect.Success<ReturnType<typeof findCheckpoint>>>
+const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message: ItemId) {
+  return (
+    (yield* findCheckpoint(cwd, thread, message)) ??
+    (yield* new Rejected({ message: 'The files of that moment were not kept, or are of another folder.' }))
+  )
+})
+
+/**
+ * An index in which `git diff` finds what changed since a checkpoint. The user's doesn't do: a file that git didn't know
+ * at the time would look new, and one that is new now would be missing.
+ */
+export const indexSince = Effect.fnUntraced(function* ({ commit, leftOut, root }: Checkpoint) {
+  const env = yield* ownIndex(root)
+  yield* git([...QUIET, 'read-tree', '--reset', commit], { cwd: root, env })
+  const inside = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env })).filter(isRepo)
+  // Only the names of new files, or git would store what is in them each time.
+  const args = ['add', '--intent-to-add', '--ignore-removal', '--ignore-errors', '--sparse']
+  // Whatever it says: an agent at work may delete a file while git looks at it.
+  yield* tryGit([...QUIET, ...args, ...allBut([...leftOut, ...inside])], { cwd: root, env })
+  return env
 })
 
 /** Of what `git diff --raw` says about a path. */
@@ -128,10 +152,7 @@ const isTaken = async (root: string, path: string, known: ReadonlySet<number>) =
  * What to do to get from the snapshot `now` to `commit`. Files that one of them left out stay as they are: nobody
  * could bring them back.
  */
-const planRestore = Effect.fnUntraced(function* (
-  { commit, leftOut, root }: Effect.Success<ReturnType<typeof find>>,
-  now: string,
-) {
+const planRestore = Effect.fnUntraced(function* ({ commit, leftOut, root }: Checkpoint, now: string) {
   const wasLeftOut = (path: string) =>
     leftOut.some((other) => (other.endsWith('/') ? path.startsWith(other) : path === other))
   const changes = (yield* changesBetween(root, now, commit)).filter(

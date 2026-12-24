@@ -19,8 +19,10 @@ import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
 import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
+import { saveCheckpoint } from '../src/backend/git/checkpoints.ts'
 import { fileIn, makeDiffReader } from '../src/backend/git/diff.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { ItemId, ThreadId } from '../src/shared/domain.ts'
 import type { ChangedFile, Comparison, GitAction, Repository } from '../src/shared/rpc/git.ts'
 
 const trashed: Array<string> = []
@@ -180,6 +182,63 @@ describe('changes', () => {
       // What the thread says goes first, unless it is gone.
       assert.strictEqual((yield* read('branch', 'feature')).base?.from, 'feature')
       assert.strictEqual((yield* read('branch', '--all')).base?.from, 'main')
+    }))
+
+  test('since a message leave out what was there before it, and have commits and new files', ({
+    diff,
+    git,
+    root,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      const [thread, message] = [ThreadId.make('t1'), ItemId.make('m1')]
+      const since = (message: ItemId | null) =>
+        Effect.map(readChanges(root, null, { thread, message }), (changes) => {
+          assert(changes._tag === 'Repository')
+          return changes
+        })
+      write('a.txt', 'mine\n')
+      write('notes.txt', 'mine\n')
+      write('draft.txt', 'one\n')
+      write('cache/deep.txt', 'x\n')
+      write('dump.sql', 'x'.repeat(11 * 1024 * 1024))
+      yield* saveCheckpoint(root, thread, message)
+      const before = yield* since(message)
+      assert.deepStrictEqual([before.groups, before.turnKept], [[], true])
+
+      write('draft.txt', 'one\ntwo\n')
+      write('dump.sql', 'smaller')
+      renameSync(join(root, 'long.txt'), join(root, 'longer.txt'))
+      rmSync(join(root, 'cache'), { recursive: true })
+      write('cache', 'a file now\n')
+      write('b.txt', 'b\n')
+      git('add', 'b.txt', 'a.txt')
+      git('commit', '-qm', 'By the agent')
+      write('new.txt', 'new\n')
+      mkdirSync(join(root, 'nested'))
+      execFileSync('git', ['init', '-q'], { cwd: join(root, 'nested') })
+      const status = git('status', '--porcelain')
+      const { groups } = yield* since(message)
+      assert.deepStrictEqual(groups[0]?.files.map(short), [
+        'added b.txt +1 -0',
+        'added cache +1 -0',
+        'deleted cache/deep.txt +0 -1',
+        'modified draft.txt +1 -0',
+        'renamed long.txt → longer.txt +0 -0',
+        'added new.txt +1 -0',
+      ])
+      // Looking changes nothing.
+      assert.strictEqual(git('status', '--porcelain'), status)
+      const { comparison } = groups[0] ?? assert.fail()
+      assert.deepStrictEqual(yield* diff(comparison, 'draft.txt'), {
+        _tag: 'Text',
+        before: 'one\n',
+        after: 'one\ntwo\n',
+      })
+
+      const unknown = yield* since(ItemId.make('m2'))
+      assert.deepStrictEqual([unknown.groups, unknown.turnKept], [[], false])
+      assert.isFalse((yield* since(null)).turnKept)
     }))
 })
 

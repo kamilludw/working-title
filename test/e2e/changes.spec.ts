@@ -169,6 +169,37 @@ test('push a branch, and see all of it', async ({ hearthside }) => {
   await expect(panel.getByRole('listitem')).toHaveCount(2)
 })
 
+test('see only what the last turn changed', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByRole('button', { name: 'Last turn' }).click()
+  await expect(panel).toContainText('Nothing was kept for this message')
+  hearthside.write('mine.txt', 'mine\n')
+  await hearthside.send('write one.txt')
+  await expect(file(page, 'one.txt')).toBeVisible()
+  await expect(panel.getByRole('listitem')).toHaveCount(1)
+  await hearthside.send('write two.txt')
+  await expect(file(page, 'two.txt')).toBeVisible()
+  await expect(panel.getByRole('listitem')).toHaveCount(1)
+  // Read only, but it can be commented on.
+  await expect(panel.getByRole('button', { name: /^(Stage|Discard|Move to Trash|Review with)/ })).toHaveCount(0)
+  await file(page, 'two.txt').click()
+  await expect(panel.getByLabel('Diff of two.txt')).toContainText('write two.txt')
+  await panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: /^1$/ }).click()
+  await page.keyboard.type('Why?')
+  await expect(panel).toContainText('1 comment')
+  await expect(panel).not.toContainText('Other chats')
+
+  await hearthside.newThread()
+  await expect(panel).toContainText('Nothing was kept for this message')
+  await hearthside.send('write three.txt')
+  await expect(file(page, 'three.txt')).toBeVisible()
+  await expect(panel).toContainText('Other chats may have changed files here too')
+  await panel.getByRole('button', { name: 'Uncommitted' }).click()
+  await expect(panel.getByRole('listitem')).toHaveCount(4)
+})
+
 test('stays quick and in place with thousands of files', async ({ hearthside }) => {
   const { page } = hearthside
   for (let n = 1; n <= 5_000; n++) hearthside.write(`many/file${String(n).padStart(4, '0')}.ts`, `${n}\n`)

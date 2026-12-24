@@ -2,7 +2,7 @@ import { useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { isActive, type Place, type ThreadId } from '../shared/domain.ts'
-import type { ChangedFile, Comparison, Distance, Repository } from '../shared/rpc/git.ts'
+import { type ChangedFile, type Comparison, type Distance, endsInFiles, type Repository } from '../shared/rpc/git.ts'
 import { BlockedBar, DivergedBar, UndoBar } from './BranchBars.tsx'
 import { BranchMenu } from './BranchMenu.tsx'
 import { workspaceAtom } from './backend.ts'
@@ -23,6 +23,7 @@ import {
   reviewAtom,
   scopeAtom,
 } from './changes.ts'
+import { isUnused, sharing } from './chats.ts'
 import { useAppCommands } from './commands.ts'
 import { conflictsIn, shownConflictAtom } from './conflicts.ts'
 import { DiffView, type Review } from './DiffView.tsx'
@@ -139,10 +140,16 @@ const FileDiff = ({
   if (sameLines && before !== after) return <Note>Only line endings changed</Note>
   if ((before ?? '') === (after ?? ''))
     return <Note>{before === null || after === null ? 'Empty file' : 'Same content'}</Note>
-  const isFile = comparison._tag === 'Unstaged' || comparison._tag === 'SinceBase'
   return (
     <div ref={ref}>
-      <DiffView path={path} before={before} after={after} review={review} isFile={isFile} actions={actions} />
+      <DiffView
+        path={path}
+        before={before}
+        after={after}
+        review={review}
+        isFile={endsInFiles(comparison)}
+        actions={actions}
+      />
     </div>
   )
 }
@@ -331,6 +338,7 @@ const GROUP_NAMES: Record<Comparison['_tag'], string> = {
   Staged: 'Staged',
   Unstaged: 'Not staged',
   SinceBase: 'Whole branch',
+  SinceMessage: 'Last turn',
   InCommit: 'Changes',
 }
 const Files = ({
@@ -558,12 +566,27 @@ const ReviewBar = ({ threadId, prefix }: { readonly threadId: ThreadId; readonly
   )
 }
 
-const SCOPES: Record<ChangesScope, string> = { uncommitted: 'Uncommitted', branch: 'Whole branch', history: 'History' }
+const SCOPES: Record<ChangesScope, { readonly name: string; readonly about?: string }> = {
+  uncommitted: { name: 'Uncommitted' },
+  turn: { name: 'Last turn', about: 'Since the newest message, also what you pulled or changed yourself' },
+  branch: { name: 'Whole branch' },
+  history: { name: 'History' },
+}
 
 const withoutConflicts = (groups: ReadonlyArray<Group>) =>
   groups
     .map((group) => ({ ...group, files: group.files.filter(({ status }) => status !== 'conflicted') }))
     .filter(({ files }) => files.length > 0)
+
+/** Says so when what is shown may not all be this chat's work. */
+const OthersHere = ({ place }: { readonly place: Place }) => {
+  const workspace = useAtomValue(workspaceAtom)
+  if (!AsyncResult.isSuccess(workspace) || place.threadId === null) return null
+  const { threads } = workspace.value
+  return sharing(threads, place.threadId).some((it) => !it.archived && !isUnused(it)) ? (
+    <Note>Other chats may have changed files here too</Note>
+  ) : null
+}
 
 const ChangeList = ({
   place,
@@ -590,9 +613,14 @@ const ChangeList = ({
       ))}
       {groups.length + conflicts.length === 0 && (
         <p className="p-5 text-center text-muted">
-          {scope === 'branch' && base === null ? 'Nothing to compare with' : 'No changes'}
+          {scope === 'branch' && base === null
+            ? 'Nothing to compare with'
+            : scope === 'turn' && !repository.turnKept
+              ? 'Nothing was kept for this message'
+              : 'No changes'}
         </p>
       )}
+      {scope === 'turn' && groups.length > 0 && <OthersHere place={place} />}
       {scope === 'uncommitted' && <Stashes place={place} />}
     </>
   )
@@ -669,11 +697,14 @@ const RepositoryView = ({
             <button
               key={id}
               type="button"
+              title={SCOPES[id].about}
+              // Without a chat there are no turns.
+              hidden={id === 'turn' && place.threadId === null}
               aria-pressed={scope === id}
               className="rounded px-2 py-0.5 text-muted aria-pressed:bg-line aria-pressed:text-text"
               onClick={() => setScope(id)}
             >
-              {SCOPES[id]}
+              {SCOPES[id].name}
             </button>
           ))}
         </div>
@@ -687,7 +718,9 @@ const RepositoryView = ({
         {only && scope !== 'history' && !shown && conflicts.length === 0 && (
           <span className="ml-auto flex items-center gap-2">
             {groups.length === 1 && <Summary place={place} group={only} />}
-            <SecondOpinion place={place} base={scope === 'branch' ? (base?.from ?? null) : null} />
+            {scope !== 'turn' && (
+              <SecondOpinion place={place} base={scope === 'branch' ? (base?.from ?? null) : null} />
+            )}
           </span>
         )}
       </div>
@@ -745,7 +778,8 @@ const RepositoryView = ({
 }
 
 export const ChangesPanel = ({ place }: { readonly place: Place }) => {
-  const [scope, setScope] = useAtom(scopeAtom)
+  const [wanted, setScope] = useAtom(scopeAtom)
+  const scope = wanted === 'turn' && place.threadId === null ? 'uncommitted' : wanted
   const atom = changesAtoms[scope](place)
   const result = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)

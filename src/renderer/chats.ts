@@ -14,6 +14,15 @@ export interface Group {
 export const isUnused = ({ providerThreadOf, queue, state, title }: Thread) =>
   title === NEW_THREAD && providerThreadOf === null && queue.length === 0 && state._tag === 'Idle'
 
+/** The other chats that work in the same folder. */
+export const sharing = (threads: ReadonlyArray<Thread>, id: ThreadId) => {
+  const own = threads.find((thread) => thread.id === id)
+  return threads.filter(
+    ({ id, projectId, worktree }) =>
+      own !== undefined && id !== own.id && projectId === own.projectId && worktree?.path === own.worktree?.path,
+  )
+}
+
 /** With fewer chats, looking is faster than typing. */
 export const needsFilter = (threads: ReadonlyArray<Thread>) => threads.filter(({ archived }) => !archived).length > 15
 
