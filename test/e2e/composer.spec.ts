@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Item, ItemContent } from '../../src/shared/domain.ts'
@@ -204,6 +205,32 @@ test('send images', async ({ hearthside }) => {
   await expect(large.locator('img')).toBeVisible()
   await hearthside.page.keyboard.press('Escape')
   await expect(large).toBeHidden()
+})
+
+test('drop files to name them', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('src/price.ts', '')
+  writeFileSync(join(hearthside.home, 'the log.txt'), '')
+  await box(hearthside).fill('see now')
+  await box(hearthside).evaluate((element) => {
+    ;(element as HTMLTextAreaElement).setSelectionRange(3, 3)
+    const files = document.createElement('input')
+    files.type = 'file'
+    files.multiple = true
+    files.id = 'dropped'
+    document.body.append(files)
+  })
+  // Only files that were chosen know where they are, as dropped ones do.
+  await page
+    .locator('#dropped')
+    .setInputFiles([join(hearthside.project, 'src/price.ts'), join(hearthside.home, 'the log.txt')])
+  await box(hearthside).evaluate((element) => {
+    const data = new DataTransfer()
+    for (const file of document.querySelector<HTMLInputElement>('#dropped')?.files ?? []) data.items.add(file)
+    element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }))
+  })
+  await expect(box(hearthside)).toHaveValue(`see src/price.ts "${join(hearthside.home, 'the log.txt')}" now`)
+  await expect(box(hearthside)).toBeFocused()
 })
 
 test('read what the agent did', async ({ hearthside }) => {

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { GitQuestion } from '../main/gitQuestions.ts'
 import type { FileAction, FileMenuOf } from '../main/index.ts'
 import type { Appearance } from '../shared/appearance.ts'
@@ -103,6 +103,8 @@ const bridge = {
   /** In Finder. */
   showLog: (): Promise<void> => ipcRenderer.invoke('show-log'),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
+  /** Where a dropped file is. Empty when it is not on the disk. */
+  pathOf: (file: File): string => webUtils.getPathForFile(file),
   /** Asks where, and resolves to whether it was saved. */
   saveMarkdown: (name: string, text: string): Promise<boolean> => ipcRenderer.invoke('save-markdown', name, text),
   /** The text on the clipboard, if any. */

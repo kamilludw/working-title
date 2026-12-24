@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { diffLines } from '../src/renderer/diffLines.ts'
 import { matchesIn } from '../src/renderer/finding.ts'
-import { filesMatching, mentionAt, mentionFile } from '../src/renderer/mentions.ts'
+import { filesMatching, mentionAt, mentionFile, putFiles } from '../src/renderer/mentions.ts'
 import { summaryOf, toRows } from '../src/renderer/rows.ts'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
 
@@ -25,6 +25,13 @@ describe('@ mentions', () => {
     const at = { from: 4, query: 'th' }
     expect(mentionFile('see @th now', at, 'a/Thread.ts')).toEqual({ text: 'see a/Thread.ts now', caret: 16 })
     expect(mentionFile('see @th', at, 'my notes.md').text).toBe('see "my notes.md" ')
+  })
+  it('are what dropped files become, as words of their own', () => {
+    expect(putFiles('see', { from: 3, to: 3 }, ['a.ts', '/tmp/my log.txt'])).toEqual({
+      text: 'see a.ts "/tmp/my log.txt" ',
+      caret: 27,
+    })
+    expect(putFiles('(this)', { from: 1, to: 5 }, ['a.ts']).text).toBe('(a.ts )')
   })
   it('find the file by its name before its folders, in no time among 50,000', () => {
     const files = Array.from({ length: 50_000 }, (_, i) => `apps/service-${i % 100}/src/modules/part-${i}/handler.ts`)

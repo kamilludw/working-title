@@ -14,10 +14,11 @@ import { ticketIn } from '../shared/ticket.ts'
 import type { Call } from './backend.ts'
 import { CompletionMenu } from './CompletionMenu.tsx'
 import { errorAtom } from './call.ts'
+import { relativeTo } from './files/links.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { readImage } from './imageFile.ts'
 import { markedIn, withTemplates } from './matching.ts'
-import { mentionAt, mentionFile } from './mentions.ts'
+import { mentionAt, mentionFile, putFiles } from './mentions.ts'
 import { Picture } from './Picture.tsx'
 import { QueuedMessages } from './QueuedMessages.tsx'
 import { forgetSelection, lastSelection } from './selection.ts'
@@ -33,14 +34,13 @@ export const renameCommand = ({ images, text }: Message) => {
   return command === '/rename' && images.length === 0 ? rest.join(' ') : null
 }
 
-const filesIn = (data: DataTransfer) => [...data.files].filter(({ type }) => type.startsWith('image/'))
-const hasImage = (data: DataTransfer) =>
-  [...data.items].some(({ kind, type }) => kind === 'file' && type.startsWith('image/'))
+const isImage = ({ type }: File) => type.startsWith('image/')
+const imagesIn = (data: DataTransfer) => [...data.files].filter(isImage)
 
 /** A table from a spreadsheet comes with a picture of it. The name of a copied file is no more than that. */
 const isText = (data: DataTransfer) => {
   const text = data.getData('text/plain')
-  return text !== '' && !filesIn(data).some(({ name }) => text.includes(name))
+  return text !== '' && !imagesIn(data).some(({ name }) => text.includes(name))
 }
 
 /** How soon a second Escape has to follow, in milliseconds. */
@@ -65,7 +65,8 @@ export const Composer = (props: {
   const preparing = useAtomValue(makingAtom(threadId))
   const making = preparing !== null
   const project = useAtomValue(openedProjectAtom)
-  const head = useAtomValue(headAtom(thread.worktree?.path ?? project?.path ?? null))
+  const folder = thread.worktree?.path ?? project?.path ?? null
+  const head = useAtomValue(headAtom(folder))
   const templates = useAtomValue(templatesAtom)
   const [text, setText] = useAtom(draftAtom(threadId))
   const [images, setImages] = useAtom(draftImagesAtom(threadId))
@@ -179,6 +180,15 @@ export const Composer = (props: {
     setImages((before) => [...before, ...added])
     setAdding((n) => n - files.length)
   }
+  /** Those in the chat's folder as `@` writes them. */
+  const putPaths = (paths: ReadonlyArray<string>) => {
+    const known = paths.filter((path) => path !== '')
+    if (known.length === 0 || !input.current) return
+    const { selectionEnd: to, selectionStart: from } = input.current
+    const short = known.map((path) => (folder && relativeTo(folder, path)) ?? path)
+    const { caret, text: next } = putFiles(text, { from, to }, short)
+    put(next, { from: caret, to: caret })
+  }
   /** Adds an earlier message to what is in the box by then, if anything. */
   const edit = (message: Message) => {
     setImages((added) => [...message.images, ...added])
@@ -273,17 +283,18 @@ export const Composer = (props: {
         <div
           className={`relative flex min-w-0 flex-1 flex-col rounded-lg border bg-panel outline-offset-1 outline-accent has-[textarea:focus-visible]:outline-2 ${over ? 'border-accent' : 'border-line'}`}
           onDragOver={(event) => {
-            if (!hasImage(event.dataTransfer)) return
+            if (!event.dataTransfer.types.includes('Files')) return
             event.preventDefault()
             setOver(true)
           }}
           onDragLeave={() => setOver(false)}
           onDrop={(event) => {
             setOver(false)
-            const files = filesIn(event.dataTransfer)
+            const files = [...event.dataTransfer.files]
             if (files.length === 0) return
             event.preventDefault()
-            void addImages(files)
+            void addImages(files.filter(isImage))
+            putPaths(files.filter((file) => !isImage(file)).map(window.bridge.pathOf))
           }}
         >
           <CompletionMenu
@@ -327,7 +338,7 @@ export const Composer = (props: {
             onChange={({ target }) => change(target.value, target.selectionStart)}
             onSelect={({ currentTarget }) => setCaret(currentTarget.selectionStart)}
             onPaste={(event) => {
-              const files = filesIn(event.clipboardData)
+              const files = imagesIn(event.clipboardData)
               if (files.length === 0 || isText(event.clipboardData)) return
               event.preventDefault()
               void addImages(files)

@@ -1,3 +1,4 @@
+import type { Range } from '../shared/placeholders.ts'
 import { score } from './fuzzy.ts'
 
 export interface Mention {
@@ -12,11 +13,15 @@ export const mentionAt = (text: string, caret: number): Mention | null => {
   return query === undefined ? null : { from: caret - query.length - 1, query }
 }
 
-/** Puts a file where it was mentioned, as a plain path: both agents understand that. */
-export const mentionFile = (text: string, { from, query }: Mention, path: string) => {
-  const before = `${text.slice(0, from)}${/\s/.test(path) ? `"${path}"` : path} `
-  return { text: before + text.slice(from + 1 + query.length).replace(/^ /, ''), caret: before.length }
+/** Puts files in place of a part of the text, as plain paths: both agents understand those. */
+export const putFiles = (text: string, { from, to }: Range, paths: ReadonlyArray<string>) => {
+  const start = text.slice(0, from).replace(/[^\s([{"'`]$/, '$& ')
+  const before = `${start}${paths.map((path) => (/\s/.test(path) ? `"${path}"` : path)).join(' ')} `
+  return { text: before + text.slice(to).replace(/^ /, ''), caret: before.length }
 }
+/** Puts a file where it was mentioned. */
+export const mentionFile = (text: string, { from, query }: Mention, path: string) =>
+  putFiles(text, { from, to: from + 1 + query.length }, [path])
 
 /** The best `limit` files for a query, best first. What the file itself is called counts for more than its folders. */
 export const filesMatching = (files: ReadonlyArray<string>, query: string, limit: number): ReadonlyArray<string> => {
