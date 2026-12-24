@@ -364,6 +364,7 @@ describe('language servers', () => {
         const toldFork = installLanguageServer(root)
         write('a.ts', '')
         write('.git', `gitdir: ${home}\n`)
+        writeFileSync(join(home, 'commondir'), '../..\n')
         yield* Effect.promise(() => markAsFork(root))
         const fork = yield* opened(handlers, 'a.ts', 'BAD\n')
         root = join(home, 'own', 'shop')

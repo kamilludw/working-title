@@ -603,6 +603,7 @@ describe('Threads', () => {
       const [path, gitDir] = [join(dir, 'theirs'), join(dir, 'git-dir')]
       for (const folder of [path, gitDir]) mkdirSync(folder)
       writeFileSync(join(path, '.git'), `gitdir: ${gitDir}\n`)
+      writeFileSync(join(gitDir, 'commondir'), '../..\n')
       yield* Effect.promise(() => markAsFork(path))
       yield* threads.moveThread(id, { path, base: null })
       yield* threads.sendTurn(id, 'a')

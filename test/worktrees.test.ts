@@ -322,6 +322,29 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('puts one of a submodule next to the outermost repo, and knows its main folder', () =>
+    Effect.gen(function* () {
+      const { dir, git, shop, tools } = yield* setup
+      const local = ['-c', 'protocol.file.allow=always']
+      git(shop, ...local, 'submodule', '--quiet', 'add', join(dir, 'remote.git'), 'packages/lib')
+      const lib = join(shop, 'packages/lib')
+      git(lib, ...local, 'submodule', '--quiet', 'add', join(dir, 'remote.git'), 'deep')
+      yield* Effect.gen(function* () {
+        const make = (cwd: string, branch: string) =>
+          Repo.addWorktree(cwd, branch, Effect.void).pipe(Effect.map(({ worktree }) => worktree.path))
+        const first = yield* make(lib, 'fix-1')
+        assert.strictEqual(first, join(dir, 'lib-fix-1'))
+        assert.strictEqual(yield* make(first, 'fix-2'), join(dir, 'lib-fix-2'))
+        assert.strictEqual(yield* make(join(lib, 'deep'), 'fix-3'), join(dir, 'deep-fix-3'))
+        const main = (yield* Repo.listWorktrees(first, [])).find(({ fixed }) => fixed === 'main')
+        assert.strictEqual(main?.path, lib)
+        for (const folder of [lib, first]) yield* Effect.promise(() => markAsFork(folder))
+        assert.isFalse(yield* Effect.promise(() => isFromFork(lib)))
+        assert.isTrue(yield* Effect.promise(() => isFromFork(first)))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('makes one where another was deleted by hand', () =>
     Effect.gen(function* () {
       const { add, dir, tools } = yield* setup

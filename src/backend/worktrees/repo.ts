@@ -53,14 +53,32 @@ const usedAt = async (folder: string) => {
   return Math.max(...(await Promise.all(['HEAD', 'index', 'logs/HEAD'].map((name) => mtime(join(dir, name)))))) || null
 }
 
+const askPath = (cwd: string, option: string) =>
+  tryGit(['rev-parse', option], { cwd }).pipe(Effect.map(({ code, stdout }) => (code === 0 ? stdout.trim() : '')))
+
+/** Of a submodule, git lists the folder in the outer repo's `.git` that has its state, instead of its files. */
+const withFiles = Effect.fnUntraced(function* (path: string) {
+  if (!path.includes(`${sep}.git${sep}`)) return path
+  return (yield* askPath(path, '--show-toplevel')) || path
+})
+
+/** The repo that `folder` is a submodule of, and so on. */
+const outermost = Effect.fnUntraced(function* (folder: string) {
+  for (let at = folder; ; ) {
+    const outer = yield* askPath(at, '--show-superproject-working-tree')
+    if (outer === '') return at
+    at = outer
+  }
+})
+
 /** The worktrees of the repo at `cwd`, the one used last first. `projects` are folders that have to stay. Empty outside a repo. */
 export const listWorktrees = Effect.fnUntraced(function* (cwd: string, projects: ReadonlyArray<string>) {
   const { code, stdout } = yield* tryGit(['worktree', 'list', '--porcelain', '-z'], { cwd })
   if (code !== 0) return []
+  const known = parseWorktrees(stdout)
+  for (const it of known) if (it.isMain && existsSync(it.path)) it.path = yield* withFiles(it.path)
   const parsed = yield* Effect.promise(() =>
-    Promise.all(
-      parseWorktrees(stdout).map(async (it) => ({ ...it, path: await realpath(it.path).catch(() => it.path) })),
-    ),
+    Promise.all(known.map(async (it) => ({ ...it, path: await realpath(it.path).catch(() => it.path) }))),
   )
   const inside = (path: string) => (other: string) => other.startsWith(path + sep)
   const fixedBy = ({ isMain, locked, path }: (typeof parsed)[number]): ListedWorktree['fixed'] => {
@@ -245,8 +263,8 @@ export const slugOf = (branch: string) =>
     'worktree')
 
 /** `taken`: git also refuses a folder that is gone but still in its list. */
-const freeFolder = (main: string, branch: string, taken: ReadonlyArray<string>) => {
-  const wanted = join(dirname(main), `${basename(main)}-${slugOf(branch)}`)
+const freeFolder = (parent: string, main: string, branch: string, taken: ReadonlyArray<string>) => {
+  const wanted = join(parent, `${basename(main)}-${slugOf(branch)}`)
   let path = wanted
   for (let number = 2; existsSync(path) || taken.includes(path); number++) path = `${wanted}-${number}`
   return path
@@ -306,7 +324,10 @@ const followsPull = (cwd: string, branch: string) =>
     Effect.map(({ stdout }) => stdout.startsWith('refs/pull/')),
   )
 
-/** Makes a folder next to the main one with `branch` in it, which is a new one unless `from` is null. */
+/**
+ * Makes a folder with `branch` in it, which is a new one unless `from` is null. Next to the main one, or to the repo that
+ * has that as a submodule: inside, it would be a new folder there.
+ */
 const checkOut = Effect.fnUntraced(function* (
   cwd: string,
   branch: string,
@@ -316,6 +337,7 @@ const checkOut = Effect.fnUntraced(function* (
   const worktrees = yield* listWorktrees(cwd, [])
   const main = worktrees.find(({ fixed }) => fixed === 'main')?.path ?? cwd
   const path = freeFolder(
+    dirname(yield* outermost(main)),
     main,
     branch,
     worktrees.map((other) => other.path),

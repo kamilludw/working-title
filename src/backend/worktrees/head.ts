@@ -24,7 +24,7 @@ const FORK_MARK = 'hearthside-fork'
 /** Remembers that a worktree has a stranger's code. Not in the main checkout, which is the user's whatever is in it now. */
 export const markAsFork = async (folder: string) => {
   const dir = await gitDirOf(folder)
-  if (dir !== join(folder, '.git')) await writeFile(join(dir, FORK_MARK), '')
+  if ((await sharedGitDir(dir)) !== null) await writeFile(join(dir, FORK_MARK), '')
 }
 /** Whether the code in a folder is a stranger's: nothing of it may run by itself there. */
 export const isFromFork = (folder: string) =>
