@@ -121,6 +121,7 @@ const McpServers = () => {
     refresh()
   }
   const remove = async (name: string) => {
+    if (!(await window.bridge.confirmDeleteForGood('MCP server', name))) return
     await call((client) => client('RemoveMcpServer', { name }))
     refresh()
   }
@@ -140,7 +141,7 @@ const McpServers = () => {
                   {need.name} is not set
                 </span>
               ))}
-            <IconButton icon="trash" label={`Remove ${name}`} onClick={() => remove(name)} />
+            <IconButton icon="trash" label={`Delete ${name}`} onClick={() => remove(name)} />
           </li>
         ))}
       </ul>

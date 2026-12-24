@@ -47,7 +47,8 @@ const bridge = {
   confirmRemoveWorktrees: (
     worktrees: ReadonlyArray<RemovedWorktree>,
   ): Promise<{ readonly deleteBranches: boolean } | null> => ipcRenderer.invoke('confirm-remove-worktrees', worktrees),
-  confirmDeleteTemplate: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-delete-template', name),
+  confirmDeleteForGood: (what: 'template' | 'schedule' | 'MCP server', name: string): Promise<boolean> =>
+    ipcRenderer.invoke('confirm-delete-for-good', what, name),
   confirmRemoveAccount: (name: string): Promise<boolean> => ipcRenderer.invoke('confirm-remove-account', name),
   /** `untracked` files go to the Trash; the changes to others are gone for good. */
   confirmDiscard: (path: string, untracked: boolean): Promise<boolean> =>

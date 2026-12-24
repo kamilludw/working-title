@@ -199,7 +199,10 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
               <IconButton
                 icon="trash"
                 label={`Delete ${name}`}
-                onClick={() => void call((client) => client('DeleteSchedule', { id }))}
+                onClick={async () => {
+                  if (await window.bridge.confirmDeleteForGood('schedule', name))
+                    await call((client) => client('DeleteSchedule', { id }))
+                }}
               />
             </li>
           )

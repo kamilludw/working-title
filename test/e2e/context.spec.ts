@@ -32,7 +32,8 @@ test('edit what both agents know: instructions, MCP servers, skills and memory',
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   const servers = page.getByRole('region', { name: 'MCP servers' })
   await expect(servers).toContainText('NOT_SET_HERE is not set')
-  await servers.getByRole('button', { name: 'Remove github' }).click()
+  await hearthside.answer(0)
+  await servers.getByRole('button', { name: 'Delete github' }).click()
   await expect(servers).not.toContainText('github')
 
   await page.getByRole('button', { name: 'pdf' }).click()

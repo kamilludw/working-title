@@ -386,11 +386,11 @@ ipcMain.handle('confirm-remove-account', async (event, name: string) => {
   return response === 0
 })
 
-ipcMain.handle('confirm-delete-template', async (event, name: string) => {
+ipcMain.handle('confirm-delete-for-good', async (event, what: string, name: string) => {
   if (!isOurs(event) || !window) return false
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
-    message: `Delete the template “${name}”?`,
+    message: `Delete the ${what} “${name}”?`,
     detail: 'It can’t be brought back.',
     buttons: ['Delete', 'Cancel'],
     defaultId: 1,

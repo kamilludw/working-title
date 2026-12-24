@@ -192,5 +192,13 @@ describe('short paths', () => {
     ['Read /code/shop-old/a.ts', 'Read /code/shop-old/a.ts'],
     ['Read /backup/code/shop/a.ts', 'Read /backup/code/shop/a.ts'],
   ])('%s', (text, short) => assert.strictEqual(shorten('/code/shop', text), short))
+  it('starts with ~ in the home folder that the chat’s folder is in', () => {
+    const home = (text: string) => shorten('/Users/kim/code/shop', text)
+    assert.strictEqual(
+      home('Changed /Users/kim/.agents/a.md, /Users/kim/code/shop/b.ts'),
+      'Changed ~/.agents/a.md, b.ts',
+    )
+    assert.strictEqual(home('/Users/sam/a.md x/Users/kim/a.md'), '/Users/sam/a.md x/Users/kim/a.md')
+  })
   it('is the whole path without a folder', () => assert.strictEqual(shorten('', 'Read /a/b'), 'Read /a/b'))
 })

@@ -79,7 +79,8 @@ export const Templates = ({ projectId }: { readonly projectId: ProjectId | null 
   const [editing, setEditing] = useState<Template['id'] | 'new' | null>(null)
   const close = () => setEditing(null)
   const remove = async ({ id, name }: Template) =>
-    (await window.bridge.confirmDeleteTemplate(name)) && (await call((client) => client('DeleteTemplate', { id })))
+    (await window.bridge.confirmDeleteForGood('template', name)) &&
+    (await call((client) => client('DeleteTemplate', { id })))
   return (
     <>
       <ul>
