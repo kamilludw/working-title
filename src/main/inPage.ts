@@ -21,7 +21,8 @@ export type Told =
       /** Its choice or value has to be set. Clicking or typing would open a menu of the system. */
       readonly isPicker: boolean
     }
-  | { readonly _tag: 'Problem'; readonly why: string }
+  /** `quote` is what the page itself says there. */
+  | { readonly _tag: 'Problem'; readonly why: string; readonly quote?: string }
 
 interface World {
   /** The numbers that elements have. Theirs until the page goes, so that they are the same in every reading. */
@@ -180,12 +181,13 @@ export async function inPage(question: Question): Promise<Told> {
       }
       if (isBlock) newLine()
     }
-    walk(document.body, false)
+    // A picture that is a page of its own has no body.
+    walk(document.body ?? document.documentElement, false)
     newLine()
     return { _tag: 'Text', text: lines.join('\n'), last }
   }
 
-  const problem = (why: string): Told => ({ _tag: 'Problem', why })
+  const problem = (why: string) => ({ _tag: 'Problem', why }) as const
   const missing = problem('There is no such element any more. Read the page again.')
 
   /** The window's corner of the frame that an element is in. */
@@ -255,7 +257,8 @@ export async function inPage(question: Question): Promise<Told> {
         return { ...told, x: corner.x + area.x, y: corner.y + area.y, width, height }
       cover ??= top
     }
-    return problem(cover ? `Something else is over it: ${kindOf(cover)} “${nameOf(cover)}”.` : 'It can’t be seen now.')
+    if (!cover) return problem('It can’t be seen now.')
+    return { ...problem('Something else is over it.'), quote: `${kindOf(cover)} “${nameOf(cover)}”` }
   }
 
   const set = (ref: number, value: string): Told => {

@@ -10,7 +10,7 @@ import { Preferences } from '../Preferences.ts'
 import { Threads } from '../Threads.ts'
 import { AgentPreview } from './access.ts'
 import { startMcpServer, type ToolResult } from './mcpServer.ts'
-import { LISTED, makeTools, outdated, type Visitor } from './tools.ts'
+import { asData, LISTED, makeTools, outdated, type Visitor } from './tools.ts'
 
 type Tools = ReturnType<typeof makeTools>
 
@@ -52,7 +52,10 @@ class AgentPages extends Context.Service<
             }),
             Effect.ensuring(Effect.sync(() => waiting.delete(request))),
           )
-          if ('error' in result) return yield* new Rejected({ message: result.error })
+          if ('error' in result)
+            return yield* new Rejected({
+              message: result.notes.length === 0 ? result.error : `${result.error}\n${asData(result.notes)}`,
+            })
           yield* SubscriptionRef.update(at, (all) => new Map(all).set(threadId, result.answer.url))
           return result.answer
         }),
