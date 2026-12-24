@@ -206,6 +206,23 @@ test('see the worktrees of a project, and clean them up', async ({ hearthside })
   expect(existsSync(busy)).toBe(true)
 })
 
+test('keep a worktree that is still being made', async ({ hearthside }) => {
+  const { page } = hearthside
+  await openProject(hearthside)
+  const ready = join(hearthside.home, 'ready')
+  await page.getByLabel('Setup command').fill(`while [ ! -e '${ready}' ]; do sleep 0.1; done`)
+  await page.keyboard.press('Enter')
+  await page.getByRole('navigation').getByText('New chat', { exact: true }).click()
+  await createWorktree(hearthside, 'two')
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Setting up')
+  await openProject(hearthside)
+  const bin = page.getByRole('button', { name: 'Remove shop-two' })
+  await expect(bin).toBeDisabled()
+  await expect(bin).toHaveAttribute('title', 'Still being made')
+  writeFileSync(ready, '')
+  await expect(bin).toBeEnabled()
+})
+
 test('close the terminals of a worktree that is removed', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.git('worktree', 'add', '-q', '-b', 'two', '../shop-two')

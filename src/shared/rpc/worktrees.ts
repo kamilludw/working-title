@@ -16,7 +16,13 @@ export const Head = Schema.Union([
 export type Head = typeof Head.Type
 
 /** A worktree that is being made for a thread. */
-export const Making = Schema.Struct({ threadId: ThreadId, branch: Schema.String, step: Schema.String })
+export const Making = Schema.Struct({
+  threadId: ThreadId,
+  branch: Schema.String,
+  step: Schema.String,
+  /** Null until there is a folder. */
+  path: Schema.NullOr(Schema.String),
+})
 export type Making = typeof Making.Type
 
 export const Folders = Schema.Struct({

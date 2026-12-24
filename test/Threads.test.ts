@@ -1474,7 +1474,7 @@ describe('Threads', () => {
       yield* threads.interrupt(id)
       yield* Deferred.succeed(ready, undefined)
       yield* stateIs(threads, id, 'Idle')
-      yield* threads.prepareWorktree(id, new Rejected({ message: 'No such branch.' }))
+      yield* threads.prepareWorktree(id, () => new Rejected({ message: 'No such branch.' }))
       yield* Effect.flatMap(threads.isPreparing(id), (is) => (is ? Effect.fail('not yet') : Effect.void)).pipe(
         Effect.retry(Schedule.spaced('5 millis')),
         Effect.timeout('5 seconds'),
@@ -2066,8 +2066,8 @@ describe('Accounts', () => {
       const id = yield* newThread(threads, dir)
       const { id: projectId } = yield* threads.addProject(dir)
       const made = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }, Rejected>()
-      yield* threads.prepareWorktree(id, Deferred.await(made))
-      yield* Effect.flip(threads.prepareWorktree(id, Deferred.await(made)))
+      yield* threads.prepareWorktree(id, () => Deferred.await(made))
+      yield* Effect.flip(threads.prepareWorktree(id, () => Deferred.await(made)))
       yield* Effect.flip(threads.moveThread(id, null))
       yield* threads.queueMessage(id, { text: 'a', images: [] }, 'now')
       yield* Effect.sleep('50 millis')
@@ -2092,7 +2092,7 @@ describe('Accounts', () => {
       const first = yield* launch
       const id = yield* newThread(first.threads, dir)
       const started = yield* Deferred.make<void>()
-      yield* first.threads.prepareWorktree(id, Effect.andThen(Deferred.succeed(started, undefined), Effect.never))
+      yield* first.threads.prepareWorktree(id, () => Effect.andThen(Deferred.succeed(started, undefined), Effect.never))
       yield* Deferred.await(started)
       yield* first.quit
       const { threads } = yield* launch
@@ -2111,7 +2111,7 @@ describe('Accounts', () => {
       db.exec("CREATE TRIGGER broken BEFORE INSERT ON settings BEGIN SELECT RAISE(FAIL, 'full'); END")
       const made = yield* Deferred.make<void>()
       const worktree = { path: dir, base: null }
-      yield* threads.prepareWorktree(id, Effect.as(Deferred.succeed(made, undefined), { worktree, notices: [] }))
+      yield* threads.prepareWorktree(id, () => Effect.as(Deferred.succeed(made, undefined), { worktree, notices: [] }))
       yield* Deferred.await(made).pipe(Effect.timeout('5 seconds'))
       db.exec('DROP TRIGGER broken')
       db.close()
@@ -2125,12 +2125,14 @@ describe('Accounts', () => {
       const [cut, done] = [yield* newThread(first.threads, dir), yield* newThread(first.threads, dir)]
       const worktree = { path: join(dir, 'one'), base: null }
       mkdirSync(worktree.path)
-      yield* first.threads.prepareWorktree(done, Effect.succeed({ worktree, notices: [] }))
+      yield* first.threads.prepareWorktree(done, () => Effect.succeed({ worktree, notices: [] }))
       const moved = yield* newThread(first.threads, dir)
       yield* first.threads.moveThread(moved, worktree)
-      yield* first.threads.prepareWorktree(moved, Effect.never)
+      yield* first.threads.prepareWorktree(moved, () => Effect.never)
       const started = yield* Deferred.make<void>()
-      yield* first.threads.prepareWorktree(cut, Effect.andThen(Deferred.succeed(started, undefined), Effect.never))
+      yield* first.threads.prepareWorktree(cut, () =>
+        Effect.andThen(Deferred.succeed(started, undefined), Effect.never),
+      )
       yield* Deferred.await(started)
       yield* first.threads.queueMessage(cut, { text: 'a', images: [] }, 'afterTurn')
 
@@ -2157,7 +2159,7 @@ describe('Accounts', () => {
       const third = yield* launch
       assert.lengthOf(yield* noticesOf(third.threads, cut), 1)
       const again = yield* Deferred.make<void>()
-      yield* third.threads.prepareWorktree(cut, Effect.andThen(Deferred.succeed(again, undefined), Effect.never))
+      yield* third.threads.prepareWorktree(cut, () => Effect.andThen(Deferred.succeed(again, undefined), Effect.never))
       yield* Deferred.await(again)
       yield* third.quit
       assert.lengthOf(yield* noticesOf((yield* launch).threads, cut), 2)
@@ -2172,7 +2174,7 @@ describe('Accounts', () => {
         const { threads } = first
         const id = yield* newThread(threads, dir)
         const made = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }, Rejected>()
-        yield* threads.prepareWorktree(id, Deferred.await(made))
+        yield* threads.prepareWorktree(id, () => Deferred.await(made))
         yield* threads.queueMessage(id, { text: 'a', images: [] }, 'afterTurn')
         const sending = yield* Effect.forkChild(Effect.flip(threads.sendTurn(id, 'b')))
         yield* Effect.sleep('20 millis')
@@ -2215,7 +2217,7 @@ describe('Accounts', () => {
       const id = yield* newThread(threads, dir)
       const worktree = { path: dir, base: null }
       const made = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }>()
-      yield* threads.prepareWorktree(id, Deferred.await(made))
+      yield* threads.prepareWorktree(id, () => Deferred.await(made))
       const sending = yield* Effect.forkChild(Effect.flip(threads.sendTurn(id, 'a')))
       yield* Effect.sleep('20 millis')
       breaking(dir).fail('items')
@@ -2233,7 +2235,7 @@ describe('Accounts', () => {
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
       const made = yield* Deferred.make<never, Rejected>()
-      yield* threads.prepareWorktree(id, Deferred.await(made))
+      yield* threads.prepareWorktree(id, () => Deferred.await(made))
       const sending = yield* Effect.forkChild(Effect.flip(threads.sendTurn(id, 'a')))
       yield* Effect.sleep('20 millis')
       yield* Deferred.fail(made, new Rejected({ message: 'No room.' }))
@@ -2245,7 +2247,7 @@ describe('Accounts', () => {
       assert.deepStrictEqual(calls, [])
 
       const later = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }>()
-      yield* threads.prepareWorktree(id, Deferred.await(later))
+      yield* threads.prepareWorktree(id, () => Deferred.await(later))
       yield* threads.deleteThread(id)
       yield* Deferred.succeed(later, { worktree: { path: dir, base: null }, notices: ['x'] })
       yield* Effect.sleep('50 millis')

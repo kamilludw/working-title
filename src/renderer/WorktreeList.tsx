@@ -14,7 +14,7 @@ import { usePorts } from './Ports.tsx'
 import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
 import { branchPatternAtom } from './startAtoms.ts'
 import { openedAtom } from './ui.ts'
-import { branchOf, nameOf, setupAtom, statesAtom, worktreesAtom } from './worktrees.ts'
+import { branchOf, makingsAtom, nameOf, setupAtom, statesAtom, worktreesAtom } from './worktrees.ts'
 
 /** How many are shown at first. */
 const FEW = 10
@@ -84,6 +84,7 @@ export const WorktreeList = ({
   const result = useAtomValue(worktreesAtom(projectId))
   const refresh = useAtomRefresh(worktreesAtom(projectId))
   const inspected = useAtomValue(statesAtom(projectId))
+  const makings = useAtomValue(makingsAtom)
   const ports = usePorts(projectId)
   const call = useCall()
   const setOpened = useAtomSet(openedAtom)
@@ -104,11 +105,16 @@ export const WorktreeList = ({
   const states = AsyncResult.isSuccess(inspected) ? inspected.value : new Map<string, WorktreeState | null>()
   const looking = AsyncResult.isInitial(inspected) || inspected.waiting
   const chatsIn = (path: string) => threads.filter(({ worktree }) => (worktree?.path ?? project.path) === path)
-  const isBusy = (path: string) => chatsIn(path).some(({ state }) => isActive(state))
+  /** Why it can't go now, or null. */
+  const busyWith = (path: string) => {
+    if (makings?.some((making) => making.path === path)) return 'Still being made'
+    return chatsIn(path).some(({ state }) => isActive(state)) ? 'A chat is working here' : null
+  }
   /** Why it can't go without a second thought, or null. */
   const keptFor = ({ fixed, path }: ListedWorktree) => {
     if (fixed) return FIXED[fixed]
-    if (isBusy(path)) return 'A chat is working here'
+    const busy = busyWith(path)
+    if (busy) return busy
     const state = states.get(path)
     return state && isLossless(state.loss) ? null : 'Has work that is nowhere else'
   }
@@ -264,8 +270,8 @@ export const WorktreeList = ({
                     <IconButton
                       icon="trash"
                       label={`Remove ${name}`}
-                      title={fixed ? FIXED[fixed] : isBusy(path) ? 'A chat is working here' : undefined}
-                      disabled={fixed !== null || isBusy(path) || removing !== null}
+                      title={(fixed ? FIXED[fixed] : busyWith(path)) ?? undefined}
+                      disabled={fixed !== null || busyWith(path) !== null || removing !== null}
                       onClick={() => removeOne(worktree)}
                     />
                   </span>

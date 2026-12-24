@@ -125,27 +125,28 @@ export const worktreeHandlers = Effect.gen(function* () {
     after: Effect.Effect<unknown> = Effect.void,
   ) {
     const others = SubscriptionRef.update(making, (all) => all.filter((it) => it.threadId !== threadId))
-    const step = (step: string) =>
+    const step = (step: string, path: string | null = null) =>
       SubscriptionRef.update(making, (all) => [
         ...all.filter((it) => it.threadId !== threadId),
-        { threadId, branch, step },
+        { threadId, branch, step, path },
       ])
-    const make = Effect.gen(function* () {
+    const make = Effect.fnUntraced(function* (at: (path: string) => Effect.Effect<void>) {
       yield* step('Fetching')
       const { equip, notices, worktree } = yield* adding.withPermit(add(step('Checking out')))
+      yield* at(worktree.path)
       if (!equip) return { worktree, notices }
-      yield* step('Copying files')
+      yield* step('Copying files', worktree.path)
       const copied = yield* copyIncluded(cwd, worktree.path).pipe(
         Effect.as(null),
         Effect.catch(({ message }) => Effect.succeed(`Could not copy what .worktreeinclude lists. ${message}`)),
       )
-      yield* step('Setting up')
+      yield* step('Setting up', worktree.path)
       const setup = yield* setUp(projectId, worktree.path).pipe(
         Effect.catch(({ message }) => Effect.succeed(`The setup command failed. ${message}`)),
       )
       return { worktree, notices: [...notices, copied, setup].filter((text) => text !== null) }
     })
-    yield* threads.prepareWorktree(threadId, make.pipe(run, Effect.ensuring(Effect.andThen(others, after))))
+    yield* threads.prepareWorktree(threadId, (at) => make(at).pipe(run, Effect.ensuring(Effect.andThen(others, after))))
   })
 
   const heads = threads.workspace.pipe(

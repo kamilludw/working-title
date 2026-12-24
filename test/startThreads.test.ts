@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Layer, Option, Stream } from 'effect'
+import { Effect, Exit, Layer, Option, Schedule, Stream } from 'effect'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
@@ -149,6 +149,37 @@ describe('worktrees', () => {
       // A list of many asks only now and then.
       assert.isFalse(yield* isMerged(null))
       assert.isTrue(yield* isMerged(path))
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('stay while they are being set up, and can go after that', () =>
+    Effect.gen(function* () {
+      const { dir, shop, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const [begun, ready] = [join(dir, 'begun'), join(dir, 'ready')]
+      const command = `touch '${begun}'; while [ ! -e '${ready}' ]; do sleep 0.05; done`
+      yield* worktrees.SetSetup({ projectId, command })
+      const { id } = yield* threads.createThread(projectId)
+      yield* worktrees.CreateWorktree({ threadId: id, branch: 'two' })
+      yield* Effect.sync(() => existsSync(begun)).pipe(
+        Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }),
+        Effect.timeout('20 seconds'),
+      )
+      const path = `${shop}-two`
+      const losing = { files: 0, commits: 0, repositories: 0 }
+      const remove = worktrees.RemoveWorktree({ projectId, path, losing, deleteBranch: false })
+      const { making } = Option.getOrThrow(yield* Stream.runHead(worktrees.WatchFolders()))
+      assert.deepStrictEqual(making, [{ threadId: id, branch: 'two', step: 'Setting up', path }])
+      assert.strictEqual((yield* Effect.flip(remove)).message, 'This worktree is still being made.')
+      writeFileSync(ready, '')
+      assert.strictEqual((yield* until(id, ({ worktree }) => worktree !== null)).worktree?.path, path)
+      assert.isTrue(existsSync(path))
+      yield* until(id, ({ state }) => state._tag === 'Idle')
+      yield* Effect.flatMap(threads.isPreparing(id), (is) => (is ? Effect.fail('not yet') : Effect.void)).pipe(
+        Effect.eventually,
+      )
+      yield* remove
+      assert.isFalse(existsSync(path))
     }).pipe(Effect.scoped),
   )
 })

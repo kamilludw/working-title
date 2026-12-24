@@ -185,13 +185,18 @@ export class Threads extends Context.Service<
      * without one can go, or one that has lost its folder: that one starts a new conversation with a hand-over.
      */
     readonly moveThread: (id: ThreadId, worktree: Worktree | null) => Effect.Effect<void, Rejected>
-    /** Moves a thread without a conversation to a worktree that has yet to be made. Messages are queued until then. */
+    /**
+     * Moves a thread without a conversation to a worktree that has yet to be made. Messages are queued until then.
+     * `make` calls `at` once there is a folder, which nobody can remove from then on.
+     */
     readonly prepareWorktree: (
       id: ThreadId,
-      make: Effect.Effect<{ readonly worktree: Worktree; readonly notices: ReadonlyArray<string> }, Rejected>,
+      make: (
+        at: (path: string) => Effect.Effect<void>,
+      ) => Effect.Effect<{ readonly worktree: Worktree; readonly notices: ReadonlyArray<string> }, Rejected>,
     ) => Effect.Effect<void, Rejected>
     readonly isPreparing: (id: ThreadId) => Effect.Effect<boolean>
-    /** Stops the agents in a worktree and keeps them out during `remove`. Fails when one is working. */
+    /** Stops the agents in a worktree and keeps them out during `remove`. Fails when one is working, or the worktree isn’t ready. */
     readonly vacate: (worktree: string, remove: Effect.Effect<void, Rejected>) => Effect.Effect<void, Rejected>
     /** Something else that needs a worktree, or any other folder. It is interrupted before the worktree goes. */
     readonly workIn: <A, E>(path: string, work: Effect.Effect<A, E>) => Effect.Effect<A, E | Rejected>
@@ -295,8 +300,11 @@ export class Threads extends Context.Service<
       const touched = yield* PubSub.unbounded<ThreadId>()
       const finished = yield* PubSub.unbounded<Finished>()
       let lookedAt: ReadonlyArray<ThreadId> = []
-      /** Threads whose worktree is still being made. */
-      const preparing = new Map<ThreadId, Deferred.Deferred<void, Rejected>>()
+      /** Threads whose worktree is still being made. `path` is null until there is a folder. */
+      const preparing = new Map<
+        ThreadId,
+        { readonly ready: Deferred.Deferred<void, Rejected>; readonly path: string | null }
+      >()
       /** Worktrees that are being removed. */
       const leaving = new Set<string>()
       /** What `workIn` runs, and where. */
@@ -920,7 +928,7 @@ export class Threads extends Context.Service<
       const claimTurn = Effect.fnUntraced(function* (thread: Live) {
         const { id, projectId } = thread.row
         const folder = preparing.get(id)
-        if (folder) yield* Deferred.await(folder)
+        if (folder) yield* Deferred.await(folder.ready)
         yield* folderOf({ projectId, threadId: id })
         yield* accounts.find(thread.row.account)
         if (held.has(thread.row.account)) return yield* inSettings
@@ -1400,7 +1408,8 @@ export class Threads extends Context.Service<
           if (thread.row.providerThreadOf !== null || isActive(stateOf(id)))
             return yield* new Rejected({ message: 'This chat already works in a folder.' })
           const ready = yield* Deferred.make<void, Rejected>()
-          preparing.set(id, ready)
+          preparing.set(id, { ready, path: null })
+          const at = (path: string) => Effect.sync(() => preparing.set(id, { ready, path }))
           /** Saving a thread that was deleted meanwhile would bring it back. */
           const isThere = () => live.get(id) === thread
           /** It is shown even if it can't be saved, and that is no reason to stop here. */
@@ -1409,7 +1418,7 @@ export class Threads extends Context.Service<
               ? Effect.ignoreCause(addItem(thread, { _tag: 'Notice', text }, status), { log: 'Error' })
               : Effect.void
           yield* savePreparing.pipe(
-            Effect.andThen(make),
+            Effect.andThen(make(at)),
             Effect.flatMap(
               Effect.fnUntraced(function* ({ notices, worktree }) {
                 if (!isThere()) return
@@ -1446,6 +1455,8 @@ export class Threads extends Context.Service<
 
         vacate: Effect.fn('Threads.vacate')(function* (path, remove) {
           if (leaving.has(path)) return yield* beingRemoved
+          if ([...preparing.values()].some((folder) => folder.path === path))
+            return yield* new Rejected({ message: 'This worktree is still being made.' })
           const inside = SubscriptionRef.getUnsafe(workspace).threads.filter(({ worktree }) => worktree?.path === path)
           if (inside.some(({ state }) => isActive(state)))
             return yield* new Rejected({ message: 'A chat is still working in this worktree.' })

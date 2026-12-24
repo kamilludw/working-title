@@ -306,9 +306,8 @@ describe('FollowUps', () => {
         const { id: lucky } = yield* threads.createThread(projectId)
         const made = yield* Deferred.make<void>()
         const worktree = { path: dir, base: null }
-        yield* threads.prepareWorktree(id, Effect.as(Deferred.await(made), { worktree, notices: [] }))
-        yield* threads.prepareWorktree(
-          failing,
+        yield* threads.prepareWorktree(id, () => Effect.as(Deferred.await(made), { worktree, notices: [] }))
+        yield* threads.prepareWorktree(failing, () =>
           Effect.andThen(Deferred.await(made), new Rejected({ message: 'No room.' })),
         )
         for (const threadId of [id, failing, other])
@@ -327,11 +326,11 @@ describe('FollowUps', () => {
 
         // It got one the second time.
         const followUp = { threadId: lucky, text: 'and then?', at: at('2026-12-23T09:00') }
-        yield* threads.prepareWorktree(lucky, new Rejected({ message: 'No room.' }))
+        yield* threads.prepareWorktree(lucky, () => new Rejected({ message: 'No room.' }))
         yield* pass('1 minute')
         assert.match((yield* Effect.flip(followUps.save(followUp))).message, /no worktree/)
         const again = yield* Deferred.make<void>()
-        yield* threads.prepareWorktree(lucky, Effect.as(Deferred.await(again), { worktree, notices: [] }))
+        yield* threads.prepareWorktree(lucky, () => Effect.as(Deferred.await(again), { worktree, notices: [] }))
         yield* followUps.save(followUp)
         yield* Deferred.succeed(again, undefined)
         yield* pass('1 minute')
@@ -350,7 +349,7 @@ describe('FollowUps', () => {
         const [followUps, threads] = [yield* FollowUps, yield* Threads]
         const { id, projectId } = yield* chat(dir)
         const { id: other } = yield* threads.createThread(projectId)
-        yield* threads.prepareWorktree(id, new Rejected({ message: 'No room.' }))
+        yield* threads.prepareWorktree(id, () => new Rejected({ message: 'No room.' }))
         for (const threadId of [id, other])
           yield* followUps.save({ threadId, text: 'and now?', at: at('2026-12-23T08:10') })
         yield* pass('1 minute')
