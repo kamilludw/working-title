@@ -1,4 +1,4 @@
-import { Cause, Clock, Context, Effect, Layer, Option, Schedule, Schema, type Stream, SubscriptionRef } from 'effect'
+import { Cause, Clock, Context, Effect, Layer, Option, Schedule, Schema, Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp } from '../shared/followUp.ts'
@@ -51,7 +51,9 @@ export class FollowUps extends Context.Service<
 
       const send = Effect.fnUntraced(function* ({ text, threadId }: FollowUp) {
         const { permission, worktree } = yield* threads.findThread(threadId)
-        const items = (yield* threads.peek(threadId))?.items ?? []
+        // Opens the chat: since a start, nobody may have.
+        const first = Option.getOrUndefined(yield* Stream.runHead(threads.watch(threadId)))
+        const items = first?._tag === 'Snapshot' ? first.items : []
         // The worktree failed before the chat began. Without the user, nothing works in the project folder instead.
         const isNew = !items.some(({ content }) => content._tag === 'UserMessage')
         if (worktree === null && isNew && items.at(-1)?.status === 'failed')

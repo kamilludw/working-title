@@ -1,6 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -287,6 +288,39 @@ describe('FollowUps', () => {
         yield* followUps.save({ threadId: lucky, text: 'and then?', at: at('2026-12-23T09:00') })
         yield* TestClock.setTime(at('2026-12-23T09:01'))
         assert.deepStrictEqual(yield* said(lucky), ['(No room.)', 'and then?'])
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('don’t go to the project folder after a restart either', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      const [failed, crashed] = yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id, projectId } = yield* chat(dir)
+        const { id: other } = yield* threads.createThread(projectId)
+        yield* threads.prepareWorktree(id, new Rejected({ message: 'No room.' }))
+        for (const threadId of [id, other])
+          yield* followUps.save({ threadId, text: 'and now?', at: at('2026-12-23T08:10') })
+        yield* pass('1 minute')
+        return [id, other]
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+      if (!failed || !crashed) return assert.fail('no chats')
+      // As a crash would leave it.
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('preparing', ?)").run(
+        JSON.stringify([[crashed, null]]),
+      )
+      db.close()
+      yield* TestClock.setTime(at('2026-12-23T08:11'))
+      yield* Effect.gen(function* () {
+        yield* pass('1 minute')
+        const refused = '(This follow-up could not be sent. This chat has no worktree.\n\nand now?)'
+        assert.deepStrictEqual(yield* said(failed), ['(No room.)', refused])
+        const [why, ...rest] = yield* said(crashed)
+        assert.match(why ?? '', /before the worktree was ready/)
+        assert.deepStrictEqual(rest, [refused])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )
