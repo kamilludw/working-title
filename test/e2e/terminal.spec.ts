@@ -115,12 +115,14 @@ test('copy, paste, clear, links and sending to the chat', async ({ hearthside })
   const box = await output.boundingBox()
   if (!box) throw new Error('no output')
   const width = 7.22
-  const clickAt = async (column: number) => {
+  const clickAt = async (column: number, isLink = true) => {
     await page.mouse.move((box?.x ?? 0) + column * width, (box?.y ?? 0) + 8, { steps: 3 })
-    await page.waitForTimeout(400)
+    // Whether a path is a file is asked first.
+    if (isLink) await expect(page.locator('.xterm-cursor-pointer')).toBeVisible()
+    else await page.waitForTimeout(400)
     await page.mouse.click((box?.x ?? 0) + column * width, (box?.y ?? 0) + 8)
   }
-  await clickAt(20)
+  await clickAt(20, false)
   const files = page.getByRole('complementary', { name: 'Files' })
   await expect(files).toBeHidden()
   await clickAt(4)
