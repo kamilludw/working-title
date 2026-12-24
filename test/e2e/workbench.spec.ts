@@ -66,3 +66,18 @@ test('open a folder that was dropped on the app', async ({ hearthside }) => {
   await expect(title('other')).toBeVisible()
   await expect(hearthside.sidebar()).toContainText('other')
 })
+
+test('a panel that fills the window makes way for what is opened', async ({ hearthside }) => {
+  const { page } = hearthside
+  const chat = page.getByLabel('Message', { exact: true })
+  const fill = page.getByRole('button', { name: 'Fill the window' })
+  await hearthside.panel('Files')
+  await fill.click()
+  await expect(chat).toBeHidden()
+  await hearthside.sidebar().getByText('New thread', { exact: true }).click()
+  await expect(chat).toBeVisible()
+  await fill.click()
+  await expect(chat).toBeHidden()
+  await page.keyboard.press('Meta+n')
+  await expect(chat).toBeVisible()
+})

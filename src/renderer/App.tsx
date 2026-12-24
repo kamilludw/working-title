@@ -70,7 +70,7 @@ export const App = () => {
   const [error, setError] = useAtom(errorAtom)
   const place = useAtomValue(placeAtom)
   const [panel, setPanel] = useAtom(panelAtom)
-  const wide = useAtomValue(wideAtom)
+  const [wide, setWide] = useAtom(wideAtom)
   const terminal = useAtomValue(terminalAtom)
   const tall = useAtomValue(terminalTallAtom)
   const [sidebar, setSidebar] = useAtom(sidebarAtom)
@@ -101,6 +101,7 @@ export const App = () => {
     setSearching(false)
     setTicketing(false)
     setHelping(false)
+    setWide(false)
     setOpened(stop)
   }
   const openThread = (id: ThreadId | undefined) => id !== undefined && show(id)
@@ -139,8 +140,7 @@ export const App = () => {
       (projectId === null ? client('CreateScratchChat', undefined) : client('CreateThread', { projectId })).pipe(
         Effect.tap((created) =>
           Effect.sync(() => {
-            setSettings(null)
-            setOpened(created.id)
+            show(created.id)
           }),
         ),
       ),
@@ -270,8 +270,8 @@ export const App = () => {
             accounts={accounts}
             threads={threads}
             selected={opened}
-            onSelect={setOpened}
-            onSelectProject={setOpened}
+            onSelect={show}
+            onSelectProject={show}
             overview={{ selected: !thread && !project, onSelect: showOverview }}
             onOpenSettings={(account) => setSettings(account?.provider ?? 'codex')}
             onAddProject={addProject}
@@ -345,15 +345,7 @@ export const App = () => {
       {place && <PullRequestInbox place={place} onChoose={() => setSettings(null)} />}
       {settings === null && place && <TerminalCommands place={place} />}
       <BringIn onOpen={() => setSettings(null)} />
-      {palette && (
-        <CommandPalette
-          onOpen={(id) => {
-            setSettings(null)
-            setOpened(id)
-          }}
-          onClose={() => setPalette(false)}
-        />
-      )}
+      {palette && <CommandPalette onOpen={show} onClose={() => setPalette(false)} />}
       {toExport && <ExportChat thread={toExport} onClose={() => setExported(null)} />}
       {ticketing && anyProject && (
         <StartTickets
