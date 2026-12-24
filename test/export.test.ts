@@ -80,9 +80,12 @@ Thanks
     assert.include(text, '  ```diff\n  -1\n  +2\n  ```')
   })
   it('says so when what the app sent never reached the agent', () => {
-    const items = [item({ _tag: 'UserMessage', text: 'Look', by: 'followUp' }, 'failed')]
-    const text = toMarkdown({ title: 'x', items }, { full: false })
-    assert.include(text, 'The agent’s own follow-up did not reach it')
+    // Interrupted when the user stopped it before the agent had it.
+    for (const status of ['failed', 'interrupted'] as const) {
+      const items = [item({ _tag: 'UserMessage', text: 'Look', by: 'followUp' }, status)]
+      const text = toMarkdown({ title: 'x', items }, { full: false })
+      assert.include(text, 'The agent’s own follow-up did not reach it')
+    }
   })
   it('tells what the app sent and checked from what the user said', () => {
     const items = [

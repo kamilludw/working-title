@@ -302,8 +302,9 @@ const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> 
     lost: 'The agent’s own follow-up did not reach it',
   },
 }
-/** What became of it, by the status of its message. */
-export const errandLine = (by: Errand, status: ItemStatus) => ERRANDS[by][status === 'failed' ? 'lost' : 'sent']
+/** What became of it. Its message is `interrupted` when the user stopped it before the agent had it. */
+export const errandLine = (by: Errand, status: ItemStatus) =>
+  ERRANDS[by][status === 'failed' || status === 'interrupted' ? 'lost' : 'sent']
 
 export const ItemContent = Schema.Union([
   Schema.TaggedStruct('UserMessage', {
