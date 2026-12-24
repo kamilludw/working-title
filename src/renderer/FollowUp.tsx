@@ -7,6 +7,7 @@ import { followUpsAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { useFormDraft } from './formDraft.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { useIsOver } from './useIsOver.ts'
 import { useModal } from './useModal.ts'
 
 const FIELD = 'rounded border border-line bg-bg px-2 py-1'
@@ -81,18 +82,22 @@ export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; rea
 }
 
 /** What the chat gets later, above its message box. */
-export const FollowUpLine = ({ threadId }: { readonly threadId: ThreadId }) => {
+export const FollowUpLine = ({ active, threadId }: { readonly active: boolean; readonly threadId: ThreadId }) => {
   const followUp = useFollowUp(threadId)
   const change = useAtomSet(followingUpAtom)
   const call = useCall()
+  const isDue = useIsOver(followUp?.at ?? null)
   if (!followUp) return null
+  const moment = dayMomentOf(followUp.at)
   return (
     <section
       aria-label="Follow-up"
       className="mx-auto flex w-full max-w-3xl items-center gap-1 px-5 pb-2 text-xs text-muted"
     >
       <Icon name="history" />
-      <span className="shrink-0">{dayMomentOf(followUp.at)}</span>
+      <span className="shrink-0" title={moment}>
+        {isDue && active ? 'when this turn ends' : moment}
+      </span>
       <span className="min-w-0 flex-1 truncate px-1 text-text" title={followUp.text}>
         {followUp.text}
       </span>

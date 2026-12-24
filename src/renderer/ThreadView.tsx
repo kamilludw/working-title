@@ -321,7 +321,7 @@ export const ThreadView = ({
           <span className="text-xs text-muted">or say what to change</span>
         </div>
       )}
-      <FollowUpLine threadId={threadId} />
+      <FollowUpLine active={active} threadId={threadId} />
       <Composer
         input={input}
         thread={thread}

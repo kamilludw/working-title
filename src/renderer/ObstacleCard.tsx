@@ -1,10 +1,10 @@
 import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useState } from 'react'
 import { type Account, accountLabel, type Obstacle, type Settings, type Thread, UNSET } from '../shared/domain.ts'
 import { continuesAt, limitReached } from '../shared/limits.ts'
 import { limitName, momentOf } from './amounts.ts'
 import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
+import { useIsOver } from './useIsOver.ts'
 
 const BUTTON = 'rounded border border-line px-3 py-1 hover:bg-panel'
 
@@ -20,18 +20,6 @@ const SwitchButton = (props: { readonly account: Account; readonly label: string
       Continue with {props.label}
     </button>
   )
-}
-
-/** Whether a moment has come. */
-const useIsOver = (at: number | null) => {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    if (at === null || at <= now) return
-    // Not one long wait: that would be late after the computer slept.
-    const timer = setInterval(() => setNow(Date.now()), 5_000)
-    return () => clearInterval(timer)
-  }, [at, now])
-  return at !== null && at <= now
 }
 
 /** Why the last turn stopped, and the ways to go on. */

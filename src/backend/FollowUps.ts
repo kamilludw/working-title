@@ -11,6 +11,9 @@ const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSty
 /** Later than this its moment has passed, and an agent that starts by itself would be a surprise. */
 const LATE = 12 * 3_600_000
 
+/** A form has no seconds. */
+const isSameMinute = (a: number, b: number) => Math.floor(a / 60_000) === Math.floor(b / 60_000)
+
 /** Sending would drop a “Continue at …”, so that goes first. One that hasn’t gone a minute after its time won’t. */
 const isFree = ({ queue: [next], state }: Thread, now: number) =>
   !isActive(state) && (next?.at === undefined || next.at + 60_000 < now)
@@ -35,6 +38,9 @@ export class FollowUps extends Context.Service<
       const reload = Effect.flatMap(read, (rows) => SubscriptionRef.set(all, rows))
       const remove = (id: ThreadId) =>
         sql`DELETE FROM follow_ups WHERE threadId = ${id}`.pipe(Effect.orDie, Effect.andThen(reload))
+
+      /** Those that came due while the app ran but their chat was busy, with their moment. They are never too late. */
+      const waited = new Map<ThreadId, number>()
 
       const send = Effect.fnUntraced(function* ({ text, threadId }: FollowUp) {
         const items = (yield* threads.peek(threadId))?.items ?? []
@@ -64,13 +70,17 @@ export class FollowUps extends Context.Service<
           const { at, text, threadId } = followUp
           if (at > now) continue
           const thread = yield* threads.findThread(threadId)
-          if (!isFree(thread, now) || (yield* threads.isPreparing(threadId))) continue
+          const isLate = now - at > LATE && waited.get(threadId) !== at
+          if (!isFree(thread, now) || (yield* threads.isPreparing(threadId))) {
+            if (!isLate) waited.set(threadId, at)
+            continue
+          }
           // First, so that one that can't be sent doesn't try again every time.
           yield* remove(threadId)
           // Nobody looks in the archive.
           if (thread.archived) yield* threads.archive(threadId, false)
-          if (now - at > LATE) {
-            const why = `This follow-up was not sent, as the app wasn’t running at ${moment.format(at)}.`
+          if (isLate) {
+            const why = `This follow-up was not sent, as it was due more than 12 hours ago, at ${moment.format(at)}.`
             yield* threads.tell(threadId, `${why}\n\n${text}`)
             continue
           }
@@ -87,10 +97,14 @@ export class FollowUps extends Context.Service<
 
       return FollowUps.of({
         all: SubscriptionRef.changes(all),
-        save: Effect.fn('FollowUps.save')(function* (followUp) {
-          if (followUp.text.trim() === '') return yield* new Rejected({ message: 'Write a message first.' })
-          if (followUp.at <= (yield* Clock.currentTimeMillis))
+        save: Effect.fn('FollowUps.save')(function* (wanted) {
+          if (wanted.text.trim() === '') return yield* new Rejected({ message: 'Write a message first.' })
+          const current = SubscriptionRef.getUnsafe(all).find(({ threadId }) => threadId === wanted.threadId)
+          // One that waits for its chat can still be corrected.
+          const kept = current && isSameMinute(current.at, wanted.at) ? current.at : null
+          if (kept === null && wanted.at <= (yield* Clock.currentTimeMillis))
             return yield* new Rejected({ message: 'That moment has passed.' })
+          const followUp = { ...wanted, at: kept ?? wanted.at }
           yield* threads.findThread(followUp.threadId)
           yield* sql`INSERT INTO follow_ups ${sql.insert(followUp)}
             ON CONFLICT (threadId) DO UPDATE SET ${sql.update(followUp, ['threadId'])}`.pipe(Effect.orDie)

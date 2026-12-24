@@ -139,7 +139,10 @@ describe('FollowUps', () => {
         yield* TestClock.adjust('1 minute')
         assert.deepStrictEqual(yield* said(soon), ['just missed'])
         const [notice] = yield* said(late)
-        assert.match(notice ?? '', /^\(This follow-up was not sent, as the app wasn’t running .*\n\nlong ago\)$/s)
+        assert.match(
+          notice ?? '',
+          /^\(This follow-up was not sent, as it was due more than 12 hours ago, at .*\n\nlong ago\)$/s,
+        )
         const { archived, unread } = yield* (yield* Threads).findThread(late)
         assert.isFalse(archived)
         assert.isNumber(unread)
@@ -240,6 +243,31 @@ describe('FollowUps', () => {
           '(This follow-up could not be sent. This chat has no worktree.\n\nand now?)',
         ])
         assert.deepStrictEqual(yield* waiting, [])
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('go however late to a chat that was busy all the while, and can be corrected meanwhile', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id } = yield* chat(dir)
+        yield* threads.sendTurn(id, 'wait')
+        const followUp = { threadId: id, text: 'and now?', at: at('2026-12-23T18:00:20') }
+        yield* followUps.save(followUp)
+        yield* TestClock.setTime(at('2026-12-23T18:01'))
+        // The form has no seconds.
+        yield* followUps.save({ ...followUp, text: 'and then?', at: at('2026-12-23T18:00') })
+        const refused = yield* Effect.flip(followUps.save({ ...followUp, at: at('2026-12-23T17:59') }))
+        assert.match(refused.message, /passed/)
+        yield* TestClock.adjust('14 hours')
+        assert.deepStrictEqual(yield* waiting, ['and then?'])
+        yield* threads.interrupt(id)
+        yield* until(id, 'Idle')
+        yield* TestClock.adjust('1 minute')
+        assert.deepStrictEqual(yield* said(id), ['wait', 'and then?'])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )
