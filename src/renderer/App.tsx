@@ -175,7 +175,7 @@ export const App = () => {
 
   const isSettings = settings !== null
   // What had the focus may have been closed.
-  useEffect(() => keepFocus(isSettings ? 'nav' : 'main'), [isSettings, panel, sidebar])
+  useEffect(() => keepFocus(isSettings ? 'nav' : 'main'), [isSettings, panel, sidebar, terminal])
 
   useLostRows()
   const shortcuts = useShortcuts()

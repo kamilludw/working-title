@@ -5,13 +5,14 @@ import { focusRow, rowsIn } from './arrows.ts'
 const areas = () => [...document.querySelectorAll<HTMLElement>('[data-area]')].filter((area) => area.checkVisibility())
 
 const FOCUSABLE = 'button:enabled, input:enabled, textarea:enabled, select:enabled, a[href], [tabindex="0"]'
-/** Where one begins: what says so, the terminal's own field, what is selected in a list, its first row, or an editor. */
+/** Where one begins: what says so, the terminal's own field, what is open in a list, its first row, an editor, a tab. */
 const STARTS = [
   '[data-start]',
   '.xterm-helper-textarea',
   '[aria-current=true]',
   '[data-main]',
   '.cm-content',
+  '[aria-selected=true]',
   FOCUSABLE,
 ]
 
@@ -45,7 +46,7 @@ export const goToArea = (step: 1 | -1) => {
 }
 
 /** Puts the focus back when what had it is gone: to `which` part, where there is one. */
-export const keepFocus = (which: 'nav' | 'main') => {
+export const keepFocus = (which: 'nav' | 'main' | 'aside') => {
   if (document.activeElement !== document.body || document.querySelector('dialog[open]')) return
   const area = areas().find((one) => one.matches(which)) ?? areas()[0]
   if (area) startOf(area)?.focus()

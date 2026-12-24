@@ -467,9 +467,9 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
         <textarea
           aria-label="Commit message"
           placeholder={writing ? 'Writing…' : 'Commit message'}
-          disabled={busy}
-          readOnly={writing}
-          className="field-sizing-content max-h-40 min-h-8.5 min-w-0 flex-1 resize-none bg-transparent py-1.5 pl-3 outline-none read-only:text-muted disabled:opacity-60"
+          // Not disabled, which would lose the focus.
+          readOnly={busy || writing}
+          className="field-sizing-content max-h-40 min-h-8.5 min-w-0 flex-1 resize-none bg-transparent py-1.5 pl-3 outline-none read-only:text-muted"
           value={message}
           onChange={(event) => setMessage(event.target.value)}
           onKeyDown={(event) => {

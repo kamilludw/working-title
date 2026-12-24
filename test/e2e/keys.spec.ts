@@ -176,9 +176,19 @@ test('go through the window without a mouse', async ({ hearthside }) => {
   await page.keyboard.press('ArrowDown')
   await expect(changes.locator(':focus')).toHaveAccessibleName(/\.ts/)
 
+  // Nor does a commit.
+  await changes.getByLabel('Commit message').fill('More')
+  await page.keyboard.press('Meta+Enter')
+  await expect(changes.getByLabel('Commit message')).toHaveValue('')
+  await expect(changes.getByLabel('Commit message')).toBeFocused()
+
   // What is closed gives the focus back.
   await page.keyboard.press('Meta+Shift+g')
   await expect(changes).toBeHidden()
+  await expect(message).toBeFocused()
+  await page.keyboard.press('Meta+j')
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+  await page.keyboard.press('Meta+j')
   await expect(message).toBeFocused()
   await page.keyboard.press('Meta+,')
   await expect(page.getByRole('navigation', { name: 'Settings' }).locator(':focus')).toHaveText('OpenAI')
@@ -220,6 +230,8 @@ test('open the menu of a file and make a new one with the keyboard', async ({ he
   await expect(editor).not.toBeFocused()
   await page.keyboard.press('Shift+F6')
   await expect(editor).toBeFocused()
+  await page.keyboard.press('Meta+Alt+w')
+  await expect(tree).toBeFocused()
 })
 
 test('every control has a name for screen readers', async ({ hearthside }) => {

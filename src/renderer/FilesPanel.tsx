@@ -1,6 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
+import { keepFocus } from './areas.ts'
 import { walkTabs } from './arrows.ts'
 import { scopeAtom } from './changes.ts'
 import { MatchList, SearchBox, SearchResults, walkResults } from './files/FileSearch.tsx'
@@ -266,6 +267,8 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const replacing = useAtomValue(replacingAtom)
   const buffers = useBuffers(place)
   const [found, setFound] = useAtom(foundAtom(folder))
+  // A closed file may have had the focus.
+  useEffect(() => keepFocus('aside'), [shown])
   // Whoever types a search wants to see that.
   useEffect(() => setFound(null), [query, setFound])
   return (
