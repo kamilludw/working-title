@@ -7,7 +7,16 @@ import { Effect, Layer } from 'effect'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { type DraftRequest, Drivers, type Home } from '../src/backend/Driver.ts'
 import { draftHandlers } from '../src/backend/draft/handlers.ts'
-import { cheapest, clean, isTelling, rulesIn, shorten, splitTitle } from '../src/backend/draft/prompt.ts'
+import {
+  cheapest,
+  clean,
+  isTelling,
+  newLinesIn,
+  quickest,
+  rulesIn,
+  shorten,
+  splitTitle,
+} from '../src/backend/draft/prompt.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
@@ -32,6 +41,13 @@ describe('the model for a draft', () => {
     assert.deepStrictEqual(cheapest('claude', claude, { ...UNSET, model: 'opus' }), { ...UNSET, model: 'haiku' })
     const codex = catalog(model('gpt-6-sol'), model('gpt-6-luna', ['low', 'high']), model('gpt-5.6-luna'))
     assert.deepStrictEqual(cheapest('codex', codex, UNSET), { ...UNSET, model: 'gpt-6-luna', effort: 'low' })
+  })
+  it('is the chat’s own for code, with the least effort', () => {
+    const codex = catalog(model('sol', ['low', 'high']), model('luna'))
+    assert.deepStrictEqual(quickest(codex, { ...UNSET, model: 'gone', effort: 'high' }), {
+      ...{ ...UNSET, model: 'sol', effort: 'low' },
+    })
+    assert.strictEqual(quickest(codex, { ...UNSET, model: 'luna' }).model, 'luna')
   })
   it('is that of the chat when none is small, and always on this computer', () => {
     const codex = catalog(model('one', ['low']), model('two', ['low', 'high']))
@@ -241,5 +257,35 @@ describe('a pull request', () => {
       assert.deepStrictEqual(yield* ask('main'), { title: 'SHOP-9: More', body: '## Why\nChristmas' })
       for (const part of ['## Why', 'Because of Christmas', '+two', 'be nice', 'Open the shop (#1)'])
         assert.include(asked[0]?.text, part)
+    }))
+})
+
+describe('code', () => {
+  it('is taken out of the answer with its indentation', () => {
+    assert.strictEqual(newLinesIn('<new>\n  a\n\n  b\n</new>'), '  a\n\n  b')
+    assert.strictEqual(newLinesIn('Here:\n<new>\n</new>\n'), '')
+    assert.isNull(newLinesIn('There is nothing to do.'))
+  })
+  test('is written by the project’s rules, and never in a file with secrets', ({
+    answer,
+    asked,
+    draft,
+    place,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      write('AGENTS.md', 'Use tabs.')
+      write('CLAUDE.md', 'Use tabs.')
+      const ask = (path: string, lines = 'const a = 1') =>
+        draft.EditCode({ place, path, wish: 'make it two', before: 'top\n', lines, after: '\nbottom' })
+      answer.text = '<new>\n\tconst a = 2\n</new>'
+      assert.strictEqual(yield* ask('a.ts'), '\tconst a = 2')
+      assert.strictEqual(asked[0]?.instructions.split('Use tabs.').length, 2)
+      for (const part of ['make it two', 'top', 'const a = 1', 'bottom']) assert.include(asked[0]?.text, part)
+      answer.text = 'That is impossible.'
+      assert.strictEqual((yield* Effect.flip(ask('a.ts'))).message, 'That is impossible.')
+      assert.include((yield* Effect.flip(ask('.env'))).message, 'secrets')
+      assert.include((yield* Effect.flip(ask('a.ts', 'x'.repeat(50_000)))).message, 'too many')
+      assert.strictEqual(asked.length, 2)
     }))
 })

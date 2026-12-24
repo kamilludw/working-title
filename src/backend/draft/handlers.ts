@@ -5,8 +5,8 @@ import { DraftRpc } from '../../shared/rpc/draft.ts'
 import type { Exec } from '../Exec.ts'
 import { findRoot, readStatus } from '../git/changes.ts'
 import { Threads } from '../Threads.ts'
-import { readBranchChange, readCommit, readConventions, readTemplate } from './material.ts'
-import { commitRequest, pullRequestRequest, splitTitle } from './prompt.ts'
+import { readBranchChange, readCommit, readConventions, readRules, readTemplate } from './material.ts'
+import { commitRequest, editRequest, newLinesIn, pullRequestRequest, refusalOf, splitTitle } from './prompt.ts'
 import { makeWriter } from './write.ts'
 
 /** Asks the agent of the chat for texts, apart from the chat itself. */
@@ -38,5 +38,12 @@ export const draftHandlers = Effect.gen(function* () {
         const template = yield* readTemplate(root)
         return splitTitle(yield* write(place, pullRequestRequest(conventions, change, { commits, hint, template })))
       }).pipe(Effect.provideContext(services)),
+    EditCode: Effect.fnUntraced(function* ({ place, ...edit }) {
+      const refusal = refusalOf(edit)
+      if (refusal !== null) return yield* new Rejected({ message: refusal })
+      const rules = yield* readRules(yield* threads.folderOf(place))
+      const answer = yield* write(place, editRequest(edit, rules), 'own')
+      return newLinesIn(answer) ?? (yield* new Rejected({ message: answer.slice(0, 300) }))
+    }),
   })
 })

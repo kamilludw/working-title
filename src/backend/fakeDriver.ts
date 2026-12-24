@@ -98,6 +98,10 @@ const driver = (provider: Provider): ProviderDriver => ({
     if (instructions.startsWith('You name')) return Effect.succeed(/name it (.+)/.exec(text)?.[1] ?? '')
     if (text.includes('crash')) return new ProviderError({ message: 'The fake agent crashed.' })
     if (text.includes('wait')) return Effect.never
+    if (instructions.startsWith('You change a few lines'))
+      return Effect.succeed(
+        text.includes('impossible') ? 'There is nothing to do.' : `<new>\n  // Written by ${settings.model}.\n</new>`,
+      )
     return Effect.succeed(`Say what changed\n\nWritten by ${settings.model}.`)
   },
   usage: (home) => {
@@ -196,10 +200,11 @@ const driver = (provider: Provider): ProviderDriver => ({
                   failure: { reason: 'API Error: 529 Overloaded.', obstacle: { _tag: 'Busy' } },
                 })
               case 'delegate': {
+                const own = id('subagent')
                 const at = (status: Item['status'], steps: ReadonlyArray<string>, result = ''): ProviderEvent => ({
                   _tag: 'ItemUpdated',
                   item: {
-                    id: id('subagent'),
+                    id: own,
                     status,
                     content: { _tag: 'Subagent', name: 'Count the files', prompt: 'How many?', steps, result },
                   },

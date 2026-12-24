@@ -1,8 +1,11 @@
 import { lstat, readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Commit } from '../../shared/rpc/git.ts'
 import { ticketIn } from '../../shared/ticket.ts'
+import { foldersUpwards } from '../claude/skills.ts'
 import { isBinary, MAX_FILE_SIZE, parseDiff, readStatus } from '../git/changes.ts'
 import { fileIn } from '../git/diff.ts'
 import { git, tryGit } from '../git/git.ts'
@@ -26,6 +29,20 @@ const textOf = Effect.fnUntraced(function* (root: string, path: string) {
     }
   })
 })
+
+/** What the user and the project tell every agent, the most general first. */
+export const readRules = (folder: string) =>
+  Effect.promise(async () => {
+    const paths = [
+      join(homedir(), '.agents/AGENTS.md'),
+      ...foldersUpwards(folder)
+        .reverse()
+        .flatMap((dir) => ['AGENTS.md', 'CLAUDE.md'].map((name) => join(dir, name))),
+    ]
+    const texts = await Promise.all(paths.map((path) => readFile(path, 'utf8').catch(() => '')))
+    // Often one is a link to the other.
+    return [...new Set(texts.map((text) => text.trim()).filter(Boolean))].join('\n\n')
+  })
 
 /** The tracked files that match, whatever capitals they have. */
 const tracked = (root: string, patterns: ReadonlyArray<string>) =>

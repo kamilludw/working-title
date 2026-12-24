@@ -18,4 +18,17 @@ export const DraftRpc = RpcGroup.make(
     success: Schema.Struct({ title: Schema.String, body: Schema.String }),
     error: Rejected,
   }),
+  /** New lines instead of `lines`, as `wish` says. The text comes from the editor, as it may not be saved. */
+  Rpc.make('EditCode', {
+    payload: {
+      place: Place,
+      path: Schema.String,
+      wish: Schema.String,
+      before: Schema.String,
+      lines: Schema.String,
+      after: Schema.String,
+    },
+    success: Schema.String,
+    error: Rejected,
+  }),
 )

@@ -1,0 +1,52 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test } from './harness.ts'
+
+test('an agent changes the lines of the cursor, and the user keeps or undoes that', async ({ hearthside }) => {
+  const { page } = hearthside
+  const before = 'const one = 1\nconst two = 2\nconst three = 3\n'
+  hearthside.write('cart.ts', before)
+  await hearthside.panel('Files')
+  const panel = page.getByRole('complementary', { name: 'Files' })
+  await panel.getByRole('button', { name: 'Fill the window' }).click()
+  await panel.getByRole('treeitem', { name: 'cart.ts', exact: true }).click()
+  const editor = panel.locator('.cm-content')
+  await editor.getByText('two').click()
+
+  await page.keyboard.press('Meta+i')
+  const wish = panel.getByLabel('What to change')
+  await expect(wish).toBeFocused()
+  await expect(panel.locator('.cm-here')).toHaveText('const two = 2')
+  await page.keyboard.type('say who did it')
+  await page.keyboard.press('Enter')
+  await expect(editor).toContainText('// Written by')
+  await expect(panel.locator('.cm-hereBefore')).toHaveText('const two = 2')
+  await expect(editor).toContainText('const three = 3')
+  await expect(wish).toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(wish).toHaveCount(0)
+  await expect(editor).not.toContainText('// Written by')
+  await expect(editor).toBeFocused()
+
+  // What can't be done says why, and changes nothing. It can be stopped.
+  await page.keyboard.press('Meta+i')
+  await page.keyboard.type('impossible')
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('alert')).toHaveText('There is nothing to do.')
+  await wish.fill('wait for it')
+  await page.keyboard.press('Enter')
+  await panel.getByRole('button', { name: 'Stop writing' }).click()
+  await expect(wish).toBeEditable()
+
+  await wish.fill('again')
+  await page.keyboard.press('Enter')
+  await panel.getByRole('button', { name: 'Keep' }).click()
+  await expect(panel.locator('.cm-hereBefore')).toHaveCount(0)
+  await expect(editor).toContainText('// Written by')
+  // Nothing is saved before the user does that.
+  const read = () => readFileSync(join(hearthside.project, 'cart.ts'), 'utf8')
+  expect(read()).toBe(before)
+  await page.keyboard.press('Meta+s')
+  await expect.poll(read).toMatch(/^const one = 1\n {2}\/\/ Written by .+\nconst three = 3\n$/)
+})

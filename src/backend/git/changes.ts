@@ -169,19 +169,12 @@ export const readCommitted = Effect.fnUntraced(function* (
   return { comparison, files: listed, unlisted: files.length - listed.length } satisfies ChangedGroup
 })
 
-/** The state of the repo at `folder`. `base` is what the user's branch is meant for, if anybody said. */
-export const readChanges = Effect.fnUntraced(function* (
-  folder: string,
-  base: string | null,
-  scope: 'uncommitted' | 'branch',
-) {
+const readOnce = Effect.fnUntraced(function* (folder: string, base: string | null, scope: 'uncommitted' | 'branch') {
   const at = yield* findRoot(folder)
-  if (at === null) return { _tag: 'NoRepository' } satisfies Changes
+  if (at === null) return { changes: { _tag: 'NoRepository' } satisfies Changes, settled: true }
   const { prefix, root } = at
   const [status, compared] = yield* Effect.all([readStatus(root), findBase(root, base)], { concurrency: 'unbounded' })
   const { branch, commit, conflicted, untracked, upstream } = status
-  // Of that very commit: there may be another by now.
-  const message = commit === null ? '' : (yield* git(['log', '-1', '--format=%B', commit], { cwd: root })).trim()
   const stopped = yield* readStopped(root, status)
 
   const conflicts = new Set(conflicted)
@@ -217,9 +210,24 @@ export const readChanges = Effect.fnUntraced(function* (
         ? [{ _tag: 'SinceBase', commit: compared.commit }]
         : []
   const groups = yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })
+  // Last, as it also tells whether all of this is about one commit.
+  const [head = '', ...message] =
+    commit === null
+      ? []
+      : (yield* git(['log', '-1', '--no-show-signature', '--format=%H%n%B'], { cwd: root })).split('\n')
   return {
-    ...{ _tag: 'Repository', branch, commit, message, upstream, stopped, prefix },
-    base: compared?.distance ?? null,
-    groups: groups.filter(({ files }) => files.length > 0),
-  } satisfies Changes
+    changes: {
+      ...{ _tag: 'Repository', branch, commit, message: message.join('\n').trim(), upstream, stopped, prefix },
+      base: compared?.distance ?? null,
+      groups: groups.filter(({ files }) => files.length > 0),
+    } satisfies Changes,
+    settled: commit === null || head === commit,
+  }
+})
+
+/** The state of the repo at `folder`. `base` is what the user's branch is meant for, if anybody said. */
+export const readChanges = Effect.fnUntraced(function* (...asked: Parameters<typeof readOnce>) {
+  const first = yield* readOnce(...asked)
+  // Somebody committed meanwhile. Only once more: a rebase goes on for long, and is heard of again when it is done.
+  return first.settled ? first.changes : (yield* readOnce(...asked)).changes
 })

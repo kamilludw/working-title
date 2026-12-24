@@ -13,6 +13,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { opensOutside } from '../../shared/rpc/files.ts'
@@ -35,6 +36,8 @@ import { type Blaming, commitAt, withBlame } from './blame.ts'
 import { baseOf, textOf, withHelp, withLanguage, withWrap } from './buffer.ts'
 import { Compared } from './Compared.tsx'
 import { stepChange, toggleChange, withCommitted } from './changeMarks.ts'
+import { EditBar } from './EditBar.tsx'
+import { begin, editHere, end, type Here } from './editHere.ts'
 import { LinkBase } from './FileLink.tsx'
 import { ActiveHalf, useHalfCommands } from './half.ts'
 import { headingsIn, isMarkdown } from './headings.ts'
@@ -62,6 +65,7 @@ const COMMANDS = declareCommands('Files', {
   'previous-change': { title: 'Previous change', keys: '⇧⌥F5' },
   // Not ⌥Z, which types a letter on some keyboards.
   'wrap-lines': { title: 'Word wrap', keys: '⌘⌥Z' },
+  'edit-here': { title: 'Change with the agent', keys: '⌘I' },
   'run-file-tests': { title: 'Run this file’s tests', keys: '⌘⌥T' },
 })
 
@@ -92,6 +96,8 @@ const CodeEditor = (props: {
   const setError = useAtomSet(errorAtom)
   const [wraps, setWraps] = useAtom(wrapAtom)
   const kind = kindOfText(path)
+  const [here, setHere] = useState<Here | null>(null)
+  const wishBox = useRef<HTMLInputElement>(null)
 
   useLayoutEffect(() => {
     if (!parent.current || !first.current) return
@@ -105,7 +111,9 @@ const CodeEditor = (props: {
     own.current = view
     // What was known before may be about another text by now.
     const help = languageHelp(file, { showProse, goToDefinition: onDefinition })
-    view.dispatch(withHelp([oneHistory(file), help, testGutter(path, runTests)]))
+    view.dispatch(withHelp([oneHistory(file), help, testGutter(path, runTests), editHere(setHere)]))
+    view.dispatch(end)
+    setHere(null)
     view.dispatch(setDiagnostics(view.state, []))
     openDocuments.get(file)?.shown()
     void loadLanguage(file).then(
@@ -143,6 +151,14 @@ const CodeEditor = (props: {
     { ...COMMANDS['next-change'], run: inView((view) => stepChange(view, 1)) },
     { ...COMMANDS['previous-change'], run: inView((view) => stepChange(view, -1)) },
     { id: 'show-change', title: 'Show what this line was before', run: inView(toggleChange) },
+    {
+      ...COMMANDS['edit-here'],
+      run: inView((view) => {
+        // While it is read-only, the agent works on the lines that are marked.
+        if (!wishBox.current?.readOnly) view.dispatch(begin(view.state))
+        wishBox.current?.focus()
+      }),
+    },
     { ...COMMANDS['wrap-lines'], run: () => setWraps({ ...wraps, [kind]: !wraps[kind] }) },
     ...(isTestFile(path)
       ? [
@@ -163,6 +179,7 @@ const CodeEditor = (props: {
   return (
     <>
       <div ref={parent} className="min-h-0 flex-1" />
+      {here && <EditBar input={wishBox} own={own} place={place} path={path} here={here} />}
       {prose}
     </>
   )
