@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Context, Effect, Exit, Fiber, Layer, Queue, Schedule, Scope, Stream } from 'effect'
@@ -25,7 +25,7 @@ import { Drivers } from '../src/backend/Driver.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
 import { Memory } from '../src/backend/Memory.ts'
-import { load, memoryKey } from '../src/backend/SharedContext.ts'
+import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
 import { soon } from './soon.ts'
 
 let dir: string
@@ -293,6 +293,59 @@ describe('~/.agents', () => {
       assert.include(error.message, 'mcp.json is not valid')
       assert.notInclude(error.message, 'hunter2')
     }).pipe(Effect.provide(NodeServices.layer)),
+  )
+})
+
+describe('the folder that a memory is named after', () => {
+  const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+    execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    }).trim()
+  const repo = (path: string) => {
+    git(dir, 'init', '-q', path)
+    git(join(dir, path), 'commit', '-q', '--no-gpg-sign', '--allow-empty', '-m', 'x')
+    return join(dir, path)
+  }
+
+  it.live('is what git says, for every kind of checkout', () =>
+    Effect.gen(function* () {
+      const [app, lib] = [repo('app'), repo('lib')]
+      mkdirSync(join(app, 'src/deep'), { recursive: true })
+      git(app, 'submodule', '--quiet', 'add', lib, 'packages/lib')
+      git(app, 'worktree', 'add', '-q', '../app-wt')
+      git(join(app, 'packages/lib'), 'worktree', 'add', '-q', join(dir, 'lib-wt'))
+      git(dir, 'clone', '-q', '--bare', 'lib', 'bare.git')
+      git(join(dir, 'bare.git'), 'worktree', 'add', '-q', '../bare-wt')
+      for (const path of ['app', 'app/src/deep', 'app-wt', 'app/packages/lib', 'lib-wt', 'bare.git', 'bare-wt']) {
+        const common = git(join(dir, path), 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        const root = basename(common) === '.git' ? dirname(common) : common
+        assert.strictEqual(yield* repoRoot(join(dir, path)), root, path)
+      }
+      assert.strictEqual(yield* repoRoot(dir), dir)
+    }),
+  )
+
+  it.live('stays the same while git is slow, and when the main folder of a worktree is gone', () =>
+    Effect.gen(function* () {
+      const app = repo('app')
+      git(app, 'worktree', 'add', '-q', '../app-wt')
+      const path = process.env.PATH
+      mkdirSync(join(dir, 'bin'))
+      script('bin/git', 'exit 1')
+      process.env.PATH = `${join(dir, 'bin')}:${path}`
+      const root = yield* repoRoot(join(dir, 'app-wt')).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            process.env.PATH = path
+          }),
+        ),
+      )
+      assert.strictEqual(root, app)
+      rmSync(app, { recursive: true })
+      assert.strictEqual(yield* repoRoot(join(dir, 'app-wt')), app)
+    }),
   )
 })
 

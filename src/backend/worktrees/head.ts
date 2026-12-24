@@ -9,6 +9,16 @@ export const gitDirOf = async (folder: string) => {
   return resolve(folder, (await readFile(path, 'utf8')).replace(/^gitdir: /, '').trim())
 }
 
+/** For a file that may be missing. Not for one that can't be read just now. */
+export const notThere = (error: NodeJS.ErrnoException) => {
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+  throw error
+}
+
+/** The folder that the state at `gitDir` shares with other worktrees, null when it shares nothing. */
+export const sharedGitDir = (gitDir: string) =>
+  readFile(join(gitDir, 'commondir'), 'utf8').then((path) => resolve(gitDir, path.trim()), notThere)
+
 /** In git's own folder for a worktree, so it goes with that, and no commit can bring or remove it. */
 const FORK_MARK = 'hearthside-fork'
 /** Remembers that a worktree has a stranger's code. Not in the main checkout, which is the user's whatever is in it now. */

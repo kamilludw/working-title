@@ -2,6 +2,7 @@ import { type FSWatcher, watch } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { Context, Effect, Layer, PubSub, RcMap, Stream } from 'effect'
+import { sharedGitDir } from './worktrees/head.ts'
 
 /** How long it must be quiet before subscribers hear about it, and how long they wait at most, in milliseconds. */
 const QUIET = 150
@@ -29,13 +30,6 @@ const outerGitDir = async (folder: string) => {
   }
 }
 
-/** The folder that the state at `gitDir` shares with other worktrees, null when it shares nothing. */
-const sharedGitDir = (gitDir: string) =>
-  readFile(join(gitDir, 'commondir'), 'utf8').then(
-    (path) => resolve(gitDir, path.trim()),
-    () => null,
-  )
-
 /** Tells when something in a folder changed: its files, or its commit, branch or staged files. */
 export class Watch extends Context.Service<
   Watch,
@@ -51,7 +45,7 @@ export class Watch extends Context.Service<
         lookup: Effect.fnUntraced(function* (folder: string) {
           const changed = yield* PubSub.sliding<void>(1)
           const outer = yield* Effect.promise(() => outerGitDir(folder))
-          const shared = outer && (yield* Effect.promise(() => sharedGitDir(outer)))
+          const shared = outer && (yield* Effect.promise(() => sharedGitDir(outer).catch(() => null)))
           yield* Effect.acquireRelease(
             Effect.sync(() => {
               let timer: NodeJS.Timeout | undefined

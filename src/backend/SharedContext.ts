@@ -4,8 +4,8 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Effect, Schema } from 'effect'
-import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { ProviderError } from './Driver.ts'
+import { gitDirOf, notThere, sharedGitDir } from './worktrees/head.ts'
 
 const McpServer = Schema.Union([
   Schema.Struct({
@@ -69,27 +69,29 @@ const createIfMissing = (file: string, text: string) =>
     if (error.code !== 'EEXIST') throw error
   })
 
-/** The main checkout, also from a worktree. */
-export const repoRoot = Effect.fnUntraced(function* (cwd: string) {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const gitDir = yield* spawner
-    .string(
-      ChildProcess.make('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-        cwd,
-        extendEnv: true,
-        stderr: 'ignore',
-      }),
-    )
-    .pipe(
-      Effect.map((out) => out.trim()),
-      Effect.timeout('5 seconds'),
-      Effect.orElseSucceed(() => ''),
-    )
-  if (gitDir === '') return cwd
-  return basename(gitDir) === '.git' ? dirname(gitDir) : gitDir
-})
-
 const unreadable = (error: unknown) => new ProviderError({ message: `Could not read ~/.agents: ${String(error)}` })
+
+/**
+ * The main checkout, also from a worktree. Reads files instead of asking git: one slow answer would give a chat another,
+ * empty memory. For the same reason a worktree whose repo is gone still has the folder it had.
+ */
+export const repoRoot = (cwd: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const start = await realpath(cwd).catch(notThere)
+      for (let at = start; at !== null; at = at === dirname(at) ? null : dirname(at)) {
+        const own = await gitDirOf(at).catch(notThere)
+        if (own === null) continue
+        const isThere = existsSync(join(own, 'HEAD'))
+        if (!isThere && basename(dirname(own)) !== 'worktrees') return cwd
+        const common = isThere ? ((await sharedGitDir(own)) ?? own) : dirname(dirname(own))
+        const gitDir = await realpath(common).catch(() => common)
+        return basename(gitDir) === '.git' ? dirname(gitDir) : gitDir
+      }
+      return cwd
+    },
+    catch: unreadable,
+  })
 
 /** The folder with the memory of a project, created when missing. */
 export const findMemory = Effect.fnUntraced(function* (cwd: string) {

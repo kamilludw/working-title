@@ -1,5 +1,4 @@
 import { Effect } from 'effect'
-import { ChildProcessSpawner } from 'effect/process'
 import type { ProjectId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { ContextRpc } from '../../shared/rpc/context.ts'
@@ -13,23 +12,19 @@ import { listMemory, listSharedSkills, readDoc, saveDoc } from './sharedDocs.ts'
 export const contextHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const login = yield* LoginEnv
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const memoryOf = (projectId: ProjectId) =>
     threads.folderOf({ projectId, threadId: null }).pipe(
       Effect.flatMap(findMemory),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.mapError(({ message }) => new Rejected({ message })),
     )
   /** Claude's own folder and ours. */
   const memories = (projectId: ProjectId) =>
     Effect.all([
-      threads
-        .folderOf({ projectId, threadId: null })
-        .pipe(
-          Effect.flatMap(repoRoot),
-          Effect.map(claudeMemoryDir),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        ),
+      threads.folderOf({ projectId, threadId: null }).pipe(
+        Effect.flatMap(repoRoot),
+        Effect.map(claudeMemoryDir),
+        Effect.mapError(({ message }) => new Rejected({ message })),
+      ),
       memoryOf(projectId),
     ])
   const none = new Rejected({ message: 'This is not in a project.' })

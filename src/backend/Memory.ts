@@ -1,7 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context, Effect, Layer } from 'effect'
-import { ChildProcessSpawner } from 'effect/process'
 import { ProviderError } from './Driver.ts'
 import { clipIndex, findMemory } from './SharedContext.ts'
 
@@ -41,30 +40,25 @@ export class Memory extends Context.Service<
     ) => Effect.Effect<{ readonly seen: Readonly<Record<string, number>>; readonly news: string | null }, ProviderError>
   }
 >()('hearthside/backend/Memory') {
-  static readonly layer = Layer.effect(
+  static readonly layer = Layer.succeed(
     Memory,
-    Effect.gen(function* () {
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-      return Memory.of({
-        check: Effect.fn('Memory.check')(function* (cwd, seen) {
-          const dir = yield* findMemory(cwd).pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          )
-          return yield* Effect.tryPromise({
-            try: async () => {
-              const names = (await readdir(dir)).filter((name) => name.endsWith('.md')).sort()
-              const files = await Promise.all(
-                // Another chat may delete one at any time.
-                names.map(async (name) => [name, (await stat(join(dir, name)).catch(() => null))?.mtimeMs] as const),
-              )
-              const now = Object.fromEntries(files.flatMap(([name, at]) => (at === undefined ? [] : [[name, at]])))
-              const index = INDEX in now ? await readFile(join(dir, INDEX), 'utf8') : ''
-              return { seen: now, news: newsOf(dir, seen, now, index) }
-            },
-            catch: (error) => new ProviderError({ message: `Could not read the shared memory: ${String(error)}` }),
-          })
-        }),
-      })
+    Memory.of({
+      check: Effect.fn('Memory.check')(function* (cwd, seen) {
+        const dir = yield* findMemory(cwd)
+        return yield* Effect.tryPromise({
+          try: async () => {
+            const names = (await readdir(dir)).filter((name) => name.endsWith('.md')).sort()
+            const files = await Promise.all(
+              // Another chat may delete one at any time.
+              names.map(async (name) => [name, (await stat(join(dir, name)).catch(() => null))?.mtimeMs] as const),
+            )
+            const now = Object.fromEntries(files.flatMap(([name, at]) => (at === undefined ? [] : [[name, at]])))
+            const index = INDEX in now ? await readFile(join(dir, INDEX), 'utf8') : ''
+            return { seen: now, news: newsOf(dir, seen, now, index) }
+          },
+          catch: (error) => new ProviderError({ message: `Could not read the shared memory: ${String(error)}` }),
+        })
+      }),
     }),
   )
 }
