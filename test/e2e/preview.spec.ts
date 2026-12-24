@@ -150,6 +150,7 @@ test('show a page exactly in the panel, never over anything else', async ({ hear
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await expect.poll(() => isShown(hearthside)).toBe(true)
   // Every chat has its own.
+  await page.getByLabel('Message', { exact: true }).fill('later')
   await page.keyboard.press('Meta+n')
   await expect.poll(() => view(hearthside)).toBeNull()
   await page.keyboard.press('Meta+b')

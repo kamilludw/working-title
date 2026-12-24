@@ -842,6 +842,27 @@ test('a click that ends a rename still counts when the sidebar shrinks', async (
   await expect.poll(width).toBeLessThan(wide)
 })
 
+test('go back to an empty chat instead of making another', async () => {
+  await pickFolder(dir, true)
+  await newThread()
+  await page.keyboard.press('Meta+n')
+  await page.getByRole('button', { name: 'New chat in' }).click()
+  const message = page.getByLabel('Message', { exact: true })
+  await expect(message).toBeFocused()
+  await message.fill('for later')
+  await expect(row('New chat')).toHaveCount(1)
+  // With a draft it is in use.
+  await page.keyboard.press('Meta+n')
+  await expect(row('New chat')).toHaveCount(2)
+  await expect(message).toHaveValue('')
+  // Back to the empty one from another chat.
+  await row('New chat').last().click()
+  await expect(message).toHaveValue('for later')
+  await page.keyboard.press('Meta+n')
+  await expect(message).toHaveValue('')
+  await expect(row('New chat')).toHaveCount(2)
+})
+
 test('open a project folder in the file manager', async () => {
   const opened = () => app.evaluate(() => (globalThis as unknown as { opened: Array<string> }).opened)
   await app.evaluate(({ shell }) => {
@@ -877,6 +898,8 @@ test('only the list scrolls when there are many threads', async () => {
   await pickFolder(dir, true)
   await newThread()
   for (let count = 2; count <= 30; count++) {
+    // One without a draft would be used again.
+    await page.getByLabel('Message', { exact: true }).fill('later')
     await page.getByRole('button', { name: 'New chat in' }).click()
     await expect(row('New chat')).toHaveCount(count)
   }

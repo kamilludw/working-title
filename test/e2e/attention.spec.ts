@@ -244,6 +244,8 @@ test('filter many chats, and search in all of them', async ({ hearthside }) => {
   for (let count = 2; count <= 16; count++) {
     await page.getByRole('button', { name: 'New chat in' }).click()
     await expect(row(hearthside, 'New chat')).toHaveCount(count - 1)
+    // One without a draft would be used again.
+    await page.getByLabel('Message', { exact: true }).fill('later')
   }
   await hearthside.send('the last one, with a longer name')
   await expect(row(hearthside, 'the last one')).toBeVisible()

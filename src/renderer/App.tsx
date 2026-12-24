@@ -1,7 +1,7 @@
-import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import {
   type ItemId,
   isActive,
@@ -20,7 +20,7 @@ import { ChatSearch } from './ChatSearch.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
 import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
-import { inOrder, neighbour, nextNeeding, shownProjects } from './chats.ts'
+import { inOrder, isUnused, neighbour, nextNeeding, shownProjects } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { hasMenuFocus, openMenu } from './contextMenu.ts'
 import { DayReport } from './DayReport.tsx'
@@ -36,13 +36,15 @@ import { Shortcuts } from './Shortcuts.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { StartTickets } from './StartTickets.tsx'
 import { comparedAtom, twinAtom } from './startAtoms.ts'
-import { TerminalPanel } from './TerminalPanel.tsx'
+import { focusMessage, TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
 import { TicketCommands } from './TicketLink.tsx'
 import { TerminalCommands } from './terminal/TerminalCommands.tsx'
 import { goAlong, type Stop, type Trail, visit } from './trail.ts'
 import { UsageRefresh } from './Usage.tsx'
 import {
+  draftAtom,
+  draftImagesAtom,
   groupsAtom,
   openedAtom,
   openedProjectAtom,
@@ -141,9 +143,29 @@ export const App = () => {
       await call((client) => client('AddProject', { path }).pipe(Effect.tap(({ id }) => Effect.sync(() => show(id)))))
     })
   }, [known])
+  const registry = useContext(RegistryContext)
+  /** One that was never used, so that they don't pile up. A worktree or a pin is a choice, and so is a draft. */
+  const emptyChatIn = (projectId: ProjectId) =>
+    AsyncResult.getOrElse(workspace, () => ({ threads: [] })).threads.find(
+      (thread) =>
+        thread.projectId === projectId &&
+        isUnused(thread) &&
+        !thread.archived &&
+        !thread.pinned &&
+        thread.worktree === null &&
+        registry.get(draftAtom(thread.id)).trim() === '' &&
+        registry.get(draftImagesAtom(thread.id)).length === 0,
+    )
   /** Null for one without a project. */
-  const createThread = (projectId: ProjectId | null) =>
-    call((client) =>
+  const createThread = async (projectId: ProjectId | null) => {
+    const empty = emptyChatIn(projectId ?? SCRATCH)
+    if (empty) {
+      show(empty.id)
+      // It may be open already.
+      setTimeout(focusMessage)
+      return
+    }
+    await call((client) =>
       (projectId === null ? client('CreateScratchChat', undefined) : client('CreateThread', { projectId })).pipe(
         Effect.tap((created) =>
           Effect.sync(() => {
@@ -152,6 +174,7 @@ export const App = () => {
         ),
       ),
     )
+  }
 
   const openedProject = useAtomValue(openedProjectAtom)
   const showOverview = () => {
