@@ -232,6 +232,16 @@ const reply = (status: Item['status'], text: string): Item => ({
   content: { _tag: 'AgentMessage', text },
 })
 
+/** As on a full disk, or whatever else keeps the database from being written. */
+const breaking = (dir: string) => {
+  const db = new DatabaseSync(join(dir, 'data.db'))
+  return {
+    fail: (table: 'items' | 'threads', why = 'database or disk is full') =>
+      db.exec(`CREATE TRIGGER broken BEFORE INSERT ON ${table} BEGIN SELECT RAISE(FAIL, '${why}'); END`),
+    mend: () => db.exec('DROP TRIGGER broken'),
+  }
+}
+
 /** Takes back what migrations 10 and 11 did, except to the threads. */
 const withoutSearch = (db: DatabaseSync) =>
   db.exec(`DROP TRIGGER items_added; DROP TRIGGER items_changed; DROP TRIGGER items_deleted;
@@ -1295,15 +1305,6 @@ describe('Threads', () => {
     }),
   )
 
-  /** As on a full disk, or whatever else keeps the database from being written. */
-  const breaking = (dir: string) => {
-    const db = new DatabaseSync(join(dir, 'data.db'))
-    return {
-      fail: (table: 'items' | 'threads', why = 'database or disk is full') =>
-        db.exec(`CREATE TRIGGER broken BEFORE INSERT ON ${table} BEGIN SELECT RAISE(FAIL, '${why}'); END`),
-      mend: () => db.exec('DROP TRIGGER broken'),
-    }
-  }
   const stateNow = (threads: Service, id: ThreadId) => Effect.map(threads.findThread(id), ({ state }) => state)
 
   it.live('ends the turn when the chat can’t be saved, and goes on with the next message', () =>
@@ -2043,6 +2044,69 @@ describe('Accounts', () => {
       yield* Deferred.await(again)
       yield* third.quit
       assert.lengthOf(yield* noticesOf((yield* launch).threads, cut), 2)
+    }),
+  )
+
+  for (const table of ['threads', 'items'] as const)
+    it.live(`says so and sends nothing when the new worktree can’t be saved: ${table}`, () =>
+      Effect.gen(function* () {
+        const { calls, dir, launch } = yield* setup
+        const first = yield* launch
+        const { threads } = first
+        const id = yield* newThread(threads, dir)
+        const made = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }, Rejected>()
+        yield* threads.prepareWorktree(id, Deferred.await(made))
+        yield* threads.queueMessage(id, { text: 'a', images: [] }, 'afterTurn')
+        const sending = yield* Effect.forkChild(Effect.flip(threads.sendTurn(id, 'b')))
+        yield* Effect.sleep('20 millis')
+        const disk = breaking(dir)
+        disk.fail(table)
+        const worktree = { path: dir, base: null }
+        // Either the worktree can't be saved, or the reason why there is none.
+        yield* table === 'threads'
+          ? Deferred.succeed(made, { worktree, notices: [] })
+          : Deferred.fail(made, new Rejected({ message: 'No room.' }))
+        const { message } = yield* Fiber.join(sending)
+        assert.include(message, table === 'threads' ? 'works where it did' : 'No room.')
+        const { items } = yield* snapshot(threads, id)
+        assert.deepStrictEqual(
+          items.map(({ content, status }) => [status, content]),
+          [['failed', { _tag: 'Notice', text: message }]],
+        )
+        disk.mend()
+        // Whatever is saved next doesn't bring it back.
+        yield* threads.renameThread(id, 'Mine')
+        const isWaiting = Effect.fnUntraced(function* (threads: Service) {
+          const { queue, worktree } = yield* threads.findThread(id)
+          assert.isNull(worktree)
+          assert.deepStrictEqual(
+            queue.map(({ text }) => text),
+            ['a'],
+          )
+        })
+        yield* isWaiting(threads)
+        yield* first.quit
+        yield* isWaiting((yield* launch).threads)
+        assert.deepStrictEqual(calls, [])
+      }),
+    )
+
+  it.live('goes to its worktree also when a notice about it can’t be saved', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const worktree = { path: dir, base: null }
+      const made = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }>()
+      yield* threads.prepareWorktree(id, Deferred.await(made))
+      const sending = yield* Effect.forkChild(Effect.flip(threads.sendTurn(id, 'a')))
+      yield* Effect.sleep('20 millis')
+      breaking(dir).fail('items')
+      yield* Deferred.succeed(made, { worktree, notices: ['Mind this.'] })
+      // The message is told what is wrong by its own turn.
+      assert.include((yield* Fiber.join(sending)).message, 'The disk is full')
+      assert.deepStrictEqual((yield* threads.findThread(id)).worktree, worktree)
+      assert.deepStrictEqual((yield* snapshot(threads, id)).items[0]?.content, { _tag: 'Notice', text: 'Mind this.' })
     }),
   )
 

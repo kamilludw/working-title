@@ -104,6 +104,8 @@ const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) 
 const withoutWorktree = (what: 'stopped' | 'was quit') =>
   `The app ${what} before the worktree was ready. This chat works where it did unless you choose another folder.`
 
+const notMoved = 'This chat could not go to its new worktree. It works where it did unless you choose another folder.'
+
 /** The setting that has the threads with a turn, so that a crash doesn't go unnoticed. */
 const WORKING = 'working'
 /** The same for threads whose worktree is being made. */
@@ -1367,6 +1369,11 @@ export class Threads extends Context.Service<
           preparing.set(id, ready)
           /** Saving a thread that was deleted meanwhile would bring it back. */
           const isThere = () => live.get(id) === thread
+          /** It is shown even if it can't be saved, and that is no reason to stop here. */
+          const say = (text: string, status?: ItemStatus) =>
+            isThere()
+              ? Effect.ignoreCause(addItem(thread, { _tag: 'Notice', text }, status), { log: 'Error' })
+              : Effect.void
           yield* savePreparing.pipe(
             Effect.andThen(make),
             Effect.flatMap(
@@ -1375,17 +1382,17 @@ export class Threads extends Context.Service<
                 yield* drop(thread)
                 yield* choose(thread, { worktree })
                 yield* patchThread(id, { worktree })
-                for (const text of notices) yield* addItem(thread, { _tag: 'Notice', text })
+                for (const text of notices) yield* say(text)
               }),
             ),
-            Effect.tapError(({ message }) =>
-              isThere() ? addItem(thread, { _tag: 'Notice', text: message }, 'failed') : Effect.void,
+            Effect.catchCauseIf(Cause.hasDies, (cause) =>
+              Effect.andThen(
+                Effect.logError('no worktree', cause),
+                new Rejected({ message: `${notMoved} ${whyFailed(cause)}` }),
+              ),
             ),
-            Effect.onInterrupt(() =>
-              isThere()
-                ? addItem(thread, { _tag: 'Notice', text: withoutWorktree('was quit') }, 'failed')
-                : Effect.void,
-            ),
+            Effect.tapError(({ message }) => say(message, 'failed')),
+            Effect.onInterrupt(() => say(withoutWorktree('was quit'), 'failed')),
             Effect.onExit((exit) => {
               preparing.delete(id)
               // Last, or a crash in between would go unnoticed.
