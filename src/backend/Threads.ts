@@ -35,6 +35,7 @@ import {
   type ItemStatus,
   isActive,
   type Message,
+  NEW_REVIEW,
   NEW_THREAD,
   NOBODY,
   type PathChange,
@@ -771,7 +772,8 @@ export class Threads extends Context.Service<
         thread.stopRequested = thread.stopped = false
         thread.steering = 0
         thread.startedAt = Date.now()
-        const title = thread.row.title === NEW_THREAD ? titleFrom(text) || NEW_THREAD : thread.row.title
+        const { title: before } = thread.row
+        const title = before === NEW_THREAD || before === NEW_REVIEW ? titleFrom(text) || before : before
         const patch = { title, archived: false, unread: null }
         yield* saveRow(thread, patch)
         yield* patchThread(thread.row.id, patch)
@@ -952,8 +954,7 @@ export class Threads extends Context.Service<
             context: null,
             worktree,
             queue: [],
-            // So that it isn't taken for one to start something else in.
-            title: aside ? 'Review' : NEW_THREAD,
+            title: aside ? NEW_REVIEW : NEW_THREAD,
             pinned: false,
             archived: false,
             unread: null,

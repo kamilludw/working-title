@@ -92,12 +92,16 @@ test('what a name is, where it is from and where it is used', async ({ hearthsid
   await open('total.ts')
   await expect(bar).toContainText('2 problems')
 
-  await editor
-    .locator('.cm-line')
-    .nth(1)
-    .hover({ position: { x: 20, y: 8 } })
   const tooltip = page.locator('.cm-tooltip-hover')
-  await expect(tooltip).toContainText('const price: string')
+  // News from the language server closes it, until the pointer moves again.
+  await expect(async () => {
+    await page.mouse.move(0, 0)
+    await editor
+      .locator('.cm-line')
+      .nth(1)
+      .hover({ position: { x: 20, y: 8 } })
+    await expect(tooltip).toContainText('const price: string', { timeout: 3000 })
+  }).toPass()
   await expect(tooltip.locator('strong')).toHaveText('price')
   await expect(tooltip.locator('img')).toHaveCount(0)
 

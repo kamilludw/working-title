@@ -186,6 +186,8 @@ export type BackgroundTask = typeof BackgroundTask.Type
 
 /** A thread's title until its first message or the user gives it one. */
 export const NEW_THREAD = 'New chat'
+/** Another name, so that it isn't taken for one to start something else in. */
+export const NEW_REVIEW = 'New review'
 
 /** The name of a file that the app made for an image. */
 export const ImageId = Schema.String.check(Schema.isPattern(/^[0-9a-f-]{36}\.(png|jpg|gif|webp)$/)).pipe(
