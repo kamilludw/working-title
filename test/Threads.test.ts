@@ -22,6 +22,7 @@ import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
+import { scratchHandlers } from '../src/backend/scratch.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import {
   AccountId,
@@ -31,6 +32,7 @@ import {
   type Item,
   ItemId,
   type Permission,
+  SCRATCH,
   type Settings,
   type ThreadEvent,
   type ThreadId,
@@ -231,6 +233,29 @@ describe('Threads', () => {
       const id = yield* newThread(threads, dir)
       assert.strictEqual((yield* threads.addProject(dir)).path, (yield* threads.addProject(`${dir}/.`)).path)
       assert.include((yield* Effect.flip(threads.sendTurn(id, '  '))).message, 'Write a message')
+    }),
+  )
+
+  it.live('has one project of its own, which stays', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { threads } = yield* launch
+      const folder = join(dir, 'scratch')
+      const scratch = yield* scratchHandlers(folder).pipe(Effect.provideService(Threads, threads))
+      const ask = scratch.CreateScratchChat()
+      const first = yield* ask
+      // As if the user had tidied it away.
+      rmSync(folder, { recursive: true })
+      const second = yield* ask
+      assert.isTrue(existsSync(folder))
+      assert.deepStrictEqual([first.projectId, second.projectId], [SCRATCH, SCRATCH])
+      const [workspace] = yield* Stream.runCollect(Stream.take(threads.workspace, 1))
+      assert.deepStrictEqual(
+        workspace?.projects.map(({ id, name }) => [id, name]),
+        [[SCRATCH, 'Scratch']],
+      )
+      for (const change of [threads.renameProject(SCRATCH, 'Mine'), threads.deleteProject(SCRATCH)])
+        assert.include((yield* Effect.flip(change)).message, 'part of the app')
     }),
   )
 

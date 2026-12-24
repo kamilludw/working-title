@@ -1,0 +1,114 @@
+import type { Dirent } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { Effect, Option, Stream } from 'effect'
+import { ChildProcessSpawner } from 'effect/process'
+import { version as appVersion } from '../../package.json'
+import { type Health, HealthRpc, type Installed } from '../shared/rpc/health.ts'
+import type { Terminal } from '../shared/rpc/terminal.ts'
+import { Exec } from './Exec.ts'
+import { problemOf, tryGh } from './github/gh.ts'
+import { type Env, LoginEnv } from './LoginEnv.ts'
+import { CLAUDE, type Cli, CODEX, lookFor } from './locate.ts'
+import { Threads } from './Threads.ts'
+
+const tool = (command: string, install: string): Cli => ({
+  name: command,
+  command,
+  minimum: '0.0.0',
+  bundled: async () => [],
+  install,
+})
+const GIT = tool('git', 'Run xcode-select --install in a terminal')
+const GH = tool('gh', 'Install gh for pull requests')
+
+/** With `~` for the home folder, whose name is the user's. */
+export const tilde = (path: string, home = homedir()) =>
+  path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
+
+const sizeOf = (path: string) =>
+  stat(path).then(
+    (it) => it.size,
+    () => 0,
+  )
+const sum = (sizes: ReadonlyArray<number>) => sizes.reduce((all, size) => all + size, 0)
+const filesIn = (folder: string, deep: boolean): Promise<ReadonlyArray<string>> =>
+  readdir(folder, { withFileTypes: true, recursive: deep }).then(
+    (entries: ReadonlyArray<Dirent>) =>
+      entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)),
+    () => [],
+  )
+const sizeOfAll = async (files: ReadonlyArray<string>) => sum(await Promise.all(files.map(sizeOf)))
+
+/** What the app's own files take, in bytes. */
+export const readSizes = async (dataDir: string) => {
+  const data = (await filesIn(dataDir, false)).map((path) => ({ path, name: path.slice(dataDir.length + 1) }))
+  const matching = (name: RegExp) => data.flatMap((file) => (name.test(file.name) ? [file.path] : []))
+  const backups = matching(/^data\.db\.\d+$/)
+  return {
+    database: await sizeOfAll(matching(/^data\.db(-wal|-shm)?$/)),
+    images: await sizeOfAll(await filesIn(join(dataDir, 'images'), true)),
+    backups: { count: backups.length, bytes: await sizeOfAll(backups) },
+  }
+}
+
+export const readInstalled = Effect.fn('readInstalled')(function* (cli: Cli, env: Env) {
+  const {
+    found,
+    tooOld: [old],
+  } = yield* lookFor(cli, env)
+  if (found) return { _tag: 'Found', path: tilde(found.path), version: found.version } satisfies Installed
+  if (old)
+    return { _tag: 'TooOld', path: tilde(old.path), version: old.version, minimum: cli.minimum } satisfies Installed
+  return { _tag: 'Missing', install: `${cli.install}.` } satisfies Installed
+})
+
+/** What `gh` prints about the login stays here: only how it ended is told. */
+const readGitHub = tryGh(['auth', 'status'], { cwd: homedir(), timeout: 10_000 }).pipe(
+  Effect.map((output): Health['gitHub'] => {
+    if (output.code === 0) return 'signedIn'
+    return problemOf(output).reason === 'signedOut' ? 'signedOut' : 'unknown'
+  }),
+  Effect.orElseSucceed((): Health['gitHub'] => 'unknown'),
+)
+
+/** What the user can copy when something is wrong, so nothing in it may be private. */
+export const healthHandlers = Effect.fnUntraced(function* (
+  dataDir: string,
+  terminals: Stream.Stream<ReadonlyArray<Terminal>>,
+) {
+  const threads = yield* Threads
+  const exec = yield* Exec
+  const env = yield* LoginEnv
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const installed = (cli: Cli) =>
+    readInstalled(cli, env).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
+
+  return HealthRpc.of({
+    ReadHealth: Effect.fnUntraced(function* () {
+      const [claude, codex, git, gh] = yield* Effect.all(
+        [installed(CLAUDE), installed(CODEX), installed(GIT), installed(GH)],
+        { concurrency: 'unbounded' },
+      )
+      const open = Option.getOrElse(yield* Stream.runHead(terminals), () => [])
+      return {
+        app: appVersion,
+        electron: process.versions.electron ?? '',
+        agents: [
+          { provider: 'claude', installed: claude },
+          { provider: 'codex', installed: codex },
+        ],
+        git,
+        gh,
+        gitHub: gh._tag === 'Found' ? yield* Effect.provideService(readGitHub, Exec, exec) : null,
+        shell: tilde(env.SHELL ?? '/bin/zsh'),
+        ...(yield* Effect.promise(() => readSizes(dataDir))),
+        running: {
+          agents: yield* threads.agents,
+          terminals: open.filter(({ state }) => state._tag === 'Running').length,
+        },
+      } satisfies Health
+    }),
+  })
+})

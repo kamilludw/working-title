@@ -1,6 +1,14 @@
 import { useAtom, useAtomValue } from '@effect/atom-react'
 import { type MouseEvent, useEffect, useRef, useState } from 'react'
-import type { Account, Project, ProjectId, Thread, ThreadId, ThreadState } from '../shared/domain.ts'
+import {
+  type Account,
+  type Project,
+  type ProjectId,
+  SCRATCH,
+  type Thread,
+  type ThreadId,
+  type ThreadState,
+} from '../shared/domain.ts'
 import type { ItemAction } from '../shared/menu.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import { momentOf } from './amounts.ts'
@@ -201,6 +209,7 @@ const ProjectHeader = (props: {
   const { open, project } = props
   const select = useRef<HTMLButtonElement>(null)
   const { renaming, onContextMenu, onDone, onStart } = useRename(props.onRename)
+  const isOwn = project.id !== SCRATCH
   return (
     <header
       data-selected={props.selected}
@@ -222,7 +231,7 @@ const ProjectHeader = (props: {
           aria-current={props.selected}
           className={`flex w-full items-center gap-2 rounded px-2 text-left ${renaming ? 'invisible' : ''}`}
           onClick={props.onSelect}
-          onContextMenu={onContextMenu}
+          onContextMenu={isOwn ? onContextMenu : undefined}
         >
           <span className="flex-1 truncate">{project.name}</span>
           <StatusDot status={props.status} />
@@ -235,8 +244,12 @@ const ProjectHeader = (props: {
       </h2>
       <IconButton icon="plus" label={`New thread in ${project.name}`} data-new-thread onClick={props.onCreateThread} />
       <IconButton icon="folder" label={`Open the folder of ${project.name}`} onClick={props.onOpenFolder} />
-      <RenameButton name={project.name} onClick={onStart} />
-      <DeleteButton name={project.name} onClick={props.onDelete} />
+      {isOwn && (
+        <>
+          <RenameButton name={project.name} onClick={onStart} />
+          <DeleteButton name={project.name} onClick={props.onDelete} />
+        </>
+      )}
     </header>
   )
 }
@@ -251,8 +264,7 @@ export const Sidebar = (props: {
   readonly accounts: ReadonlyArray<Account>
   readonly threads: ReadonlyArray<Thread>
   readonly selected: ThreadId | ProjectId | null
-  /** Null when there is nothing to have an overview of. */
-  readonly overview: { readonly selected: boolean; readonly onSelect: () => void } | null
+  readonly overview: { readonly selected: boolean; readonly onSelect: () => void }
   readonly onSelect: (id: ThreadId) => void
   readonly onSelectProject: (id: ProjectId) => void
   readonly onOpenSettings: (account?: Account) => void
@@ -309,20 +321,18 @@ export const Sidebar = (props: {
       // Deleting moves the focus, so a key held down too long would press the next button.
       onKeyDown={(event) => event.repeat && event.key === 'Enter' && event.preventDefault()}
     >
-      {props.overview && (
-        <div className="px-2 pb-2">
-          <button
-            type="button"
-            aria-current={props.overview.selected}
-            title="⌘⇧D"
-            className="flex w-full items-center gap-2 rounded py-1 pl-2 text-left hover:bg-line/60 aria-[current=true]:bg-line"
-            onClick={props.overview.onSelect}
-          >
-            <Icon name="overview" />
-            Overview
-          </button>
-        </div>
-      )}
+      <div className="px-2 pb-2">
+        <button
+          type="button"
+          aria-current={props.overview.selected}
+          title="⌘⇧D"
+          className="flex w-full items-center gap-2 rounded py-1 pl-2 text-left hover:bg-line/60 aria-[current=true]:bg-line"
+          onClick={props.overview.onSelect}
+        >
+          <Icon name="overview" />
+          Overview
+        </button>
+      </div>
       {isFilterable && (
         <div className="px-2 pb-2">
           <input

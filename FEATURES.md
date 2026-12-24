@@ -45,6 +45,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Start from a ticket | ⌘⇧N: ticket keys, issue addresses or a few words, one per line. Each gets a chat with its own worktree and branch, named by the project's pattern, and a first message from a template. Start sends it; Make chat leaves it in the box | From ticket to working agent in one step, or five at once | The app never asks Jira or Linear: the agent has your MCP servers. Only GitHub issues are read, with your `gh`, and given to the agent as data. The key stays in capitals by default, as the sidebar and folder names know it by that |
 | Ask both | Sends a new chat's message to Claude and Codex, each in its own worktree, and puts the last answer, questions and diff totals side by side. Keep one, and the other is archived | Compare on your own code instead of guessing which is better | They are two normal chats, so everything else works in them. The other's worktree only goes after the usual question |
 | Export | Right-click or ⌘K: a chat as Markdown, to a file or the clipboard. Commands and changed files are one line each, or with all their output | Take a chat to a ticket, a colleague or another tool | Short by default: people read what was said, not the logs. Secret answers are only dots |
+| Scratch chats | ⌘K “New scratch chat”, for questions that belong to no repo. They share one folder of the app's, shown last in the sidebar once used | Ask something small without picking a project | An ordinary project underneath, so files, terminal and search just work |
 
 ## Shared between agents
 
@@ -107,6 +108,12 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Keyboard shortcuts | ⌘⇧? lists every shortcut, the editor’s too | Learn them without a manual | Read from the commands themselves, so it is never out of date |
 | Overview | ⌘⇧D, the top of the sidebar, or when nothing is open: all chats of all projects by what you have to do (needs you, working, unread, the rest). Each with its current step or last words, how long, its changes and its pull request. Answer there; arrows and Enter open, P pins, ⌘⌫ archives | Run many agents without opening each chat | GitHub gets one question per repo, only while you look, and changes are only counted for what is on screen |
 | Back and forward | ⌘[ and ⌘] through the chats and projects you had open | Return to where you were | In the editor they indent, as in every editor |
+| Quick ask | A small window over any app: Enter asks in the background, ⌘Enter opens the chat, Escape keeps the draft. From the menu bar, or a shortcut chosen in Settings → General | Ask without leaving what you do | The shortcut is off at first, as it works in every app |
+| Open at login | A switch in Settings → General | There after a restart, for schedules too | macOS keeps the setting |
+| Health | Settings → Health: versions, agents, git, GitHub sign-in, sizes and what runs, with what to do. Copy report | Find out what is wrong | The report has no names, addresses or home folder |
+| Log | What went wrong in the background, in a file of at most 1 MB and the one before it. Show log in Finder | Look into a crash later | Kinds of errors and places in the code, not messages, file contents or tokens |
+| Restart after a crash | When the background process stops, the window says so and offers Restart. With the window closed it starts again by itself | Never a dead page | What stopped with it should not go unnoticed; schedules should go on |
+| First run | One page with whether each agent is signed in, Add project and New scratch chat | Know what is missing before the first chat | |
 
 ## Files
 

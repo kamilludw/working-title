@@ -1,0 +1,64 @@
+import { PROVIDER_NAMES } from '../shared/domain.ts'
+import type { Health, Installed } from '../shared/rpc/health.ts'
+
+const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 })
+export const sizeOf = (bytes: number) =>
+  bytes < 1e6
+    ? `${Math.ceil(bytes / 1e3)} KB`
+    : bytes < 1e9
+      ? `${number.format(bytes / 1e6)} MB`
+      : `${number.format(bytes / 1e9)} GB`
+
+export interface HealthRow {
+  readonly name: string
+  readonly value: string
+  /** What to do about it, if anything is wrong. */
+  readonly advice: string | null
+}
+
+const ofTool = (name: string, tool: Installed): HealthRow => {
+  switch (tool._tag) {
+    case 'Found':
+      return { name, value: `${tool.version} · ${tool.path}`, advice: null }
+    case 'TooOld':
+      return {
+        name,
+        value: `${tool.version} · ${tool.path}`,
+        advice: `Too old. Update it to ${tool.minimum} or newer.`,
+      }
+    case 'Missing':
+      return { name, value: 'Not found', advice: tool.install }
+  }
+}
+const GITHUB: Record<NonNullable<Health['gitHub']>, Omit<HealthRow, 'name'>> = {
+  signedIn: { value: 'Signed in', advice: null },
+  signedOut: { value: 'Not signed in', advice: 'Run gh auth login in a terminal.' },
+  unknown: { value: 'Unknown', advice: 'gh could not check the login. Are you online?' },
+}
+
+/** What the page shows and the report has. */
+export const healthRows = (health: Health): ReadonlyArray<HealthRow> => {
+  const { backups, running } = health
+  return [
+    { name: 'Hearthside', value: health.app, advice: null },
+    { name: 'Electron', value: health.electron, advice: null },
+    ...health.agents.map(({ installed, provider }) => ofTool(PROVIDER_NAMES[provider], installed)),
+    ofTool('git', health.git),
+    ofTool('gh', health.gh),
+    ...(health.gitHub === null ? [] : [{ name: 'GitHub', ...GITHUB[health.gitHub] }]),
+    { name: 'Login shell', value: health.shell, advice: null },
+    { name: 'Database', value: sizeOf(health.database), advice: null },
+    { name: 'Images', value: sizeOf(health.images), advice: null },
+    {
+      name: 'Backups',
+      value: backups.count === 0 ? 'None' : `${backups.count} · ${sizeOf(backups.bytes)}`,
+      advice: null,
+    },
+    { name: 'Running', value: `Agents: ${running.agents} · Terminals: ${running.terminals}`, advice: null },
+  ]
+}
+
+export const reportOf = (health: Health) =>
+  healthRows(health)
+    .map(({ advice, name, value }) => `${name}: ${value}${advice === null ? '' : ` (${advice})`}`)
+    .join('\n')

@@ -42,6 +42,7 @@ import {
   ProjectId,
   QueuedId,
   type QueuedMessage,
+  SCRATCH,
   type Settings,
   type SignInStep,
   type Skill,
@@ -73,6 +74,7 @@ const gone = new Rejected({ message: 'This thread no longer exists.' })
 const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
 const beingRemoved = new Rejected({ message: 'This worktree is being removed.' })
 const inSettings = new Rejected({ message: 'This account is being signed in or removed in Settings.' })
+const builtIn = new Rejected({ message: 'Scratch is part of the app. Delete its chats instead.' })
 const nothingToSend = new Rejected({ message: 'Write a message first.' })
 const isEmpty = ({ images, text }: Message) => text.trim() === '' && images.length === 0
 const isFolder = (path: string) =>
@@ -120,7 +122,8 @@ export class Threads extends Context.Service<
   Threads,
   {
     readonly workspace: Stream.Stream<Workspace>
-    readonly addProject: (path: string) => Effect.Effect<Project, Rejected>
+    /** `own`: one that the app makes for itself. */
+    readonly addProject: (path: string, own?: Pick<Project, 'id' | 'name'>) => Effect.Effect<Project, Rejected>
     /** Only in the app: the folder keeps its own name. */
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void, Rejected>
     /** With its threads. Never touches the files in the folder. */
@@ -181,6 +184,8 @@ export class Threads extends Context.Service<
     readonly continueAfterLimit: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly interrupt: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly respond: (id: ThreadId, approval: ApprovalId, answer: Answer) => Effect.Effect<void, Rejected>
+    /** How many agents have a process now. */
+    readonly agents: Effect.Effect<number>
     readonly usage: (account: AccountId) => Effect.Effect<ReadonlyArray<UsageLimit>, Rejected>
     /** Both only while no thread is working on the account. */
     readonly signIn: (id: AccountId) => Stream.Stream<SignInStep, Rejected>
@@ -745,7 +750,7 @@ export class Threads extends Context.Service<
           ...rest,
         })),
 
-        addProject: Effect.fn('Threads.addProject')(function* (input) {
+        addProject: Effect.fn('Threads.addProject')(function* (input, own) {
           const path = yield* Effect.tryPromise({
             try: async () => {
               const resolved = await realpath(input)
@@ -754,9 +759,11 @@ export class Threads extends Context.Service<
             },
             catch: () => new Rejected({ message: `${input} is not a folder.` }),
           })
-          const known = SubscriptionRef.getUnsafe(workspace).projects.find((project) => project.path === path)
+          const known = SubscriptionRef.getUnsafe(workspace).projects.find(
+            (project) => project.path === path || project.id === own?.id,
+          )
           if (known) return known
-          const project: Project = { id: ProjectId.make(randomUUID()), name: basename(path), path }
+          const project: Project = { id: ProjectId.make(randomUUID()), name: basename(path), ...own, path }
           yield* store.addProject(project)
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, projects: [...w.projects, project] }))
           return project
@@ -856,6 +863,7 @@ export class Threads extends Context.Service<
         }, projects.withPermit),
 
         renameProject: Effect.fn('Threads.renameProject')(function* (id, input) {
+          if (id === SCRATCH) return yield* builtIn
           const name = yield* nameFrom(input)
           yield* findProject(id)
           yield* store.renameProject(id, name)
@@ -927,6 +935,7 @@ export class Threads extends Context.Service<
 
         deleteProject: Effect.fn('Threads.deleteProject')(
           function* (id) {
+            if (id === SCRATCH) return yield* builtIn
             const { path } = yield* findProject(id)
             const ids = SubscriptionRef.getUnsafe(workspace).threads.flatMap((t) => (t.projectId === id ? [t.id] : []))
             const deleted = [...live.values()].filter(({ row }) => row.projectId === id)
@@ -1062,6 +1071,8 @@ export class Threads extends Context.Service<
             return { ...w, grants: on ? [...others, grant] : others }
           })
         }),
+
+        agents: Effect.sync(() => sessions.size),
 
         usage: Effect.fn('Threads.usage')(function* (id) {
           yield* waitUntilFree(id)

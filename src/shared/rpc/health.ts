@@ -1,0 +1,32 @@
+import { Schema } from 'effect'
+import { Rpc, RpcGroup } from 'effect/rpc'
+import { HostedProvider } from '../domain.ts'
+
+/** A program of the user's. Paths never name the home folder. */
+export const Installed = Schema.Union([
+  Schema.TaggedStruct('Found', { path: Schema.String, version: Schema.String }),
+  Schema.TaggedStruct('TooOld', { path: Schema.String, version: Schema.String, minimum: Schema.String }),
+  /** `install`: what the user can do about it. */
+  Schema.TaggedStruct('Missing', { install: Schema.String }),
+])
+export type Installed = typeof Installed.Type
+
+export const Health = Schema.Struct({
+  app: Schema.String,
+  electron: Schema.String,
+  agents: Schema.Array(Schema.Struct({ provider: HostedProvider, installed: Installed })),
+  git: Installed,
+  gh: Installed,
+  /** `unknown` when GitHub didn't say. Null without `gh`. */
+  gitHub: Schema.NullOr(Schema.Literals(['signedIn', 'signedOut', 'unknown'])),
+  shell: Schema.String,
+  /** In bytes. */
+  database: Schema.Number,
+  images: Schema.Number,
+  backups: Schema.Struct({ count: Schema.Number, bytes: Schema.Number }),
+  /** How many run now. */
+  running: Schema.Struct({ agents: Schema.Number, terminals: Schema.Number }),
+})
+export type Health = typeof Health.Type
+
+export const HealthRpc = RpcGroup.make(Rpc.make('ReadHealth', { success: Health }))

@@ -74,7 +74,7 @@ export class Schedules extends Context.Service<
           const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
           if (recent !== null && recent <= now)
             yield* start(schedule).pipe(
-              Effect.catchCause((cause) => Effect.logError(`${schedule.name} could not start`, cause)),
+              Effect.catchCause((cause) => Effect.logError('a schedule could not start', cause)),
             )
         }
       }).pipe(Effect.catchCause((cause) => Effect.logError('schedules could not run', cause)))

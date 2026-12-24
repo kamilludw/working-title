@@ -2,10 +2,12 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, type BrowserWindow, nativeTheme, type Rectangle, screen } from 'electron'
 import { type Appearance, THEMES } from '../shared/appearance.ts'
+import { QUICK_ASK_KEYS, type QuickAskKeys } from '../shared/general.ts'
 
 interface State extends Appearance {
   readonly bounds: Rectangle | null
   readonly maximised: boolean
+  readonly quickAsk: QuickAskKeys | null
 }
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -16,13 +18,14 @@ const parse = (text: string): State => {
   try {
     read = JSON.parse(text)
   } catch {}
-  const { bounds, maximised, theme, zoom } = isRecord(read) ? read : {}
+  const { bounds, maximised, quickAsk, theme, zoom } = isRecord(read) ? read : {}
   const { height, width, x, y } = isRecord(bounds) ? bounds : {}
   return {
     theme: THEMES.find((known) => known === theme) ?? 'system',
     zoom: isNumber(zoom) ? Math.min(3, Math.max(0.5, zoom)) : 1,
     bounds: isNumber(x) && isNumber(y) && isNumber(width) && isNumber(height) ? { x, y, width, height } : null,
     maximised: maximised === true,
+    quickAsk: QUICK_ASK_KEYS.find((known) => known === quickAsk) ?? null,
   }
 }
 
@@ -56,9 +59,9 @@ export const makeWindowState = () => {
   return {
     options: () => ({
       ...(state.bounds && isInSight(state.bounds) ? state.bounds : {}),
-      // Until the page has drawn anything.
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#ffffff',
     }),
+    /** Until the page has drawn anything. */
+    background: () => (nativeTheme.shouldUseDarkColors ? '#1b1b1d' : '#ffffff'),
     /** Follows a window that has just been made. */
     track: (window: BrowserWindow) => {
       if (state.maximised) window.maximize()
@@ -80,6 +83,9 @@ export const makeWindowState = () => {
       window.webContents.setZoomFactor(zoom)
       change({ theme, zoom })
     },
+    /** The shortcut for quick ask. Kept here because it has to work without the backend. */
+    quickAsk: () => state.quickAsk,
+    setQuickAsk: (quickAsk: QuickAskKeys | null) => change({ quickAsk }),
     /** `by`: steps up or down, or 0 for the normal size. */
     zoom: (window: BrowserWindow, by: -1 | 0 | 1) => {
       const zoom = by === 0 ? 1 : Math.min(3, Math.max(0.5, Math.round((state.zoom + by * 0.1) * 100) / 100))

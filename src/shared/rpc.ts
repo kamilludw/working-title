@@ -33,10 +33,12 @@ import { DraftRpc } from './rpc/draft.ts'
 import { FilesRpc } from './rpc/files.ts'
 import { GitRpc } from './rpc/git.ts'
 import { GitHubRpc } from './rpc/gitHub.ts'
+import { HealthRpc } from './rpc/health.ts'
 import { HistoryRpc } from './rpc/history.ts'
 import { LanguageRpc } from './rpc/language.ts'
 import { OverviewRpc } from './rpc/overview.ts'
 import { SchedulesRpc } from './rpc/schedules.ts'
+import { ScratchRpc } from './rpc/scratch.ts'
 import { StartRpc } from './rpc/start.ts'
 import { TerminalRpc } from './rpc/terminal.ts'
 import { UndoRpc } from './rpc/undo.ts'
@@ -123,4 +125,6 @@ export const BackendRpc = RpcGroup.make(
   OverviewRpc,
   DraftRpc,
   ConflictRpc,
+  ScratchRpc,
+  HealthRpc,
 )

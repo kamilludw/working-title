@@ -5,6 +5,8 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'rea
 import { type Account, AccountId, type Grant, type HostedProvider, type Provider } from '../shared/domain.ts'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
 import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
+import { GeneralSettings } from './GeneralSettings.tsx'
+import { HealthPage } from './HealthPage.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { NotificationSettings } from './NotificationSettings.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -93,7 +95,8 @@ const SignIn = (props: {
   )
 }
 
-const OWN_SIGN_IN: Record<HostedProvider, string> = {
+/** How to sign the user's own login in, which the app never does. */
+export const OWN_SIGN_IN: Record<HostedProvider, string> = {
   codex: 'Sign in with the ChatGPT app, or run `codex login` in a terminal.',
   claude: 'Sign in with the Claude app, or run `claude auth login` in a terminal.',
 }
@@ -208,7 +211,7 @@ const AccountRow = (props: {
 
 /** One of the sections in the sidebar. */
 export type SettingsSection =
-  Provider | 'usage' | 'permissions' | 'context' | 'templates' | 'notifications' | 'appearance'
+  Provider | 'general' | 'health' | 'usage' | 'permissions' | 'context' | 'templates' | 'notifications' | 'appearance'
 
 const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
   [
@@ -218,12 +221,14 @@ const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly nam
   ]
 
 const OTHERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: IconName }> = [
+  { section: 'general', name: 'General', icon: 'gear' },
   { section: 'usage', name: 'Usage', icon: 'chart' },
   { section: 'permissions', name: 'Permissions', icon: 'shield' },
   { section: 'context', name: 'Shared context', icon: 'files' },
   { section: 'templates', name: 'Prompt templates', icon: 'bookmark' },
   { section: 'notifications', name: 'Notifications', icon: 'bell' },
   { section: 'appearance', name: 'Appearance', icon: 'contrast' },
+  { section: 'health', name: 'Health', icon: 'pulse' },
 ]
 
 const SectionButton = (props: {
@@ -397,7 +402,11 @@ export const Settings = (props: {
       </header>
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl px-5 py-4">
-          {section === 'local' ? (
+          {section === 'general' ? (
+            <GeneralSettings />
+          ) : section === 'health' ? (
+            <HealthPage />
+          ) : section === 'local' ? (
             <LocalModels />
           ) : section === 'context' ? (
             <SharedContext />

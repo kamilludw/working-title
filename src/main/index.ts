@@ -4,6 +4,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import {
   app,
   BrowserWindow,
+  type BrowserWindowConstructorOptions,
   clipboard,
   dialog,
   type IpcMainEvent,
@@ -24,12 +25,15 @@ import type { DesktopReply, DesktopRequest } from '../backend/Desktop.ts'
 import type { Bridge, RemovedWorktree } from '../preload/index.ts'
 import type { Appearance } from '../shared/appearance.ts'
 import type { ThreadId } from '../shared/domain.ts'
+import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
 import type { ToMain } from '../shared/host.ts'
+import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
 import { makeAttention } from './attention.ts'
 import icon from './icon.png?asset'
 import { makePreview } from './preview.ts'
+import { makeQuickAsk } from './quickAsk.ts'
 import trayIcon from './trayIcon.png?asset'
 import trayIconDot from './trayIconDot.png?asset'
 import { makeWindowState } from './windowState.ts'
@@ -38,6 +42,8 @@ const DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
 const ORIGIN = 'app://ui'
 const RENDERER_DIR = join(import.meta.dirname, '../renderer')
 const PAGE = DEV_URL ?? `${ORIGIN}/index.html`
+const QUICK_PAGE = `${DEV_URL ?? ORIGIN}/quick.html`
+const LOG_FILE = logFileIn(app.getPath('userData'))
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
@@ -61,6 +67,7 @@ const startBackend = () => {
     },
   )
   backend = child
+  appendToLog(LOG_FILE, `started ${app.getVersion()}`)
   child.on('message', async (message: DesktopRequest | ToMain) => {
     if ('_tag' in message) return attention.receive(message)
     const { action, id, path } = message
@@ -77,17 +84,19 @@ const startBackend = () => {
     backend = null
     attention.reset()
     if (quitting) return
+    appendToLog(LOG_FILE, `stopped with code ${code}`)
+    quickAsk.reset()
     const now = Date.now()
     crashes.push(now)
-    if (crashes.filter((at) => at > now - 60_000).length >= 3) {
-      dialog.showErrorBox('Hearthside keeps crashing', `The background process stopped (code ${code}).`)
-      app.quit()
-      return
-    }
-    startBackend()
-    // A fresh page is the simplest way to drop every request that was waiting on the old process.
-    window?.webContents.reload()
+    // Nobody is there to press Restart, and schedules and queued messages count on it.
+    if (isHidden() && crashes.filter((at) => at > now - 60_000).length < 3) return restartBackend()
+    window?.webContents.send('backend-stopped')
   })
+}
+const restartBackend = () => {
+  if (!backend) startBackend()
+  // A fresh page is the simplest way to drop every request that was waiting on the old process.
+  window?.webContents.reload()
 }
 
 /** Lets agents shut down cleanly, but never holds up quitting for long. */
@@ -102,10 +111,11 @@ const stopBackend = () =>
     backend.postMessage('shutdown')
   })
 
-const isOurs = (event: IpcMainEvent | IpcMainInvokeEvent) =>
+const isFrom = (event: IpcMainEvent | IpcMainInvokeEvent, window: BrowserWindow | null, page: string) =>
   event.senderFrame !== null &&
   event.senderFrame === window?.webContents.mainFrame &&
-  event.senderFrame.url.startsWith(PAGE)
+  event.senderFrame.url.startsWith(page)
+const isOurs = (event: IpcMainEvent | IpcMainInvokeEvent) => isFrom(event, window, PAGE)
 
 const preview = makePreview({ window: () => window, isOurs })
 
@@ -173,6 +183,15 @@ const attention = makeAttention({
     showWaiting()
   },
 })
+const quickAsk = makeQuickAsk({
+  makeWindow: (options) => makeWindow(QUICK_PAGE, options),
+  isFrom: (event, window) => isFrom(event, window, QUICK_PAGE),
+  isWorking: () => backend !== null,
+  showWindow: () => showWindow(),
+  openThread: (id) => showPage('open-thread', id),
+  isQuitting: () => quitting,
+  zoom: () => windowState.appearance().zoom,
+})
 
 const trayImage = () => {
   const image = nativeImage.createFromBuffer(readFileSync(waiting === 0 ? trayIcon : trayIconDot), { scaleFactor: 2 })
@@ -189,6 +208,7 @@ const addTray = () => {
       Menu.buildFromTemplate([
         ...attention.menu(),
         { label: 'Open', click: showWindow },
+        quickAsk.menuItem(),
         SETTINGS,
         { type: 'separator' },
         {
@@ -255,20 +275,38 @@ const addMenu = () =>
     ]),
   )
 
-const openWindow = () => {
-  const opened = new BrowserWindow({
-    width: 1100,
-    height: 760,
-    minWidth: 640,
-    minHeight: 400,
-    ...windowState.options(),
-    titleBarStyle: 'hiddenInset',
+/** Every window has the same sandbox and preload, and never leaves its page. */
+const makeWindow = (page: string, options: BrowserWindowConstructorOptions) => {
+  const made = new BrowserWindow({
+    ...options,
+    backgroundColor: windowState.background(),
     icon,
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,
       contextIsolation: true,
     },
+  })
+  // Agent output can contain any link: web links open in the browser, everything else is blocked.
+  made.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  made.webContents.on('will-navigate', (event) => {
+    if (!event.url.startsWith(page)) event.preventDefault()
+  })
+  void made.loadURL(page)
+  return made
+}
+
+const openWindow = () => {
+  const opened = makeWindow(PAGE, {
+    width: 1100,
+    height: 760,
+    minWidth: 640,
+    minHeight: 400,
+    ...windowState.options(),
+    titleBarStyle: 'hiddenInset',
   })
   window = opened
   windowState.track(opened)
@@ -285,21 +323,13 @@ const openWindow = () => {
     preview.close()
     window = null
   })
-  // Agent output can contain any link: web links open in the browser, everything else is blocked.
-  opened.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
-    return { action: 'deny' }
-  })
-  opened.webContents.on('will-navigate', (event) => {
-    if (!event.url.startsWith(PAGE)) event.preventDefault()
-  })
   // A page that starts again knows nothing of the preview from before.
   opened.webContents.on('did-start-loading', preview.close)
-  void opened.loadURL(PAGE)
 }
 
 ipcMain.on('connect', (event) => {
-  if (!isOurs(event) || !backend) return
+  if (!isOurs(event) && !quickAsk.isOurs(event)) return
+  if (!backend) return event.sender.send('backend-stopped')
   const { port1, port2 } = new MessageChannelMain()
   backend.postMessage('connect', [port1])
   event.sender.postMessage('port', null, [port2])
@@ -470,6 +500,35 @@ ipcMain.handle('set-appearance', (event, appearance: Appearance) => {
   if (isOurs(event) && window) windowState.setAppearance(window, appearance)
 })
 
+ipcMain.handle('restart-backend', (event) => {
+  if (isOurs(event)) restartBackend()
+})
+ipcMain.handle('show-log', (event) => {
+  if (isOurs(event)) shell.showItemInFolder(LOG_FILE)
+})
+
+const general = (): General => {
+  const { openAtLogin, status } = app.getLoginItemSettings()
+  return {
+    quickAsk: quickAsk.shortcut(),
+    // Otherwise it would be Electron itself that opens.
+    openAtLogin: !app.isPackaged ? null : status === 'requires-approval' ? 'needsApproval' : openAtLogin ? 'on' : 'off',
+  }
+}
+ipcMain.handle('general', (event) => (isOurs(event) ? general() : null))
+ipcMain.handle('set-quick-ask', (event, wanted: unknown) => {
+  if (!isOurs(event)) return null
+  const keys = QUICK_ASK_KEYS.find((known) => known === wanted) ?? null
+  quickAsk.setShortcut(keys)
+  windowState.setQuickAsk(keys)
+  return general()
+})
+ipcMain.handle('set-open-at-login', (event, on: boolean) => {
+  if (!isOurs(event)) return null
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on === true })
+  return general()
+})
+
 ipcMain.handle('copy', (event, text: string) => {
   if (isOurs(event)) clipboard.writeText(text)
 })
@@ -596,5 +655,6 @@ else {
     if (process.platform === 'darwin') addTray()
     startBackend()
     openWindow()
+    quickAsk.setShortcut(windowState.quickAsk())
   })
 }

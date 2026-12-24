@@ -1,0 +1,168 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { NodeServices } from '@effect/platform-node'
+import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
+import { Cause, Effect, Logger, Schema } from 'effect'
+import { ProviderError } from '../src/backend/Driver.ts'
+import { readInstalled, readSizes, tilde } from '../src/backend/health.ts'
+import { CLAUDE } from '../src/backend/locate.ts'
+import { describeError, makeLogger } from '../src/backend/log.ts'
+import { reportOf } from '../src/renderer/healthReport.ts'
+import { appendToLog, logFileIn } from '../src/shared/logFile.ts'
+import type { Health } from '../src/shared/rpc/health.ts'
+
+let dir: string
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'health-')))
+})
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+describe('the log file', () => {
+  it('keeps one full file besides the one it writes', () => {
+    const file = logFileIn(dir)
+    for (let line = 0; line < 50; line++) appendToLog(file, `line ${line} ${'x'.repeat(50)}`, 1000)
+    const [now, old] = [readFileSync(file, 'utf8'), readFileSync(`${file}.old`, 'utf8')]
+    assert.isAtMost(now.length, 1000)
+    assert.isAtMost(old.length, 1000)
+    assert.include(now, 'line 49')
+    assert.isFalse(existsSync(`${file}.old.old`))
+  })
+
+  it('writes a line longer than the file may be, and never throws', () => {
+    const file = logFileIn(dir)
+    appendToLog(file, 'x'.repeat(200), 100)
+    assert.isFalse(existsSync(`${file}.old`))
+    writeFileSync(join(dir, 'file'), '')
+    appendToLog(logFileIn(join(dir, 'file')), 'nowhere to go')
+  })
+})
+
+describe('what is logged', () => {
+  it('says what broke and where, but nothing private', () => {
+    const text = describeError(new Error(`ENOENT: no such file, open '${homedir()}/work/secret.ts'\nmore`))
+    assert.include(text, 'Error: ENOENT: no such file, open …')
+    assert.match(text, /\n\s+at /)
+    for (const word of [homedir(), 'secret.ts', 'more']) assert.notInclude(text, word)
+    assert.include(
+      describeError(new Error('refused sk-ant-1 and ghp_2 with bearer 3 for me@example.com')),
+      'Error: refused … and … with … for …',
+    )
+  })
+
+  it('leaves out messages that may hold what an agent or a tool printed', () => {
+    const wrong = (() => {
+      try {
+        return JSON.parse('sk-token')
+      } catch (error) {
+        return error
+      }
+    })()
+    const misfit = Effect.runSync(Effect.flip(Schema.decodeUnknownEffect(Schema.Number)('my message')))
+    for (const error of [wrong, misfit, new ProviderError({ message: 'sk-token my message' })]) {
+      assert.notMatch(describeError(error), /sk-token|my message/)
+    }
+    assert.strictEqual(describeError('my message'), 'a string was thrown')
+    assert.notInclude(describeError(new Error('outer', { cause: new ProviderError({ message: 'inner' }) })), 'inner')
+  })
+
+  it.effect('has every line of a cause', () =>
+    Effect.gen(function* () {
+      const lines: Array<string> = []
+      yield* Effect.logError('it failed', Cause.fail(new Error('no space left'))).pipe(
+        Effect.provide(Logger.layer([makeLogger((text) => lines.push(text))])),
+      )
+      assert.lengthOf(lines, 1)
+      assert.match(lines[0] ?? '', /^Error it failed\nError: no space left/)
+    }),
+  )
+})
+
+const healthy: Health = {
+  app: '1.2.3',
+  electron: '45.0.0',
+  agents: [
+    { provider: 'claude', installed: { _tag: 'Found', path: '~/bin/claude', version: '9.0.0' } },
+    { provider: 'codex', installed: { _tag: 'TooOld', path: '/opt/codex', version: '0.1.0', minimum: '0.2.0' } },
+  ],
+  git: { _tag: 'Found', path: '/usr/bin/git', version: '2.50.0' },
+  gh: { _tag: 'Missing', install: 'Install gh.' },
+  gitHub: null,
+  shell: '/bin/zsh',
+  database: 1_500_000,
+  images: 0,
+  backups: { count: 2, bytes: 3_000 },
+  running: { agents: 1, terminals: 2 },
+}
+
+describe('health', () => {
+  it('is one line each in the report, with what to do', () => {
+    assert.strictEqual(
+      reportOf(healthy),
+      [
+        'Hearthside: 1.2.3',
+        'Electron: 45.0.0',
+        'Claude: 9.0.0 · ~/bin/claude',
+        'Codex: 0.1.0 · /opt/codex (Too old. Update it to 0.2.0 or newer.)',
+        'git: 2.50.0 · /usr/bin/git',
+        'gh: Not found (Install gh.)',
+        'Login shell: /bin/zsh',
+        'Database: 1.5 MB',
+        'Images: 0 KB',
+        'Backups: 2 · 3 KB',
+        'Running: Agents: 1 · Terminals: 2',
+      ].join('\n'),
+    )
+  })
+
+  it('never names the home folder', () => {
+    assert.strictEqual(tilde('/Users/me/bin/x', '/Users/me'), '~/bin/x')
+    assert.strictEqual(tilde('/Users/meg/bin/x', '/Users/me'), '/Users/meg/bin/x')
+  })
+
+  it('adds up the files of the app', async () => {
+    mkdirSync(join(dir, 'images/chat'), { recursive: true })
+    for (const [name, size] of Object.entries({
+      'data.db': 10,
+      'data.db-wal': 5,
+      'data.db.1': 3,
+      'data.db.2': 4,
+      'window.json': 100,
+      'images/chat/a.png': 7,
+    }))
+      writeFileSync(join(dir, name), 'x'.repeat(size))
+    assert.deepStrictEqual(await readSizes(dir), { database: 15, images: 7, backups: { count: 2, bytes: 7 } })
+    assert.strictEqual((await readSizes(join(dir, 'nope'))).images, 0)
+  })
+
+  it.live('tells an agent that is too old from one that is missing', () =>
+    Effect.gen(function* () {
+      const cli = { ...CLAUDE, bundled: async () => [] }
+      const env = { PATH: dir }
+      assert.strictEqual((yield* readInstalled(cli, env))._tag, 'Missing')
+      const file = join(dir, 'claude')
+      const says = (version: string) => {
+        writeFileSync(file, `#!/bin/sh\necho ${version}\n`)
+        chmodSync(file, 0o755)
+      }
+      says('0.0.1')
+      assert.deepStrictEqual(yield* readInstalled(cli, env), {
+        _tag: 'TooOld',
+        path: file,
+        version: '0.0.1',
+        minimum: CLAUDE.minimum,
+      })
+      says('999.0.0')
+      assert.deepStrictEqual(yield* readInstalled(cli, env), { _tag: 'Found', path: file, version: '999.0.0' })
+    }).pipe(Effect.provide(NodeServices.layer)),
+  )
+})

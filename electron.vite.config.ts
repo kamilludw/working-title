@@ -24,7 +24,7 @@ export default defineConfig({
   },
   renderer: {
     root: 'src/renderer',
-    build: { rollupOptions: { input: 'src/renderer/index.html' } },
+    build: { rollupOptions: { input: { index: 'src/renderer/index.html', quick: 'src/renderer/quick.html' } } },
     plugins: [react(), tailwindcss()],
   },
 })

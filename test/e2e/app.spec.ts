@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { _electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
@@ -232,6 +241,7 @@ test('show how full the context of a chat is', async () => {
 })
 
 test('show the usage of each account', async () => {
+  await pickFolder(dir, true)
   const usage = page.getByRole('list', { name: 'Usage' })
   // The limit that runs out first, not counting those of a single model.
   await expect(usage.getByRole('button', { name: 'Usage of Claude' })).toHaveText('80%')
@@ -509,8 +519,7 @@ test('collapse a project, delete threads and then the project', async () => {
   await answer(0)
   await remove.click()
   await expect(page.getByText('Add a project folder to start.')).toBeVisible()
-  await expect(sidebar().getByRole('button')).toHaveText(['80%', '12%', 'Add project', ''])
-  await expect(sidebar().getByRole('button', { name: 'Settings' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add project' })).toBeFocused()
   expect(existsSync(dir)).toBe(true)
 })
@@ -732,8 +741,6 @@ test('widen the sidebar to its longest name, up to 40% of the window', async () 
     row(title)
       .getByText(title)
       .evaluate((name) => name.scrollWidth > name.clientWidth)
-  await expect(sidebar()).toBeVisible()
-  expect(await width()).toBe(180)
   await pickFolder(dir, true)
   await newThread()
   const before = await width()
@@ -915,6 +922,7 @@ test('open Settings, close the window and quit from the menu bar', async () => {
   await expect(page.getByText('Add a project folder to start.')).toBeVisible()
   expect(await pick('Close Window')).toEqual([
     'Open null true',
+    'Quick Ask… null true',
     'Settings… CmdOrCtrl+, true',
     'Close Window Cmd+W true',
     'Quit Cmd+Q true',
@@ -961,10 +969,12 @@ test('say so when the database is damaged', async () => {
   await app.close()
   writeFileSync(join(dir, 'data/data.db'), 'garbage '.repeat(1000))
   app = await start()
-  await app.evaluate(({ dialog }) => {
-    dialog.showErrorBox = () => {}
-  })
-  await app.waitForEvent('close')
+  page = await app.firstWindow()
+  await expect(page.getByRole('alert')).toContainText('background process stopped')
+  await page.getByRole('button', { name: 'Restart' }).click()
+  await expect(page.getByRole('button', { name: 'Restart' })).toBeEnabled()
+  await expect(page.getByRole('alert')).toContainText('background process stopped')
+  expect(readFileSync(join(dir, 'data/logs/backend.log'), 'utf8')).toMatch(/could not start: \w*Error/)
 })
 
 test('the page is locked down', async () => {

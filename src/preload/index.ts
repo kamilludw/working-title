@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { FileAction } from '../main/index.ts'
 import type { Appearance } from '../shared/appearance.ts'
 import type { ThreadId } from '../shared/domain.ts'
+import type { General, QuickAskKeys } from '../shared/general.ts'
 import type { ItemAction } from '../shared/menu.ts'
 import type { KeyPress, PickedElement, PreviewAction, PreviewPlace, PreviewState } from '../shared/preview.ts'
 
@@ -67,6 +68,22 @@ const bridge = {
   confirmStop: (program: string): Promise<boolean> => ipcRenderer.invoke('confirm-stop', program),
   appearance: (): Promise<Appearance> => ipcRenderer.invoke('appearance'),
   setAppearance: (appearance: Appearance): Promise<void> => ipcRenderer.invoke('set-appearance', appearance),
+  /** Null in Quick ask's window, as these are the settings of the main one. */
+  general: (): Promise<General | null> => ipcRenderer.invoke('general'),
+  setQuickAsk: (keys: QuickAskKeys | null): Promise<General | null> => ipcRenderer.invoke('set-quick-ask', keys),
+  setOpenAtLogin: (on: boolean): Promise<General | null> => ipcRenderer.invoke('set-open-at-login', on),
+  /** What Quick ask's window can do besides asking the backend. */
+  quickAsk: {
+    close: (): Promise<void> => ipcRenderer.invoke('quick-ask-close'),
+    /** Closes it, and shows a chat in the main window. */
+    open: (threadId: ThreadId): Promise<void> => ipcRenderer.invoke('quick-ask-open', threadId),
+  },
+  /** The backend is gone, and every request with it. */
+  onBackendStopped: listenTo<[]>('backend-stopped'),
+  /** Loads the page again too. */
+  restartBackend: (): Promise<void> => ipcRenderer.invoke('restart-backend'),
+  /** In Finder. */
+  showLog: (): Promise<void> => ipcRenderer.invoke('show-log'),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
   /** Asks where, and resolves to whether it was saved. */
   saveMarkdown: (name: string, text: string): Promise<boolean> => ipcRenderer.invoke('save-markdown', name, text),

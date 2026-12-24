@@ -1,9 +1,9 @@
 import { globSync, readFileSync } from 'node:fs'
 import { assert, describe, it } from '@effect/vitest'
-import { arrange, inOrder, neighbour, nextNeeding } from '../src/renderer/chats.ts'
+import { arrange, inOrder, neighbour, nextNeeding, shownProjects } from '../src/renderer/chats.ts'
 import { isPressed } from '../src/renderer/commands.ts'
 import { best, score } from '../src/renderer/fuzzy.ts'
-import { ApprovalId, ProjectId, type Thread, ThreadId } from '../src/shared/domain.ts'
+import { ApprovalId, ProjectId, SCRATCH, type Thread, ThreadId } from '../src/shared/domain.ts'
 
 describe('fuzzy', () => {
   it('wants the letters in order, and prefers runs and beginnings of words', () => {
@@ -64,6 +64,21 @@ describe('chats', () => {
     )
     assert.deepStrictEqual(ids(inOrder(groups)), ['3'])
     assert.deepStrictEqual(arrange({ projects, threads }, { ...view, filter: 'nope' }), [])
+  })
+
+  it('shows Scratch last, once there is a chat in it', () => {
+    const projects = [
+      { id: SCRATCH, name: 'Scratch', path: '/scratch' },
+      { id: ProjectId.make('p'), name: 'app', path: '/app' },
+    ]
+    assert.deepStrictEqual(
+      shownProjects(projects, []).map(({ name }) => name),
+      ['app'],
+    )
+    assert.deepStrictEqual(
+      shownProjects(projects, [{ ...chat('a'), projectId: SCRATCH }]).map(({ name }) => name),
+      ['app', 'Scratch'],
+    )
   })
 
   it('goes round the ends', () => {

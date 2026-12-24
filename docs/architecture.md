@@ -23,7 +23,7 @@ flowchart LR
 
 | Process | Owns | Why |
 |---|---|---|
-| Main | windows, menus, the menu bar, native dialogs, notifications, the preview | thin; no native modules on startup path |
+| Main | windows (the app's, and Quick ask's with a page of its own), menus, the menu bar, native dialogs, notifications, the preview | thin; no native modules on startup path |
 | Renderer | UI only, sandboxed, CSP | standard Electron security baseline |
 | Backend (`utilityProcess`) | threads, SQLite, git, files, PTYs, language servers, driver lifecycles | single writer; crash isolated from UI; no open port; `runAsNode` fuse stays off |
 | Agent processes | `codex app-server`, `claude` | one per thread in use, owned by an Effect `Scope` |
@@ -224,6 +224,7 @@ flowchart LR
 - Few error types, each for someone who acts on it: `ProviderError` (from an agent), `Rejected` (the user asked for something that can't be), `GitHubError`. Their messages are shown as they are, so they are written for the user. A broken database is a defect: nothing useful is left to do.
 - Parse at the edge (driver decode, RPC decode); core trusts types.
 - An agent that crashes fails its thread's turn with a reason; the next message starts it again.
+- `logs/backend.log` in the app's folder has what the backend logs (`log.ts`), and when main started it and it stopped.
 - Timeouts on every external call (git, binary detection, handshake).
 - Services: `Context.Service` → `make` → `layer`; `Effect.fn("Svc.op")` spans.
 
