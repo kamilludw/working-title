@@ -200,7 +200,7 @@ const runtime = ManagedRuntime.make(
     Layer.provide(Schedules.layer),
     Layer.provide(FollowUps.layer),
     Layer.provide(Threads.layer),
-    Layer.provide(appTools),
+    Layer.provide(appTools()),
     Layer.provide(Preferences.layer),
     Layer.provide(Watcher.layer),
     Layer.provide(Desktop.layer),

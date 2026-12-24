@@ -6,7 +6,7 @@ import { assert, it as effectIt } from '@effect/vitest'
 import { Effect, Layer, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Accounts } from '../src/backend/Accounts.ts'
-import { APP_SERVER, pastProxies } from '../src/backend/appTools/access.ts'
+import { APP_SERVER, AppTools, pastProxies } from '../src/backend/appTools/access.ts'
 import { FOLLOW_UP, followUpTool } from '../src/backend/appTools/followUp.ts'
 import { layer as appTools } from '../src/backend/appTools/layer.ts'
 import { type Client, startMcpServer, type ToolResult } from '../src/backend/appTools/mcpServer.ts'
@@ -20,7 +20,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import type { ThreadId, ThreadState } from '../src/shared/domain.ts'
+import { ThreadId, type ThreadState } from '../src/shared/domain.ts'
 
 const done = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: false })
 
@@ -155,6 +155,29 @@ describe('the MCP server', () => {
   })
 })
 
+describe('a server that can’t start', () => {
+  effectIt.effect('leaves out the tools, is tried again by the next session, and started only once', () =>
+    Effect.gen(function* () {
+      let starts = 0
+      const start = async () => {
+        starts++
+        if (starts === 1) throw new Error('no port')
+        return startMcpServer()
+      }
+      yield* Effect.gen(function* () {
+        const { admit, serve } = yield* AppTools
+        serve([FOLLOW_UP], () => async (name) => done(name))
+        const id = ThreadId.make('t')
+        assert.isNull(yield* admit(id))
+        const [one, two] = yield* Effect.all([admit(id), admit(id)], { concurrency: 2 })
+        assert.isString(one?.url)
+        assert.strictEqual(one?.url, two?.url)
+        assert.strictEqual(starts, 2)
+      }).pipe(Effect.provide(appTools(start)))
+    }).pipe(Effect.scoped),
+  )
+})
+
 describe('how agents get the tools', () => {
   const context = { instructions: 'Be brief.', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
   const tools = { url: 'http://127.0.0.1:1/mcp', token: 'secret' }
@@ -187,7 +210,7 @@ describe('follow_up', () => {
     followUpTool.pipe(
       Layer.provideMerge(FollowUps.layer),
       Layer.provideMerge(Threads.layer),
-      Layer.provide(appTools),
+      Layer.provide(appTools()),
       Layer.provide(Accounts.layer(join(dir, 'accounts'))),
       Layer.provide(fakeDriver.layer),
       Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
