@@ -1436,6 +1436,34 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('doesn’t show a no that can’t be passed on', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const rest = { title: 'Run this?', detail: '', reason: null, options: ['accept', 'decline'] } as const
+      const approval = { _tag: 'Action', id: ApprovalId.make('1'), ...rest } as const
+      yield* emit({ _tag: 'ApprovalRequested', approval })
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      const refuse = threads.respond(id, approval.id, { _tag: 'Refusal', because: 'Use pnpm.' })
+      const answers = Effect.map(snapshot(threads, id), ({ items }) =>
+        items.filter(({ content }) => content._tag === 'Answers'),
+      )
+      const disk = breaking(dir)
+      disk.fail('items')
+      assert.isTrue(Exit.hasDies(yield* Effect.exit(refuse)))
+      assert.deepStrictEqual(yield* answers, [])
+      assert.isFalse(calls.some((call) => call.startsWith('respond')))
+      disk.mend()
+      yield* refuse
+      assert.lengthOf(yield* answers, 1)
+    }),
+  )
+
   it.live('leaves a message to send again only when a failure kept it from the agent', () =>
     Effect.gen(function* () {
       const { crash, dir, launch, ready } = yield* setup

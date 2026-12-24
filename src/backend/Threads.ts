@@ -1600,9 +1600,19 @@ export class Threads extends Context.Service<
           const asked = thread.asking.get(approvalId)
           // Codex takes no reason, so it gets that as a message.
           const message = isRefusal(answer) && !asked && thread.row.provider !== 'claude' ? answer.because : null
-          // First, or what the agent does with the answers could come before them.
-          if (approval._tag === 'Questions') yield* putItem(thread, answeredItem(approval, answer))
-          else if (isRefusal(answer) && message === null) yield* putItem(thread, refusedItem(approval.title, answer))
+          const said =
+            approval._tag === 'Questions'
+              ? answeredItem(approval, answer)
+              : isRefusal(answer) && message === null
+                ? refusedItem(approval.title, answer)
+                : null
+          if (said) {
+            const item = { ...said, at: yield* Clock.currentTimeMillis }
+            // Before it is shown: when it can't be saved, the agent doesn't get it either.
+            yield* store.saveItems(id, [item])
+            // Before the agent gets it, or what that does with the answers could come first.
+            yield* emit(thread, { _tag: 'ItemUpserted', item })
+          }
           const inProject = answer === 'acceptInProject'
           if (inProject && approval._tag === 'Action')
             yield* setAllowed(thread.row.projectId, (allowed) =>
