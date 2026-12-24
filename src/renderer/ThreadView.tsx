@@ -355,7 +355,7 @@ export const ThreadView = ({
             onAnswer={(answer) => respond(approval.id, answer)}
           />
         ))}
-        {obstacle && (
+        {obstacle && !unsent && (
           <ObstacleCard
             obstacle={obstacle}
             thread={thread}

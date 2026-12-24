@@ -83,6 +83,11 @@ describe('what a chat does right now', () => {
     })
     const notice = item({ _tag: 'Notice', text: 'Claude takes over' })
     assert.strictEqual(lineOf(idle, ...done, notice), 'Done, see a.ts.')
+    const quit = item({ _tag: 'Notice', text: 'The app was quit', obstacle: { _tag: 'CutOff' } }, 'failed')
+    assert.deepInclude(activityOf({ id, state: idle }, { items: [...done, quit], approvals: [] }), {
+      line: 'The app was quit',
+      failed: false,
+    })
   })
   it('is of the turn that waits for an answer, or else what the user asked', () => {
     const asks = waiting(1)

@@ -60,7 +60,8 @@ export const activityOf = (
   if (!isActive(state) || state._tag === 'AwaitingApproval') {
     // A question is about this turn: what the agent said before would seem to belong to it.
     const last = isActive(state) ? (lastWordIn(turn) ?? items[start]) : lastWordIn(items)
-    const failed = last?.content._tag === 'Notice' || last?.content._tag === 'Check'
+    const failed =
+      (last?.content._tag === 'Notice' && last.content.obstacle?._tag !== 'CutOff') || last?.content._tag === 'Check'
     return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals }
   }
   const step = turn.findLast((item) => textOf(item) !== '')

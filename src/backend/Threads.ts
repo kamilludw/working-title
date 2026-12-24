@@ -23,6 +23,7 @@ import {
   type Account,
   AccountId,
   type Answer,
+  type Approval,
   ApprovalId,
   accountLabel,
   type Catalog,
@@ -40,6 +41,7 @@ import {
   NEW_REVIEW,
   NEW_THREAD,
   NOBODY,
+  type Obstacle,
   type PathChange,
   type Permission,
   type Place,
@@ -108,6 +110,15 @@ const withoutWorktree = (what: 'stopped' | 'was quit') =>
   `The app ${what} before the worktree was ready. This chat works where it did unless you choose another folder.`
 
 const notMoved = 'This chat could not go to its new worktree. It works where it did unless you choose another folder.'
+
+const quitDuring = (approvals: ReadonlyArray<Approval>) => {
+  if (approvals.length === 0) return 'The app was quit while the agent was working.'
+  // Of an action only what it is: a whole diff would say no more here.
+  const asked = approvals.flatMap((it) =>
+    it._tag === 'Questions' ? it.questions.map(({ text }) => text) : [`${it.title} ${it.detail.split('\n', 1)[0]}`],
+  )
+  return ['The app was quit while this waited for your answer:', ...asked].join('\n')
+}
 
 /** The setting that has the threads with a turn, so that a crash doesn't go unnoticed. */
 const WORKING = 'working'
@@ -321,8 +332,8 @@ export class Threads extends Context.Service<
         readonly stopped: Deferred.Deferred<void>
       }>()
 
-      const saveCutOff = Effect.fnUntraced(function* (row: ThreadRow, text: string) {
-        const content = { _tag: 'Notice', text, news: true } as const
+      const saveCutOff = Effect.fnUntraced(function* (row: ThreadRow, text: string, obstacle?: Obstacle) {
+        const content = { _tag: 'Notice', text, ...(obstacle && { obstacle }), news: true } as const
         yield* store.saveItems(row.id, [{ id: ItemId.make(randomUUID()), status: 'failed', content }])
         yield* store.saveThread({ ...row, unread: Date.now() })
       })
@@ -351,7 +362,7 @@ export class Threads extends Context.Service<
               row.id,
               transcript.items.filter((item) => item.status === 'running'),
             )
-            if (workingSince !== null) yield* saveCutOff(row, 'The app was quit while the agent was working.')
+            if (workingSince !== null) yield* saveCutOff(row, quitDuring(transcript.approvals), { _tag: 'CutOff' })
           }
           yield* saveWorking([])
         }),
@@ -361,7 +372,8 @@ export class Threads extends Context.Service<
       const settingOf = (name: string) => JSON.parse(settings.find(({ key }) => key === name)?.value ?? '[]')
       const working: ReadonlyArray<string> = settingOf(WORKING)
       const crashed = (yield* store.threads).filter(({ id }) => working.includes(id))
-      for (const row of crashed) yield* saveCutOff(row, 'The app stopped while the agent was working.')
+      for (const row of crashed)
+        yield* saveCutOff(row, 'The app stopped while the agent was working.', { _tag: 'CutOff' })
       if (working.length > 0) yield* saveWorking([])
       const waiting: ReadonlyArray<readonly [string, string | null]> = settingOf(PREPARING)
       for (const row of yield* store.threads)

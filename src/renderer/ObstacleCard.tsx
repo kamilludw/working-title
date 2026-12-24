@@ -35,6 +35,14 @@ export const ObstacleCard = (props: {
   const workspace = useAtomValue(workspaceAtom)
   const resetsAt = obstacle._tag === 'Limit' ? obstacle.resetsAt : null
   const isOver = useIsOver(resetsAt === null ? null : continuesAt(resetsAt))
+  if (obstacle._tag === 'CutOff')
+    return (
+      <div>
+        <button type="button" className={BUTTON} onClick={props.onGoOn}>
+          Go on
+        </button>
+      </div>
+    )
   if (obstacle._tag === 'Busy')
     return (
       <section aria-label="Temporary problem" className="flex flex-wrap items-center gap-2">

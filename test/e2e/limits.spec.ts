@@ -102,6 +102,20 @@ test('try again when the service is busy', async ({ hearthside }) => {
   await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden()
 })
 
+test('go on after the app was quit while the agent waited for an answer', async ({ hearthside }) => {
+  await hearthside.send('ask')
+  await expect(hearthside.transcript()).toContainText('Which database?')
+  await hearthside.restart()
+  await expect(hearthside.transcript()).toContainText(/quit while this waited for your answer:\s+Which database\?/)
+  const goOn = hearthside.page.getByRole('button', { name: 'Go on', exact: true })
+  // Nothing goes by itself.
+  await expect(hearthside.transcript()).not.toContainText('Go on where you stopped.')
+  await goOn.press('Enter')
+  await expect(hearthside.transcript()).toContainText('Resumed echo: Go on where you stopped.')
+  await expect(goOn).toBeHidden()
+  await expect(hearthside.page.getByLabel('Message', { exact: true })).toBeFocused()
+})
+
 test('try again when the agent did not start', async ({ hearthside }) => {
   const { page } = hearthside
   const again = page.getByRole('button', { name: 'Try again' })

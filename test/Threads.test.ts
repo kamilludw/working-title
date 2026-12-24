@@ -774,6 +774,35 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('keeps what a chat waited for when the app was quit, and can go on', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      const question = { id: 'q', text: 'Which database?', options: [], many: false, open: true, secret: false }
+      const detail = 'make test\n\nmore about it'
+      const action = { title: 'Run this command?', detail, reason: null, options: ['accept'] } as const
+      yield* emit({
+        _tag: 'ApprovalRequested',
+        approval: { _tag: 'Questions', id: ApprovalId.make('1'), questions: [question] },
+      })
+      yield* emit({ _tag: 'ApprovalRequested', approval: { _tag: 'Action', id: ApprovalId.make('2'), ...action } })
+      yield* stateIs(first.threads, id, 'AwaitingApproval')
+      yield* Effect.sleep('20 millis')
+      yield* first.quit
+      const { threads } = yield* launch
+      assert.deepStrictEqual((yield* snapshot(threads, id)).items.at(-1)?.content, {
+        _tag: 'Notice',
+        text: 'The app was quit while this waited for your answer:\nWhich database?\nRun this command? make test',
+        obstacle: { _tag: 'CutOff' },
+        news: true,
+      })
+    }),
+  )
+
   it.live('saves what a quit cuts off before it waits for the agents', () =>
     Effect.gen(function* () {
       const { calls, conversation, dir, emit, launch, ready } = yield* setup

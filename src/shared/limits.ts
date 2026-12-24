@@ -39,11 +39,11 @@ export const obstacleIn = (items: ReadonlyArray<Item>): Obstacle | null => failu
 
 /**
  * The message that a failure kept from the agent: the user's, or what the user agreed that the agent hears. Not with an
- * obstacle, which has its own ways to go on.
+ * obstacle that has its own ways to go on.
  */
 export const unsentIn = (items: ReadonlyArray<Item>): (Message & { readonly by?: Errand }) | null => {
   const failure = failureIn(items)
-  if (!failure || failure.obstacle) return null
+  if (!failure || (failure.obstacle && failure.obstacle._tag !== 'CutOff')) return null
   const last = items.findLast(({ content }) => content._tag === 'UserMessage')
   // It is interrupted when the user stopped it, or when it is still in the queue or the message box.
   if (last?.status !== 'failed' || last.content._tag !== 'UserMessage') return null
