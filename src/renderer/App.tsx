@@ -101,7 +101,8 @@ export const App = () => {
   useEffect(() => window.bridge.onBackendStopped(() => setStopped(true)), [])
 
   // Whatever section is open already is fine.
-  useEffect(() => window.bridge.onOpenSettings(() => setSettings((section) => section ?? 'codex')), [])
+  const openSettings = () => setSettings((section) => section ?? 'codex')
+  useEffect(() => window.bridge.onOpenSettings(openSettings), [])
 
   /** One at a time. */
   const showPalette = (which: 'commands' | 'search' | 'tickets' | 'shortcuts') => {
@@ -238,18 +239,23 @@ export const App = () => {
   const shortcuts = useShortcuts()
   useAppCommands([
     { id: 'palette', run: () => showPalette('commands') },
-    {
-      id: 'sidebar',
-      title: sidebar ? 'Hide the sidebar' : 'Show the sidebar',
-      run: () => setSidebar(!sidebar),
-    },
+    // Settings has one of its own.
+    ...(isSettings
+      ? []
+      : [
+          {
+            id: 'sidebar' as const,
+            title: sidebar ? 'Hide the sidebar' : 'Show the sidebar',
+            run: () => setSidebar(!sidebar),
+          },
+        ]),
     { id: 'overview', run: showOverview },
     { id: 'back', run: () => go('back') },
     { id: 'forward', run: () => go('forward') },
     { id: 'next-area', run: () => goToArea(1) },
     { id: 'previous-area', run: () => goToArea(-1) },
     { id: 'context-menu', when: hasMenuFocus, run: openMenu },
-    { id: 'settings', run: () => setSettings('codex') },
+    { id: 'settings', run: openSettings },
     ...(known ? [{ id: 'new-thread' as const, run: () => void createThread(newChatIn) }] : []),
     { id: 'new-scratch', run: () => void createThread(null) },
     ...(anyProject ? [{ id: 'tickets' as const, run: () => showPalette('tickets') }] : []),
