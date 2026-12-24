@@ -5,6 +5,7 @@ import { join, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { findMemory, memoryDirOf, repoRoot } from '../SharedContext.ts'
+import { notThere } from '../worktrees/head.ts'
 import { attempt, missing, replaceFile, saving } from './sharedDocs.ts'
 
 const INDEX = 'MEMORY.md'
@@ -79,14 +80,19 @@ const joinMemory = async (from: string, to: string) => {
 }
 
 /**
- * Makes `from` lead to `to`, for all that still knows the old place: a worktree that git has not repaired, or an agent
- * that was started before. The old folder stays under another name.
+ * Makes the memory of the repo `before` lead to `to`, that of `root`, for all that still knows the old place: a worktree that git has not repaired, or an agent
+ * that was started before. The old folder stays under another name. Not when the old repo is still there: it only lost
+ * a project to another one, and keeps its own memory.
  */
-const leadTo = (from: string, to: string) =>
+const leadTo = (before: string, root: string, to: string) =>
   attempt('bring the notes along', async () => {
+    const from = memoryDirOf(before)
     // Another project in the same repo moved already.
     if ((await realpath(from).catch(missing)) === to) return
     await joinMemory(from, to)
+    const still = await realpath(before).catch(notThere)
+    // The same one when only its capitals changed.
+    if (still !== null && still !== (await realpath(root))) return
     const kept = `${from}.${Date.now()}.old`
     const isThere = (await rename(from, kept).catch(missing)) !== null
     await symlink(to, from).catch(async (error) => {
@@ -112,7 +118,7 @@ const rootBefore = (root: string, from: string, to: string) => {
 export const moveMemory = Effect.fnUntraced(
   function* (from: string, to: string) {
     const root = yield* repoRoot(to)
-    yield* leadTo(memoryDirOf(rootBefore(root, from, to)), yield* findMemory(to))
+    yield* leadTo(rootBefore(root, from, to), root, yield* findMemory(to))
   },
   Effect.mapError(({ message }) => new Rejected({ message })),
 )

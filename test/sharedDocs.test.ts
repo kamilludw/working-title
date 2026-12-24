@@ -184,6 +184,27 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('stay those of a repo that is still there when only a project in it moves to another', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const [old, now] = [join(dir, 'old'), join(dir, 'new')]
+      const [oldName, newName] = [old, now].map((root) => `.agents/memory/${memoryKey(root)}`)
+      write('old/.git/HEAD', 'ref: refs/heads/main')
+      write('old/api/x', '')
+      write('new/.git/HEAD', 'ref: refs/heads/main')
+      write('new/web/x', '')
+      write(`${newName}/build.md`, 'pnpm')
+      utimesSync(join(dir, `${newName}/build.md`), 2_000_000_000, 2_000_000_000)
+      write(`${oldName}/build.md`, 'make')
+      write(`${oldName}/tea.md`, 'tea')
+      yield* moveMemory(join(old, 'web'), join(now, 'web'))
+      assert.strictEqual(read(`${newName}/tea.md`), 'tea')
+      assert.strictEqual(basename(yield* findMemory(join(old, 'api'))), memoryKey(old))
+      assert.strictEqual(read(`${oldName}/build.md`), 'make')
+      assert.strictEqual(read(`${newName}/build.md`), 'pnpm')
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('stay when only the capitals of the folder change', () =>
     Effect.gen(function* () {
       const { dir, write } = yield* home
