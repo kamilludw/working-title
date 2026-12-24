@@ -14,6 +14,7 @@ import {
 import { goToArea, keepFocus, useLostRows } from './areas.ts'
 import { walkRows } from './arrows.ts'
 import { BackendStopped } from './BackendStopped.tsx'
+import { Boundary, NotShown } from './Boundary.tsx'
 import { BringIn } from './BringIn.tsx'
 import { followUpsAtom, workspaceAtom } from './backend.ts'
 import { ChatSearch } from './ChatSearch.tsx'
@@ -366,41 +367,53 @@ export const App = () => {
             onKeyDown={walkRows}
             className={`flex min-w-0 flex-1 flex-col ${panel !== null && settings === null && place ? (wide ? 'hidden' : 'max-[1100px]:hidden') : ''}`}
           >
-            {settings !== null ? (
-              <Settings section={settings} accounts={accounts} grants={grants} shortcuts={shortcuts} call={call} />
-            ) : thread && rival ? (
-              <CompareView sides={[thread, rival]} threads={threads} />
-            ) : thread ? (
-              <ThreadView key={thread.id} thread={thread} accounts={accounts} call={call} />
-            ) : project ? (
-              <ProjectView
-                key={project.id}
-                project={project}
-                accounts={accounts}
-                threads={threads.filter(({ projectId }) => projectId === project.id)}
-                onRename={(name) => renameProject(project.id, name)}
-                onOpenFolder={() => openFolder(project)}
-                onDisallow={(rule) => void call((client) => client('DisallowCommand', { projectId: project.id, rule }))}
-              />
-            ) : isFirstRun ? (
-              <Welcome
-                accounts={accounts}
-                onAddProject={addProject}
-                onNewScratchChat={() => createThread(null)}
-                onOpenSettings={() => setSettings('codex')}
-              />
-            ) : (
-              <Overview
-                projects={projects}
-                onOpen={(id, panel) => {
-                  openThread(id)
-                  if (panel) setPanel(panel)
-                }}
-                onPin={pinThread}
-                onArchive={archiveThread}
-                onExport={setExported}
-              />
-            )}
+            <Boundary
+              of={`${settings} ${opened} ${rival?.id}`}
+              instead={(why) => (
+                <>
+                  <header className="drag h-11 shrink-0 border-b border-line" />
+                  <NotShown why={why} />
+                </>
+              )}
+            >
+              {settings !== null ? (
+                <Settings section={settings} accounts={accounts} grants={grants} shortcuts={shortcuts} call={call} />
+              ) : thread && rival ? (
+                <CompareView sides={[thread, rival]} threads={threads} />
+              ) : thread ? (
+                <ThreadView key={thread.id} thread={thread} accounts={accounts} call={call} />
+              ) : project ? (
+                <ProjectView
+                  key={project.id}
+                  project={project}
+                  accounts={accounts}
+                  threads={threads.filter(({ projectId }) => projectId === project.id)}
+                  onRename={(name) => renameProject(project.id, name)}
+                  onOpenFolder={() => openFolder(project)}
+                  onDisallow={(rule) =>
+                    void call((client) => client('DisallowCommand', { projectId: project.id, rule }))
+                  }
+                />
+              ) : isFirstRun ? (
+                <Welcome
+                  accounts={accounts}
+                  onAddProject={addProject}
+                  onNewScratchChat={() => createThread(null)}
+                  onOpenSettings={() => setSettings('codex')}
+                />
+              ) : (
+                <Overview
+                  projects={projects}
+                  onOpen={(id, panel) => {
+                    openThread(id)
+                    if (panel) setPanel(panel)
+                  }}
+                  onPin={pinThread}
+                  onArchive={archiveThread}
+                  onExport={setExported}
+                />
+              )}
+            </Boundary>
           </main>
           {settings === null && place && <Panel place={place} />}
         </div>

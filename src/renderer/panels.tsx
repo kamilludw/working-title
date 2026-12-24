@@ -2,6 +2,7 @@ import { useAtom, useAtomValue } from '@effect/atom-react'
 import type { FunctionComponent } from 'react'
 import type { Place } from '../shared/domain.ts'
 import { walkRows } from './arrows.ts'
+import { Boundary, NotShown } from './Boundary.tsx'
 import { ChangesPanel } from './ChangesPanel.tsx'
 import { useAppCommands, withKeys } from './commands.ts'
 import { FilesPanel } from './FilesPanel.tsx'
@@ -97,7 +98,9 @@ export const Panel = ({ place }: { readonly place: Place }) => {
       </header>
       {/* What doesn't fit scrolls, or it would run under the terminal. */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <View place={place} />
+        <Boundary of={`${panel} ${place.projectId} ${place.threadId}`} instead={(why) => <NotShown why={why} />}>
+          <View place={place} />
+        </Boundary>
       </div>
     </aside>
   )

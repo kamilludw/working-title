@@ -283,6 +283,61 @@ test('diagrams in an agent’s message: broken ones say so, bad ones do nothing'
   expect(await page.evaluate(() => 'ran' in window)).toBe(false)
 })
 
+test('a message that can’t be drawn stays as text, and leaves the rest of the window, also after a restart', async ({
+  hearthside,
+}) => {
+  const usable = async () => {
+    const { page } = hearthside
+    const said = hearthside.transcript().locator('.prose')
+    await expect(said.filter({ hasText: '>> deep quote' })).toBeVisible()
+    await expect(said.filter({ hasText: '- - deep list' })).toBeVisible()
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('button', { name: 'Appearance' }).click()
+    await expect(page.getByRole('radio', { name: 'Dark' })).toBeAttached()
+    await page.keyboard.press('Meta+[')
+    await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
+  }
+  await hearthside.send(`say ${'>'.repeat(3_000)} deep quote`)
+  await expect(hearthside.transcript().locator('.prose')).toContainText('>> deep quote')
+  await hearthside.send(`say ${'- '.repeat(3_000)}deep list`)
+  await usable()
+  await hearthside.restart()
+  await usable()
+})
+
+test('a page or a panel that can’t be drawn leaves the others', async ({ hearthside }) => {
+  const { page } = hearthside
+  const main = page.getByRole('main')
+  hearthside.write('new.txt', 'new\n')
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('hello')
+  await hearthside.sidebar().getByRole('button', { name: 'Overview' }).click()
+  // Only a transcript's items have a content, and only changed files have lines.
+  await page.evaluate(() => {
+    const { findLast, reduce } = Array.prototype
+    const breakOn = (key: string, usual: (...args: Array<unknown>) => unknown) =>
+      function (this: Array<object>, ...args: Array<unknown>) {
+        if (this[0] && key in this[0]) throw new Error('It broke')
+        return usual.apply(this, args)
+      }
+    Object.assign(Array.prototype, {
+      findLast: breakOn('content', findLast as never),
+      reduce: breakOn('lines', reduce as never),
+    })
+  })
+  const chat = hearthside.sidebar().getByText('hello').first()
+  await chat.click()
+  await expect(main.getByRole('alert')).toHaveText('This can’t be shown: It broke')
+  await hearthside.sidebar().getByRole('button', { name: 'New chat in' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
+  await hearthside.panel('Changes')
+  const changes = page.getByRole('complementary', { name: 'Changes' })
+  await expect(changes.getByRole('alert')).toHaveText('This can’t be shown: It broke')
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
+  await changes.getByRole('button', { name: 'Close Changes' }).click()
+  await expect(changes).toBeHidden()
+})
+
 test('a table of a CSV file, and what only another app can show', async ({ hearthside }) => {
   const { page } = hearthside
   const rows = Array.from({ length: 5_000 }, (_, n) => `"City, ${n}",${(n * 7) % 5_000}`)

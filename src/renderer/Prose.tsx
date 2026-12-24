@@ -2,15 +2,18 @@ import { useAtomValue } from '@effect/atom-react'
 import { memo, useMemo } from 'react'
 import Markdown, { type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { Boundary } from './Boundary.tsx'
 import { blocksOf } from './blocks.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { Diagram } from './Diagram.tsx'
 import { FileLink, InLink } from './files/FileLink.tsx'
+import { limitMarkdown } from './limitMarkdown.ts'
 import { linkTickets } from './linkTickets.ts'
 import { ticketAddressesAtom } from './TicketLink.tsx'
 import { placeAtom } from './ui.ts'
 
-const plugins = [remarkGfm]
+// The others go through all that is left.
+const plugins = [remarkGfm, limitMarkdown]
 /** The path in a link, without `#a-heading`. GitHub's `#L12` is a line. */
 const decoded = (href: string) => {
   const path = href.replace(/#L(\d+).*$/, ':$1').replace(/#.*$/, '')
@@ -71,9 +74,11 @@ export const Prose = (props: { readonly text: string; readonly plugins?: NonNull
   return (
     <div className="prose">
       {blocks.map((block, at) => (
-        <Block key={at} remarkPlugins={all} components={components}>
-          {block}
-        </Block>
+        <Boundary key={at} of={block} instead={() => <p className="whitespace-pre-wrap">{block}</p>}>
+          <Block remarkPlugins={all} components={components}>
+            {block}
+          </Block>
+        </Boundary>
       ))}
     </div>
   )
