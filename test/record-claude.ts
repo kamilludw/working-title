@@ -116,6 +116,7 @@ const options = {
     mcpServers: {},
     permission: 'ask',
     grants: [],
+    tools: null,
   }),
   env: {
     PATH: '/usr/bin:/bin',

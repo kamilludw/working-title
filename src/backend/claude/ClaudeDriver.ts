@@ -7,6 +7,7 @@ import { Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, type ContextUse, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
+import { pastProxies } from '../appTools/access.ts'
 import {
   type DraftRequest,
   type Home,
@@ -286,6 +287,7 @@ export const make = (bridges: string) =>
       home,
       permission,
       resume,
+      tools,
     }: Parameters<ProviderDriver['start']>[0]) {
       const env = yield* login
       const binary = yield* locate(CLAUDE, env)
@@ -302,8 +304,9 @@ export const make = (bridges: string) =>
           permission,
           grants,
           isFork,
+          tools,
         }),
-        env: { ...envOf(env, home), ...extra },
+        env: { ...envOf(env, home), ...extra, ...(tools && pastProxies(env)) },
         pathToClaudeCodeExecutable: binary,
       }
       const notices = [...mcp.notices, ...skipped]

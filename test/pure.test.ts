@@ -158,8 +158,8 @@ describe('mcp.json for Codex', () => {
     })
     // A project that could guess the name could add to it.
     expect(threadParams('/repo', context, none, 'ask', ['memory']).config.default_permissions).not.toBe(profile)
-    expect(introFor('/m', 'ask', ['memory']).join()).toContain('Only the shared memory in /m')
-    expect([...introFor('/m', 'edit', ['memory']), ...introFor('/m', 'ask', [])]).toEqual([])
+    expect(introFor('/m', 'ask', ['memory'], null).join()).toContain('Only the shared memory in /m')
+    expect([...introFor('/m', 'edit', ['memory'], null), ...introFor('/m', 'ask', [], null)]).toEqual([])
     expect(threadParams('/repo', context, none, 'edit', ['memory']).config).not.toHaveProperty('permissions')
     expect(threadParams('/repo', context, none, 'full', []).approvalPolicy).toBe('never')
     expect(threadParams('/repo', context, none, 'edit', []).config).not.toHaveProperty('shell_environment_policy')

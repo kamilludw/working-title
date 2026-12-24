@@ -457,7 +457,15 @@ describe('Claude set-up', () => {
       memoryIndex: '',
       mcpServers: {},
     }
-    const options = queryOptions({ cwd: '/r', context, bridge: '/b', mcpServers: {}, permission: 'ask', grants: [] })
+    const options = queryOptions({
+      cwd: '/r',
+      context,
+      bridge: '/b',
+      mcpServers: {},
+      permission: 'ask',
+      grants: [],
+      tools: null,
+    })
     expect(options).toMatchObject({
       permissionMode: 'default',
       settingsDelivery: 'initialize',
@@ -471,7 +479,15 @@ describe('Claude set-up', () => {
   })
   it('leaves the settings, hooks and MCP servers of a stranger’s code out', () => {
     const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
-    const input = { cwd: '/r', context, bridge: '/b', mcpServers: {}, permission: 'ask', grants: [] } as const
+    const input = {
+      cwd: '/r',
+      context,
+      bridge: '/b',
+      mcpServers: {},
+      permission: 'ask',
+      grants: [],
+      tools: null,
+    } as const
     expect(queryOptions({ ...input, isFork: true })).toMatchObject({ settingSources: ['user'] })
     expect(queryOptions({ ...input, isFork: false })).not.toHaveProperty('settingSources')
   })
@@ -484,6 +500,7 @@ describe('Claude set-up', () => {
       mcpServers: {},
       permission: 'ask',
       grants: ['memory'],
+      tools: null,
     })
     expect(permissionMode).toBe('default')
     expect(settings.permissions.allow).toEqual(['Read(//s/**)', 'Read(//b/**)', 'Edit(//m/**)'])
@@ -491,7 +508,7 @@ describe('Claude set-up', () => {
   it('only lets anything in the project skip questions when the user chose so', () => {
     const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
     const options = (permission: Permission) =>
-      queryOptions({ cwd: '/r', context, bridge: '/b', mcpServers: {}, permission, grants: [] })
+      queryOptions({ cwd: '/r', context, bridge: '/b', mcpServers: {}, permission, grants: [], tools: null })
     expect(options('edit').permissionMode).toBe('acceptEdits')
     expect(options('edit')).not.toHaveProperty('allowDangerouslySkipPermissions')
     expect(options('full')).toMatchObject({

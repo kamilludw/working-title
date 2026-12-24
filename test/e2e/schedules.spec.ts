@@ -93,3 +93,14 @@ test('follow up in a chat later', async ({ hearthside }) => {
   await open()
   await expect(form.getByLabel('Date and time')).toHaveValue('2098-01-03T09:30')
 })
+
+test('an agent asks to follow up', async ({ hearthside }) => {
+  await hearthside.send('remind 2099-12-31T09:30 did the nightly run pass?')
+  const question = hearthside.page.getByRole('region', { name: 'Follow up Thu, 31 Dec 2099, 09:30?' })
+  await expect(question).toContainText('did the nightly run pass?')
+  await question.getByRole('button', { name: 'Allow' }).click()
+  const line = hearthside.page.getByRole('region', { name: 'Follow-up' })
+  await expect(line).toContainText('did the nightly run pass?')
+  await expect(line.getByRole('button', { name: 'Change follow-up' })).toBeVisible()
+  await expect(hearthside.transcript()).toContainText('You get that message on 2099-12-31T09:30')
+})

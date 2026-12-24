@@ -34,6 +34,7 @@ const OPTIONS = {
     mcpServers: {},
     permission: 'ask',
     grants: [],
+    tools: null,
   }),
   pathToClaudeCodeExecutable: '/claude',
 }

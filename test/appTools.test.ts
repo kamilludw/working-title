@@ -1,0 +1,286 @@
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assert, it as effectIt } from '@effect/vitest'
+import { Effect, Layer, Option, Stream } from 'effect'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Accounts } from '../src/backend/Accounts.ts'
+import { APP_SERVER, pastProxies } from '../src/backend/appTools/access.ts'
+import { FOLLOW_UP, followUpTool } from '../src/backend/appTools/followUp.ts'
+import { layer as appTools } from '../src/backend/appTools/layer.ts'
+import { type Client, startMcpServer, type ToolResult } from '../src/backend/appTools/mcpServer.ts'
+import { queryOptions } from '../src/backend/claude/config.ts'
+import { introFor, threadParams, withAppTools } from '../src/backend/codex/config.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import { FollowUps } from '../src/backend/FollowUps.ts'
+import * as fakeDriver from '../src/backend/fakeDriver.ts'
+import { Images } from '../src/backend/Images.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Memory } from '../src/backend/Memory.ts'
+import { Store } from '../src/backend/Store.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import type { ThreadId, ThreadState } from '../src/shared/domain.ts'
+
+const done = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: false })
+
+describe('the MCP server', () => {
+  let server: Awaited<ReturnType<typeof startMcpServer>>
+  beforeEach(async () => {
+    server = await startMcpServer()
+  })
+  afterEach(() => server.stop())
+
+  const admit = (call: Client['call'] = async (name) => done(name)) => server.admit({ tools: [FOLLOW_UP], call })
+  /** By hand: `fetch` sets its own `Host`. */
+  const post = (token: string | null, body: unknown, headers: Record<string, string> = {}, method = 'POST') =>
+    new Promise<{ status: number; type: string; text: string }>((resolve, reject) => {
+      const sent = request(
+        server.url,
+        {
+          method,
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            ...(token !== null && { authorization: `Bearer ${token}` }),
+            ...headers,
+          },
+        },
+        async (response) => {
+          let text = ''
+          for await (const chunk of response) text += chunk
+          resolve({ status: response.statusCode ?? 0, type: response.headers['content-type'] ?? '', text })
+        },
+      )
+      sent.on('error', reject)
+      sent.end(typeof body === 'string' ? body : JSON.stringify(body))
+    })
+  const rpc = (method: string, params: object = {}, id: number | undefined = 1) => ({
+    jsonrpc: '2.0',
+    ...(id !== undefined && { id }),
+    method,
+    params,
+  })
+
+  it('goes through the steps of a client', async () => {
+    const { token } = admit()
+    const hello = await post(token, rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {} }))
+    expect(JSON.parse(hello.text)).toMatchObject({
+      jsonrpc: '2.0',
+      id: 1,
+      result: { protocolVersion: '2025-06-18', capabilities: { tools: {} } },
+    })
+    const other = await post(token, rpc('initialize', { protocolVersion: '1999-01-01' }))
+    expect(JSON.parse(other.text).result.protocolVersion).toBe('2025-11-25')
+    const told = { jsonrpc: '2.0', method: 'notifications/initialized' }
+    expect(await post(token, told)).toMatchObject({ status: 202, text: '' })
+    const { tools } = JSON.parse((await post(token, rpc('tools/list'))).text).result
+    expect(tools.map(({ name }: { name: string }) => name)).toEqual(['follow_up'])
+    const called = await post(token, rpc('tools/call', { name: 'follow_up', arguments: {} }, 7))
+    expect(called.type).toBe('text/event-stream')
+    expect(JSON.parse(/^data: (.*)$/m.exec(called.text)?.[1] ?? '')).toEqual({
+      jsonrpc: '2.0',
+      id: 7,
+      result: done('follow_up'),
+    })
+    expect(JSON.parse((await post(token, rpc('resources/list'))).text).error.code).toBe(-32601)
+  })
+
+  it('lets nobody in but a running agent', async () => {
+    const { dismiss, token } = admit()
+    const list = rpc('tools/list')
+    const status = async (...args: Parameters<typeof post>) => (await post(...args)).status
+    expect(await status(null, list)).toBe(401)
+    expect(await status(`${token}x`, list)).toBe(401)
+    expect(await status(token, list, { origin: 'http://localhost:5173' })).toBe(403)
+    expect(await status(token, list, { origin: 'null' })).toBe(403)
+    expect(await status(token, list, { host: 'evil.example' })).toBe(403)
+    expect(await status(token, list, { host: `localhost:${new URL(server.url).port}` })).toBe(403)
+    expect(await status(token, list, { 'content-type': 'text/plain' })).toBe(415)
+    expect(await status(token, '', {}, 'GET')).toBe(405)
+    expect(await status(token, '{')).toBe(400)
+    expect(await status(token, `"${'x'.repeat(1024 * 1024)}"`)).toBe(413)
+    expect(await status(token, list)).toBe(200)
+    dismiss()
+    expect(await status(token, list)).toBe(401)
+    expect(new URL(server.url).hostname).toBe('127.0.0.1')
+  })
+
+  it('knows which agent asks', async () => {
+    const [one, two] = [admit(async () => done('one')), admit(async () => done('two'))]
+    const call = rpc('tools/call', { name: 'follow_up' })
+    expect((await post(two.token, call)).text).toContain('two')
+    expect((await post(one.token, call)).text).toContain('one')
+  })
+
+  it('stops what nobody waits for any more', async () => {
+    const stops: Array<() => void> = []
+    const { dismiss, token } = admit(
+      (_, __, stopped) =>
+        new Promise((resolve) => {
+          stops.push(() => {})
+          stopped.addEventListener('abort', () => resolve(done('stopped')))
+        }),
+    )
+    const cancelled = post(token, rpc('tools/call', { name: 'follow_up' }, 3))
+    await vi.waitFor(() => expect(stops).toHaveLength(1))
+    await post(token, { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 3 } })
+    expect((await cancelled).text).toContain('stopped')
+    const left = post(token, rpc('tools/call', { name: 'follow_up' }, 4))
+    await vi.waitFor(() => expect(stops).toHaveLength(2))
+    dismiss()
+    expect((await left).text).toContain('stopped')
+  })
+
+  it('shows signs of life while the user thinks about it', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      let answer = (_: ToolResult) => {}
+      const { token } = admit(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve
+          }),
+      )
+      const waiting = post(token, rpc('tools/call', { name: 'follow_up', _meta: { progressToken: 'p' } }))
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+      vi.advanceTimersByTime(31_000)
+      answer(done('agreed'))
+      const { text } = await waiting
+      expect(text.match(/"progressToken":"p","progress":\d/g)).toHaveLength(2)
+      expect(text).toContain('agreed')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('how agents get the tools', () => {
+  const context = { instructions: 'Be brief.', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
+  const tools = { url: 'http://127.0.0.1:1/mcp', token: 'secret' }
+
+  it('gives them to Claude, which leaves the question to the app', () => {
+    const own = { command: 'x' }
+    const input = { cwd: '/r', context, bridge: '/b', permission: 'ask', grants: [], tools } as const
+    const { mcpServers, settings, systemPrompt } = queryOptions({ ...input, mcpServers: { own } })
+    expect(mcpServers).toMatchObject({ own, [APP_SERVER]: { headers: { Authorization: 'Bearer secret' } } })
+    expect(settings.permissions.allow).toContain(`mcp__${APP_SERVER}`)
+    expect(systemPrompt.append).toMatch(/^Be brief\.\n\n.*follow_up/)
+  })
+  it('gives them to Codex, and the token not to the commands that Codex runs', () => {
+    const mcp = withAppTools({ config: { own: {} }, needs: [] }, tools)
+    const { config } = threadParams('/r', context, mcp, 'full', [])
+    expect(JSON.stringify(config)).not.toContain('secret')
+    expect(config.mcp_servers).toMatchObject({ own: {}, [APP_SERVER]: { url: tools.url } })
+    expect(config).toMatchObject({ shell_environment_policy: { exclude: Object.keys(mcp.env) } })
+    expect(Object.values(mcp.env)).toEqual(['secret'])
+    expect(introFor('/m', 'ask', [], tools).join()).toContain('follow_up')
+  })
+  it('keeps what they ask this computer away from the user’s proxy', () => {
+    expect(pastProxies({})).toEqual({})
+    expect(pastProxies({ HTTPS_PROXY: 'p', no_proxy: 'a' }).NO_PROXY).toBe('a,127.0.0.1')
+  })
+})
+
+describe('follow_up', () => {
+  const layerOn = (dir: string) =>
+    followUpTool.pipe(
+      Layer.provideMerge(FollowUps.layer),
+      Layer.provideMerge(Threads.layer),
+      Layer.provide(appTools),
+      Layer.provide(Accounts.layer(join(dir, 'accounts'))),
+      Layer.provide(fakeDriver.layer),
+      Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+      Layer.provide(Images.layer(join(dir, 'images'))),
+      Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
+      Layer.provide(Store.layer(join(dir, 'data.db'))),
+      Layer.fresh,
+    )
+  const folder = Effect.acquireRelease(
+    Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'app-tools-')))),
+    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+  )
+  const until = Effect.fnUntraced(function* (id: ThreadId, tag: ThreadState['_tag']) {
+    yield* (yield* Threads).workspace.pipe(
+      Stream.takeUntil(({ threads }) => threads.find((thread) => thread.id === id)?.state._tag === tag),
+      Stream.runDrain,
+    )
+  })
+  const lastSaid = Effect.fnUntraced(function* (id: ThreadId) {
+    const content = (yield* (yield* Threads).peek(id))?.items.at(-1)?.content
+    return content?._tag === 'AgentMessage' ? content.text : ''
+  })
+  const kept = Effect.gen(function* () {
+    return Option.getOrThrow(yield* Stream.runHead((yield* FollowUps).all)).map(({ text }) => text)
+  })
+
+  effectIt.live('is asked for by the app itself, also with full access', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const { id: projectId } = yield* threads.addProject(dir)
+        const { id } = yield* threads.createThread(projectId)
+        yield* threads.setPermission(id, 'full')
+        const ask = Effect.fnUntraced(function* (text: string, answer: 'accept' | 'decline') {
+          yield* threads.sendTurn(id, text)
+          yield* until(id, 'AwaitingApproval')
+          const [approval] = (yield* threads.peek(id))?.approvals ?? []
+          if (approval?._tag !== 'Action') return assert.fail('no question')
+          yield* threads.respond(id, approval.id, answer)
+          yield* until(id, 'Idle')
+          return approval
+        })
+
+        const { detail, options, reason, title } = yield* ask('remind 2099-12-31T09:30 Look at the run', 'accept')
+        assert.deepStrictEqual([detail, reason, options], ['Look at the run', null, ['accept', 'decline']])
+        assert.match(title, /^Follow up .*31.*09:30/)
+        assert.deepStrictEqual(yield* kept, ['Look at the run'])
+        assert.include(yield* lastSaid(id), '2099-12-31T09:30')
+
+        const second = yield* ask('remind 2099-12-30T09:30 Another', 'decline')
+        assert.include(second.reason, 'Look at the run')
+        assert.deepStrictEqual(yield* kept, ['Look at the run'])
+        assert.include(yield* lastSaid(id), 'said no')
+      }).pipe(Effect.provide(layerOn(dir)))
+    }).pipe(Effect.scoped),
+  )
+
+  effectIt.live('needs a time to come and something to say, and asks nothing otherwise', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const { id: projectId } = yield* threads.addProject(dir)
+        const { id } = yield* threads.createThread(projectId)
+        for (const [text, error] of [
+          ['remind 2099-12-31 Look', 'has to be like'],
+          ['remind soon Look', 'has to be like'],
+          ['remind 2099-12-31T09:30', 'message is empty'],
+          ['remind 2020-12-31T09:30 Look', 'has passed'],
+        ] as const) {
+          yield* threads.sendTurn(id, text)
+          yield* until(id, 'Idle')
+          assert.include(yield* lastSaid(id), error)
+        }
+      }).pipe(Effect.provide(layerOn(dir)))
+    }).pipe(Effect.scoped),
+  )
+
+  effectIt.live('stops asking when the turn is stopped', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const { id: projectId } = yield* threads.addProject(dir)
+        const { id } = yield* threads.createThread(projectId)
+        yield* threads.sendTurn(id, 'remind 2099-12-31T09:30 Look')
+        yield* until(id, 'AwaitingApproval')
+        yield* threads.interrupt(id)
+        yield* until(id, 'Idle')
+        assert.deepStrictEqual((yield* threads.peek(id))?.approvals, [])
+        assert.deepStrictEqual(yield* kept, [])
+      }).pipe(Effect.provide(layerOn(dir)))
+    }).pipe(Effect.scoped),
+  )
+})

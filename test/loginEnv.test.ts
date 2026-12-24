@@ -103,7 +103,7 @@ while read line; do case "$line" in
 esac; done`,
     )
     let now = answer
-    const config = { cwd: dir, home: null, resume: 'x', permission: 'ask' as const, grants: [] }
+    const config = { cwd: dir, home: null, resume: 'x', permission: 'ask' as const, grants: [], tools: null }
     return yield* Effect.gen(function* () {
       const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
       const codex = yield* CodexDriver.make(null)

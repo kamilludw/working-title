@@ -23,7 +23,7 @@ import {
   type Account,
   AccountId,
   type Answer,
-  type ApprovalId,
+  ApprovalId,
   accountLabel,
   type Catalog,
   type Errand,
@@ -64,6 +64,7 @@ import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
+import { AppTools } from './appTools/access.ts'
 import { foldersOf, missingRules } from './commandRules.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
@@ -122,6 +123,8 @@ interface Live {
     readonly grants: ReadonlyArray<Grant>
     readonly port: number | null
   } | null
+  /** What the app itself asks the user for the agent. Null when the turn ends first. */
+  readonly asking: Map<ApprovalId, Deferred.Deferred<Answer | null>>
   /** Stop pressed before the provider accepted the turn. */
   stopRequested: boolean
   /** The user stopped the turn, so what is queued waits. */
@@ -233,6 +236,11 @@ export class Threads extends Context.Service<
     readonly putItem: (id: ThreadId, item: Item) => Effect.Effect<void, Rejected>
     /** Adds text to an item that isn't done yet. */
     readonly appendText: (id: ThreadId, item: ItemId, text: string) => Effect.Effect<void, Rejected>
+    /** Asks whether the agent may do something that the app does for it. Null when its turn ended first. */
+    readonly askUser: (
+      id: ThreadId,
+      question: { readonly title: string; readonly detail: string; readonly reason: string | null },
+    ) => Effect.Effect<'accept' | 'decline' | null, Rejected>
     /** Says something in an idle thread that the user should hear about wherever they are. */
     readonly tell: (id: ThreadId, text: string) => Effect.Effect<void, Rejected>
     /** Only while the thread is idle. `by` when it isn't the user who sends it. */
@@ -271,6 +279,7 @@ export class Threads extends Context.Service<
       const exec = yield* Exec
       const images = yield* Images
       const ports = yield* Ports
+      const tools = yield* AppTools
       const scope = yield* Effect.scope
       const opening = yield* Semaphore.make(1)
       /** So that nothing is added to a project, or its folder again, while it is being deleted. */
@@ -419,6 +428,7 @@ export class Threads extends Context.Service<
           seq: 0,
           events: yield* PubSub.unbounded<{ readonly seq: number; readonly event: ThreadEvent }>(),
           session: null,
+          asking: new Map(),
           stopRequested: false,
           stopped: false,
           held: false,
@@ -547,6 +557,8 @@ export class Threads extends Context.Service<
         const failure = reported && (yield* withLimit(thread.row.account, reported))
         for (const approval of thread.transcript.approvals)
           yield* emit(thread, { _tag: 'ApprovalRemoved', id: approval.id })
+        for (const asked of thread.asking.values()) yield* Deferred.succeed(asked, null)
+        thread.asking.clear()
         // Codex leaves a command open that goes on in the background.
         const goesOn = failure === null && !thread.stopped
         for (const item of thread.transcript.items)
@@ -743,6 +755,7 @@ export class Threads extends Context.Service<
             grants,
             env: yield* ports.envOf(projectId, cwd),
             resume: account.id === providerThreadOf ? providerThreadId : null,
+            tools: yield* tools.admit(thread.row.id).pipe(Scope.provide(sessionScope)),
           })
           .pipe(
             Scope.provide(sessionScope),
@@ -1522,6 +1535,27 @@ export class Threads extends Context.Service<
           yield* stopTurn(thread)
         }),
 
+        askUser: Effect.fn('Threads.askUser')(function* (id, question) {
+          const thread = yield* open(id)
+          if (!isActive(stateOf(id))) return null
+          const approval = {
+            _tag: 'Action',
+            id: ApprovalId.make(randomUUID()),
+            ...question,
+            options: ['accept', 'decline'],
+          } as const
+          const answer = yield* Deferred.make<Answer | null>()
+          thread.asking.set(approval.id, answer)
+          yield* onEvent(thread, { _tag: 'ApprovalRequested', approval })
+          const given = yield* Deferred.await(answer).pipe(
+            // The agent no longer waits for it.
+            Effect.onInterrupt(() => {
+              thread.asking.delete(approval.id)
+              return onEvent(thread, { _tag: 'ApprovalResolved', id: approval.id })
+            }),
+          )
+          return given === null || given === 'accept' ? given : 'decline'
+        }),
         respond: Effect.fn('Threads.respond')(function* (id, approvalId, answer) {
           const thread = yield* open(id)
           const approval = thread.transcript.approvals.find((approval) => approval.id === approvalId)
@@ -1534,9 +1568,13 @@ export class Threads extends Context.Service<
             yield* setAllowed(thread.row.projectId, (allowed) =>
               [...new Set([...allowed, ...(approval.rules ?? [])])].sort(),
             )
-          yield* thread.session.api
-            .respond(approvalId, inProject ? 'accept' : answer)
-            .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
+          const asked = thread.asking.get(approvalId)
+          thread.asking.delete(approvalId)
+          yield* asked
+            ? Deferred.succeed(asked, answer)
+            : thread.session.api
+                .respond(approvalId, inProject ? 'accept' : answer)
+                .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
           yield* onEvent(thread, { _tag: 'ApprovalResolved', id: approvalId })
         }),
 

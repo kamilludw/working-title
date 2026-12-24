@@ -97,7 +97,14 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
           const driver = yield* CodexDriver.make(findRuntime([{ name: 'Fake', url, context: '/ps' }]))
           const { defaults, models } = yield* driver.models(dir, home)
           assert.deepStrictEqual([defaults.model, ...models.map(({ id }) => id)], ['small:1', 'small:1', 'big:2'])
-          const session = yield* driver.start({ cwd: dir, home, resume: null, permission: 'ask', grants: [] })
+          const session = yield* driver.start({
+            cwd: dir,
+            home,
+            resume: null,
+            permission: 'ask',
+            grants: [],
+            tools: null,
+          })
           for (const model of [null, 'big:2']) {
             yield* session.sendTurn('hello', { ...UNSET, model }, [])
             const events = yield* session.events.pipe(

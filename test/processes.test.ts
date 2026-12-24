@@ -425,7 +425,7 @@ esac; done; sleep 60`
         ).pipe(Effect.map(Context.get(Drivers)))
         yield* drivers.codex.status(null)
         assert.isFalse(alive(pidOf('codex')))
-        const session = { cwd: dir, home: null, resume: null, permission: 'ask' as const, grants: [] }
+        const session = { cwd: dir, home: null, resume: null, permission: 'ask' as const, grants: [], tools: null }
         const starting = yield* Effect.forkChild(Effect.scoped(drivers.claude.start(session)))
         yield* Effect.suspend(() => (existsSync(join(dir, 'claude.pid')) ? Effect.void : Effect.fail('not yet'))).pipe(
           Effect.retry(Schedule.spaced('20 millis')),
@@ -448,7 +448,7 @@ esac; done; sleep 60`
 esac; done`
         cli('codex', '0.171.0-alpha.13', answer)
         const driver = yield* CodexDriver.make(null)
-        const start = driver.start({ cwd: dir, home: null, resume: null, permission: 'full', grants: [] })
+        const start = driver.start({ cwd: dir, home: null, resume: null, permission: 'full', grants: [], tools: null })
         const first = yield* Scope.make()
         yield* Scope.provide(start, first)
         yield* start

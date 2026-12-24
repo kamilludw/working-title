@@ -17,12 +17,13 @@ import {
   UNSET,
 } from '../shared/domain.ts'
 import type { Conversation } from '../shared/rpc/bringIn.ts'
+import type { AppAccess } from './appTools/access.ts'
 import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command (`approve another` after it ran one), `ask` has questions (`ask otherwise` other ones with the same ids), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
- * what the message was sent with, `write name` writes itself to a file, `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `retry` waits for one, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
+ * what the message was sent with, `write name` writes itself to a file, `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back, `retry` waits for one, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer.
  */
@@ -131,7 +132,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       { period: 'Week', model: 'Fable', percent: 95, resetsAt: null },
     ])
   },
-  start: ({ cwd, env, grants, permission, resume }) =>
+  start: ({ cwd, env, grants, permission, resume, tools }) =>
     Effect.gen(function* () {
       const scope = yield* Effect.scope
       const events = yield* Queue.make<ProviderEvent, ProviderError>()
@@ -231,6 +232,15 @@ const driver = (provider: Provider): ProviderDriver => ({
                   }
                   yield* finish('Woke up.')
                 })
+                return
+              }
+              case 'remind': {
+                if (!tools) return yield* finish('There are no tools.')
+                const [, at, text] = /^remind (\S+) ?(.*)$/s.exec(message) ?? []
+                const told = Effect.promise((signal) =>
+                  callFollowUp(tools, { at, message: text }, signal).catch(String),
+                )
+                yield* Effect.forkIn(Effect.flatMap(told, finish), scope)
                 return
               }
               case 'crash':
@@ -432,6 +442,23 @@ const CATALOGS: Record<Provider, Catalog> = {
     defaults: { ...UNSET, model: 'qwen3.8:27b' },
   },
 }
+/** As an agent's MCP client does it. */
+const callFollowUp = async ({ token, url }: AppAccess, input: object, signal: AbortSignal): Promise<string> => {
+  const params = { name: 'follow_up', arguments: input }
+  const response = await fetch(url, {
+    method: 'POST',
+    signal,
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }),
+  })
+  const [, data = '{}'] = /^data: (.*"result".*)$/m.exec(await response.text()) ?? []
+  return JSON.parse(data).result.content[0].text
+}
+
 export const layer = Layer.succeed(Drivers, {
   codex: driver('codex'),
   claude: driver('claude'),

@@ -1,5 +1,6 @@
 import type { McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk/core'
 import type { Grant, Permission } from '../../shared/domain.ts'
+import { APP_INTRO, APP_SERVER, type AppAccess } from '../appTools/access.ts'
 import type { Env } from '../LoginEnv.ts'
 import type { SharedContext } from '../SharedContext.ts'
 
@@ -34,6 +35,17 @@ export const resolveServers = (servers: SharedContext['mcpServers'], env: Env) =
 
 const MODES = { ask: 'default', edit: 'acceptEdits', full: 'bypassPermissions' } as const
 
+const DAY = 24 * 60 * 60_000
+
+/** Like all of these, it reaches Claude over stdin. */
+const appServer = ({ token, url }: AppAccess): McpServerConfig => ({
+  type: 'http',
+  url,
+  headers: { Authorization: `Bearer ${token}` },
+  // The user may take long to answer.
+  timeout: DAY,
+})
+
 export const queryOptions = (input: {
   readonly cwd: string
   readonly context: SharedContext
@@ -43,6 +55,7 @@ export const queryOptions = (input: {
   readonly permission: Permission
   readonly grants: ReadonlyArray<Grant>
   readonly isFork?: boolean
+  readonly tools: AppAccess | null
 }) =>
   ({
     cwd: input.cwd,
@@ -58,10 +71,10 @@ export const queryOptions = (input: {
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
-      append: input.context.instructions,
+      append: [input.context.instructions, input.tools && APP_INTRO].filter(Boolean).join('\n\n'),
     },
     additionalDirectories: [input.bridge],
-    mcpServers: input.mcpServers,
+    mcpServers: { ...input.mcpServers, ...(input.tools && { [APP_SERVER]: appServer(input.tools) }) },
     // The default puts settings on the command line, which other users of the machine can read.
     settingsDelivery: 'initialize',
     settings: {
@@ -70,6 +83,8 @@ export const queryOptions = (input: {
       // Claude checks both the link and what it points to. A second slash marks an absolute path.
       permissions: {
         allow: [
+          // The app asks for these itself.
+          ...(input.tools ? [`mcp__${APP_SERVER}`] : []),
           ...[input.context.skillsDir, input.bridge].map((path) => `Read(/${path}/**)`),
           // For every tool that writes files.
           ...(input.grants.includes('memory') ? [`Edit(/${input.context.memoryDir}/**)`] : []),
