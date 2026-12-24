@@ -27,7 +27,7 @@ export const NotificationSettings = ({ call }: { readonly call: (request: Call) 
     setSaving(false)
   }
   return (
-    <>
+    <div data-keep>
       <p className="pb-2 text-muted">What macOS notifies you of. Only about chats that you aren’t looking at.</p>
       <div className="space-y-3">
         {SWITCHES.map(({ about, key, label }) => (
@@ -44,6 +44,6 @@ export const NotificationSettings = ({ call }: { readonly call: (request: Call) 
           </div>
         ))}
       </div>
-    </>
+    </div>
   )
 }

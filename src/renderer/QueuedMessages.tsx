@@ -10,7 +10,7 @@ export const QueuedMessages = (props: {
   readonly onDelete: (message: QueuedMessage) => void
   readonly onSend: () => void
 }) => (
-  <ul aria-label="Queue" className="mb-2 max-h-40 overflow-y-auto rounded-lg border border-line text-xs">
+  <ul data-keep aria-label="Queue" className="mb-2 max-h-40 overflow-y-auto rounded-lg border border-line text-xs">
     {props.queue.map((message, at) => (
       <li
         key={message.id}

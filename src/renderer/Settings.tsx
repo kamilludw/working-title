@@ -363,7 +363,7 @@ const Accounts = (props: {
   const accounts = props.accounts.filter((account) => account.provider === provider)
   const [own] = accounts
   return (
-    <>
+    <div data-keep>
       <p className="pb-2 text-muted">{ACCOUNTS[provider]}</p>
       <ul>
         {own &&
@@ -381,6 +381,7 @@ const Accounts = (props: {
       {accounts.length < 2 && (
         <button
           type="button"
+          data-otherwise
           className={BUTTON}
           onClick={() =>
             void call((client) =>
@@ -395,7 +396,7 @@ const Accounts = (props: {
         {accounts.length < 2 && 'A second login, say for work, with its own usage and settings. '}
         You choose between two accounts where you choose the model of a chat.
       </About>
-    </>
+    </div>
   )
 }
 
@@ -410,14 +411,14 @@ const Permissions = (props: {
     setSaving(false)
   }
   return (
-    <>
+    <div data-keep>
       <p className="pb-2 text-muted">What agents may do without asking, in every chat. Counts from the next message.</p>
       <Switch label="Memory" checked={props.grants.includes('memory')} disabled={saving} onChange={set} />
       <About>
         Agents may write down what they learn about a project, for all later chats, without asking you each time. When
         this is off they ask first, except with Full access, and Codex also with Edit files.
       </About>
-    </>
+    </div>
   )
 }
 

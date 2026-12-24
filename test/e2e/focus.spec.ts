@@ -29,6 +29,174 @@ test('delete chats one after another with the keyboard', async ({ hearthside }) 
   await expect(button(hearthside, 'New chat in shop')).toBeFocused()
 })
 
+test('the focus goes on from what is deleted above the message box', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('wait')
+  await expect(button(hearthside, 'Stop')).toBeVisible()
+  await hearthside.send('first')
+  await hearthside.send('second')
+  const remove = page.getByRole('button', { name: 'Delete queued' })
+  await expect(remove).toHaveCount(2)
+  await remove.first().press('Enter')
+  await expect(remove).toHaveCount(1)
+  await expect(remove).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(remove).toHaveCount(0)
+  await expect(message(hearthside)).toBeFocused()
+  await button(hearthside, 'Stop').click()
+  await expect(button(hearthside, 'Stop')).toBeHidden()
+
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('follow up')
+  await page.keyboard.press('Enter')
+  await page.getByRole('dialog', { name: 'Follow up' }).getByLabel('Message').fill('did it pass?')
+  await page.keyboard.press('Meta+Enter')
+  await expect(page.getByRole('dialog', { name: 'Follow up' })).toBeHidden()
+  await button(hearthside, 'Delete follow-up').press('Enter')
+  await expect(button(hearthside, 'Delete follow-up')).toBeHidden()
+  await expect(message(hearthside)).toBeFocused()
+
+  await hearthside.send('serve')
+  const stop = button(hearthside, 'Stop pnpm dev')
+  await stop.press('Enter')
+  await expect(stop).toBeHidden()
+  await expect(message(hearthside)).toBeFocused()
+
+  await hearthside.app.evaluate(({ shell }) => {
+    shell.openPath = async () => 'No such folder'
+  })
+  await button(hearthside, 'Open the folder of shop').press('Enter')
+  await page.getByRole('alert').getByRole('button', { name: 'Dismiss' }).press('Enter')
+  await expect(page.getByRole('alert')).toBeHidden()
+  await expect(message(hearthside)).toBeFocused()
+})
+
+test('the focus stays in a list whose form closes or whose row goes', async ({ hearthside }) => {
+  const { page } = hearthside
+  await openProject(hearthside)
+  await button(hearthside, 'Add template').press('Enter')
+  await page.keyboard.type('Tidy')
+  await page.getByLabel('Template message').fill('Tidy up')
+  // In a box with several lines, Enter is for the next one.
+  await page.keyboard.press('Meta+Enter')
+  await expect(button(hearthside, 'Add template')).toBeFocused()
+  await button(hearthside, 'Add template').press('Enter')
+  await page.keyboard.type('Ship')
+  await page.getByLabel('Template message').fill('Ship it')
+  await page.keyboard.press('Meta+Enter')
+  await expect(button(hearthside, 'Add template')).toBeFocused()
+  await button(hearthside, 'Change Tidy').press('Enter')
+  await button(hearthside, 'Cancel').press('Enter')
+  await expect(button(hearthside, 'Change Tidy')).toBeFocused()
+  // The real question takes the focus from the window for a while.
+  await hearthside.app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+      return { response: 0, checkboxChecked: false }
+    }
+  })
+  await button(hearthside, 'Delete Tidy').press('Enter')
+  await button(hearthside, 'Delete Tidy').evaluate((it) => {
+    it.blur()
+    it.focus()
+  })
+  await expect(button(hearthside, 'Delete Tidy')).toBeHidden()
+  await expect(button(hearthside, 'Delete Ship')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(button(hearthside, 'Delete Ship')).toBeHidden()
+  await expect(button(hearthside, 'Add template')).toBeFocused()
+
+  await button(hearthside, 'Add schedule').press('Enter')
+  await page.keyboard.type('Checks')
+  await page.getByLabel('First message').fill('Look at the logs')
+  await page.keyboard.press('Meta+Enter')
+  await expect(button(hearthside, 'Add schedule')).toBeFocused()
+  await button(hearthside, 'Delete Checks').press('Enter')
+  await expect(button(hearthside, 'Add schedule')).toBeFocused()
+})
+
+test('the focus stays where it is in Settings', async ({ hearthside }) => {
+  const { page } = hearthside
+  const section = (name: string) => page.getByRole('navigation').getByRole('button', { name, exact: true })
+  await page.keyboard.press('Meta+,')
+  await section('Permissions').click()
+  const memory = page.getByRole('switch', { name: 'Memory' })
+  await expect(memory).not.toBeChecked()
+  await memory.press('Space')
+  await expect(memory).toBeChecked()
+  await expect(memory).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(memory).not.toBeChecked()
+
+  await section('Notifications').click()
+  const sound = page.getByRole('switch', { name: 'Sound' })
+  const before = await sound.isChecked()
+  await sound.press('Space')
+  await expect(sound).toBeChecked({ checked: !before })
+  await expect(sound).toBeFocused()
+
+  await section('Shared context').click()
+  await button(hearthside, 'Add server').press('Enter')
+  await button(hearthside, 'Cancel').press('Enter')
+  await expect(button(hearthside, 'Add server')).toBeFocused()
+
+  await page.getByRole('navigation').getByRole('button', { name: 'Anthropic' }).click()
+  const rename = button(hearthside, 'Rename Work')
+  const addAccount = async () => {
+    await button(hearthside, 'Add account').click()
+    await page.getByLabel('New name').press('Enter')
+    await expect(rename).toBeFocused()
+  }
+  await addAccount()
+  await button(hearthside, 'Remove Work').press('Enter')
+  await expect(rename).toBeHidden()
+  await expect(button(hearthside, 'Rename Personal')).toBeFocused()
+  await addAccount()
+  await button(hearthside, 'Sign in').press('Enter')
+  await expect(rename).toBeFocused()
+  await button(hearthside, 'Cancel').press('Enter')
+  await expect(rename).toBeFocused()
+})
+
+test('the focus stays in the panel and in the terminal', async ({ hearthside }) => {
+  const { page } = hearthside
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  const isIn = (label: string) =>
+    expect
+      .poll(() => page.evaluate(() => document.activeElement?.closest('[data-area]')?.getAttribute('aria-label')))
+      .toBe(label)
+  hearthside.git('branch', 'old')
+  hearthside.write('README.md', '# Mine\n')
+  hearthside.write('new.md', 'New\n')
+  await hearthside.panel('Changes')
+  await panel.getByRole('button', { name: 'Stage all' }).press('Enter')
+  await expect(panel.getByRole('button', { name: 'Unstage all' })).toBeVisible()
+  await isIn('Changes')
+
+  const branch = panel.getByRole('button', { name: 'Branch: ' })
+  await branch.press('Enter')
+  await page.getByRole('button', { name: 'Delete old' }).press('Enter')
+  const undo = panel.getByRole('region', { name: 'Undo' })
+  await expect(undo).toContainText('old')
+  await expect(branch).toBeFocused()
+  await undo.getByRole('button', { name: 'Undo' }).press('Enter')
+  await expect(undo).toBeHidden()
+  await isIn('Changes')
+
+  await panel.getByRole('button', { name: 'Stash', exact: true }).press('Enter')
+  await expect(panel).toContainText('No changes')
+  await isIn('Changes')
+
+  await page.keyboard.press('Meta+Shift+j')
+  const closers = page.getByRole('region', { name: 'Terminal' }).getByRole('button', { name: /^Close / })
+  await expect(closers).toHaveCount(1)
+  await page.keyboard.press('Meta+Shift+j')
+  await expect(closers).toHaveCount(2)
+  await closers.first().press('Enter')
+  await expect(closers).toHaveCount(1)
+  await isIn('Terminal')
+})
+
 test('⇧Tab goes back to what asks something above the message box', async ({ hearthside }) => {
   const { page } = hearthside
   const plan = page.getByRole('switch', { name: 'Plan first' })

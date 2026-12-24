@@ -411,6 +411,7 @@ const Summary = ({ place, group }: { readonly place: Place; readonly group: Grou
       <Lines added={added} removed={removed} />
       {comparison._tag === 'Unstaged' && (
         <IconButton
+          data-keep
           icon="plus"
           label="Stage all"
           title="Stage all"
@@ -420,6 +421,7 @@ const Summary = ({ place, group }: { readonly place: Place; readonly group: Grou
       )}
       {comparison._tag === 'Staged' && (
         <IconButton
+          data-keep
           icon="minus"
           label="Unstage all"
           title="Unstage all"
@@ -588,6 +590,7 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   const pushed = upstream !== null && upstream.ahead === 0
   return (
     <form
+      data-keep
       aria-label="Commit"
       className="border-t border-line p-3"
       onSubmit={(event) => {
@@ -642,7 +645,11 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
           disabled={busy || writing || conflicts || files === 0 || amend !== null}
           title="Stash all changes, with the message as its name"
           className="ml-auto rounded-lg border border-line px-3 py-1 hover:bg-panel disabled:opacity-40"
-          onClick={() => run({ _tag: 'Stash', name: message })}
+          onClick={({ currentTarget }) => {
+            // There is nothing left to stash afterwards, so it stays disabled.
+            currentTarget.form?.querySelector('textarea')?.focus()
+            run({ _tag: 'Stash', name: message })
+          }}
         >
           Stash
         </button>

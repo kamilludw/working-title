@@ -95,7 +95,7 @@ export const Templates = ({ projectId }: { readonly projectId: ProjectId | null 
     (await window.bridge.confirmDeleteForGood('template', name)) &&
     (await call((client) => client('DeleteTemplate', { id })))
   return (
-    <>
+    <div data-keep>
       <ul>
         {templates.map((template) =>
           editing === template.id ? (
@@ -118,6 +118,7 @@ export const Templates = ({ projectId }: { readonly projectId: ProjectId | null 
         editing === null && (
           <button
             type="button"
+            data-otherwise
             className="rounded border border-line px-2 py-0.5 hover:bg-panel"
             onClick={() => setEditing('new')}
           >
@@ -125,6 +126,6 @@ export const Templates = ({ projectId }: { readonly projectId: ProjectId | null 
           </button>
         )
       )}
-    </>
+    </div>
   )
 }

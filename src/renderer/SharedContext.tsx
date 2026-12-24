@@ -179,7 +179,7 @@ const McpServers = () => {
     refresh()
   }
   return (
-    <>
+    <div data-keep>
       <ul>
         {servers.map(({ name, needs, runs }) => (
           <li key={name} className="flex items-center gap-2 py-0.5">
@@ -203,13 +203,14 @@ const McpServers = () => {
       ) : (
         <button
           type="button"
+          data-otherwise
           className="mt-1 rounded border border-line px-2 py-0.5 hover:bg-panel"
           onClick={() => setAdding('new')}
         >
           Add server
         </button>
       )}
-    </>
+    </div>
   )
 }
 

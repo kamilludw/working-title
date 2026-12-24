@@ -187,7 +187,7 @@ export const ProjectView = (props: {
               ) : (
                 <>
                   <p className="text-muted">Agents run these without asking, whatever follows them.</p>
-                  <ul>
+                  <ul data-keep>
                     {project.allowed.map((rule) => (
                       <li key={rule} className="flex items-center gap-2">
                         <code className="min-w-0 flex-1">{rule}</code>

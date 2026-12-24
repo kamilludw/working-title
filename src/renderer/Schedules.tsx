@@ -187,7 +187,7 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
     <ScheduleForm schedule={schedule} accounts={accounts} onSave={save} onClose={() => setEditing(null)} />
   )
   return (
-    <>
+    <div data-keep>
       <ul>
         {schedules.map(({ since, ...schedule }) => {
           const { id, name } = schedule
@@ -242,12 +242,13 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
         : editing === null && (
             <button
               type="button"
+              data-otherwise
               className="rounded border border-line px-2 py-0.5 hover:bg-panel"
               onClick={() => setEditing('new')}
             >
               Add schedule
             </button>
           )}
-    </>
+    </div>
   )
 }

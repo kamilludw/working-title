@@ -406,7 +406,11 @@ export const App = () => {
         </div>
         {/* Not in `main`, which a panel can hide. */}
         {error !== null && (
-          <div role="alert" className="flex items-start gap-3 border-t border-line bg-panel px-5 py-2 text-bad">
+          <div
+            data-keep
+            role="alert"
+            className="flex items-start gap-3 border-t border-line bg-panel px-5 py-2 text-bad"
+          >
             <span className="max-h-[33vh] min-w-0 flex-1 overflow-y-auto wrap-anywhere whitespace-pre-line">
               {error}
             </span>

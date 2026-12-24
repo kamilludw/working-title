@@ -240,7 +240,12 @@ export const TerminalPanel = ({ place }: { readonly place: Place }) => {
                 <State {...terminal} />
                 <span className="max-w-40 truncate">{terminal.name}</span>
               </button>
-              <IconButton icon="close" label={`Close ${terminal.name}`} onClick={() => void close(terminal)} />
+              <IconButton
+                data-keep
+                icon="close"
+                label={`Close ${terminal.name}`}
+                onClick={() => void close(terminal)}
+              />
             </div>
           ))}
         </div>
