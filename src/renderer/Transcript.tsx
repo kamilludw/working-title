@@ -21,6 +21,21 @@ import { RowView } from './ItemView.tsx'
 import { type Row, toRows } from './rows.ts'
 import { targetAtom } from './ui.ts'
 
+/** The row at the top, and how far below the top edge it starts. */
+interface Reading {
+  readonly key: string
+  readonly offset: number
+}
+/** Where the user was in chats that they left. Not there for those that they left at the end. */
+const readings = new Map<ThreadId, Reading>()
+
+const readingIn = (scroller: Element, log: Element): Reading | null => {
+  const { top } = scroller.getBoundingClientRect()
+  const rows = [...log.querySelectorAll<HTMLElement>(':scope > [data-key]')]
+  const row = rows.find((row) => row.getBoundingClientRect().bottom > top) ?? rows.at(-1)
+  return row?.dataset.key ? { key: row.dataset.key, offset: row.getBoundingClientRect().top - top } : null
+}
+
 /** Rows at the end, and on both sides of a match, that don't wait: a screenful, however small they are. */
 const EAGER = 20
 
@@ -71,7 +86,7 @@ const LazyRow = (props: {
   }, [near, whenNear])
   if (props.eager && !near) setNear(true)
   return (
-    <div ref={element} style={near ? undefined : { height: heightOf(row) }}>
+    <div ref={element} data-key={row.key} style={near ? undefined : { height: heightOf(row) }}>
       {near && <RowView row={row} threadId={threadId} revealed={revealed} working={working} />}
     </div>
   )
@@ -106,11 +121,17 @@ export const Transcript = ({
   const whenNear = useWhenNear(scroller)
   const rows = useMemo(() => toRows(items), [items])
 
-  const following = useRef(true)
+  /** Where the user was before. */
+  const [reading] = useState(() => readings.get(threadId) ?? null)
+  const rowOfReading = useMemo(() => rows.findIndex(({ key }) => key === reading?.key), [rows, reading])
+  /** Until the user moves: rows above it only get their real height once they are near. `top` is where that led to. */
+  const held = useRef(reading && { ...reading, top: 0 })
+  const following = useRef(reading === null)
   const lastTop = useRef(0)
   /** For the button. The ref is what counts: it is right between renders too. */
-  const [away, setAway] = useState(false)
+  const [away, setAway] = useState(reading !== null)
   const setFollowing = (on: boolean) => {
+    held.current = null
     following.current = on
     setAway(!on)
   }
@@ -120,19 +141,39 @@ export const Transcript = ({
     goToEnd()
   }
   useImperativeHandle(controls, () => ({ follow }))
+  const goBack = () => {
+    const element = scroller.current
+    const row = held.current && log.current?.querySelector(`:scope > [data-key="${CSS.escape(held.current.key)}"]`)
+    if (!element || !row || !held.current) return
+    element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - held.current.offset
+    held.current.top = element.scrollTop
+  }
+  // It may have gone meanwhile, with a message that was taken back.
+  useLayoutEffect(() => {
+    if (held.current && rows.length > 0 && rowOfReading < 0) follow()
+  }, [rows, rowOfReading])
   // New output, rows that turn out higher than expected, images that load, a message box that grows.
   useLayoutEffect(() => {
-    if (!scroller.current || !log.current) return
-    const observer = new ResizeObserver(() => following.current && goToEnd())
-    observer.observe(scroller.current)
-    observer.observe(log.current)
-    return () => observer.disconnect()
+    const [element, content] = [scroller.current, log.current]
+    if (!element || !content) return
+    const observer = new ResizeObserver(() => (following.current ? goToEnd() : goBack()))
+    observer.observe(element)
+    observer.observe(content)
+    return () => {
+      observer.disconnect()
+      // Behind a tall terminal nothing has a place.
+      if (element.clientHeight === 0) return
+      const reading = held.current ?? (following.current ? null : readingIn(element, content))
+      if (reading) readings.set(threadId, reading)
+      else readings.delete(threadId)
+    }
   }, [])
   const onScroll = () => {
     const { clientHeight, scrollHeight, scrollTop } = scroller.current ?? document.documentElement
+    if (held.current?.top === scrollTop) return
     if (scrollHeight - scrollTop - clientHeight < 40) setFollowing(true)
     // Only the user goes up. Rows that grow leave the end further down.
-    else if (scrollTop < lastTop.current) setFollowing(false)
+    else if (held.current || scrollTop < lastTop.current) setFollowing(false)
     lastTop.current = scrollTop
   }
 
@@ -233,7 +274,7 @@ export const Transcript = ({
               threadId={threadId}
               eager={
                 at >= rows.length - EAGER ||
-                [rowOfMatch, rowOfShown].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
+                [rowOfMatch, rowOfShown, rowOfReading].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
               }
               revealed={at === rowOfMatch && match ? match.item : at === rowOfShown && shown ? shown.item : null}
               whenNear={whenNear}

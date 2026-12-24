@@ -333,7 +333,8 @@ test('still follow the agent after finding something at the end', async ({ heart
   await expect(button(hearthside, 'Jump to latest')).toBeHidden()
 })
 
-test('stay fast with 5,000 items', async ({ hearthside }) => {
+/** Puts 5,000 items in the open chat, and starts the app again. */
+const fill = async (hearthside: Hearthside) => {
   await hearthside.send('hello')
   await expect(hearthside.transcript()).toContainText('Echo: hello')
   await hearthside.app.close()
@@ -357,8 +358,76 @@ test('stay fast with 5,000 items', async ({ hearthside }) => {
   }
   db.exec('COMMIT')
   db.close()
-
   await hearthside.launch()
+}
+
+test('come back to where you were reading', async ({ hearthside }) => {
+  await fill(hearthside)
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  const jump = button(hearthside, 'Jump to latest')
+  const chat = hearthside.sidebar().getByRole('button', { name: 'Claude hello' })
+  const answer = (n: number) => log.getByText(`Answer ${n}`, { exact: true })
+  /** Where it is, once it no longer moves. */
+  const placeOf = async (n: number) => {
+    let y = Number.NaN
+    await expect
+      .poll(async () => {
+        const before = y
+        await page.waitForTimeout(300)
+        y = (await answer(n).boundingBox())?.y ?? Number.NaN
+        return Math.abs(y - before) < 1
+      })
+      .toBe(true)
+    return y
+  }
+  await expect(answer(4999)).toBeInViewport()
+  await log.hover()
+  for (let i = 0; i < 20; i++) {
+    await page.mouse.wheel(0, -1_000)
+    await page.waitForTimeout(50)
+  }
+  await expect(jump).toBeVisible()
+  await page.waitForTimeout(500)
+  const n = await log.evaluate((log) => {
+    const top = log.parentElement?.getBoundingClientRect().top ?? 0
+    const seen = [...log.querySelectorAll('h1')].find((title) => title.getBoundingClientRect().top > top)
+    return Number(seen?.textContent?.split(' ')[1])
+  })
+  expect(n).toBeLessThan(4_950)
+  const before = await placeOf(n)
+
+  await hearthside.newThread()
+  await chat.click()
+  expect(Math.abs((await placeOf(n)) - before)).toBeLessThan(3)
+  await page.keyboard.press('Meta+,')
+  await expect(log).toBeHidden()
+  await page.keyboard.press('Meta+[')
+  expect(Math.abs((await placeOf(n)) - before)).toBeLessThan(3)
+
+  // From there on the user moves it.
+  await log.hover()
+  await page.mouse.wheel(0, 300)
+  await expect.poll(async () => before - (await placeOf(n))).toBeGreaterThan(250)
+
+  // What was searched for goes before it.
+  await page.keyboard.press('Meta+Shift+k')
+  await page.keyboard.type('question 1000')
+  await expect(page.getByRole('dialog').getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect(log.getByText('question 1000', { exact: true })).toBeInViewport()
+
+  // The end stays the end.
+  await jump.click()
+  await expect(answer(4999)).toBeInViewport()
+  await hearthside.sidebar().getByRole('button', { name: 'Claude New chat' }).click()
+  await chat.click()
+  await expect(answer(4999)).toBeInViewport()
+  await expect(jump).toBeHidden()
+})
+
+test('stay fast with 5,000 items', async ({ hearthside }) => {
+  await fill(hearthside)
   const { page } = hearthside
   const log = hearthside.transcript()
   await page.getByRole('heading', { level: 1, name: 'hello' }).waitFor()
