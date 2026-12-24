@@ -7,6 +7,7 @@ import type { AccountId, ImageId, Place, ProjectId, ThreadId } from '../shared/d
 import type { SharedDoc } from '../shared/rpc/context.ts'
 import { BackendRpc } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
+import { leavingAtom } from './leavingChats.ts'
 
 declare global {
   interface Window {
@@ -37,9 +38,16 @@ export class Backend extends AtomRpc.Service<Backend>()('hearthside/renderer/Bac
   ),
 }) {}
 
-export const workspaceAtom = Backend.runtime
-  .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchWorkspace', undefined)))))
-  .pipe(Atom.keepAlive)
+const everythingAtom = Backend.runtime.atom(
+  Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchWorkspace', undefined)))),
+)
+export const workspaceAtom = Atom.make((get) => {
+  const leaving = new Set(get(leavingAtom).map(({ id }) => id))
+  return AsyncResult.map(get(everythingAtom), (workspace) => ({
+    ...workspace,
+    threads: workspace.threads.filter(({ id }) => !leaving.has(id)),
+  }))
+}).pipe(Atom.keepAlive)
 
 export const transcriptAtom = Atom.family((threadId: ThreadId) =>
   Backend.runtime.atom(

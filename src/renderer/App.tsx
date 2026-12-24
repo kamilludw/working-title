@@ -22,6 +22,7 @@ import { inOrder, neighbour, nextNeeding, shownProjects } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { ExportChat, exportedAtom } from './ExportChat.tsx'
 import { QuickOpen } from './files/QuickOpen.tsx'
+import { Farewells, useDeleteThread } from './Leaving.tsx'
 import { Overview } from './overview/Overview.tsx'
 import { ProjectView } from './ProjectView.tsx'
 import { PullRequestInbox } from './PullRequestInbox.tsx'
@@ -118,6 +119,7 @@ export const App = () => {
     }
     void call((client) => client('ArchiveThread', { threadId, on }))
   }
+  const deleteThread = useDeleteThread()
   const pinThread = (threadId: ThreadId, on: boolean) => void call((client) => client('PinThread', { threadId, on }))
 
   const addProject = async () => {
@@ -285,6 +287,7 @@ export const App = () => {
 
   return (
     <div className="flex h-full" data-bare={(!sidebar || isFirstRun) && settings === null}>
+      <Farewells />
       {accounts.map((account) => (
         <UsageRefresh
           key={account.id}
@@ -313,7 +316,7 @@ export const App = () => {
             onPinThread={pinThread}
             onArchiveThread={archiveThread}
             onExportThread={setExported}
-            onDeleteThread={(threadId) => void call((client) => client('DeleteThread', { threadId }))}
+            onDeleteThread={deleteThread}
             onDeleteProject={deleteProject}
           />
         )
