@@ -5,8 +5,10 @@ import { useState } from 'react'
 import { isActive, type Project, type ProjectId, type Thread } from '../shared/domain.ts'
 import type { ListedWorktree, Loss, WorktreeState } from '../shared/rpc/worktrees.ts'
 import { BRANCH_PATTERN } from '../shared/ticket.ts'
+import { age } from './ages.ts'
 import { Backend, type Call } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
+import { sizeOf } from './healthReport.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { usePorts } from './Ports.tsx'
 import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
@@ -25,17 +27,6 @@ const FIXED: Record<NonNullable<ListedWorktree['fixed']>, string> = {
 }
 
 const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
-const HOUR = 3_600_000
-/** How long ago that was, as short as can be. */
-const age = (at: number) => {
-  const hours = Math.max(0, Date.now() - at) / HOUR
-  if (hours < 1) return 'now'
-  if (hours < 24) return `${Math.floor(hours)} h`
-  return hours < 24 * 60 ? `${Math.floor(hours / 24)} d` : `${Math.floor(hours / 24 / 30)} mo`
-}
-const gigabytes = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
-const sizeOf = (bytes: number) =>
-  bytes >= 1e9 ? `${gigabytes.format(bytes / 1e9)} GB` : `${Math.ceil(bytes / 1e6)} MB`
 
 /** Two lists of the same worktrees must share an atom, so this goes by text. */
 const sizeAtom = Atom.family((key: string) => {
@@ -253,7 +244,7 @@ export const WorktreeList = ({
                 {ports[path] !== undefined && <span title="Its first port">:{ports[path]}</span>}
                 {chats > 0 && <span>{count(chats, 'chat')}</span>}
                 {sizes && !gone && <Size projectId={projectId} path={path} />}
-                <span className="w-9 text-right" title="Since the last commit">
+                <span className="w-10 text-right" title="Since the last commit">
                   {state?.committedAt ? age(state.committedAt) : ''}
                 </span>
                 {!ticked && (

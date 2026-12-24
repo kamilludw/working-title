@@ -1,9 +1,10 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { isActive, type Project, type Thread } from '../shared/domain.ts'
 import type { Head } from '../shared/rpc/worktrees.ts'
+import { onMenuKey } from './BranchMenu.tsx'
 import type { Call } from './backend.ts'
 import { errorAtom } from './call.ts'
 import { best } from './fuzzy.ts'
@@ -50,21 +51,6 @@ const Item = (props: {
     {props.detail && <span className="max-w-48 truncate text-muted">{props.detail}</span>}
   </button>
 )
-
-/** Arrow keys go through the items and the search box. */
-const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-  if (event.nativeEvent.isComposing) return
-  // A key held down since opening the menu must not choose anything.
-  if (event.key === 'Enter' && event.repeat) return event.preventDefault()
-  // The pointer takes the focus from the box, but letters are still meant for it.
-  if (/^[^\s]$/.test(event.key) && !event.metaKey && !event.ctrlKey)
-    event.currentTarget.querySelector<HTMLElement>('input')?.focus()
-  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key]
-  if (!step) return
-  event.preventDefault()
-  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-item]')]
-  items.at((items.indexOf(event.target as HTMLElement) + step) % items.length)?.focus()
-}
 
 const NewWorktree = (props: { readonly initial: string; readonly onCreate: (branch: string) => Promise<boolean> }) => {
   const input = useRef<HTMLInputElement>(null)
@@ -122,6 +108,7 @@ const Choices = (props: {
     <div ref={content}>
       {many && !naming && (
         <input
+          type="search"
           data-item
           aria-label="Search worktrees"
           placeholder="Search"
@@ -268,7 +255,7 @@ export const WherePicker = ({
         role="dialog"
         aria-label="Where to work"
         className={`menu dropdown ${free ? 'w-96' : ''}`}
-        onKeyDown={onKeyDown}
+        onKeyDown={onMenuKey}
         onToggle={({ newState }) => {
           setOpen(newState === 'open')
           if (newState === 'open' && !free) menu.current?.querySelector<HTMLElement>('[data-item]')?.focus()

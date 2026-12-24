@@ -104,6 +104,9 @@ test('find one of many worktrees, and go on when its folder is gone', async ({ h
     hearthside.git('worktree', 'add', '-q', '-b', `feature.ADPLAT-${100 + i}.thing`, `../shop-adplat${100 + i}`)
   await where(hearthside).click()
   await expect(page.getByLabel('Search worktrees')).toBeFocused()
+  // Letters are for the search box, also from the list.
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByLabel('Search worktrees')).not.toBeFocused()
   await page.keyboard.type('107')
   await page.keyboard.press('Enter')
   await expect(where(hearthside)).toHaveText('feature.ADPLAT-107.thing')
@@ -163,7 +166,9 @@ test('see the worktrees of a project, and clean them up', async ({ hearthside })
   await expect(page.getByRole('button', { name: 'Remove shop-busy' })).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Remove shop', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Show sizes' }).click()
-  await expect(row('open')).toContainText('MB')
+  await expect(row('open')).toContainText(/\d [KM]B/)
+  // As old as the branch menu says.
+  await expect(row('open').getByTitle('Since the last commit')).toHaveText(/^(now|\d+ min)$/)
 
   await page.getByRole('button', { name: 'Clean up' }).click()
   await expect(page.getByRole('checkbox', { name: 'shop-merged' })).toBeChecked()
