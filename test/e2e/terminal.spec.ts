@@ -370,3 +370,19 @@ test('hiding the terminal leaves the focus in the code', async ({ hearthside }) 
   await page.keyboard.type('zzz')
   await expect(code).toContainText('zzz')
 })
+
+test('a shell that starts late leaves the keyboard where the user went', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await hearthside.beforeAnswers(async () => {
+    await page.getByRole('button', { name: 'New terminal' }).click()
+    await message.click()
+    await page.keyboard.type('half a ')
+  })
+  await expect(tabs(hearthside)).toHaveCount(2)
+  await expect(screen(hearthside)).toContainText('shop $')
+  await page.keyboard.type('thought')
+  await expect(message).toHaveValue('half a thought')
+})

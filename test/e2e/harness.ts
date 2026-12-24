@@ -59,6 +59,19 @@ export class Hearthside {
     await this.page.getByLabel('Message', { exact: true }).fill(text)
     await this.page.getByLabel('Message', { exact: true }).press('Enter')
   }
+  /** Does something while the backend can't answer yet. */
+  async beforeAnswers(work: () => Promise<void>) {
+    const pid = await this.app.evaluate(
+      ({ app }) => app.getAppMetrics().find(({ name }) => name === 'Hearthside backend')?.pid,
+    )
+    if (pid === undefined) throw new Error('The backend was not found.')
+    process.kill(pid, 'SIGSTOP')
+    try {
+      await work()
+    } finally {
+      process.kill(pid, 'SIGCONT')
+    }
+  }
   transcript() {
     return this.page.getByRole('log')
   }

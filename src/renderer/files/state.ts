@@ -4,6 +4,7 @@ import { AsyncResult, Atom } from 'effect/reactivity'
 import type { Place, Workspace } from '../../shared/domain.ts'
 import type { FileKind, SearchOptions } from '../../shared/rpc/files.ts'
 import type { VersionOf } from '../../shared/rpc/versions.ts'
+import { askForFocus } from '../areas.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
 import { saved } from '../ui.ts'
 import { baseOf, type Disk, isUnsaved, restored } from './buffer.ts'
@@ -120,12 +121,16 @@ export const formatOnSaveAtom = saved('format-on-save', false)
 export const wrapAtom = saved('word-wrap', { prose: true, code: false })
 export const kindOfText = (path: string) => (/\.(md|markdown|txt)$/i.test(path) ? 'prose' : 'code')
 
-/** Where to go in a file, once that is shown. */
-export const goToAtom = Atom.make<{
+interface GoTo {
   readonly file: string
   readonly line: number | undefined
   readonly column: number | undefined
-} | null>(null).pipe(Atom.keepAlive)
+}
+/** Where to go in a file, once that is shown. */
+export const goToAtom = Atom.writable<(GoTo & { readonly mayFocus: () => boolean }) | null, GoTo | null>(
+  () => null,
+  (context, goTo) => context.setSelf(goTo && { ...goTo, mayFocus: askForFocus() }),
+).pipe(Atom.keepAlive)
 
 export interface Row {
   readonly path: string

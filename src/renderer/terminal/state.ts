@@ -4,6 +4,7 @@ import { Atom } from 'effect/reactivity'
 import { useCallback, useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { Command, TerminalId } from '../../shared/rpc/terminal.ts'
+import { askForFocus } from '../areas.ts'
 import { Backend, type Call } from '../backend.ts'
 import { report } from '../call.ts'
 import { folderAtom } from '../files/state.ts'
@@ -70,12 +71,13 @@ export const useOpenTerminal = (place: Place) => {
   const setTall = useAtomSet(terminalTallAtom)
   return useCallback(
     async (command: Command | null, focus: 'focus' | 'keepFocus' = 'focus') => {
+      const mayFocus = askForFocus()
       const exit = await run((client) =>
         client('OpenTerminal', { place, command, ...likelySize() }).pipe(
           Effect.tap((id) =>
             Effect.sync(() => {
               setActive(id)
-              if (focus === 'focus') setFocus(id)
+              if (focus === 'focus' && mayFocus()) setFocus(id)
               setOpen(true)
             }),
           ),

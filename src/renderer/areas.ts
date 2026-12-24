@@ -20,12 +20,19 @@ const STARTS = [
 const last = new WeakMap<Element, HTMLElement>()
 /** The same for the whole window, and how far down that was. */
 let latest: { readonly area: HTMLElement; readonly target: HTMLElement; readonly top: number } | null = null
-document.addEventListener('focusin', ({ target }) => {
-  const area = target instanceof HTMLElement && target.closest<HTMLElement>('[data-area]')
-  if (!area) return
-  last.set(area, target)
-  latest = { area, target, top: target.getBoundingClientRect().top }
-})
+/** How often the user did something. */
+let acts = 0
+// Unit tests have no window.
+if (typeof window !== 'undefined') {
+  document.addEventListener('focusin', ({ target }) => {
+    const area = target instanceof HTMLElement && target.closest<HTMLElement>('[data-area]')
+    if (!area) return
+    last.set(area, target)
+    latest = { area, target, top: target.getBoundingClientRect().top }
+  })
+  // Before a shortcut that asks for the focus is heard.
+  for (const event of ['keydown', 'pointerdown']) window.addEventListener(event, () => acts++, { capture: true })
+}
 
 const startOf = (area: HTMLElement) => {
   const canHaveIt = (one: HTMLElement) => (one.tabIndex >= 0 || one.isContentEditable) && one.checkVisibility()
@@ -45,11 +52,23 @@ export const goToArea = (step: 1 | -1) => {
   starts.at(step === 1 ? 0 : -1)?.focus()
 }
 
+/** Where the app itself put the focus last, which is nobody's choice. */
+let kept: Element | null = null
+
 /** Puts the focus back when what had it is gone: to `which` part, where there is one. */
 export const keepFocus = (which: 'nav' | 'main' | 'aside') => {
   if (document.activeElement !== document.body || document.querySelector('dialog[open]')) return
   const area = areas().find((one) => one.matches(which)) ?? areas()[0]
-  if (area) startOf(area)?.focus()
+  if (!area) return
+  startOf(area)?.focus()
+  kept = document.activeElement
+}
+
+/** For what takes a while to be there. Tells later whether it may take the focus: not when the user went elsewhere. */
+export const askForFocus = () => {
+  const from = document.activeElement
+  const before = acts
+  return () => acts === before || [from, kept, document.body, null].includes(document.activeElement)
 }
 
 /** When the row with the focus is gone, say because its file was staged, arrow keys go on from where it was. */

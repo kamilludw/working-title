@@ -347,3 +347,20 @@ test('find and replace in the editor, with the switches of the search in files',
   await expect(bar).toBeHidden()
   await expect(editor(hearthside)).toBeFocused()
 })
+
+test('a file that opens late leaves the keyboard where the user went', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('stock.ts', 'export const quantity = 1\n')
+  await openWide(hearthside)
+  await expect(item(hearthside, 'stock.ts')).toBeVisible()
+  await hearthside.beforeAnswers(async () => {
+    await item(hearthside, 'stock.ts').click()
+    await expect(tab(hearthside, 'stock.ts')).toBeVisible()
+    await page.keyboard.press('Meta+Shift+h')
+    await page.keyboard.type('quant')
+  })
+  await expect(editor(hearthside)).toBeVisible()
+  await page.keyboard.type('ity')
+  await expect(page.getByRole('textbox', { name: 'Search in files' })).toHaveValue('quantity')
+  await expect(editor(hearthside)).toHaveText('export const quantity = 1')
+})

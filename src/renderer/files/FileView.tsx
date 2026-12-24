@@ -134,7 +134,7 @@ const CodeEditor = (props: {
       const at = Math.min(from + (goTo.column ?? 1) - 1, to)
       view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
     }
-    view.focus()
+    if (goTo.mayFocus()) view.focus()
   }, [file, isActive, own, goTo, setGoTo])
 
   const inView = (work: (view: EditorView) => unknown) => () => void (own.current && work(own.current))
@@ -258,9 +258,9 @@ const Preview = ({ file, path }: { readonly file: string; readonly path: string 
   const [goTo, setGoTo] = useAtom(goToAtom)
   useEffect(() => {
     if (goTo?.file !== file || !isActive) return
-    const { line } = goTo
+    const { line, mayFocus } = goTo
     setGoTo(null)
-    box.current?.focus({ preventScroll: true })
+    if (mayFocus()) box.current?.focus({ preventScroll: true })
     if (line === undefined || !isMarkdown(path)) return
     void headingsIn(text).then((headings) => {
       const at = headings.findLastIndex((heading) => heading.line <= line)
