@@ -22,7 +22,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `ask` has questions (`ask otherwise` other ones with the same ids), `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
- * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
+ * what the message was sent with, `write name` writes itself to a file, `later a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer.
  */
@@ -139,6 +139,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       const conversation = randomUUID()
       const id = (name: string) => ItemId.make(`${resume === null ? 'new' : 'resumed'}-${Date.now()}-${turn}/${name}`)
       const emit = (...all: ReadonlyArray<ProviderEvent>) => Queue.offerAll(events, all)
+      let wakeUp: Effect.Effect<void> = Effect.void
       let command: Item = {
         id: id('command'),
         status: 'running',
@@ -203,6 +204,27 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'write':
                 writeFileSync(join(cwd, message.split(' ')[1] ?? ''), message)
                 return yield* finish(`Wrote it. ${before.join(' ')}`)
+              case 'later': {
+                const [, now = '', then] = message.split(' ')
+                writeFileSync(join(cwd, now), message)
+                yield* emit({ _tag: 'BackgroundChanged', tasks: [{ id: 'build', name: 'make' }] })
+                yield* finish('For now.')
+                wakeUp = Effect.gen(function* () {
+                  yield* emit({ _tag: 'TurnStarted' })
+                  if (then) {
+                    writeFileSync(join(cwd, then), message)
+                    const changes = [{ path: then, kind: 'add', diff: message }] as const
+                    const item = {
+                      id: id('later'),
+                      status: 'completed',
+                      content: { _tag: 'FileChange', changes },
+                    } as const
+                    yield* emit({ _tag: 'ItemUpdated', item })
+                  }
+                  yield* finish('Woke up.')
+                })
+                return
+              }
               case 'crash':
                 yield* Queue.fail(events, new ProviderError({ message: 'The fake agent crashed.' }))
                 return
@@ -274,7 +296,7 @@ const driver = (provider: Provider): ProviderDriver => ({
             }
           }),
         interrupt: Effect.asVoid(emit({ _tag: 'TurnEnded', failure: null })),
-        stopTask: () => Effect.asVoid(emit({ _tag: 'BackgroundChanged', tasks: [] })),
+        stopTask: () => Effect.andThen(emit({ _tag: 'BackgroundChanged', tasks: [] }), wakeUp),
         isNeeded: Effect.succeed(false),
         respond: (_, decision) =>
           Effect.gen(function* () {

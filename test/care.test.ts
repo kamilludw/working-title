@@ -440,6 +440,40 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'run again after a turn that the agent began itself, but only if it did something',
+    () =>
+      Effect.gen(function* () {
+        const { care, itemsOf, lastly, newThread, projectId, quit, story, threads, until } = yield* (yield* setup)
+          .launch
+        const id = yield* newThread
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 3; ls' })
+        yield* threads.sendTurn(id, 'later a.txt b.txt')
+        yield* lastly(id, 'check running')
+        yield* threads.stopTask(id, 'build')
+        assert.deepStrictEqual(yield* lastly(id, 'check completed'), ['user', 'check interrupted', 'check completed'])
+        yield* care.SetCheckCommand({ projectId, command: 'true' })
+        const other = yield* newThread
+        yield* threads.sendTurn(other, 'later c.txt')
+        yield* lastly(other, 'check completed')
+        yield* threads.stopTask(other, 'build')
+        yield* until(itemsOf(other), (all) => JSON.stringify(all).includes('Woke up.'))
+        yield* Effect.promise(() => setTimeout(500))
+        assert.deepStrictEqual(yield* story(other), ['user', 'check completed'])
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
+        const third = yield* newThread
+        yield* threads.sendTurn(third, 'later d.txt')
+        yield* lastly(third, 'check running')
+        yield* care.StopCheck({ threadId: third })
+        yield* threads.stopTask(third, 'build')
+        yield* until(itemsOf(third), (all) => JSON.stringify(all).includes('Woke up.'))
+        yield* Effect.promise(() => setTimeout(500))
+        assert.deepStrictEqual(yield* story(third), ['user', 'check interrupted'])
+        yield* quit
+      }),
+    30_000,
+  )
+
+  it.live(
     'stop when asked, and when the user goes on',
     () =>
       Effect.gen(function* () {

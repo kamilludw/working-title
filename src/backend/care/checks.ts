@@ -44,6 +44,18 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       }),
     )
 
+  /**
+   * An agent that wakes by itself often only says something, and then the last check still holds, also one that the user
+   * stopped.
+   */
+  const isChecked = Effect.fnUntraced(function* ({ since, threadId }: Finished) {
+    if (owed.has(threadId)) return false
+    const items = yield* itemsOf(threadId)
+    const last = items.findLastIndex(({ content }) => content._tag === 'Check')
+    if (last <= items.findIndex(({ id }) => id === since)) return false
+    return !items.slice(last).some(({ content }) => /^(FileChange|Command|Subagent)$/.test(content._tag))
+  })
+
   const hasChanged = Effect.fnUntraced(function* ({ since, threadId }: Finished) {
     const changes = yield* Effect.option(threads.previewRestore(threadId, since))
     if (Option.isSome(changes)) return changes.value.length > 0
@@ -146,7 +158,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     const { threadId } = finished
     const { projectId } = yield* threads.findThread(threadId)
     const command = store.commandOf(projectId)
-    if (command === null) return
+    if (command === null || (yield* isChecked(finished))) return
     const cwd = yield* threads.folderOf({ projectId, threadId })
     const outcome = yield* Effect.gen(function* () {
       const since = owed.get(threadId) ?? finished.since

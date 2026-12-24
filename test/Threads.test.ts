@@ -1934,6 +1934,34 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('counts a turn that the agent began itself as work, which can be finished or cut off', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      const finished = yield* first.threads.finished.pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      )
+      yield* first.threads.sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      for (const event of [ended, { _tag: 'TurnStarted' }, ended, { _tag: 'TurnStarted' }] as const) yield* emit(event)
+      const since = (yield* snapshot(first.threads, id)).items[0]?.id
+      const heard = yield* Fiber.join(finished).pipe(Effect.timeout('5 seconds'))
+      assert.deepStrictEqual(heard, [
+        { threadId: id, since },
+        { threadId: id, since },
+      ])
+      yield* stateIs(first.threads, id, 'Running')
+      yield* first.quit
+      const { threads } = yield* launch
+      const notice = (yield* snapshot(threads, id)).items.at(-1)
+      assert.include(JSON.stringify(notice?.content), 'was quit while the agent was working')
+    }),
+  )
+
   it.live('tells the agent about messages that never reached it, with their images', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, ready } = yield* setup

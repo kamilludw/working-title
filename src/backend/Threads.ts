@@ -122,7 +122,7 @@ interface Live {
   stopped: boolean
   /** How many of the first queued messages the turn is being stopped for. */
   steering: number
-  /** When the newest message was sent. */
+  /** When the newest message was sent, or the agent went on by itself. */
   startedAt: number
   /** When the last turn ended. */
   endedAt: number
@@ -538,6 +538,13 @@ export class Threads extends Context.Service<
           case 'TurnStarted':
             // Not earlier: a conversation without a turn can't be resumed.
             yield* saveProviderThread(thread)
+            // Something the agent left running can wake it.
+            if (thread.workingSince === null) {
+              const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
+              thread.workingSince = message?.id ?? null
+              thread.startedAt = Date.now()
+              yield* noteWorking
+            }
             return yield* refreshRunning(thread)
           case 'TurnEnded':
             // The turn may have replaced the conversation.
