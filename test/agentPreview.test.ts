@@ -12,6 +12,10 @@ import { ImageId, type Item, ItemId, ProjectId, ThreadId } from '../src/shared/d
 
 const done = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: false })
 
+it('describes the input of every tool as an object, or Claude leaves the tool out', () => {
+  for (const { inputSchema, name } of LISTED) expect(inputSchema, name).toMatchObject({ type: 'object' })
+})
+
 describe('the MCP server', () => {
   let server: Awaited<ReturnType<typeof startMcpServer>>
   beforeEach(async () => {

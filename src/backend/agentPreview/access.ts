@@ -12,7 +12,7 @@ export interface PreviewAccess {
   readonly token: string
 }
 
-export const PREVIEW_INTRO = `You can see and use web pages that this computer serves, with the ${PREVIEW_SERVER} tools. After you change something that shows in a page, check it there.`
+export const PREVIEW_INTRO = `You can see and use web pages that this computer serves, with the ${PREVIEW_SERVER} tools: open, look, read, click, type, press and console. After you change something that shows in a page, check it there.`
 
 /** Or the user's proxy would get what agents ask this computer, with the token in it. */
 export const pastProxies = (env: Env): Env => {
