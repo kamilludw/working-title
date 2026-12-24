@@ -482,6 +482,21 @@ export class Threads extends Context.Service<
         thread.row = { ...thread.row, ...patch }
         return store.saveThread(thread.row)
       }
+      /** Saves what the user chose. What can't be saved is not in force either: the window shows the old choice then. */
+      const choose = (thread: Live, patch: Partial<ThreadRow>) => {
+        const old = thread.row
+        // At once, so that no turn starts with the old choice.
+        thread.row = { ...old, ...patch }
+        const undo = Effect.sync(() => {
+          const keys = Object.keys(patch) as Array<keyof ThreadRow>
+          // Something else may have been chosen meanwhile.
+          const unsaved = keys.filter((key) => thread.row[key] === patch[key])
+          thread.row = { ...thread.row, ...Object.fromEntries(unsaved.map((key) => [key, old[key]])) }
+        })
+        return Effect.suspend(() => saveRow(thread, {})).pipe(
+          Effect.onError((cause) => (Cause.hasDies(cause) ? undo : Effect.void)),
+        )
+      }
 
       const saveProviderThread = (thread: Live) => {
         const providerThreadId = thread.session?.api.providerThreadId
@@ -882,8 +897,8 @@ export class Threads extends Context.Service<
           ),
       )
 
-      const setQueue = (thread: Live, queue: ReadonlyArray<QueuedMessage>) =>
-        Effect.andThen(saveRow(thread, { queue }), patchThread(thread.row.id, { queue }))
+      const setQueue = (thread: Live, queue: ReadonlyArray<QueuedMessage>, save = saveRow) =>
+        Effect.andThen(save(thread, { queue }), patchThread(thread.row.id, { queue }))
 
       /** Keeps everything else from starting a turn, or says why there can't be one now. */
       const claimTurn = Effect.fnUntraced(function* (thread: Live) {
@@ -971,7 +986,7 @@ export class Threads extends Context.Service<
           const resized =
             patch.account === old.account && patch.settings !== undefined && patch.settings.model !== old.settings.model
           const changes = { ...patch, ...(resized && { context: null }) }
-          thread.row = { ...old, ...changes }
+          const save = choose(thread, changes)
           // A session keeps the account, the permission and the folder it was started with.
           if (
             thread.row.account !== old.account ||
@@ -979,7 +994,7 @@ export class Threads extends Context.Service<
             thread.row.worktree !== old.worktree
           )
             yield* drop(thread)
-          yield* saveRow(thread, {})
+          yield* save
           yield* patchThread(old.id, changes)
         })
 
@@ -1234,7 +1249,7 @@ export class Threads extends Context.Service<
         renameThread: Effect.fn('Threads.renameThread')(function* (id, input) {
           const title = yield* nameFrom(input)
           const thread = yield* open(id)
-          yield* saveRow(thread, { title })
+          yield* choose(thread, { title })
           yield* patchThread(id, { title })
         }),
 
@@ -1253,7 +1268,7 @@ export class Threads extends Context.Service<
         }),
 
         pin: Effect.fn('Threads.pin')(function* (id, pinned) {
-          yield* saveRow(yield* open(id), { pinned })
+          yield* choose(yield* open(id), { pinned })
           yield* patchThread(id, { pinned })
         }),
 
@@ -1261,11 +1276,11 @@ export class Threads extends Context.Service<
           const thread = yield* open(id)
           const patch = { archived, unread: null }
           if (!archived) {
-            yield* saveRow(thread, patch)
+            yield* choose(thread, patch)
             return yield* patchThread(id, patch)
           }
           yield* Effect.gen(function* () {
-            yield* saveRow(thread, patch)
+            yield* choose(thread, patch)
             yield* patchThread(id, { ...patch, background: [] })
             const working = isActive(stateOf(id))
             const { scope: running } = thread
@@ -1358,7 +1373,7 @@ export class Threads extends Context.Service<
               Effect.fnUntraced(function* ({ notices, worktree }) {
                 if (!isThere()) return
                 yield* drop(thread)
-                yield* saveRow(thread, { worktree })
+                yield* choose(thread, { worktree })
                 yield* patchThread(id, { worktree })
                 for (const text of notices) yield* addItem(thread, { _tag: 'Notice', text })
               }),
@@ -1491,7 +1506,8 @@ export class Threads extends Context.Service<
           if (isEmpty(message)) return yield* nothingToSend
           thread.held = false
           const at = when === 'now' ? thread.steering : thread.row.queue.length
-          yield* setQueue(thread, thread.row.queue.toSpliced(at, 0, { id: QueuedId.make(randomUUID()), ...message }))
+          const queued = { id: QueuedId.make(randomUUID()), ...message }
+          yield* setQueue(thread, thread.row.queue.toSpliced(at, 0, queued), choose)
           if (when === 'afterTurn' || making) return
           thread.stopped = false
           thread.steering++
@@ -1508,7 +1524,7 @@ export class Threads extends Context.Service<
             // The message that is on its way to the agent no longer has to make room.
             if (thread.steering === 0) thread.stopRequested = false
           }
-          yield* setQueue(thread, thread.row.queue.toSpliced(at, 1))
+          yield* setQueue(thread, thread.row.queue.toSpliced(at, 1), choose)
         }),
 
         sendQueued: Effect.fn('Threads.sendQueued')(function* (id) {
@@ -1528,7 +1544,7 @@ export class Threads extends Context.Service<
           if (obstacle?._tag !== 'Limit' || obstacle.resetsAt === null)
             return yield* new Rejected({ message: 'It is not known when this chat can go on.' })
           const next = { id: QueuedId.make(randomUUID()), ...GO_ON, at: continuesAt(obstacle.resetsAt) }
-          yield* setQueue(thread, [next, ...thread.row.queue.filter(({ at }) => at === undefined)])
+          yield* setQueue(thread, [next, ...thread.row.queue.filter(({ at }) => at === undefined)], choose)
         }),
 
         interrupt: Effect.fn('Threads.interrupt')(function* (id) {

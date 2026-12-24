@@ -1385,6 +1385,48 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('goes by what was chosen before when a choice can’t be saved', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, permissions, ready, sentWith } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const disk = breaking(dir)
+      const settings = { ...UNSET, model: 'other' }
+      disk.fail('threads')
+      for (const choice of [
+        threads.setPermission(id, 'full'),
+        threads.configureThread(id, CLAUDE, settings),
+        threads.renameThread(id, 'Mine'),
+        threads.archive(id, true),
+      ])
+        assert.isTrue(Exit.hasDies(yield* Effect.exit(choice)))
+      disk.mend()
+
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      assert.deepStrictEqual(permissions, ['ask'])
+      assert.deepStrictEqual(sentWith, [UNSET])
+      assert.strictEqual(calls[0], 'start null')
+      const db = new DatabaseSync(join(dir, 'data.db'), { readOnly: true })
+      assert.deepStrictEqual(
+        { ...db.prepare('SELECT permission, account, title, archived FROM threads').get() },
+        { permission: 'ask', account: CODEX, title: 'a', archived: 0 },
+      )
+      db.close()
+
+      const message = { text: 'b', images: [] }
+      disk.fail('threads')
+      assert.isTrue(Exit.hasDies(yield* Effect.exit(threads.queueMessage(id, message, 'afterTurn'))))
+      disk.mend()
+      yield* threads.queueMessage(id, message, 'afterTurn')
+      assert.deepStrictEqual(
+        (yield* threads.findThread(id)).queue.map(({ text }) => text),
+        ['b'],
+      )
+    }),
+  )
+
   it.live('gives threads from before accounts the account of their agent', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup
