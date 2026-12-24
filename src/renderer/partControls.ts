@@ -58,7 +58,8 @@ export const changeButtons = EditorView.theme({
     // The words of the change flow around them, also of the next line when nothing was removed.
     position: 'relative',
     float: 'inline-end',
-    margin: '0 4px',
+    // Not higher than a line, or a comment below it would have to keep clear of them.
+    margin: '0 4px -4px',
     zIndex: '1',
     font: '12px system-ui, sans-serif',
   },

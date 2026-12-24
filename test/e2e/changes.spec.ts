@@ -571,3 +571,24 @@ test('rest while nobody can see the window', async ({ hearthside }) => {
   hearthside.write('newer.txt', 'newer\n')
   await expect(file(page, 'newer.txt')).toBeVisible()
 })
+
+test('a comment is as wide below the buttons of a change as elsewhere', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('short.ts', 'one\ntwo\nthree\nfour\nfive\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Short')
+  hearthside.write('short.ts', 'one\nadded\ntwo\nthree\nfive\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'short.ts').click()
+  for (const line of [1, 2]) {
+    await panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: new RegExp(`^${line}$`) }).click()
+    await page.keyboard.type(`At ${line}`)
+  }
+  await panel.locator('.cm-deletedChunk', { hasText: 'four' }).getByLabel('Comment on the removed lines').click()
+  await page.keyboard.type('Gone')
+  const comments = panel.getByRole('textbox', { name: 'Comment', exact: true })
+  await expect(comments).toHaveCount(3)
+  const widths = () => comments.evaluateAll((all) => new Set(all.map((it) => it.getBoundingClientRect().width)).size)
+  await expect.poll(widths).toBe(1)
+})
