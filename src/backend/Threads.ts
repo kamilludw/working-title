@@ -973,13 +973,15 @@ export class Threads extends Context.Service<
           const { providerThreadId, providerThreadOf, settings } = thread.row
           const account = yield* accounts.find(thread.row.account)
           const goesOn = providerThreadId !== null && account.id === providerThreadOf
-          const shown = goesOn ? [] : Transcript.imagesToHandOver(thread.transcript.items)
+          const shown = goesOn
+            ? []
+            : Transcript.imagesToHandOver(thread.transcript.items).filter((image) => !added.includes(image))
           // Many a local model can't take any, and would refuse the message.
           const usable = shown.filter(
             (image) => account.provider !== 'local' && existsSync(images.pathOf(row.id, image)),
           )
           const attached = usable.slice(Math.max(0, usable.length + added.length - MOST_HANDED_OVER))
-          const history = goesOn ? null : Transcript.handOver(thread.transcript.items, attached)
+          const history = goesOn ? null : Transcript.handOver(thread.transcript.items, [...attached, ...added])
           if (history !== null) {
             yield* addItem(thread, {
               _tag: 'Notice',

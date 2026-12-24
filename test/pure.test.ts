@@ -14,6 +14,7 @@ import { replyAtEnd } from '../src/renderer/rows.ts'
 import { resolve, withModel } from '../src/renderer/settings.ts'
 import {
   type Catalog,
+  ImageId,
   type Item,
   type ItemContent,
   ItemId,
@@ -22,7 +23,7 @@ import {
   UNSET,
 } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
-import { CLEARED, handOver } from '../src/shared/transcript.ts'
+import { CLEARED, handOver, imagesToHandOver } from '../src/shared/transcript.ts'
 
 describe('a choice that is shown before it is saved', () => {
   const before = { permission: 'ask', planning: false, settings: UNSET } as const
@@ -381,6 +382,12 @@ describe('handing a thread over', () => {
     const notice: ItemContent = { _tag: 'Notice', text: CLEARED }
     expect(handOver(items(user('old'), agent('old'), notice, user('b')))).toBeNull()
     expect(handOver(items(user('old'), agent('old'), notice, user('a'), agent('new'), user('b')))).not.toContain('old')
+  })
+  it('names an image that was sent again only once, among the newest', () => {
+    const [a, b] = ['a', 'b'].map((id) => ImageId.make(`${id.repeat(36)}.png`))
+    if (!a || !b) throw new Error('unreachable')
+    const sent = (...images: ReadonlyArray<ImageId>): ItemContent => ({ _tag: 'UserMessage', text: '', images })
+    expect(imagesToHandOver(items(sent(a), sent(b), sent(a), agent('ok'), user('b')))).toEqual([b, a])
   })
   it('never cuts a character in half', () => {
     const text = handOver(items(user('😀'.repeat(50_000)), agent('.'), user('b')))

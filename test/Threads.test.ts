@@ -3038,12 +3038,14 @@ describe('Messages', () => {
       )
       yield* say('one', [first, gone])
       yield* say('two', others)
+      yield* say('again', [...others, own])
       yield* images.remove(id, gone)
 
       yield* threads.configureThread(id, CLAUDE, UNSET)
       const told = yield* say('three', [own])
       assert.include(told, 'User: one\n[images: 2, not included]')
       assert.include(told, 'User: two\n[images: 4, attached as number 1, 2, 3, 4]')
+      assert.include(told, 'User: again\n[images: 5, attached as number 1, 2, 3, 4, 5]')
       assert.isTrue(told.endsWith(`three ${paths([...others, own])}`))
       assert.include((yield* notices).at(-1), 'It doesn’t get 2 of the images.')
 

@@ -95,7 +95,7 @@ export const restoredText = ({ changes, to }: Extract<ItemContent, { _tag: 'File
 
 const imagesIn = ({ content }: Item) => (content._tag === 'UserMessage' && content.images) || []
 
-/** `attached` are the images that go along, in that order. */
+/** `attached` are the images that go along, in that order, with the new message's own. */
 const imageLine = (images: ReadonlyArray<ImageId>, attached: ReadonlyArray<ImageId>) => {
   const numbers = images.flatMap((id) => (attached.includes(id) ? [attached.indexOf(id) + 1] : []))
   return `[images: ${images.length}, ${numbers.length > 0 ? `attached as number ${numbers.join(', ')}` : 'not included'}]`
@@ -134,8 +134,11 @@ const lineFor = ({ content, status }: Item, attached: ReadonlyArray<ImageId>): s
   }
 }
 
-/** The user's images in what `handOver` tells, the oldest first. */
-export const imagesToHandOver = (items: ReadonlyArray<Item>) => toHandOver(items.slice(0, -1)).flatMap(imagesIn)
+/** The user's images in what `handOver` tells, the oldest first. A message that was sent again has the same ones. */
+export const imagesToHandOver = (items: ReadonlyArray<Item>) => {
+  const all = toHandOver(items.slice(0, -1)).flatMap(imagesIn)
+  return all.filter((image, at) => all.lastIndexOf(image) === at)
+}
 
 /**
  * What an agent that joins a thread is told about it, or null when no agent has done anything yet. Agents can't open
