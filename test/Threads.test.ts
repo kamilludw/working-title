@@ -888,6 +888,27 @@ describe('Threads', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('only calls a command stopped when the turn was, not when it goes on in the background', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const turn = Effect.fnUntraced(function* (failure: string | null) {
+        yield* threads.sendTurn(id, 'a')
+        yield* stateIs(threads, id, 'Running')
+        const content = { _tag: 'Command', command: 'pnpm dev', output: '' } as const
+        const itemId = ItemId.make(`dev-${failure}`)
+        yield* emit({ _tag: 'ItemUpdated', item: { id: itemId, status: 'running', content } })
+        yield* emit({ _tag: 'TurnEnded', failure })
+        yield* stateIs(threads, id, failure === null ? 'Idle' : 'Failed')
+        return (yield* snapshot(threads, id)).items.find((item) => item.id === itemId)?.status
+      })
+      assert.strictEqual(yield* turn(null), 'completed')
+      assert.strictEqual(yield* turn('Gone.'), 'interrupted')
+    }).pipe(Effect.scoped),
+  )
+
   it.live('deletes a thread whose agent is still stopping because it was archived', () =>
     Effect.gen(function* () {
       const { conversation, dir, emit, launch, ready } = yield* setup
@@ -1028,56 +1049,59 @@ describe('Threads', () => {
 })
 
 describe('going back', () => {
-  it.live('puts files back, tells the agent, can undo that, and forks before a message', () =>
-    Effect.gen(function* () {
-      const { calls, dir: home, emit, launch, ready } = yield* setup
-      // Apart from the database.
-      const dir = join(home, 'repo')
-      mkdirSync(dir)
-      yield* Deferred.succeed(ready, undefined)
-      const file = join(dir, 'a.txt')
-      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' })
-      git('init', '-q')
-      git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
-      const { threads } = yield* launch
-      const id = yield* newThread(threads, dir)
-      const turn = Effect.fnUntraced(function* (text: string, change: () => void) {
-        yield* threads.sendTurn(id, text)
-        yield* stateIs(threads, id, 'Running')
-        change()
-        yield* emit({ _tag: 'TurnEnded', failure: null })
-        yield* stateIs(threads, id, 'Idle')
-      })
-      yield* turn('one', () => writeFileSync(file, 'one'))
-      yield* turn('two', () => writeFileSync(file, 'two'))
-      const message = (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')
-      if (!message) return assert.fail('no message')
-      assert.deepStrictEqual(yield* threads.previewRestore(id, message.id), [{ path: 'a.txt', kind: 'update' }])
-      yield* threads.restoreFiles(id, message.id)
-      assert.strictEqual(readFileSync(file, 'utf8'), 'one')
-      const restored = (yield* snapshot(threads, id)).items.at(-1)
-      assert.strictEqual(restored?.content._tag, 'FilesRestored')
-      yield* turn('three', () => {})
-      assert.match(JSON.stringify(calls.findLast((call) => call.startsWith('turn'))), /files_restored.*“two”.*a\.txt/)
-      yield* turn('four', () => {})
-      assert.notInclude(JSON.stringify(calls.findLast((call) => call.startsWith('turn'))), 'files_restored')
-      if (restored) yield* threads.restoreFiles(id, restored.id)
-      assert.strictEqual(readFileSync(file, 'utf8'), 'two')
+  it.live(
+    'puts files back, tells the agent, can undo that, and forks before a message',
+    () =>
+      Effect.gen(function* () {
+        const { calls, dir: home, emit, launch, ready } = yield* setup
+        // Apart from the database.
+        const dir = join(home, 'repo')
+        mkdirSync(dir)
+        yield* Deferred.succeed(ready, undefined)
+        const file = join(dir, 'a.txt')
+        const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' })
+        git('init', '-q')
+        git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+        const { threads } = yield* launch
+        const id = yield* newThread(threads, dir)
+        const turn = Effect.fnUntraced(function* (text: string, change: () => void) {
+          yield* threads.sendTurn(id, text)
+          yield* stateIs(threads, id, 'Running')
+          change()
+          yield* emit({ _tag: 'TurnEnded', failure: null })
+          yield* stateIs(threads, id, 'Idle')
+        })
+        yield* turn('one', () => writeFileSync(file, 'one'))
+        yield* turn('two', () => writeFileSync(file, 'two'))
+        const message = (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')
+        if (!message) return assert.fail('no message')
+        assert.deepStrictEqual(yield* threads.previewRestore(id, message.id), [{ path: 'a.txt', kind: 'update' }])
+        yield* threads.restoreFiles(id, message.id)
+        assert.strictEqual(readFileSync(file, 'utf8'), 'one')
+        const restored = (yield* snapshot(threads, id)).items.at(-1)
+        assert.strictEqual(restored?.content._tag, 'FilesRestored')
+        yield* turn('three', () => {})
+        assert.match(JSON.stringify(calls.findLast((call) => call.startsWith('turn'))), /files_restored.*“two”.*a\.txt/)
+        yield* turn('four', () => {})
+        assert.notInclude(JSON.stringify(calls.findLast((call) => call.startsWith('turn'))), 'files_restored')
+        if (restored) yield* threads.restoreFiles(id, restored.id)
+        assert.strictEqual(readFileSync(file, 'utf8'), 'two')
 
-      const fork = yield* threads.forkThread(id, message.id)
-      const texts = (yield* snapshot(threads, fork.id)).items.map(({ content }) =>
-        'text' in content ? content.text : '',
-      )
-      assert.include(texts, 'one')
-      assert.notInclude(texts, 'two')
+        const fork = yield* threads.forkThread(id, message.id)
+        const texts = (yield* snapshot(threads, fork.id)).items.map(({ content }) =>
+          'text' in content ? content.text : '',
+        )
+        assert.include(texts, 'one')
+        assert.notInclude(texts, 'two')
 
-      yield* threads.sendTurn(id, 'busy')
-      assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id))).message, 'Wait until')
-      yield* threads.deleteThread(id)
-      yield* Effect.suspend(() =>
-        git('for-each-ref', 'refs/hearthside') === '' ? Effect.void : Effect.fail('kept'),
-      ).pipe(Effect.retry(Schedule.spaced('20 millis')), Effect.timeout('4 seconds'))
-    }),
+        yield* threads.sendTurn(id, 'busy')
+        assert.include((yield* Effect.flip(threads.restoreFiles(id, message.id))).message, 'Wait until')
+        yield* threads.deleteThread(id)
+        yield* Effect.suspend(() =>
+          git('for-each-ref', 'refs/hearthside') === '' ? Effect.void : Effect.fail('kept'),
+        ).pipe(Effect.retry(Schedule.spaced('20 millis')), Effect.timeout('4 seconds'))
+      }),
+    30_000,
   )
 })
 

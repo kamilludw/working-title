@@ -346,8 +346,14 @@ export class Threads extends Context.Service<
       const endTurn = Effect.fnUntraced(function* (thread: Live, failure: string | null) {
         for (const approval of thread.transcript.approvals)
           yield* emit(thread, { _tag: 'ApprovalRemoved', id: approval.id })
+        // Codex leaves a command open that goes on in the background.
+        const goesOn = failure === null && !thread.stopped
         for (const item of thread.transcript.items)
-          if (item.status === 'running') yield* putItem(thread, interruptIfRunning(item))
+          if (item.status === 'running')
+            yield* putItem(
+              thread,
+              goesOn && item.content._tag === 'Command' ? { ...item, status: 'completed' } : interruptIfRunning(item),
+            )
         if (failure !== null) yield* addItem(thread, { _tag: 'Notice', text: failure }, 'failed')
         const { id } = thread.row
         const { startedAt, steering, stopped } = thread
