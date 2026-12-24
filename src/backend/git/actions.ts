@@ -42,7 +42,7 @@ const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>,
   const run = loudGit(['commit', ...(amend ? ['--amend'] : []), '-F', '-'], { cwd: root, input: message })
   const ready = Effect.gen(function* () {
     if (amend === null || (yield* readStatus(root)).commit === amend) return
-    return yield* new Rejected({ message: 'There is another commit by now. Amend that one?' })
+    return yield* new Rejected({ message: 'The last commit has changed since. Amend the new one?' })
   })
   if (!all) return Stream.unwrap(Effect.as(ready, run))
   // Nothing was staged before, and nothing should be when a hook refuses. A stopped git takes a moment to let go.

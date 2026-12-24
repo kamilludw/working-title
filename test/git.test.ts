@@ -436,7 +436,7 @@ describe('git actions', () => {
       git('add', '.')
       git('commit', '-qm', 'By an agent')
       const amend = { _tag: 'Commit', message: 'Better', amend: commit, all: false } as const
-      assert.include(yield* refusal(amend), 'another commit')
+      assert.include(yield* refusal(amend), 'has changed since')
       yield* run({ ...amend, amend: (yield* read()).commit })
       assert.strictEqual(git('log', '--format=%s'), 'Better\nFirst')
     }))

@@ -110,7 +110,7 @@ export const listBranches = Effect.fnUntraced(function* (root: string) {
 export const inspectBranch = Effect.fnUntraced(function* (root: string, name: string) {
   const ref = `refs/heads/${name}`
   const commit = yield* commitAt(root, ref)
-  if (commit === null) return yield* fail(`There is no branch ${name} by now.`)
+  if (commit === null) return yield* fail(`There is no branch ${name} any more.`)
   const base = yield* defaultBranch(root)
   const ahead = yield* count(root, commit, `^${base ?? 'HEAD'}`)
   if (ahead === 0 || (base !== null && (yield* addsNothing(root, commit, base)))) return { unmerged: 0, alone: 0 }
@@ -192,7 +192,7 @@ const forcePush = Effect.fnUntraced(function* (root: string, wanted: string, com
 const settledAt = Effect.fnUntraced(function* (root: string, tip: Commit) {
   const status = yield* readStatus(root)
   if ((yield* readStopped(root, status)) !== null) return yield* fail('Finish or abort what is going on first.')
-  if (status.commit !== tip) return yield* fail('There is another commit by now. Nothing was done.')
+  if (status.commit !== tip) return yield* fail('The last commit has changed since. Nothing was done.')
   return status.branch
 })
 
@@ -255,7 +255,7 @@ const switchBranch = Effect.fnUntraced(function* (
 ) {
   const ref = `refs/${isRemote ? 'remotes' : 'heads'}/${name}`
   if (name.startsWith('-') || (yield* commitAt(root, ref)) === null)
-    return yield* fail(`There is no branch ${name} by now.`)
+    return yield* fail(`There is no branch ${name} any more.`)
   if (!isRemote) return yield* switchTo(root, ['--no-guess', name], name, stash)
   const remotes = lines(yield* git(['remote'], { cwd: root }))
   const remote = remotes.find((it) => name.startsWith(`${it}/`)) ?? ''
@@ -282,7 +282,7 @@ const newBranch = Effect.fnUntraced(function* (
 
 const renameBranch = Effect.fnUntraced(function* (root: string, name: string, to: string) {
   const branch = yield* branchFrom(root, to)
-  if ((yield* commitAt(root, `refs/heads/${name}`)) === null) return yield* fail(`There is no branch ${name} by now.`)
+  if ((yield* commitAt(root, `refs/heads/${name}`)) === null) return yield* fail(`There is no branch ${name} any more.`)
   const isOwn = (yield* setting(root, `branch.${name}.merge`)) === `refs/heads/${name}`
   yield* git(['branch', '-m', '--', name, branch], { cwd: root })
   // Otherwise git wouldn't push it: the one on the server keeps the old name.
@@ -292,7 +292,7 @@ const renameBranch = Effect.fnUntraced(function* (root: string, name: string, to
 
 const deleteBranch = Effect.fnUntraced(function* (root: string, name: string, commit: Commit) {
   if ((yield* commitAt(root, `refs/heads/${name}`)) !== commit)
-    return yield* fail(`${name} has another commit by now. Nothing was deleted.`)
+    return yield* fail(`${name} has changed since. Nothing was deleted.`)
   if (name === (yield* defaultName(root))) return yield* fail(`${name} is the main branch.`)
   const [remote, ref] = [yield* setting(root, `branch.${name}.remote`), yield* setting(root, `branch.${name}.merge`)]
   yield* git(['branch', '-D', '--', name], { cwd: root })
@@ -372,7 +372,7 @@ const goBack = Effect.fnUntraced(function* (root: string, way: WayBack) {
   switch (way._tag) {
     case 'Tip': {
       const { branch, files, from, to } = way
-      if ((yield* settledAt(root, from)) !== branch) return yield* fail('This is another branch by now.')
+      if ((yield* settledAt(root, from)) !== branch) return yield* fail('This is another branch now.')
       // Unlike `git reset --keep`, it leaves alone what is staged. It also refuses when a change would be lost.
       const args = ['switch', ...(branch === null ? ['--detach'] : ['--no-track', '-C', branch]), to]
       if (files) yield* git([...QUIET, ...args], { cwd: root, timeout: TIMEOUT })
@@ -411,7 +411,7 @@ export const runBranchAction = (root: string, action: BranchAction): Events => {
       const push = Effect.gen(function* () {
         const now = yield* readReplaced(root)
         if (now.tip !== tip || now.seen !== seen)
-          return yield* fail('There are other commits by now. Nothing was pushed.')
+          return yield* fail('The commits have changed since. Nothing was pushed.')
         return said(yield* forcePush(root, branch, tip, seen))
       })
       return Stream.concat(

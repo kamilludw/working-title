@@ -16,7 +16,7 @@ const dialog = ({ page }: Hearthside) => page.getByRole('dialog', { name: 'Start
 test('keep prompts as templates, and fill in their blanks', async ({ hearthside }) => {
   const { page } = hearthside
   await page.getByRole('button', { name: 'Settings' }).click()
-  await page.getByRole('button', { name: 'Prompt templates' }).click()
+  await page.getByRole('button', { name: 'Templates' }).click()
   await page.getByRole('button', { name: 'Add template' }).click()
   await page.keyboard.type('Fix a ticket')
   await page

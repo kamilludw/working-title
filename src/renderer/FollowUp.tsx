@@ -81,7 +81,7 @@ export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; rea
           </button>
         </div>
         <p className="text-xs text-muted">
-          Sent to this chat by itself, if the app runs then or within 12 hours. Never with full access.
+          Sent to this chat by itself, if the app runs then or within 12 hours. Never with Full access.
         </p>
       </form>
     </dialog>

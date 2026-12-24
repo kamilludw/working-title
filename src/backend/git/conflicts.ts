@@ -62,7 +62,7 @@ const isEdited = Effect.fnUntraced(function* (root: string, path: string, copies
 
 export const takeSide = Effect.fnUntraced(function* (root: string, path: string, side: ConflictSide) {
   const { current, incoming, isOpen } = yield* readCopies(root, path)
-  if (!isOpen) return yield* new Rejected({ message: `${path} has no conflict by now.` })
+  if (!isOpen) return yield* new Rejected({ message: `${path} has no conflict any more.` })
   if (yield* isEdited(root, path, [current?.id, incoming?.id])) yield* (yield* Desktop).trash(yield* fileIn(root, path))
   const taken = side === 'current' ? current : incoming
   if (taken === undefined) return yield* onPaths(root, ['rm', '-q', '--ignore-unmatch'], [path])

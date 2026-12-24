@@ -240,7 +240,7 @@ const OTHERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: 
   { section: 'usage', name: 'Usage', icon: 'chart' },
   { section: 'permissions', name: 'Permissions', icon: 'shield' },
   { section: 'context', name: 'Shared context', icon: 'files' },
-  { section: 'templates', name: 'Prompt templates', icon: 'bookmark' },
+  { section: 'templates', name: 'Templates', icon: 'bookmark' },
   { section: 'notifications', name: 'Notifications', icon: 'bell' },
   { section: 'appearance', name: 'Appearance', icon: 'contrast' },
   { section: 'shortcuts', name: 'Shortcuts', icon: 'keyboard' },

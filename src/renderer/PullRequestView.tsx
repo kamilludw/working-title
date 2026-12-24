@@ -404,7 +404,7 @@ export const PullRequestView = (props: {
             {pullRequest.title} <span className="font-normal text-muted">#{number}</span>
           </h3>
           <IconButton icon="refresh" label="Refresh" disabled={props.refreshing} onClick={props.onRefresh} />
-          <IconButton icon="external" label="Open in the browser" onClick={() => window.open(pullRequest.url)} />
+          <IconButton icon="external" label="Open on GitHub" onClick={() => window.open(pullRequest.url)} />
         </div>
         <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
           <span className={`font-semibold ${STATE[state].className}`}>{STATE[state].name}</span>
