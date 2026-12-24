@@ -100,8 +100,10 @@ export const findMemory = Effect.fnUntraced(function* (cwd: string) {
   const dir = memoryDirOf(yield* repoRoot(cwd))
   return yield* Effect.tryPromise({
     try: async () => {
-      // A link after the project moved, perhaps to a folder that was thrown away.
-      await mkdir(await readlink(dir).catch(() => dir), { recursive: true })
+      // A link for each time the project moved, perhaps to a folder that was thrown away.
+      let end = dir
+      for (let at: string | null = dir; at !== null; at = await readlink(at).catch(() => null)) end = at
+      await mkdir(end, { recursive: true })
       // The sandbox compares real paths.
       return realpath(dir)
     },

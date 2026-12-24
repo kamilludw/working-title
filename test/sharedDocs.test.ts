@@ -171,6 +171,19 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('get their folder back for a worktree that knows only the first of two old places', () =>
+    Effect.gen(function* () {
+      const { dir, write } = yield* home
+      const [first, second, third] = [join(dir, 'first'), join(dir, 'second'), join(dir, 'third')]
+      write(`.agents/memory/${memoryKey(first)}/tea.md`, 'tea')
+      yield* moveMemory(first, second)
+      yield* moveMemory(second, third)
+      const memory = yield* findMemory(third)
+      rmSync(memory, { recursive: true })
+      assert.strictEqual(yield* findMemory(first), memory)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('stay when only the capitals of the folder change', () =>
     Effect.gen(function* () {
       const { dir, write } = yield* home
