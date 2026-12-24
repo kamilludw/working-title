@@ -191,7 +191,10 @@ test('send images', async ({ hearthside }) => {
   await hearthside.sidebar().getByRole('button', { name: 'Pin New chat' }).click()
   await expect(hearthside.sidebar().getByRole('button', { name: 'Unpin New chat' })).toBeVisible()
   await expect(hearthside.page.getByRole('alert')).toBeVisible()
-  await button(hearthside, 'Dismiss').click()
+  await give(hearthside, 'paste', 100)
+  await expect(images()).toHaveCount(3)
+  await expect(hearthside.page.getByRole('alert')).toBeHidden()
+  await images().last().getByRole('button', { name: 'Remove image' }).click()
 
   await hearthside.restart()
   await expect(images()).toHaveCount(2)
@@ -465,6 +468,36 @@ test('come back to where you were reading', async ({ hearthside }) => {
   await chat.click()
   await expect(answer(4999)).toBeInViewport()
   await expect(jump).toBeHidden()
+
+  // Also when a panel hides it as the user leaves.
+  const other = hearthside.sidebar().getByRole('button', { name: 'Claude New chat' })
+  await log.hover()
+  await page.mouse.wheel(0, -3_000)
+  await expect(jump).toBeVisible()
+  await page.waitForTimeout(500)
+  await other.click()
+  await chat.click()
+  await jump.click()
+  await expect(answer(4999)).toBeInViewport()
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(900, 700))
+  await hearthside.panel('Files')
+  await expect(log).toBeHidden()
+  await other.click()
+  await chat.click()
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1400, 800))
+  await expect(answer(4999)).toBeInViewport()
+  await expect(jump).toBeHidden()
+
+  // Whatever waits for the user is at the end.
+  await hearthside.send('approve this')
+  await expect(button(hearthside, 'Allow once')).toBeInViewport()
+  await log.hover()
+  await page.mouse.wheel(0, -3_000)
+  await expect(button(hearthside, 'Allow once')).not.toBeInViewport()
+  await page.waitForTimeout(500)
+  await other.click()
+  await chat.click()
+  await expect(button(hearthside, 'Allow once')).toBeInViewport()
 })
 
 test('stay fast with 5,000 items', async ({ hearthside }) => {

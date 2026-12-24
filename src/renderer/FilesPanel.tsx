@@ -266,7 +266,8 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const query = useAtomValue(queryAtom)
   const replacing = useAtomValue(replacingAtom)
   const buffers = useBuffers(place)
-  const [found, setFound] = useAtom(foundAtom(folder))
+  const [listed, setFound] = useAtom(foundAtom(folder))
+  const found = listed?.query === query ? listed : null
   // A closed file may have had the focus.
   useEffect(() => keepFocus('aside'), [shown])
   return (

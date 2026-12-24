@@ -11,7 +11,7 @@ import type { SearchMatch } from '../../shared/rpc/files.ts'
 import type { Edits } from '../../shared/rpc/language.ts'
 import { errorAtom, useCall } from '../call.ts'
 import { countOf } from '../files/FileSearch.tsx'
-import { browsingAtom, bufferAtom, folderAtom, formatOnSaveAtom, unsavedAtom } from '../files/state.ts'
+import { browsingAtom, bufferAtom, folderAtom, formatOnSaveAtom, queryAtom, unsavedAtom } from '../files/state.ts'
 import { type Buffers, views } from '../files/useBuffers.ts'
 import { openFile } from '../openFile.ts'
 import { addToDraft } from '../review.ts'
@@ -64,7 +64,11 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
       return null
     }
     const list = (title: string, matches: ReadonlyArray<SearchMatch>) => {
-      registry.set(foundAtom(folder), { title: `${title}: ${countOf(matches)}`, matches })
+      registry.set(foundAtom(folder), {
+        title: `${title}: ${countOf(matches)}`,
+        matches,
+        query: registry.get(queryAtom),
+      })
       registry.set(browsingAtom, true)
     }
 

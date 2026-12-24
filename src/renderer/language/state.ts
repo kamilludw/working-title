@@ -1,9 +1,13 @@
 import { Atom } from 'effect/reactivity'
 import type { SearchMatch } from '../../shared/rpc/files.ts'
 
-/** What an action found or changed, listed instead of the file tree. By folder. */
+/** What an action found or changed, listed instead of the file tree while `query` is what is searched for. By folder. */
 export const foundAtom = Atom.family((_folder: string) =>
-  Atom.make<{ readonly title: string; readonly matches: ReadonlyArray<SearchMatch> } | null>(null).pipe(Atom.keepAlive),
+  Atom.make<{
+    readonly title: string
+    readonly matches: ReadonlyArray<SearchMatch>
+    readonly query: string
+  } | null>(null).pipe(Atom.keepAlive),
 )
 
 const shownNoteAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)

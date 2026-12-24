@@ -265,6 +265,7 @@ export const ThreadView = ({
         threadId={threadId}
         items={told}
         working={active}
+        waits={thread.state._tag === 'AwaitingApproval'}
         onFound={() => input.current?.focus()}
       >
         {AsyncResult.isFailure(result) && <p className="text-bad">Could not load this chat. Restart the app.</p>}

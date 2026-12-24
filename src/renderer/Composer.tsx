@@ -1,6 +1,6 @@
-import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomValue } from '@effect/atom-react'
 import { Effect, Exit } from 'effect'
-import { type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, type RefObject, useContext, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   type ImageId,
   type Item,
@@ -13,7 +13,7 @@ import { fill, namesIn, nextBlank, type Range } from '../shared/placeholders.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import type { Call } from './backend.ts'
 import { CompletionMenu } from './CompletionMenu.tsx'
-import { errorAtom } from './call.ts'
+import { report } from './call.ts'
 import { relativeTo } from './files/links.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { readImage } from './imageFile.ts'
@@ -70,7 +70,7 @@ export const Composer = (props: {
   const templates = useAtomValue(templatesAtom)
   const [text, setText] = useAtom(draftAtom(threadId))
   const [images, setImages] = useAtom(draftImagesAtom(threadId))
-  const setError = useAtomSet(errorAtom)
+  const registry = useContext(RegistryContext)
   /** Images on their way to the app's folder. */
   const [adding, setAdding] = useState(0)
   const [over, setOver] = useState(false)
@@ -176,7 +176,7 @@ export const Composer = (props: {
       ).pipe(Effect.flatMap((exits) => Exit.asVoidAll(exits))),
     )
     const unread = read.find((image) => image.status === 'rejected')
-    if (unread) setError(unread.reason instanceof Error ? unread.reason.message : String(unread.reason))
+    if (unread) report(registry, new Set(['AddImage']), Exit.fail(unread.reason))
     setImages((before) => [...before, ...added])
     setAdding((n) => n - files.length)
   }

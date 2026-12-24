@@ -106,11 +106,14 @@ export const Transcript = ({
   items,
   onFound,
   threadId,
+  waits,
   working,
 }: {
   readonly threadId: ThreadId
   readonly items: ReadonlyArray<Item>
   readonly working: boolean
+  /** For the user, at the end. */
+  readonly waits: boolean
   readonly controls: Ref<TranscriptControls>
   /** The user is done with finding. */
   readonly onFound: () => void
@@ -122,8 +125,12 @@ export const Transcript = ({
   const rows = useMemo(() => toRows(items), [items])
 
   /** Where the user was before. */
-  const [reading] = useState(() => readings.get(threadId) ?? null)
-  const rowOfReading = useMemo(() => rows.findIndex(({ key }) => key === reading?.key), [rows, reading])
+  const [reading] = useState(() => (waits ? null : (readings.get(threadId) ?? null)))
+  // Its row may have joined the one before it.
+  const rowOfReading = useMemo(
+    () => rows.findIndex(({ items }) => items.some(({ id }) => id === reading?.key)),
+    [rows, reading],
+  )
   /** Until the user moves: rows above it only get their real height once they are near. `top` is where that led to. */
   const held = useRef(reading && { ...reading, top: 0 })
   const following = useRef(reading === null)
@@ -132,6 +139,7 @@ export const Transcript = ({
   const [away, setAway] = useState(reading !== null)
   const setFollowing = (on: boolean) => {
     held.current = null
+    readings.delete(threadId)
     following.current = on
     setAway(!on)
   }
@@ -150,7 +158,10 @@ export const Transcript = ({
   }
   // It may have gone meanwhile, with a message that was taken back.
   useLayoutEffect(() => {
-    if (held.current && rows.length > 0 && rowOfReading < 0) follow()
+    if (!held.current || rows.length === 0) return
+    const row = rows[rowOfReading]
+    if (row) held.current = { ...held.current, key: row.key }
+    else follow()
   }, [rows, rowOfReading])
   // New output, rows that turn out higher than expected, images that load, a message box that grows.
   useLayoutEffect(() => {
@@ -161,11 +172,10 @@ export const Transcript = ({
     observer.observe(content)
     return () => {
       observer.disconnect()
+      if (following.current) return void readings.delete(threadId)
       // Behind a tall terminal nothing has a place.
-      if (element.clientHeight === 0) return
-      const reading = held.current ?? (following.current ? null : readingIn(element, content))
+      const reading = held.current ?? (element.clientHeight === 0 ? null : readingIn(element, content))
       if (reading) readings.set(threadId, reading)
-      else readings.delete(threadId)
     }
   }, [])
   const onScroll = () => {
