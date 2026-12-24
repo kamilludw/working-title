@@ -13,6 +13,8 @@ import { readConflict, saveConflict } from './conflicts.ts'
 import { makeDiffReader } from './diff.ts'
 import { turnOf } from './turns.ts'
 
+/** In milliseconds. A Mac that is busy for a moment is no reason to show what is long gone. */
+const LONGEST_REST = 5_000
 /** Rests twice as long as the last time took. An agent can change files all the time, and a big repo is slow to read. */
 export const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>) => {
   let next = 0
@@ -20,7 +22,7 @@ export const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>) => {
     yield* Effect.sleep(Math.max(0, next - Date.now()))
     const started = Date.now()
     const result = yield* read
-    next = Date.now() + 2 * (Date.now() - started)
+    next = Date.now() + Math.min(2 * (Date.now() - started), LONGEST_REST)
     return result
   })
 }
