@@ -31,7 +31,9 @@ export const AppearanceSettings = () => {
         onChange={(id) => set({ theme: THEMES.find((theme) => theme === id) ?? 'system' })}
       />
       <span />
-      <About>The colours of the app. System goes along with macOS, also when that changes in the evening.</About>
+      <div className="pb-2">
+        <About>The colours of the app. System goes along with macOS, also when that changes in the evening.</About>
+      </div>
       <span>Size</span>
       <Segments
         label="Size"

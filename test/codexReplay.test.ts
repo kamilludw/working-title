@@ -12,6 +12,7 @@ import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { ProviderError, type Session } from '../src/backend/Driver.ts'
 import { ApprovalId, ItemId, UNSET } from '../src/shared/domain.ts'
+import { SUMMARISED } from '../src/shared/transcript.ts'
 import { runTurn, scenario } from './scenario.ts'
 
 const MCP = { docs: { command: 'docs' }, other: { command: 'other' } }
@@ -663,6 +664,24 @@ describe('Codex edge cases', () => {
           id: itemId('1', 'plan'),
           steps: [{ text: 'Look', status }],
         })),
+      )
+    }),
+  )
+
+  it.effect('says when it made the conversation shorter', () =>
+    Effect.gen(function* () {
+      const { push, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      yield* session.sendTurn('go on', UNSET, [])
+      yield* push(started)
+      const item = { type: 'contextCompaction', id: 'c' }
+      yield* push({ method: 'item/completed', params: { threadId: 't', turnId: '1', item } })
+      yield* settle
+      const items = events.flatMap((event) => (event._tag === 'ItemUpdated' ? [event.item] : []))
+      assert.deepStrictEqual(
+        items.map(({ content }) => content),
+        [{ _tag: 'Notice', text: SUMMARISED.codex }],
       )
     }),
   )

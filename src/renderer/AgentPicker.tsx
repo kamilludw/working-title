@@ -3,6 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { type ReactNode, useContext, useEffect } from 'react'
 import {
   type Account,
+  type Catalog,
   type Model,
   type Permission,
   PROVIDER_NAMES,
@@ -23,6 +24,9 @@ const PERMISSIONS: Record<Permission, { readonly name: string; readonly title: s
   edit: { name: 'Edit files', title: 'Edits files in the project by itself. Asks before it goes further.' },
   full: { name: 'Full access', title: 'Never asks. It can do anything you can do on this computer.' },
 }
+
+const isEmpty = (result: AsyncResult.AsyncResult<Catalog, unknown>) =>
+  AsyncResult.isSuccess(result) && result.value.models.length === 0
 
 /** Which account and model answer the next message, how, and with how much room left. */
 export const AgentPicker = ({
@@ -55,11 +59,12 @@ export const AgentPicker = ({
   // From the first change on, everything shown is what is asked for.
   const set = (patch: Partial<Settings>) => account && onChange(account, { ...shown, ...patch })
 
-  // The user may have gone to sign in or install the agent.
+  // The user may have gone to sign in, install the agent or get a local model.
   const registry = useContext(RegistryContext)
   const retry = () => {
     for (const [accountId, result] of results)
-      if (AsyncResult.isFailure(result) && !result.waiting) registry.refresh(modelsAtom({ projectId, accountId }))
+      if (!result.waiting && (AsyncResult.isFailure(result) || isEmpty(result)))
+        registry.refresh(modelsAtom({ projectId, accountId }))
   }
   useEffect(() => {
     window.addEventListener('focus', retry)

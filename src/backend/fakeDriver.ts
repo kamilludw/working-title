@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Effect, Layer, Queue, Stream } from 'effect'
 import {
@@ -23,7 +24,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
  * `approve` asks before running a command, `ask` has questions (`ask otherwise` other ones with the same ids), `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
- * file `HEARTHSIDE_CONVERSATIONS`, by agent.
+ * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer.
  */
 const HOUR = 3_600_000
 /** Each one adds a percent to the usage. */
@@ -96,7 +97,11 @@ const driver = (provider: Provider): ProviderDriver => ({
   signOut: (home) => Effect.promise(() => rm(loginOf(home))),
   models: (_, home) =>
     isSignedIn(home)
-      ? Effect.succeed(CATALOGS[provider])
+      ? Effect.succeed(
+          provider === 'local' && existsSync(join(homedir(), 'no-local-models'))
+            ? { ...CATALOGS.local, models: [] }
+            : CATALOGS[provider],
+        )
       : new ProviderError({ message: `${PROVIDER_NAMES[provider]} is not signed in. Sign in under Settings.` }),
   skills: (_, home) =>
     isSignedIn(home)

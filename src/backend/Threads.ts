@@ -326,8 +326,8 @@ export class Threads extends Context.Service<
         }),
         {
           capacity: 100,
-          // Not failures: the user may fix those, say by signing in.
-          timeToLive: (exit) => (Exit.isSuccess(exit) ? '1 hour' : 0),
+          // Not failures or none: the user may fix those, say by signing in or getting a local model.
+          timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value.models.length > 0 ? '1 hour' : 0),
         },
       )
 
