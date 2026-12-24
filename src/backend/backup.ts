@@ -7,15 +7,16 @@ const KEPT = 3
 
 /**
  * Copies the database to a file beside it before a newer version of the app changes how it is made up: there is no
- * way back from that. Named after the last change it has, so `data.db.7` is from before change 8.
+ * way back from that. `changes` is how many this version knows. Named after the last change it has, so `data.db.7` is from before change 8.
  */
-export const backUpBefore = Effect.fn('backUpBefore')(function* (filename: string, newest: number) {
+export const backUpBefore = Effect.fn('backUpBefore')(function* (filename: string, changes: number) {
   const sql = yield* SqlClient.SqlClient
   const [table] = yield* sql`SELECT 1 FROM sqlite_master WHERE name = 'effect_sql_migrations'`
   if (!table) return
-  const [row] = yield* sql<{ last: number | null }>`SELECT max(migration_id) AS last FROM effect_sql_migrations`
+  const [row] = yield* sql<{ last: number | null; count: number }>`
+    SELECT max(migration_id) AS last, count(*) AS count FROM effect_sql_migrations`
   const last = row?.last ?? null
-  if (last === null || last >= newest) return
+  if (last === null || !row || row.count >= changes) return
   const copy = `${filename}.${last}`
   // Under another name until it is complete.
   yield* Effect.promise(() => rm(`${copy}.part`, { force: true }))

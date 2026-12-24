@@ -221,7 +221,24 @@ const MIGRATIONS = {
     )`
   }),
 }
-const NEWEST = Math.max(...Object.keys(MIGRATIONS).map((name) => Number.parseInt(name, 10)))
+
+/**
+ * The migrator only looks at the newest change a database has. One that was opened by a build from before branches were
+ * merged can lack an older one.
+ */
+const fillGaps = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const [table] = yield* sql`SELECT 1 FROM sqlite_master WHERE name = 'effect_sql_migrations'`
+  if (!table) return
+  const rows = yield* sql<{ id: number }>`SELECT migration_id AS id FROM effect_sql_migrations`
+  const done = new Set(rows.map(({ id }) => id))
+  for (const [key, migrate] of Object.entries(MIGRATIONS)) {
+    const id = Number.parseInt(key, 10)
+    if (done.has(id) || id > Math.max(...done)) continue
+    yield* migrate
+    yield* sql`INSERT INTO effect_sql_migrations ${sql.insert({ migration_id: id, name: key.slice(key.indexOf('_') + 1) })}`
+  }
+})
 
 /** Whether the index knows it: that is made of runs of three letters. */
 const isLong = (word: string) => [...word].length >= 3
@@ -420,7 +437,14 @@ export class Store extends Context.Service<
     Store.layerNoDeps.pipe(
       Layer.provide(
         SqliteMigrator.layer({ loader: SqliteMigrator.fromRecord(MIGRATIONS) }).pipe(
-          Layer.provide(Layer.effectDiscard(backUpBefore(filename, NEWEST))),
+          Layer.provide(
+            Layer.effectDiscard(
+              Effect.andThen(
+                backUpBefore(filename, Object.keys(MIGRATIONS).length),
+                Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(fillGaps)),
+              ),
+            ),
+          ),
         ),
       ),
       // Kept available, for services with a table that nothing else needs.
