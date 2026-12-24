@@ -13,8 +13,8 @@ import { Memory } from '../src/backend/Memory.ts'
 import { Schedules } from '../src/backend/Schedules.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { AccountId } from '../src/shared/domain.ts'
-import { nextRun, type When } from '../src/shared/schedule.ts'
+import { AccountId, isActive } from '../src/shared/domain.ts'
+import { nextRun, ScheduleId, type When } from '../src/shared/schedule.ts'
 
 const at = (text: string) => new Date(text).getTime()
 
@@ -119,6 +119,44 @@ describe('Schedules', () => {
       yield* Effect.gen(function* () {
         yield* TestClock.adjust('1 minute')
         assert.strictEqual((yield* titles)?.length, 5)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('say in the chat why it could not start, unless the user is there to be told', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [schedules, threads] = [yield* Schedules, yield* Threads]
+        const { id: projectId } = yield* threads.addProject(dir)
+        const id = ScheduleId.make('s')
+        const when = { _tag: 'Once', at: '2026-12-23T10:00' } as const
+        const account = AccountId.make('removed')
+        yield* schedules.save({
+          id,
+          projectId,
+          name: 'Look',
+          message: 'look',
+          account,
+          permission: 'ask',
+          on: true,
+          when,
+        })
+        assert.match((yield* Effect.flip(schedules.run(id))).message, /was removed/)
+        assert.deepStrictEqual(yield* titles, [])
+        yield* TestClock.adjust('3 hours')
+        const [workspace] = yield* Stream.runCollect(Stream.take(threads.workspace, 1))
+        const [chat] = workspace?.threads ?? []
+        if (!chat) return assert.fail('no chat')
+        assert.match(chat.title, /^Look · /)
+        assert.isNumber(chat.unread)
+        assert.isFalse(isActive(chat.state))
+        const [notice] = (yield* threads.peek(chat.id))?.items ?? []
+        assert.match(JSON.stringify(notice?.content), /could not start\. This account was removed/)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )

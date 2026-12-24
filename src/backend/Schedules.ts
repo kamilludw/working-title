@@ -1,5 +1,16 @@
 import { randomUUID } from 'node:crypto'
-import { Clock, Context, Effect, Layer, Schedule as Repeat, Schema, type Stream, SubscriptionRef } from 'effect'
+import {
+  Cause,
+  Clock,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Schedule as Repeat,
+  Schema,
+  type Stream,
+  SubscriptionRef,
+} from 'effect'
 import { SqlClient } from 'effect/sql'
 import { type ThreadId, UNSET } from '../shared/domain.ts'
 import { Rejected } from '../shared/rejected.ts'
@@ -50,15 +61,25 @@ export class Schedules extends Context.Service<
           Effect.andThen(reload),
         )
 
-      const start = Effect.fnUntraced(function* (schedule: Schedule) {
+      /** Nobody watches a chat that starts by itself, so that one stays to say why it couldn't. */
+      const start = Effect.fnUntraced(function* (schedule: Schedule, byItself: boolean) {
         const { account, id } = yield* threads.createThread(schedule.projectId)
         yield* Effect.gen(function* () {
+          yield* threads.renameThread(id, `${schedule.name} · ${day.format(yield* Clock.currentTimeMillis)}`)
           // Otherwise it has copied the model of the newest chat, as every new one does.
           if (account !== schedule.account) yield* threads.configureThread(id, schedule.account, UNSET)
           yield* threads.setPermission(id, schedule.permission)
-          yield* threads.renameThread(id, `${schedule.name} · ${day.format(yield* Clock.currentTimeMillis)}`)
           yield* threads.sendTurn(id, schedule.message)
-        }).pipe(Effect.onError(() => Effect.ignore(threads.deleteThread(id))))
+        }).pipe(
+          Effect.onError((cause) => {
+            const why = Option.getOrNull(Cause.findErrorOption(cause))
+            return Effect.ignore(
+              byItself && why
+                ? threads.tell(id, `This schedule could not start. ${why.message}`)
+                : threads.deleteThread(id),
+            )
+          }),
+        )
         return id
       })
 
@@ -73,7 +94,7 @@ export class Schedules extends Context.Service<
           yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly' })
           const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
           if (recent !== null && recent <= now)
-            yield* start(schedule).pipe(
+            yield* start(schedule, true).pipe(
               Effect.catchCause((cause) => Effect.logError('a schedule could not start', cause)),
             )
         }
@@ -96,7 +117,7 @@ export class Schedules extends Context.Service<
         run: Effect.fn('Schedules.run')(function* (id) {
           const schedule = SubscriptionRef.getUnsafe(all).find((other) => other.id === id)
           if (!schedule) return yield* new Rejected({ message: 'This schedule no longer exists.' })
-          return yield* start(schedule)
+          return yield* start(schedule, false)
         }),
       })
     }),
