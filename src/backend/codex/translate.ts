@@ -33,7 +33,11 @@ const CodexItem = Schema.Union([
     id: Str,
     status: Str,
     changes: Schema.Array(
-      Struct({ path: Str, kind: Struct({ type: Schema.Literals(['add', 'delete', 'update']) }), diff: Str }),
+      Struct({
+        path: Str,
+        kind: Struct({ type: Schema.Literals(['add', 'delete', 'update']), move_path: nullable(Str) }),
+        diff: Str,
+      }),
     ),
   }),
   Struct({
@@ -109,7 +113,11 @@ const contentOf = (item: CodexItem): ItemContent => {
     case 'fileChange':
       return {
         _tag: 'FileChange',
-        changes: item.changes.map(({ path, kind, diff }) => ({ path, kind: kind.type, diff })),
+        changes: item.changes.map(({ path, kind, diff }) => ({
+          path,
+          kind: kind.type,
+          diff: kind.move_path ? `Moved to ${kind.move_path}\n${diff}` : diff,
+        })),
       }
     case 'mcpToolCall':
       return {
@@ -325,6 +333,19 @@ const refuse = (
 
 const lines = (...parts: ReadonlyArray<string | null | undefined | false>) => parts.filter(Boolean).join('\n\n')
 
+/** What changes before how, as a long change leaves the rest out of sight. */
+const describeChanges = (changes: FileChanges, grantRoot: string | null | undefined) => {
+  const name = ({ kind, path }: FileChanges[number]) => `${kind} ${path}`
+  return lines(
+    changes.map(name).join('\n') || 'Codex didn’t say what changes.',
+    grantRoot && `Allows writing to ${grantRoot}`,
+    ...changes.map((change) => {
+      const diff = change.diff.replace(/\n$/, '')
+      return diff && (changes.length > 1 ? `${name(change)}\n${diff}` : diff)
+    }),
+  )
+}
+
 /** `changes` has the file changes seen so far, because the request for one names only its item. */
 export const translateRequest = (
   { id, method, params }: Extract<Incoming, { _tag: 'Request' }>,
@@ -368,13 +389,7 @@ export const translateRequest = (
           ask(
             {
               title: 'Apply these file changes?',
-              detail: lines(
-                changes
-                  .get(itemId(turnId, item))
-                  ?.map(({ kind, path }) => `${kind} ${path}`)
-                  .join('\n'),
-                grantRoot && `Allows writing to ${grantRoot}`,
-              ),
+              detail: describeChanges(changes.get(itemId(turnId, item)) ?? [], grantRoot),
               reason: reason ?? null,
               item: itemId(turnId, item),
             },

@@ -269,13 +269,16 @@ describe('Codex edge cases', () => {
         const session = yield* openSession(server, PARAMS, null, [])
         const { cards } = yield* listen(session)
         const ids = { threadId: 't', turnId: '1', itemId: 'patch' }
-        const change = { path: '/etc/hosts', kind: { type: 'update' }, diff: '' }
+        const changes = [
+          { path: '/etc/hosts', kind: { type: 'update', move_path: null }, diff: '@@ -1 +1 @@\n-a\n+b\n' },
+          { path: 'x', kind: { type: 'update', move_path: 'y' }, diff: '' },
+        ]
         yield* push(started)
         yield* push({
           method: 'item/started',
-          params: { ...ids, item: { type: 'fileChange', id: 'patch', status: 'inProgress', changes: [change] } },
+          params: { ...ids, item: { type: 'fileChange', id: 'patch', status: 'inProgress', changes } },
         })
-        yield* push({ id: 1, method: 'item/fileChange/requestApproval', params: ids })
+        yield* push({ id: 1, method: 'item/fileChange/requestApproval', params: { ...ids, grantRoot: '/etc' } })
         yield* push({
           id: 2,
           method: 'item/commandExecution/requestApproval',
@@ -296,7 +299,10 @@ describe('Codex edge cases', () => {
         assert.deepStrictEqual(
           cards().map((card) => card._tag === 'Action' && [card.detail, card.item]),
           [
-            ['update /etc/hosts', '1/patch'],
+            [
+              'update /etc/hosts\nupdate x\n\nAllows writing to /etc\n\nupdate /etc/hosts\n@@ -1 +1 @@\n-a\n+b\n\nupdate x\nMoved to y',
+              '1/patch',
+            ],
             ['rm -rf build\n\nin /elsewhere', '1/patch'],
             ['m', undefined],
             ['x', undefined],
