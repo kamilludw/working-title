@@ -314,3 +314,34 @@ test('go back and forward, but indent in the editor', async ({ hearthside }) => 
   await expect(editor).toHaveText('# Shop')
   await expect(heading(hearthside, 'two')).toBeVisible()
 })
+
+test('find a pull request from there', async ({ hearthside }) => {
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'))
+  hearthside.git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  gitHub.set({
+    pullRequests: [rawPullRequest()],
+    inbox: {
+      toReview: [],
+      mine: [{ number: 12, title: 'Add a basket', isDraft: false, author: { login: 'ana' }, commits: checksOf([]) }],
+      assigned: [],
+    },
+  })
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  await expect(hearthside.page.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
+  // The newest chat is of no project.
+  await hearthside.page.keyboard.press('Meta+k')
+  await hearthside.page.keyboard.type('New scratch chat')
+  await hearthside.page.keyboard.press('Enter')
+  await expect(hearthside.sidebar()).toContainText('Scratch')
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await show(hearthside)
+  await hearthside.page.keyboard.press('Meta+Shift+p')
+  await expect(hearthside.page.getByPlaceholder('Find a pull request in shop')).toBeFocused()
+  await expect(hearthside.page.getByRole('dialog').getByRole('option')).toHaveCount(1)
+  await hearthside.page.keyboard.press('Enter')
+  await expect(heading(hearthside, 'shop')).toBeVisible()
+  const panel = hearthside.page.getByRole('complementary', { name: 'Pull request' })
+  await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
+})

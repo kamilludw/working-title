@@ -11,7 +11,7 @@ import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
 import { chosenPullRequestAtom, pullRequestInboxAtom } from './pullRequestAtoms.ts'
 import { useReviewInNewChat } from './reviewInNewChat.ts'
-import { panelAtom } from './ui.ts'
+import { openedAtom, panelAtom } from './ui.ts'
 
 const GROUPS: ReadonlyArray<readonly [keyof Inbox, string]> = [
   ['toReview', 'Waiting for your review'],
@@ -26,6 +26,7 @@ export const CHECKS = {
 
 const InboxPalette = (props: {
   readonly place: Place
+  readonly placeholder: string
   readonly onChoose: (number: number) => void
   readonly onReview: (number: number) => void
   readonly onClose: () => void
@@ -53,7 +54,7 @@ const InboxPalette = (props: {
   return (
     <Palette
       label="Pull requests"
-      placeholder="Find a pull request"
+      placeholder={props.placeholder}
       choicesFor={(query) =>
         inbox === null
           ? []
@@ -76,17 +77,25 @@ const InboxPalette = (props: {
 }
 
 /** The open pull requests of the project's repo that concern the user, to open in the panel. */
-export const PullRequestInbox = (props: { readonly place: Place; readonly onChoose: () => void }) => {
+export const PullRequestInbox = (props: {
+  readonly place: Place
+  /** The name of its project, when that isn't open yet. */
+  readonly elsewhere: string | null
+  readonly onChoose: () => void
+}) => {
   const [open, setOpen] = useState(false)
   const setChosen = useAtomSet(chosenPullRequestAtom(props.place))
   const setPanel = useAtomSet(panelAtom)
+  const setOpened = useAtomSet(openedAtom)
   const review = useReviewInNewChat(props.place.projectId)
   useAppCommands([{ id: 'pull-requests', run: () => setOpen(true) }])
   if (!open) return null
   return (
     <InboxPalette
       place={props.place}
+      placeholder={`Find a pull request${props.elsewhere === null ? '' : ` in ${props.elsewhere}`}`}
       onChoose={(number) => {
+        if (props.elsewhere !== null) setOpened(props.place.projectId)
         setChosen(number)
         setPanel('pullRequest')
         props.onChoose()

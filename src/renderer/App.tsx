@@ -52,6 +52,7 @@ import {
   openedThreadAtom,
   panelAtom,
   placeAtom,
+  placeOf,
   revealAtom,
   sidebarAtom,
   targetAtom,
@@ -205,12 +206,13 @@ export const App = () => {
   /** Tickets need a repo. */
   const ticketed = AsyncResult.isSuccess(workspace) ? workspace.value.projects.filter(({ id }) => id !== SCRATCH) : []
   const anyProject = ticketed.find(({ id }) => id === openedProject?.id) ?? ticketed[0]
+  const chats = AsyncResult.getOrElse(workspace, () => ({ threads: [] })).threads
   /** Where a new chat goes: on the overview, to where the newest one is. */
-  const newChatIn =
-    place?.projectId ??
-    AsyncResult.getOrElse(workspace, () => ({ threads: [] })).threads[0]?.projectId ??
-    ticketed[0]?.id ??
-    null
+  const newChatIn = place?.projectId ?? chats[0]?.projectId ?? ticketed[0]?.id ?? null
+
+  const newestIn = chats.find(({ projectId }) => projectId !== SCRATCH)?.projectId
+  /** Whose pull requests to look for: on the overview, those of the project with the newest chat. */
+  const inboxOf = openedProject ?? ticketed.find(({ id }) => id === newestIn) ?? ticketed[0]
 
   const isSettings = settings !== null
   // What had the focus may have been closed.
@@ -384,7 +386,13 @@ export const App = () => {
         {settings === null && place && terminal && <TerminalPanel place={place} />}
       </div>
       {settings === null && place && <QuickOpen place={place} />}
-      {place && <PullRequestInbox place={place} onChoose={() => setSettings(null)} />}
+      {inboxOf && (
+        <PullRequestInbox
+          place={place ?? placeOf(inboxOf.id, null)}
+          elsewhere={place ? null : inboxOf.name}
+          onChoose={() => setSettings(null)}
+        />
+      )}
       {settings === null && place && <TerminalCommands place={place} />}
       <TicketCommands />
       <DayReport onOpen={openThread} />
