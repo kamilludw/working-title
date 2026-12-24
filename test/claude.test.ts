@@ -16,6 +16,7 @@ import { queryOptions, resolveServers } from '../src/backend/claude/config.ts'
 import { findClaudeSkills, linkSkills } from '../src/backend/claude/skills.ts'
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
+import { signInNotice } from '../src/backend/SharedContext.ts'
 import { ApprovalId, type Permission } from '../src/shared/domain.ts'
 
 const message = (value: object) =>
@@ -95,6 +96,20 @@ describe('Claude turns', () => {
     const start = message({ type: 'system', subtype: 'init', mcp_servers: failing })
     expect(tags(conversation.receive(start))).toEqual(['Notice'])
     expect(conversation.receive(start)).toEqual([])
+  })
+  it('says once which of our MCP servers needs a sign-in, also when that takes a turn to find out', () => {
+    const conversation = makeConversation('s', ['ours', 'fine'], '/home/plans')
+    const start = (status: string) => {
+      const servers = [
+        { name: 'ours', status },
+        { name: 'fine', status: status === 'pending' ? status : 'connected' },
+        { name: 'theirs', status },
+      ]
+      return conversation.receive(message({ type: 'system', subtype: 'init', mcp_servers: servers }))
+    }
+    expect(start('pending')).toEqual([])
+    expect(start('needs-auth')).toEqual([{ _tag: 'Notice', text: signInNotice('ours') }])
+    expect(start('needs-auth')).toEqual([])
   })
 })
 

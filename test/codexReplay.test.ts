@@ -11,6 +11,7 @@ import { itemId } from '../src/backend/codex/translate.ts'
 import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { ProviderError, type Session } from '../src/backend/Driver.ts'
+import { signInNotice } from '../src/backend/SharedContext.ts'
 import { ApprovalId, ItemId, UNSET } from '../src/shared/domain.ts'
 import { SUMMARISED } from '../src/shared/transcript.ts'
 import { runTurn, scenario } from './scenario.ts'
@@ -314,6 +315,25 @@ describe('Codex edge cases', () => {
       yield* push(started)
       yield* settle
       assert.lengthOf(requests('turn/interrupt'), 1)
+    }),
+  )
+
+  it.effect('gives its own advice about a sign-in only for the MCP servers it knows', () =>
+    Effect.gen(function* () {
+      const { push, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const adviceOf = (name: string) => `The ${name} MCP server is not logged in. Run \`codex mcp login ${name}\`.`
+      for (const name of ['docs', 'theirs'])
+        yield* push({
+          method: 'mcpServer/startupStatus/updated',
+          params: { threadId: 't', name, status: 'failed', error: adviceOf(name) },
+        })
+      yield* settle
+      assert.deepStrictEqual(events, [
+        { _tag: 'Notice', text: signInNotice('docs') },
+        { _tag: 'Notice', text: `MCP server "theirs" failed to start. ${adviceOf('theirs')}` },
+      ])
     }),
   )
 

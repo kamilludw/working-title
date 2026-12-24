@@ -27,6 +27,7 @@ import {
 } from '../../shared/domain.ts'
 import { CLEARED, SUMMARISED } from '../../shared/transcript.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
+import { signInNotice } from '../SharedContext.ts'
 import { withStep } from '../subagents.ts'
 import { isPlanTool, makePlan } from './plan.ts'
 
@@ -352,12 +353,15 @@ export const makeConversation = (
         // How much fits in the new one is only known when its first turn ends.
         if (switched) size = null
         const failed = message.mcp_servers.filter(
-          ({ name, status }) => status === 'failed' && ourServers.includes(name) && !failedServers.has(name),
+          ({ name, status }) =>
+            (status === 'failed' || status === 'needs-auth') && ourServers.includes(name) && !failedServers.has(name),
         )
         for (const { name } of failed) failedServers.add(name)
         return [
           ...(switched ? [{ _tag: 'ContextUsed', context: null } as const] : []),
-          ...failed.map(({ name }) => notice(`MCP server "${name}" failed to start.`)),
+          ...failed.map(({ name, status }) =>
+            notice(status === 'failed' ? `MCP server "${name}" failed to start.` : signInNotice(name)),
+          ),
         ]
       }
       case 'session_state_changed':

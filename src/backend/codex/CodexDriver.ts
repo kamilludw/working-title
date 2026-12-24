@@ -82,6 +82,7 @@ export const openSession = Effect.fnUntraced(function* (
 
   const incoming = yield* server.subscribe(thread.id)
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly requestId: number | string }>()
+  const ourServers = Object.keys(params.config.mcp_servers)
   const changes = new Map<ItemId, FileChanges>()
   const subagents = makeSubagents()
   let turnId: string | null = null
@@ -122,7 +123,7 @@ export const openSession = Effect.fnUntraced(function* (
 
   const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {
     if (message._tag === 'Request') return yield* onRequest(message)
-    const event = translateNotification(message.method, message.params)
+    const event = translateNotification(message.method, message.params, ourServers)
     if (event?._tag === 'ItemUpdated' && event.item.content._tag === 'FileChange')
       changes.set(event.item.id, event.item.content.changes)
     if (event?._tag === 'ApprovalResolved') asks.delete(event.id)

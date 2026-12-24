@@ -12,6 +12,7 @@ import {
 } from '../../shared/domain.ts'
 import { SUMMARISED } from '../../shared/transcript.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
+import { signInNotice } from '../SharedContext.ts'
 import type { Incoming, Reply } from './AppServer.ts'
 import { bare } from './command.ts'
 import { withoutDirectives } from './directives.ts'
@@ -161,7 +162,11 @@ export const tokensUsed = (method: string, params: unknown, isResumed: boolean):
 }
 
 /** Null for anything this app has no use for. */
-export const translateNotification = (method: string, params: unknown): ProviderEvent | null => {
+export const translateNotification = (
+  method: string,
+  params: unknown,
+  ourServers: ReadonlyArray<string> = [],
+): ProviderEvent | null => {
   switch (method) {
     case 'turn/started':
       return { _tag: 'TurnStarted' }
@@ -234,11 +239,12 @@ export const translateNotification = (method: string, params: unknown): Provider
           : null
       })
     case 'mcpServer/startupStatus/updated':
-      return when(McpStatus, params, ({ error, name, status }) =>
-        status === 'failed'
-          ? { _tag: 'Notice', text: `MCP server "${name}" failed to start. ${error ?? ''}`.trim() }
-          : null,
-      )
+      return when(McpStatus, params, ({ error, name, status }) => {
+        if (status !== 'failed') return null
+        if (ourServers.includes(name) && error?.includes('not logged in'))
+          return { _tag: 'Notice', text: signInNotice(name) }
+        return { _tag: 'Notice', text: `MCP server "${name}" failed to start. ${error ?? ''}`.trim() }
+      })
     default:
       return null
   }
