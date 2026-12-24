@@ -57,13 +57,17 @@ export const readSizes = async (dataDir: string) => {
 
 export const readInstalled = Effect.fn('readInstalled')(function* (cli: Cli, env: Env) {
   const {
+    broken: [broken],
     found,
     tooOld: [old],
   } = yield* lookFor(cli, env)
+  const install = `${cli.install}.`
   if (found) return { _tag: 'Found', path: tilde(found.path), version: found.version } satisfies Installed
+  if (broken)
+    return { _tag: 'Broken', path: tilde(broken.path), isSlow: broken.error === null, install } satisfies Installed
   if (old)
     return { _tag: 'TooOld', path: tilde(old.path), version: old.version, minimum: cli.minimum } satisfies Installed
-  return { _tag: 'Missing', install: `${cli.install}.` } satisfies Installed
+  return { _tag: 'Missing', install } satisfies Installed
 })
 
 /** What `gh` prints about the login stays here: only how it ended is told. */

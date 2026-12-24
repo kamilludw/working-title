@@ -187,6 +187,21 @@ describe('finding Codex', () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   )
 
+  it.live('says why a copy that is there can’t be used, unless another can', () =>
+    Effect.gen(function* () {
+      const cli = { ...CODEX, bundled: async () => [] }
+      const why = Effect.map(Effect.flip(locate(cli, { PATH: `${dir}:/usr/bin:/bin` })), ({ message }) => message)
+      const path = script('codex', 'echo "dyld: Library not loaded: 9.9.9" >&2; echo "  Reason: gone" >&2; exit 134')
+      assert.strictEqual(yield* why, `Codex at ${path} does not start: dyld: Library not loaded: 9.9.9`)
+      script('codex', 'exit 1')
+      assert.strictEqual(yield* why, `Codex at ${path} does not start.`)
+      writeFileSync(path, '#!/nowhere/node\n')
+      assert.match(yield* why, /^Codex at \S+ does not start/)
+      script('codex', 'exec sleep 60')
+      assert.strictEqual(yield* why, `Codex at ${path} did not answer within 10 seconds. Try again.`)
+    }).pipe(Effect.provide(NodeServices.layer)),
+  )
+
   it.live('finds the newest Claude inside the desktop app', () =>
     Effect.gen(function* () {
       const app = (version: string) =>

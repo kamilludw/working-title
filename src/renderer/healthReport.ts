@@ -30,6 +30,10 @@ const ofTool = (name: string, tool: Installed): HealthRow => {
         value: `${tool.version} · ${tool.path}`,
         advice: `Too old. Update it to ${tool.minimum} or newer.`,
       }
+    case 'Broken':
+      return tool.isSlow
+        ? { name, value: tool.path, advice: 'It did not answer within 10 seconds. Check again.' }
+        : { name, value: tool.path, advice: `It does not start. ${tool.install}` }
     case 'Missing':
       return { name, value: 'Not found', advice: tool.install }
   }

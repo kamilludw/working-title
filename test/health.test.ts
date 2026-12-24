@@ -145,6 +145,13 @@ describe('health', () => {
     )
   })
 
+  it('says what to do about a tool that is there but does not work', () => {
+    const git = { _tag: 'Broken', path: '/usr/bin/git', isSlow: false, install: 'Install it.' } as const
+    assert.include(reportOf({ ...healthy, git }), 'git: /usr/bin/git (It does not start. Install it.)')
+    const slow = 'git: /usr/bin/git (It did not answer within 10 seconds. Check again.)'
+    assert.include(reportOf({ ...healthy, git: { ...git, isSlow: true } }), slow)
+  })
+
   it('says so when the login shell has not answered', () => {
     assert.notInclude(reportOf(healthy), 'has not told')
     assert.include(reportOf({ ...healthy, shellAnswered: false }), 'Login shell: /bin/zsh (It has not told')
@@ -185,7 +192,7 @@ describe('health', () => {
     assert.strictEqual((await readSizes(join(dir, 'nope'))).images, 0)
   })
 
-  it.live('tells an agent that is too old from one that is missing', () =>
+  it.live('tells an agent that is too old from one that is broken or missing', () =>
     Effect.gen(function* () {
       const cli = { ...CLAUDE, bundled: async () => [] }
       const env = { PATH: dir }
@@ -195,6 +202,14 @@ describe('health', () => {
         writeFileSync(file, `#!/bin/sh\necho ${version}\n`)
         chmodSync(file, 0o755)
       }
+      writeFileSync(file, '#!/bin/sh\necho "my secret: $0" >&2; exit 1\n')
+      chmodSync(file, 0o755)
+      assert.deepStrictEqual(yield* readInstalled(cli, env), {
+        _tag: 'Broken',
+        path: file,
+        isSlow: false,
+        install: `${CLAUDE.install}.`,
+      })
       says('0.0.1')
       assert.deepStrictEqual(yield* readInstalled(cli, env), {
         _tag: 'TooOld',

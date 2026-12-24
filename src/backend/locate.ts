@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { access, readdir } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
-import { Effect } from 'effect'
+import { Effect, Fiber, Option, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { ProviderError } from './Driver.ts'
 import { agentEnv, type Env, ShellAnswer } from './LoginEnv.ts'
@@ -99,42 +99,62 @@ export const firstOnPath = Effect.fnUntraced(function* (cli: Cli, env: Env) {
   return null
 })
 
-/** The first copy that is new enough: on the login shell's `PATH`, then in the desktop app. And those that aren't. */
-export const lookFor = Effect.fn('lookFor')(function* (cli: Cli, env: Env) {
+/** Of all it printed: a crash of Node's begins with places in the code, and ends with its version. */
+const errorIn = (printed: string) => {
+  const lines = printed.split('\n').flatMap((line) => line.trim() || [])
+  return (lines.find((line) => line.includes(': ')) ?? lines[0] ?? '').slice(0, 300)
+}
+
+/** What it says about its version, and otherwise why it says nothing. */
+const askVersion = Effect.fnUntraced(function* (path: string, env: Env) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const child = yield* spawner.spawn(
+    ChildProcess.make(path, ['--version'], { env: agentEnv(env, []), forceKillAfter: '1 second' }),
+  )
+  const errors = yield* Effect.forkScoped(Stream.mkString(Stream.decodeText(child.stderr)))
+  const version = parseVersion(yield* Stream.mkString(Stream.decodeText(child.stdout)))
+  // Only waited for when needed: something it left running may hold on to it.
+  return { version, error: version === null ? errorIn(yield* Fiber.join(errors)) : '' }
+}, Effect.scoped)
+
+/** The first copy that is new enough: on the login shell's `PATH`, then in the desktop app. And those before it. */
+export const lookFor = Effect.fn('lookFor')(function* (cli: Cli, env: Env) {
   const tooOld: Array<Copy> = []
+  /** Those that don't tell their version. `error` is null for one that was too slow. */
+  const broken: Array<{ readonly path: string; readonly error: string | null }> = []
   for (const path of new Set([...onPath(cli, env), ...(yield* Effect.promise(() => cli.bundled(env)))])) {
     if (!(yield* Effect.promise(() => isExecutable(path)))) continue
-    const output = yield* spawner
-      .string(
-        ChildProcess.make(path, ['--version'], {
-          env: agentEnv(env, []),
-          stderr: 'ignore',
-          forceKillAfter: '1 second',
-        }),
-      )
-      .pipe(
-        Effect.timeout('10 seconds'),
-        Effect.orElseSucceed(() => ''),
-      )
-    const version = parseVersion(output)
-    if (version === null) continue
-    if (compareVersions(version, cli.minimum) >= 0) return { found: { path, version } satisfies Copy, tooOld }
-    tooOld.push({ path, version })
+    const answer = yield* askVersion(path, env).pipe(
+      Effect.orElseSucceed(() => ({ version: null, error: '' })),
+      Effect.timeoutOption('10 seconds'),
+      Effect.map(Option.getOrElse(() => ({ version: null, error: null }))),
+    )
+    const { error, version } = answer
+    if (version === null) broken.push({ path, error })
+    else if (compareVersions(version, cli.minimum) < 0) tooOld.push({ path, version })
+    else return { found: { path, version } satisfies Copy, tooOld, broken }
   }
-  return { found: null, tooOld }
+  return { found: null, tooOld, broken }
 })
+
+const troubleOf = (error: string | null) => {
+  if (error === null) return 'did not answer within 10 seconds. Try again.'
+  return error === '' ? 'does not start.' : `does not start: ${error}`
+}
 
 /** The path of the copy to run. `env` should be the login shell's, so an error says when that isn't there. */
 export const locate = Effect.fn('locate')(function* (cli: Cli, env: Env) {
   const answer = yield* yield* ShellAnswer
-  const { found, tooOld } = yield* lookFor(cli, env)
+  const { broken, found, tooOld } = yield* lookFor(cli, env)
   if (found) return found.path
   const { minimum, name } = cli
   if (answer === 'awaited')
     return yield* new ProviderError({
       message: `${name} was not found yet, as your login shell has not answered. Try again in a moment.`,
     })
+  const [first] = broken
+  // Before one that is too old: it is most likely the one that was just updated.
+  if (first) return yield* new ProviderError({ message: `${name} at ${first.path} ${troubleOf(first.error)}` })
   if (tooOld.length > 0)
     return yield* new ProviderError({
       message: `${name} is too old: ${tooOld.map(({ path, version }) => `${path} is ${version}`).join(', ')}. Version ${minimum} or newer is needed.`,
