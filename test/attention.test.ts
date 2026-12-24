@@ -425,6 +425,35 @@ describe('search', () => {
     }),
   )
 
+  it.live('finds questions with their answers, also those from before it could', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const id = yield* first.newThread
+      const answers = [
+        { question: 'Which database?', answer: 'Postgres' },
+        { question: 'Which colour?', answer: null },
+      ]
+      yield* first.store.saveItems(id, [item('a', { _tag: 'Answers', answers }), command(0)])
+      const found = (store: typeof first.store) =>
+        Effect.forEach(['postgres', 'colour', 'needle'], (word) =>
+          Effect.map(store.search([word]), ({ found }) => found.map(({ itemId }) => itemId)),
+        )
+      assert.deepStrictEqual(yield* found(first.store), [['a'], ['a'], ['c0']])
+      yield* first.quit
+
+      const old = new DatabaseSync(join(dir, 'data.db'))
+      old.exec(`DELETE FROM item_search WHERE rowid = (SELECT seq FROM items WHERE id = 'a');
+        DROP VIEW item_texts; CREATE VIEW item_texts AS SELECT seq, NULL AS text FROM items;
+        DELETE FROM effect_sql_migrations WHERE migration_id = 26`)
+      old.close()
+      const { store } = yield* launch
+      assert.deepStrictEqual(yield* found(store), [['a'], ['a'], ['c0']])
+      yield* store.saveItems(id, [item('a', { _tag: 'Answers', answers: [{ question: 'Which?', answer: 'needle' }] })])
+      assert.deepStrictEqual(yield* found(store), [[], [], ['a']])
+    }),
+  )
+
   it('shows the words with what is around them', () => {
     assert.strictEqual(snippetOf('  short\n\ntext ', ['text']), 'short text')
     const text = `${'before '.repeat(20)}the Needle here${' after'.repeat(50)}`

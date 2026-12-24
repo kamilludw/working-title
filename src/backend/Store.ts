@@ -74,7 +74,7 @@ const ItemJson = Schema.fromJsonString(Item)
 const encodeItem = Schema.encodeEffect(ItemJson)
 const decodeItem = Schema.decodeUnknownEffect(ItemJson)
 
-/** What can be searched in the item that `json` has: what was said, commands and the paths of changed files. */
+/** What can be searched in the item that `json` has: what was said or answered, commands and the paths of changed files. */
 const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'
   WHEN 'UserMessage' THEN ${json} ->> '$.content.text'
   WHEN 'AgentMessage' THEN ${json} ->> '$.content.text'
@@ -83,7 +83,20 @@ const searchable = (json: string) => `CASE ${json} ->> '$.content._tag'
   WHEN 'Command' THEN ${json} ->> '$.content.command'
   WHEN 'FileChange' THEN
     (SELECT group_concat(value ->> '$.path', char(10)) FROM json_each(${json}, '$.content.changes'))
+  WHEN 'Answers' THEN
+    (SELECT group_concat((value ->> '$.question') || char(10) || coalesce(value ->> '$.answer', ''), char(10))
+      FROM json_each(${json}, '$.content.answers'))
   END`
+
+const FORGET = 'DELETE FROM item_search WHERE rowid = old.seq;'
+/** What keeps the search up to date with the items. */
+const followItems = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient
+  const learn = `INSERT INTO item_search (rowid, text) VALUES (new.seq, ${searchable('new.json')});`
+  yield* sql`CREATE VIEW item_texts AS SELECT seq, ${sql.literal(searchable('items.json'))} AS text FROM items`
+  yield* sql`CREATE TRIGGER items_added AFTER INSERT ON items BEGIN ${sql.literal(learn)} END`
+  yield* sql`CREATE TRIGGER items_changed AFTER UPDATE ON items BEGIN ${sql.literal(FORGET + learn)} END`
+})
 
 const MIGRATIONS = {
   '0001_initial': Effect.gen(function* () {
@@ -157,15 +170,11 @@ const MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient
     // Nobody knows when the items from before this were added.
     yield* sql`ALTER TABLE items ADD COLUMN at INTEGER`
-    yield* sql`CREATE VIEW item_texts AS SELECT seq, ${sql.literal(searchable('items.json'))} AS text FROM items`
     // Trigrams find any part of a word, such as the number of a ticket. The text itself stays in `items` only.
     yield* sql`CREATE VIRTUAL TABLE item_search
       USING fts5(text, content='', contentless_delete=1, tokenize='trigram')`
-    const forget = 'DELETE FROM item_search WHERE rowid = old.seq;'
-    const learn = `INSERT INTO item_search (rowid, text) VALUES (new.seq, ${searchable('new.json')});`
-    yield* sql`CREATE TRIGGER items_added AFTER INSERT ON items BEGIN ${sql.literal(learn)} END`
-    yield* sql`CREATE TRIGGER items_changed AFTER UPDATE ON items BEGIN ${sql.literal(forget + learn)} END`
-    yield* sql`CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN ${sql.literal(forget)} END`
+    yield* followItems
+    yield* sql`CREATE TRIGGER items_deleted AFTER DELETE ON items BEGIN ${sql.literal(FORGET)} END`
     yield* sql`INSERT INTO item_search (rowid, text) SELECT seq, text FROM item_texts`
   }),
   '0012_schedules': Effect.gen(function* () {
@@ -249,6 +258,17 @@ const MIGRATIONS = {
     yield* sql`CREATE TABLE follow_ups (
       threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, text TEXT NOT NULL, at INTEGER NOT NULL
     )`
+  }),
+  '0026_search_answers': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`DROP VIEW item_texts`
+    yield* sql`DROP TRIGGER items_added`
+    yield* sql`DROP TRIGGER items_changed`
+    yield* followItems
+    // Only these read differently now.
+    const answers = sql`SELECT seq FROM items WHERE json ->> '$.content._tag' = 'Answers'`
+    yield* sql`DELETE FROM item_search WHERE rowid IN (${answers})`
+    yield* sql`INSERT INTO item_search (rowid, text) SELECT seq, text FROM item_texts WHERE seq IN (${answers})`
   }),
   '0027_agents_follow_ups': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -493,7 +513,8 @@ export class Store extends Context.Service<
                 ),
                 shown AS MATERIALIZED (
                   SELECT newest, more, coalesce(
-                    max(CASE WHEN json ->> '$.content._tag' IN ('UserMessage', 'AgentMessage', 'Proposal') THEN seq END),
+                    max(CASE WHEN json ->> '$.content._tag' IN ('UserMessage', 'AgentMessage', 'Proposal', 'Answers')
+                      THEN seq END),
                     newest
                   ) AS seq
                   FROM chats JOIN hits USING (threadId) JOIN items USING (seq) GROUP BY chats.threadId

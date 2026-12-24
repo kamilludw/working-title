@@ -37,7 +37,7 @@ const Marked = ({ query, text }: { readonly query: string; readonly text: string
   )
 }
 
-/** Finds messages, commands and changed files in all chats. */
+/** Finds messages, answers, commands and changed files in all chats. */
 export const ChatSearch = (props: {
   readonly onOpen: (thread: ThreadId, item: ItemId) => void
   readonly onClose: () => void
