@@ -106,6 +106,18 @@ describe('what Claude says about a failed turn', () => {
     const unknown = { _tag: 'Limit', limit: null, resetsAt: null } as const
     assert.deepEqual(obstacle(...failed('rate_limit', "You've hit your weekly limit")), unknown)
   })
+  it('still knows that a turn failed when Claude gives the reason in a way that can’t be read', () => {
+    const conversation = makeConversation('s', [], '/home/plans')
+    const result = { subtype: 'error_during_execution', result: undefined }
+    const end = (rest: object) =>
+      failed('rate_limit', 'x', { ...result, ...rest })
+        .flatMap((it) => conversation.receive(it))
+        .at(-1)
+    const failure = { reason: 'The turn failed.', obstacle: { _tag: 'Busy' } } as const
+    for (const rest of [{}, { errors: null }, { errors: { text: 'new' } }, { errors: [], terminal_reason: { id: 1 } }])
+      assert.deepEqual(end(rest), { _tag: 'TurnEnded', failure })
+    assert.deepEqual(end({ subtype: 'success', result: { text: 'new' } }), { _tag: 'TurnEnded', failure })
+  })
   it('leaves other errors alone, also after a busy turn', () => {
     assert.isUndefined(obstacle(...failed('overloaded'), ...failed('invalid_request')))
   })

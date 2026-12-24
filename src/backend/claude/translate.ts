@@ -186,9 +186,10 @@ const tokensOf = ({ modelUsage, total_cost_usd: cost }: SDKResultMessage): Token
 }
 
 export const reasonOf = (result: SDKResultMessage) => {
-  if (!result.is_error || result.terminal_reason?.startsWith('aborted')) return null
-  const text = result.subtype === 'success' ? result.result : result.errors.join('\n')
-  return text || 'The turn failed.'
+  // The types are those of one version. Nothing else says that the turn failed, so what is new here must not throw.
+  if (!result.is_error || String(result.terminal_reason).startsWith('aborted')) return null
+  const said: ReadonlyArray<unknown> = [result.subtype === 'success' ? result.result : result.errors].flat()
+  return said.filter((it) => typeof it === 'string').join('\n') || 'The turn failed.'
 }
 
 /** Follows one conversation and turns what Claude says into events. */
