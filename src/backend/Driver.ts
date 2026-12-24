@@ -26,7 +26,7 @@ export class ProviderError extends Schema.TaggedError<ProviderError>()('Provider
 
 export interface ShellCommand {
   readonly line: string
-  /** Null for the folder of the thread. */
+  /** Null when the agent doesn't say. */
   readonly cwd: string | null
 }
 

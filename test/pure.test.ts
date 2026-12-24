@@ -102,6 +102,11 @@ describe('mcp.json for Codex', () => {
     expect(params).toMatchObject({ sandbox: 'workspace-write', approvalPolicy: 'on-request' })
     const none = { config: {}, needs: [] }
     expect(threadParams('/repo', context, none, 'ask', []).sandbox).toBe('read-only')
+    const trust = (isFork: boolean) => threadParams('/repo', context, none, 'ask', [], null, isFork).config.projects
+    expect([false, true].map(trust)).toEqual([
+      { '/repo': { trust_level: 'trusted' } },
+      { '/repo': { trust_level: 'untrusted' } },
+    ])
     const granted = threadParams('/repo', context, none, 'ask', ['memory'])
     expect(granted).not.toHaveProperty('sandbox')
     expect(granted.approvalPolicy).toBe('on-request')

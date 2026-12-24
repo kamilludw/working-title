@@ -585,6 +585,7 @@ export const translateAction = (name: string, input: Record<string, unknown>, op
     !options.suppressAlwaysAllowRule &&
     input.dangerouslyDisableSandbox !== true
   return {
+    // Its shell stays in the folder of an earlier `cd`, and it doesn't say which that is.
     command: content._tag === 'Command' && isOrdinary ? { line: content.command, cwd: null } : null,
     approval: describe(),
     answer: (answer: Answer): PermissionResult =>

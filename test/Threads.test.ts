@@ -24,6 +24,7 @@ import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { scratchHandlers } from '../src/backend/scratch.ts'
 import { Threads } from '../src/backend/Threads.ts'
+import { markAsFork } from '../src/backend/worktrees/head.ts'
 import {
   AccountId,
   type AccountStatus,
@@ -453,6 +454,32 @@ describe('Threads', () => {
       yield* ask('4', 'npm test')
       yield* Effect.sleep('20 millis')
       assert.lengthOf((yield* snapshot(threads, id)).approvals, 2)
+    }),
+  )
+
+  it.live('always asks for commands in a worktree with a stranger’s code', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const [path, gitDir] = [join(dir, 'theirs'), join(dir, 'git-dir')]
+      for (const folder of [path, gitDir]) mkdirSync(folder)
+      writeFileSync(join(path, '.git'), `gitdir: ${gitDir}\n`)
+      yield* Effect.promise(() => markAsFork(path))
+      yield* threads.moveThread(id, { path, base: null })
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const options = ['accept', 'decline'] as const
+      yield* emit({
+        _tag: 'ApprovalRequested',
+        approval: { _tag: 'Action', id: '1' as never, title: 't', detail: 'npm test', reason: null, options },
+        command: { line: 'npm test', cwd: null },
+      })
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      const [approval] = (yield* snapshot(threads, id)).approvals
+      assert.notProperty(approval, 'rules')
+      assert.deepInclude(approval, { options })
     }),
   )
 

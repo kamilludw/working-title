@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises'
+import { access, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { Head } from '../../shared/rpc/worktrees.ts'
 
@@ -8,6 +8,22 @@ export const gitDirOf = async (folder: string) => {
   if ((await stat(path)).isDirectory()) return path
   return resolve(folder, (await readFile(path, 'utf8')).replace(/^gitdir: /, '').trim())
 }
+
+/** In git's own folder for a worktree, so it goes with that, and no commit can bring or remove it. */
+const FORK_MARK = 'hearthside-fork'
+/** Remembers that a worktree has a stranger's code. Not in the main checkout, which is the user's whatever is in it now. */
+export const markAsFork = async (folder: string) => {
+  const dir = await gitDirOf(folder)
+  if (dir !== join(folder, '.git')) await writeFile(join(dir, FORK_MARK), '')
+}
+/** Whether the code in a folder is a stranger's: nothing of it may run by itself there. */
+export const isFromFork = (folder: string) =>
+  gitDirOf(folder)
+    .then((dir) => access(join(dir, FORK_MARK)))
+    .then(
+      () => true,
+      () => false,
+    )
 
 /** Reads files instead of asking git, as this runs all the time for many folders. */
 export const readHead = async (folder: string): Promise<Head> => {

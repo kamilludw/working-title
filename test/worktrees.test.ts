@@ -19,7 +19,7 @@ import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { readHead } from '../src/backend/worktrees/head.ts'
+import { isFromFork, readHead } from '../src/backend/worktrees/head.ts'
 import { copyIncluded, reaches } from '../src/backend/worktrees/include.ts'
 import * as Repo from '../src/backend/worktrees/repo.ts'
 import { ticketIn } from '../src/shared/ticket.ts'
@@ -419,6 +419,18 @@ describe('worktrees', () => {
         assert.include((yield* push8).message, 'comes from a fork')
         assert.isTrue(existsSync(join(fork.worktree.path, '.husky/post-checkout')))
         assert.isFalse(existsSync(join(dir, 'ran')))
+        const isMarked = (folder: string) => Effect.promise(() => isFromFork(folder))
+        assert.deepStrictEqual(yield* Effect.all([fork.worktree.path, path, shop].map(isMarked)), [true, false, false])
+
+        // Its code is still a stranger's in a second folder.
+        const start = { commit: theirs, isFork: true }
+        const { worktree } = yield* Repo.addWorktree(shop, 'copy', Effect.void, start)
+        assert.isTrue(existsSync(join(worktree.path, '.husky/post-checkout')))
+        assert.isFalse(existsSync(join(dir, 'ran')))
+        assert.isTrue(yield* isMarked(worktree.path))
+        git(shop, 'worktree', 'remove', worktree.path)
+        git(shop, 'worktree', 'add', '-q', '--detach', worktree.path)
+        assert.isFalse(yield* isMarked(worktree.path))
 
         // Merged, and its branch deleted.
         push({ 'd.txt': '' }, null, 9)

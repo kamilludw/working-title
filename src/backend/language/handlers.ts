@@ -12,6 +12,7 @@ import { toWrite } from '../files/paths.ts'
 import { Watcher } from '../files/Watcher.ts'
 import { type Env, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
+import { isFromFork } from '../worktrees/head.ts'
 import { bestOf } from './completions.ts'
 import { type FoundServer, findServers, languageOf } from './known.ts'
 import * as protocol from './protocol.ts'
@@ -195,7 +196,13 @@ export const languageHandlers = Effect.gen(function* () {
   const textOf = ({ file, language, text, version }: Document) =>
     text === null ? null : { file, language, version, text }
   const attach = (document: Document) =>
-    findServers(document.root, document.file, (program) => running.has(keyOf(document.root, program))).pipe(
+    Effect.promise(() => isFromFork(document.root)).pipe(
+      Effect.flatMap((isFork) =>
+        // Also the user's own ones can run a project's code: its build scripts, or its copy of TypeScript.
+        isFork
+          ? Effect.succeed([])
+          : findServers(document.root, document.file, (program) => running.has(keyOf(document.root, program))),
+      ),
       Effect.zip(login),
       Effect.map(([found, env]) => {
         // Nobody may be left who wants them.

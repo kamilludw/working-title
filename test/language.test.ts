@@ -15,6 +15,7 @@ import { findServers, toolFolders } from '../src/backend/language/known.ts'
 import * as protocol from '../src/backend/language/protocol.ts'
 import { globToRegExp } from '../src/backend/language/watched.ts'
 import { Threads } from '../src/backend/Threads.ts'
+import { markAsFork } from '../src/backend/worktrees/head.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
 import { applyChanges, changedLines, linesWith, toChanges } from '../src/shared/edits.ts'
 import type { DocumentState, Edit } from '../src/shared/rpc/language.ts'
@@ -346,6 +347,24 @@ describe('language servers', () => {
       assert.isFalse(isAlive(first.pid))
     })
   })
+
+  it.live('never start for a stranger’s code', () =>
+    live((handlers) =>
+      Effect.gen(function* () {
+        const toldFork = installLanguageServer(root)
+        write('a.ts', '')
+        write('.git', `gitdir: ${home}\n`)
+        yield* Effect.promise(() => markAsFork(root))
+        const fork = yield* opened(handlers, 'a.ts', 'BAD\n')
+        root = join(home, 'own', 'shop')
+        installLanguageServer(root)
+        write('a.ts', '')
+        const own = yield* opened(handlers, 'a.ts', 'BAD\n')
+        yield* own.until(isReady)
+        assert.deepStrictEqual([fork.state(), toldFork()], ['', []])
+      }),
+    ),
+  )
 
   it.live('answer about unsaved text and other files', () => {
     installLanguageServer(root)

@@ -7,7 +7,7 @@ import type { ListedWorktree, WorktreeState } from '../../shared/rpc/worktrees.t
 import { ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
 import { git, tryGit } from '../git/git.ts'
-import { gitDirOf } from './head.ts'
+import { gitDirOf, markAsFork } from './head.ts'
 
 const FETCH_TIMEOUT = 20_000
 const GH_TIMEOUT = 15_000
@@ -256,6 +256,9 @@ const fetchBranch = (cwd: string, branch: string, remote = 'origin') =>
     Effect.catch(({ message }) => Effect.succeed(message)),
   )
 
+// A repo can bring its own hooks, and a fork's are a stranger's.
+const hooksOff = (isFork: boolean) => (isFork ? ['-c', 'core.hooksPath=/dev/null'] : [])
+
 /** Makes a folder next to the main one with `branch` in it, which is a new one unless `from` is null. */
 const checkOut = Effect.fnUntraced(function* (
   cwd: string,
@@ -282,14 +285,14 @@ const checkOut = Effect.fnUntraced(function* (
 })
 
 /**
- * Makes a folder next to the main one with `branch` in it. A new branch starts at the commit `start`, or else at the
- * default one, as it is on the remote now.
+ * Makes a folder next to the main one with `branch` in it. A new branch starts at the commit of `from`, or else at
+ * the default one, as it is on the remote now.
  */
 export const addWorktree = Effect.fnUntraced(function* (
   cwd: string,
   branch: string,
   onAdd: Effect.Effect<void>,
-  start: string | null = null,
+  from: { readonly commit: string; readonly isFork: boolean } | null = null,
 ) {
   const isLocal = yield* exists(cwd, `${LOCAL}${branch}`)
   const hasOrigin = (yield* tryGit(['remote', 'get-url', 'origin'], { cwd })).code === 0
@@ -309,8 +312,10 @@ export const addWorktree = Effect.fnUntraced(function* (
       ? null
       : isRemote
         ? { options: ['--track'], start: `origin/${branch}` }
-        : { options: ['--no-track'], start: start ?? base ?? 'HEAD' },
+        : { options: ['--no-track'], start: from?.commit ?? base ?? 'HEAD' },
+    hooksOff(from?.isFork ?? false),
   )
+  if (from?.isFork) yield* Effect.promise(() => markAsFork(path))
   const stale = problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]
   return { worktree: { path, base }, notices: [...stale, ...notices] }
 })
@@ -368,8 +373,7 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
   const commit = yield* readPull
   const isOurs = !isFork && (yield* exists(cwd, `${REMOTE}${remote}/${head}`))
   const branch = isOurs ? head : `pr-${number}-${head}`
-  // A repo can bring its own hooks, and this may be a stranger's.
-  const safely = isFork ? ['-c', 'core.hooksPath=/dev/null'] : []
+  const safely = hooksOff(isFork)
 
   yield* onAdd
   const open = yield* openIn(cwd, branch)
@@ -382,6 +386,7 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
         isKnown ? null : { options: [isOurs ? '--track' : '--no-track'], start: isOurs ? `${remote}/${head}` : pull },
         safely,
       )
+  if (isFork) yield* Effect.promise(() => markAsFork(path))
   if (!isOurs) {
     yield* git(['config', `branch.${branch}.remote`, remote], { cwd })
     yield* git(['config', `branch.${branch}.merge`, pull], { cwd })

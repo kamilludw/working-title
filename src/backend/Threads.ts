@@ -72,6 +72,7 @@ import { Memory } from './Memory.ts'
 import { answeredItem } from './questions.ts'
 import { Store, type ThreadRow } from './Store.ts'
 import { titleFrom } from './title.ts'
+import { isFromFork } from './worktrees/head.ts'
 
 const gone = new Rejected({ message: 'This thread no longer exists.' })
 const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
@@ -476,7 +477,9 @@ export class Threads extends Context.Service<
           const { id: threadId, projectId } = thread.row
           const { allowed } = yield* findProject(projectId)
           const folder = yield* folderOf({ projectId, threadId })
-          const rules = missingRules(command.line, allowed, folder, command.cwd ?? folder)
+          // What the user allowed was their own project's code, not a stranger's under the same name.
+          if (yield* Effect.promise(() => isFromFork(folder))) return approval
+          const rules = missingRules(command.line, allowed, folder, command.cwd)
           if (rules === null) return approval
           if (rules.length === 0 && thread.session) {
             yield* thread.session.api.respond(approval.id, 'accept')

@@ -42,9 +42,12 @@ export const queryOptions = (input: {
   readonly mcpServers: Record<string, McpServerConfig>
   readonly permission: Permission
   readonly grants: ReadonlyArray<Grant>
+  readonly isFork?: boolean
 }) =>
   ({
     cwd: input.cwd,
+    // Otherwise the hooks and MCP servers in a stranger's code would start with Claude, without a question.
+    ...(input.isFork && { settingSources: ['user' as const] }),
     // Without this, the user's or the project's own settings could start in a mode that doesn't ask.
     permissionMode: MODES[input.permission],
     // Only then: a project's subagents could otherwise ask for that mode too.
