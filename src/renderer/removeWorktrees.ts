@@ -27,7 +27,7 @@ export const removeWorktrees = Effect.fnUntraced(function* (
         mergedBranch: state.merged ? branch : null,
         ...state.loss,
         chats: chats.length,
-        terminals: open.filter(({ place }) => chats.some((id) => id === place.threadId)).length,
+        terminals: open.filter(({ root }) => root === path).length,
       })),
     ),
   )

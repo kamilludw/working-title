@@ -460,6 +460,16 @@ describe('worktrees', () => {
         assert.strictEqual(fork.worktree.path, join(dir, 'shop-pr-8-main'))
         assert.deepStrictEqual(fork.notices, [])
         assert.strictEqual(git(fork.worktree.path, 'rev-parse', 'HEAD'), theirs)
+        const listed = {
+          path: fork.worktree.path,
+          branch: 'pr-8-main',
+          commit: theirs,
+          usedAt: null,
+          gone: false,
+          fixed: null,
+        }
+        const inspected = yield* Repo.inspect(shop, listed, 'origin/main', () => Effect.succeed(false))
+        assert.strictEqual(inspected.unpushed, 0)
         assert.strictEqual(git(shop, 'config', 'branch.pr-8-main.merge'), 'refs/pull/8/head')
         // Quitting halfway must not leave a branch that can be pushed.
         git(shop, 'config', '--remove-section', 'branch.pr-8-main')

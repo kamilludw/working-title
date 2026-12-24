@@ -43,6 +43,8 @@ export const isSameCommand = (a: Command, b: Command) => {
 export const Terminal = Schema.Struct({
   id: TerminalId,
   place: Place,
+  /** The folder of the place when it was started. A chat can move to another while it has no conversation. */
+  root: Schema.String,
   /** The running program, or the folder while there is none. */
   name: Schema.String,
   /** Null for a shell. */

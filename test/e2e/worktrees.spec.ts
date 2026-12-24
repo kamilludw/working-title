@@ -210,6 +210,10 @@ test('close the terminals of a worktree that is removed', async ({ hearthside })
   await hearthside.panel('Terminal')
   const tabs = page.getByRole('region', { name: 'Terminal' }).getByRole('tab')
   await expect(tabs).toHaveCount(1)
+  // It stays where it was started.
+  await where(hearthside).click()
+  await menu(hearthside).getByRole('button', { name: 'Project folder' }).click()
+  await expect(where(hearthside)).toHaveText('Project foldermain')
 
   await openProject(hearthside)
   await answer(hearthside, 0, false)

@@ -250,7 +250,7 @@ export const terminalHandlers = Effect.gen(function* () {
     )
     yield* Deferred.await(letIn)
     const name = command === null ? nameOfFolder(cwd) : nameOfCommand(command)
-    return { id, place, command, name, state: { _tag: 'Running' } } satisfies Terminal
+    return { id, place, root, command, name, state: { _tag: 'Running' } } satisfies Terminal
   })
 
   const openShell = Effect.fnUntraced(function* (place: Place, root: string, size: Size) {
