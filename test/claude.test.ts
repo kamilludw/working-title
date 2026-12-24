@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import type { PermissionUpdate, SDKMessage } from '@anthropic-ai/claude-agent-sdk/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { queryOptions, resolveServers } from '../src/backend/claude/config.ts'
-import { linkSkills } from '../src/backend/claude/skills.ts'
+import { findClaudeSkills, linkSkills } from '../src/backend/claude/skills.ts'
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { ApprovalId, type Permission } from '../src/shared/domain.ts'
@@ -467,6 +467,22 @@ describe('skills for Claude', () => {
     mkdirSync(join(dir, path), { recursive: true })
     writeFileSync(join(dir, path, 'SKILL.md'), text)
   }
+
+  it('gives Codex the skills that only Claude knows', async () => {
+    mkdirSync(join(dir, 'repo/.git'), { recursive: true })
+    skill('repo/.claude/skills/deploy')
+    skill('repo/.claude/skills/both')
+    skill('repo/.agents/skills/both')
+    skill('repo/pkg/.claude/skills/deploy')
+    skill('home/.claude/skills/morning')
+    skill('home/.claude/skills/synced/some-id/inside')
+    const find = (withUsers: boolean) => findClaudeSkills(join(dir, 'repo/pkg'), join(dir, 'home'), withUsers)
+    expect(await find(true)).toEqual([
+      { name: 'deploy', folder: join(dir, 'repo/pkg/.claude/skills') },
+      { name: 'morning', folder: join(dir, 'home/.claude/skills') },
+    ])
+    expect((await find(false)).map(({ name }) => name)).toEqual(['deploy'])
+  })
 
   it('links the skills of the project and the user, nearest first, and drops stale links', async () => {
     mkdirSync(join(dir, 'repo/.git'), { recursive: true })

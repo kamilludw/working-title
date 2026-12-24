@@ -15,22 +15,34 @@ export const foldersUpwards = (cwd: string) => {
   return upwards
 }
 
-/** `.agents/skills` folders that apply to `cwd`, nearest first, and the user's own last. */
-const skillFolders = (cwd: string, home: string) =>
-  [...new Set([...foldersUpwards(cwd), home])].map((dir) => join(dir, '.agents/skills'))
-
 const orNull = <A>(promise: Promise<A>) => promise.catch(() => null)
 const unless = (code: string) => (error: NodeJS.ErrnoException) => {
   if (error.code !== code) throw error
 }
 
-/** The shared skills that apply to `cwd`, nearest first. */
-export const findSkills = async (cwd: string, home: string) => {
-  const found: Array<{ readonly name: string; readonly folder: string }> = []
-  for (const folder of skillFolders(cwd, home))
+interface FoundSkill {
+  readonly name: string
+  readonly folder: string
+}
+const skillsIn = async (folders: ReadonlyArray<string>) => {
+  const found: Array<FoundSkill> = []
+  for (const folder of new Set(folders))
     for (const name of (await orNull(readdir(folder))) ?? [])
       if (existsSync(join(folder, name, 'SKILL.md'))) found.push({ name, folder })
   return found
+}
+
+/** The shared skills that apply to `cwd`, nearest first, and the user's own last. */
+export const findSkills = (cwd: string, home: string) =>
+  skillsIn([...foldersUpwards(cwd), home].map((dir) => join(dir, '.agents/skills')))
+
+/** The skills in Claude's own folders that aren't shared ones, one of each name, for agents that don't look there. */
+export const findClaudeSkills = async (cwd: string, home: string, withUsers: boolean) => {
+  const known = new Set((await findSkills(cwd, home)).map(({ name }) => name))
+  const folders = [...foldersUpwards(cwd), ...(withUsers ? [home] : [])]
+  const own = await skillsIn(folders.map((dir) => join(dir, '.claude/skills')))
+  // Adds each name as it goes.
+  return own.filter(({ name }) => !known.has(name) && known.add(name))
 }
 
 /**

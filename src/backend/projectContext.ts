@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Effect } from 'effect'
 import type { ProjectContext } from '../shared/domain.ts'
 import { Rejected } from '../shared/rejected.ts'
-import { findSkills, foldersUpwards } from './claude/skills.ts'
+import { findClaudeSkills, findSkills, foldersUpwards } from './claude/skills.ts'
 import * as SharedContext from './SharedContext.ts'
 
 /** What the agents get in a folder, for the user to see. */
@@ -14,7 +14,7 @@ export const readProjectContext = Effect.fn('readProjectContext')(function* (cwd
   )
   const home = homedir()
   return yield* Effect.promise(async (): Promise<ProjectContext> => {
-    const skills = await findSkills(cwd, home)
+    const skills = [...(await findSkills(cwd, home)), ...(await findClaudeSkills(cwd, home, true))]
     return {
       instructions: [
         ...(instructions === '' ? [] : [join(home, '.agents/AGENTS.md')]),

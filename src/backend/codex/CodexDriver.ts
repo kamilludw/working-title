@@ -1,8 +1,10 @@
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { Context, Effect, RcMap, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
+import { findClaudeSkills } from '../claude/skills.ts'
 import type { Home, ProviderDriver, ProviderError, ProviderEvent, Session } from '../Driver.ts'
 import { agentEnv, LoginEnv } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
@@ -204,7 +206,15 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
 
   const startServer = Effect.fnUntraced(function* (cwd: string, home: Home, needs: ReadonlyArray<string>) {
     const binary = yield* locate(CODEX, env)
-    return yield* AppServer.make(yield* AppServer.spawnTransport(binary, cwd, envOf(home, needs)))
+    const server = yield* AppServer.make(yield* AppServer.spawnTransport(binary, cwd, envOf(home, needs)))
+    // An added account gets the project's skills, not those the user has for Claude.
+    const skills = yield* Effect.promise(() => findClaudeSkills(cwd, homedir(), home === null))
+    if (skills.length > 0) {
+      const extraRoots = skills.map(({ folder, name }) => join(folder, name))
+      // An older Codex can't.
+      yield* Effect.ignore(server.request('skills/extraRoots/set', { extraRoots }, Schema.Unknown))
+    }
+    return server
   }, Effect.provideContext(services))
 
   // For questions only. The variables it needs are part of the key, because a running process can't get new ones.
