@@ -100,7 +100,7 @@ export const ConflictList = ({ place, paths }: { readonly place: Place; readonly
         {paths.map((path) => {
           const slash = path.lastIndexOf('/') + 1
           return (
-            <li key={path} className="flex h-7 items-center pr-3 hover:bg-panel">
+            <li key={path} data-row className="flex h-7 items-center pr-3 hover:bg-panel">
               <button
                 type="button"
                 title={path}
