@@ -19,7 +19,7 @@ const WHO = Object.fromEntries(
   ]),
 )
 /** The user's hooks are for the user's commits. */
-const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
+export const QUIET = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
 const paths = (output: string) => output.split('\0').filter((path) => path !== '')
 
 /** The top folder of the repo around `cwd`, or null without one or before its first commit. */
@@ -29,7 +29,7 @@ const findRoot = Effect.fnUntraced(function* (cwd: string) {
 })
 
 /** An index of our own, so that what the user has staged stays as it is. */
-const ownIndex = (root: string) =>
+export const ownIndex = (root: string) =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), 'hearthside-index-'))),

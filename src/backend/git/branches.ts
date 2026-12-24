@@ -1,0 +1,412 @@
+import { existsSync } from 'node:fs'
+import { Effect, Stream } from 'effect'
+import { Rejected } from '../../shared/rejected.ts'
+import type { Branch, BranchAction, BranchEvent, Replaced, WayBack } from '../../shared/rpc/branches.ts'
+import { Commit } from '../../shared/rpc/git.ts'
+import type { Exec } from '../Exec.ts'
+import { addsNothing, branchFrom, defaultBranch } from '../worktrees/repo.ts'
+import { dropStash, findStash } from './actions.ts'
+import { readStatus } from './changes.ts'
+import { git, loudGit, tryGit } from './git.ts'
+import { findBranch, untilConflicts } from './operations.ts'
+import { readStopped } from './stopped.ts'
+
+type Events = Stream.Stream<BranchEvent, Rejected, Exec>
+
+/** Checking out a big repo. */
+const TIMEOUT = 600_000
+const MAX_REPLACED = 50
+const MAX_SQUASHED = 100
+
+const said = (output: ReturnType<typeof loudGit>) => Stream.map(output, (text): BranchEvent => ({ _tag: 'Said', text }))
+const done = <E, R>(way: Effect.Effect<WayBack | null, E, R>) =>
+  Stream.fromEffect(Effect.map(way, (way): BranchEvent => ({ _tag: 'Done', way })))
+const nothing = done(Effect.succeed(null))
+const lines = (output: string) => output.split('\n').filter((line) => line !== '')
+const fail = (message: string) => new Rejected({ message })
+
+const commitAt = (root: string, name: string) =>
+  Effect.map(
+    tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`], { cwd: root }),
+    ({ code, stdout }) => (code === 0 ? Commit.make(stdout.trim()) : null),
+  )
+const readBranch = (root: string) =>
+  Effect.map(
+    tryGit(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: root }),
+    ({ stdout }) => stdout.trim() || null,
+  )
+const setting = (root: string, name: string) =>
+  Effect.map(tryGit(['config', '--get', name], { cwd: root }), ({ stdout }) => stdout.trim())
+const count = (root: string, ...args: ReadonlyArray<string>) =>
+  Effect.map(git(['rev-list', '--count', ...args, '--'], { cwd: root }), Number)
+/** What servers have, also of pull requests from forks. */
+const PUSHED = ['--remotes', '--glob=refs/pull/*']
+
+/** By its name on the server. */
+const defaultName = (root: string) => Effect.map(defaultBranch(root), (name) => name?.replace(/^origin\//, '') ?? null)
+
+/** When each branch was last switched to in this folder. */
+const readSwitches = Effect.fnUntraced(function* (root: string) {
+  // Fails before the first commit.
+  const { stdout } = yield* tryGit(
+    [
+      'log',
+      '--walk-reflogs',
+      '--max-count=500',
+      '--date=unix',
+      '--no-show-signature',
+      '--format=%gd %gs',
+      'HEAD',
+      '--',
+    ],
+    { cwd: root },
+  )
+  const switches = new Map<string, number>()
+  for (const line of lines(stdout)) {
+    const [, at, name] = /^HEAD@\{(\d+)\} checkout: moving from .* to (.+)$/.exec(line) ?? []
+    // The newest comes first.
+    if (name !== undefined && !switches.has(name)) switches.set(name, Number(at) * 1000)
+  }
+  return switches
+})
+
+export const listBranches = Effect.fnUntraced(function* (root: string) {
+  const format = '%(refname)%00%(objectname)%00%(committerdate:unix)%00%(worktreepath)%00%(symref)%00%(objecttype)'
+  const [output, switches, main, remotes] = yield* Effect.all(
+    [
+      git(['for-each-ref', `--format=${format}`, 'refs/heads', 'refs/remotes'], { cwd: root }),
+      readSwitches(root),
+      defaultName(root),
+      Effect.map(git(['remote'], { cwd: root }), lines),
+    ],
+    { concurrency: 'unbounded' },
+  )
+  const branches: Array<Branch> = []
+  const here = new Set<string>()
+  // By name, so that the ones here come before those of servers.
+  for (const line of lines(output)) {
+    const [ref = '', commit = '', committed, path = '', symref, type] = line.split('\0')
+    if (symref !== '' || type !== 'commit') continue
+    const isRemote = ref.startsWith('refs/remotes/')
+    const name = ref.replace(/^refs\/(heads|remotes)\//, '')
+    const remote = isRemote ? remotes.find((it) => name.startsWith(`${it}/`)) : undefined
+    const short = remote === undefined ? name : name.slice(remote.length + 1)
+    if (isRemote && (remote === undefined || here.has(short))) continue
+    if (!isRemote) here.add(name)
+    branches.push({
+      name,
+      isRemote,
+      commit: Commit.make(commit),
+      at: Math.max(Number(committed) * 1000, isRemote ? 0 : (switches.get(name) ?? 0)),
+      worktree: path === '' ? null : { path, gone: !existsSync(path) },
+      isDefault: short === main,
+    })
+  }
+  return branches.toSorted((a, b) => b.at - a.at)
+})
+
+export const inspectBranch = Effect.fnUntraced(function* (root: string, name: string) {
+  const ref = `refs/heads/${name}`
+  const commit = yield* commitAt(root, ref)
+  if (commit === null) return yield* fail(`There is no branch ${name} by now.`)
+  const base = yield* defaultBranch(root)
+  const ahead = yield* count(root, commit, `^${base ?? 'HEAD'}`)
+  if (ahead === 0 || (base !== null && (yield* addsNothing(root, commit, base)))) return { unmerged: 0, alone: 0 }
+  const others = [`--exclude=${name}`, '--branches', '--tags', ...PUSHED]
+  return { unmerged: ahead, alone: yield* count(root, commit, '--not', ...others) }
+})
+
+export const findCommit = (root: string, hash: string) =>
+  /^[0-9a-f]{4,64}$/i.test(hash) ? commitAt(root, hash) : Effect.succeed(null)
+
+export const countLater = Effect.fnUntraced(function* (root: string, commit: Commit, tip: Commit) {
+  const { code } = yield* tryGit(['merge-base', '--is-ancestor', commit, tip], { cwd: root })
+  if (code !== 0) return null
+  const all = yield* count(root, tip, `^${commit}`)
+  return { all, pushed: all - (yield* count(root, tip, `^${commit}`, '--not', ...PUSHED)) }
+})
+
+export const listUnpushed = Effect.fnUntraced(function* (root: string, tip: Commit) {
+  const page = [`--max-count=${MAX_SQUASHED}`, '--topo-order', '--no-show-signature', '-z']
+  const output = yield* git(['log', ...page, '--format=%H%n%P%n%B', tip, '--not', ...PUSHED, '--'], { cwd: root })
+  const found = []
+  for (const entry of output.split('\0')) {
+    const [hash, parents = '', ...message] = entry.split('\n')
+    // One of a merge can't be joined with others.
+    if (!hash || parents.includes(' ')) break
+    found.push({ commit: Commit.make(hash), subject: message[0] ?? '', message: message.join('\n').trim() })
+  }
+  return found
+})
+
+/** The branch here, and its own one on a server, when that is where it is pushed to and may be replaced. */
+const findOwn = Effect.fnUntraced(function* (root: string) {
+  const branch = yield* readBranch(root)
+  if (branch === null) return yield* fail('Check out a branch first: this is a loose commit.')
+  const remote = yield* setting(root, `branch.${branch}.remote`)
+  const isOwn = (yield* setting(root, `branch.${branch}.merge`)) === `refs/heads/${branch}`
+  const seen = isOwn && remote !== '' ? yield* commitAt(root, `refs/remotes/${remote}/${branch}`) : null
+  if (seen === null) return yield* fail(`${branch} has no branch of its own on a server.`)
+  const head = yield* tryGit(['symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`], { cwd: root })
+  if (branch === (yield* defaultName(root)) || head.stdout.trim() === `${remote}/${branch}`)
+    return yield* fail(`${branch} is the main branch, which is never forced.`)
+  return { branch, remote, seen }
+})
+
+export const readReplaced = Effect.fnUntraced(function* (root: string) {
+  const { branch, remote, seen } = yield* findOwn(root)
+  const tip = yield* commitAt(root, 'HEAD')
+  if (tip === null) return yield* fail('There is no commit yet.')
+  const [mine, theirs] = [yield* count(root, tip, `^${seen}`), yield* count(root, seen, `^${tip}`)]
+  if (mine === 0 || theirs === 0) return yield* fail(`${branch} hasn’t parted from ${remote}/${branch}.`)
+  const listed = yield* git(
+    ['log', `--max-count=${MAX_REPLACED}`, '--no-show-signature', '--format=%H %s', seen, `^${tip}`, '--'],
+    { cwd: root },
+  )
+  const commits = lines(listed).map((line) => {
+    const at = line.indexOf(' ')
+    return { commit: Commit.make(line.slice(0, at)), subject: line.slice(at + 1) }
+  })
+  const from = `${remote}/${branch}`
+  return { branch, from, tip, seen, commits, unlisted: theirs - commits.length } satisfies Replaced
+})
+
+const forcePush = Effect.fnUntraced(function* (root: string, wanted: string, commit: Commit, seen: Commit) {
+  const own = yield* findOwn(root)
+  if (own.branch !== wanted) return yield* fail(`${wanted} is no longer checked out here.`)
+  const ref = `refs/heads/${wanted}`
+  // With a commit to expect, git looks at that one alone, and so does the user before saying yes.
+  const lease = [`--force-with-lease=${ref}:${seen}`, '--force-if-includes']
+  return loudGit(['push', ...lease, '--', own.remote, `${commit}:${ref}`], { cwd: root }).pipe(
+    Stream.mapError((error) =>
+      error.message.includes('stale info')
+        ? fail(`${own.remote}/${wanted} is not what was last seen of it. Fetch, and look at what is new there.`)
+        : error,
+    ),
+  )
+})
+
+/** The last commit, if it is still the one the user saw and nothing waits to be finished. */
+const settledAt = Effect.fnUntraced(function* (root: string, tip: Commit) {
+  const status = yield* readStatus(root)
+  if ((yield* readStopped(root, status)) !== null) return yield* fail('Finish or abort what is going on first.')
+  if (status.commit !== tip) return yield* fail('There is another commit by now. Nothing was done.')
+})
+
+const IN_THE_WAY = /(?:local changes to the following files|untracked working tree files) would be .+:\n((?:\t.+\n?)+)/g
+/** The files that keep git from switching. */
+export const filesInTheWay = (said: string) => [
+  ...new Set([...said.matchAll(IN_THE_WAY)].flatMap(([, files = '']) => lines(files).map((file) => file.slice(1)))),
+]
+
+/** Runs `git switch`. When changes are in its way, `stash` puts them away first, and brings them back if that is no help. */
+const switchTo = Effect.fnUntraced(function* (root: string, args: ReadonlyArray<string>, name: string, stash: boolean) {
+  const old = yield* commitAt(root, 'HEAD')
+  const isLoose = (yield* readBranch(root)) === null
+  // Only git's log would still know it.
+  const isAlone = isLoose && old !== null && (yield* count(root, old, '--not', '--branches', '--tags', ...PUSHED)) > 0
+  const way: WayBack | null = isAlone ? { _tag: 'Loose', commit: old } : null
+  const run = said(loudGit(['switch', ...args], { cwd: root }))
+  if (!stash)
+    return Stream.concat(run, done(Effect.succeed(way))).pipe(
+      Stream.catch((error) => {
+        const paths = filesInTheWay(error.message)
+        return paths.length > 0 ? Stream.succeed<BranchEvent>({ _tag: 'Blocked', paths }) : Stream.fail(error)
+      }),
+    )
+  const before = yield* commitAt(root, 'refs/stash')
+  const push = loudGit(['stash', 'push', '--include-untracked', `--message=Before switching to ${name}`], { cwd: root })
+  const bringBack = Effect.gen(function* () {
+    const made = yield* commitAt(root, 'refs/stash')
+    if (made === null || made === before) return
+    yield* findStash(root, made)
+    yield* git(['stash', 'apply', '--index', made], { cwd: root, timeout: TIMEOUT })
+    yield* dropStash(root, made)
+  })
+  return Stream.concat(
+    said(push),
+    run.pipe(
+      Stream.onExit((exit) => (exit._tag === 'Failure' ? Effect.ignore(bringBack) : Effect.void)),
+      Stream.concat(done(Effect.succeed(way))),
+    ),
+  )
+})
+
+const switchBranch = Effect.fnUntraced(function* (
+  root: string,
+  { isRemote, name, stash }: Extract<BranchAction, { _tag: 'Switch' }>,
+) {
+  const ref = `refs/${isRemote ? 'remotes' : 'heads'}/${name}`
+  if (name.startsWith('-') || (yield* commitAt(root, ref)) === null)
+    return yield* fail(`There is no branch ${name} by now.`)
+  if (!isRemote) return yield* switchTo(root, ['--no-guess', name], name, stash)
+  const remotes = lines(yield* git(['remote'], { cwd: root }))
+  const remote = remotes.find((it) => name.startsWith(`${it}/`)) ?? ''
+  const own = name.slice(remote.length + 1)
+  return yield* switchTo(root, ['--track', '-c', yield* branchFrom(root, own), ref], own, stash)
+})
+
+const newBranch = Effect.fnUntraced(function* (
+  root: string,
+  { name, start, stash }: Extract<BranchAction, { _tag: 'NewBranch' }>,
+) {
+  const branch = yield* branchFrom(root, name)
+  if ((yield* commitAt(root, `refs/heads/${branch}`)) !== null)
+    return yield* fail(`There is a branch ${branch} already.`)
+  const args = ['--no-track', '-c', branch]
+  if (start._tag === 'Here') return yield* switchTo(root, args, branch, stash)
+  if (start._tag === 'At') return yield* switchTo(root, [...args, start.commit], branch, stash)
+  const { fetch, ref } = yield* findBranch(root, start.name)
+  // Without a network it starts from what was fetched last.
+  const fetched =
+    fetch === null ? Stream.empty : said(loudGit(fetch, { cwd: root }).pipe(Stream.catch(() => Stream.empty)))
+  return Stream.concat(fetched, Stream.unwrap(switchTo(root, [...args, ref], branch, stash)))
+})
+
+const renameBranch = Effect.fnUntraced(function* (root: string, name: string, to: string) {
+  const branch = yield* branchFrom(root, to)
+  if ((yield* commitAt(root, `refs/heads/${name}`)) === null) return yield* fail(`There is no branch ${name} by now.`)
+  const isOwn = (yield* setting(root, `branch.${name}.merge`)) === `refs/heads/${name}`
+  yield* git(['branch', '-m', '--', name, branch], { cwd: root })
+  // Otherwise git wouldn't push it: the one on the server keeps the old name.
+  if (isOwn) yield* git(['branch', '--unset-upstream', branch], { cwd: root })
+  return null
+})
+
+const deleteBranch = Effect.fnUntraced(function* (root: string, name: string, commit: Commit) {
+  if ((yield* commitAt(root, `refs/heads/${name}`)) !== commit)
+    return yield* fail(`${name} has another commit by now. Nothing was deleted.`)
+  if (name === (yield* defaultName(root))) return yield* fail(`${name} is the main branch.`)
+  const [remote, ref] = [yield* setting(root, `branch.${name}.remote`), yield* setting(root, `branch.${name}.merge`)]
+  yield* git(['branch', '-D', '--', name], { cwd: root })
+  const follows = remote === '' || ref === '' ? null : { remote, ref }
+  return { _tag: 'Deleted', name, commit, follows } satisfies WayBack
+})
+
+/** Makes one commit, as the user, that takes back or repeats what another one did. */
+const pick = Effect.fnUntraced(function* (root: string, command: 'revert' | 'cherry-pick', commit: Commit) {
+  const old = yield* commitAt(root, 'HEAD')
+  if (old === null) return yield* fail('There is no commit yet.')
+  yield* settledAt(root, old)
+  const parents = (yield* git(['rev-parse', `${commit}^@`], { cwd: root })).trim().split('\n')
+  // Of a merge, it is about what that brought into the branch.
+  const args = [command, ...(command === 'revert' ? ['--no-edit'] : []), ...(parents.length > 1 ? ['-m', '1'] : [])]
+  const unlessEmpty = Effect.fnUntraced(function* (error: Rejected) {
+    const status = yield* readStatus(root)
+    const { code } = yield* tryGit(['diff', '--cached', '--quiet', 'HEAD', '--'], { cwd: root })
+    // Of a pick with nothing left to commit git asks what to do, a revert it just gives up.
+    const isStopped = (yield* readStopped(root, status)) !== null
+    if (code !== 0 || !(isStopped || /^(nothing|no changes) .*to commit/m.test(error.message))) return yield* error
+    yield* tryGit([command, '--skip'], { cwd: root })
+    return yield* fail(
+      command === 'revert' ? 'Nothing of it is left to revert.' : 'This branch has its changes already.',
+    )
+  })
+  return Stream.concat(
+    said(untilConflicts(root, [...args, commit])).pipe(
+      Stream.catch((error) => Stream.unwrap(Effect.as(unlessEmpty(error), Stream.empty))),
+    ),
+    done(
+      Effect.map(commitAt(root, 'HEAD'), (tip): WayBack | null =>
+        tip === null || tip === old ? null : { _tag: 'Tip', from: tip, to: old, files: true },
+      ),
+    ),
+  )
+})
+
+const reset = Effect.fnUntraced(function* (root: string, commit: Commit, tip: Commit) {
+  yield* settledAt(root, tip)
+  if ((yield* countLater(root, commit, tip)) === null) return yield* fail('This commit is not in the branch.')
+  yield* git(['reset', '--soft', commit], { cwd: root })
+  return { _tag: 'Tip', from: commit, to: tip, files: false } satisfies WayBack
+})
+
+const squash = Effect.fnUntraced(function* (
+  root: string,
+  { message, oldest, tip }: Extract<BranchAction, { _tag: 'Squash' }>,
+) {
+  if (message.trim() === '') return yield* fail('Write a message first.')
+  yield* settledAt(root, tip)
+  const joined = (yield* listUnpushed(root, tip)).findIndex(({ commit }) => commit === oldest) + 1
+  if (joined < 2) return yield* fail('These commits can’t be joined: some are pushed, or a merge.')
+  const about = yield* git(['log', '-1', '--no-show-signature', '--format=%an%n%ae%n%aI%n%P', oldest, '--'], {
+    cwd: root,
+  })
+  const [GIT_AUTHOR_NAME = '', GIT_AUTHOR_EMAIL = '', GIT_AUTHOR_DATE = '', parent = ''] = about.split('\n')
+  const isSigned = (yield* tryGit(['config', '--type=bool', '--get', 'commit.gpgSign'], { cwd: root })).stdout.trim()
+  // Not `git commit`, which would take what is staged along, and run hooks on files that are committed already.
+  const made = yield* git(
+    [
+      'commit-tree',
+      `${tip}^{tree}`,
+      ...(parent === '' ? [] : ['-p', parent]),
+      ...(isSigned === 'true' ? ['-S'] : []),
+      '-F',
+      '-',
+    ],
+    { cwd: root, input: `${message.trim()}\n`, env: { GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_AUTHOR_DATE } },
+  )
+  const commit = Commit.make(made.trim())
+  yield* git(['update-ref', '-m', `squash: ${joined} commits`, 'HEAD', commit, tip], { cwd: root })
+  return { _tag: 'Tip', from: commit, to: tip, files: false } satisfies WayBack
+})
+
+const goBack = Effect.fnUntraced(function* (root: string, way: WayBack) {
+  switch (way._tag) {
+    case 'Tip':
+      yield* settledAt(root, way.from)
+      // `--keep` refuses when that would cost the user a change.
+      yield* git(['reset', way.files ? '--keep' : '--soft', way.to], { cwd: root, timeout: TIMEOUT })
+      return nothing
+    case 'Loose':
+      return Stream.concat(said(loudGit(['switch', '--detach', way.commit], { cwd: root })), nothing)
+    case 'Deleted': {
+      const { commit, follows, name } = way
+      yield* git(['branch', '--no-track', '--', name, commit], { cwd: root })
+      if (follows !== null) {
+        yield* git(['config', `branch.${name}.remote`, follows.remote], { cwd: root })
+        yield* git(['config', `branch.${name}.merge`, follows.ref], { cwd: root })
+      }
+      return nothing
+    }
+    case 'Pushed':
+      return Stream.concat(said(yield* forcePush(root, way.branch, way.before, way.now)), nothing)
+  }
+})
+
+/** Ends with `Done` or `Blocked`, unless it fails. */
+export const runBranchAction = (root: string, action: BranchAction): Events => {
+  switch (action._tag) {
+    case 'Switch':
+      return Stream.unwrap(switchBranch(root, action))
+    case 'NewBranch':
+      return Stream.unwrap(newBranch(root, action))
+    case 'RenameBranch':
+      return done(renameBranch(root, action.name, action.to))
+    case 'DeleteBranch':
+      return done(deleteBranch(root, action.name, action.commit))
+    case 'ForcePush': {
+      const { branch, seen, tip } = action
+      const push = Effect.gen(function* () {
+        const now = yield* readReplaced(root)
+        if (now.tip !== tip || now.seen !== seen)
+          return yield* fail('There are other commits by now. Nothing was pushed.')
+        return said(yield* forcePush(root, branch, tip, seen))
+      })
+      return Stream.concat(
+        Stream.unwrap(push),
+        done(Effect.succeed({ _tag: 'Pushed', branch, before: seen, now: tip })),
+      )
+    }
+    case 'Revert':
+      return Stream.unwrap(pick(root, 'revert', action.commit))
+    case 'CherryPick':
+      return Stream.unwrap(pick(root, 'cherry-pick', action.commit))
+    case 'Reset':
+      return done(reset(root, action.commit, action.tip))
+    case 'Squash':
+      return done(squash(root, action))
+    case 'GoBack':
+      return Stream.unwrap(goBack(root, action.way))
+  }
+}

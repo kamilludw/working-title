@@ -27,6 +27,7 @@ import {
 } from './domain.ts'
 import { Rejected } from './rejected.ts'
 import { AttentionRpc } from './rpc/attention.ts'
+import { BranchRpc } from './rpc/branches.ts'
 import { ConflictRpc } from './rpc/conflicts.ts'
 import { ContextRpc } from './rpc/context.ts'
 import { DraftRpc } from './rpc/draft.ts'
@@ -36,6 +37,7 @@ import { GitHubRpc } from './rpc/gitHub.ts'
 import { HistoryRpc } from './rpc/history.ts'
 import { LanguageRpc } from './rpc/language.ts'
 import { OverviewRpc } from './rpc/overview.ts'
+import { PartsRpc } from './rpc/parts.ts'
 import { SchedulesRpc } from './rpc/schedules.ts'
 import { StartRpc } from './rpc/start.ts'
 import { TerminalRpc } from './rpc/terminal.ts'
@@ -123,4 +125,6 @@ export const BackendRpc = RpcGroup.make(
   OverviewRpc,
   DraftRpc,
   ConflictRpc,
+  BranchRpc,
+  PartsRpc,
 )

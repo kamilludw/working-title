@@ -57,12 +57,12 @@ const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>,
 }
 
 /** All worktrees share the stashes, so by now it may have another number, or be gone. */
-const findStash = Effect.fnUntraced(function* (root: string, commit: Commit) {
+export const findStash = Effect.fnUntraced(function* (root: string, commit: Commit) {
   const at = (yield* git(['stash', 'list', '--format=%H'], { cwd: root })).split('\n').indexOf(commit)
   return at === -1 ? yield* new Rejected({ message: 'This stash is no longer there.' }) : `stash@{${at}}`
 })
 /** Git only drops by number, and an agent can stash something between looking that up and using it. */
-const dropStash = Effect.fnUntraced(function* (root: string, commit: Commit) {
+export const dropStash = Effect.fnUntraced(function* (root: string, commit: Commit) {
   const said = yield* git(['stash', 'drop', yield* findStash(root, commit)], { cwd: root })
   const dropped = /\(([0-9a-f]+)\)\s*$/.exec(said)?.[1]
   if (dropped === undefined || dropped === commit) return

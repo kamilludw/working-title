@@ -22,6 +22,7 @@ import { Exec } from './Exec.ts'
 import * as fakeDriver from './fakeDriver.ts'
 import { filesHandlers } from './files/files.ts'
 import { Watcher } from './files/Watcher.ts'
+import { branchHandlers } from './git/branchHandlers.ts'
 import { gitHandlers } from './git/handlers.ts'
 import { historyHandlers } from './git/historyHandlers.ts'
 import { gitHubHandlers } from './github/handlers.ts'
@@ -80,6 +81,7 @@ const handlers = BackendRpc.toLayer(
       ForkThread: ({ threadId, itemId }) => threads.forkThread(threadId, itemId),
       ...(yield* gitHandlers),
       ...(yield* historyHandlers),
+      ...(yield* branchHandlers),
       ...(yield* attentionHandlers),
       ...(yield* usageHandlers),
       ...(yield* gitHubHandlers),
