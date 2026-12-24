@@ -461,6 +461,15 @@ describe('Claude requests', () => {
   it('names the step that waits for the answer', () => {
     expect(ask('Bash', { command: 'ls' }).approval).toMatchObject({ item: 't' })
   })
+  it('says where a command runs when an earlier one left the project', () => {
+    const at = (folder?: string) => {
+      const { approval } = translateAsk('Bash', { command: 'rm -rf build' }, { toolUseID: 't' }, '/r', folder)
+      return approval._tag === 'Action' && approval.detail
+    }
+    expect(at('/r/docs/trap')).toBe('rm -rf build\n\nin /r/docs/trap')
+    expect(at('/r')).toBe('rm -rf build')
+    expect(at()).toBe('rm -rf build')
+  })
   it('says that a write replaces the file', () => {
     const { approval } = ask('Write', { file_path: '/r/a', content: '' })
     expect(approval.title).toBe('Write this file?')

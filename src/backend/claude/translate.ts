@@ -624,6 +624,7 @@ export const translateAction = (
         return ask(
           'Run this command?',
           content.command,
+          shellAt !== null && shellAt !== cwd && `in ${shellAt}`,
           input.dangerouslyDisableSandbox === true &&
             options.decisionReasonType !== 'sandboxOverride' &&
             'Claude asked to run this outside the sandbox, if one is on.',
