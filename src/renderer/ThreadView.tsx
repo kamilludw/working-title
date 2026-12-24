@@ -38,7 +38,7 @@ import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
 import { NearLimit } from './Usage.tsx'
-import { draftAtom, draftImagesAtom, draftsAtom, openedAtom } from './ui.ts'
+import { draftAtom, draftImagesAtom, draftsAtom, openedAtom, openedProjectAtom } from './ui.ts'
 import { nextCard, useAnswering } from './useAnswering.ts'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
@@ -171,6 +171,7 @@ export const ThreadView = ({
   const [unread] = useState(saved.unread !== null)
   const setDraft = useAtomSet(draftsAtom)
   const setOpened = useAtomSet(openedAtom)
+  const project = useAtomValue(openedProjectAtom)
   const saving = useRef(Promise.resolve(true))
   const thread = { ...saved, ...chosen }
   const threadId = thread.id
@@ -306,6 +307,17 @@ export const ThreadView = ({
           <>
             <h1 className="truncate font-semibold">{thread.title}</h1>
             <IconButton icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
+            {project && (
+              <button
+                type="button"
+                aria-label={`Open the project ${project.name}`}
+                title="Open the project"
+                className="max-w-40 shrink-0 truncate rounded text-xs text-muted hover:text-text"
+                onClick={() => setOpened(project.id)}
+              >
+                {project.name}
+              </button>
+            )}
             <ThreadTicket threadId={threadId} />
             {thread.archived && <span className="shrink-0 text-xs text-muted">Archived</span>}
           </>

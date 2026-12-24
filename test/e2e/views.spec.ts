@@ -323,3 +323,23 @@ test('a table of a CSV file, and what only another app can show', async ({ heart
     .poll(() => hearthside.app.evaluate(({ shell }) => (shell as unknown as { opened?: string }).opened))
     .toBe(join(hearthside.project, 'plan.pdf'))
 })
+
+test('a chat says which project it is in, also in a small window', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await page.keyboard.press('Meta+b')
+  await expect(hearthside.sidebar()).toBeHidden()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 500))
+  const title = 'A title that is much longer than there is room for in the smallest window that there can be'
+  await page.getByRole('button', { name: 'Rename' }).click()
+  await page.locator('header').getByRole('textbox').fill(title)
+  await page.keyboard.press('Enter')
+  const heading = page.getByRole('heading', { level: 1, name: title })
+  await expect(heading).toBeVisible()
+  expect(await heading.evaluate((it) => it.scrollWidth > it.clientWidth)).toBe(true)
+  const project = page.getByRole('button', { name: 'Open the project shop' })
+  await expect(project).toHaveText('shop')
+  expect(await project.evaluate((it) => it.scrollWidth <= it.clientWidth)).toBe(true)
+  await expect(page.getByRole('toolbar', { name: 'Panels' }).getByRole('button').last()).toBeInViewport({ ratio: 1 })
+  await project.click()
+  await expect(page.getByRole('heading', { level: 1, name: 'shop' })).toBeVisible()
+})
