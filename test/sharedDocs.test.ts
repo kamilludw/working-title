@@ -119,6 +119,18 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('bring the memory of a submodule along when the repo around it was moved', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const memoryOf = (repo: string) => `.agents/memory/${memoryKey(join(dir, repo, '.git/modules/lib'))}`
+      write(`${memoryOf('app')}/tea.md`, 'tea')
+      write('app2/.git/modules/lib/HEAD', 'ref: refs/heads/main')
+      write('app2/packages/lib/.git', 'gitdir: ../../.git/modules/lib\n')
+      yield* moveMemory(join(dir, 'app/packages/lib'), join(dir, 'app2/packages/lib'))
+      assert.strictEqual(read(`${memoryOf('app2')}/tea.md`), 'tea')
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('add and remove MCP servers, with names of secrets only, and keep the rest of the file', () =>
     Effect.gen(function* () {
       const { read, write } = yield* home

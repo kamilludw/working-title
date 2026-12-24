@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { copyFile, readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, relative, sep } from 'node:path'
+import { join, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { findMemory, memoryDirOf, repoRoot } from '../SharedContext.ts'
@@ -45,13 +45,22 @@ export const bringNotes = (from: string, to: string) =>
     await replaceFile(join(to, INDEX), `${[...(before === '' ? [] : [before]), ...lines].join('\n')}\n`)
   }).pipe(saving.withPermit, Effect.asVoid)
 
+/** Where `root` was before `from` became `to`: what both end with didn't change. A submodule's root isn't above it. */
+const rootBefore = (root: string, from: string, to: string) => {
+  const [before, after] = [from.split(sep), to.split(sep)]
+  while (before.length > 0 && before.at(-1) === after.at(-1)) {
+    before.pop()
+    after.pop()
+  }
+  const now = after.join(sep)
+  return `${root}${sep}`.startsWith(`${now}${sep}`) ? `${before.join(sep)}${root.slice(now.length)}` : root
+}
+
 /** The memory is kept by the path of the repo, so a project that is somewhere else now gets a copy. */
 export const moveMemory = Effect.fnUntraced(
   function* (from: string, to: string) {
     const root = yield* repoRoot(to)
-    const below = to === root ? '' : `${sep}${relative(root, to)}`
-    if (from.endsWith(below))
-      yield* bringNotes(memoryDirOf(from.slice(0, from.length - below.length)), yield* findMemory(to))
+    yield* bringNotes(memoryDirOf(rootBefore(root, from, to)), yield* findMemory(to))
   },
   Effect.mapError(({ message }) => new Rejected({ message })),
 )
