@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Item, ItemContent } from '../../src/shared/domain.ts'
@@ -128,6 +128,7 @@ test('go on when a choice can’t be saved', async ({ hearthside }) => {
   await permissions.selectOption('Full access')
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(permissions).toHaveValue('ask')
+  expect(readFileSync(join(hearthside.home, 'data', 'logs', 'backend.log'), 'utf8')).toContain('died SqlError')
   db.exec('DROP TRIGGER broken')
   db.close()
   await hearthside.send('settings please')

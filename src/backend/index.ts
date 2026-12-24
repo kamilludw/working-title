@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { BrowserWorkerRunner } from '@effect/platform-browser'
 import { NodeServices } from '@effect/platform-node'
-import { Effect, Layer, Logger, ManagedRuntime } from 'effect'
+import { Cause, Effect, ErrorReporter, Layer, Logger, ManagedRuntime } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { RpcServer } from 'effect/rpc'
 import type { MessagePortMain } from 'electron'
@@ -69,6 +69,11 @@ process.on('uncaughtException', (error) => {
 process.on('unhandledRejection', (error) => {
   console.error(error)
   log(`unhandled ${describeError(error)}`)
+})
+
+// A request that dies tells only the window.
+const deathReporter = ErrorReporter.make(({ cause }) => {
+  if (Cause.hasDies(cause)) log(`died ${describeError(Cause.squash(cause))}`)
 })
 
 /** Electron's Node-side port has the web `MessagePort`'s behaviour but an EventEmitter's interface. */
@@ -214,6 +219,7 @@ const runtime = ManagedRuntime.make(
     Layer.provide(NodeServices.layer),
     Layer.provide(Store.layer(join(dataDir, 'data.db'))),
     Layer.provideMerge(Logger.layer([Logger.defaultLogger, makeLogger(log)])),
+    Layer.provideMerge(ErrorReporter.layer([deathReporter])),
   ),
 )
 
