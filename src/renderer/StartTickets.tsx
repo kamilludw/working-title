@@ -252,7 +252,7 @@ export const StartTickets = (props: {
             type="submit"
             disabled={busy || tickets.length === 0 || hasBlanks}
             className={`${BUTTON} bg-accent text-bg`}
-            title={hasBlanks ? 'The template has blanks to fill in first' : 'Send the first message (⌘↵)'}
+            title={hasBlanks ? 'The template has blanks to fill in first' : 'Send the first message (⌘⏎)'}
           >
             {busy ? 'Starting…' : many ? `Start ${tickets.length}` : 'Start'}
           </button>

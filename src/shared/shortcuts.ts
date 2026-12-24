@@ -21,19 +21,36 @@ const SIGNS: Readonly<Record<string, string>> = {
   Escape: 'Esc',
   ' ': 'Space',
 }
-const isOnlyHeld = (key: string) => /^(?:Meta|Control|Alt|Shift|CapsLock|Fn|Dead|Process|Unidentified)$/.test(key)
-/** Which key types a letter depends on the layout. With ⌥ held, or in another script, `key` is another character. */
+const MARKS: Readonly<Record<string, string>> = {
+  Backquote: '`',
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+}
+/**
+ * Which key types a letter depends on the layout. In another script `key` is no such letter, and with ⌥ held it is one
+ * that is on no key, or `Dead`.
+ */
 const keyOf = ({ altKey, code, key }: Press) =>
   (!altKey && /^[a-z\d]$/i.test(key) ? key.toUpperCase() : undefined) ??
   /^(?:Key|Digit)(.)$/.exec(code)?.[1] ??
+  (altKey ? MARKS[code] : undefined) ??
   SIGNS[key] ??
   (key.length === 1 ? key.toUpperCase() : key)
 
 /** What was pressed, as a Mac shows it: `⌘⇧F`. Null while keys are only held. */
 export const written = (press: Press) => {
-  if (isOnlyHeld(press.key)) return null
+  const key = keyOf(press)
+  if (/^(?:Meta|Control|Alt|Shift|CapsLock|Fn|Dead|Process|Unidentified)$/.test(key)) return null
   const held = [press.ctrlKey && '⌃', press.metaKey && '⌘', press.shiftKey && '⇧', press.altKey && '⌥']
-  return held.filter(Boolean).join('') + keyOf(press)
+  return held.filter(Boolean).join('') + key
 }
 
 const isMac = globalThis.navigator?.platform?.startsWith('Mac') ?? true
@@ -58,5 +75,7 @@ export const acceleratorOf = (keys: string | undefined) => {
   if (keys === undefined) return null
   const [, held = '', key = ''] = /^([⌃⌘⇧⌥]*)(.+)$/u.exec(keys) ?? []
   const name = MENU_KEYS[key] ?? key
-  return /^[!-~]+$/.test(name) ? [...[...held].map((sign) => MODIFIERS[sign]), name].join('+') : null
+  return /^(?:[!-~]|F\d+|Down|Up|Left|Right|Plus)$/.test(name)
+    ? [...[...held].map((sign) => MODIFIERS[sign]), name].join('+')
+    : null
 }

@@ -150,8 +150,7 @@ export const changeKeys = (changed: ChangedKeys, id: CommandId, keys: string | n
   const { [id]: _, ...others } = changed
   const before = keys === null ? null : takenBy(shortcutsWith(others), id, keys)
   return {
-    ...others,
-    ...(before && { [before]: null }),
+    ...(before ? changeKeys(others, before, null) : others),
     ...(keys !== (commandOf(id).keys ?? null) && { [id]: keys }),
   }
 }
@@ -159,9 +158,10 @@ export const changeKeys = (changed: ChangedKeys, id: CommandId, keys: string | n
 const takenBy = (shortcuts: Shortcuts, id: CommandId, keys: string) =>
   COMMANDS.find((other) => other.id !== id && shortcuts[other.id] === keys)?.id ?? null
 
-const MENU = ['⌘R', '⌘⌥I', '⌘0', '⌘=', '⌘-', '⌘⇧+']
+const MENU = ['⌘R', '⌘⌥I', '⌘0', '⌘=', '⌘-', '⌘+', '⌘⇧+']
 const MACOS = [
   ...['⌘Q', '⌃⌘Q', '⌘W', '⌘H', '⌘⌥H', '⌘M', '⌘⌥M', '⌘`', '⌘⇧~', '⌃⌘F', '⌘⌥D', '⌘⌥Esc', '⌃⌘Space', '⌘⌥Space', 'F11'],
+  ...['⌘⇧Q', '⌘⇧⌥Q', '⌘F5', '⌘⌥F5'],
   ...['⌘⇧3', '⌘⇧4', '⌘⇧5', '⌘A', '⌘C', '⌘V', '⌘⇧⌥V', '⌘X', '⌘Z', '⌘⇧Z'],
 ]
 /** Moves, deletes, sends or chooses, in every text field and list. */

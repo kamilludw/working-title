@@ -206,7 +206,7 @@ const Thread = (props: {
         <div className="flex gap-2">
           {reply !== null ? (
             <>
-              <button type="button" className={BUTTON} disabled={busy || reply.trim() === ''} title="⌘↵" onClick={send}>
+              <button type="button" className={BUTTON} disabled={busy || reply.trim() === ''} title="⌘⏎" onClick={send}>
                 Send
               </button>
               <button type="button" className={BUTTON} disabled={busy} onClick={() => setReply(null)}>
