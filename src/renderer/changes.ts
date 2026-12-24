@@ -53,7 +53,9 @@ export const amendAtom = Atom.family((_: Place) =>
 const MAX_SAID = 20_000
 export type SlowAction = Extract<
   GitAction,
-  { _tag: 'Commit' | 'Push' | 'Pull' | 'Fetch' | 'Stash' | 'Unstash' | 'DropStash' }
+  {
+    _tag: 'Commit' | 'Push' | 'Pull' | 'Fetch' | 'Stash' | 'Unstash' | 'DropStash' | 'Update' | 'Continue' | 'Abort'
+  }
 >
 /** Runs what can take minutes, also while the panel is closed. Its value is what is running and what that printed. */
 export const slowActionAtom = Atom.family((place: Place) =>

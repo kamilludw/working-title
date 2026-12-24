@@ -420,6 +420,19 @@ ipcMain.handle('confirm-drop-stash', async (event, name: string) => {
   return response === 0
 })
 
+ipcMain.handle('confirm-abort', async (event, operation: string) => {
+  if (!isOurs(event) || !window) return false
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    message: `Abort the ${operation}?`,
+    detail: 'Everything goes back to how it was before. What was solved so far can’t be brought back.',
+    buttons: ['Abort', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  return response === 0
+})
+
 ipcMain.handle('confirm-merge', async (event, merge: Parameters<Bridge['confirmMerge']>[0]) => {
   if (!isOurs(event) || !window) return false
   const { auto, into, number, title } = merge

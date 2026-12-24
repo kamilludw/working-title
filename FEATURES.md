@@ -71,6 +71,10 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Review comments | Click a line number, or select lines and press Enter, to write to the agent | Say it at the line it is about | They wait, also after a restart, until "Send to chat" puts them in the message box as one list, for you to send |
 | History | The commits of the chat's branch: subject, branches and tags, author, age, and an arrow on what isn't pushed. Pick one for its message and files, with the same diffs and comments; copy its hash or open it on GitHub | See what the agent committed, and how it got there | Older commits load as you scroll. New ones appear by themselves |
 | Stash | Put all changes away, new files too, with the message as an optional name; see, apply, pop or drop a stash | Make room without losing half-done work | Repos inside the repo, such as worktrees, stay where they are. One that doesn't fit stays in the list; only dropping asks first. All worktrees of a repo share them, as git has it |
+| Commit message by an agent | A button in the message box, also in ⌘K. What you typed is a hint and can be brought back; it can be stopped | Skip the part nobody likes | Follows the repo’s last subjects, the branch’s ticket and its commit rules. The cheapest model of the chat’s account, without tools, outside of any chat. Never commits |
+| Update from the base | When the branch is behind: fetch, then merge or rebase, also in ⌘K. The choice is kept per project | Stay close to main without a terminal | Refuses while there are uncommitted changes |
+| Conflicts | Says what stopped halfway, with the files first. Each opens with both sides named by branch: take one, both, or edit; then continue or abort | Get out of a merge where you read the changes | Sees what an agent or a terminal started too. Never says “ours”: a rebase turns that round. What you edit is saved in the file at once |
+| Let the agent solve it | Puts a request with the branches and files in the message box | Hand over the dull ones | You send it, and you continue: the agent only stages |
 
 ## The app
 
@@ -124,6 +128,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Pull requests (⌘⇧P) | Those that wait for your review, yours, and those assigned to you, with their checks | Start the day's reviews from the keyboard | Only what concerns you, only this repo |
 | Keeps itself up to date | Asks GitHub every 30 seconds while checks run, else every 2 minutes, and when you come back to the window | No reload button to hammer | Only while you look at it, and less often when GitHub fails |
 | Review in a new chat | From the list (⌘Enter) or the panel: a chat in a worktree at the pull request's latest commit, with the pull request next to it and a review request in the message box | Start a review with one key | You send it. A worktree that has the branch already is used again, and brought up to date unless it has work of its own. Works for forks too, but then no ignored files are copied, and neither the setup command nor git hooks run: that code is somebody else's |
+| Title and description by an agent | A button in the form for a new pull request, also in ⌘K | A useful description without the typing | Follows the repo’s template and the branch’s commits, as commit messages do. Never opens the pull request |
 
 ## Terminal
 

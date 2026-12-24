@@ -1,0 +1,120 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, type Hearthside, test } from './harness.ts'
+
+const PRICES = ['export const milk = 1', 'export const bread = 2', '', '', '', 'export const eggs = 3', '']
+const prices = (changes: Readonly<Record<number, string>> = {}) =>
+  PRICES.map((line, index) => changes[index] ?? line).join('\n')
+const read = (hearthside: Hearthside, path: string) => readFileSync(join(hearthside.project, path), 'utf8')
+
+/** The branch `basket`, and work of somebody else on `main` that is only on the server and disagrees with it. */
+const disagree = (hearthside: Hearthside) => {
+  const { home } = hearthside
+  const git = (...args: ReadonlyArray<string>) => hearthside.git('-c', 'user.name=T', '-c', 'user.email=t@e', ...args)
+  hearthside.write('src/prices.ts', prices())
+  hearthside.write('old.txt', 'old\n')
+  git('add', '.')
+  git('commit', '-qm', 'Prices')
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', join(home, 'server.git')])
+  git('remote', 'add', 'origin', join(home, 'server.git'))
+  git('push', '-q', 'origin', 'main')
+  hearthside.write('src/prices.ts', prices({ 0: 'export const milk = 10', 5: 'export const eggs = 30' }))
+  rmSync(join(hearthside.project, 'old.txt'))
+  git('commit', '-qam', 'Raise the prices')
+  git('push', '-q', 'origin', 'main')
+  git('checkout', '-qb', 'basket', 'HEAD~1')
+  hearthside.write('src/prices.ts', prices({ 0: 'export const milk = 1.5', 5: 'export const eggs = 3.5' }))
+  hearthside.write('old.txt', 'older\n')
+  git('commit', '-qam', 'Cents')
+}
+
+test('update the branch, solve what disagrees and go on', async ({ hearthside }) => {
+  const { page } = hearthside
+  disagree(hearthside)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(panel).toContainText('1 behind origin/main')
+  await panel.getByRole('button', { name: 'Update', exact: true }).click()
+  await expect(panel).toContainText('Merging origin/main into basket')
+  await expect(panel.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  const conflicts = panel.getByRole('region', { name: 'Conflicts', exact: true })
+  await expect(conflicts.getByRole('listitem')).toHaveCount(2)
+
+  await conflicts.getByRole('button', { name: 'prices.ts', exact: false }).first().click()
+  const view = panel.getByRole('region', { name: 'Conflicts in src/prices.ts' })
+  await expect(view.getByRole('status')).toHaveText('2 conflicts')
+  await expect(view.locator('.cm-side-current').first()).toContainText('basket')
+  await expect(view.locator('.cm-side-incoming').first()).toContainText('origin/main')
+  await view.locator('.cm-side-incoming').first().getByRole('button', { name: 'Take' }).click()
+  await expect(view.getByRole('status')).toHaveText('1 conflict')
+  // It is in the file at once, and so never lost.
+  await expect.poll(() => read(hearthside, 'src/prices.ts')).toMatch(/^export const milk = 10\n/)
+  await view.getByRole('button', { name: 'Take both' }).click()
+  await expect(view.getByRole('status')).toHaveText('No conflicts left')
+  await page.keyboard.press('Meta+z')
+  await expect(view.getByRole('status')).toHaveText('1 conflict')
+  await page.keyboard.press('Meta+Shift+z')
+  await view.getByText('eggs = 3.5').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' // each')
+  await view.getByRole('button', { name: 'Mark as solved' }).click()
+
+  // On to the next one, which has only one side.
+  await expect(panel.getByRole('region', { name: 'Conflicts in old.txt' })).toContainText(
+    'Deleted in origin/main, changed in basket',
+  )
+  await panel.getByRole('button', { name: 'Keep the file' }).click()
+  expect(read(hearthside, 'src/prices.ts')).toBe(
+    prices({ 0: 'export const milk = 10', 5: 'export const eggs = 3.5 // each\nexport const eggs = 30' }),
+  )
+  await expect(panel.getByRole('button', { name: 'Continue' })).toBeEnabled()
+  await panel.getByRole('button', { name: 'Continue' }).click()
+  await expect(panel.getByRole('region', { name: 'In progress' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Commit', exact: true })).toBeVisible()
+  expect(hearthside.git('log', '-1', '--format=%s')).toBe("Merge remote-tracking branch 'origin/main' into basket")
+  expect(read(hearthside, 'old.txt')).toBe('older\n')
+})
+
+test('a rebase from elsewhere is seen, handed to the agent and taken back', async ({ hearthside }) => {
+  const { page } = hearthside
+  disagree(hearthside)
+  const before = hearthside.git('rev-parse', 'basket')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  // The way is remembered.
+  await panel.getByText('Rebase', { exact: true }).click()
+  await expect(panel.getByRole('radio', { name: 'Rebase' })).toBeChecked()
+  hearthside.write('README.md', 'changed')
+  await panel.getByRole('button', { name: 'Update', exact: true }).click()
+  await expect(panel.getByRole('region', { name: 'Git' })).toContainText('Commit or stash your changes first.')
+  hearthside.git('checkout', '-q', 'README.md')
+
+  expect(() => hearthside.git('rebase', 'origin/main')).toThrow()
+  await expect(panel).toContainText('Rebasing basket onto origin/main 1 of 1')
+  await panel.getByRole('button', { name: 'prices.ts', exact: false }).first().click()
+  const view = panel.getByRole('region', { name: 'Conflicts in src/prices.ts' })
+  // What git calls ours is the base here.
+  await expect(view.locator('.cm-side-current').first()).toContainText('origin/main')
+  // An agent goes on with the same file.
+  writeFileSync(join(hearthside.project, 'src/prices.ts'), read(hearthside, 'src/prices.ts').replace('1.5', '1.7'))
+  await expect(view).toContainText('milk = 1.7')
+  await view.getByRole('button', { name: 'basket', exact: true }).click()
+  await expect(view.getByRole('status')).toHaveText('No conflicts left')
+  await view.getByRole('button', { name: 'Back to the changes' }).click()
+  await expect.poll(() => read(hearthside, 'src/prices.ts')).toContain('milk = 1.7\n')
+
+  await panel.getByRole('button', { name: 'Let the agent solve it' }).click()
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(
+    /^Rebasing basket onto origin\/main.*- old\.txt/s,
+  )
+  await hearthside.answer(1)
+  await panel.getByRole('button', { name: 'Abort…' }).click()
+  await expect(panel).toContainText('Rebasing')
+  await hearthside.answer(0)
+  await panel.getByRole('button', { name: 'Abort…' }).click()
+  await expect(panel.getByRole('region', { name: 'In progress' })).toHaveCount(0)
+  expect(hearthside.git('rev-parse', 'HEAD')).toBe(before)
+  await expect(panel).toContainText('1 behind origin/main')
+  await expect(panel.getByRole('radio', { name: 'Rebase' })).toBeChecked()
+})

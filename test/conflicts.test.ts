@@ -1,0 +1,261 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assert, describe, it } from '@effect/vitest'
+import { Cause, Effect, Exit, Layer, type Scope, Stream } from 'effect'
+import { Desktop } from '../src/backend/Desktop.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import { runAction } from '../src/backend/git/actions.ts'
+import { readChanges } from '../src/backend/git/changes.ts'
+import { readConflict, saveConflict } from '../src/backend/git/conflicts.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import type { GitAction, Repository } from '../src/shared/rpc/git.ts'
+
+const trashed: Array<string> = []
+const Tools = Layer.mergeAll(
+  // An editor would wait for ever.
+  Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => ({ ...process.env, GIT_EDITOR: 'false' }) as Env))),
+  Layer.succeed(Desktop, {
+    trash: (path) =>
+      Effect.sync(() => {
+        trashed.push(readFileSync(path, 'utf8'))
+        rmSync(path)
+      }),
+    reveal: () => Effect.void,
+  }),
+)
+
+/** A clone on `main`, whose server has a commit that it hasn't fetched, and a branch `feature` that differs. */
+const setup = Effect.gen(function* () {
+  const folder = yield* Effect.acquireRelease(
+    Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'conflicts-')))),
+    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+  )
+  const root = join(folder, 'shop')
+  const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+  /** For what stops halfway. */
+  const tryTo = (...args: ReadonlyArray<string>) => {
+    try {
+      execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+    } catch {}
+  }
+  const write = (path: string, content: string) => writeFileSync(join(root, path), content)
+  const text = (path: string) => readFileSync(join(root, path), 'utf8')
+  const commit = (message: string, files: Readonly<Record<string, string | null>>) => {
+    for (const [path, content] of Object.entries(files))
+      content === null ? rmSync(join(root, path)) : write(path, content)
+    git('add', '-A')
+    git('commit', '-qm', message)
+    return git('rev-parse', 'HEAD')
+  }
+  execFileSync('git', ['init', '-qb', 'main', root])
+  git('config', 'user.name', 'T')
+  git('config', 'user.email', 't@e')
+  commit('First', { 'a.txt': 'one\ntwo\nthree\n', 'gone.txt': 'x\n', 'picture.bin': 'a\0b', 'other.txt': 'o\n' })
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', join(folder, 'server.git')])
+  git('remote', 'add', 'origin', join(folder, 'server.git'))
+  git('push', '-q', 'origin', 'main')
+  git('checkout', '-qb', 'feature')
+  const read = Effect.gen(function* () {
+    const changes = yield* readChanges(root, 'origin/main', 'uncommitted')
+    assert(changes._tag === 'Repository')
+    return changes as Repository
+  })
+  const run = (action: GitAction) => Stream.runDrain(runAction(root, action))
+  const refusal = (action: GitAction) =>
+    Effect.map(Effect.exit(run(action)), (exit) => {
+      assert(Exit.isFailure(exit))
+      return Cause.prettyErrors(exit.cause)[0]?.message ?? ''
+    })
+  /** Somebody else's work on `main`, only on the server. */
+  const theirs = (files: Readonly<Record<string, string | null>>) => {
+    git('checkout', '-q', '--detach', 'origin/main')
+    const made = commit('Theirs', files)
+    git('push', '-q', 'origin', 'HEAD:main')
+    git('update-ref', 'refs/remotes/origin/main', `${made}^`)
+    git('checkout', '-q', 'feature')
+  }
+  return { folder, root, git, tryTo, write, text, commit, read, run, refusal, theirs }
+})
+const test = (
+  name: string,
+  body: (repo: Effect.Success<typeof setup>) => Effect.Effect<void, unknown, Exec | Desktop | Scope.Scope>,
+) => it.live(name, () => setup.pipe(Effect.flatMap(body), Effect.scoped, Effect.provide(Tools)), 30_000)
+
+describe('updating a branch', () => {
+  test('fetches and merges, or rebases', ({ commit, git, read, run, text, theirs }) =>
+    Effect.gen(function* () {
+      commit('Mine', { 'other.txt': 'mine\n' })
+      theirs({ 'a.txt': 'ONE\ntwo\nthree\n' })
+      assert.strictEqual((yield* read).base?.behind, 0)
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'merge' })
+      assert.strictEqual(text('a.txt'), 'ONE\ntwo\nthree\n')
+      assert.strictEqual(git('rev-list', '--count', '--merges', 'HEAD'), '1')
+      assert.strictEqual(git('log', '-1', '--format=%s'), "Merge remote-tracking branch 'origin/main' into feature")
+      assert.strictEqual((yield* read).stopped, null)
+
+      theirs({ 'gone.txt': 'y\n' })
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      assert.strictEqual(git('rev-list', '--count', '--merges', 'HEAD'), '0')
+      assert.deepStrictEqual((yield* read).base, { from: 'origin/main', ahead: 1, behind: 0 })
+    }))
+
+  test('is refused with changes, without a branch and for what is no branch', ({ git, refusal, theirs, write }) =>
+    Effect.gen(function* () {
+      const update = (base = 'origin/main') => refusal({ _tag: 'Update', base, how: 'merge' })
+      theirs({ 'a.txt': 'x\n' })
+      write('other.txt', 'changed\n')
+      assert.include(yield* update(), 'Commit or stash')
+      git('checkout', '-q', '.')
+      for (const base of ['--upload-pack=touch x', 'origin/nope', '../main'])
+        assert.include(yield* update(base), 'no branch')
+      git('checkout', '-q', '--detach')
+      assert.include(yield* update(), 'branch first')
+    }))
+
+  test('stops at conflicts without failing, and continues', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, read, refusal, root, run, text, theirs } = repo
+      commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+      theirs({ 'a.txt': 'one\ntheirs\nthree\n' })
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'merge' })
+      const none = { commit: null, step: null }
+      assert.deepStrictEqual((yield* read).stopped, {
+        ...{ kind: 'merge', current: 'feature', incoming: 'origin/main' },
+        ...none,
+      })
+      assert.include(yield* refusal({ _tag: 'Continue' }), 'a.txt')
+      assert.include(yield* refusal({ _tag: 'Update', base: 'origin/main', how: 'merge' }), 'going on')
+      const conflict = yield* readConflict(root, 'a.txt')
+      assert(conflict._tag === 'Text')
+      assert.match(conflict.text, /^one\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> /)
+      const saved = yield* saveConflict(root, 'a.txt', 'one\nboth\nthree\n', conflict.version)
+      assert.strictEqual(saved._tag, 'Saved')
+      // Not on top of what somebody else made of it.
+      const late = yield* saveConflict(root, 'a.txt', 'late\n', conflict.version)
+      assert.strictEqual(late._tag, 'Changed')
+      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+      assert.deepStrictEqual(yield* readConflict(root, 'a.txt'), { _tag: 'Solved' })
+      assert.include((yield* Effect.flip(saveConflict(root, 'a.txt', '', conflict.version))).message, 'no conflict')
+      assert.strictEqual((yield* read).stopped?.kind, 'merge')
+      yield* run({ _tag: 'Continue' })
+      assert.strictEqual((yield* read).stopped, null)
+      assert.strictEqual(text('a.txt'), 'one\nboth\nthree\n')
+      assert.strictEqual(git('rev-list', '--count', '--merges', 'HEAD'), '1')
+      assert.include(yield* refusal({ _tag: 'Continue' }), 'nothing to continue')
+    }))
+
+  test('says in a rebase whose side is whose, commit by commit, and goes back', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, read, run, text, theirs, write } = repo
+      commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+      const last = commit('Mine too', { 'a.txt': 'one\nmine too\nthree\n' })
+      theirs({ 'a.txt': 'one\ntheirs\nthree\n' })
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      const { branch, stopped } = yield* read
+      assert.strictEqual(branch, null)
+      assert.deepInclude(stopped, { kind: 'rebase', current: 'origin/main', incoming: 'feature' })
+      assert.deepStrictEqual([stopped?.step, stopped?.commit?.subject], [{ at: 1, of: 2 }, 'Mine'])
+      write('a.txt', 'one\nsolved\nthree\n')
+      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+      yield* run({ _tag: 'Continue' })
+      assert.deepStrictEqual((yield* read).stopped?.step, { at: 2, of: 2 })
+      yield* run({ _tag: 'Abort' })
+      assert.strictEqual((yield* read).stopped, null)
+      assert.strictEqual(git('rev-parse', 'feature'), last)
+      assert.strictEqual(text('a.txt'), 'one\nmine too\nthree\n')
+    }))
+})
+
+describe('what stopped halfway', () => {
+  test('is seen in a cherry-pick, a revert and a stash, also in another worktree', (repo) =>
+    Effect.gen(function* () {
+      const { commit, folder, git, read, root, run, tryTo, write } = repo
+      const mine = commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+      commit('Again', { 'a.txt': 'one\nagain\nthree\n' })
+      tryTo('revert', '--no-edit', mine)
+      const name = mine.slice(0, 7)
+      assert.deepInclude((yield* read).stopped, { kind: 'revert', current: 'feature', incoming: `Before ${name}` })
+      yield* run({ _tag: 'Abort' })
+
+      git('checkout', '-qb', 'third', 'main')
+      commit('Third', { 'a.txt': 'one\nthird\nthree\n' })
+      tryTo('cherry-pick', mine)
+      assert.deepInclude((yield* read).stopped, {
+        kind: 'cherryPick',
+        incoming: name,
+        commit: { name, subject: 'Mine' },
+      })
+      // Solved as it was: then there is nothing to commit.
+      write('a.txt', 'one\nthird\nthree\n')
+      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+      yield* run({ _tag: 'Continue' })
+      assert.strictEqual((yield* read).stopped, null)
+
+      write('a.txt', 'one\nput away\nthree\n')
+      git('stash', '-q')
+      commit('Fourth', { 'a.txt': 'one\nfourth\nthree\n' })
+      tryTo('stash', 'pop')
+      assert.deepInclude((yield* read).stopped, { kind: 'apply', current: 'third' })
+      assert.strictEqual(git('stash', 'list').split('\n').length, 1)
+      git('checkout', '-q', '-f', 'HEAD')
+
+      git('worktree', 'add', '-q', join(folder, 'tree'), '-b', 'fourth', 'feature')
+      try {
+        execFileSync('git', ['merge', '-q', 'third'], { cwd: join(folder, 'tree'), stdio: 'ignore' })
+      } catch {}
+      const there = yield* readChanges(join(folder, 'tree'), null, 'uncommitted')
+      assert(there._tag === 'Repository')
+      assert.deepInclude(there.stopped, { kind: 'merge', current: 'fourth', incoming: 'third' })
+      assert.strictEqual((yield* readChanges(root, null, 'uncommitted'))._tag, 'Repository')
+      assert.strictEqual((yield* read).stopped, null)
+    }))
+})
+
+describe('a side of a file', () => {
+  test('is taken when the other deleted it or git can’t merge it', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, read, refusal, root, run, text, theirs, tryTo, write } = repo
+      commit('Mine', { 'gone.txt': 'changed\n', 'picture.bin': 'mine\0', 'other.txt': null })
+      theirs({ 'gone.txt': null, 'picture.bin': 'theirs\0', 'other.txt': 'theirs\n' })
+      git('fetch', '-q')
+      const merge = Effect.sync(() => {
+        tryTo('merge', '--abort')
+        tryTo('merge', 'origin/main')
+      })
+      yield* merge
+      const sides = (current: boolean, incoming: boolean) => ({ _tag: 'Sides' as const, current, incoming })
+      assert.deepStrictEqual(yield* readConflict(root, 'gone.txt'), sides(true, false))
+      assert.deepStrictEqual(yield* readConflict(root, 'other.txt'), sides(false, true))
+      assert.deepStrictEqual(yield* readConflict(root, 'picture.bin'), sides(true, true))
+      trashed.length = 0
+      yield* run({ _tag: 'TakeSide', path: 'gone.txt', side: 'incoming' })
+      yield* run({ _tag: 'TakeSide', path: 'other.txt', side: 'incoming' })
+      yield* run({ _tag: 'TakeSide', path: 'picture.bin', side: 'incoming' })
+      assert.isFalse(existsSync(join(root, 'gone.txt')))
+      assert.deepStrictEqual([text('other.txt'), text('picture.bin')], ['theirs\n', 'theirs\0'])
+      assert.deepStrictEqual(trashed, [])
+      assert.isFalse((yield* read).groups.some(({ files }) => files.some(({ status }) => status === 'conflicted')))
+      assert.include(yield* refusal({ _tag: 'TakeSide', path: 'gone.txt', side: 'incoming' }), 'no conflict')
+
+      yield* merge
+      yield* run({ _tag: 'TakeSide', path: 'gone.txt', side: 'current' })
+      yield* run({ _tag: 'TakeSide', path: 'picture.bin', side: 'current' })
+      write('other.txt', 'by hand\n')
+      yield* run({ _tag: 'TakeSide', path: 'other.txt', side: 'current' })
+      assert.deepStrictEqual([text('gone.txt'), text('picture.bin')], ['changed\n', 'mine\0'])
+      assert.isFalse(existsSync(join(root, 'other.txt')))
+      assert.deepStrictEqual(trashed, ['by hand\n'])
+      yield* run({ _tag: 'Continue' })
+      assert.strictEqual((yield* read).stopped, null)
+    }))
+
+  test('never comes from outside the repo', ({ refusal, root }) =>
+    Effect.gen(function* () {
+      for (const path of ['../server.git/config', '.git/config']) {
+        assert.include((yield* Effect.flip(readConflict(root, path))).message, 'not a file of this repository')
+        assert.isNotEmpty(yield* refusal({ _tag: 'TakeSide', path, side: 'current' }))
+      }
+    }))
+})
