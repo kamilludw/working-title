@@ -58,9 +58,8 @@ export const PanelButtons = () => {
 export const Panel = ({ place }: { readonly place: Place }) => {
   const [panel, setPanel] = useAtom(panelAtom)
   const [wide, setWide] = useAtom(wideAtom)
-  const shown = panel === null ? undefined : PANELS[panel]
-  if (!shown) return null
-  const { name, View } = shown
+  if (panel === null) return null
+  const { name, View } = PANELS[panel]
   return (
     <aside
       data-area

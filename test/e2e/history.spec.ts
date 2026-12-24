@@ -252,3 +252,13 @@ test('blame that is turned off in one tab is off in the others', async ({ hearth
   await toggle.click()
   await expect(blamed).toBeVisible()
 })
+
+test('show the chat although the panel that was open no longer exists', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.evaluate(() => {
+    localStorage.setItem('panel', '"preview"')
+    localStorage.setItem('panel-wide', 'true')
+  })
+  await page.reload()
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
+})

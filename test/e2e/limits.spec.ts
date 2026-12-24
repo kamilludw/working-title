@@ -123,6 +123,7 @@ test('show what takes the space in the context', async ({ hearthside }) => {
   await expect(hearthside.transcript()).toContainText(/Echo: .*hello again/s)
   await open()
   await expect(parts).toContainText('Instructions, tools and thinking')
+  await expect(parts).toContainText('Conversation before it took over')
   await expect(page.getByText('Estimated from the chat')).toBeVisible()
 })
 

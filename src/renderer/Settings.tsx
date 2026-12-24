@@ -345,8 +345,10 @@ const LocalModels = () => {
 }
 
 const ACCOUNTS: Record<HostedProvider, string> = {
-  codex: 'The logins that Codex runs with here, and how much of their plans is used.',
-  claude: 'The logins that Claude runs with here, and how much of their plans is used.',
+  codex:
+    'The logins that Codex runs with here, and how much of their plans is used. The first is the one of Codex on this Mac, so you change it there.',
+  claude:
+    'The logins that Claude runs with here, and how much of their plans is used. The first is the one of Claude on this Mac, so you change it there.',
 }
 
 const Accounts = (props: {
@@ -387,12 +389,10 @@ const Accounts = (props: {
           Add account
         </button>
       )}
-      {accounts.length < 2 && (
-        <About>
-          A second login, say for work. You choose between them where you choose the model of a chat. Its usage and
-          settings are its own.
-        </About>
-      )}
+      <About>
+        {accounts.length < 2 && 'A second login, say for work, with its own usage and settings. '}
+        You choose between two accounts where you choose the model of a chat.
+      </About>
     </>
   )
 }
@@ -412,8 +412,8 @@ const Permissions = (props: {
       <p className="pb-2 text-muted">What agents may do without asking, in every chat. Counts from the next message.</p>
       <Switch label="Memory" checked={props.grants.includes('memory')} disabled={saving} onChange={set} />
       <About>
-        Agents may write down what they learn about a project, for all later chats, without asking you each time. They
-        keep asking for everything else, as far as the chat’s own permission says.
+        Agents may write down what they learn about a project, for all later chats, without asking you each time. When
+        this is off they ask first, except with Full access, and Codex also with Edit files.
       </About>
     </>
   )
@@ -446,7 +446,7 @@ export const Settings = (props: {
           ) : section === 'templates' ? (
             <>
               <p className="pb-2 text-muted">
-                Messages that you send often. Type / in a message to choose one: it fills the box, and you send it.{' '}
+                Messages that you send often. Start a message with / to choose one: it fills the box, and you send it.{' '}
                 {'{{ticket}}'}, {'{{branch}}'}, {'{{selection}}'} and {'{{clipboard}}'} are filled in. These are for
                 every project; a project’s page has its own.
               </p>

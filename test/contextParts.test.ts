@@ -4,7 +4,7 @@ import { partsOf } from '../src/backend/claude/contextParts.ts'
 import { estimateParts } from '../src/renderer/contextParts.ts'
 import { modelLists } from '../src/renderer/modelLists.ts'
 import { type Account, AccountId, type Item, type ItemContent, ItemId } from '../src/shared/domain.ts'
-import { SUMMARISED } from '../src/shared/transcript.ts'
+import { SUMMARISED, TAKES_OVER } from '../src/shared/transcript.ts'
 
 const row = (id: string, tokens: number, kind = 'used') => ({ id, name: id, tokens, kind })
 
@@ -93,6 +93,23 @@ describe('what probably fills the context of Codex', () => {
       { _tag: 'Command', command: '', output: text(25_000) },
     )
     expect(estimateParts(chat, 12_000).map(({ tokens }) => tokens)).toEqual([10_000, 2_000])
+  })
+
+  it('counts what another agent did before only as far as it was told', () => {
+    const chat = items(
+      { _tag: 'UserMessage', text: text(200) },
+      { _tag: 'Notice', text: SUMMARISED.claude },
+      { _tag: 'Command', command: text(100), output: text(9_000) },
+      { _tag: 'UserMessage', text: text(50) },
+      { _tag: 'Notice', text: `Codex ${TAKES_OVER}` },
+      { _tag: 'AgentMessage', text: text(10) },
+    )
+    expect(estimateParts(chat, 5_000).map(({ name, tokens }) => [name, tokens])).toEqual([
+      ['Instructions, tools and thinking', 4_640],
+      ['Conversation before it took over', 300],
+      ['Your messages', 50],
+      ['Its replies', 10],
+    ])
   })
 
   it('never adds up to more than there is', () => {

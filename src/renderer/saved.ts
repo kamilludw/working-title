@@ -9,9 +9,12 @@ const read = <A>(key: string, otherwise: A): A => {
   }
 }
 /** State of the window that is still there after a restart. */
-export const saved = <A>(key: string, otherwise: A) =>
+export const saved = <A>(key: string, otherwise: A, isKnown: (value: A) => boolean = () => true) =>
   Atom.writable(
-    () => read(key, otherwise),
+    () => {
+      const value = read(key, otherwise)
+      return isKnown(value) ? value : otherwise
+    },
     (context, value: A) => {
       context.setSelf(value)
       if (value === otherwise) return localStorage.removeItem(key)

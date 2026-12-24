@@ -127,13 +127,15 @@ export const AgentPicker = ({
         />
       )}
       {speeds.length > 2 && (
-        <Segments
-          label="Speed"
-          options={speeds}
-          value={shown.speed}
-          disabled={disabled}
-          onChange={(speed) => set({ speed })}
-        />
+        <span title="How fast it answers. Faster uses more of your plan.">
+          <Segments
+            label="Speed"
+            options={speeds}
+            value={shown.speed}
+            disabled={disabled}
+            onChange={(speed) => set({ speed })}
+          />
+        </span>
       )}
       {ultracode && (
         <Switch

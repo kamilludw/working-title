@@ -107,6 +107,13 @@ export const openSession = Effect.fnUntraced(function* (
 
   /** Claude tells this from what it has at hand, without a request to its service. */
   let context: ContextUse | null = null
+  let parts: ContextUse['parts']
+  /** Keeps the last known ones until Claude tells the new, or the list would go away and come back at every step. */
+  const withParts = (event: ProviderEvent): ProviderEvent => {
+    if (event._tag !== 'ContextUsed') return event
+    if (event.context === null) parts = undefined
+    return event.context && parts ? { ...event, context: { ...event.context, parts } } : event
+  }
   const tellParts = (asked: ContextUse) =>
     Effect.tryPromise(() => claude.getContextUsage({ detail: 'summary' })).pipe(
       Effect.timeout('5 seconds'),
@@ -114,8 +121,8 @@ export const openSession = Effect.fnUntraced(function* (
         Effect.sync(() => {
           // Cleared or used further meanwhile.
           if (context !== asked) return
-          const { size } = asked
-          emit([{ _tag: 'ContextUsed', context: { used: usage.totalTokens, size, parts: partsOf(usage) } }])
+          parts = partsOf(usage)
+          emit([{ _tag: 'ContextUsed', context: { used: usage.totalTokens, size: asked.size, parts } }])
         }),
       ),
       Effect.ignore,
@@ -124,7 +131,7 @@ export const openSession = Effect.fnUntraced(function* (
   yield* Stream.fromAsyncIterable(claude, failed).pipe(
     Stream.runForEach((message) =>
       Effect.gen(function* () {
-        const received = conversation.receive(message)
+        const received = conversation.receive(message).map(withParts)
         hasTimer ||= received.some(setsTimer)
         emit(received)
         const told = received.findLast((event) => event._tag === 'ContextUsed')

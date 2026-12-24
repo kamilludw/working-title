@@ -171,14 +171,19 @@ export const translateNotification = (method: string, params: unknown): Provider
       })
     case 'item/started':
     case 'item/completed':
-      return when(ItemEvent, params, ({ item, turnId }) => ({
-        _tag: 'ItemUpdated',
-        item: {
-          id: itemId(turnId, item.id),
-          status: method === 'item/started' ? 'running' : 'status' in item ? statusOf(item.status) : 'completed',
-          content: contentOf(item),
-        },
-      }))
+      return when(ItemEvent, params, ({ item, turnId }) => {
+        const isStarted = method === 'item/started'
+        // It says that it is done, and the user may still stop it.
+        if (isStarted && item.type === 'contextCompaction') return null
+        return {
+          _tag: 'ItemUpdated',
+          item: {
+            id: itemId(turnId, item.id),
+            status: isStarted ? 'running' : 'status' in item ? statusOf(item.status) : 'completed',
+            content: contentOf(item),
+          },
+        }
+      })
     case 'item/agentMessage/delta':
     case 'item/plan/delta':
     case 'item/reasoning/summaryTextDelta':

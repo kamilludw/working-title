@@ -374,7 +374,7 @@ describe('Claude edge cases', () => {
       ])
       say(says({ type: 'message_delta', usage: { output_tokens: 1 } }), { type: 'conversation_reset', session_id: 's' })
       yield* settle
-      assert.deepStrictEqual(contexts().slice(2), [{ used: 12, size: 200 }, null])
+      assert.deepStrictEqual(contexts().slice(2), [{ used: 12, size: 200, parts: [] }, null])
     }),
   )
 

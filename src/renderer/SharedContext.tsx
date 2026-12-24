@@ -156,6 +156,12 @@ const ServerForm = (props: { readonly onAdded: () => void; readonly onClose: () 
       <button type="button" className="px-1 text-muted hover:text-text" onClick={close}>
         Cancel
       </button>
+      <div className="basis-full">
+        <About>
+          The command that starts it, or its web address. If it needs a secret, give the name of the variable that your
+          shell sets, such as GITHUB_TOKEN, never the secret itself. A web address takes one, sent as a bearer token.
+        </About>
+      </div>
     </form>
   )
 }
@@ -238,7 +244,7 @@ export const SharedContext = () => (
   <>
     <Block
       title="Instructions"
-      about="What every agent is told at the start of every chat, in every project: how you like to work, for example. What only matters to one project belongs in its own AGENTS.md. In ~/.agents/AGENTS.md."
+      about="What every agent is told at the start of every chat, in every project, such as how you like to work. Kept in ~/.agents/AGENTS.md. What only matters to one project belongs in an AGENTS.md in that project’s folder."
     >
       <DocEditor doc={INSTRUCTIONS} label="Instructions" placeholder="For every agent, in every project" />
     </Block>
@@ -250,10 +256,13 @@ export const SharedContext = () => (
     </Block>
     <Block
       title="Skills"
-      about="Ways of working that agents look up when they need them, and that you start with / in a message. In ~/.agents/skills."
+      about="Ways of working that agents look up when they need them, or that you choose by starting a message with /. Kept in ~/.agents/skills."
     >
       <Skills />
     </Block>
-    <p className="text-muted">Chats that are open get this when the app starts again.</p>
+    <p className="text-muted">
+      New chats get changes at once. Open ones get them after half an hour without work, or when the app starts again.
+      Only Codex chats keep the instructions that they began with.
+    </p>
   </>
 )

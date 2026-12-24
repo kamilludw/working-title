@@ -6,12 +6,13 @@ import { saved } from './saved.ts'
 
 export { saved }
 
-export type PanelId = 'changes' | 'files' | 'pullRequest'
+const PANEL_IDS = ['changes', 'files', 'pullRequest'] as const
+export type PanelId = (typeof PANEL_IDS)[number]
 
 /** The thread or project that fills the window. It may have been deleted. */
 export const openedAtom = saved<ThreadId | ProjectId | null>('opened', null)
 /** What is next to it. */
-export const panelAtom = saved<PanelId | null>('panel', null)
+export const panelAtom = saved<PanelId | null>('panel', null, (id) => id === null || PANEL_IDS.includes(id))
 /** Whether the panel hides the thread. */
 export const wideAtom = saved('panel-wide', false)
 export const terminalAtom = saved('terminal', false)

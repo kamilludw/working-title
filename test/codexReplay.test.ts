@@ -676,6 +676,9 @@ describe('Codex edge cases', () => {
       yield* session.sendTurn('go on', UNSET, [])
       yield* push(started)
       const item = { type: 'contextCompaction', id: 'c' }
+      yield* push({ method: 'item/started', params: { threadId: 't', turnId: '1', item } })
+      yield* settle
+      assert.isFalse(events.some((event) => event._tag === 'ItemUpdated'))
       yield* push({ method: 'item/completed', params: { threadId: 't', turnId: '1', item } })
       yield* settle
       const items = events.flatMap((event) => (event._tag === 'ItemUpdated' ? [event.item] : []))

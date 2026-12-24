@@ -93,14 +93,21 @@ export const ProjectView = (props: {
           <Group>
             <Row
               name="Directory"
-              about="Where the project is on this Mac. It can’t be changed; deleting the project here leaves the folder alone."
+              about={
+                project.id === SCRATCH
+                  ? 'Where chats without a project work. It is part of the app, so it can’t be changed or deleted.'
+                  : 'Where the project is on this Mac. It can’t be changed. Deleting the project here leaves the folder alone.'
+              }
             >
               <span className="flex items-center gap-2">
                 <span className="min-w-0">{project.path}</span>
                 <IconButton icon="folder" label="Open the folder" onClick={props.onOpenFolder} />
               </span>
             </Row>
-            <Row name="Agents" about="Who can work here, with the model that a new chat gets if you choose none.">
+            <Row
+              name="Agents"
+              about="Who can work here, with the default model of each. A new chat starts with the agent and model of your latest one."
+            >
               <ul className="space-y-1">
                 {usable(accounts, catalogs, threads.find(({ provider }) => provider === 'local')?.account)
                   .toSorted((a, b) => a.provider.localeCompare(b.provider))
@@ -127,7 +134,7 @@ export const ProjectView = (props: {
                 </Row>
                 <Row
                   name="Skills"
-                  about="Ways of working that agents can look up here. Type / in a message to start one."
+                  about="Ways of working that agents can look up here. Start a message with / to choose one."
                 >
                   {list(context.value.skills)}
                 </Row>
@@ -180,7 +187,7 @@ export const ProjectView = (props: {
           <Group name="Chats">
             <Row
               name="Templates"
-              about="Messages that you send often in this project. Type / in a message to choose one."
+              about="Messages that you send often in this project. Start a message with / to choose one."
             >
               <Templates projectId={project.id} />
             </Row>
@@ -199,7 +206,7 @@ export const ProjectView = (props: {
             {project.id !== SCRATCH && (
               <Row
                 name="Tickets"
-                about="Where your tickets are, with {{TICKET}} for the key. Then keys such as ABC-12 in titles, branches and messages become links."
+                about="Where your tickets are, with {{TICKET}} for the key. Then keys such as ABC-12 become links in what agents write, and next to chats and pull requests."
               >
                 <TicketAddress projectId={project.id} />
               </Row>
@@ -219,10 +226,16 @@ export const ProjectView = (props: {
               >
                 <WorktreeList project={project} threads={threads} />
               </Row>
-              <Row name="Branches" about="How the branch is named when you start from a ticket.">
+              <Row
+                name="Branches"
+                about="How the branch is named when you start from a ticket. {{TICKET}} is its key, {{ticket}} the key in small letters, and {{slug}} a few words of what it is about, such as fix-login."
+              >
                 <BranchPattern projectId={project.id} />
               </Row>
-              <Row name="Setup" about="Runs once in every new worktree, so that it is ready to work in.">
+              <Row
+                name="Setup"
+                about="Runs once in every worktree that Hearthside makes, so that it is ready to work in. Not for code from a fork."
+              >
                 <SetupCommand projectId={project.id} />
               </Row>
               <Row

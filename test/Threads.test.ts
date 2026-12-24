@@ -46,6 +46,16 @@ import * as Transcript from '../src/shared/transcript.ts'
 
 const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
 
+const MODEL = {
+  id: 'sol',
+  name: 'Sol',
+  efforts: [],
+  defaultEffort: null,
+  speeds: [],
+  defaultSpeed: 'standard',
+  ultracode: false,
+}
+
 /** A driver the test controls step by step. */
 const setup = Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
@@ -67,7 +77,7 @@ const setup = Effect.gen(function* () {
   const ready = yield* Deferred.make<void, ProviderError>()
   let events = yield* Queue.make<ProviderEvent, ProviderError>()
   /** Whether listing models works. */
-  const listing = { fails: false }
+  const listing = { fails: false, isEmpty: false }
   /** What the agent says about its sign-in, and whether it can sign out. */
   const login = { status: { _tag: 'SignedOut' } as AccountStatus, stuck: false }
   /** Empty for the user's own account. */
@@ -102,7 +112,7 @@ const setup = Effect.gen(function* () {
         calls.push(`${name}${folderOf(home)}models ${cwd === realpathSync(dir)}`)
         return listing.fails
           ? new ProviderError({ message: 'not signed in' })
-          : Effect.succeed({ models: [], defaults: UNSET })
+          : Effect.succeed({ models: listing.isEmpty ? [] : [MODEL], defaults: UNSET })
       }),
     skills: () => Effect.succeed([{ name: `${name}skill`, description: '' }]),
     draft: () => Effect.succeed(''),
@@ -1107,7 +1117,7 @@ describe('Threads', () => {
     }),
   )
 
-  it.live('lists models once per project, but tries again after a failure', () =>
+  it.live('lists models once per project, but tries again after a failure or when there were none', () =>
     Effect.gen(function* () {
       const { calls, dir, launch, listing } = yield* setup
       const { threads } = yield* launch
@@ -1115,9 +1125,12 @@ describe('Threads', () => {
       listing.fails = true
       assert.include((yield* Effect.flip(threads.listModels(id, CODEX))).message, 'not signed in')
       listing.fails = false
+      listing.isEmpty = true
+      yield* threads.listModels(id, CODEX)
+      listing.isEmpty = false
       yield* threads.listModels(id, CODEX)
       yield* threads.listModels(id, CODEX)
-      assert.deepStrictEqual(calls, ['models true', 'models true'])
+      assert.deepStrictEqual(calls, ['models true', 'models true', 'models true'])
     }),
   )
 

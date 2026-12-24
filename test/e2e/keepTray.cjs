@@ -34,7 +34,15 @@ Notification.prototype.close = function () {
 // Nor do the windows, unless somebody wants to look at them.
 if (!process.env.HEARTHSIDE_SHOW_TESTS) {
   app.setActivationPolicy('prohibited')
-  app.dock.show = async () => {}
+  // The app may have no Dock icon then, so this only remembers what was asked for.
+  let docked = true
+  app.dock.show = async () => {
+    docked = true
+  }
+  app.dock.hide = () => {
+    docked = false
+  }
+  app.dock.isVisible = () => docked
   app.on('browser-window-created', (_, window) => {
     window.setOpacity(0)
     window.setIgnoreMouseEvents(true)

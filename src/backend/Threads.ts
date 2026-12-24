@@ -116,7 +116,6 @@ interface Live {
     readonly grants: ReadonlyArray<Grant>
     readonly port: number | null
   } | null
-  /** What the app itself asks the user for the agent. Null when the turn ends first. */
   /** Stop pressed before the provider accepted the turn. */
   stopRequested: boolean
   /** The user stopped the turn, so what is queued waits. */
@@ -695,7 +694,7 @@ export class Threads extends Context.Service<
           if (history !== null)
             yield* addItem(thread, {
               _tag: 'Notice',
-              text: `${accountLabel(account, yield* accounts.all)} takes over. It gets the messages above, but not what commands and tools returned.`,
+              text: `${accountLabel(account, yield* accounts.all)} ${Transcript.TAKES_OVER}`,
             })
           const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
           // Undo is not worth holding up the message for.

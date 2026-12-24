@@ -1,8 +1,5 @@
 import type { Item, ItemContent } from '../shared/domain.ts'
-import { toHandOver } from '../shared/transcript.ts'
-
-/** About 15,000 tokens. */
-const MAX_LENGTH = 60_000
+import { MAX_HANDED_OVER, toHandOver } from '../shared/transcript.ts'
 
 const restoredText = ({ changes, to }: Extract<ItemContent, { _tag: 'FilesRestored' }>) =>
   `The user put the files back as they were before ${to === null ? 'they last did that' : `the message “${to}”`}. Changed by that: ${changes.map(({ path }) => path).join(', ')}`
@@ -76,6 +73,6 @@ export const handOver = (items: ReadonlyArray<Item>) => {
   const earlier = toHandOver(items.slice(0, -1))
   if (earlier.length === 0) return null
   const text = earlier.map(lineFor).filter(Boolean).join('\n\n')
-  const kept = text.length <= MAX_LENGTH ? text : `[…]\n${text.slice(-MAX_LENGTH).toWellFormed()}`
+  const kept = text.length <= MAX_HANDED_OVER ? text : `[…]\n${text.slice(-MAX_HANDED_OVER).toWellFormed()}`
   return `<earlier_conversation>\nAnother agent worked on this until now. For context:\n\n${kept}\n</earlier_conversation>`
 }

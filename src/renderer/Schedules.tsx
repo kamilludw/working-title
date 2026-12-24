@@ -4,6 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, useState } from 'react'
 import { type Account, accountLabel, type ProjectId } from '../shared/domain.ts'
 import { nextRun, type Schedule, type When } from '../shared/schedule.ts'
+import { About } from './About.tsx'
 import { catalogsAtom, schedulesAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { useEditing, useFormDraft } from './formDraft.ts'
@@ -155,6 +156,11 @@ const ScheduleForm = (props: {
           <option value="edit">Edit files</option>
         </select>
       </div>
+      <About>
+        Starts a new chat with this message. With Ask first it stops and waits for you before it changes anything, with
+        Edit files it goes on by itself. It uses the model of your latest chat if that has the same agent, or else the
+        agent’s default.
+      </About>
       <div className="flex gap-2">
         <button
           type="submit"

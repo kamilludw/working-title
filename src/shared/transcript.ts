@@ -65,6 +65,10 @@ export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
 
 /** The notice after which an agent has forgotten the messages before it, because the user asked for that. */
 export const CLEARED = 'Claude no longer sees the messages above.'
+/** The end of the notice after which an agent only knows what `handOver` told it of what was before. */
+export const TAKES_OVER = 'takes over. It gets the messages above, but not what commands and tools returned.'
+/** Most of a conversation that is handed over, in characters: about 15,000 tokens. */
+export const MAX_HANDED_OVER = 60_000
 /** The notices after which an agent only has a summary of what was before. */
 export const SUMMARISED = {
   claude: 'Claude summarised the conversation so far to free up space.',
