@@ -284,10 +284,17 @@ export class Threads extends Context.Service<
         saveWorking([...live.values()].flatMap(({ row, workingSince }) => (workingSince === null ? [] : [row.id]))),
       )
 
-      // Streamed text is only saved with its finished item, so keep what a quit would cut off.
+      // In parallel, or a quit with many sessions would run out of time before it has stopped them all.
+      const threadScopes = yield* Scope.fork(scope, 'parallel')
+
+      // Streamed text is only saved with its finished item, so keep what a quit would cut off. The last one added runs
+      // first: the agents may take longer to stop than the app has.
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
-          for (const { row, transcript, workingSince } of live.values()) {
+          for (const thread of live.values()) {
+            // From here on nobody listens to it.
+            thread.session = null
+            const { row, transcript, workingSince } = thread
             yield* store.saveItems(
               row.id,
               transcript.items.filter((item) => item.status === 'running'),
@@ -304,9 +311,6 @@ export class Threads extends Context.Service<
       const crashed = (yield* store.threads).filter(({ id }) => working.includes(id))
       for (const row of crashed) yield* saveCutOff(row, 'The app stopped while the agent was working.')
       if (working.length > 0) yield* saveWorking([])
-
-      // In parallel, or a quit with many sessions would run out of time before it has stopped them all.
-      const threadScopes = yield* Scope.fork(scope, 'parallel')
 
       const workspace = yield* SubscriptionRef.make<Omit<Workspace, 'accounts'>>({
         grants: yield* store.grants,

@@ -656,6 +656,30 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('saves what a quit cuts off before it waits for the agents', () =>
+    Effect.gen(function* () {
+      const { conversation, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'ItemUpdated', item: reply('running', '') })
+      yield* emit({ _tag: 'ItemDelta', itemId: ItemId.make('r'), text: 'half a sen' })
+      yield* Effect.sleep('20 millis')
+      conversation.closing = Duration.seconds(5)
+      const quitting = yield* Effect.forkChild(quit, { startImmediately: true })
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      const saved = () => JSON.stringify(db.prepare('SELECT * FROM items').all())
+      yield* Effect.repeat(Effect.sleep('20 millis'), { until: () => saved().includes('was quit') }).pipe(
+        Effect.timeout('3 seconds'),
+      )
+      assert.include(saved(), 'half a sen')
+      db.close()
+      yield* Fiber.join(quitting)
+    }),
+  )
+
   it.live('gives a late subscriber every event exactly once', () =>
     Effect.gen(function* () {
       const { dir, emit, launch, ready } = yield* setup
