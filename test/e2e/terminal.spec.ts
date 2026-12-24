@@ -351,7 +351,7 @@ test('closing a tab shows the next one, and problems show when the terminal fill
   await expect(message).toBeHidden()
   rmSync(hearthside.project, { recursive: true })
   await page.keyboard.press('Meta+Shift+j')
-  await expect(page.getByRole('alert')).toContainText('is not there any more')
+  await expect(page.getByRole('alert')).toContainText('folder is gone')
 })
 
 test('hiding the terminal leaves the focus in the code', async ({ hearthside }) => {
