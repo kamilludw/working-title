@@ -17,6 +17,7 @@ import type { ProviderEvent, Session } from '../src/backend/Driver.ts'
 import type { SharedContext } from '../src/backend/SharedContext.ts'
 import { ItemId, UNSET } from '../src/shared/domain.ts'
 import { claudeScenario, runTurn } from './scenario.ts'
+import { soon } from './soon.ts'
 
 const FIXTURES = join(import.meta.dirname, 'fixtures')
 const CONTEXT: SharedContext = {
@@ -181,7 +182,7 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-turns/.tes
         assert.include(delegated, 'Subagent completed Reply to subagent work')
         assert.deepStrictEqual(delegated.slice(-3), [...said('Reply to delegate'), 'TurnEnded ok'])
         assert.deepStrictEqual(summary(turns.stoppedEarly), ['TurnStarted', 'TurnEnded ok'])
-      }).pipe(Effect.scoped, Effect.timeout('4 seconds')),
+      }).pipe(Effect.scoped, soon),
     )
 
     it.live('resume', () =>
@@ -190,7 +191,7 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-turns/.tes
         const session = yield* openSession(OPTIONS, claude.launcher, 'recorded', [])
         const events = yield* runTurn(session, 'more', 'decline')
         assert.deepStrictEqual(summary(events), ['TurnStarted', ...said('Reply to more'), 'TurnEnded ok'])
-      }).pipe(Effect.scoped, Effect.timeout('4 seconds')),
+      }).pipe(Effect.scoped, soon),
     )
   })
 }

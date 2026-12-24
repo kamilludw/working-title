@@ -47,6 +47,7 @@ import { SET_BY_AGENT } from '../src/shared/followUp.ts'
 import { unsentIn } from '../src/shared/limits.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 import * as Transcript from '../src/shared/transcript.ts'
+import { soon } from './soon.ts'
 
 const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
 
@@ -213,8 +214,16 @@ const stateIs = (threads: Service, id: ThreadId, tag: ThreadState['_tag']) =>
   threads.workspace.pipe(
     Stream.takeUntil((w) => w.threads.find((t) => t.id === id)?.state._tag === tag),
     Stream.runDrain,
-    Effect.timeout('30 seconds'),
+    soon,
   )
+/** Signs in, and goes on once the agent has said where. */
+const signingIn = Effect.fnUntraced(function* (threads: Service, id: AccountId) {
+  const asked = yield* Deferred.make<void>()
+  const steps = threads.signIn(id).pipe(Stream.tap(() => Deferred.succeed(asked, undefined)))
+  const fiber = yield* Effect.forkChild(Stream.runCollect(steps))
+  yield* Deferred.await(asked).pipe(soon)
+  return fiber
+})
 const snapshot = (threads: Service, id: ThreadId) =>
   threads.watch(id).pipe(
     Stream.take(1),
@@ -481,7 +490,7 @@ describe('Threads', () => {
         yield* emit({ _tag: 'TurnEnded', failure: null })
         yield* Effect.suspend(() => (calls.at(-1)?.startsWith('turn') ? Effect.void : Effect.fail('not yet'))).pipe(
           Effect.retry(Schedule.spaced('5 millis')),
-          Effect.timeout('5 seconds'),
+          soon,
         )
         assert.lengthOf(since(), 3)
         assert.match(since()[2] ?? '', /Use pnpm\.$/)
@@ -575,7 +584,7 @@ describe('Threads', () => {
       yield* Stream.fromEffectSchedule(snapshot(threads, id), Schedule.spaced('20 millis')).pipe(
         Stream.takeUntil(({ approvals }) => approvals.length === 5),
         Stream.runDrain,
-        Effect.timeout('5 seconds'),
+        soon,
       )
       assert.deepStrictEqual(
         calls.filter((call) => call.startsWith('respond')),
@@ -767,7 +776,7 @@ describe('Threads', () => {
 
   it.live('saves what a quit cuts off before it waits for the agents', () =>
     Effect.gen(function* () {
-      const { conversation, dir, emit, launch, ready } = yield* setup
+      const { calls, conversation, dir, emit, launch, ready } = yield* setup
       yield* Deferred.succeed(ready, undefined)
       const { quit, threads } = yield* launch
       const id = yield* newThread(threads, dir)
@@ -780,9 +789,8 @@ describe('Threads', () => {
       const quitting = yield* Effect.forkChild(quit, { startImmediately: true })
       const db = new DatabaseSync(join(dir, 'data.db'))
       const saved = () => JSON.stringify(db.prepare('SELECT * FROM items').all())
-      yield* Effect.repeat(Effect.sleep('20 millis'), { until: () => saved().includes('was quit') }).pipe(
-        Effect.timeout('3 seconds'),
-      )
+      yield* Effect.repeat(Effect.sleep('20 millis'), { until: () => saved().includes('was quit') }).pipe(soon)
+      assert.notInclude(calls, 'closed')
       assert.include(saved(), 'half a sen')
       db.close()
       yield* Fiber.join(quitting)
@@ -1388,7 +1396,7 @@ describe('Threads', () => {
       assert.lengthOf(notices, 1)
       yield* Effect.suspend(() => (calls.includes('closed') ? Effect.void : Effect.fail('open'))).pipe(
         Effect.retry(Schedule.spaced('10 millis')),
-        Effect.timeout('5 seconds'),
+        soon,
       )
 
       // Nobody looked, so it is news. It no longer is once they do, saved or not.
@@ -1486,7 +1494,7 @@ describe('Threads', () => {
       yield* threads.prepareWorktree(id, () => new Rejected({ message: 'No such branch.' }))
       yield* Effect.flatMap(threads.isPreparing(id), (is) => (is ? Effect.fail('not yet') : Effect.void)).pipe(
         Effect.retry(Schedule.spaced('5 millis')),
-        Effect.timeout('5 seconds'),
+        soon,
       )
       const { items } = yield* snapshot(threads, id)
       assert.deepStrictEqual(items.at(-1)?.content, { _tag: 'Notice', text: 'No such branch.' })
@@ -1536,7 +1544,7 @@ describe('Threads', () => {
       // The user is there, so what they queued follows.
       yield* Effect.suspend(() => (calls.at(-1) === 'turn queued' ? Effect.void : Effect.fail('not yet'))).pipe(
         Effect.retry(Schedule.spaced('10 millis')),
-        Effect.timeout('5 seconds'),
+        soon,
       )
     }),
   )
@@ -1552,13 +1560,13 @@ describe('Threads', () => {
       const starts = () => calls.filter((call) => call.startsWith('start')).length
       const made = yield* Deferred.make<{ worktree: Worktree; notices: ReadonlyArray<string> }, Rejected>()
       yield* threads.prepareWorktree(id, () => Deferred.await(made))
-      const { message } = yield* Effect.flip(threads.sendAgain(id)).pipe(Effect.timeout('5 seconds'))
+      const { message } = yield* Effect.flip(threads.sendAgain(id)).pipe(soon)
       assert.include(message, 'still being made')
       mkdirSync(join(dir, 'one'))
       yield* Deferred.succeed(made, { worktree: { path: join(dir, 'one'), base: 'main' }, notices: ['Mind this.'] })
       yield* Effect.flatMap(threads.isPreparing(id), (is) => (is ? Effect.fail('not yet') : Effect.void)).pipe(
         Effect.retry(Schedule.spaced('5 millis')),
-        Effect.timeout('5 seconds'),
+        soon,
       )
       assert.strictEqual(starts(), 1)
       yield* threads.sendAgain(id)
@@ -1761,7 +1769,7 @@ describe('going back', () => {
         yield* threads.deleteThread(id)
         yield* Effect.suspend(() =>
           git('for-each-ref', 'refs/hearthside') === '' ? Effect.void : Effect.fail('kept'),
-        ).pipe(Effect.retry(Schedule.spaced('20 millis')), Effect.timeout('4 seconds'))
+        ).pipe(Effect.retry(Schedule.spaced('20 millis')), soon)
       }),
     120_000,
   )
@@ -1923,8 +1931,7 @@ describe('Accounts', () => {
       yield* rest.emit({ _tag: 'TurnEnded', failure: null })
       yield* stateIs(threads, id, 'Idle')
 
-      const signing = yield* Effect.forkChild(signIn)
-      yield* Effect.sleep('50 millis')
+      const signing = yield* signingIn(threads, work)
       assert.include(calls, 'closed')
       assert.include(yield* messageOf(threads.sendTurn(id, 'b')), 'Settings')
       assert.include(yield* messageOf(Stream.runDrain(threads.signIn(work))), 'Settings')
@@ -1937,10 +1944,9 @@ describe('Accounts', () => {
       // Ends without a sign-in.
       login.status = { _tag: 'SignedOut', command: null }
       const { id: claude } = yield* accounts.add('claude')
-      const failing = yield* Effect.forkChild(messageOf(Stream.runDrain(threads.signIn(claude))))
-      yield* Effect.sleep('50 millis')
+      const failing = yield* signingIn(threads, claude)
       yield* accounts.submitCode(claude, 'useless')
-      assert.include(yield* Fiber.join(failing), 'not signed in')
+      assert.include(yield* messageOf(Fiber.join(failing)), 'not signed in')
     }),
   )
 
@@ -1951,8 +1957,7 @@ describe('Accounts', () => {
       const { id } = yield* accounts.add('claude')
       yield* threads.signIn(id).pipe(Stream.take(1), Stream.runDrain)
       assert.deepStrictEqual(calls, ['sign-in over'])
-      const again = yield* Effect.forkChild(Stream.runDrain(threads.signIn(id)))
-      yield* Effect.sleep('50 millis')
+      const again = yield* signingIn(threads, id)
       yield* accounts.submitCode(id, 'me')
       yield* Fiber.join(again)
     }),
@@ -2044,8 +2049,7 @@ describe('Accounts', () => {
       const { id: work } = yield* accounts.add('codex')
       const project = yield* threads.addProject(dir)
       yield* threads.listModels(project.id, work)
-      const signing = yield* Effect.forkChild(Stream.runDrain(threads.signIn(work)))
-      yield* Effect.sleep('50 millis')
+      const signing = yield* signingIn(threads, work)
       // Waits, rather than saying something that is over in a moment.
       const listing = yield* Effect.forkChild(threads.listModels(project.id, work))
       yield* Effect.sleep('50 millis')
@@ -2188,7 +2192,7 @@ describe('Accounts', () => {
       const made = yield* Deferred.make<void>()
       const worktree = { path: dir, base: null }
       yield* threads.prepareWorktree(id, () => Effect.as(Deferred.succeed(made, undefined), { worktree, notices: [] }))
-      yield* Deferred.await(made).pipe(Effect.timeout('5 seconds'))
+      yield* Deferred.await(made).pipe(soon)
       db.exec('DROP TRIGGER broken')
       db.close()
     }),
@@ -2354,7 +2358,7 @@ describe('Messages', () => {
   const lastIs = (calls: ReadonlyArray<string>, call: string) =>
     Effect.suspend(() => (turnsIn(calls).at(-1) === call ? Effect.void : Effect.fail('not yet'))).pipe(
       Effect.retry(Schedule.spaced('5 millis')),
-      Effect.timeout('4 seconds'),
+      soon,
     )
 
   const turnIs = (calls: ReadonlyArray<string>, text: string) => lastIs(calls, `turn ${text}`)
@@ -2573,7 +2577,7 @@ describe('Messages', () => {
       yield* stateIs(first.threads, id, 'Running')
       for (const event of [ended, { _tag: 'TurnStarted' }, ended, { _tag: 'TurnStarted' }] as const) yield* emit(event)
       const since = (yield* snapshot(first.threads, id)).items[0]?.id
-      const heard = yield* Fiber.join(finished).pipe(Effect.timeout('5 seconds'))
+      const heard = yield* Fiber.join(finished).pipe(soon)
       assert.deepStrictEqual(heard, [
         { threadId: id, since },
         { threadId: id, since },
@@ -2636,9 +2640,7 @@ describe('Messages', () => {
       yield* emit(ended)
       yield* stateIs(threads, id, 'Idle')
       const since = (yield* snapshot(threads, id)).items.find(({ content }) => JSON.stringify(content).includes('two'))
-      assert.deepStrictEqual(yield* Fiber.join(finished).pipe(Effect.timeout('5 seconds')), [
-        { threadId: id, since: since?.id },
-      ])
+      assert.deepStrictEqual(yield* Fiber.join(finished).pipe(soon), [{ threadId: id, since: since?.id }])
     }),
   )
 

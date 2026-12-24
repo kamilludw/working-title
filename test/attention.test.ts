@@ -26,6 +26,7 @@ import {
   type Workspace,
 } from '../src/shared/domain.ts'
 import type { Answer, ToMain } from '../src/shared/host.ts'
+import { soon } from './soon.ts'
 
 const setup = Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
@@ -61,7 +62,7 @@ const setup = Effect.gen(function* () {
       Effect.sync(is).pipe(
         Effect.flatMap((done) => (done ? Effect.void : Effect.fail('not yet' as const))),
         Effect.eventually,
-        Effect.timeout('30 seconds'),
+        soon,
       )
     const threadOf = (id: ThreadId) =>
       Stream.runHead(threads.workspace).pipe(
@@ -250,7 +251,7 @@ describe('what the user hears about', () => {
       const until = (count: number) =>
         Effect.sync(() => said.length >= count).pipe(
           Effect.repeat({ until: (done) => done, schedule: Schedule.spaced('5 millis') }),
-          Effect.timeout('2 seconds'),
+          soon,
         )
       yield* Layer.build(
         Announcements.layer({

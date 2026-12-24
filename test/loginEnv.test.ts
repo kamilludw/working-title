@@ -9,6 +9,7 @@ import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import type { ProviderError } from '../src/backend/Driver.ts'
 import { LoginEnv, ShellAnswer } from '../src/backend/LoginEnv.ts'
+import { soon } from './soon.ts'
 
 let dir: string
 const { HOME, SHELL } = process.env
@@ -76,7 +77,7 @@ describe('LoginEnv', () => {
         yield* answer.pipe(
           Effect.filterOrFail((now) => now === 'failed'),
           Effect.retry(Schedule.spaced('20 millis')),
-          Effect.timeout('5 seconds'),
+          soon,
         )
         for (let i = 0; i < 5; i++) yield* fromStartup
         assert.strictEqual(runs(), 1)

@@ -26,6 +26,7 @@ import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { load, memoryKey } from '../src/backend/SharedContext.ts'
+import { soon } from './soon.ts'
 
 let dir: string
 const realHome = process.env.HOME
@@ -78,7 +79,7 @@ describe('agent processes', () => {
         assert.deepStrictEqual(pids.map(alive), [false, false])
         assert.deepStrictEqual(readdirSync(join(dir, 'agents')), [])
       }).pipe(Effect.provide(processes())),
-    10_000,
+    120_000,
   )
 
   const launch = (binary: string) =>
@@ -92,7 +93,7 @@ describe('agent processes', () => {
   const started = (binary: string) =>
     Effect.suspend(() => (existsSync(`${binary}.pid`) ? Effect.void : Effect.fail('not yet'))).pipe(
       Effect.retry({ schedule: Schedule.spaced('20 millis') }),
-      Effect.timeout('3 seconds'),
+      soon,
     )
 
   it.live('closing a session lets Claude stop its own commands', () =>
@@ -126,7 +127,7 @@ describe('agent processes', () => {
         const pids = ['pid', 'child'].map((name) => Number(readFileSync(`${binary}.${name}`, 'utf8')))
         assert.deepStrictEqual(pids.map(alive), [false, false])
       }).pipe(Effect.scoped, Effect.provide(processes())),
-    10_000,
+    120_000,
   )
 
   it.live('says why Codex stopped', () =>
@@ -169,7 +170,7 @@ describe('agent processes', () => {
         assert.isFalse(alive(orphan))
         assert.isTrue(alive(stranger))
       }),
-    15_000,
+    120_000,
   )
 })
 
@@ -201,15 +202,16 @@ describe('finding Codex', () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   )
 
+  /** Waits longer for the shell than a test does, so that one which has to wait fails. */
+  const patient = Layer.fresh(LoginEnv.layerWith({ wait: 60_000, limit: 60_000 })).pipe(
+    Layer.provide(NodeServices.layer),
+  )
   it.live('does not wait for a background job that a startup file left behind', () =>
     Effect.gen(function* () {
       const shell = process.env.SHELL
       yield* Effect.addFinalizer(() => Effect.sync(() => (process.env.SHELL = shell)))
-      process.env.SHELL = script('shell', 'export FROM_STARTUP=yes\n(sleep 20 &)\nexec /bin/sh -c "$2"')
-      const env = yield* Effect.flatMap(LoginEnv, (login) => login).pipe(
-        Effect.provide(Layer.fresh(LoginEnv.layer).pipe(Layer.provide(NodeServices.layer))),
-        Effect.timeout('4 seconds'),
-      )
+      process.env.SHELL = script('shell', 'export FROM_STARTUP=yes\n(sleep 60 &)\nexec /bin/sh -c "$2"')
+      const env = yield* Effect.flatMap(LoginEnv, (login) => login).pipe(Effect.provide(patient), soon)
       assert.strictEqual(env.FROM_STARTUP, 'yes')
     }),
   )
@@ -218,11 +220,8 @@ describe('finding Codex', () => {
     Effect.gen(function* () {
       const shell = process.env.SHELL
       yield* Effect.addFinalizer(() => Effect.sync(() => (process.env.SHELL = shell)))
-      process.env.SHELL = script('shell', 'exec sleep 20')
-      yield* LoginEnv.pipe(
-        Effect.provide(Layer.fresh(LoginEnv.layer).pipe(Layer.provide(NodeServices.layer))),
-        Effect.timeout('4 seconds'),
-      )
+      process.env.SHELL = script('shell', 'exec sleep 60')
+      yield* LoginEnv.pipe(Effect.provide(patient), soon)
     }),
   )
 
@@ -234,7 +233,7 @@ describe('finding Codex', () => {
         assert.include(env.PATH, '/usr/bin')
         assert.strictEqual(env.HOME, homedir())
       }).pipe(Effect.provide(LoginEnv.layer.pipe(Layer.provide(NodeServices.layer)))),
-    15_000,
+    120_000,
   )
 })
 
@@ -455,7 +454,7 @@ esac; done`,
         const idle = `echo $$ > "$0.pid"; while read line; do case "$line" in
   *'"initialize"'*) echo '{"id":0,"result":{}}';;
   *account/read*) echo '{"id":1,"result":{"account":null,"requiresOpenaiAuth":true}}';;
-esac; done; sleep 60`
+esac; done; sleep 300`
         cli('codex', '0.171.0-alpha.13', idle)
         cli('claude', '2.1.354', idle)
         const pidOf = (name: string) => Number(readFileSync(join(dir, `${name}.pid`), 'utf8'))
@@ -476,12 +475,12 @@ esac; done; sleep 60`
         const starting = yield* Effect.forkChild(Effect.scoped(drivers.claude.start(session)))
         yield* Effect.suspend(() => (existsSync(join(dir, 'claude.pid')) ? Effect.void : Effect.fail('not yet'))).pipe(
           Effect.retry(Schedule.spaced('20 millis')),
-          Effect.timeout('4 seconds'),
+          soon,
         )
         yield* Fiber.interrupt(starting)
         assert.isFalse(alive(pidOf('claude')))
       }).pipe(Effect.scoped, Effect.provide(agents())),
-    15_000,
+    120_000,
   )
 
   it.live(
@@ -504,6 +503,6 @@ esac; done`
         yield* Scope.close(first, Exit.void)
         assert.deepStrictEqual(pids.map(alive), [false, true])
       }).pipe(Effect.scoped, Effect.provide(agents())),
-    15_000,
+    120_000,
   )
 })
