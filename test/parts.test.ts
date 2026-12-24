@@ -67,7 +67,7 @@ const setup = Effect.gen(function* () {
 const test = (
   name: string,
   body: (repo: Effect.Success<typeof setup>) => Effect.Effect<void, unknown, Exec | Scope.Scope>,
-) => it.live(name, () => setup.pipe(Effect.flatMap(body), Effect.scoped, Effect.provide(Tools)), 30_000)
+) => it.live(name, () => setup.pipe(Effect.flatMap(body), Effect.scoped, Effect.provide(Tools)))
 const refusal = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.map(Effect.exit(effect), (exit) => {
     assert(Exit.isFailure(exit))

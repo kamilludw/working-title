@@ -161,7 +161,7 @@ const setup = Effect.gen(function* () {
   }).pipe(Effect.provideContext(context))
 })
 const test = (name: string, body: (it: Effect.Success<typeof setup>) => Effect.Effect<void, unknown>) =>
-  it.live(name, () => Effect.scoped(Effect.flatMap(setup, body)), 20_000)
+  it.live(name, () => Effect.scoped(Effect.flatMap(setup, body)))
 
 describe('a commit message', () => {
   test('is asked for with the style of the repo and what would be committed', (repo) =>

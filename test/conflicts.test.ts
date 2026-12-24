@@ -86,7 +86,7 @@ const setup = Effect.gen(function* () {
 const test = (
   name: string,
   body: (repo: Effect.Success<typeof setup>) => Effect.Effect<void, unknown, Exec | Desktop | Scope.Scope>,
-) => it.live(name, () => setup.pipe(Effect.flatMap(body), Effect.scoped, Effect.provide(Tools)), 30_000)
+) => it.live(name, () => setup.pipe(Effect.flatMap(body), Effect.scoped, Effect.provide(Tools)))
 
 describe('updating a branch', () => {
   it.effect('are all listed when git finds them while the files are being read', () =>
