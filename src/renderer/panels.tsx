@@ -79,7 +79,10 @@ export const Panel = ({ place }: { readonly place: Place }) => {
         />
         <IconButton icon="close" label={`Close ${name}`} onClick={() => setPanel(null)} />
       </header>
-      <View place={place} />
+      {/* What doesn't fit scrolls, or it would run under the terminal. */}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <View place={place} />
+      </div>
     </aside>
   )
 }

@@ -188,7 +188,7 @@ const TextConflict = (props: {
           </button>
         </div>
       )}
-      <div ref={parent} className="min-h-0 flex-1 overflow-hidden" />
+      <div ref={parent} className="h-0 min-h-21 grow overflow-hidden" />
       <div className="flex min-h-11 items-center gap-2 border-t border-line px-3 py-2 text-xs">
         <span role="status" className="shrink-0 text-muted">
           {left > 0
@@ -312,7 +312,7 @@ export const ConflictView = (props: {
   const slash = path.lastIndexOf('/') + 1
   const of = { place, path, sides, onSolved: () => setShown(next) }
   return (
-    <section aria-label={`Conflicts in ${path}`} className="flex min-h-0 flex-1 flex-col">
+    <section aria-label={`Conflicts in ${path}`} className="flex flex-1 flex-col">
       <div className="flex h-8 shrink-0 items-center border-b border-line px-3 text-xs">
         <button
           ref={back}

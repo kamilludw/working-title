@@ -413,3 +413,38 @@ test('comment on lines that are gone', async ({ hearthside }) => {
     ].join('\n'),
   )
 })
+
+test('in a low window the panel scrolls above the terminal, not under it', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  prepare(hearthside)
+  const hook = join(hearthside.project, '.git/hooks/pre-commit')
+  writeFileSync(hook, '#!/bin/sh\nseq 1 12\nexit 1\n')
+  chmodSync(hook, 0o755)
+  await hearthside.panel('Terminal')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByLabel('Commit message').fill('Sum the cart')
+  await panel.getByLabel('Commit message').press('Meta+Enter')
+  await expect(panel).toContainText('Git refused')
+  for (const [width, height] of [
+    [1000, 600],
+    [640, 400],
+  ] as const) {
+    await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0]?.setSize(...size), [
+      width,
+      height,
+    ] as const)
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(height)
+    const heightOf = async (part: ReturnType<Page['locator']>) => (await part.boundingBox())?.height
+    expect(await heightOf(panel.locator('[data-scroller]'))).toBeGreaterThanOrEqual(84)
+    // The terminal takes a moment to fit.
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0)
+    // What is drawn at its middle is the button itself.
+    const commit = panel.getByRole('button', { name: 'Commit all 3' })
+    await commit.scrollIntoViewIfNeeded()
+    await commit.click({ trial: true })
+    const terminal = await page.getByRole('region', { name: 'Terminal' }).boundingBox()
+    const box = await commit.boundingBox()
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(terminal?.y ?? 0)
+  }
+})

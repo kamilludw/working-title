@@ -527,7 +527,7 @@ const Progress = ({ place }: { readonly place: Place }) => {
   }, [said])
   if (!busy && failure === null) return null
   return (
-    <section aria-label="Git" className="border-t border-line px-3 py-2">
+    <section aria-label="Git" className="flex min-h-16 flex-col border-t border-line px-3 py-2">
       <div className="flex items-center gap-2">
         <p role="status" className={`flex-1 ${failure === null ? 'text-muted' : 'text-bad'}`}>
           {failure === null
@@ -547,7 +547,10 @@ const Progress = ({ place }: { readonly place: Place }) => {
         )}
       </div>
       {said !== '' && (
-        <pre ref={output} className="mt-1 max-h-40 overflow-y-auto font-mono text-xs wrap-anywhere whitespace-pre-wrap">
+        <pre
+          ref={output}
+          className="mt-1 max-h-40 min-h-0 overflow-y-auto font-mono text-xs wrap-anywhere whitespace-pre-wrap"
+        >
           {said}
         </pre>
       )}
@@ -934,7 +937,7 @@ const Scroller = ({
       ref={scroller}
       data-scroller
       // Hidden and not gone, so that it is still where it was scrolled to.
-      className={`min-h-0 flex-1 overflow-y-auto ${hidden ? 'hidden' : ''}`}
+      className={`min-h-21 flex-1 overflow-y-auto ${hidden ? 'hidden' : ''}`}
     >
       <div ref={content}>
         <Stepping value={leave}>

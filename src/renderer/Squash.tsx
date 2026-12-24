@@ -61,13 +61,13 @@ export const Squash = ({ place, repository }: { readonly place: Place; readonly 
   return (
     <form
       aria-label="Squash"
-      className="flex min-h-0 flex-1 flex-col"
+      className="flex flex-1 flex-col"
       onSubmit={(event) => {
         event.preventDefault()
         void squash()
       }}
     >
-      <ul aria-label="Commits to squash" className="min-h-0 flex-1 overflow-y-auto py-1">
+      <ul aria-label="Commits to squash" className="h-0 min-h-21 grow overflow-y-auto py-1">
         {commits.map(({ commit, subject }, index) => (
           <li key={commit}>
             <label className="flex h-7 items-center gap-2 px-3 hover:bg-panel">
