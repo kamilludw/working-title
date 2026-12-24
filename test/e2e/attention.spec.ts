@@ -178,7 +178,7 @@ test('pin and archive chats, and go through them with the keyboard', async ({ he
 
   await hearthside.send('wait here')
   await expect(hearthside.sidebar()).toContainText('Working')
-  expect(await choose(hearthside, 'one', 'Archive')).toEqual(['Rename', 'Unpin', 'Archive', 'Export…'])
+  expect(await choose(hearthside, 'one', 'Archive')).toEqual(['Rename', 'Unpin', 'Follow Up…', 'Archive', 'Export…'])
   await expect(heading(page, 'three')).toBeVisible()
   await expect.poll(titles).toEqual(['three', 'two'])
   await expect(hearthside.sidebar()).not.toContainText('Working')
@@ -203,7 +203,7 @@ test('pin and archive chats, and go through them with the keyboard', async ({ he
   await hearthside.page.keyboard.type('archive this')
   await hearthside.page.keyboard.press('Enter')
   await expect(hearthside.sidebar().getByRole('button', { name: 'Archived (1)' })).toBeVisible()
-  expect(await choose(hearthside, 'one', 'Bring Back')).toEqual(['Rename', 'Bring Back', 'Export…'])
+  expect(await choose(hearthside, 'one', 'Bring Back')).toEqual(['Rename', 'Bring Back', 'Follow Up…', 'Export…'])
   await expect(hearthside.sidebar().getByRole('button', { name: 'Archived (1)' })).toBeHidden()
 })
 

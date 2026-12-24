@@ -34,6 +34,7 @@ import { ConflictRpc } from './rpc/conflicts.ts'
 import { ContextRpc } from './rpc/context.ts'
 import { DraftRpc } from './rpc/draft.ts'
 import { FilesRpc } from './rpc/files.ts'
+import { FollowUpsRpc } from './rpc/followUps.ts'
 import { GitRpc } from './rpc/git.ts'
 import { GitHubRpc } from './rpc/gitHub.ts'
 import { HealthRpc } from './rpc/health.ts'
@@ -130,6 +131,7 @@ export const BackendRpc = RpcGroup.make(
   TerminalRpc,
   GitHubRpc,
   SchedulesRpc,
+  FollowUpsRpc,
   StartRpc,
   UndoRpc,
   UsageRpc,

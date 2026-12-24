@@ -581,7 +581,7 @@ describe('Threads', () => {
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
-      old.exec('DROP TABLE asides')
+      old.exec('DROP TABLE asides; DROP TABLE follow_ups')
       withoutWork(old)
       withoutUsage(old)
       withoutCare(old)
@@ -1175,7 +1175,7 @@ describe('Threads', () => {
       withoutCare(db)
       db.exec('ALTER TABLE threads DROP COLUMN queue; DELETE FROM effect_sql_migrations WHERE migration_id IN (9, 17)')
       yield* (yield* launch).quit
-      assert.isTrue(existsSync(join(dir, 'data.db.24')))
+      assert.isTrue(existsSync(join(dir, 'data.db.25')))
       db.exec('SELECT queue FROM threads; SELECT * FROM care; SELECT checkCommand FROM projects')
       db.close()
       yield* (yield* launch).quit
@@ -1237,7 +1237,7 @@ describe('Threads', () => {
       old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
       old.exec('ALTER TABLE projects DROP COLUMN setup')
-      old.exec('DROP TABLE asides')
+      old.exec('DROP TABLE asides; DROP TABLE follow_ups')
       withoutWork(old)
       withoutUsage(old)
       withoutCare(old)

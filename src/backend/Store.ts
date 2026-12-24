@@ -239,6 +239,12 @@ const MIGRATIONS = {
     // The threads that were made to ask another agent something.
     yield* sql`CREATE TABLE asides (threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE)`
   }),
+  '0025_follow_ups': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`CREATE TABLE follow_ups (
+      threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, text TEXT NOT NULL, at INTEGER NOT NULL
+    )`
+  }),
 }
 
 /**

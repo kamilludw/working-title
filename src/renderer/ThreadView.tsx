@@ -23,6 +23,7 @@ import { AgentPicker } from './AgentPicker.tsx'
 import { type Call, transcriptAtom } from './backend.ts'
 import { CareSwitches } from './Care.tsx'
 import { Composer, renameCommand } from './Composer.tsx'
+import { FollowUpLine } from './FollowUp.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
 import { ObstacleCard } from './ObstacleCard.tsx'
@@ -318,6 +319,7 @@ export const ThreadView = ({
           <span className="text-xs text-muted">or say what to change</span>
         </div>
       )}
+      <FollowUpLine threadId={threadId} />
       <Composer
         input={input}
         thread={thread}

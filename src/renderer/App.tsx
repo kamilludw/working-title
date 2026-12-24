@@ -25,6 +25,7 @@ import { useAppCommands, useShortcuts } from './commands.ts'
 import { hasMenuFocus, openMenu } from './contextMenu.ts'
 import { DayReport } from './DayReport.tsx'
 import { ExportChat, exportedAtom } from './ExportChat.tsx'
+import { FollowUpForm, followingUpAtom } from './FollowUp.tsx'
 import { QuickOpen } from './files/QuickOpen.tsx'
 import { Farewells, useDeleteThread } from './Leaving.tsx'
 import { Overview } from './overview/Overview.tsx'
@@ -86,6 +87,7 @@ export const App = () => {
   const tall = useAtomValue(terminalTallAtom)
   const [sidebar, setSidebar] = useAtom(sidebarAtom)
   const [exported, setExported] = useAtom(exportedAtom)
+  const [followingUp, setFollowingUp] = useAtom(followingUpAtom)
   const trail = useRef<Trail>({ back: [], now: opened, forward: [] })
   useEffect(() => {
     trail.current = visit(trail.current, opened)
@@ -265,6 +267,7 @@ export const App = () => {
             title: openedThread.archived ? 'Bring this chat back' : 'Archive this chat',
             run: () => archiveThread(openedThread.id, !openedThread.archived),
           },
+          { id: 'follow-up' as const, run: () => setFollowingUp(openedThread.id) },
           { id: 'export' as const, run: () => setExported(openedThread.id) },
         ]
       : []),
@@ -277,6 +280,7 @@ export const App = () => {
   const project = projects.find(({ id }) => id === opened)
   const isFirstRun = shownProjects(projects, threads).length === 0 && !thread && !project
   const toExport = threads.find(({ id }) => id === exported)
+  const toFollowUp = threads.find(({ id }) => id === followingUp)
 
   const deleteProject = async ({ id, name, path }: Project) =>
     (await window.bridge.confirmDelete(name, path)) &&
@@ -318,6 +322,7 @@ export const App = () => {
             onPinThread={pinThread}
             onArchiveThread={archiveThread}
             onExportThread={setExported}
+            onFollowUp={setFollowingUp}
             onDeleteThread={deleteThread}
             onDeleteProject={deleteProject}
           />
@@ -387,6 +392,7 @@ export const App = () => {
       <BringIn onOpen={() => setSettings(null)} />
       {palette && <CommandPalette onOpen={show} onClose={() => setPalette(false)} />}
       {toExport && <ExportChat thread={toExport} onClose={() => setExported(null)} />}
+      {toFollowUp && <FollowUpForm thread={toFollowUp} onClose={() => setFollowingUp(null)} />}
       {ticketing && anyProject && (
         <StartTickets
           project={anyProject}

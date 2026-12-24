@@ -18,6 +18,19 @@ export const momentOf = (at: number) => {
     minute: '2-digit',
   })
 }
+const dayMoment = new Intl.DateTimeFormat(undefined, {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+/** The day and the time, for what may be weeks away. */
+export const dayMomentOf = (at: number) => dayMoment.format(at)
+/** What a date field takes: local time, without a zone. */
+export const localTime = (at: number) =>
+  new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+
 export const limitName = ({ model, period }: Pick<UsageLimit, 'model' | 'period'>) =>
   model === null ? period : `${period} · ${model}`
 

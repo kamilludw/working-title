@@ -5,6 +5,7 @@ import { type FormEvent, useState } from 'react'
 import { type Account, accountLabel, type ProjectId } from '../shared/domain.ts'
 import { nextRun, type Schedule, type When } from '../shared/schedule.ts'
 import { About } from './About.tsx'
+import { dayMomentOf, localTime } from './amounts.ts'
 import { catalogsAtom, schedulesAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { useEditing, useFormDraft } from './formDraft.ts'
@@ -19,15 +20,6 @@ const DAYS = [1, 2, 3, 4, 5, 6, 0] as const
 type Day = (typeof DAYS)[number]
 /** Any week will do. 1 November 2026 is a Sunday. */
 const dayName = (day: Day) => new Date(2026, 10, 1 + day).toLocaleDateString(undefined, { weekday: 'short' })
-const moment = new Intl.DateTimeFormat(undefined, {
-  weekday: 'short',
-  day: 'numeric',
-  month: 'short',
-  hour: '2-digit',
-  minute: '2-digit',
-})
-/** What a date field takes: local time, without a zone. */
-const local = (time: number) => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 
 type Draft = Omit<Schedule, 'id' | 'since'> & { readonly id: Schedule['id'] | null }
 
@@ -112,7 +104,7 @@ const ScheduleForm = (props: {
             name="at"
             aria-label="Date and time"
             defaultValue={
-              kept?.at ?? (schedule.when._tag === 'Once' ? schedule.when.at : local(Date.now() + 24 * 3_600_000))
+              kept?.at ?? (schedule.when._tag === 'Once' ? schedule.when.at : localTime(Date.now() + 24 * 3_600_000))
             }
             className={FIELD}
           />
@@ -204,7 +196,7 @@ export const Schedules = (props: { readonly projectId: ProjectId; readonly accou
             <li key={id} className="flex items-center gap-1">
               <span className="truncate">{name}</span>
               <span className="min-w-0 flex-1 truncate px-1 text-muted">
-                {next === null ? 'Off' : moment.format(next)}
+                {next === null ? 'Off' : dayMomentOf(next)}
               </span>
               <Switch
                 label=""

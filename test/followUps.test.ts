@@ -1,0 +1,130 @@
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Layer, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
+import { Accounts } from '../src/backend/Accounts.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import { FollowUps } from '../src/backend/FollowUps.ts'
+import * as fakeDriver from '../src/backend/fakeDriver.ts'
+import { Images } from '../src/backend/Images.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Memory } from '../src/backend/Memory.ts'
+import { Store } from '../src/backend/Store.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import type { ThreadId } from '../src/shared/domain.ts'
+
+const at = (text: string) => new Date(text).getTime()
+
+const layerOn = (dir: string) =>
+  FollowUps.layer.pipe(
+    Layer.provideMerge(Threads.layer),
+    Layer.provide(Accounts.layer(join(dir, 'accounts'))),
+    Layer.provide(fakeDriver.layer),
+    Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+    Layer.provide(Images.layer(join(dir, 'images'))),
+    Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
+    Layer.provide(Store.layer(join(dir, 'data.db'))),
+    Layer.fresh,
+  )
+const folder = Effect.acquireRelease(
+  Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'follow-ups-')))),
+  (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+)
+const waiting = Effect.gen(function* () {
+  const [all] = yield* Stream.runCollect(Stream.take((yield* FollowUps).all, 1))
+  return all?.map(({ text }) => text)
+})
+const said = (id: ThreadId) =>
+  Effect.gen(function* () {
+    const items = (yield* (yield* Threads).peek(id))?.items ?? []
+    return items.flatMap(({ content }) =>
+      content._tag === 'UserMessage' ? [content.text] : content._tag === 'Notice' ? [`(${content.text})`] : [],
+    )
+  })
+const chat = (dir: string) =>
+  Effect.gen(function* () {
+    const threads = yield* Threads
+    const { id: projectId } = yield* threads.addProject(dir)
+    const { id } = yield* threads.createThread(projectId)
+    return { id, projectId }
+  })
+
+describe('FollowUps', () => {
+  it.effect('go on in the same chat when due, also an archived one, and never with full access', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id } = yield* chat(dir)
+        yield* threads.setPermission(id, 'full')
+        const followUp = { threadId: id, text: 'and now?', at: at('2026-12-23T09:30') }
+        assert.match((yield* Effect.flip(followUps.save({ ...followUp, text: ' ' }))).message, /Write a message/)
+        assert.match((yield* Effect.flip(followUps.save({ ...followUp, at: 5 }))).message, /passed/)
+        yield* followUps.save({ ...followUp, text: 'first idea' })
+        yield* followUps.save(followUp)
+        yield* threads.archive(id, true)
+        yield* TestClock.adjust('89 minutes')
+        assert.deepStrictEqual(yield* waiting, ['and now?'])
+        assert.deepStrictEqual(yield* said(id), [])
+        yield* TestClock.adjust('2 minutes')
+        assert.deepStrictEqual(yield* said(id), [
+          '(This follow-up runs with Edit files instead of Full access, as nobody may be watching.)',
+          'and now?',
+        ])
+        const { archived, permission } = yield* threads.findThread(id)
+        assert.deepStrictEqual({ archived, permission }, { archived: false, permission: 'edit' })
+        assert.deepStrictEqual(yield* waiting, [])
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('wait for a busy chat, and go with a deleted one', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id, projectId } = yield* chat(dir)
+        const { id: other } = yield* threads.createThread(projectId)
+        yield* threads.sendTurn(id, 'wait')
+        yield* followUps.save({ threadId: id, text: 'and now?', at: at('2026-12-23T09:30') })
+        yield* followUps.save({ threadId: other, text: 'gone', at: at('2026-12-23T09:30') })
+        yield* threads.deleteThread(other)
+        yield* TestClock.adjust('2 hours')
+        assert.deepStrictEqual(yield* said(id), ['wait'])
+        assert.deepStrictEqual(yield* waiting, ['and now?'])
+        yield* threads.interrupt(id)
+        yield* TestClock.adjust('1 minute')
+        assert.include(yield* said(id), 'and now?')
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('go once after being missed, and only say so when that was long ago', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      const [soon, late] = yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id, projectId } = yield* chat(dir)
+        const { id: other } = yield* threads.createThread(projectId)
+        yield* followUps.save({ threadId: other, text: 'long ago', at: at('2026-12-23T09:30') })
+        yield* followUps.save({ threadId: id, text: 'just missed', at: at('2026-12-24T09:30') })
+        return [id, other]
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+      if (!soon || !late) return assert.fail('no chats')
+      yield* TestClock.setTime(at('2026-12-24T10:00'))
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust('1 minute')
+        assert.deepStrictEqual(yield* said(soon), ['just missed'])
+        const [notice] = yield* said(late)
+        assert.match(notice ?? '', /^\(This follow-up was not sent, as the app wasn’t running .*\n\nlong ago\)$/s)
+        assert.isNumber((yield* (yield* Threads).findThread(late)).unread)
+        assert.deepStrictEqual(yield* waiting, [])
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+})

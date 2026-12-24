@@ -133,6 +133,7 @@ const ThreadRow = (props: {
   readonly onPin: (on: boolean) => void
   readonly onArchive: (on: boolean) => void
   readonly onExport: () => void
+  readonly onFollowUp: () => void
   readonly onDelete: () => void
 }) => {
   const { onArchive, onPin, thread } = props
@@ -140,9 +141,10 @@ const ThreadRow = (props: {
   const { renaming, onContextMenu, onDone, onStart } = useRename(
     props.onRename,
     thread.archived
-      ? { unarchive: () => onArchive(false), export: props.onExport }
+      ? { unarchive: () => onArchive(false), followUp: props.onFollowUp, export: props.onExport }
       : {
           ...(thread.pinned ? { unpin: () => onPin(false) } : { pin: () => onPin(true) }),
+          followUp: props.onFollowUp,
           archive: () => onArchive(true),
           export: props.onExport,
         },
@@ -282,6 +284,7 @@ export const Sidebar = (props: {
   readonly onPinThread: (id: ThreadId, on: boolean) => void
   readonly onArchiveThread: (id: ThreadId, on: boolean) => void
   readonly onExportThread: (id: ThreadId) => void
+  readonly onFollowUp: (id: ThreadId) => void
   readonly onDeleteThread: (thread: Thread) => void
   /** Resolves to whether it was deleted. */
   readonly onDeleteProject: (project: Project) => Promise<boolean>
@@ -317,6 +320,7 @@ export const Sidebar = (props: {
       onPin={(on) => props.onPinThread(thread.id, on)}
       onArchive={(on) => props.onArchiveThread(thread.id, on)}
       onExport={() => props.onExportThread(thread.id)}
+      onFollowUp={() => props.onFollowUp(thread.id)}
       onDelete={() => props.onDeleteThread(thread)}
     />
   )

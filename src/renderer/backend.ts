@@ -120,6 +120,9 @@ export const sharedSkillsAtom = Backend.runtime.atom(Backend.use((client) => cli
 export const schedulesAtom = Backend.runtime.atom(
   Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchSchedules', undefined)))),
 )
+export const followUpsAtom = Backend.runtime.atom(
+  Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFollowUps', undefined)))),
+)
 /** Signs in for as long as something shows it, and no longer waits once done. */
 export const signInAtom = Atom.family((accountId: AccountId) =>
   Backend.runtime.atom(

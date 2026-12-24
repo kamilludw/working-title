@@ -1,0 +1,90 @@
+import { Cause, Clock, Context, Effect, Layer, Option, Schedule, Schema, type Stream, SubscriptionRef } from 'effect'
+import { SqlClient } from 'effect/sql'
+import { isActive, type ThreadId } from '../shared/domain.ts'
+import { FollowUp } from '../shared/followUp.ts'
+import { Rejected } from '../shared/rejected.ts'
+import { Threads } from './Threads.ts'
+
+const decode = Schema.decodeUnknownEffect(Schema.Array(FollowUp))
+const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+/** Later than this its moment has passed, and an agent that starts by itself would be a surprise. */
+const LATE = 12 * 3_600_000
+
+/** Sends a message to a chat at a set moment, for as long as the app runs. A chat has at most one. */
+export class FollowUps extends Context.Service<
+  FollowUps,
+  {
+    readonly all: Stream.Stream<ReadonlyArray<FollowUp>>
+    /** Replaces the one the chat has. */
+    readonly save: (followUp: FollowUp) => Effect.Effect<void, Rejected>
+    readonly remove: (id: ThreadId) => Effect.Effect<void>
+  }
+>()('hearthside/backend/FollowUps') {
+  static readonly layer = Layer.effect(
+    FollowUps,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const threads = yield* Threads
+      const read = sql`SELECT * FROM follow_ups`.pipe(Effect.flatMap(decode), Effect.orDie)
+      const all = yield* SubscriptionRef.make(yield* read)
+      const reload = Effect.flatMap(read, (rows) => SubscriptionRef.set(all, rows))
+      const remove = (id: ThreadId) =>
+        sql`DELETE FROM follow_ups WHERE threadId = ${id}`.pipe(Effect.orDie, Effect.andThen(reload))
+
+      const send = Effect.fnUntraced(function* ({ text, threadId }: FollowUp) {
+        const { archived, permission } = yield* threads.findThread(threadId)
+        if (archived) yield* threads.archive(threadId, false)
+        if (permission === 'full') {
+          yield* threads.setPermission(threadId, 'edit')
+          yield* threads.tell(
+            threadId,
+            'This follow-up runs with Edit files instead of Full access, as nobody may be watching.',
+          )
+        }
+        yield* threads.sendTurn(threadId, text)
+      })
+
+      const sendDue = Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        // Those of a deleted chat are gone.
+        yield* reload
+        for (const followUp of SubscriptionRef.getUnsafe(all)) {
+          const { at, text, threadId } = followUp
+          if (at > now) continue
+          // Waits for its turn to end, as another permission needs that too.
+          if (isActive((yield* threads.findThread(threadId)).state)) continue
+          // First, so that one that can't be sent doesn't try again every time.
+          yield* remove(threadId)
+          if (now - at > LATE) {
+            const why = `This follow-up was not sent, as the app wasn’t running at ${moment.format(at)}.`
+            yield* threads.tell(threadId, `${why}\n\n${text}`)
+            continue
+          }
+          yield* send(followUp).pipe(
+            Effect.catchCause((cause) => {
+              const { message } = Option.getOrElse(Cause.findErrorOption(cause), () => ({ message: '' }))
+              return threads.tell(threadId, `This follow-up could not be sent. ${message}\n\n${text}`)
+            }),
+          )
+        }
+      }).pipe(Effect.catchCause((cause) => Effect.logError('follow-ups could not be sent', cause)))
+      // Often, because a timer for the exact moment would be late after the computer slept.
+      yield* Effect.forkScoped(Effect.repeat(sendDue, Schedule.spaced('20 seconds')))
+
+      return FollowUps.of({
+        all: SubscriptionRef.changes(all),
+        save: Effect.fn('FollowUps.save')(function* (followUp) {
+          if (followUp.text.trim() === '') return yield* new Rejected({ message: 'Write a message first.' })
+          if (followUp.at <= (yield* Clock.currentTimeMillis))
+            return yield* new Rejected({ message: 'That moment has passed.' })
+          yield* threads.findThread(followUp.threadId)
+          yield* sql`INSERT INTO follow_ups ${sql.insert(followUp)}
+            ON CONFLICT (threadId) DO UPDATE SET ${sql.update(followUp, ['threadId'])}`.pipe(Effect.orDie)
+          yield* reload
+        }),
+        remove,
+      })
+    }),
+  )
+}

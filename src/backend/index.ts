@@ -23,6 +23,7 @@ import { Drivers } from './Driver.ts'
 import { draftHandlers } from './draft/handlers.ts'
 import { makeNamer } from './draft/nameChat.ts'
 import { Exec } from './Exec.ts'
+import { FollowUps } from './FollowUps.ts'
 import * as fakeDriver from './fakeDriver.ts'
 import { filesHandlers } from './files/files.ts'
 import { Watcher } from './files/Watcher.ts'
@@ -92,6 +93,7 @@ const handlers = BackendRpc.toLayer(
     const threads = yield* Threads
     const accounts = yield* Accounts
     const schedules = yield* Schedules
+    const followUps = yield* FollowUps
     const images = yield* Images
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const worktrees = yield* worktreeHandlers
@@ -103,6 +105,9 @@ const handlers = BackendRpc.toLayer(
       SaveSchedule: (schedule) => schedules.save(schedule),
       DeleteSchedule: ({ id }) => schedules.remove(id),
       RunSchedule: ({ id }) => schedules.run(id),
+      WatchFollowUps: () => followUps.all,
+      SaveFollowUp: (followUp) => followUps.save(followUp),
+      DeleteFollowUp: ({ threadId }) => followUps.remove(threadId),
       PreviewRestore: ({ threadId, itemId }) => threads.previewRestore(threadId, itemId),
       RestoreFiles: ({ threadId, itemId }) => threads.restoreFiles(threadId, itemId),
       ForkThread: ({ threadId, itemId }) => threads.forkThread(threadId, itemId),
@@ -184,6 +189,7 @@ const EnvLive = driver === 'fake' ? Layer.succeed(LoginEnv, Effect.succeed(proce
 const runtime = ManagedRuntime.make(
   Layer.mergeAll(handlers, Announcements.layer(process.parentPort), Continuations).pipe(
     Layer.provide(Schedules.layer),
+    Layer.provide(FollowUps.layer),
     Layer.provide(Threads.layer),
     Layer.provide(Preferences.layer),
     Layer.provide(Watcher.layer),

@@ -3,6 +3,7 @@ export const ITEM_ACTIONS = {
   rename: 'Rename',
   pin: 'Pin',
   unpin: 'Unpin',
+  followUp: 'Follow Up…',
   archive: 'Archive',
   unarchive: 'Bring Back',
   export: 'Export…',
