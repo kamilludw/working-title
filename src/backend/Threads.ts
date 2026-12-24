@@ -59,6 +59,7 @@ import {
   type Workspace,
   type Worktree,
 } from '../shared/domain.ts'
+import { SET_BY_AGENT } from '../shared/followUp.ts'
 import { continuesAt, GO_ON, limitReached, obstacleIn } from '../shared/limits.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
@@ -1132,7 +1133,10 @@ export class Threads extends Context.Service<
           thread.stopped = false
           const waiting = new Set(thread.row.queue.map(({ id }) => id))
           const undo = ItemId.make(randomUUID())
-          const to = item.content._tag === 'UserMessage' ? firstLine(item.content.text) || NEW_THREAD : null
+          const to =
+            item.content._tag === 'UserMessage'
+              ? firstLine(item.content.text.replace(SET_BY_AGENT, '')) || NEW_THREAD
+              : null
           yield* restoreCheckpoint(cwd, id, message, undo, (changes) =>
             putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } }),
           ).pipe(

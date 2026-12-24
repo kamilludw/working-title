@@ -9,3 +9,6 @@ export const FollowUp = Schema.Struct({
   at: Schema.Number,
 })
 export type FollowUp = typeof FollowUp.Type
+
+/** Before the text of an agent's own, for the agent. */
+export const SET_BY_AGENT = 'You set this follow-up yourself; the user agreed to it.\n\n'

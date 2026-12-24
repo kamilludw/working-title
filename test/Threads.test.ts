@@ -43,6 +43,7 @@ import {
   UNSET,
   type Worktree,
 } from '../src/shared/domain.ts'
+import { SET_BY_AGENT } from '../src/shared/followUp.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 
@@ -1436,8 +1437,8 @@ describe('going back', () => {
         git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
         const { threads } = yield* launch
         const id = yield* newThread(threads, dir)
-        const turn = Effect.fnUntraced(function* (text: string, change: () => void) {
-          yield* threads.sendTurn(id, text)
+        const turn = Effect.fnUntraced(function* (text: string, change: () => void, by?: 'followUp') {
+          yield* threads.sendTurn(id, text, [], by)
           yield* stateIs(threads, id, 'Running')
           change()
           yield* emit({ _tag: 'TurnEnded', failure: null })
@@ -1458,6 +1459,12 @@ describe('going back', () => {
         assert.notInclude(JSON.stringify(calls.findLast((call) => call.startsWith('turn'))), 'files_restored')
         if (restored) yield* threads.restoreFiles(id, restored.id)
         assert.strictEqual(readFileSync(file, 'utf8'), 'two')
+
+        // By its own words, not by those that the app puts before them for the agent.
+        yield* turn(`${SET_BY_AGENT}five`, () => {}, 'followUp')
+        const followUp = (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')
+        if (followUp) yield* threads.restoreFiles(id, followUp.id)
+        assert.deepInclude((yield* snapshot(threads, id)).items.at(-1)?.content, { _tag: 'FilesRestored', to: 'five' })
 
         const worktree = { path: dir, base: null }
         yield* threads.setPermission(id, 'full')

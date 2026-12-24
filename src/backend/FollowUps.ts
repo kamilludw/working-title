@@ -13,7 +13,7 @@ import {
 } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
-import { FollowUp } from '../shared/followUp.ts'
+import { FollowUp, SET_BY_AGENT } from '../shared/followUp.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { Threads } from './Threads.ts'
 
@@ -91,12 +91,7 @@ export class FollowUps extends Context.Service<
           )
         }
         yield* byAgent
-          ? threads.sendTurn(
-              threadId,
-              `You set this follow-up yourself; the user agreed to it.\n\n${text}`,
-              [],
-              'followUp',
-            )
+          ? threads.sendTurn(threadId, `${SET_BY_AGENT}${text}`, [], 'followUp')
           : threads.sendTurn(threadId, text, [], 'later')
       })
 
