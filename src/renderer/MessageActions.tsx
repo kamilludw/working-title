@@ -2,6 +2,7 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { useState } from 'react'
 import type { ItemId, Message, PathChange, ThreadId } from '../shared/domain.ts'
+import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
 import { IconButton } from './Icon.tsx'
 import { TemplateForm } from './Templates.tsx'
@@ -52,7 +53,10 @@ export const MessageActions = (props: {
         />
         {message !== null && <IconButton icon="fork" label="New chat from here" onClick={() => void fork()} />}
         {message !== null && message.text !== '' && (
-          <IconButton icon="bookmark" label="Save as template" onClick={() => setSaving(true)} />
+          <>
+            <IconButton icon="bookmark" label="Save as template" onClick={() => setSaving(true)} />
+            <CopyButton label="Copy text" text={message.text} />
+          </>
         )}
       </span>
       {saving && message && project && (

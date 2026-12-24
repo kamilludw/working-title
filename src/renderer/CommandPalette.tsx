@@ -1,4 +1,4 @@
-import { useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { commandOf } from '../shared/commands.ts'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
@@ -9,17 +9,23 @@ import { best } from './fuzzy.ts'
 import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
+import { saved } from './saved.ts'
 
-/** Every command, thread and project in one list. */
+const RECENT = 5
+/** What was chosen last, newest first. */
+const recentAtom = saved<ReadonlyArray<string>>('palette-recent', [])
+
+/** Every command, thread and project in one list, after what was chosen last. */
 export const CommandPalette = (props: {
   readonly onOpen: (id: ThreadId | ProjectId) => void
   readonly onClose: () => void
 }) => {
   const workspace = useAtomValue(workspaceAtom)
+  const [recent, setRecent] = useAtom(recentAtom)
   const open = props.onOpen
   if (!AsyncResult.isSuccess(workspace)) return null
   const { projects, threads } = workspace.value
-  const choices: ReadonlyArray<Choice> = [
+  const all: ReadonlyArray<Choice> = [
     ...appCommands()
       .filter(({ id }) => !commandOf(id).hidden)
       .map((command) => ({
@@ -43,7 +49,15 @@ export const CommandPalette = (props: {
       icon: <Icon name="folder" />,
       run: () => open(id),
     })),
-  ]
+  ].map((choice) => ({
+    ...choice,
+    run: () => {
+      setRecent([choice.id, ...recent.filter((id) => id !== choice.id)].slice(0, RECENT))
+      choice.run()
+    },
+  }))
+  const first = recent.flatMap((id) => all.find((choice) => choice.id === id) ?? [])
+  const choices = [...first, ...all.filter((choice) => !first.includes(choice))]
   return (
     <Palette
       label="Commands and chats"

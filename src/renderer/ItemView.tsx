@@ -87,12 +87,10 @@ const today = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
 const earlier = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const timeOf = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? today : earlier).format(at)
 
-/** Something that was said, with when that was while the pointer is on it. */
-/** `from` when it may be passed on to another chat. */
+/** Something that was said, with when that was while the pointer is on it. `reply` can be copied, and passed on to another chat. */
 const Said = (props: {
   readonly item: Item
-  readonly text: string
-  readonly from?: ThreadId
+  readonly reply?: { readonly text: string; readonly from: ThreadId }
   readonly children: ReactNode
 }) => (
   <div className="group relative">
@@ -106,10 +104,10 @@ const Said = (props: {
       </time>
     )}
     {/* In the margin, where it is in nobody's way. No further, or a narrow window would scroll sideways. */}
-    {props.text !== '' && (
+    {props.reply && props.reply.text !== '' && (
       <span className="absolute top-0 -right-5 flex flex-col opacity-75 hover:opacity-100 has-focus-visible:opacity-100">
-        <CopyButton label="Copy text" text={props.text} />
-        {props.from && <PassOn from={props.from} text={props.text} />}
+        <CopyButton label="Copy text" text={props.reply.text} />
+        <PassOn {...props.reply} />
       </span>
     )}
   </div>
@@ -186,7 +184,7 @@ const ItemView = ({
           </div>
         )
       return (
-        <Said item={item} text={content.text}>
+        <Said item={item}>
           <div className="flex flex-row-reverse flex-wrap items-center gap-x-1 gap-y-2">
             <div className="w-fit max-w-[85%] space-y-2 rounded-lg bg-panel px-3 py-2">
               {content.images && <Pictures threadId={threadId} ids={content.images} />}
@@ -203,7 +201,7 @@ const ItemView = ({
       )
     case 'AgentMessage':
       return (
-        <Said item={item} text={content.text} from={threadId}>
+        <Said item={item} reply={{ text: content.text, from: threadId }}>
           <Prose text={content.text} />
         </Said>
       )
@@ -218,7 +216,7 @@ const ItemView = ({
     case 'Proposal':
       return (
         <section aria-label="Proposed plan" className="rounded-lg border border-line px-4 py-3">
-          <Said item={item} text={content.text} from={threadId}>
+          <Said item={item} reply={{ text: content.text, from: threadId }}>
             <Prose text={content.text} />
           </Said>
         </section>

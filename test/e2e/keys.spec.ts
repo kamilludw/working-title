@@ -90,6 +90,21 @@ test('choose other shortcuts, and take them from other commands', async ({ heart
   await check(hearthside.page)
 })
 
+test('begin with what was chosen last', async ({ hearthside }) => {
+  const first = (page: typeof hearthside.page) => page.getByRole('dialog').getByRole('option').first()
+  const { page } = hearthside
+  await page.keyboard.press('Meta+k')
+  await expect(first(page)).toContainText('Hide the sidebar')
+  await page.keyboard.type('show changes')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('complementary', { name: 'Changes' })).toBeVisible()
+  await hearthside.restart()
+  await expect(hearthside.page.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
+  await hearthside.page.keyboard.press('Meta+k')
+  await expect(first(hearthside.page)).toContainText('Changes')
+  await expect(hearthside.page.getByRole('option', { name: 'Changes' })).toHaveCount(1)
+})
+
 test('reset shortcuts, one or all', async ({ hearthside }) => {
   const { page } = hearthside
   await page.keyboard.press('Meta+Shift+?')
