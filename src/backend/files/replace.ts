@@ -10,7 +10,7 @@ import type {
   ReplaceResult,
   SearchOptions,
 } from '../../shared/rpc/files.ts'
-import { readContent, saveText } from './files.ts'
+import { isDiskFull, readContent, saveText } from './files.ts'
 import { search } from './search.ts'
 
 /** How long expressions may take in all, in milliseconds: nothing else happens here meanwhile. */
@@ -65,7 +65,7 @@ export const findReplaceable = Effect.fn('files.findReplaceable')(function* (
   return { files, capped: capped || left === 0 } satisfies ReplaceableFiles
 })
 
-/** Changes each file that is still as it was. The others stay as they are. */
+/** Changes each file that is still as it was. The others stay as they are, as do all after the disk is full. */
 export const replaceIn = async (
   root: string,
   files: ReadonlyArray<FileChanges>,
@@ -73,14 +73,17 @@ export const replaceIn = async (
 ): Promise<ReplaceResult> => {
   const done: Array<ReplaceResult['done'][number]> = []
   const refused: Array<ReplaceResult['refused'][number]> = []
+  let full: unknown = null
   for (const { changes, path, version } of files) {
     try {
+      if (full) throw full
       const content = await readContent(root, path)
       const isSame = content._tag === 'Text' && content.version === version
       const result = isSame ? await saveText(root, path, applyChanges(content.text, changes), version) : null
       if (result?._tag === 'Saved') done.push({ path, version: result.version })
       else refused.push({ path, why: `${path} has changed since.` })
     } catch (error) {
+      if (isDiskFull(error)) full = error
       refused.push({ path, why: whyNot(path, error) })
     }
   }

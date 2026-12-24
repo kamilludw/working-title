@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, stat, statfs, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { Effect, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
@@ -57,6 +57,23 @@ export const readContent = async (root: string, path: string): Promise<FileConte
   }
 }
 
+export const isDiskFull = (error: unknown) => codeOf(error) === 'ENOSPC'
+/** What the disk may need for itself when a file changes. */
+const SPARE = 64 * 1024
+
+/** Writing empties a file first, so without room for the new text nothing would be left of it. */
+const overwrite = async (file: string, bytes: Buffer, old: Buffer) => {
+  const disk = await statfs(dirname(file))
+  if (disk.bavail * disk.bsize < bytes.length + SPARE)
+    throw Object.assign(new Error('The disk is full.'), { code: 'ENOSPC' })
+  try {
+    await writeFile(file, bytes)
+  } catch (error) {
+    await writeFile(file, old).catch(() => {})
+    throw error
+  }
+}
+
 /** Writes into the file rather than replacing it, so that its mode, links and owner stay. */
 export const saveText = async (
   root: string,
@@ -83,7 +100,7 @@ export const saveText = async (
   })
   if (old === null || versionOf(old) !== version) return changed()
   const bytes = encode(text, old)
-  await writeFile(file, bytes)
+  await overwrite(file, bytes, old)
   return { _tag: 'Saved', version: versionOf(bytes) }
 }
 
