@@ -396,6 +396,8 @@ export const Approval = Schema.Union([
     detail: Schema.String,
     reason: Schema.NullOr(Schema.String),
     options: Schema.Array(Decision),
+    /** The step that waits for it, when the transcript has that. */
+    item: Schema.optionalKey(ItemId),
     /** What `acceptInProject` adds to what the project allows. */
     rules: Schema.optionalKey(Schema.Array(Schema.String)),
   }),

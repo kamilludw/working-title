@@ -567,6 +567,7 @@ export const translateAction = (name: string, input: Record<string, unknown>, op
   const ask = (title: string, ...detail: ReadonlyArray<string | undefined | false>): Action => ({
     _tag: 'Action',
     id: ApprovalId.make(options.toolUseID),
+    item: ItemId.make(options.toolUseID),
     title,
     detail: lines(...detail, grant && `“Allow for this session” covers: ${grant.covers}`),
     reason:

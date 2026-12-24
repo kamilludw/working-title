@@ -86,6 +86,12 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^codex-.*-turns/.test
       Effect.gen(function* () {
         const session = yield* openSession(yield* AppServer.make(yield* replay(file)), PARAMS, null, [])
         const turns = yield* scenario(session)
+        const asked = turns.accepted.flatMap((e) => (e._tag === 'ApprovalRequested' ? [e.approval] : []))
+        const ran = turns.accepted.find((e) => e._tag === 'ItemUpdated' && e.item.content._tag === 'Command')
+        assert.deepStrictEqual(
+          asked.map((approval) => approval._tag === 'Action' && approval.item),
+          [ran?._tag === 'ItemUpdated' && ran.item.id],
+        )
         assert.deepStrictEqual(summary(turns.accepted), [
           'TurnStarted',
           ...approval,
@@ -280,16 +286,28 @@ describe('Codex edge cases', () => {
           method: 'mcpServer/elicitation/request',
           params: { threadId: 't', mode: 'form', serverName: 's', message: 'm', _meta: 'odd' },
         })
+        // The command itself may be running by then.
+        yield* push({
+          id: 4,
+          method: 'item/commandExecution/requestApproval',
+          params: { ...ids, command: 'curl x', networkApprovalContext: { host: 'x' } },
+        })
         yield* settle
         assert.deepStrictEqual(
-          cards().map((card) => 'detail' in card && card.detail),
-          ['update /etc/hosts', 'rm -rf build\n\nin /elsewhere', 'm'],
+          cards().map((card) => card._tag === 'Action' && [card.detail, card.item]),
+          [
+            ['update /etc/hosts', '1/patch'],
+            ['rm -rf build\n\nin /elsewhere', '1/patch'],
+            ['m', undefined],
+            ['x', undefined],
+          ],
         )
         for (const { id } of cards()) yield* session.respond(id, decision)
         assert.deepStrictEqual(replies(), [
           { id: 1, result: { decision } },
           { id: 2, result: { decision } },
           { id: 3, result: { action: decision, content: decision === 'accept' ? {} : null, _meta: null } },
+          { id: 4, result: { decision } },
         ])
       }),
     )

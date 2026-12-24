@@ -261,6 +261,8 @@ export const translateNotification = (
 }
 
 const CommandApproval = Struct({
+  turnId: Str,
+  itemId: Str,
   command: nullable(Str),
   cwd: nullable(Str),
   reason: nullable(Str),
@@ -323,7 +325,7 @@ export const translateRequest = (
   changes: ReadonlyMap<ItemId, FileChanges>,
 ): Ask | Refuse => {
   const ask = (
-    approval: Pick<Action, 'title' | 'detail' | 'reason'>,
+    approval: Pick<Action, 'title' | 'detail' | 'reason' | 'item'>,
     answer: (decision: Decision) => Reply,
     options: Action['options'] = ['accept', 'acceptForSession', 'decline'],
   ): Ask => ({
@@ -335,11 +337,17 @@ export const translateRequest = (
   switch (method) {
     case 'item/commandExecution/requestApproval':
       return Schema.decodeUnknownOption(CommandApproval)(params).pipe(
-        Option.map(({ command, cwd, networkApprovalContext, reason }) => ({
+        Option.map(({ command, cwd, itemId: item, networkApprovalContext, reason, turnId }) => ({
           ...ask(
             networkApprovalContext
-              ? { title: 'Allow network access?', detail: networkApprovalContext.host, reason: reason ?? null }
-              : { title: 'Run this command?', detail: lines(command, cwd && `in ${cwd}`), reason: reason ?? null },
+              ? // Without the step: that may be running already.
+                { title: 'Allow network access?', detail: networkApprovalContext.host, reason: reason ?? null }
+              : {
+                  title: 'Run this command?',
+                  detail: lines(command, cwd && `in ${cwd}`),
+                  reason: reason ?? null,
+                  item: itemId(turnId, item),
+                },
             (decision) => ({ result: { decision } }),
           ),
           ...(command && !networkApprovalContext && { command: { line: bare(command), cwd: cwd ?? null } }),
@@ -362,6 +370,7 @@ export const translateRequest = (
                 grantRoot && `Allows writing to ${grantRoot}`,
               ),
               reason: reason ?? null,
+              item: itemId(turnId, item),
             },
             (decision) => ({ result: { decision } }),
           ),

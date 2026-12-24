@@ -408,6 +408,9 @@ describe('Claude requests', () => {
     for (const cwd of ['/r/q?', '/r/space ', '/r/space /x'])
       expect(grant(cwd).approval.options).toEqual(['accept', 'decline'])
   })
+  it('names the step that waits for the answer', () => {
+    expect(ask('Bash', { command: 'ls' }).approval).toMatchObject({ item: 't' })
+  })
   it('says that a write replaces the file', () => {
     const { approval } = ask('Write', { file_path: '/r/a', content: '' })
     expect(approval.title).toBe('Write this file?')

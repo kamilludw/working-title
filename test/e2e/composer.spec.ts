@@ -86,6 +86,8 @@ test('decline and say why, with what is in the message box', async ({ hearthside
   const message = box(hearthside)
   await hearthside.send('approve this')
   await expect(button(hearthside, 'Decline')).toBeVisible()
+  const command = hearthside.transcript().getByRole('group').filter({ hasText: 'make test' })
+  await expect(command).toHaveText('make testwaiting')
   await expect(why).toBeHidden()
   await message.fill('Use pnpm.')
   await expect(why).toBeVisible()

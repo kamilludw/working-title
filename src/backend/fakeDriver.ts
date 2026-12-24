@@ -315,6 +315,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                     approval: {
                       _tag: 'Action',
                       id: ApprovalId.make(`approval-${turn}`),
+                      item: command.id,
                       title: 'Run this command?',
                       detail: 'make test',
                       reason: 'Needs network access',

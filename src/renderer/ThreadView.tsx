@@ -240,6 +240,7 @@ export const ThreadView = ({
     return true
   }
   const items = transcript?.items ?? []
+  const waiting = transcript?.approvals.flatMap((it) => (it._tag === 'Action' && it.item ? [it.item] : [])) ?? []
   // After a switch it is no longer about this account.
   const obstacle = !active && thread.providerThreadOf === thread.account ? obstacleIn(items) : null
   const unsent = active ? null : unsentIn(items)
@@ -319,6 +320,7 @@ export const ThreadView = ({
         threadId={threadId}
         items={told}
         working={active}
+        waiting={waiting}
         opensAt={opensAt}
         onFound={() => input.current?.focus()}
       >
