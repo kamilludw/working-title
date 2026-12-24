@@ -1088,6 +1088,67 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('tells how a command ended that went on after its turn, also after a restart', () =>
+    Effect.gen(function* () {
+      const { dir, launch, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      const command = (name: string, status: Item['status'] = 'completed') => ({
+        _tag: 'ItemUpdated' as const,
+        item: {
+          id: ItemId.make(name),
+          status,
+          content: { _tag: 'Command' as const, command: name, output: 'Started.' },
+        },
+      })
+      const ended = (name: string, status: 'failed' | 'interrupted', said: string) =>
+        rest.emit({ _tag: 'CommandEnded', itemId: ItemId.make(name), status, said })
+      const shown = (threads: Service) =>
+        Effect.map(snapshot(threads, id), ({ items }) =>
+          items.flatMap(({ content, status }) =>
+            content._tag === 'Command' ? [`${content.command} ${status}: ${content.output}`] : [],
+          ),
+        )
+      yield* first.threads.sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      yield* rest.emit({ _tag: 'TurnStarted' })
+      yield* rest.emit(command('tests'))
+      yield* rest.emit(command('server'))
+      // Its result is still to come.
+      yield* rest.emit(command('build', 'running'))
+      yield* ended('build', 'failed', 'Build')
+      yield* rest.emit(command('build'))
+      yield* rest.emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(first.threads, id, 'Idle')
+      yield* ended('tests', 'failed', 'Exit code 3')
+      yield* ended('unknown', 'failed', 'Of a subagent')
+      // It wakes Claude.
+      yield* rest.emit({ _tag: 'TurnStarted' })
+      yield* stateIs(first.threads, id, 'Running')
+      yield* rest.emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(first.threads, id, 'Idle')
+      assert.deepStrictEqual(yield* shown(first.threads), [
+        'tests failed: Started.\nExit code 3',
+        'server completed: Started.',
+        'build completed: Started.',
+      ])
+      yield* first.quit
+
+      const { threads } = yield* launch
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      yield* ended('server', 'interrupted', '')
+      yield* rest.emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      assert.deepStrictEqual(yield* shown(threads), [
+        'tests failed: Started.\nExit code 3',
+        'server interrupted: Started.',
+        'build completed: Started.',
+      ])
+    }),
+  )
+
   it.live('does not change settings in the middle of a turn', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

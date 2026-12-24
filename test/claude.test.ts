@@ -184,6 +184,31 @@ describe('Claude items', () => {
     expect(workflow.map((i) => i.status)).toEqual(['running', 'failed'])
     expect(workflow[1]?.content).toMatchObject({ output: 'It broke' })
   })
+  it('tells how a command in the background ended, also when its turn is long over', () => {
+    const about = (subtype: string, value: object) => message({ type: 'system', subtype, tool_use_id: 't', ...value })
+    const left = (stdout: string) => ({ stdout, stderr: '', backgroundTaskId: 'b' })
+    const events = feed(
+      running,
+      toolUse('t', 'Bash', { command: 'npm test' }),
+      about('task_started', { task_type: 'local_bash', is_backgrounded: true }),
+      toolResult('t', 'Command running in background with ID: b. You will be notified.', {}, left('')),
+      idle,
+      about('task_notification', { status: 'failed', summary: 'It failed with exit code 3' }),
+      about('task_notification', { status: 'stopped', summary: 'Run the tests' }),
+    )
+    expect(items(events).at(-1)).toMatchObject({
+      status: 'completed',
+      content: { output: 'Started in the background.' },
+    })
+    expect(events.slice(-2)).toEqual([
+      { _tag: 'CommandEnded', itemId: 't', status: 'failed', said: 'It failed with exit code 3' },
+      { _tag: 'CommandEnded', itemId: 't', status: 'interrupted', said: '' },
+    ])
+    const [, timedOut] = items(
+      feed(toolUse('t', 'Bash', { command: 'make' }), toolResult('t', 'early\nIt was moved', {}, left('early'))),
+    )
+    expect(timedOut?.content).toMatchObject({ output: 'early\nStarted in the background.' })
+  })
   it('says when Claude switches to another model, unless only a subagent does', () => {
     const switched = (scope: string) =>
       feed(message({ type: 'system', subtype: 'model_refusal_fallback', scope, content: 'Switched to X.' }))

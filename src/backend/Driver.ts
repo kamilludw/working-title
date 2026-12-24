@@ -11,6 +11,7 @@ import type {
   Grant,
   Item,
   ItemId,
+  ItemStatus,
   Permission,
   Provider,
   Retry,
@@ -62,6 +63,14 @@ export type ProviderEvent =
       readonly item: Item
       /** The images that a tool returned, in base64. */
       readonly seen?: ReadonlyArray<string>
+    }
+  /** A command that went on in the background after its result. Its turn, or the app it began in, may be long gone. */
+  | {
+      readonly _tag: 'CommandEnded'
+      readonly itemId: ItemId
+      readonly status: ItemStatus
+      /** What its output doesn't tell. */
+      readonly said: string
     }
   | { readonly _tag: 'ItemDelta'; readonly itemId: ItemId; readonly text: string }
   | {

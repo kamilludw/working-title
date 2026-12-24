@@ -54,6 +54,7 @@ const Hunk = Struct({
 })
 const fileResult = decode(Struct({ type: optionalKey(Str), structuredPatch: Schema.Array(Hunk) }))
 const textBlock = decode(Struct({ type: Schema.Literal('text'), text: Str }))
+const leftRunning = decode(Struct({ stdout: Str, backgroundTaskId: Str }))
 const agentInput = decode(Struct({ description: Str, prompt: Str }))
 const agentResult = decode(Struct({ content: Schema.Array(Schema.Unknown) }))
 const imageBlock = decode(
@@ -111,9 +112,14 @@ const contentOf = (name: string, raw: unknown): ItemContent => {
   return { _tag: 'Tool', name: toolName(name, input), input: JSON.stringify(input, null, 2), output: '' }
 }
 
+const STARTED = 'Started in the background.'
 const withResult = (content: ItemContent, output: string, value: unknown): ItemContent => {
   switch (content._tag) {
-    case 'Command':
+    case 'Command': {
+      const left = leftRunning(value)
+      // The rest is for Claude, and isn't true for long.
+      return { ...content, output: left ? [left.stdout, STARTED].filter(Boolean).join('\n') : output }
+    }
     case 'Tool':
       return { ...content, output }
     case 'Subagent':
@@ -398,10 +404,13 @@ export const makeConversation = (
         return [{ _tag: 'BackgroundChanged', tasks: background }]
       case 'task_notification': {
         const id = message.tool_use_id
-        const tool = id === undefined ? undefined : tools.get(id)
-        if (id === undefined || !tool || !reporting.delete(id)) return []
-        const status = { completed: 'completed', failed: 'failed', stopped: 'interrupted' } as const
-        return [updated(id, status[message.status], withResult(tool, message.summary, undefined))]
+        if (id === undefined) return []
+        const status = ({ completed: 'completed', failed: 'failed', stopped: 'interrupted' } as const)[message.status]
+        const tool = tools.get(id)
+        if (tool && reporting.delete(id)) return [updated(id, status, withResult(tool, message.summary, undefined))]
+        // For one that was stopped, the summary is only its description.
+        const said = status === 'interrupted' ? '' : message.summary
+        return [{ _tag: 'CommandEnded', itemId: ItemId.make(id), status, said }]
       }
       case 'compact_boundary':
         used = message.compact_metadata.post_tokens ?? null

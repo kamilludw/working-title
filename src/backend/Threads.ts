@@ -814,6 +814,13 @@ export class Threads extends Context.Service<
           case 'ItemUpdated':
             yield* goesOn(thread)
             return yield* putItem(thread, event.seen ? yield* withImages(thread, event.item, event.seen) : event.item)
+          case 'CommandEnded': {
+            const item = thread.transcript.items.findLast(({ id }) => id === event.itemId)
+            // One that still runs is about to get its result, which says more.
+            if (item?.content._tag !== 'Command' || item.status === 'running') return
+            const output = [item.content.output, event.said].filter(Boolean).join('\n')
+            return yield* putItem(thread, { ...item, status: event.status, content: { ...item.content, output } })
+          }
           case 'ItemDelta':
             yield* goesOn(thread)
             return yield* emit(thread, event)
