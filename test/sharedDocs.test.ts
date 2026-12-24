@@ -42,6 +42,8 @@ describe('shared docs', () => {
       const doc = { _tag: 'Instructions' } as const
       const empty = yield* readDoc(doc, none)
       assert.deepStrictEqual(empty, { text: '', version: null })
+      // The app makes an empty one when it starts, which is no change.
+      write('.agents/AGENTS.md', '')
       const saved = yield* saveDoc(doc, { ...empty, text: 'Be brief.\n' }, none)
       assert.strictEqual(read('.agents/AGENTS.md'), 'Be brief.\n')
       write('.agents/AGENTS.md', 'Agent was here.\n')
