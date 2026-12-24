@@ -114,3 +114,29 @@ test('the plan and a used-up plan are told once', async ({ hearthside }) => {
   await expect(page.getByRole('region', { name: 'Plan limit' })).toBeVisible()
   await expect(hearthside.transcript()).not.toContainText('You’ve hit your session limit.')
 })
+
+test('go from panel to panel where the chat is hidden', async ({ hearthside }) => {
+  const { page } = hearthside
+  const icons = page.getByRole('toolbar', { name: 'Panels' })
+  const icon = (name: string) => icons.getByRole('button', { name })
+  const goThrough = async () => {
+    await expect(box(hearthside)).toBeHidden()
+    await icon('Files').click()
+    await expect(panel(hearthside, 'Files')).toBeVisible()
+    await expect(icon('Files')).toBeFocused()
+    await icon('Pull request').click()
+    await expect(panel(hearthside, 'Pull request')).toBeVisible()
+    await icon('Pull request').click()
+    await expect(box(hearthside)).toBeVisible()
+  }
+  await resize(hearthside, 640)
+  await icon('Changes').click()
+  await goThrough()
+
+  await resize(hearthside, 1440)
+  await icon('Changes').click()
+  await expect(box(hearthside)).toBeVisible()
+  await expect(icons).toHaveCount(1)
+  await page.getByRole('button', { name: 'Fill the window' }).click()
+  await goThrough()
+})

@@ -22,18 +22,22 @@ const PANELS: Readonly<Record<PanelId, Panel>> = {
 }
 const ALL = Object.entries(PANELS) as ReadonlyArray<[PanelId, Panel]>
 
-/** Opens and closes what is next to a thread. Belongs in the header of whatever fills the window. */
-export const PanelButtons = () => {
+const usePanels = () => {
   const [panel, setPanel] = useAtom(panelAtom)
   const terminal = useAtomValue(terminalAtom)
   const toggleTerminal = useToggleTerminal()
-  const toggle = (id: PanelId) => setPanel(panel === id ? null : id)
-  useAppCommands([
-    ...ALL.map(([id]) => ({ id: `panel-${id}` as const, run: () => toggle(id) })),
-    { id: 'terminal', run: () => toggleTerminal(!terminal) },
-  ])
+  return {
+    panel,
+    toggle: (id: PanelId) => setPanel(panel === id ? null : id),
+    terminal,
+    toggleTerminal: () => toggleTerminal(!terminal),
+  }
+}
+
+const PanelIcons = ({ className }: { readonly className: string }) => {
+  const { panel, terminal, toggle, toggleTerminal } = usePanels()
   return (
-    <div role="toolbar" aria-label="Panels" className="ml-auto flex shrink-0">
+    <div role="toolbar" aria-label="Panels" className={`flex shrink-0 ${className}`}>
       {ALL.map(([id, { icon, name }]) => (
         <IconButton
           key={id}
@@ -49,10 +53,20 @@ export const PanelButtons = () => {
         label="Terminal"
         title={withKeys('Terminal', 'terminal')}
         aria-pressed={terminal}
-        onClick={() => toggleTerminal(!terminal)}
+        onClick={toggleTerminal}
       />
     </div>
   )
+}
+
+/** Opens and closes what is next to a thread. Belongs in the header of whatever fills the window. */
+export const PanelButtons = () => {
+  const { toggle, toggleTerminal } = usePanels()
+  useAppCommands([
+    ...ALL.map(([id]) => ({ id: `panel-${id}` as const, run: () => toggle(id) })),
+    { id: 'terminal', run: toggleTerminal },
+  ])
+  return <PanelIcons className="ml-auto" />
 }
 
 export const Panel = ({ place }: { readonly place: Place }) => {
@@ -70,6 +84,8 @@ export const Panel = ({ place }: { readonly place: Place }) => {
     >
       <header className="drag flex h-11 shrink-0 items-center border-b border-line pr-3 pl-5">
         <h2 className="flex-1 font-semibold">{name}</h2>
+        {/* Those of the chat are hidden with it. */}
+        <PanelIcons className={wide ? '' : 'min-[1100px]:hidden'} />
         <IconButton
           icon={wide ? 'shrink' : 'expand'}
           label={wide ? 'Show the chat too' : 'Fill the window'}
