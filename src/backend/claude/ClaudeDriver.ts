@@ -34,7 +34,7 @@ export const openSession = Effect.fnUntraced(function* (
   const scope = yield* Effect.scope
   const sessionId = resume ?? randomUUID()
   const plansDir = join(options.env?.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'plans')
-  const conversation = makeConversation(sessionId, Object.keys(options.mcpServers ?? {}), plansDir)
+  const conversation = makeConversation(sessionId, Object.keys(options.mcpServers ?? {}), plansDir, resume !== null)
   const failed = (error: unknown) => {
     const message = messageOf(error).replace(/^Claude Code returned an error result: /, '')
     // By itself an exit code says nothing.

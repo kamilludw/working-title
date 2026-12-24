@@ -110,6 +110,7 @@ const summary = (events: ReadonlyArray<ProviderEvent>) =>
     switch (event._tag) {
       case 'ItemDelta':
       case 'ContextUsed':
+      case 'TokensUsed':
         return []
       case 'ItemUpdated': {
         const { content, status } = event.item
@@ -124,7 +125,7 @@ const summary = (events: ReadonlyArray<ProviderEvent>) =>
         return [`${content._tag} ${status} ${text}`.trim()]
       }
       case 'TurnEnded':
-        return [`TurnEnded ${event.failure ?? 'ok'}`]
+        return [`TurnEnded ${event.failure?.reason ?? 'ok'}`]
       default:
         return [event._tag]
     }

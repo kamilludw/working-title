@@ -55,7 +55,7 @@ describe('Claude turns', () => {
       result({ is_error: true, terminal_reason: 'api_error', result: 'Boom' }),
       idle,
     )
-    expect(events).toEqual([{ _tag: 'TurnStarted' }, { _tag: 'TurnEnded', failure: 'Boom' }])
+    expect(events).toEqual([{ _tag: 'TurnStarted' }, { _tag: 'TurnEnded', failure: { reason: 'Boom' } }])
   })
   it('do not fail when stopped, nor because the one before failed', () => {
     const failed = result({ is_error: true, result: 'Boom' })

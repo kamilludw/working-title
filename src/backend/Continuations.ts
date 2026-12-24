@@ -1,0 +1,28 @@
+import { Clock, Effect, Layer, Option, Schedule as Repeat, Stream } from 'effect'
+import { isActive, type QueuedId } from '../shared/domain.ts'
+import { Threads } from './Threads.ts'
+
+/** Later than this, the user has moved on, and an agent that starts by itself would be a surprise. */
+const LATE = 12 * 3_600_000
+
+/** Sends the messages that wait for a moment rather than for a turn, for as long as the app runs. */
+export const Continuations = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const threads = yield* Threads
+    /** One that can't go waits for the user from then on. */
+    const tried = new Set<QueuedId>()
+    const sendDue = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const workspace = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
+      for (const { archived, id, queue, state } of workspace.threads) {
+        const [next] = queue
+        if (next?.at === undefined || next.at > now || now - next.at > LATE) continue
+        if (archived || isActive(state) || tried.has(next.id)) continue
+        tried.add(next.id)
+        yield* threads.sendQueued(id)
+      }
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning('a chat could not go on', cause)))
+    // Often, because a timer for the exact moment would be late after the computer slept.
+    yield* Effect.forkScoped(Effect.repeat(sendDue, Repeat.spaced('5 seconds')))
+  }),
+)

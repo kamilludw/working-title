@@ -14,6 +14,7 @@ import { SidebarFrame } from './SidebarFrame.tsx'
 import { Switch } from './Switch.tsx'
 import { Templates } from './Templates.tsx'
 import { UsageDetails } from './Usage.tsx'
+import { UsagePage } from './UsagePage.tsx'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 hover:bg-panel'
 const messageOf = (cause: Cause.Cause<unknown>) => Cause.prettyErrors(cause)[0]?.message ?? 'Something went wrong.'
@@ -206,7 +207,8 @@ const AccountRow = (props: {
 }
 
 /** One of the sections in the sidebar. */
-export type SettingsSection = Provider | 'permissions' | 'context' | 'templates' | 'notifications' | 'appearance'
+export type SettingsSection =
+  Provider | 'usage' | 'permissions' | 'context' | 'templates' | 'notifications' | 'appearance'
 
 const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: ReactNode }> =
   [
@@ -216,6 +218,7 @@ const PROVIDERS: ReadonlyArray<{ readonly section: SettingsSection; readonly nam
   ]
 
 const OTHERS: ReadonlyArray<{ readonly section: SettingsSection; readonly name: string; readonly icon: IconName }> = [
+  { section: 'usage', name: 'Usage', icon: 'chart' },
   { section: 'permissions', name: 'Permissions', icon: 'shield' },
   { section: 'context', name: 'Shared context', icon: 'files' },
   { section: 'templates', name: 'Prompt templates', icon: 'bookmark' },
@@ -400,6 +403,8 @@ export const Settings = (props: {
             <SharedContext />
           ) : section === 'templates' ? (
             <Templates projectId={null} />
+          ) : section === 'usage' ? (
+            <UsagePage />
           ) : section === 'permissions' ? (
             <Permissions grants={props.grants} call={props.call} />
           ) : section === 'notifications' ? (

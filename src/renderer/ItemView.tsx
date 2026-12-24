@@ -159,7 +159,9 @@ const ItemView = ({
       )
     case 'Notice':
       return (
-        <p className={`whitespace-pre-wrap wrap-anywhere ${status === 'failed' ? 'text-bad' : 'text-muted'}`}>
+        <p
+          className={`whitespace-pre-wrap wrap-anywhere ${status === 'failed' && !content.obstacle ? 'text-bad' : 'text-muted'}`}
+        >
           {content.text}
         </p>
       )

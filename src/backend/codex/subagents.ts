@@ -61,7 +61,7 @@ export const makeSubagents = () => {
         if (isStopped) return show(threadId, 'interrupted', {})
         return event.failure === null
           ? show(threadId, 'completed', {})
-          : show(threadId, 'failed', { result: event.failure })
+          : show(threadId, 'failed', { result: event.failure.reason })
       }
       case 'ItemUpdated': {
         const { content, status } = event.item

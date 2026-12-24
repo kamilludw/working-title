@@ -6,6 +6,7 @@ import type {
   ApprovalId,
   Catalog,
   ContextUse,
+  Failure,
   Grant,
   Item,
   ItemId,
@@ -14,6 +15,7 @@ import type {
   Settings,
   SignInStep,
   Skill,
+  TokenUse,
   UsageLimit,
 } from '../shared/domain.ts'
 
@@ -22,12 +24,20 @@ export class ProviderError extends Schema.TaggedError<ProviderError>()('Provider
 
 export type ProviderEvent =
   | { readonly _tag: 'TurnStarted' }
-  | { readonly _tag: 'TurnEnded'; readonly failure: string | null }
+  | { readonly _tag: 'TurnEnded'; readonly failure: Failure | null }
   | { readonly _tag: 'ItemUpdated'; readonly item: Item }
   | { readonly _tag: 'ItemDelta'; readonly itemId: ItemId; readonly text: string }
   | { readonly _tag: 'ApprovalRequested'; readonly approval: Approval }
   | { readonly _tag: 'ApprovalResolved'; readonly id: ApprovalId }
   | { readonly _tag: 'ContextUsed'; readonly context: ContextUse | null }
+  | {
+      readonly _tag: 'TokensUsed'
+      /** The agent's name for what `total` is the running total of: a conversation, or a subagent's. */
+      readonly conversation: string
+      readonly total: TokenUse
+      /** How much of the total is new if the app has never heard of the conversation. Null when nobody can tell. */
+      readonly first: TokenUse | null
+    }
   | { readonly _tag: 'Notice'; readonly text: string }
 
 export interface Session {

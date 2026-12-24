@@ -23,6 +23,7 @@ import {
   type ApprovalId,
   accountLabel,
   type Catalog,
+  type Failure,
   type Grant,
   type ImageId,
   type Item,
@@ -52,6 +53,7 @@ import {
   type Workspace,
   type Worktree,
 } from '../shared/domain.ts'
+import { continuesAt, GO_ON, limitReached, obstacleIn } from '../shared/limits.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
@@ -163,6 +165,8 @@ export class Threads extends Context.Service<
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
     /** Sends the first queued message. The others follow. */
     readonly sendQueued: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /** Queues a message for when the limit that stopped the thread is over. Only the first turn until then counts. */
+    readonly continueAfterLimit: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly interrupt: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly respond: (id: ThreadId, approval: ApprovalId, answer: Answer) => Effect.Effect<void, Rejected>
     readonly usage: (account: AccountId) => Effect.Effect<ReadonlyArray<UsageLimit>, Rejected>
@@ -333,12 +337,30 @@ export class Threads extends Context.Service<
         return Effect.andThen(saveRow(thread, { providerThreadId, ...patch }), patchThread(id, patch))
       }
 
-      const endTurn = Effect.fnUntraced(function* (thread: Live, failure: string | null) {
+      /** Not every agent says which limit it was, but the account does. */
+      const withLimit = Effect.fnUntraced(function* (account: AccountId, failure: Failure) {
+        const { obstacle, reason } = failure
+        if (obstacle?._tag !== 'Limit' || obstacle.resetsAt !== null) return failure
+        const limits = yield* accounts.usage(account).pipe(
+          Effect.timeout('10 seconds'),
+          Effect.catchCause(() => Effect.succeed([])),
+        )
+        const reached = limitReached(limits)
+        if (!reached) return failure
+        const { model, period, resetsAt } = reached
+        return { reason, obstacle: { _tag: 'Limit', limit: { period, model }, resetsAt } } satisfies Failure
+      })
+
+      const endTurn = Effect.fnUntraced(function* (thread: Live, reported: Failure | null) {
+        const failure = reported && (yield* withLimit(thread.row.account, reported))
         for (const approval of thread.transcript.approvals)
           yield* emit(thread, { _tag: 'ApprovalRemoved', id: approval.id })
         for (const item of thread.transcript.items)
           if (item.status === 'running') yield* putItem(thread, interruptIfRunning(item))
-        if (failure !== null) yield* addItem(thread, { _tag: 'Notice', text: failure }, 'failed')
+        if (failure !== null) {
+          const { obstacle, reason: text } = failure
+          yield* addItem(thread, { _tag: 'Notice', text, ...(obstacle && { obstacle }) }, 'failed')
+        }
         const { id } = thread.row
         const { startedAt, steering, stopped } = thread
         const [next] = thread.row.queue
@@ -353,7 +375,7 @@ export class Threads extends Context.Service<
         if (isNews) yield* saveRow(thread, { unread })
         yield* patchThread(id, {
           unread,
-          state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', reason: failure },
+          state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', ...failure },
         })
       })
 
@@ -386,6 +408,12 @@ export class Threads extends Context.Service<
             const { context } = event
             yield* saveRow(thread, { context })
             return yield* patchThread(thread.row.id, { context })
+          }
+          case 'TokensUsed': {
+            const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
+            if (!message) return
+            const { account, id: threadId, projectId, provider } = thread.row
+            return yield* store.countTokens({ threadId, turn: message.id, account, provider, projectId }, event)
           }
           case 'ApprovalRequested':
             yield* emit(thread, { _tag: 'ApprovalAdded', approval: event.approval })
@@ -450,7 +478,7 @@ export class Threads extends Context.Service<
             if (!isCurrent()) return Effect.void
             // First, so that a queued message gets a new one.
             thread.session = null
-            return isActive(stateOf(thread.row.id)) ? endTurn(thread, error.message) : Effect.void
+            return isActive(stateOf(thread.row.id)) ? endTurn(thread, { reason: error.message }) : Effect.void
           }),
           Effect.andThen(
             Effect.suspend(() => {
@@ -509,7 +537,7 @@ export class Threads extends Context.Service<
                   Effect.andThen(
                     Effect.suspend(() =>
                       isActive(stateOf(thread.row.id))
-                        ? endTurn(thread, Cause.prettyErrors(cause)[0]?.message ?? 'Unknown error')
+                        ? endTurn(thread, { reason: Cause.prettyErrors(cause)[0]?.message ?? 'Unknown error' })
                         : Effect.void,
                     ),
                   ),
@@ -543,6 +571,9 @@ export class Threads extends Context.Service<
         yield* saveRow(thread, patch)
         yield* patchThread(thread.row.id, patch)
         yield* addItem(thread, { _tag: 'UserMessage', text, ...(images.length > 0 && { images }) })
+        // The thread goes on now, so nothing has to do that later.
+        const untimed = thread.row.queue.filter(({ at }) => at === undefined)
+        if (untimed.length < thread.row.queue.length) yield* setQueue(thread, untimed)
         yield* Effect.forkIn(startTurn(thread, message), thread.scope)
       })
       const beginQueued = (thread: Live, message: QueuedMessage): Effect.Effect<void> =>
@@ -1021,6 +1052,16 @@ export class Threads extends Context.Service<
 
         sendQueued: Effect.fn('Threads.sendQueued')(function* (id) {
           yield* sendFirst(yield* open(id))
+        }),
+
+        continueAfterLimit: Effect.fn('Threads.continueAfterLimit')(function* (id) {
+          const thread = yield* open(id)
+          if (isActive(stateOf(id))) return yield* new Rejected({ message: 'This thread is still working.' })
+          const obstacle = obstacleIn(thread.transcript.items)
+          if (obstacle?._tag !== 'Limit' || obstacle.resetsAt === null)
+            return yield* new Rejected({ message: 'It is not known when this chat can go on.' })
+          const next = { id: QueuedId.make(randomUUID()), ...GO_ON, at: continuesAt(obstacle.resetsAt) }
+          yield* setQueue(thread, [next, ...thread.row.queue.filter(({ at }) => at === undefined)])
         }),
 
         interrupt: Effect.fn('Threads.interrupt')(function* (id) {

@@ -1,20 +1,18 @@
 import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useRef } from 'react'
-import { type Account, accountLabel, type UsageLimit } from '../shared/domain.ts'
-import { usageAtom } from './backend.ts'
+import { type Account, accountLabel, type Thread, type UsageLimit } from '../shared/domain.ts'
+import { limitNear } from '../shared/limits.ts'
+import { limitName, momentOf } from './amounts.ts'
+import { catalogsAtom, usageAtom } from './backend.ts'
 import { Meter } from './Meter.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
+import { resolve } from './settings.ts'
 
 const MINUTE = 60_000
-const resets = (at: number) => {
-  const day = at - Date.now() < 24 * 60 * MINUTE ? {} : ({ weekday: 'short' } as const)
-  return new Date(at).toLocaleString(undefined, { ...day, hour: 'numeric', minute: '2-digit' })
-}
-const describe = ({ model, percent, period, resetsAt }: UsageLimit) =>
-  `${period}${model === null ? '' : ` · ${model}`}: ${Math.round(percent)}% used${
-    resetsAt === null ? '' : `, resets ${resets(resetsAt)}`
-  }`
+const thenResets = (resetsAt: number | null) => (resetsAt === null ? '' : `, resets ${momentOf(resetsAt)}`)
+const describe = (limit: UsageLimit) =>
+  `${limitName(limit)}: ${Math.round(limit.percent)}% used${thenResets(limit.resetsAt)}`
 
 const useUsage = (account: Account) => {
   const result = useAtomValue(usageAtom(account.id))
@@ -95,6 +93,22 @@ export const UsageList = (props: {
   </ul>
 )
 
+/** Warns when little is left for the account and model of a thread. */
+export const NearLimit = ({ thread }: { readonly thread: Thread }) => {
+  const usage = useAtomValue(usageAtom(thread.account))
+  const catalog = useAtomValue(catalogsAtom(thread.projectId)).get(thread.account)
+  if (!AsyncResult.isSuccess(usage)) return null
+  const model = catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, thread.settings).model : undefined
+  const near = limitNear(usage.value, model?.name ?? null, Date.now())
+  if (!near) return null
+  const left = Math.max(0, Math.round(100 - near.percent))
+  return (
+    <p className="mx-auto w-full max-w-3xl px-5 pb-2 text-xs text-warn">
+      Plan limit ({limitName(near)}): {left === 0 ? 'nothing' : `${left}%`} left{thenResets(near.resetsAt)}
+    </p>
+  )
+}
+
 /** Every limit of a signed-in account. */
 export const UsageDetails = ({ account }: { readonly account: Account }) => {
   const { result, usage } = useUsage(account)
@@ -110,13 +124,10 @@ export const UsageDetails = ({ account }: { readonly account: Account }) => {
     <ul aria-label={`Usage of ${account.name}`} className="space-y-1 text-muted">
       {usage.map((limit) => (
         <li key={`${limit.period} ${limit.model}`} className="flex items-center gap-4">
-          <span className="w-28 shrink-0 truncate">
-            {limit.period}
-            {limit.model !== null && ` · ${limit.model}`}
-          </span>
+          <span className="w-28 shrink-0 truncate">{limitName(limit)}</span>
           <Meter label={describe(limit)} percent={limit.percent} className="min-w-0 flex-1" />
           <span className="w-10 text-right tabular-nums">{Math.round(limit.percent)}%</span>
-          <span className="w-32 text-right">{limit.resetsAt !== null && `resets ${resets(limit.resetsAt)}`}</span>
+          <span className="w-32 text-right">{limit.resetsAt !== null && `resets ${momentOf(limit.resetsAt)}`}</span>
         </li>
       ))}
     </ul>

@@ -119,7 +119,7 @@ export interface Session {
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
-- Tables: `accounts`, `grants`, `projects` (setup command for new worktrees), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`). Images of messages are files next to it, in `images/<thread>/`. Later: `turns`.
+- Tables: `accounts`, `grants`, `projects` (setup command for new worktrees), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`). Images of messages are files next to it, in `images/<thread>/`. `token_usage` (per turn and account; stays when the thread is deleted) and `token_totals` (the last running total of each conversation).
 - The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
 - Blobs (images, large outputs) as files under app data, referenced by path.
 - Provider remains source of truth for conversation history; we store a resumable id + display cache.
@@ -268,11 +268,12 @@ flowchart LR
 - Not shared: hooks (Codex hook trust; payload parity untested), subagents, plugins, Codex native memories.
 
 ## Cost and usage
-- Claude: `result.total_cost_usd` / `modelUsage` are client-side estimates and running totals: read latest, don't sum; `maxBudgetUsd` for caps.
+- Claude: `result.total_cost_usd` / `modelUsage` are client-side estimates and running totals: only what a total grew by is counted (`Store.countTokens`); `maxBudgetUsd` for caps.
 - Context bar: Codex `thread/tokenUsage/updated` (`last.totalTokens` of `modelContextWindow`); Claude the usage of its newest request, of `modelUsage.contextWindow` in the result. Nothing extra is asked.
 - Plan usage: Codex `account/rateLimits/read`; Claude the SDK's experimental usage call, on a process started for it. Asked at start, after an account's turns, and on focus after 5 minutes.
-- Codex: `thread/tokenUsage/updated` tokens only; no $ (subscription or unknown price).
-- Local: $0. Subscription: label "plan usage", never $.
+- A used-up plan: Claude's `rate_limit_event` (`rejected`) with an assistant error `rate_limit`; Codex' `usageLimitExceeded`, without when it resets, so the account's plan usage is read then. Other `rate_limit`, overloaded and 5xx errors are the service's own.
+- Codex: `thread/tokenUsage/updated` tokens only, also of subagents, whose threads count apart; no $ (subscription or unknown price).
+- Local: $0. Subscription: "worth about $x at API prices", only where the agent reports it.
 
 ## Cross-platform
 - macOS first. GUI-launched apps don't inherit shell `PATH`: resolve login-shell env once at startup to find `claude`/`codex`/`ollama`.
