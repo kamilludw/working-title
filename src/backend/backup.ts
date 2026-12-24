@@ -42,6 +42,13 @@ export const backUpBefore = Effect.fn('backUpBefore')(function* (filename: strin
   yield* copyTo(filename, `${last}`, /^\d+$/)
 })
 
+/** The day of the last daily copy among the names of files, null without one. */
+export const newestDay = (names: ReadonlyArray<string>) =>
+  names
+    .flatMap((name) => /\.day-(\d{4}-\d\d-\d\d)$/.exec(name)?.[1] ?? [])
+    .sort()
+    .at(-1) ?? null
+
 /** Copies the database once for each `day`: a damaged file is rare, but would be the end of every chat. */
 export const backUpDaily = Effect.fn('backUpDaily')(function* (filename: string, day: string) {
   if (existsSync(`${filename}.day-${day}`)) return

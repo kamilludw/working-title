@@ -9,7 +9,7 @@ import { TestClock } from 'effect/testing'
 import { backUpDaily } from '../src/backend/backup.ts'
 import { DailyBackup } from '../src/backend/DailyBackup.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import type { Workspace } from '../src/shared/domain.ts'
+import type { ThreadState, Workspace } from '../src/shared/domain.ts'
 
 let dir: string
 let file: string
@@ -62,14 +62,17 @@ describe('a copy of the database a day', () => {
     }),
   )
 
-  it.effect('waits until no chat works, and comes again the next day', () =>
+  it.effect('waits while an agent works, unless there is none of yesterday', () =>
     Effect.gen(function* () {
-      const chats = (tag: 'Idle' | 'Running') => ({ threads: [{ state: { _tag: tag } }] }) as unknown as Workspace
+      yield* TestClock.setTime(new Date('2026-12-24T08:00').getTime())
+      writeFileSync(`${file}.day-2026-12-23`, '')
+      const chats = (tag: ThreadState['_tag']) => ({ threads: [{ state: { _tag: tag } }] }) as unknown as Workspace
       const workspace = yield* SubscriptionRef.make(chats('Running'))
       const threads = Layer.succeed(Threads, {
         workspace: SubscriptionRef.changes(workspace) as Stream.Stream<Workspace>,
       } as Threads['Service'])
       yield* Layer.build(DailyBackup(file).pipe(Layer.provide(threads), Layer.provide(sql())))
+      const days = () => copies().map((name) => name.slice('data.db.day-2026-12-'.length))
       // Copying takes real time, which the clock of the test knows nothing of.
       const pass = (time: '1 hour' | '1 day') =>
         Effect.andThen(
@@ -77,13 +80,18 @@ describe('a copy of the database a day', () => {
           Effect.promise(() => new Promise((done) => setTimeout(done, 300))),
         )
       yield* pass('1 hour')
-      assert.lengthOf(copies(), 0)
-      yield* SubscriptionRef.set(workspace, chats('Idle'))
+      assert.deepStrictEqual(days(), ['23'])
+      // A question can wait for days, and loses nothing by it.
+      yield* SubscriptionRef.set(workspace, chats('AwaitingApproval'))
       yield* pass('1 hour')
-      assert.lengthOf(copies(), 1)
+      assert.deepStrictEqual(days(), ['23', '24'])
+      yield* SubscriptionRef.set(workspace, chats('Running'))
       yield* pass('1 day')
       yield* pass('1 hour')
-      assert.lengthOf(copies(), 2)
+      assert.deepStrictEqual(days(), ['23', '24'])
+      yield* pass('1 day')
+      yield* pass('1 hour')
+      assert.deepStrictEqual(days(), ['23', '24', '26'])
     }),
   )
 })

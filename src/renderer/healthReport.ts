@@ -1,5 +1,7 @@
 import { PROVIDER_NAMES } from '../shared/domain.ts'
+import { addDays } from '../shared/report.ts'
 import type { Health, Installed } from '../shared/rpc/health.ts'
+import { dayOf } from '../shared/usage.ts'
 
 const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 })
 export const sizeOf = (bytes: number) =>
@@ -8,6 +10,8 @@ export const sizeOf = (bytes: number) =>
     : bytes < 1e9
       ? `${number.format(bytes / 1e6)} MB`
       : `${number.format(bytes / 1e9)} GB`
+
+const dates = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 
 export interface HealthRow {
   readonly name: string
@@ -36,8 +40,23 @@ const GITHUB: Record<NonNullable<Health['gitHub']>, Omit<HealthRow, 'name'>> = {
   unknown: { value: 'Unknown', advice: 'gh could not check the login. Are you online?' },
 }
 
+const ofBackups = ({ bytes, count, newest }: Health['backups'], now: Date): HealthRow => {
+  const name = 'Backups'
+  if (count === 0) return { name, value: 'None', advice: null }
+  const size = `${count} · ${sizeOf(bytes)}`
+  if (newest === null) return { name, value: size, advice: null }
+  return {
+    name,
+    value: `${size} · newest ${dates.format(new Date(`${newest}T12:00`))}`,
+    advice:
+      newest < dayOf(addDays(now, -3))
+        ? 'Too old. A new one is made within minutes of a start; if not, the log says why.'
+        : null,
+  }
+}
+
 /** What the page shows and the report has. */
-export const healthRows = (health: Health): ReadonlyArray<HealthRow> => {
+export const healthRows = (health: Health, now = new Date()): ReadonlyArray<HealthRow> => {
   const { backups, running } = health
   return [
     { name: 'Hearthside', value: health.app, advice: null },
@@ -60,16 +79,12 @@ export const healthRows = (health: Health): ReadonlyArray<HealthRow> => {
     },
     { name: 'Database', value: sizeOf(health.database), advice: null },
     { name: 'Images', value: sizeOf(health.images), advice: null },
-    {
-      name: 'Backups',
-      value: backups.count === 0 ? 'None' : `${backups.count} · ${sizeOf(backups.bytes)}`,
-      advice: null,
-    },
+    ofBackups(backups, now),
     { name: 'Running', value: `Agents: ${running.agents} · Terminals: ${running.terminals}`, advice: null },
   ]
 }
 
-export const reportOf = (health: Health) =>
-  healthRows(health)
+export const reportOf = (health: Health, now?: Date) =>
+  healthRows(health, now)
     .map(({ advice, name, value }) => `${name}: ${value}${advice === null ? '' : ` (${advice})`}`)
     .join('\n')

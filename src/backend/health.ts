@@ -7,6 +7,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import { version as appVersion } from '../../package.json'
 import { type Health, HealthRpc, type Installed } from '../shared/rpc/health.ts'
 import type { Terminal } from '../shared/rpc/terminal.ts'
+import { newestDay } from './backup.ts'
 import { Exec } from './Exec.ts'
 import { problemOf, tryGh } from './github/gh.ts'
 import { type Env, LoginEnv, ShellAnswer } from './LoginEnv.ts'
@@ -50,7 +51,7 @@ export const readSizes = async (dataDir: string) => {
   return {
     database: await sizeOfAll(matching(/^data\.db(-wal|-shm)?$/)),
     images: await sizeOfAll(await filesIn(join(dataDir, 'images'), true)),
-    backups: { count: backups.length, bytes: await sizeOfAll(backups) },
+    backups: { count: backups.length, bytes: await sizeOfAll(backups), newest: newestDay(backups) },
   }
 }
 

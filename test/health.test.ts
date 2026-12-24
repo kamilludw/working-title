@@ -120,14 +120,14 @@ const healthy: Health = {
   shellAnswered: true,
   database: 1_500_000,
   images: 0,
-  backups: { count: 2, bytes: 3_000 },
+  backups: { count: 2, bytes: 3_000, newest: '2026-12-23' },
   running: { agents: 1, terminals: 2 },
 }
 
 describe('health', () => {
   it('is one line each in the report, with what to do', () => {
     assert.strictEqual(
-      reportOf(healthy),
+      reportOf(healthy, new Date('2026-12-26T12:00')),
       [
         'Hearthside: 1.2.3',
         'Electron: 45.0.0',
@@ -139,7 +139,7 @@ describe('health', () => {
         'Login shell: /bin/zsh',
         'Database: 1.5 MB',
         'Images: 0 KB',
-        'Backups: 2 · 3 KB',
+        'Backups: 2 · 3 KB · newest 23 Dec',
         'Running: Agents: 1 · Terminals: 2',
       ].join('\n'),
     )
@@ -148,6 +148,15 @@ describe('health', () => {
   it('says so when the login shell has not answered', () => {
     assert.notInclude(reportOf(healthy), 'has not told')
     assert.include(reportOf({ ...healthy, shellAnswered: false }), 'Login shell: /bin/zsh (It has not told')
+  })
+
+  it('says so when the last backup is more than three days old', () => {
+    const on = (day: string, backups = healthy.backups) =>
+      reportOf({ ...healthy, backups }, new Date(`${day}T12:00`)).match(/^Backups: .*$/m)?.[0]
+    assert.notInclude(on('2026-12-26'), '(')
+    assert.include(on('2026-12-27'), 'newest 23 Dec (Too old.')
+    // Those from before an upgrade have no day.
+    assert.strictEqual(on('2026-12-27', { count: 1, bytes: 3_000, newest: null }), 'Backups: 1 · 3 KB')
   })
 
   it('never names the home folder', () => {
@@ -162,12 +171,17 @@ describe('health', () => {
       'data.db-wal': 5,
       'data.db.1': 3,
       'data.db.2': 4,
+      'data.db.day-2026-12-23': 6,
       'data.db.day-2026-12-24': 6,
       'window.json': 100,
       'images/chat/a.png': 7,
     }))
       writeFileSync(join(dir, name), 'x'.repeat(size))
-    assert.deepStrictEqual(await readSizes(dir), { database: 15, images: 7, backups: { count: 3, bytes: 13 } })
+    assert.deepStrictEqual(await readSizes(dir), {
+      database: 15,
+      images: 7,
+      backups: { count: 4, bytes: 19, newest: '2026-12-24' },
+    })
     assert.strictEqual((await readSizes(join(dir, 'nope'))).images, 0)
   })
 

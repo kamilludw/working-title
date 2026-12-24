@@ -29,7 +29,8 @@ export const Health = Schema.Struct({
   /** In bytes. */
   database: Schema.Number,
   images: Schema.Number,
-  backups: Schema.Struct({ count: Schema.Number, bytes: Schema.Number }),
+  /** `newest`: the day of the last daily one, as `2026-12-24`. */
+  backups: Schema.Struct({ count: Schema.Number, bytes: Schema.Number, newest: Schema.NullOr(Schema.String) }),
   /** How many run now. */
   running: Schema.Struct({ agents: Schema.Number, terminals: Schema.Number }),
 })
