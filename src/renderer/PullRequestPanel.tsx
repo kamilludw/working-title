@@ -7,7 +7,7 @@ import { Icon, IconButton } from './Icon.tsx'
 import { NewPullRequest } from './NewPullRequest.tsx'
 import { PullRequestView } from './PullRequestView.tsx'
 import { chosenPullRequestAtom, numberedPullRequestAtom, pullRequestAtom } from './pullRequestAtoms.ts'
-import { withMore } from './pullRequests.ts'
+import { goodFor, withMore } from './pullRequests.ts'
 import { draftAtom, terminalAtom, wideAtom } from './ui.ts'
 import { useFresh } from './useFresh.ts'
 
@@ -50,6 +50,7 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
   const [chosen, setChosen] = useAtom(chosenPullRequestAtom(place))
   const [result, refresh] = useFresh(
     chosen === null ? pullRequestAtom(place) : numberedPullRequestAtom({ place, number: chosen }),
+    goodFor,
   )
   const askAgent = useAskAgent(place)
   const answer: PullRequestAnswer | null = Option.getOrNull(AsyncResult.value(result))

@@ -61,6 +61,31 @@ export const INBOX = `query($toReview: String!, $mine: String!, $assigned: Strin
   assigned: search(type: ISSUE, first: 50, query: $assigned) { ${SUMMARY} }
 }`
 
+/** The pull requests of many branches at once, and those with a number. */
+export const byBranches = (branches: ReadonlyArray<string>, numbers: ReadonlyArray<number>) => {
+  const declared = [...branches.map((_, at) => `$b${at}: String!`), ...numbers.map((_, at) => `$n${at}: Int!`)]
+  const asked = [
+    ...branches.map(
+      (_, at) =>
+        `b${at}: pullRequests(headRefName: $b${at}, first: 5, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { ...Brief } }`,
+    ),
+    ...numbers.map((_, at) => `n${at}: pullRequest(number: $n${at}) { ...Brief }`),
+  ]
+  return {
+    query: `query($owner: String!, $name: String!, ${declared.join(', ')}) {
+  repository(owner: $owner, name: $name) { ${asked.join('\n')} }
+}
+fragment Brief on PullRequest {
+  number title state isDraft author { login } headRefName headRefOid headRepository { nameWithOwner }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+}`,
+    variables: Object.fromEntries([
+      ...branches.map((branch, at) => [`b${at}`, branch]),
+      ...numbers.map((number, at) => [`n${at}`, number]),
+    ]) as Readonly<Record<string, unknown>>,
+  }
+}
+
 export const REPLY = `mutation($thread: ID!, $body: String!) {
   addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } }
 }`
@@ -194,6 +219,20 @@ const RawSummary = Struct({
 })
 export const Inbox = Struct({ toReview: nodes(RawSummary), mine: nodes(RawSummary), assigned: nodes(RawSummary) })
 
+const RawBrief = Struct({
+  ...RawSummary.fields,
+  state: RawPullRequest.fields.state,
+  headRefName: Text,
+  headRefOid: Text,
+  headRepository: RawPullRequest.fields.headRepository,
+})
+export type RawBrief = typeof RawBrief.Type
+export const ByBranches = Struct({
+  repository: Schema.Record(Text, NullOr(Schema.Union([nodes(RawBrief), RawBrief]))),
+})
+export const briefsIn = ({ repository }: typeof ByBranches.Type): ReadonlyArray<RawBrief> =>
+  Object.values(repository).flatMap((found) => (found === null ? [] : 'nodes' in found ? present(found) : [found]))
+
 const present = <A>(list: { readonly nodes: ReadonlyArray<A | null> } | null) =>
   (list?.nodes ?? []).filter((node) => node !== null)
 const nameOf = (author: typeof Author.Type) => author?.login ?? 'ghost'
@@ -314,6 +353,9 @@ const reviewersOf = (raw: RawPullRequest): PullRequest['reviewers'] => {
   return [...reviewers].map(([name, state]) => ({ name, state }))
 }
 
+const stateOf = ({ isDraft, state }: Pick<RawPullRequest, 'isDraft' | 'state'>): PullRequest['state'] =>
+  state === 'MERGED' ? 'merged' : state === 'CLOSED' ? 'closed' : isDraft ? 'draft' : 'open'
+
 const CODE_LINES = 6
 
 export const toPullRequest = (
@@ -328,7 +370,7 @@ export const toPullRequest = (
     url: raw.url,
     title: raw.title,
     body: raw.body,
-    state: raw.state === 'MERGED' ? 'merged' : raw.state === 'CLOSED' ? 'closed' : raw.isDraft ? 'draft' : 'open',
+    state: stateOf(raw),
     author: nameOf(raw.author),
     base: raw.baseRefName,
     head: raw.headRefName,
@@ -392,17 +434,20 @@ export const toPullRequest = (
   }
 }
 
+const toSummary = ({ author, commits, isDraft, number, title }: typeof RawSummary.Type): PullRequestSummary => {
+  const state = present(commits)[0]?.commit.statusCheckRollup?.state
+  const checks = state === undefined ? null : checkState(state)
+  return { number, title, author: nameOf(author), draft: isDraft, checks: checks === 'skipped' ? 'passed' : checks }
+}
+export const toBrief = (raw: RawBrief) => ({ ...toSummary(raw), state: stateOf(raw) })
+
 export const toInbox = (raw: typeof Inbox.Type): PullRequestInbox => {
   const listed = new Set<number>()
   const summaries = (list: (typeof Inbox.Type)['mine']): ReadonlyArray<PullRequestSummary> =>
-    present(list).flatMap(({ author, commits, isDraft, number, title }) => {
-      if (listed.has(number)) return []
-      listed.add(number)
-      const state = present(commits)[0]?.commit.statusCheckRollup?.state
-      const checks = state === undefined ? null : checkState(state)
-      return [
-        { number, title, author: nameOf(author), draft: isDraft, checks: checks === 'skipped' ? 'passed' : checks },
-      ]
+    present(list).flatMap((one) => {
+      if (listed.has(one.number)) return []
+      listed.add(one.number)
+      return [toSummary(one)]
     })
   return { toReview: summaries(raw.toReview), mine: summaries(raw.mine), assigned: summaries(raw.assigned) }
 }

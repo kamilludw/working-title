@@ -1,0 +1,418 @@
+import { RegistryContext, useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { Cause, Option } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import {
+  type KeyboardEvent,
+  memo,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+import type { Approval, Place, Project, Provider, ThreadId } from '../../shared/domain.ts'
+import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
+import { age, dateOf } from '../ages.ts'
+import { useCall } from '../call.ts'
+import { useAppCommands } from '../commands.ts'
+import { PlaceContext, ShortPaths } from '../files/FileLink.tsx'
+import { folderAtom } from '../files/state.ts'
+import { Icon, IconButton } from '../Icon.tsx'
+import { ProviderIcon } from '../ProviderIcon.tsx'
+import { CHECKS } from '../PullRequestInbox.tsx'
+import { chosenPullRequestAtom } from '../pullRequestAtoms.ts'
+import { allGoodFor } from '../pullRequests.ts'
+import { ApprovalView } from '../ThreadView.tsx'
+import { placeOf } from '../ui.ts'
+import { useFresh } from '../useFresh.ts'
+import { headAtom, makingAtom } from '../worktrees.ts'
+import type { Group } from './groups.ts'
+import { branchesAtom, branchPullRequestsAtom, diffTotalsAtom, folderOf, markedAtom, overviewAtom } from './state.ts'
+
+/** The time, every half a minute. */
+const useNow = () => {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
+  return now
+}
+
+/** The pull requests of all branches, for as long as the page is visible. */
+const usePullRequests = () => {
+  const [result, refresh] = useFresh(branchPullRequestsAtom, allGoodFor)
+  const branches = useAtomValue(branchesAtom)
+  const answer = Option.getOrNull(AsyncResult.value(result))
+  useEffect(() => {
+    const isKnown = answer?.branches === branches && Date.now() - answer.at < 30_000
+    if (branches !== '' && !isKnown && document.visibilityState === 'visible') refresh()
+  }, [branches])
+  const problem = AsyncResult.isFailure(result) ? (Cause.squash(result.cause) as Error).message : answer?.problems[0]
+  return { found: answer?.found ?? [], problem }
+}
+
+/** Whether it is on screen, and not only on the way past it. */
+const useOnScreen = () => {
+  const ref = useRef<HTMLLIElement>(null)
+  const [onScreen, setOnScreen] = useState(false)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const observer = new IntersectionObserver(([entry]) => {
+      clearTimeout(timer)
+      timer = setTimeout(setOnScreen, 150, entry?.isIntersecting ?? false)
+    })
+    if (ref.current) observer.observe(ref.current)
+    return () => {
+      clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [])
+  return [ref, onScreen] as const
+}
+
+/** `state` is anything that says when the files may have changed. */
+const Totals = (props: { readonly place: Place; readonly working: boolean; readonly state: string }) => {
+  const atom = diffTotalsAtom(props.place)
+  const result = useAtomValue(atom)
+  const refresh = useAtomRefresh(atom)
+  useEffect(() => {
+    // It may be from before, when it was last on screen. Also one that is still being counted.
+    refresh()
+    if (!props.working) return
+    const timer = setInterval(() => document.visibilityState === 'visible' && refresh(), 30_000)
+    return () => clearInterval(timer)
+  }, [atom, props.working, props.state])
+  const totals = Option.getOrNull(AsyncResult.value(result))
+  if (!totals?.files) return null
+  const { added, files, removed } = totals
+  return (
+    <span className="flex shrink-0 gap-1.5 text-muted tabular-nums" title="Changes in its folder">
+      {files} {files === 1 ? 'file' : 'files'}
+      <span className="text-good">+{added}</span>
+      <span className="text-bad">−{removed}</span>
+    </span>
+  )
+}
+
+const PullRequestButton = (props: {
+  readonly pullRequest: BranchPullRequest
+  readonly tabIndex: number
+  readonly onClick: () => void
+}) => {
+  const { checks, number, state, title } = props.pullRequest
+  const look = state === 'open' || state === 'draft' ? checks && CHECKS[checks] : null
+  const about = [state !== 'open' && state, look?.name].filter(Boolean).join(', ')
+  return (
+    <button
+      type="button"
+      tabIndex={props.tabIndex}
+      title={title}
+      aria-label={`Pull request ${number}${about && `, ${about}`}`}
+      className="flex shrink-0 items-center gap-1 rounded text-muted hover:text-text"
+      onClick={props.onClick}
+    >
+      <Icon name={look?.icon ?? 'pullRequest'} className={look?.className ?? ''} />
+      <span className="tabular-nums">#{number}</span>
+      {state !== 'open' && state}
+    </button>
+  )
+}
+
+type Action = 'open' | 'openPullRequest' | 'pin' | 'archive' | 'menu' | 'mark'
+
+/** Only what it shows, so that one chat that goes on doesn't draw all of them again. */
+const Row = memo(
+  (props: {
+    readonly id: ThreadId
+    readonly title: string
+    readonly provider: Provider
+    readonly project: string
+    readonly place: Place
+    readonly pinned: boolean
+    readonly unread: boolean
+    readonly working: boolean
+    readonly state: string
+    readonly line: string
+    readonly failed: boolean
+    readonly time: string
+    readonly since: number | null
+    readonly marked: boolean
+    readonly pullRequests: ReadonlyArray<BranchPullRequest>
+    readonly act: (id: ThreadId, action: Action) => void
+    readonly children?: ReactNode
+  }) => {
+    const { act, id, pinned, place, title } = props
+    const [ref, onScreen] = useOnScreen()
+    const head = useAtomValue(headAtom(useAtomValue(folderAtom(place))))
+    const making = useAtomValue(makingAtom(id))
+    const branch = making?.branch ?? (head?._tag === 'Branch' ? head.name : null)
+    const pullRequest = props.pullRequests.find((it) => it.branch === branch && it.projectId === place.projectId)
+    const line = making ? `${making.step}…` : props.line
+    // One stop for Tab per page, not three for each chat.
+    const tabIndex = props.marked ? 0 : -1
+    return (
+      <li ref={ref} data-chat={id} className="rounded hover:bg-panel focus-within:bg-panel">
+        <div className="flex items-center gap-3 pr-1 text-xs">
+          <button
+            type="button"
+            data-open
+            tabIndex={tabIndex}
+            className="min-w-0 flex-1 rounded py-1.5 pl-2 text-left"
+            onFocus={() => act(id, 'mark')}
+            onClick={() => act(id, 'open')}
+            onContextMenu={(event) => {
+              event.preventDefault()
+              act(id, 'menu')
+            }}
+          >
+            <span className="flex items-center gap-2">
+              <ProviderIcon provider={props.provider} />
+              <span className={`truncate text-sm ${props.unread ? 'font-semibold' : ''}`}>{title}</span>
+              <span className="min-w-12 flex-1 truncate text-muted">
+                {props.project}
+                {branch !== null && ` · ${branch}`}
+              </span>
+            </span>
+            {line !== '' && (
+              <span className={`block truncate pl-5.5 ${props.failed ? 'text-bad' : 'text-muted'}`} title={line}>
+                <ShortPaths>{line}</ShortPaths>
+              </span>
+            )}
+          </button>
+          {onScreen && !making && <Totals place={place} working={props.working} state={props.state} />}
+          {pullRequest && (
+            <PullRequestButton
+              pullRequest={pullRequest}
+              tabIndex={tabIndex}
+              onClick={() => act(id, 'openPullRequest')}
+            />
+          )}
+          <time
+            className="w-12 shrink-0 text-right text-muted tabular-nums"
+            title={props.since === null ? undefined : dateOf(props.since)}
+          >
+            {props.time}
+          </time>
+          <div className="flex shrink-0">
+            <IconButton
+              icon="pin"
+              label={pinned ? `Unpin ${title}` : `Pin ${title}`}
+              title="P"
+              filled={pinned}
+              tabIndex={tabIndex}
+              onClick={() => act(id, 'pin')}
+            />
+            <IconButton
+              icon="archive"
+              label={`Archive ${title}`}
+              title="⌘⌫"
+              tabIndex={tabIndex}
+              // The second half of a double click would hit whatever moved up to take its place.
+              onClick={({ detail }) => detail < 2 && act(id, 'archive')}
+            />
+          </div>
+        </div>
+        {props.children}
+      </li>
+    )
+  },
+)
+
+const Approvals = (props: {
+  readonly threadId: ThreadId
+  readonly place: Place
+  readonly approvals: ReadonlyArray<Approval>
+  readonly onAnswered: () => void
+}) => {
+  const { approvals, threadId } = props
+  const call = useCall()
+  return (
+    <PlaceContext value={props.place}>
+      <div className="space-y-2 pt-1 pr-2 pb-2 pl-7.5">
+        {approvals.map((approval) => (
+          <ApprovalView
+            key={approval.id}
+            approval={approval}
+            onAnswer={async (answer) => {
+              const done = await call((client) => client('Respond', { threadId, approvalId: approval.id, answer }))
+              if (done) props.onAnswered()
+              return done
+            }}
+          />
+        ))}
+      </div>
+    </PlaceContext>
+  )
+}
+
+/** All chats of all projects, by what the user has to do. */
+export const Overview = (props: {
+  readonly projects: ReadonlyArray<Project>
+  readonly onOpen: (id: ThreadId, panel?: 'pullRequest') => void
+  readonly onPin: (id: ThreadId, on: boolean) => void
+  readonly onArchive: (id: ThreadId, on: boolean) => void
+  readonly onExport: (id: ThreadId) => void
+}) => {
+  const groups = useAtomValue(overviewAtom)
+  const { found, problem } = usePullRequests()
+  const now = useNow()
+  const registry = useContext(RegistryContext)
+  const page = useRef<HTMLDivElement>(null)
+  const chats = groups?.flatMap((group) => group.chats) ?? []
+  const [marked, setMarked] = useAtom(markedAtom)
+  const isIn = (id: ThreadId | null) => chats.some(({ thread }) => thread.id === id)
+  const current = isIn(marked) ? marked : (chats[0]?.thread.id ?? null)
+
+  /** The chat that has yet to get the focus. Its row can go to another group, or be there only later. */
+  const awaited = useRef<ThreadId | 'any' | null>(null)
+  const rowOf = (id: ThreadId | null) =>
+    [...(page.current?.querySelectorAll<HTMLElement>('[data-chat]') ?? [])]
+      .find(({ dataset }) => dataset.chat === id)
+      ?.querySelector<HTMLElement>('[data-open]')
+  useEffect(() => {
+    awaited.current = 'any'
+  }, [])
+  useLayoutEffect(() => {
+    // Unless the user has already moved on.
+    if (awaited.current === null || chats.length === 0 || document.activeElement !== document.body) return
+    rowOf(isIn(awaited.current as ThreadId) ? (awaited.current as ThreadId) : current)?.focus()
+  })
+  const onBlur = () => {
+    // Another window doesn't count. Nor does a row that is taken away: that doesn't come here.
+    if (document.hasFocus()) awaited.current = null
+  }
+  const focus = (id: ThreadId) => {
+    awaited.current = id
+    setMarked(id)
+    rowOf(id)?.focus()
+  }
+
+  const step = (by: number) => {
+    const at = chats.findIndex(({ thread }) => thread.id === current)
+    const next = chats[Math.max(0, Math.min(at + by, chats.length - 1))]
+    if (next) focus(next.thread.id)
+  }
+  const run = async (id: ThreadId, action: Action): Promise<void> => {
+    const thread = chats.find((chat) => chat.thread.id === id)?.thread
+    if (!thread) return
+    switch (action) {
+      case 'mark':
+        awaited.current = id
+        return setMarked(id)
+      case 'open':
+        return props.onOpen(id)
+      case 'openPullRequest':
+        // Not another one that was looked up there.
+        registry.set(chosenPullRequestAtom(placeOf(thread.projectId, id)), null)
+        return props.onOpen(id, 'pullRequest')
+      case 'pin':
+        return props.onPin(id, !thread.pinned)
+      case 'archive': {
+        const at = chats.findIndex((chat) => chat.thread.id === id)
+        const next = chats[at + 1] ?? chats[at - 1]
+        if (next) focus(next.thread.id)
+        return props.onArchive(id, true)
+      }
+      case 'menu': {
+        const chosen = await window.bridge.itemMenu([thread.pinned ? 'unpin' : 'pin', 'archive', 'export'])
+        if (chosen === 'export') return props.onExport(id)
+        if (chosen === 'archive') return latest.current(id, 'archive')
+        if (chosen !== null) return props.onPin(id, chosen === 'pin')
+      }
+    }
+  }
+  const latest = useRef(run)
+  latest.current = run
+  const act = useCallback((id: ThreadId, action: Action) => void latest.current(id, action), [])
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    // Not in a question that is being answered.
+    if (current === null || !(event.target instanceof HTMLElement) || !('open' in event.target.dataset)) return
+    const steps: Readonly<Record<string, number>> = {
+      ArrowDown: 1,
+      ArrowUp: -1,
+      Home: -chats.length,
+      End: chats.length,
+    }
+    const by = steps[event.key]
+    const isAlone = !event.metaKey && !event.ctrlKey && !event.altKey
+    if (isAlone && by !== undefined) step(by)
+    else if (isAlone && event.key === 'p' && !event.repeat) act(current, 'pin')
+    else if (event.metaKey && event.key === 'Backspace' && !event.repeat) act(current, 'archive')
+    else return
+    event.preventDefault()
+  }
+
+  const thread = chats.find((chat) => chat.thread.id === current)?.thread
+  useAppCommands(
+    thread
+      ? [
+          {
+            id: 'pin',
+            title: `${thread.pinned ? 'Unpin' : 'Pin'} “${thread.title}”`,
+            run: () => act(thread.id, 'pin'),
+          },
+          { id: 'archive', title: `Archive “${thread.title}”`, run: () => act(thread.id, 'archive') },
+          { id: 'export', title: `Export “${thread.title}”`, run: () => props.onExport(thread.id) },
+        ]
+      : [],
+  )
+
+  const row = ({ activity, since, thread }: Group['chats'][number], { name }: Group) => {
+    const { id, projectId, state } = thread
+    const place = folderOf(thread)
+    const approvals = state._tag === 'AwaitingApproval' ? (activity?.approvals ?? []) : []
+    return (
+      <PlaceContext key={id} value={place}>
+        <Row
+          id={id}
+          title={thread.title}
+          provider={thread.provider}
+          project={props.projects.find((project) => project.id === projectId)?.name ?? ''}
+          place={place}
+          pinned={thread.pinned}
+          unread={thread.unread !== null}
+          working={name === 'Working'}
+          state={state._tag}
+          line={state._tag === 'Failed' && !activity?.failed ? state.reason : (activity?.line ?? '')}
+          failed={state._tag === 'Failed' || (activity?.failed ?? false)}
+          time={since === null ? '' : age(since, now)}
+          since={since}
+          marked={id === current}
+          pullRequests={found}
+          act={act}
+        >
+          {approvals.length > 0 && (
+            <Approvals threadId={id} place={place} approvals={approvals} onAnswered={() => focus(id)} />
+          )}
+        </Row>
+      </PlaceContext>
+    )
+  }
+  return (
+    <>
+      <header className="drag flex h-11 shrink-0 items-center gap-3 border-b border-line px-5">
+        <h1 className="font-semibold">Overview</h1>
+        <span className="min-w-0 flex-1 truncate text-right text-xs text-muted" role="status">
+          {problem}
+        </span>
+      </header>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the keys are those of the rows in it. */}
+      <div ref={page} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3" onKeyDown={onKeyDown} onBlur={onBlur}>
+        {groups?.length === 0 && <p className="px-2 text-muted">No chats yet.</p>}
+        {groups?.map((group) => (
+          <section key={group.name} aria-label={group.name}>
+            <h2 className="flex gap-2 px-2 pb-1 text-xs text-muted">
+              {group.name}
+              <span className="tabular-nums">{group.chats.length}</span>
+            </h2>
+            <ul>{group.chats.map((chat) => row(chat, group))}</ul>
+          </section>
+        ))}
+      </div>
+    </>
+  )
+}

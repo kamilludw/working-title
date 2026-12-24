@@ -1,11 +1,13 @@
 import { Effect, Schema } from 'effect'
-import type { Place } from '../../shared/domain.ts'
+import type { Place, ProjectId } from '../../shared/domain.ts'
 import { GitHubError, type PullRequestAction, type PullRequestAnswer } from '../../shared/pullRequest.ts'
 import { Rejected } from '../../shared/rejected.ts'
+import type { BranchPullRequests } from '../../shared/rpc/overview.ts'
 import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
 import {
   type Branch,
+  branchNamed,
   propose,
   push,
   type RemoteConfig,
@@ -22,6 +24,8 @@ const RepoAddress = Schema.fromJsonString(Schema.Struct({ url: Schema.String }))
 
 /** Enough for a thousand checks. */
 const MAX_PAGES = 10
+/** GitHub refuses questions that are too big. */
+const MAX_BRANCHES = 100
 
 /** As git's configuration has it, in small letters. */
 const fullName = ({ name, owner }: Repo) => `${owner}/${name}`.toLowerCase()
@@ -62,7 +66,10 @@ export const makeGitHub = () => {
   })
 
   /** Whether a pull request comes from the branch, and not from one with the same name in another fork. */
-  const isFrom = (branch: Branch | null, { headRefName, headRepository, number }: Q.RawPullRequest) =>
+  const isFrom = (
+    branch: Branch | null,
+    { headRefName, headRepository, number }: Pick<Q.RawPullRequest, 'headRefName' | 'headRepository' | 'number'>,
+  ) =>
     branch !== null &&
     (branch.pullRequest === number ||
       (headRefName === branch.name && headRepository?.nameWithOwner.toLowerCase() === branch.repo))
@@ -216,7 +223,77 @@ export const makeGitHub = () => {
     return Q.toInbox(yield* graphql(Q.Inbox)(repo, Q.INBOX, lists, { cwd }))
   })
 
-  return { read, source, create, change, failedLog, inbox }
+  /** The pull requests of many branches, with one question per repo. `cwd` is the folder of the project. */
+  const ofBranches = Effect.fnUntraced(function* (
+    wanted: ReadonlyArray<{ readonly projectId: ProjectId; readonly cwd: string; readonly branch: string }>,
+  ): Effect.fn.Return<BranchPullRequests, GitHubError, Exec> {
+    const failures: Array<GitHubError> = []
+    const orFailure = <A, R>(effect: Effect.Effect<A, Rejected | GitHubError, R>, otherwise: A) =>
+      Effect.catch(effect, (error) => {
+        const failure =
+          error._tag === 'GitHubError'
+            ? error
+            : new GitHubError({ reason: 'other', message: error.message, link: null })
+        // Many projects have nothing to do with GitHub.
+        if (failure.reason !== 'noRepo') failures.push(failure)
+        return Effect.succeed(otherwise)
+      })
+
+    const projects = Map.groupBy(wanted, ({ cwd }) => cwd)
+    const located = yield* Effect.forEach(
+      projects,
+      ([cwd, all]) =>
+        orFailure(
+          Effect.gen(function* () {
+            const config = yield* readRemotes(cwd)
+            const repo = yield* repoOf(cwd, config)
+            const names = new Map(all.map(({ branch, projectId }) => [branch, projectId]))
+            return [...names].map(([name, projectId]) => ({
+              ...{ projectId, cwd, repo },
+              branch: branchNamed(name, config, fullName(repo)),
+            }))
+          }),
+          [],
+        ),
+      { concurrency: 4 },
+    )
+    const repos = Map.groupBy(located.flat(), ({ repo }) => `${repo.host}/${fullName(repo)}`)
+    const found = yield* Effect.forEach(
+      repos.values(),
+      (all) =>
+        orFailure(
+          Effect.gen(function* () {
+            const asked = all.slice(0, MAX_BRANCHES)
+            const [first] = asked
+            if (!first) return []
+            const { cwd, repo } = first
+            const names = new Set(asked.flatMap(({ branch }) => (branch.pullRequest === null ? [branch.name] : [])))
+            const numbers = new Set(asked.flatMap(({ branch }) => branch.pullRequest ?? []))
+            const { query, variables } = Q.byBranches([...names], [...numbers])
+            const { name, owner } = repo
+            const briefs = Q.briefsIn(yield* graphql(Q.ByBranches)(repo, query, { owner, name, ...variables }, { cwd }))
+            return yield* Effect.forEach(
+              asked,
+              Effect.fnUntraced(function* ({ branch, cwd, projectId }) {
+                const own = briefs.filter((raw) => isFrom(branch, raw))
+                const raw = own.find(({ state }) => state === 'OPEN') ?? own[0]
+                if (!raw || (raw.state !== 'OPEN' && (yield* wentOnAfter(raw.headRefOid, branch, cwd)))) return []
+                return [{ projectId, branch: branch.name, ...Q.toBrief(raw) }]
+              }),
+              { concurrency: 4 },
+            )
+          }),
+          [],
+        ),
+      { concurrency: 4 },
+    )
+    const all = found.flat(2)
+    const [failure] = failures
+    if (failure && all.length === 0) return yield* failure
+    return { found: all, problems: [...new Set(failures.map(({ message }) => message))] }
+  })
+
+  return { read, source, create, change, failedLog, inbox, ofBranches }
 }
 
 export type GitHub = ReturnType<typeof makeGitHub>

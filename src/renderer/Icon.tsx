@@ -4,6 +4,7 @@ import type { ComponentProps } from 'react'
 const PATHS = {
   /** Down onto something. */
   apply: 'M8 2v8M5 7l3 3 3-3M3 13.5h10',
+  archive: 'M2 3h12v3H2zM3 6v7h10V6M6.3 8.7h3.4',
   arrowDown: 'M8 3v10M4 9l4 4 4-4',
   arrowUp: 'M8 13V3M4 7l4-4 4 4',
   arrowLeft: 'M13 8H3M7 4L3 8l4 4',
@@ -44,6 +45,8 @@ const PATHS = {
   image: 'M2 3h12v10H2zM2.5 11.5L6 8l2.5 2.5L10.5 8.5l3 3M10.5 6h.01',
   laptop: 'M3.5 3.5h9V10h-9zM1.8 12.5h12.4',
   minus: 'M3 8h10',
+  /** A list with a mark at each line. */
+  overview: 'M2.5 4h.1M5.5 4h8M2.5 8h.1M5.5 8h8M2.5 12h.1M5.5 12h8',
   pencil: 'M10.8 2.7l2.5 2.5-7.8 7.8-3.2.7.7-3.2zM9.2 4.3l2.5 2.5',
   play: 'M5 3v10l8-5z',
   fork: 'M4.5 5.5v5M4.5 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM4.5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM11.5 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM11.5 5.5c0 3-7 2-7 5',

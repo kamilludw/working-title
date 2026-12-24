@@ -1,7 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { type ItemId, isActive, type Project, type ProjectId, type ThreadId, type Workspace } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
 import { ChatSearch } from './ChatSearch.tsx'
@@ -10,7 +10,9 @@ import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
 import { inOrder, neighbour, nextNeeding } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
+import { ExportChat, exportedAtom } from './ExportChat.tsx'
 import { QuickOpen } from './files/QuickOpen.tsx'
+import { Overview } from './overview/Overview.tsx'
 import { ProjectView } from './ProjectView.tsx'
 import { PullRequestInbox } from './PullRequestInbox.tsx'
 import { Panel } from './panels.tsx'
@@ -21,6 +23,7 @@ import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
 import { TerminalCommands } from './terminal/TerminalCommands.tsx'
+import { goAlong, type Trail, visit } from './trail.ts'
 import { UsageRefresh } from './Usage.tsx'
 import {
   groupsAtom,
@@ -53,11 +56,16 @@ export const App = () => {
   const setTarget = useAtomSet(targetAtom)
   const [error, setError] = useAtom(errorAtom)
   const place = useAtomValue(placeAtom)
-  const panel = useAtomValue(panelAtom)
+  const [panel, setPanel] = useAtom(panelAtom)
   const wide = useAtomValue(wideAtom)
   const terminal = useAtomValue(terminalAtom)
   const tall = useAtomValue(terminalTallAtom)
   const [sidebar, setSidebar] = useAtom(sidebarAtom)
+  const [exported, setExported] = useAtom(exportedAtom)
+  const trail = useRef<Trail>({ back: [], now: opened, forward: [] })
+  useEffect(() => {
+    trail.current = visit(trail.current, opened)
+  }, [opened])
 
   // Whatever section is open already is fine.
   useEffect(() => window.bridge.onOpenSettings(() => setSettings((section) => section ?? 'codex')), [])
@@ -109,6 +117,24 @@ export const App = () => {
     )
 
   const openedProject = useAtomValue(openedProjectAtom)
+  const showOverview = () => {
+    // The page takes the focus when nothing has it.
+    if (settings !== null || openedProject) (document.activeElement as HTMLElement | null)?.blur()
+    setSettings(null)
+    setOpened(null)
+  }
+  const go = (direction: 'back' | 'forward') => {
+    if (settings !== null) return direction === 'back' && setSettings(null)
+    const { projects, threads } = AsyncResult.getOrElse(workspace, () => ({ projects: [], threads: [] }))
+    const next = goAlong(trail.current, direction, (stop) =>
+      // The overview is also what is shown instead of something that was deleted.
+      stop === null ? openedProject !== undefined : [...threads, ...projects].some(({ id }) => id === stop),
+    )
+    if (!next) return
+    trail.current = next
+    if (next.now === null) showOverview()
+    else setOpened(next.now)
+  }
   const anyProject = openedProject ?? (AsyncResult.isSuccess(workspace) ? workspace.value.projects[0] : undefined)
 
   useShortcuts()
@@ -120,6 +146,9 @@ export const App = () => {
       keys: '⌘B',
       run: () => setSidebar(!sidebar),
     },
+    { id: 'overview', title: 'Overview', keys: '⌘⇧H', run: showOverview },
+    { id: 'back', title: 'Back', keys: '⌘[', run: () => go('back') },
+    { id: 'forward', title: 'Forward', keys: '⌘]', run: () => go('forward') },
     { id: 'settings', title: 'Settings', keys: '⌘,', run: () => setSettings('codex') },
     ...(place
       ? [{ id: 'new-thread', title: 'New chat', keys: '⌘N', run: () => void createThread(place.projectId) }]
@@ -166,6 +195,7 @@ export const App = () => {
             title: openedThread.archived ? 'Bring this chat back' : 'Archive this chat',
             run: () => archiveThread(openedThread.id, !openedThread.archived),
           },
+          { id: 'export', title: 'Export this chat', run: () => setExported(openedThread.id) },
         ]
       : []),
   ])
@@ -176,6 +206,7 @@ export const App = () => {
   const { accounts, grants, projects, threads }: Workspace = workspace.value
   const thread = threads.find(({ id }) => id === opened)
   const project = projects.find(({ id }) => id === opened)
+  const toExport = threads.find(({ id }) => id === exported)
 
   const deleteProject = async ({ id, name, path }: Project) =>
     (await window.bridge.confirmDelete(name, path)) &&
@@ -205,6 +236,7 @@ export const App = () => {
             selected={opened}
             onSelect={setOpened}
             onSelectProject={setOpened}
+            overview={projects.length === 0 ? null : { selected: !thread && !project, onSelect: showOverview }}
             onOpenSettings={(account) => setSettings(account?.provider ?? 'codex')}
             onAddProject={addProject}
             onCreateThread={createThread}
@@ -213,6 +245,7 @@ export const App = () => {
             onRenameProject={renameProject}
             onPinThread={pinThread}
             onArchiveThread={archiveThread}
+            onExportThread={setExported}
             onDeleteThread={(threadId) => void call((client) => client('DeleteThread', { threadId }))}
             onDeleteProject={deleteProject}
           />
@@ -238,10 +271,19 @@ export const App = () => {
                 onRename={(name) => renameProject(project.id, name)}
                 onOpenFolder={() => openFolder(project)}
               />
+            ) : projects.length === 0 ? (
+              <div className="drag grid flex-1 place-items-center text-muted">Add a project folder to start.</div>
             ) : (
-              <div className="drag grid flex-1 place-items-center text-muted">
-                {projects.length === 0 ? 'Add a project folder to start.' : 'Pick a thread, or start a new one.'}
-              </div>
+              <Overview
+                projects={projects}
+                onOpen={(id, panel) => {
+                  if (panel) setPanel(panel)
+                  openThread(id)
+                }}
+                onPin={pinThread}
+                onArchive={archiveThread}
+                onExport={setExported}
+              />
             )}
           </main>
           {settings === null && place && <Panel place={place} />}
@@ -269,6 +311,7 @@ export const App = () => {
           onClose={() => setPalette(false)}
         />
       )}
+      {toExport && <ExportChat thread={toExport} onClose={() => setExported(null)} />}
       {ticketing && anyProject && (
         <StartTickets
           project={anyProject}

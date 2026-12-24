@@ -18,7 +18,7 @@ const GROUPS: ReadonlyArray<readonly [keyof Inbox, string]> = [
   ['mine', 'Yours'],
   ['assigned', 'Assigned to you'],
 ]
-const CHECKS = {
+export const CHECKS = {
   failing: { icon: 'close', className: 'text-bad', name: 'checks fail' },
   running: { icon: 'dot', className: 'text-warn', name: 'checks run' },
   passed: { icon: 'check', className: 'text-muted', name: 'checks passed' },

@@ -1,0 +1,81 @@
+import { Effect, Option, Stream } from 'effect'
+import { AsyncResult, Atom } from 'effect/reactivity'
+import type { Place, Thread, ThreadId } from '../../shared/domain.ts'
+import type { Activity, BranchPullRequests } from '../../shared/rpc/overview.ts'
+import { Backend, workspaceAtom } from '../backend.ts'
+import { folderAtom } from '../files/state.ts'
+import { placeOf } from '../ui.ts'
+import { headAtom, makingsAtom } from '../worktrees.ts'
+import { groupsOf } from './groups.ts'
+
+const activitiesAtom = Backend.runtime.atom(
+  Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchActivity', undefined)))).pipe(
+    Stream.scan(
+      (): ReadonlyMap<ThreadId, Activity> => new Map(),
+      (all, changed) => new Map([...all, ...changed.map((activity) => [activity.threadId, activity] as const)]),
+    ),
+    // The seed.
+    Stream.drop(1),
+  ),
+)
+
+/** Null until it is known what the chats do: they would change places. */
+export const overviewAtom = Atom.make((get) => {
+  const workspace = get(workspaceAtom)
+  const activities = get(activitiesAtom)
+  if (!AsyncResult.isSuccess(workspace)) return null
+  const { threads } = workspace.value
+  if (AsyncResult.isInitial(activities) && threads.some(({ archived }) => !archived)) return null
+  return groupsOf(
+    threads,
+    AsyncResult.getOrElse(activities, () => new Map()),
+    new Set(get(makingsAtom)?.map(({ threadId }) => threadId)),
+  )
+})
+/** Where the keys work. */
+export const markedAtom = Atom.make<ThreadId | null>(null).pipe(Atom.keepAlive)
+
+/** The folder of a chat. Chats in the same folder have the same place, so that it is only asked about once. */
+export const folderOf = ({ id, projectId, worktree }: Thread) => placeOf(projectId, worktree === null ? null : id)
+
+export const diffTotalsAtom = Atom.family((place: Place) =>
+  Backend.runtime
+    .atom((get) => {
+      get(folderAtom(place))
+      return Backend.use((client) => client('ReadDiffTotals', { place }))
+    })
+    // To have something to show at once when it is scrolled back.
+    .pipe(Atom.setIdleTTL('10 minutes')),
+)
+
+/** The places of all branches, those that matter most first. */
+const placesAtom = Atom.make((get) => {
+  const byBranch = new Map<string, Place>()
+  for (const { thread } of get(overviewAtom)?.flatMap(({ chats }) => chats) ?? []) {
+    const place = folderOf(thread)
+    const head = get(headAtom(get(folderAtom(place))))
+    const branch = head?._tag === 'Branch' && `${thread.projectId} ${head.name}`
+    if (branch && !byBranch.has(branch)) byBranch.set(branch, place)
+  }
+  return byBranch
+})
+/** All of them, to notice when there is another. */
+export const branchesAtom = Atom.make((get) => [...get(placesAtom).keys()].sort().join('\n'))
+
+const NOTHING_ASKED = { found: [], problems: [], branches: '', at: 0 }
+/** Whoever shows it decides when to ask: it depends on nothing, so that GitHub is left alone while the page is closed. */
+export const branchPullRequestsAtom = Backend.runtime
+  .atom((get) => {
+    const branches = get.once(branchesAtom)
+    const places = [...get.once(placesAtom).values()]
+    if (places.length === 0) {
+      const before = Option.flatMap(get.self<AsyncResult.AsyncResult<Asked, unknown>>(), AsyncResult.value)
+      return Effect.succeed(Option.getOrElse(before, (): Asked => NOTHING_ASKED))
+    }
+    return Backend.use((client) => client('ReadBranchPullRequests', { places })).pipe(
+      Effect.map((answer): Asked => ({ ...answer, branches, at: Date.now() })),
+    )
+  })
+  .pipe(Atom.keepAlive)
+/** An answer, with when and about which branches it was asked. */
+type Asked = BranchPullRequests & { readonly branches: string; readonly at: number }

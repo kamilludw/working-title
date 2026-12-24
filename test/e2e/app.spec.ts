@@ -492,7 +492,7 @@ test('collapse a project, delete threads and then the project', async () => {
   await page.mouse.down({ clickCount: 2 })
   await page.mouse.up({ clickCount: 2 })
   await page.waitForTimeout(300)
-  await expect(page.getByText('Pick a thread, or start a new one.')).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
   await expect(row('third')).toBeVisible()
   await sidebar().getByRole('button', { name: 'Delete third' }).press('Enter')
   await expect(row('third')).toBeHidden()

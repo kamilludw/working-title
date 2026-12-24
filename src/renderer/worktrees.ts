@@ -15,6 +15,8 @@ const from = <A>(pick: (folders: Folders) => A | undefined) =>
 
 /** What the folder of a project or thread has checked out, as it is now. Null when not known yet. */
 export const headAtom = Atom.family((path: string | null) => from<Head>(({ heads }) => heads[path ?? '']))
+/** The worktrees that are being made. */
+export const makingsAtom = from(({ making }) => making)
 /** The worktree that is being made for a thread. */
 export const makingAtom = Atom.family((id: ThreadId) => from(({ making }) => making.find((it) => it.threadId === id)))
 

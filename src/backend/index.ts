@@ -27,6 +27,7 @@ import { Images } from './Images.ts'
 import { type Env, LoginEnv } from './LoginEnv.ts'
 import { languageHandlers } from './language/handlers.ts'
 import { Memory } from './Memory.ts'
+import { overviewHandlers } from './overview/handlers.ts'
 import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
 import { Schedules } from './Schedules.ts'
@@ -79,6 +80,7 @@ const handlers = BackendRpc.toLayer(
       ...(yield* attentionHandlers),
       ...(yield* gitHubHandlers),
       ...(yield* terminalHandlers),
+      ...(yield* overviewHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),

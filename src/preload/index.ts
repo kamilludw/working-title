@@ -63,6 +63,8 @@ const bridge = {
   appearance: (): Promise<Appearance> => ipcRenderer.invoke('appearance'),
   setAppearance: (appearance: Appearance): Promise<void> => ipcRenderer.invoke('set-appearance', appearance),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
+  /** Asks where, and resolves to whether it was saved. */
+  saveMarkdown: (name: string, text: string): Promise<boolean> => ipcRenderer.invoke('save-markdown', name, text),
   /** The text on the clipboard, if any. */
   readClipboard: (): Promise<string> => ipcRenderer.invoke('read-clipboard'),
   /** Shows the right-click menu of a project or thread at the pointer. Null when nothing was chosen. */

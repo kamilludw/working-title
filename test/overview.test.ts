@@ -1,0 +1,261 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
+import { Context, Effect, Fiber, Layer, Option, Stream } from 'effect'
+import { Accounts } from '../src/backend/Accounts.ts'
+import { Exec } from '../src/backend/Exec.ts'
+import * as fakeDriver from '../src/backend/fakeDriver.ts'
+import { makeGitHub } from '../src/backend/github/handlers.ts'
+import { Images } from '../src/backend/Images.ts'
+import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Memory } from '../src/backend/Memory.ts'
+import { activityOf } from '../src/backend/overview/activity.ts'
+import { overviewHandlers } from '../src/backend/overview/handlers.ts'
+import { Store } from '../src/backend/Store.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import { groupsOf } from '../src/renderer/overview/groups.ts'
+import {
+  ApprovalId,
+  type Item,
+  type ItemContent,
+  ItemId,
+  ProjectId,
+  type Thread,
+  ThreadId,
+  type ThreadState,
+} from '../src/shared/domain.ts'
+import type { Activity } from '../src/shared/rpc/overview.ts'
+import { checkRun, checksOf, FakeGh, rawPullRequest } from './fakeGh.ts'
+
+const id = ThreadId.make('t')
+const running: ThreadState = { _tag: 'Running' }
+const idle: ThreadState = { _tag: 'Idle' }
+const waiting = (since: number): ThreadState => ({
+  _tag: 'AwaitingApproval',
+  since,
+  approvalId: ApprovalId.make('a'),
+})
+
+describe('what a chat does right now', () => {
+  let at = 0
+  const item = (content: ItemContent, status: Item['status'] = 'completed'): Item => ({
+    id: ItemId.make(`${++at}`),
+    status,
+    content,
+    at,
+  })
+  const asked = () => item({ _tag: 'UserMessage', text: 'Do it' })
+  const said = (text: string) => item({ _tag: 'AgentMessage', text })
+  const ran = (command: string) => item({ _tag: 'Command', command, output: 'lots' }, 'running')
+  const lineOf = (state: ThreadState, ...items: ReadonlyArray<Item>) =>
+    activityOf({ id, state }, { items, approvals: [] }).line
+
+  it('is the newest step of the turn', () => {
+    assert.strictEqual(lineOf(running, asked(), said('First I look.'), ran('make\n  test')), 'make test')
+    assert.strictEqual(lineOf(running, asked(), ran('ls'), item({ _tag: 'Reasoning', text: 'Hm' })), 'ls')
+    assert.strictEqual(lineOf(running, asked(), ran('ls'), said('')), 'ls')
+    // What was said in an earlier turn is no longer what it does.
+    assert.strictEqual(lineOf(running, asked(), said('Done.'), asked()), '')
+    const subagent = { _tag: 'Subagent', name: 'Count', prompt: '', steps: ['ls', 'wc'], result: '' } as const
+    assert.strictEqual(lineOf(running, asked(), item(subagent, 'running')), 'Count: wc')
+  })
+  it('is the step of its plan, when it has one', () => {
+    const plan = item({
+      _tag: 'Plan',
+      steps: [
+        { text: 'Read', status: 'completed' },
+        { text: 'Fix the price', status: 'running' },
+      ],
+    })
+    assert.strictEqual(lineOf(running, asked(), plan, ran('ls')), '2 of 2: Fix the price')
+  })
+  it('is the last thing said when it is over, or why it failed', () => {
+    const done = [asked(), said('Looking.\n\n**Done**, see `a.ts`.'), ran('ls')]
+    const activity = activityOf({ id, state: idle }, { items: done, approvals: [] })
+    assert.deepInclude(activity, { line: 'Done, see a.ts.', failed: false, startedAt: null, at })
+    const failure = item({ _tag: 'Notice', text: 'No network' }, 'failed')
+    assert.deepInclude(activityOf({ id, state: idle }, { items: [...done, failure], approvals: [] }), {
+      line: 'No network',
+      failed: true,
+    })
+    const notice = item({ _tag: 'Notice', text: 'Claude takes over' })
+    assert.strictEqual(lineOf(idle, ...done, notice), 'Done, see a.ts.')
+  })
+})
+
+describe('the overview', () => {
+  const chat = (name: string, state: ThreadState, over: Partial<Thread> = {}) =>
+    ({ id: ThreadId.make(name), state, unread: null, archived: false, ...over }) as Thread
+  const activity = (name: string, over: Partial<Activity>): [ThreadId, Activity] => [
+    ThreadId.make(name),
+    { threadId: ThreadId.make(name), line: '', failed: false, startedAt: null, at: null, approvals: [], ...over },
+  ]
+
+  it('has what needs the user first, and the longest wait at the top', () => {
+    const groups = groupsOf(
+      [
+        chat('new', idle),
+        chat('old', idle),
+        chat('older', idle),
+        chat('late question', waiting(9)),
+        chat('question', waiting(3)),
+        chat('young', running),
+        chat('working', running),
+        chat('making', idle),
+        chat('read later', { _tag: 'Failed', reason: 'x' }, { unread: 4 }),
+        chat('read first', idle, { unread: 8 }),
+        chat('gone', waiting(1), { archived: true }),
+      ],
+      new Map([
+        activity('young', { startedAt: 7 }),
+        activity('working', { startedAt: 5 }),
+        activity('older', { at: 1 }),
+        activity('old', { at: 2 }),
+      ]),
+      new Set([ThreadId.make('making')]),
+    )
+    assert.deepStrictEqual(
+      groups.map(({ chats, name }) => [name, chats.map(({ since, thread }) => `${thread.id} ${since}`)]),
+      [
+        ['Needs you', ['question 3', 'late question 9']],
+        ['Working', ['working 5', 'young 7', 'making null']],
+        ['Unread', ['read first 8', 'read later 4']],
+        ['Earlier', ['old 2', 'older 1', 'new null']],
+      ],
+    )
+  })
+  it('leaves out what is empty', () => {
+    assert.deepStrictEqual(groupsOf([], new Map(), new Set()), [])
+  })
+})
+
+describe('asked of the backend', () => {
+  let dir: string
+  let folder: string
+  let gh: FakeGh
+  const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: folder, encoding: 'utf8' }).trim()
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'overview-')))
+    folder = join(dir, 'shop')
+    mkdirSync(folder)
+    gh = new FakeGh(join(dir, 'bin'))
+    git('init', '-qb', 'main')
+    git('config', 'user.name', 'T')
+    git('config', 'user.email', 't@example.com')
+    git('config', 'commit.gpgsign', 'false')
+    writeFileSync(join(folder, 'README.md'), 'First\n')
+    git('add', '.')
+    git('commit', '-qm', 'First')
+    git('remote', 'add', 'origin', 'git@github.com:acme/shop.git')
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const execLayer = () =>
+    Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => ({ ...process.env, PATH: gh.path }) as Env)))
+  const launch = () =>
+    Layer.build(
+      Layer.fresh(
+        Threads.layer.pipe(
+          Layer.provide(Accounts.layer(join(dir, 'accounts'))),
+          Layer.provide(fakeDriver.layer),
+          Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+          Layer.provide(Images.layer(join(dir, 'images'))),
+          Layer.provideMerge(execLayer()),
+          Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
+        ),
+      ),
+    )
+
+  it.live('tells what chats do, and after a restart what they said last', () =>
+    Effect.gen(function* () {
+      const chat = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* launch()
+          const threads = Context.get(context, Threads)
+          const overview = yield* overviewHandlers.pipe(Effect.provide(context))
+          const { id: projectId } = yield* threads.addProject(folder)
+          const { id } = yield* threads.createThread(projectId)
+          const until = (is: (activity: Activity) => boolean) =>
+            overview.WatchActivity().pipe(
+              Stream.flatMap((all) => Stream.fromIterable(all)),
+              Stream.filter(is),
+              Stream.runHead,
+              Effect.map(Option.getOrThrow),
+              Effect.timeout('5 seconds'),
+            )
+          assert.strictEqual((yield* until(() => true)).line, '')
+          const asking = yield* Effect.forkChild(until(({ approvals }) => approvals.length > 0))
+          yield* threads.sendTurn(id, 'approve it')
+          const { approvals } = yield* Fiber.join(asking)
+          assert.strictEqual(approvals[0]?.id, 'approval-1')
+          yield* threads.respond(id, approvals[0]?.id ?? ApprovalId.make(''), 'accept')
+          const done = yield* until(({ line }) => line === 'You chose accept')
+          assert.isNotNull(done.at)
+          return { id, projectId, at: done.at }
+        }),
+      )
+      const context = yield* launch()
+      const overview = yield* overviewHandlers.pipe(Effect.provide(context))
+      const [again] = Option.getOrThrow(yield* Stream.runHead(overview.WatchActivity()))
+      assert.deepInclude(again, { threadId: chat.id, line: 'You chose accept', approvals: [] })
+      // Reading it didn't load the chat.
+      assert.isNull(yield* Context.get(context, Threads).peek(chat.id))
+      assert.isBelow(Math.abs((again?.at ?? 0) - (chat.at ?? 0)), 1_000)
+
+      const place = { projectId: chat.projectId, threadId: chat.id }
+      assert.deepStrictEqual(yield* overview.ReadDiffTotals({ place }), { files: 0, added: 0, removed: 0 })
+      writeFileSync(join(folder, 'README.md'), 'One\nTwo\n')
+      writeFileSync(join(folder, 'new.md'), 'New\n')
+      assert.deepStrictEqual(yield* overview.ReadDiffTotals({ place }), { files: 2, added: 3, removed: 1 })
+    }).pipe(Effect.scoped),
+  )
+
+  const projectId = ProjectId.make('p')
+  const wanted = (...branches: ReadonlyArray<string>) => branches.map((branch) => ({ projectId, cwd: folder, branch }))
+  const ask = (branches: Parameters<ReturnType<typeof makeGitHub>['ofBranches']>[0]) =>
+    makeGitHub().ofBranches(branches).pipe(Effect.provide(execLayer()))
+
+  it.live('finds the pull requests of all branches with one question', () =>
+    Effect.gen(function* () {
+      const old = git('rev-parse', 'HEAD')
+      git('checkout', '-qb', 'went-on')
+      git('commit', '-q', '--allow-empty', '-m', 'More')
+      git('config', 'branch.pr-20.merge', 'refs/pull/20/head')
+      gh.set({
+        pullRequests: [
+          rawPullRequest({ commits: checksOf([checkRun('unit', 'FAILURE')]) }),
+          rawPullRequest({
+            number: 14,
+            headRefName: 'prices',
+            isDraft: true,
+            commits: checksOf([checkRun('a', null)]),
+          }),
+          rawPullRequest({ number: 15, headRefName: 'forked', headRepository: { nameWithOwner: 'mallory/shop' } }),
+          rawPullRequest({ number: 16, headRefName: 'went-on', state: 'MERGED', headRefOid: old }),
+          rawPullRequest({ number: 20, headRefName: 'patch-1', headRepository: { nameWithOwner: 'ben/shop' } }),
+        ],
+      })
+      const { found, problems } = yield* ask(wanted('basket', 'prices', 'basket', 'forked', 'went-on', 'none', 'pr-20'))
+      assert.deepStrictEqual(
+        found.map(({ branch, checks, number, state }) => [branch, number, state, checks]),
+        [
+          ['basket', 12, 'open', 'failing'],
+          ['prices', 14, 'draft', 'running'],
+          ['pr-20', 20, 'open', null],
+        ],
+      )
+      assert.deepStrictEqual(problems, [])
+      assert.strictEqual(gh.calls().filter(({ args }) => args.includes('graphql')).length, 1)
+    }),
+  )
+  it.live('says why there is no answer, unless there is no GitHub', () =>
+    Effect.gen(function* () {
+      gh.set({ fail: { code: 1, stderr: 'gh: Bad credentials (HTTP 401)' } })
+      assert.strictEqual((yield* Effect.flip(ask(wanted('basket')))).reason, 'signedOut')
+      git('remote', 'remove', 'origin')
+      assert.deepStrictEqual(yield* ask(wanted('basket')), { found: [], problems: [] })
+    }),
+  )
+})

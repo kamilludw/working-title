@@ -115,6 +115,7 @@ const ThreadRow = (props: {
   readonly onRename: (title: string) => void
   readonly onPin: (on: boolean) => void
   readonly onArchive: (on: boolean) => void
+  readonly onExport: () => void
   readonly onDelete: () => void
 }) => {
   const { onArchive, onPin, thread } = props
@@ -122,10 +123,11 @@ const ThreadRow = (props: {
   const { renaming, onContextMenu, onDone, onStart } = useRename(
     props.onRename,
     thread.archived
-      ? { unarchive: () => onArchive(false) }
+      ? { unarchive: () => onArchive(false), export: props.onExport }
       : {
           ...(thread.pinned ? { unpin: () => onPin(false) } : { pin: () => onPin(true) }),
           archive: () => onArchive(true),
+          export: props.onExport,
         },
   )
   return (
@@ -242,6 +244,8 @@ export const Sidebar = (props: {
   readonly accounts: ReadonlyArray<Account>
   readonly threads: ReadonlyArray<Thread>
   readonly selected: ThreadId | ProjectId | null
+  /** Null when there is nothing to have an overview of. */
+  readonly overview: { readonly selected: boolean; readonly onSelect: () => void } | null
   readonly onSelect: (id: ThreadId) => void
   readonly onSelectProject: (id: ProjectId) => void
   readonly onOpenSettings: (account?: Account) => void
@@ -252,6 +256,7 @@ export const Sidebar = (props: {
   readonly onRenameProject: (id: ProjectId, name: string) => void
   readonly onPinThread: (id: ThreadId, on: boolean) => void
   readonly onArchiveThread: (id: ThreadId, on: boolean) => void
+  readonly onExportThread: (id: ThreadId) => void
   readonly onDeleteThread: (id: ThreadId) => void
   /** Resolves to whether it was deleted. */
   readonly onDeleteProject: (project: Project) => Promise<boolean>
@@ -285,6 +290,7 @@ export const Sidebar = (props: {
       onRename={(title) => props.onRenameThread(thread.id, title)}
       onPin={(on) => props.onPinThread(thread.id, on)}
       onArchive={(on) => props.onArchiveThread(thread.id, on)}
+      onExport={() => props.onExportThread(thread.id)}
       onDelete={() => props.onDeleteThread(thread.id)}
     />
   )
@@ -296,6 +302,20 @@ export const Sidebar = (props: {
       // Deleting moves the focus, so a key held down too long would press the next button.
       onKeyDown={(event) => event.repeat && event.key === 'Enter' && event.preventDefault()}
     >
+      {props.overview && (
+        <div className="px-2 pb-2">
+          <button
+            type="button"
+            aria-current={props.overview.selected}
+            title="⌘⇧H"
+            className="flex w-full items-center gap-2 rounded py-1 pl-2 text-left hover:bg-line/60 aria-[current=true]:bg-line"
+            onClick={props.overview.onSelect}
+          >
+            <Icon name="overview" />
+            Overview
+          </button>
+        </div>
+      )}
       {isFilterable && (
         <div className="px-2 pb-2">
           <input

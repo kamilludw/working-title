@@ -1,0 +1,44 @@
+import type { Thread, ThreadId } from '../../shared/domain.ts'
+import type { Activity } from '../../shared/rpc/overview.ts'
+
+export interface Chat {
+  readonly thread: Thread
+  readonly activity: Activity | undefined
+  /** Since when it waits, works or is finished, in milliseconds. */
+  readonly since: number | null
+}
+export interface Group {
+  readonly name: 'Needs you' | 'Working' | 'Unread' | 'Earlier'
+  readonly chats: ReadonlyArray<Chat>
+}
+
+const NAMES: ReadonlyArray<Group['name']> = ['Needs you', 'Working', 'Unread', 'Earlier']
+
+/** The chats by what the user has to do. `making`: those whose worktree isn't ready yet. */
+export const groupsOf = (
+  threads: ReadonlyArray<Thread>,
+  activities: ReadonlyMap<ThreadId, Activity>,
+  making: ReadonlySet<ThreadId>,
+): ReadonlyArray<Group> => {
+  const placed = threads
+    .filter(({ archived }) => !archived)
+    .map((thread): Chat & { readonly name: Group['name'] } => {
+      const { id, state, unread } = thread
+      const activity = activities.get(id)
+      const chat = { thread, activity }
+      if (state._tag === 'AwaitingApproval') return { ...chat, name: 'Needs you', since: state.since }
+      if (state._tag === 'Starting' || state._tag === 'Running' || making.has(id))
+        return { ...chat, name: 'Working', since: activity?.startedAt ?? null }
+      if (unread !== null) return { ...chat, name: 'Unread', since: unread }
+      return { ...chat, name: 'Earlier', since: activity?.at ?? null }
+    })
+  const longestFirst = (a: Chat, b: Chat) => (a.since ?? Number.MAX_SAFE_INTEGER) - (b.since ?? Number.MAX_SAFE_INTEGER)
+  const newestFirst = (a: Chat, b: Chat) => (b.since ?? 0) - (a.since ?? 0)
+  return NAMES.flatMap((name) => {
+    const chats = placed
+      .filter((chat) => chat.name === name)
+      .map(({ name: _, ...chat }): Chat => chat)
+      .sort(name === 'Needs you' || name === 'Working' ? longestFirst : newestFirst)
+    return chats.length === 0 ? [] : [{ name, chats }]
+  })
+}

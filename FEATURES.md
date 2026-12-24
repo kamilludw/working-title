@@ -42,6 +42,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Prompt templates | Your own prompts in the `/` menu, for every project (Settings) or one (its page). `{{ticket}}`, `{{branch}}`, `{{selection}}` and `{{clipboard}}` are filled in; Tab goes through the blanks that are left, and then on. A sent message can be saved as one | Stop typing the same request again | Choosing one only fills the box, so you always read it before it goes |
 | Start from a ticket | ⌘⇧N: ticket keys, issue addresses or a few words, one per line. Each gets a chat with its own worktree and branch, named by the project's pattern, and a first message from a template. Start sends it; Make chat leaves it in the box | From ticket to working agent in one step, or five at once | The app never asks Jira or Linear: the agent has your MCP servers. Only GitHub issues are read, with your `gh`, and given to the agent as data. The key stays in capitals by default, as the sidebar and folder names know it by that |
 | Ask both | Sends a new chat's message to Claude and Codex, each in its own worktree, and puts the last answer, questions and diff totals side by side. Keep one, and the other is archived | Compare on your own code instead of guessing which is better | They are two normal chats, so everything else works in them. The other's worktree only goes after the usual question |
+| Export | Right-click or ⌘K: a chat as Markdown, to a file or the clipboard. Commands and changed files are one line each, or with all their output | Take a chat to a ticket, a colleague or another tool | Short by default: people read what was said, not the logs. Secret answers are only dots |
 
 ## Shared between agents
 
@@ -92,6 +93,8 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | Picks up where you were | The open chat, its panels and unsent messages are back after a restart | No lost thoughts | |
 | Appearance | Settings → Appearance: light, dark or like the system, and the size of everything, also with ⌘+, ⌘- and ⌘0. The window opens where and as big as it was | Comfortable on every screen | Kept by the window itself, so it opens in the right colour at once |
 | Backup before an upgrade | Before a new version changes the database, it is copied to `data.db.<number>` next to it; the newest three stay | An upgrade can't cost you your chats | There is no way back from such a change; the copy is one file |
+| Overview | ⌘⇧H, the top of the sidebar, or when nothing is open: all chats of all projects by what you have to do (needs you, working, unread, the rest). Each with its current step or last words, how long, its changes and its pull request. Answer there; arrows and Enter open, P pins, ⌘⌫ archives | Run many agents without opening each chat | GitHub gets one question per repo, only while you look, and changes are only counted for what is on screen |
+| Back and forward | ⌘[ and ⌘] through the chats and projects you had open | Return to where you were | In the editor they indent, as in every editor |
 
 ## Files
 

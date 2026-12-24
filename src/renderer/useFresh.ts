@@ -2,13 +2,18 @@ import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Cause } from 'effect'
 import { AsyncResult, type Atom } from 'effect/reactivity'
 import { useEffect, useRef } from 'react'
-import type { PullRequestAnswer } from '../shared/pullRequest.ts'
-import { backOff, goodFor } from './pullRequests.ts'
+import { backOff } from './pullRequests.ts'
 
 type Failure = { readonly _tag: string; readonly message: string }
 
-/** Keeps an answer of GitHub up to date for as long as it is shown and the window is visible. */
-export const useFresh = <E extends Failure>(atom: Atom.Atom<AsyncResult.AsyncResult<PullRequestAnswer, E>>) => {
+/**
+ * Keeps an answer of GitHub up to date for as long as it is shown and the window is visible. `goodFor` tells how long
+ * one is good for, in milliseconds.
+ */
+export const useFresh = <A, E extends Failure>(
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  goodFor: (answer: A | null) => number,
+) => {
   const result = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)
   const failures = useRef(0)

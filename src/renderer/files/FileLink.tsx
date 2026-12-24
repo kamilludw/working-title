@@ -50,9 +50,13 @@ const PlaceLink = (props: { readonly place: Place; readonly text: string; readon
 const PlaceText = (props: { readonly place: Place; readonly children: string }) =>
   shorten(useAtomValue(folderAtom(props.place)), props.children)
 
-/** A text in which the files of the open chat's folder have short paths. */
+/** Whose files are in a text, when that isn't the open chat. */
+export const PlaceContext = createContext<Place | null>(null)
+
+/** A text in which the files of the chat's folder have short paths. */
 export const ShortPaths = (props: { readonly children: string }) => {
-  const place = useAtomValue(placeAtom)
+  const opened = useAtomValue(placeAtom)
+  const place = useContext(PlaceContext) ?? opened
   return place === null ? props.children : <PlaceText place={place}>{props.children}</PlaceText>
 }
 
