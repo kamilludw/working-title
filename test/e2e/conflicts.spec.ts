@@ -166,3 +166,21 @@ test('what the user wrote stays when it can’t be saved, also after a restart',
   await hearthside.panel('Files')
   await expect(hearthside.page.getByRole('complementary', { name: 'Files' })).toContainText('eggs = 3.5 // each00')
 })
+
+test('the sides to take for all conflicts can be told apart', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  disagree(hearthside)
+  hearthside.git('branch', '-m', 'feature/SHOP-412-basket-with-prices-in-cents')
+  expect(() => hearthside.git('merge', 'origin/main')).toThrow()
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByRole('button', { name: 'prices.ts', exact: false }).first().click()
+  const incoming = panel.getByRole('button', { name: 'origin/main', exact: true })
+  const solved = panel.getByRole('button', { name: 'Mark as solved' })
+  for (const width of [1440, 640]) {
+    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 900), width)
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(width)
+    await expect.poll(() => incoming.evaluate((it) => it.scrollWidth <= it.clientWidth)).toBe(true)
+    await expect(solved).toBeInViewport({ ratio: 1 })
+  }
+})

@@ -10,7 +10,7 @@ import type { Conflict } from '../shared/rpc/conflicts.ts'
 import type { ConflictSide } from '../shared/rpc/git.ts'
 import { Backend } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
-import { conflictMarks, goToNext, type Sides, takeAll } from './conflictEditor.ts'
+import { conflictMarks, goToNext, SIDE_COLORS, type Sides, takeAll } from './conflictEditor.ts'
 import { findConflicts } from './conflictMarks.ts'
 import { shownConflictAtom } from './conflicts.ts'
 import { loadLanguage } from './editor.ts'
@@ -159,6 +159,7 @@ const TextConflict = (props: {
   const { conflicts, loose } = findConflicts(state.doc.toString())
   const { theirs } = baseOf(state)
   const left = conflicts.length
+  const shorter = sides.incoming.length < sides.current.length ? 'incoming' : 'current'
   const onView = (run: (view: EditorView) => void) => {
     const editor = view()
     if (editor) run(editor)
@@ -189,7 +190,7 @@ const TextConflict = (props: {
         </div>
       )}
       <div ref={parent} className="h-0 min-h-21 grow overflow-hidden" />
-      <div className="flex min-h-11 items-center gap-2 border-t border-line px-3 py-2 text-xs">
+      <div className="flex min-h-11 flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-xs">
         <span role="status" className="shrink-0 text-muted">
           {left > 0
             ? `${left} ${left === 1 ? 'conflict' : 'conflicts'}`
@@ -200,18 +201,21 @@ const TextConflict = (props: {
         {left > 1 && (
           <>
             <IconButton icon="arrowDown" label="Next conflict" title="Next conflict" onClick={() => onView(goToNext)} />
-            <span className="shrink-0 text-muted">Take all</span>
-            {(['current', 'incoming'] as const).map((side) => (
-              <button
-                key={side}
-                type="button"
-                title={sides[side]}
-                className={`${BUTTON} min-w-0 truncate`}
-                onClick={() => onView((view) => takeAll(view, side))}
-              >
-                {sides[side]}
-              </button>
-            ))}
+            <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-2">
+              <span className="shrink-0 text-muted">Take all</span>
+              {(['current', 'incoming'] as const).map((side) => (
+                <button
+                  key={side}
+                  type="button"
+                  title={sides[side]}
+                  style={{ background: SIDE_COLORS[side] }}
+                  className={`${BUTTON} truncate ${side === shorter ? 'max-w-[45%] shrink-0' : 'min-w-0'}`}
+                  onClick={() => onView((view) => takeAll(view, side))}
+                >
+                  {sides[side]}
+                </button>
+              ))}
+            </div>
           </>
         )}
         <button

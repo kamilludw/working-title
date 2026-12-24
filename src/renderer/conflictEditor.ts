@@ -63,6 +63,12 @@ class Heading extends WidgetType {
   }
 }
 
+/** What each side has behind its name. */
+export const SIDE_COLORS = {
+  current: 'color-mix(in srgb, var(--good) 24%, var(--bg))',
+  incoming: 'color-mix(in srgb, var(--accent) 24%, var(--bg))',
+}
+
 const sideLine = {
   current: Decoration.line({ class: 'cm-line-current' }),
   base: Decoration.line({ class: 'cm-line-base' }),
@@ -88,8 +94,8 @@ const look = EditorView.theme({
     color: 'var(--text)',
   },
   '.cm-side > button:hover': { background: 'var(--panel)' },
-  '.cm-side-current': { background: 'color-mix(in srgb, var(--good) 24%, var(--bg))' },
-  '.cm-side-incoming': { background: 'color-mix(in srgb, var(--accent) 24%, var(--bg))' },
+  '.cm-side-current': { background: SIDE_COLORS.current },
+  '.cm-side-incoming': { background: SIDE_COLORS.incoming },
   '.cm-side-base': { background: 'var(--panel)', color: 'var(--muted)' },
   '.cm-side-both': { background: 'var(--panel)' },
   '.cm-line-current, .cm-line-current.cm-activeLine': {
