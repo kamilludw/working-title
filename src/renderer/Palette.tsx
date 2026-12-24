@@ -1,14 +1,6 @@
-import {
-  Fragment,
-  type KeyboardEvent,
-  type ReactNode,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react'
+import { Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import { IconButton, type IconName } from './Icon.tsx'
+import { useModal } from './useModal.ts'
 
 export interface Choice {
   readonly id: string
@@ -39,14 +31,13 @@ export const Palette = (props: {
   readonly onQuery?: (query: string) => void
   readonly onClose: () => void
 }) => {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const { close, dialog } = useModal(props.onClose)
   const marked = useRef<HTMLDivElement>(null)
   const list = useId()
   const [query, setQuery] = useState(props.initial ?? '')
   const [index, setIndex] = useState(0)
   const choices = props.choicesFor(query)
   const at = Math.min(index, choices.length - 1)
-  useEffect(() => dialog.current?.showModal(), [])
   useLayoutEffect(() => {
     marked.current?.scrollIntoView({ block: 'nearest' })
   }, [at, query])
@@ -54,9 +45,7 @@ export const Palette = (props: {
   const pick = (choice: Pick<Choice, 'run'> | undefined) => {
     if (!choice) return
     // First, so that the focus is back before the choice moves it.
-    dialog.current?.close()
-    // Its own event for that comes later, and until then the shortcut for the palette would do nothing.
-    props.onClose()
+    close()
     choice.run()
   }
   const onKeyDown = (event: KeyboardEvent) => {
@@ -70,12 +59,11 @@ export const Palette = (props: {
   }
   return (
     <dialog
-      ref={dialog}
+      {...dialog}
       aria-label={props.label}
       className="mx-auto mt-[12vh] w-[min(40rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
-      onClose={props.onClose}
       // A click beside it.
-      onPointerDown={(event) => event.target === event.currentTarget && dialog.current?.close()}
+      onPointerDown={(event) => event.target === event.currentTarget && close()}
     >
       <input
         // biome-ignore lint/a11y/noAutofocus: the whole point of the dialog.

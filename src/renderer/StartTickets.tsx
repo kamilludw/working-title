@@ -1,7 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useState } from 'react'
 import {
   type Account,
   AccountId,
@@ -25,6 +25,7 @@ import { resolve, withModel } from './settings.ts'
 import { branchPatternAtom, templatesAtom } from './startAtoms.ts'
 import { messageFor, titleFor } from './tickets.ts'
 import { draftsAtom, saved } from './ui.ts'
+import { useModal } from './useModal.ts'
 import { headAtom } from './worktrees.ts'
 
 /** Kept when the window for it is closed halfway. */
@@ -59,7 +60,7 @@ export const StartTickets = (props: {
   readonly onClose: () => void
 }) => {
   const { accounts, projects, threads } = props
-  const dialog = useRef<HTMLDialogElement>(null)
+  const { close, dialog } = useModal(props.onClose)
   const call = useCall()
   const setDraft = useAtomSet(draftsAtom)
   const [lines, setLines] = useAtom(linesAtom)
@@ -68,7 +69,6 @@ export const StartTickets = (props: {
   const [templateId, setTemplateId] = useAtom(templateAtom)
   const [busy, setBusy] = useAtom(busyAtom)
   const [problems, setProblems] = useAtom(problemsAtom)
-  useEffect(() => dialog.current?.showModal(), [])
 
   const project = projects.find(({ id }) => id === projectId) ?? props.project
   const inGit = useAtomValue(headAtom(project.path))?._tag !== 'NoRepo'
@@ -137,8 +137,7 @@ export const StartTickets = (props: {
     setProblems(failed.map(({ line, why }) => (tickets.length === 1 ? why : `${line}: ${why}`)))
     const [first] = made
     // Closed meanwhile, the user has moved on.
-    if (failed.length + left.length > 0 || !dialog.current) return
-    dialog.current.close()
+    if (failed.length + left.length > 0 || !close()) return
     if (first) props.onOpen(first)
   }
   const onKeyDown = (event: KeyboardEvent) => {
@@ -150,12 +149,11 @@ export const StartTickets = (props: {
   const BUTTON = 'rounded-lg px-4 py-1.5 disabled:opacity-40'
   return (
     <dialog
-      ref={dialog}
+      {...dialog}
       aria-label="Start from a ticket"
       className="mx-auto mt-[12vh] w-[min(40rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
-      onClose={props.onClose}
       // A click beside it.
-      onPointerDown={(event) => event.target === event.currentTarget && dialog.current?.close()}
+      onPointerDown={(event) => event.target === event.currentTarget && close()}
     >
       <form
         className="space-y-3 p-4"

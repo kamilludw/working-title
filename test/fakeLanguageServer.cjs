@@ -2,7 +2,7 @@
  * A language server in which every word is a symbol, and `def word` its definition. BAD is an error, MEH a warning and
  * CRASH the end. It logs what it is told, one JSON message a line.
  */
-const { appendFileSync, readdirSync, readFileSync, statSync } = require('node:fs')
+const { appendFileSync, readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { fileURLToPath, pathToFileURL } = require('node:url')
 const { log, pull, versions } = JSON.parse(process.argv[2])
@@ -161,7 +161,7 @@ const answers = {
     )
   },
   'textDocument/codeAction': ({ context, textDocument }) =>
-    context.diagnostics.map(({ message, range }) => ({
+    context.diagnostics.map(({ range }) => ({
       title: 'Make it GOOD',
       kind: 'quickfix',
       edit: { changes: { [textDocument.uri]: [{ range, newText: 'GOOD' }] } },

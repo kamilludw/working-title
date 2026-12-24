@@ -1,26 +1,16 @@
 import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { ImageId, ThreadId } from '../shared/domain.ts'
 import { imageAtom } from './backend.ts'
 import { Icon } from './Icon.tsx'
+import { useModal } from './useModal.ts'
 
 const Enlarged = ({ onClose, src }: { readonly src: string; readonly onClose: () => void }) => {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => dialog.current?.showModal(), [])
+  const { close, dialog } = useModal(onClose)
   return (
-    <dialog
-      ref={dialog}
-      aria-label="Image"
-      className="m-auto bg-transparent p-0 outline-none backdrop:bg-black/60"
-      onClose={onClose}
-    >
-      <button
-        type="button"
-        aria-label="Close"
-        className="block cursor-zoom-out outline-none!"
-        onClick={() => dialog.current?.close()}
-      >
+    <dialog {...dialog} aria-label="Image" className="m-auto bg-transparent p-0 outline-none backdrop:bg-black/60">
+      <button type="button" aria-label="Close" className="block cursor-zoom-out outline-none!" onClick={close}>
         <img src={src} alt="" className="max-h-[92vh] max-w-[92vw] rounded-lg bg-panel object-contain" />
       </button>
     </dialog>
