@@ -56,7 +56,7 @@ export const goToArea = (step: 1 | -1) => {
 let kept: Element | null = null
 
 /** Puts the focus back when what had it is gone: to `which` part, where there is one. */
-export const keepFocus = (which: 'nav' | 'main' | 'aside') => {
+export const keepFocus = (which: string) => {
   if (document.activeElement !== document.body || document.querySelector('dialog[open]')) return
   const area = areas().find((one) => one.matches(which)) ?? areas()[0]
   if (!area) return

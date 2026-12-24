@@ -560,7 +560,7 @@ test('collapse a project, delete threads and then the project', async () => {
   await expect(row('third')).toBeVisible()
   await sidebar().getByRole('button', { name: 'Delete third' }).press('Enter')
   await expect(row('third')).toBeHidden()
-  await expect(sidebar().getByRole('button', { name: 'New chat in' })).toBeFocused()
+  await expect(sidebar().getByRole('button', { name: 'Delete approve this' })).toBeFocused()
 
   const answer = (response: number) =>
     app.evaluate(({ dialog }, response) => {

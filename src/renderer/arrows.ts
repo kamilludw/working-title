@@ -4,7 +4,7 @@ const isShown = (element: HTMLElement) => element.checkVisibility({ visibilityPr
 const CONTROLS = 'button:enabled, input:enabled, a[href], [tabindex="0"]'
 
 /** What can have the focus in a row, itself included. */
-const controlsOf = (row: HTMLElement) =>
+export const controlsOf = (row: HTMLElement) =>
   (row.matches(CONTROLS) ? [row] : [...row.querySelectorAll<HTMLElement>(CONTROLS)]).filter(isShown)
 export const rowsIn = (element: HTMLElement) =>
   [...element.querySelectorAll<HTMLElement>('[data-row]')].filter((row) => isShown(row) && controlsOf(row).length > 0)

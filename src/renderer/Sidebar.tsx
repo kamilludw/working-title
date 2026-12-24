@@ -195,14 +195,7 @@ const ThreadRow = (props: {
         />
       )}
       <RenameButton name={thread.title} onClick={onStart} />
-      <DeleteButton
-        name={thread.title}
-        onClick={({ currentTarget }) => {
-          // This button is about to go.
-          currentTarget.closest('section')?.querySelector<HTMLElement>('[data-new-thread]')?.focus()
-          props.onDelete()
-        }}
-      />
+      <DeleteButton name={thread.title} onClick={props.onDelete} />
     </li>
   )
 }
@@ -261,7 +254,7 @@ const ProjectHeader = (props: {
         icon="plus"
         label={`New chat in ${project.name}`}
         title="New chat"
-        data-new-thread
+        data-otherwise
         onClick={props.onCreateThread}
       />
       <IconButton
@@ -404,7 +397,7 @@ export const Sidebar = (props: {
                 if (activeElement === body || activeElement === currentTarget) addProject.current?.focus()
               }}
             />
-            {open && <ul>{threads.map(row)}</ul>}
+            {open && <ul data-keep>{threads.map(row)}</ul>}
             {open && archived.length > 0 && (
               <>
                 <button
@@ -417,7 +410,11 @@ export const Sidebar = (props: {
                   <Icon name="chevron" className={`transition-transform ${archiveOpen ? 'rotate-90' : ''}`} />
                   Archived ({archived.length})
                 </button>
-                {archiveOpen && <ul aria-label="Archived">{archived.map(row)}</ul>}
+                {archiveOpen && (
+                  <ul data-keep aria-label="Archived">
+                    {archived.map(row)}
+                  </ul>
+                )}
               </>
             )}
           </section>

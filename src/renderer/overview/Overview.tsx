@@ -311,8 +311,10 @@ export const Overview = (props: {
     awaited.current = 'any'
   }, [])
   useLayoutEffect(() => {
-    // Unless the user has already moved on.
-    if (awaited.current === null || chats.length === 0 || document.activeElement !== document.body) return
+    const { activeElement, body } = document
+    // The user has already moved on, say to the sidebar. What goes there later isn't for this page.
+    if (activeElement?.closest('[data-area]') && !page.current?.contains(activeElement)) awaited.current = null
+    if (awaited.current === null || chats.length === 0 || activeElement !== body) return
     rowOf(isIn(awaited.current as ThreadId) ? (awaited.current as ThreadId) : current)?.focus()
   })
   const onBlur = () => {
