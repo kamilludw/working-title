@@ -20,8 +20,9 @@ export const makingsAtom = from(({ making }) => making)
 /** The worktree that is being made for a thread. */
 export const makingAtom = Atom.family((id: ThreadId) => from(({ making }) => making.find((it) => it.threadId === id)))
 
+/** Read anew each time it is shown, as they are also made outside the app. */
 export const worktreesAtom = Atom.family((projectId: ProjectId) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListWorktrees', { projectId }))),
+  Backend.runtime.atom(Backend.use((client) => client('ListWorktrees', { projectId }))).pipe(Atom.setIdleTTL(0)),
 )
 /** By path, null for one that can't be read. Grows until all are known. */
 export const statesAtom = Atom.family((projectId: ProjectId) =>

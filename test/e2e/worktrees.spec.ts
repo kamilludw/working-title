@@ -120,6 +120,15 @@ test('find one of many worktrees, and go on when its folder is gone', async ({ h
   await expect(hearthside.transcript()).toContainText('User: hello')
 })
 
+test('list a worktree made just before looking', async ({ hearthside }) => {
+  await openProject(hearthside)
+  await expect(hearthside.page.getByRole('main').getByRole('listitem').getByText('main', { exact: true })).toBeVisible()
+  hearthside.git('worktree', 'add', '-q', '-b', 'late', '../shop-late')
+  await hearthside.sidebar().getByText('New chat', { exact: true }).click()
+  await where(hearthside).click()
+  await expect(menu(hearthside).getByRole('button', { name: 'late' })).toBeVisible({ timeout: 3000 })
+})
+
 test('see the worktrees of a project, and clean them up', async ({ hearthside }) => {
   const { page } = hearthside
   const [merged, open, dirty, busy] = ['merged', 'open', 'dirty', 'busy'].map((name) => {
