@@ -116,9 +116,9 @@ const askedAbout = (pullRequest: PullRequest, seen?: ReadonlyArray<string>) => {
   return step._tag === 'Ask' ? messageAbout(pullRequest, step.news, new Map()) : step._tag
 }
 
-describe('looking after a pull request', () => {
-  const passed = checksOf([checkRun('unit', 'SUCCESS')])
+const PASSED = checksOf([checkRun('unit', 'SUCCESS')])
 
+describe('looking after a pull request', () => {
   it('asks once about everything that is new, and asks to commit and push', () => {
     const pullRequest = pullRequestOf({
       ...threadWith(['team', 'c1']),
@@ -220,34 +220,84 @@ describe('looking after a pull request', () => {
   })
 
   it('says once for each commit that all is well', () => {
-    const good = pullRequestOf({ commits: passed })
+    const good = pullRequestOf({ commits: PASSED })
     const step = stepFor(good)
-    assert(step._tag === 'Good')
-    assert.strictEqual(step.open, 0)
-    assert.strictEqual(stepFor(good, [step.key])._tag, 'Wait')
+    assert(step._tag === 'Tell')
+    assert.strictEqual(step.text, 'all checks passed and nothing is open.')
+    assert.strictEqual(stepFor(good, step.keys)._tag, 'Wait')
     // A bot's review often comes last. Settling what it says is no news.
-    const reviewed = pullRequestOf({ commits: passed, ...threadWith(['bot', 'c1']) })
-    const again = stepFor(reviewed, [step.key])
-    assert(again._tag === 'Good')
-    assert.strictEqual(again.open, 1)
-    for (const now of [reviewed, good]) assert.strictEqual(stepFor(now, [again.key])._tag, 'Wait')
+    const reviewed = pullRequestOf({ commits: PASSED, ...threadWith(['bot', 'c1']) })
+    const again = stepFor(reviewed, step.keys)
+    assert(again._tag === 'Tell')
+    assert.strictEqual(again.text, 'all checks passed. 1 comment is still open.')
+    for (const now of [reviewed, good]) assert.strictEqual(stepFor(now, again.keys)._tag, 'Wait')
     for (const open of [
       {},
       { commits: checksOf([checkRun('unit', 'SUCCESS'), checkRun('slow', null)]) },
       { commits: checksOf([checkRun('unit', 'CANCELLED')]) },
-      { commits: passed, reviewDecision: 'CHANGES_REQUESTED' },
-      { commits: passed, mergeable: 'UNKNOWN' },
-      { commits: passed, reviewDecision: 'CHANGES_REQUESTED', ...threadWith(['bot', 'c1']) },
+      // Who asked for them was asked to look again.
+      { commits: PASSED, reviewDecision: 'CHANGES_REQUESTED' },
+      { commits: PASSED, mergeable: 'UNKNOWN' },
     ])
       assert.strictEqual(stepFor(pullRequestOf(open))._tag, 'Wait')
   })
 
   it('says that all is well once the agent has had the comments, though they are still open', () => {
-    const pullRequest = pullRequestOf({ commits: passed, ...threadWith(['team', 'c1']) })
+    const pullRequest = pullRequestOf({ commits: PASSED, ...threadWith(['team', 'c1']) })
     assert.strictEqual(stepFor(pullRequest)._tag, 'Ask')
     const step = stepFor(pullRequest, ['c1'])
-    assert(step._tag === 'Good')
-    assert.strictEqual(step.open, 1)
+    assert(step._tag === 'Tell')
+    assert.include(step.text, '1 comment is still open')
+  })
+
+  it('tells of an approval once, after all is well, and whether it can be merged', () => {
+    const told = (changes: Record<string, unknown>, seen: ReadonlyArray<string> = []) => {
+      const step = stepFor(pullRequestOf({ commits: PASSED, ...changes }), seen)
+      return step._tag === 'Tell' ? step : { text: step._tag, keys: [] }
+    }
+    const { keys } = told({ reviewDecision: 'REVIEW_REQUIRED', mergeStateStatus: 'BLOCKED' })
+    const approved = { reviewDecision: 'APPROVED' }
+    const step = told(approved, keys)
+    assert.strictEqual(step.text, 'approved, and can be merged.')
+    assert.strictEqual(told(approved, [...keys, ...step.keys]).text, 'Wait')
+    // At once, it is all one message.
+    const first = told(approved)
+    assert.strictEqual(first.text, 'approved, and can be merged.')
+    assert.strictEqual(told(approved, first.keys).text, 'Wait')
+    assert.strictEqual(
+      told({ ...approved, mergeStateStatus: 'BLOCKED', ...threadWith(['bot', 'c1']) }, keys).text,
+      'approved, and all checks passed. 1 comment is still open.',
+    )
+    assert.strictEqual(
+      told({ ...approved, mergeStateStatus: 'BEHIND' }, keys).text,
+      'approved, and all checks passed. It is behind main.',
+    )
+    assert.strictEqual(told({ ...approved, commits: checksOf([checkRun('unit', null)]) }, keys).text, 'Wait')
+    assert.strictEqual(told({ mergeStateStatus: 'BEHIND' }).text, 'all checks passed. It is behind main.')
+  })
+
+  it('tells once for each commit who still wants changes, after the agent has had them', () => {
+    const wanted = (...names: ReadonlyArray<string>) =>
+      pullRequestOf({
+        commits: PASSED,
+        reviewDecision: 'CHANGES_REQUESTED',
+        ...threadWith(['team', 'c1']),
+        latestOpinionatedReviews: {
+          nodes: names.map((login) => ({ author: { login }, state: 'CHANGES_REQUESTED' })),
+        },
+      })
+    assert.strictEqual(stepFor(wanted('ben'))._tag, 'Ask')
+    const step = stepFor(wanted('ben'), ['c1'])
+    assert(step._tag === 'Tell')
+    assert.strictEqual(step.text, 'all checks passed, but ben still wants changes.')
+    const seen = ['c1', ...step.keys]
+    assert.strictEqual(stepFor(wanted('ben'), seen)._tag, 'Wait')
+    assert.strictEqual(stepFor({ ...wanted('ben'), headSha: 'b' }, seen)._tag, 'Tell')
+    const both = stepFor(wanted('ben', 'cat'), ['c1'])
+    assert(both._tag === 'Tell')
+    assert.include(both.text, 'ben and cat still want changes')
+    // Then he approves the same commit.
+    assert.strictEqual(stepFor({ ...wanted('ben'), review: 'approved' }, seen)._tag, 'Tell')
   })
 
   it('ends with it, and waits while another branch is checked out', () => {
@@ -775,7 +825,7 @@ describe('a chat that looks after its pull request', () => {
     () =>
       Effect.gen(function* () {
         const { gitHub, launch } = yield* setup
-        gitHub.set({ pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', 'SUCCESS')]) })] })
+        gitHub.set({ pullRequests: [rawPullRequest({ commits: PASSED })] })
         const { care, idle, lastly, newThread, quit, story, threads, until } = yield* launch
         const id = yield* newThread
         yield* threads.sendTurn(id, 'wait')
@@ -803,8 +853,11 @@ describe('a chat that looks after its pull request', () => {
           'Pull request #12: all checks passed and nothing is open.',
         ])
         assert.isNumber((yield* threads.findThread(id)).unread)
+        gitHub.set({ pullRequests: [rawPullRequest({ commits: PASSED, reviewDecision: 'APPROVED' })] })
+        yield* TestClock.adjust('2 minutes')
+        yield* lastly(id, 'Pull request #12: approved, and can be merged.')
         yield* care.LookAfter({ threadId: id, pullRequest: null })
-        assert.strictEqual((yield* story(id)).length, 2)
+        assert.strictEqual((yield* story(id)).length, 3)
         yield* quit
       }),
     30_000,

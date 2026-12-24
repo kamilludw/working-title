@@ -28,8 +28,8 @@ export type Step =
   | { readonly _tag: 'Wait' }
   /** `keys` name what the message is about, so that it is never sent again. */
   | { readonly _tag: 'Ask'; readonly news: News; readonly keys: ReadonlyArray<string> }
-  /** `key` does the same for what the user hears. `open` counts the comments that the agent has had or doesn't get. */
-  | { readonly _tag: 'Good'; readonly key: string; readonly open: number }
+  /** What the user hears about it, whose `keys` do the same. */
+  | { readonly _tag: 'Tell'; readonly text: string; readonly keys: ReadonlyArray<string> }
   | { readonly _tag: 'GiveUp' }
   | { readonly _tag: 'Over'; readonly state: 'merged' | 'closed' }
 
@@ -62,12 +62,46 @@ const newsIn = (pullRequest: PullRequest, seen: ReadonlySet<string>, since: numb
   conflicts: pullRequest.mergeability === 'conflicts' && !seen.has(keyOf(pullRequest, 'conflicts')),
 })
 
-const isGood = ({ checks, mergeability, review }: PullRequest) =>
+const isGood = ({ checks, mergeability }: PullRequest) =>
   checks.length > 0 &&
   checks.every(({ state }) => state === 'passed' || state === 'skipped') &&
-  review !== 'changesRequested' &&
   mergeability !== 'conflicts' &&
   mergeability !== 'checking'
+
+/** What to tell the user when there is nothing left for the agent. */
+const goodNews = (pullRequest: PullRequest, seen: ReadonlySet<string>): Step => {
+  const { base, mergeability, review, reviewers, threads } = pullRequest
+  const wait: Step = { _tag: 'Wait' }
+  if (!isGood(pullRequest)) return wait
+  const key = (what: string) => keyOf(pullRequest, what)
+  if (review === 'changesRequested') {
+    // Nobody is left once they were asked to look again.
+    const names = reviewers.filter(({ state }) => state === 'changesRequested').map(({ name }) => name)
+    if (names.length === 0 || seen.has(key('held'))) return wait
+    const who = `${names.join(' and ')} still ${names.length === 1 ? 'wants' : 'want'} changes`
+    return { _tag: 'Tell', text: `all checks passed, but ${who}.`, keys: [key('held')] }
+  }
+  // Those that the agent has had or doesn't get.
+  const open = threads.length
+  const [good, goodOpen, approved] = [key('good'), key('good but open'), key('approved')]
+  // Comments that come after it are news, settling them is not.
+  const isTold = seen.has(goodOpen) || (open === 0 && seen.has(good))
+  const isApproved = review === 'approved'
+  if (isTold && (!isApproved || seen.has(approved))) return wait
+  const more = [
+    ...(mergeability === 'behind' ? [`It is behind ${base}.`] : []),
+    ...(open > 0 ? [open === 1 ? '1 comment is still open.' : `${open} comments are still open.`] : []),
+  ]
+  const canMerge = mergeability === 'ready' || mergeability === 'unstable'
+  const what = isApproved
+    ? `approved, and ${canMerge ? 'can be merged' : 'all checks passed'}`
+    : `all checks passed${more.length === 0 ? ' and nothing is open' : ''}`
+  return {
+    _tag: 'Tell',
+    text: [`${what}.`, ...more].join(' '),
+    keys: [open === 0 ? good : goodOpen, ...(isApproved ? [approved] : [])],
+  }
+}
 
 /**
  * What to do about a pull request whose chat is idle. `sent` counts the messages since the user last said something,
@@ -90,11 +124,7 @@ export const nextStep = (
     ...(news.conflicts ? [keyOf(pullRequest, 'conflicts')] : []),
   ]
   if (keys.length > 0) return care.sent >= MESSAGES ? { _tag: 'GiveUp' } : { _tag: 'Ask', news, keys }
-  const open = pullRequest.threads.length
-  const [good, goodOpen] = [keyOf(pullRequest, 'good'), keyOf(pullRequest, 'good but open')]
-  // Comments that come after it are news, settling them is not.
-  const isTold = seen.has(goodOpen) || (open === 0 && seen.has(good))
-  return isGood(pullRequest) && !isTold ? { _tag: 'Good', key: open === 0 ? good : goodOpen, open } : { _tag: 'Wait' }
+  return goodNews(pullRequest, seen)
 }
 
 /** One message about all of it. `logs` has the end of the log of a check, by its id, where there is one. */
