@@ -467,3 +467,29 @@ test('git leaves no empty space while it says nothing', async ({ hearthside }) =
   expect(around.y + around.height - button.y - button.height).toBeLessThanOrEqual(9)
   await stop.click()
 })
+
+test('a waiting comment leads to its file in a low window too', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  prepare(hearthside)
+  await hearthside.panel('Terminal')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'cart.ts').click()
+  for (const line of [28, 29, 31]) {
+    await panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: new RegExp(`^${line}$`) }).click()
+    await page.keyboard.type(`About ${line}`)
+  }
+  await panel.getByRole('button', { name: '3 comments' }).click()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 400))
+  await expect.poll(() => page.evaluate(() => innerHeight)).toBe(400)
+  const list = panel.locator('[data-scroller]')
+  await panel.getByRole('button', { name: /^Commit/ }).scrollIntoViewIfNeeded()
+  await panel.getByRole('list', { name: 'Comments' }).hover()
+  await page.mouse.wheel(0, 1000)
+  await expect(list).not.toBeInViewport()
+  await panel
+    .getByRole('button', { name: /cart\.ts:31/ })
+    .first()
+    .click()
+  await expect(list).toBeInViewport({ ratio: 0.9 })
+})

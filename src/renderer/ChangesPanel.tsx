@@ -934,6 +934,8 @@ const Scroller = ({
     if (asked === null || hidden) return
     setAsked(null)
     setAim({ key: asked, offset: 0 })
+    // In a low window the panel around it scrolls too.
+    scroller.current?.scrollIntoView({ block: 'nearest' })
   }, [asked, hidden])
   return (
     <div
