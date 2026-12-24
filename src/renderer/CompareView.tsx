@@ -140,7 +140,7 @@ export const CompareView = (props: {
         const listed = (yield* client('ListWorktrees', { projectId })).find(({ path }) => path === worktree.path)
         if (!listed || listed.gone || listed.fixed !== null) return
         const state = yield* inspectWorktree(client, projectId, listed.path)
-        const chats = threads.filter((it) => it.worktree?.path === listed.path).length
+        const chats = threads.flatMap(({ id, worktree }) => (worktree?.path === listed.path ? [id] : []))
         const problems = yield* removeWorktrees(client, projectId, [{ worktree: listed, state, chats }])
         if (problems && problems.length > 0) return yield* Effect.fail({ message: problems.join('\n') })
       }),

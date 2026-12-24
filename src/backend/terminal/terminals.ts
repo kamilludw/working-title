@@ -3,7 +3,7 @@ import { statSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, relative, resolve, sep } from 'node:path'
-import { Cause, Effect, FiberSet, Latch, Semaphore, Stream, SubscriptionRef } from 'effect'
+import { Cause, Deferred, Effect, FiberSet, Latch, Semaphore, Stream, SubscriptionRef } from 'effect'
 import * as pty from 'node-pty'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -57,6 +57,8 @@ interface Open {
   readonly log: ReturnType<typeof makeOutputLog>
   readonly readers: Set<{ readonly reader: Reader; readonly news: Latch.Latch }>
   ended: boolean
+  /** Opens when it is closed. */
+  readonly closed: Latch.Latch
   typedIn: boolean
   /** Where the shell was when that was last looked up. */
   folder: string
@@ -89,7 +91,7 @@ const locate = async (path: string, root: string, folder: string) => {
   return null
 }
 
-/** Handles `TerminalRpc`. Every terminal ends with the scope, or with the thread or project that it belongs to. */
+/** Handles `TerminalRpc`. Every terminal ends with the scope, or with the thread, project or worktree that it belongs to. */
 export const terminalHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const exec = yield* Exec
@@ -108,6 +110,7 @@ export const terminalHandlers = Effect.gen(function* () {
       const terminal = open.get(id)
       if (!terminal) return
       open.delete(id)
+      terminal.closed.openUnsafe()
       for (const { news } of terminal.readers) news.openUnsafe()
       yield* SubscriptionRef.update(list, (all) => all.filter((one) => one.id !== id))
       if (!terminal.ended) yield* endTerminal(terminal.process.pid)
@@ -211,6 +214,7 @@ export const terminalHandlers = Effect.gen(function* () {
       log: makeOutputLog(REMEMBERED, size),
       readers: new Set(),
       ended: false,
+      closed: Latch.makeUnsafe(false),
       typedIn: false,
       folder: cwd,
       pause: null,
@@ -235,6 +239,16 @@ export const terminalHandlers = Effect.gen(function* () {
       else run(patch(terminal.id, { state: { _tag: 'Ended', code: signal ? 128 + signal : exitCode } }))
     })
     const { command, id, place } = terminal
+    const letIn = yield* Deferred.make<void, Rejected>()
+    // Removing the worktree interrupts what works in it.
+    const stay = Deferred.succeed(letIn, undefined).pipe(
+      Effect.andThen(terminal.closed.await),
+      Effect.onInterrupt(() => close(id)),
+    )
+    run(
+      threads.workIn(root, stay).pipe(Effect.catch((error) => Effect.andThen(close(id), Deferred.fail(letIn, error)))),
+    )
+    yield* Deferred.await(letIn)
     const name = command === null ? nameOfFolder(cwd) : nameOfCommand(command)
     return { id, place, command, name, state: { _tag: 'Running' } } satisfies Terminal
   })

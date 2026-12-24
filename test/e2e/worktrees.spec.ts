@@ -201,6 +201,24 @@ test('see the worktrees of a project, and clean them up', async ({ hearthside })
   expect(existsSync(busy)).toBe(true)
 })
 
+test('close the terminals of a worktree that is removed', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('worktree', 'add', '-q', '-b', 'two', '../shop-two')
+  await where(hearthside).click()
+  await menu(hearthside).getByRole('button', { name: 'two' }).click()
+  await expect(where(hearthside)).toHaveText('two')
+  await hearthside.panel('Terminal')
+  const tabs = page.getByRole('region', { name: 'Terminal' }).getByRole('tab')
+  await expect(tabs).toHaveCount(1)
+
+  await openProject(hearthside)
+  await answer(hearthside, 0, false)
+  await page.getByRole('button', { name: 'Remove shop-two' }).click()
+  await expect.poll(() => existsSync(sibling(hearthside, 'shop-two'))).toBe(false)
+  expect((await asked(hearthside)).detail).toContain('1 terminal there will be closed.')
+  await expect(page.getByRole('alert')).toBeHidden()
+})
+
 test('ask GitHub what is merged, and stay out of folders without a repo', async ({ hearthside }) => {
   const { home } = hearthside
   await createWorktree(hearthside, 'shipped')

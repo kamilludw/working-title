@@ -14,8 +14,13 @@ import { dirname, join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Fiber, Layer, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
+import { Accounts } from '../src/backend/Accounts.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import * as fakeDriver from '../src/backend/fakeDriver.ts'
+import { Images } from '../src/backend/Images.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
+import { Memory } from '../src/backend/Memory.ts'
+import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { makeOutputLog } from '../src/backend/terminal/outputLog.ts'
 import { groupsOf, parseProcesses } from '../src/backend/terminal/processes.ts'
@@ -208,7 +213,11 @@ const setup = Effect.fnUntraced(function* (files: Readonly<Record<string, string
     projects: [{ id: projectId, name: 'shop', path: root }],
     threads: [{ id: PLACE.threadId }],
   } as unknown as Workspace)
-  const threads = { workspace: SubscriptionRef.changes(workspace), folderOf: () => Effect.succeed(root) }
+  const threads = {
+    workspace: SubscriptionRef.changes(workspace),
+    folderOf: () => Effect.succeed(root),
+    workIn: <A, E>(_: string, work: Effect.Effect<A, E>) => work,
+  }
   const scope = yield* Effect.acquireRelease(Scope.make(), (scope) => Scope.close(scope, Exit.void))
   const env = { PATH: `${root}/bin:/usr/bin:/bin`, HOME: root, SHELL: '/bin/sh', PS1: '$ ' }
   const api = yield* terminalHandlers.pipe(
@@ -340,6 +349,50 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
       const { list, pids, workspace } = yield* withJobs
       yield* SubscriptionRef.update(workspace, (now) => ({ ...now, threads: [] }))
       yield* until(() => list().length === 0 && !pids.some(alive))
+    }),
+  )
+
+  live('end with their worktree, and none starts there meanwhile', () =>
+    Effect.gen(function* () {
+      const root = yield* inFolder({ 'shop/a.txt': '', 'two/a.txt': '' })
+      const backend = Threads.layer.pipe(
+        Layer.provide(Accounts.layer(join(root, 'accounts'))),
+        Layer.provide(fakeDriver.layer),
+        Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+        Layer.provide(Images.layer(join(root, 'images'))),
+        Layer.provideMerge(Exec.layer),
+        Layer.provideMerge(
+          Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin', HOME: root, SHELL: '/bin/sh' })),
+        ),
+        Layer.provideMerge(Store.layer(join(root, 'data.db'))),
+      )
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        const api = yield* terminalHandlers
+        const { id: projectId } = yield* threads.addProject(join(root, 'shop'))
+        const path = join(root, 'two')
+        const { id } = yield* threads.createThread(projectId, { worktree: { path, base: null } })
+        const open = (threadId: ThreadId | null) =>
+          api.OpenTerminal({ place: { projectId, threadId }, command: null, ...SIZE })
+        const stays = yield* open(null)
+        yield* api.WriteTerminal({
+          terminalId: yield* open(id),
+          data: `sh -c 'echo $$ > ${root}/job; exec sleep 311'\r`,
+        })
+        const job = yield* until(() => existsSync(join(root, 'job')) && Number(readFileSync(join(root, 'job'), 'utf8')))
+        yield* threads.vacate(
+          path,
+          Effect.gen(function* () {
+            assert.isFalse(alive(job))
+            assert.include((yield* Effect.orDie(Effect.flip(open(id)))).message, 'being removed')
+          }),
+        )
+        const [left] = yield* Stream.runCollect(Stream.take(api.WatchTerminals(), 1))
+        assert.deepStrictEqual(
+          left?.map((one) => one.id),
+          [stays],
+        )
+      }).pipe(Effect.provide(backend))
     }),
   )
 

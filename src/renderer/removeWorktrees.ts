@@ -1,14 +1,14 @@
 import { Effect, Option, Stream } from 'effect'
-import type { ProjectId } from '../shared/domain.ts'
+import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import type { ListedWorktree, WorktreeState } from '../shared/rpc/worktrees.ts'
 import type { Backend } from './backend.ts'
 import { nameOf } from './worktrees.ts'
 
-/** A worktree as the user has seen it, and how many chats work there. */
+/** A worktree as the user has seen it, and the chats that work there. */
 export interface Unwanted {
   readonly worktree: Pick<ListedWorktree, 'path' | 'branch'>
   readonly state: WorktreeState
-  readonly chats: number
+  readonly chats: ReadonlyArray<ThreadId>
 }
 
 /** Asks the user, and then removes them. Null when the user keeps them, or else what went wrong. */
@@ -19,13 +19,15 @@ export const removeWorktrees = Effect.fnUntraced(function* (
   /** Runs before each one. */
   onRemove: (index: number) => void = () => {},
 ) {
+  const open = Option.getOrElse(yield* Stream.runHead(client('WatchTerminals', undefined)), () => [])
   const answer = yield* Effect.promise(() =>
     window.bridge.confirmRemoveWorktrees(
       unwanted.map(({ chats, state, worktree: { branch, path } }) => ({
         name: nameOf(path),
         mergedBranch: state.merged ? branch : null,
         ...state.loss,
-        chats,
+        chats: chats.length,
+        terminals: open.filter(({ place }) => chats.some((id) => id === place.threadId)).length,
       })),
     ),
   )

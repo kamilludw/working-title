@@ -394,10 +394,10 @@ const count = (number: number, one: string, more = `${one}s`) => `${number} ${nu
 ipcMain.handle('confirm-remove-worktrees', async (event, worktrees: ReadonlyArray<RemovedWorktree>) => {
   const [first] = worktrees
   if (!isOurs(event) || !window || !first) return null
-  const sum = (of: 'files' | 'commits' | 'repositories' | 'chats') =>
+  const sum = (of: 'files' | 'commits' | 'repositories' | 'chats' | 'terminals') =>
     worktrees.reduce((all, worktree) => all + worktree[of], 0)
   const [files, commits, chats] = [sum('files'), sum('commits'), sum('chats')]
-  const repositories = sum('repositories')
+  const [repositories, terminals] = [sum('repositories'), sum('terminals')]
   const lost = [
     ...(files > 0 ? [count(files, 'changed file')] : []),
     ...(commits > 0 ? [`${count(commits, 'commit')} that no branch has`] : []),
@@ -413,6 +413,7 @@ ipcMain.handle('confirm-remove-worktrees', async (event, worktrees: ReadonlyArra
       ...(worktrees.length > shown.length ? [`And ${worktrees.length - shown.length} more that you ticked.`] : []),
       ...(lost === '' ? [] : [`You lose ${lost}. This can’t be undone.`]),
       ...(chats === 0 ? [] : [`${count(chats, 'chat works', 'chats work')} there and will need another folder.`]),
+      ...(terminals === 0 ? [] : [`${count(terminals, 'terminal')} there will be closed.`]),
       'Ignored files, such as node_modules, go too. Branches stay unless you tick them.',
     ].join('\n\n'),
     ...(merged.length > 0 && {
