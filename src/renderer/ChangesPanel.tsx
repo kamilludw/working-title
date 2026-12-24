@@ -62,6 +62,7 @@ import { Squash, SquashButton } from './Squash.tsx'
 import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
 import { useSecondOpinion } from './secondOpinion.ts'
 import type { Step } from './steps.ts'
+import { panelAtom } from './ui.ts'
 import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
 import { usePartActions } from './usePartActions.ts'
 import { nameOf } from './worktrees.ts'
@@ -811,6 +812,31 @@ const OthersHere = ({ place }: { readonly place: Place }) => {
   ) : null
 }
 
+/** What usually comes after a commit. */
+const NotPushed = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
+  const { base, branch, unpushed } = repository
+  const { busy, run } = useSlowAction(place)
+  const setPanel = useAtomSet(panelAtom)
+  const isMain = base === null || base.from === branch || base.from.replace(/^[^/]+\//, '') === branch
+  const look = 'rounded border border-line px-2 py-0.5 text-text hover:bg-panel disabled:opacity-40'
+  return (
+    <fieldset
+      aria-label="Not pushed"
+      className="flex flex-wrap items-center justify-center gap-2 p-5 text-xs text-muted"
+    >
+      <span className="mr-1">{count(unpushed ?? 0, 'commit')} not pushed</span>
+      <button type="button" disabled={busy} className={look} onClick={() => run({ _tag: 'Push' })}>
+        Push
+      </button>
+      {!isMain && (
+        <button type="button" className={look} onClick={() => setPanel('pullRequest')}>
+          Pull request…
+        </button>
+      )}
+    </fieldset>
+  )
+}
+
 const ChangeList = ({
   place,
   repository,
@@ -820,7 +846,9 @@ const ChangeList = ({
   readonly repository: Repository
   readonly scope: ChangesScope
 }) => {
-  const { base } = repository
+  const { base, branch, stopped, unpushed, upstream } = repository
+  // What is on the server only comes first, or git would refuse.
+  const canPush = scope === 'uncommitted' && branch !== null && !stopped && !!unpushed && !upstream?.behind
   const conflicts = scope === 'uncommitted' ? repository.conflicts : []
   const groups = listed(repository, scope)
   return (
@@ -835,15 +863,18 @@ const ChangeList = ({
           heading={groups.length > 1 || conflicts.length > 0}
         />
       ))}
-      {groups.length + conflicts.length === 0 && (
-        <p className="p-5 text-center text-muted">
-          {scope === 'branch' && base === null
-            ? 'Nothing to compare with'
-            : scope === 'turn' && !repository.turnKept
-              ? 'Nothing was kept for this message'
-              : 'No changes'}
-        </p>
-      )}
+      {groups.length + conflicts.length === 0 &&
+        (canPush ? (
+          <NotPushed place={place} repository={repository} />
+        ) : (
+          <p className="p-5 text-center text-muted">
+            {scope === 'branch' && base === null
+              ? 'Nothing to compare with'
+              : scope === 'turn' && !repository.turnKept
+                ? 'Nothing was kept for this message'
+                : 'No changes'}
+          </p>
+        ))}
       {scope === 'turn' && groups.length > 0 && <OthersHere place={place} />}
       {scope === 'uncommitted' && <Stashes place={place} />}
     </>

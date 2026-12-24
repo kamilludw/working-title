@@ -11,6 +11,7 @@ import {
   type Comparison,
   type Distance,
 } from '../../shared/rpc/git.ts'
+import { countUnpushed } from '../worktrees/repo.ts'
 import { findCheckpoint, indexSince } from './checkpoints.ts'
 import { git, tryGit } from './git.ts'
 import { readStopped } from './stopped.ts'
@@ -64,6 +65,8 @@ export const parseStatus = (output: string) => {
       upstream === undefined || ahead === undefined
         ? null
         : { from: upstream, ahead: Number(ahead), behind: Number(behind) },
+    /** Whether it was on a server, and was deleted there, as after a merge. */
+    gone: upstream !== undefined && ahead === undefined,
     // Git names the folder of a repo inside this one, say another worktree, but none of its files are changes here.
     untracked: lines.flatMap((line) => (line.startsWith('? ') && !line.endsWith('/') ? [line.slice(2)] : [])),
     conflicted: lines.flatMap((line) => (line.startsWith('u ') ? [line.split(' ').slice(10).join(' ')] : [])),
@@ -208,7 +211,7 @@ const readOnce = Effect.fnUntraced(function* (
   if (at === null) return { changes: { _tag: 'NoRepository' } satisfies Changes, settled: true }
   const { prefix, root } = at
   const [status, compared] = yield* Effect.all([readStatus(root), findBase(root, base)], { concurrency: 'unbounded' })
-  const { branch, commit, conflicted, untracked, upstream } = status
+  const { branch, commit, conflicted, gone, untracked, upstream } = status
   const stopped = yield* readStopped(root, status)
 
   const conflicts = new Set(conflicted)
@@ -248,13 +251,21 @@ const readOnce = Effect.fnUntraced(function* (
     ? [turn]
     : yield* Effect.forEach(comparisons, group, { concurrency: 'unbounded' })
   // Last, as it also tells whether all of this is about one commit.
-  const [head = '', ...message] =
+  const [said, unpushed] =
     commit === null
-      ? []
-      : (yield* git(['log', '-1', '--no-show-signature', '--format=%H%n%B'], { cwd: root })).split('\n')
+      ? ['', null]
+      : yield* Effect.all(
+          [
+            git(['log', '-1', '--no-show-signature', '--format=%H%n%B'], { cwd: root }),
+            gone ? Effect.succeed(null) : countUnpushed(root, commit),
+          ],
+          { concurrency: 2 },
+        )
+  const [head = '', ...message] = said.split('\n')
   return {
     changes: {
       ...{ _tag: 'Repository', branch, commit, message: message.join('\n').trim(), upstream, stopped, prefix },
+      unpushed,
       conflicts: conflicted,
       base: compared?.distance ?? null,
       groups: groups.filter(({ files }) => files.length > 0),

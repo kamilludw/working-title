@@ -202,7 +202,8 @@ const countSubmodules = Effect.fnUntraced(function* (path: string) {
   return said.split('\n').filter((line) => line !== '').length
 })
 
-const countUnpushed = Effect.fnUntraced(function* (cwd: string, commit: string) {
+/** How many commits up to `commit` no server has. Null when there is none to have them. */
+export const countUnpushed = Effect.fnUntraced(function* (cwd: string, commit: string) {
   const count = Number(yield* git(['rev-list', '--count', commit, '--not', '--remotes', '--glob=refs/pull'], { cwd }))
   return count === 0 || (yield* git(['remote'], { cwd })) !== '' ? count : null
 })

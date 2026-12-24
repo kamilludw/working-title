@@ -506,6 +506,7 @@ describe('git actions', () => {
   test('push a branch to its own name, pull and fetch', ({ folder, git, read, refusal, run, write }) =>
     Effect.gen(function* () {
       assert.include(yield* refusal({ _tag: 'Push' }), 'no remote')
+      assert.isNull((yield* read()).unpushed)
       const [server, colleague] = [join(folder, 'server.git'), join(folder, 'colleague')]
       execFileSync('git', ['init', '-q', '--bare', '-b', 'main', server])
       git('remote', 'add', 'origin', server)
@@ -514,7 +515,9 @@ describe('git actions', () => {
       // Follows `origin/main`, as every branch that is made from it.
       git('checkout', '-qb', 'feature', 'origin/main')
       git('commit', '-q', '--allow-empty', '-m', 'Second')
+      assert.strictEqual((yield* read()).unpushed, 1)
       yield* run({ _tag: 'Push' })
+      assert.strictEqual((yield* read()).unpushed, 0)
       assert.strictEqual((yield* read()).upstream?.from, 'origin/feature')
       assert.strictEqual(git('rev-parse', 'origin/main'), git('rev-parse', 'main'))
 
@@ -527,6 +530,11 @@ describe('git actions', () => {
       assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/feature', ahead: 0, behind: 1 })
       yield* run({ _tag: 'Pull' })
       assert.strictEqual((yield* read()).upstream?.behind, 0)
+      // Merged and deleted there.
+      git('update-ref', '-d', 'refs/remotes/origin/feature')
+      assert.isNull((yield* read()).unpushed)
+      yield* run({ _tag: 'Fetch' })
+      assert.strictEqual((yield* read()).unpushed, 0)
       git('commit', '-q', '--amend', '--allow-empty', '-m', 'Mine')
       assert.include(yield* refusal({ _tag: 'Push' }), 'rejected')
       assert.include(yield* refusal({ _tag: 'Pull' }), 'fast-forward')

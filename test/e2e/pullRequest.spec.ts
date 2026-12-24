@@ -349,3 +349,24 @@ test('go from a pull request that is behind to updating its branch', async ({ gi
   await expect(changes).toContainText('1 behind origin/main')
   await expect(changes.getByRole('button', { name: 'Update', exact: true })).toBeVisible()
 })
+
+test('go from the last commit to its pull request', async ({ gitHub: _, hearthside }) => {
+  const { page } = hearthside
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(panel.getByText('1 commit not pushed')).toBeVisible()
+  await panel.getByRole('button', { name: 'Pull request…' }).click()
+  await expect(panelOf(hearthside).getByRole('button', { name: 'Push and create' })).toBeEnabled()
+  await hearthside.panel('Changes')
+  const row = panel.getByRole('group', { name: 'Not pushed' })
+  await row.getByRole('button', { name: 'Push' }).click()
+  await expect(panel.getByText('No changes')).toBeVisible()
+  expect(hearthside.git('rev-parse', 'origin/basket')).toBe(hearthside.git('rev-parse', 'HEAD'))
+
+  // The main branch has no pull request.
+  hearthside.git('checkout', '-q', 'main')
+  hearthside.git('commit', '-q', '--allow-empty', '-m', 'Second')
+  hearthside.git('commit', '-q', '--allow-empty', '-m', 'Third')
+  await expect(row).toContainText('2 commits not pushed')
+  await expect(row.getByRole('button')).toHaveText('Push')
+})
