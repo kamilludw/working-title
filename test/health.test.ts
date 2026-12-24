@@ -162,11 +162,12 @@ describe('health', () => {
       'data.db-wal': 5,
       'data.db.1': 3,
       'data.db.2': 4,
+      'data.db.day-2026-12-24': 6,
       'window.json': 100,
       'images/chat/a.png': 7,
     }))
       writeFileSync(join(dir, name), 'x'.repeat(size))
-    assert.deepStrictEqual(await readSizes(dir), { database: 15, images: 7, backups: { count: 2, bytes: 7 } })
+    assert.deepStrictEqual(await readSizes(dir), { database: 15, images: 7, backups: { count: 3, bytes: 13 } })
     assert.strictEqual((await readSizes(join(dir, 'nope'))).images, 0)
   })
 

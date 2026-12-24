@@ -46,7 +46,7 @@ const sizeOfAll = async (files: ReadonlyArray<string>) => sum(await Promise.all(
 export const readSizes = async (dataDir: string) => {
   const data = (await filesIn(dataDir, false)).map((path) => ({ path, name: path.slice(dataDir.length + 1) }))
   const matching = (name: RegExp) => data.flatMap((file) => (name.test(file.name) ? [file.path] : []))
-  const backups = matching(/^data\.db\.\d+$/)
+  const backups = matching(/^data\.db\.(\d+|day-[\d-]+)$/)
   return {
     database: await sizeOfAll(matching(/^data\.db(-wal|-shm)?$/)),
     images: await sizeOfAll(await filesIn(join(dataDir, 'images'), true)),

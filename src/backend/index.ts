@@ -18,6 +18,7 @@ import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
 import { findRuntime } from './codex/localModels.ts'
 import { contextHandlers } from './context/handlers.ts'
+import { DailyBackup } from './DailyBackup.ts'
 import { Desktop } from './Desktop.ts'
 import { Drivers } from './Driver.ts'
 import { draftHandlers } from './draft/handlers.ts'
@@ -187,7 +188,12 @@ const DriverLive =
 const EnvLive = driver === 'fake' ? Layer.succeed(LoginEnv, Effect.succeed(process.env as Env)) : LoginEnv.layer
 
 const runtime = ManagedRuntime.make(
-  Layer.mergeAll(handlers, Announcements.layer(process.parentPort), Continuations).pipe(
+  Layer.mergeAll(
+    handlers,
+    Announcements.layer(process.parentPort),
+    Continuations,
+    DailyBackup(join(dataDir, 'data.db')),
+  ).pipe(
     Layer.provide(Schedules.layer),
     Layer.provide(FollowUps.layer),
     Layer.provide(Threads.layer),
