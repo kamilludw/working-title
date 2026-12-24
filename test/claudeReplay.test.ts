@@ -366,6 +366,37 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('is needed while it has a timer, which it tells after each turn', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      yield* listen(session)
+      const [, callback_id] = /"hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+      const endWith = (session_crons?: ReadonlyArray<object>) => {
+        const input = { hook_event_name: 'Stop', stop_hook_active: false, session_crons }
+        say({
+          type: 'control_request',
+          request_id: `${sent.length}`,
+          request: { subtype: 'hook_callback', callback_id, input },
+        })
+        return Effect.andThen(settle, session.isNeeded)
+      }
+      const create = { type: 'tool_use', id: 'c', name: 'CronCreate', input: {} }
+      say({ type: 'assistant', uuid: 'u', parent_tool_use_id: null, message: { id: 'm', content: [create] } })
+      yield* settle
+      assert.isTrue(yield* session.isNeeded)
+      assert.isTrue(yield* endWith())
+      assert.isTrue(yield* endWith([{ id: '1' }]))
+      assert.isFalse(yield* endWith([]))
+      // Nothing that could keep Claude from stopping.
+      const answers = sent.filter(({ type }) => type === 'control_response').map((line) => line.response as Json)
+      assert.deepStrictEqual(
+        answers.map(({ response }) => response),
+        [{}, {}, {}],
+      )
+    }),
+  )
+
   it.effect('asks Claude what fills the context, and drops the answer when it was cleared meanwhile', () =>
     Effect.gen(function* () {
       const usage = { totalTokens: 12, categories: [], mcpTools: [], memoryFiles: [] }

@@ -60,6 +60,8 @@ export const openSession = Effect.fnUntraced(function* (
   const emit = (all: ReadonlyArray<ProviderEvent>) => void Queue.offerAllUnsafe(events, all)
   emit(notices.map((text) => ({ _tag: 'Notice', text })))
 
+  /** Turned on by the call that sets one. What Claude says at the end of a turn is the truth. */
+  let hasTimer = false
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly resolve: (result: PermissionResult) => void }>()
   const input = yield* Queue.make<SDKUserMessage>()
   const claude = query({
@@ -70,6 +72,19 @@ export const openSession = Effect.fnUntraced(function* (
       env: { ...options.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
       ...(resume === null ? { sessionId } : { resume }),
       spawnClaudeCodeProcess: launcher.spawn,
+      hooks: {
+        Stop: [
+          {
+            hooks: [
+              async (told) => {
+                // An older Claude doesn't say.
+                if ('session_crons' in told && told.session_crons) hasTimer = told.session_crons.length > 0
+                return {}
+              },
+            ],
+          },
+        ],
+      },
       canUseTool: (name, toolInput, details) =>
         new Promise((resolve) => {
           const proposal = proposalOf(name, toolInput, details.toolUseID)
@@ -97,7 +112,6 @@ export const openSession = Effect.fnUntraced(function* (
   let stopWanted = false
   let applied = JSON.stringify(flagSettings(UNSET))
   let isPlanning = false
-  let hasTimer = false
   const stop = Effect.tryPromise(() => claude.interrupt()).pipe(
     // A Claude that is gone has nothing left to stop, and the event stream reports it.
     Effect.ignore,

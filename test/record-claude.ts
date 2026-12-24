@@ -167,9 +167,21 @@ const record = Effect.fnUntraced(function* (name: string, resume: string | null)
       /^(commands|models|agents|tools|slash_commands|skills|plugins|available_output_styles)$/.test(key) ? [] : value,
     )
   const events = resume === null ? yield* claudeScenario(session) : yield* runTurn(session, 'more', 'decline')
+  // Asked beside the conversation, so when is chance.
+  const asides = new Set(
+    log.flatMap((line) => {
+      const { request, request_id } = JSON.parse(line.slice(2))
+      return request?.subtype === 'get_context_usage' ? [request_id] : []
+    }),
+  )
+  const isAside = (line: string) => {
+    const { request_id, response } = JSON.parse(line.slice(2))
+    return asides.has(request_id ?? response?.request_id)
+  }
   writeFileSync(
     join(import.meta.dirname, 'fixtures', `claude-${version}-${name}.jsonl`),
     `${log
+      .filter((line) => !isAside(line))
       .map((line) => line.slice(0, 2) + trim(line.slice(2)))
       .join('\n')
       .replaceAll(root, '/fixture')}\n`,
