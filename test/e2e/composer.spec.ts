@@ -187,6 +187,9 @@ test('send images', async ({ hearthside }) => {
   await expect.poll(widths).toEqual([400, 2_000])
   await give(hearthside, 'paste', 100, 'image/tiff')
   await expect(hearthside.page.getByRole('alert')).toContainText('Only PNG, JPEG, GIF and WebP')
+  await hearthside.sidebar().getByRole('button', { name: 'Pin New chat' }).click()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'Unpin New chat' })).toBeVisible()
+  await expect(hearthside.page.getByRole('alert')).toBeVisible()
   await button(hearthside, 'Dismiss').click()
 
   await hearthside.restart()

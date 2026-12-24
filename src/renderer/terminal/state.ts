@@ -1,11 +1,11 @@
-import { useAtomSet } from '@effect/atom-react'
+import { RegistryContext, useAtomSet } from '@effect/atom-react'
 import { Effect, Exit, Stream } from 'effect'
 import { Atom } from 'effect/reactivity'
-import { useCallback } from 'react'
+import { useCallback, useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { Command, TerminalId } from '../../shared/rpc/terminal.ts'
 import { Backend, type Call } from '../backend.ts'
-import { errorAtom, messageOf } from '../call.ts'
+import { report } from '../call.ts'
 import { terminalAtom, terminalTallAtom } from '../ui.ts'
 import { likelySize, type Run } from './view.ts'
 
@@ -59,7 +59,7 @@ export const useOpenTerminal = (place: Place) => {
   const setActive = useAtomSet(activeAtom(place))
   const setOpen = useAtomSet(terminalAtom)
   const setFocus = useAtomSet(focusAtom)
-  const setError = useAtomSet(errorAtom)
+  const registry = useContext(RegistryContext)
   const setTall = useAtomSet(terminalTallAtom)
   return useCallback(
     async (command: Command | null, focus: 'focus' | 'keepFocus' = 'focus') => {
@@ -74,10 +74,10 @@ export const useOpenTerminal = (place: Place) => {
           ),
         ),
       )
-      setError(Exit.isFailure(exit) ? messageOf(exit.cause) : null)
+      report(registry, new Set(['OpenTerminal']), exit)
       // Problems are shown above the chat.
       if (Exit.isFailure(exit)) setTall(false)
     },
-    [place, run, setActive, setError, setFocus, setOpen, setTall],
+    [place, run, registry, setActive, setFocus, setOpen, setTall],
   )
 }

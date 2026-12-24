@@ -1,5 +1,5 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { Effect } from 'effect'
+import { Effect, Exit } from 'effect'
 import { type KeyboardEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   type ImageId,
@@ -165,16 +165,17 @@ export const Composer = (props: {
   const addImages = async (files: ReadonlyArray<File>) => {
     setAdding((n) => n + files.length)
     const added: Array<ImageId> = []
-    for (const file of files) {
-      try {
-        const base64 = await readImage(file)
-        await call((client) =>
-          client('AddImage', { threadId, base64 }).pipe(Effect.tap((id) => Effect.sync(() => added.push(id)))),
-        )
-      } catch (error) {
-        setError(error instanceof Error ? error.message : String(error))
-      }
-    }
+    const read = await Promise.allSettled(files.map(readImage))
+    // In one request: the next image that works would take away what was wrong with this one.
+    await call((client) =>
+      Effect.forEach(
+        read.filter((image) => image.status === 'fulfilled'),
+        ({ value: base64 }) =>
+          Effect.exit(Effect.map(client('AddImage', { threadId, base64 }), (id) => void added.push(id))),
+      ).pipe(Effect.flatMap((exits) => Exit.asVoidAll(exits))),
+    )
+    const unread = read.find((image) => image.status === 'rejected')
+    if (unread) setError(unread.reason instanceof Error ? unread.reason.message : String(unread.reason))
     setImages((before) => [...before, ...added])
     setAdding((n) => n - files.length)
   }
