@@ -2010,6 +2010,41 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('says that the agent tries again until it goes on', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const retry = { _tag: 'Busy', attempt: 3, of: 10 } as const
+      let read = 0
+      const after = Effect.fnUntraced(function* (...events: ReadonlyArray<ProviderEvent>) {
+        for (const event of events) yield* emit(event)
+        const used = ++read
+        yield* emit({ _tag: 'ContextUsed', context: { used, size: 100 } })
+        yield* threads.workspace.pipe(
+          Stream.takeUntil((w) => w.threads.find((t) => t.id === id)?.context?.used === used),
+          Stream.runDrain,
+        )
+        return (yield* threadOf(threads, id))?.state
+      })
+      const [retrying, running] = [{ _tag: 'Running', retry }, { _tag: 'Running' }] as const
+      // What runs in the background says nothing about it.
+      const changed = { _tag: 'BackgroundChanged', tasks: [] } as const
+      assert.deepEqual(yield* after({ _tag: 'Retrying', retry }, changed), retrying)
+      assert.deepEqual(yield* after({ _tag: 'ItemUpdated', item: reply('running', '') }), running)
+      assert.deepEqual(yield* after({ _tag: 'Retrying', retry }), retrying)
+      assert.deepEqual(yield* after({ _tag: 'ItemDelta', itemId: ItemId.make('r'), text: 'x' }), running)
+      yield* emit({ _tag: 'Retrying', retry })
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      yield* emit({ _tag: 'Retrying', retry })
+      assert.deepEqual(yield* after(), { _tag: 'Idle' })
+    }),
+  )
+
   it.live('tells the next agent about a message whose agent died while the files were being saved', () =>
     Effect.gen(function* () {
       const { calls, crash, dir, launch, ready } = yield* setup

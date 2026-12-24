@@ -165,10 +165,20 @@ export const ProjectContext = Schema.Struct({
 })
 export type ProjectContext = typeof ProjectContext.Type
 
+/** What an agent waits for before it tries again by itself. */
+export const Retry = Schema.Union([
+  /** Its service has too much to do, or a fault of its own. */
+  Schema.TaggedStruct('Busy', { attempt: Schema.Number, of: Schema.Number }),
+  Schema.TaggedStruct('Offline', {}),
+  /** The plan is used up until then, in milliseconds. */
+  Schema.TaggedStruct('Limit', { resetsAt: Schema.Number }),
+])
+export type Retry = typeof Retry.Type
+
 export const ThreadState = Schema.Union([
   Schema.TaggedStruct('Idle', {}),
   Schema.TaggedStruct('Starting', {}),
-  Schema.TaggedStruct('Running', {}),
+  Schema.TaggedStruct('Running', { retry: Schema.optionalKey(Retry) }),
   /** `since`, in milliseconds, is when it first had a question. `approvalId` is the oldest one still open. */
   Schema.TaggedStruct('AwaitingApproval', { since: Schema.Number, approvalId: ApprovalId }),
   Schema.TaggedStruct('Failed', Failure.fields),

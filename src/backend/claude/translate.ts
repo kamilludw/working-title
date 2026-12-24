@@ -22,6 +22,7 @@ import {
   ItemId,
   type ItemStatus,
   type Obstacle,
+  type Retry,
   type TokenUse,
 } from '../../shared/domain.ts'
 import { CLEARED, SUMMARISED } from '../../shared/transcript.ts'
@@ -390,6 +391,14 @@ export const makeConversation = (
           notice(SUMMARISED.claude),
           ...(used === null ? [{ _tag: 'ContextUsed', context: null } as const] : contextUsed()),
         ]
+      case 'api_retry': {
+        const { attempt, error_status, max_retries: of, no_response, retry_delay_ms, usage_limit } = message
+        const retrying = (retry: Retry) => [{ _tag: 'Retrying', retry } as const]
+        if (usage_limit) return retrying({ _tag: 'Limit', resetsAt: usage_limit.resets_at * 1000 })
+        // Over before anybody has read it.
+        if (attempt === 1 && retry_delay_ms < 2_000 && !no_response) return []
+        return retrying(error_status === null && !no_response ? { _tag: 'Offline' } : { _tag: 'Busy', attempt, of })
+      }
       case 'model_refusal_fallback':
         return message.scope === 'local' ? [] : [notice(message.content)]
       case 'local_command_output':

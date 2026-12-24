@@ -55,6 +55,11 @@ const SummaryPart = Struct({ turnId: Str, itemId: Str, summaryIndex: Schema.Numb
 const TurnCompleted = Struct({
   turn: Struct({ status: Str, error: nullable(Struct({ message: Str, codexErrorInfo: optionalKey(Schema.Unknown) })) }),
 })
+/** Without `willRetry`, the end of the turn tells. */
+const Retrying = Struct({
+  error: Struct({ message: Str, codexErrorInfo: optionalKey(Schema.Unknown) }),
+  willRetry: Literal(true),
+})
 const Resolved = Struct({ requestId: Schema.Union([Schema.Number, Str]) })
 const TokenUsage = Struct({
   tokenUsage: Struct({ last: Struct({ totalTokens: Schema.Number }), modelContextWindow: nullable(Schema.Number) }),
@@ -218,6 +223,16 @@ export const translateNotification = (method: string, params: unknown): Provider
         // `last` is the newest request, which had the whole conversation in it.
         size ? { _tag: 'ContextUsed', context: { used: last.totalTokens, size } } : null,
       )
+    case 'error':
+      return when(Retrying, params, ({ error: { codexErrorInfo, message } }) => {
+        if (JSON.stringify(codexErrorInfo ?? null).includes('"httpStatusCode":null'))
+          return { _tag: 'Retrying', retry: { _tag: 'Offline' } }
+        // Only the text has the numbers. The first try is over before anybody has read it.
+        const [, attempt, of] = /(\d+)\/(\d+)$/.exec(message) ?? []
+        return Number(attempt) > 1
+          ? { _tag: 'Retrying', retry: { _tag: 'Busy', attempt: Number(attempt), of: Number(of) } }
+          : null
+      })
     case 'mcpServer/startupStatus/updated':
       return when(McpStatus, params, ({ error, name, status }) =>
         status === 'failed'

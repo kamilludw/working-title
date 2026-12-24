@@ -1,4 +1,4 @@
-import type { TokenUse, UsageLimit } from '../shared/domain.ts'
+import type { ThreadState, TokenUse, UsageLimit } from '../shared/domain.ts'
 
 const DAY = 24 * 3_600_000
 const compact = new Intl.NumberFormat(undefined, { notation: 'compact' })
@@ -31,6 +31,20 @@ export const dayMomentOf = (at: number) => dayMoment.format(at)
 export const localTime = (at: number) =>
   new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 
+/** What an agent that has a turn is up to. */
+export const progressOf = (agent: string, state: ThreadState) => {
+  const retry = state._tag === 'Running' ? state.retry : undefined
+  switch (retry?._tag) {
+    case 'Busy':
+      return `${agent} is busy, trying again (${retry.attempt} of ${retry.of})`
+    case 'Offline':
+      return 'No connection, trying again'
+    case 'Limit':
+      return `Limit reached, goes on at ${momentOf(retry.resetsAt)}`
+    default:
+      return 'Working…'
+  }
+}
 export const limitName = ({ model, period }: Pick<UsageLimit, 'model' | 'period'>) =>
   model === null ? period : `${period} · ${model}`
 

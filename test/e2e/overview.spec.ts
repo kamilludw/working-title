@@ -17,6 +17,14 @@ const show = async (hearthside: Hearthside) => {
 const heading = (hearthside: Hearthside, title: string) =>
   hearthside.page.getByRole('heading', { level: 1, name: title })
 
+test('a chat whose agent tries again says so, there and in the overview', async ({ hearthside }) => {
+  await hearthside.send('retry')
+  const words = 'Claude is busy, trying again (3 of 10)'
+  await expect(page(hearthside).getByRole('status').filter({ hasText: words })).toBeVisible()
+  await show(hearthside)
+  await expect(group(hearthside, 'Working')).toContainText(words)
+})
+
 test('see what every chat does, and answer it there', async ({ hearthside }) => {
   await hearthside.send('one')
   await expect(hearthside.transcript()).toContainText('Echo: one')

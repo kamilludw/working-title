@@ -503,6 +503,13 @@ export class Threads extends Context.Service<
         return setState(id, { _tag: 'AwaitingApproval', since, approvalId: approval.id })
       }
 
+      /** Something came, so it no longer waits to try again. */
+      const goesOn = (thread: Live) =>
+        Effect.suspend(() => {
+          const state = stateOf(thread.row.id)
+          return state._tag === 'Running' && state.retry ? refreshRunning(thread) : Effect.void
+        })
+
       const setAllowed = Effect.fnUntraced(function* (
         id: ProjectId,
         change: (allowed: ReadonlyArray<string>) => string[],
@@ -554,9 +561,14 @@ export class Threads extends Context.Service<
             // The turn may have replaced the conversation.
             yield* saveProviderThread(thread)
             return yield* endTurn(thread, event.failure)
+          case 'Retrying':
+            if (stateOf(thread.row.id)._tag !== 'Running') return
+            return yield* setState(thread.row.id, { _tag: 'Running', retry: event.retry })
           case 'ItemUpdated':
+            yield* goesOn(thread)
             return yield* putItem(thread, event.item)
           case 'ItemDelta':
+            yield* goesOn(thread)
             return yield* emit(thread, event)
           case 'Notice':
             return yield* addItem(thread, { _tag: 'Notice', text: event.text })

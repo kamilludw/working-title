@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useState } from 'react'
 import { isActive, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
+import { progressOf } from './amounts.ts'
 import { catalogsAtom, transcriptAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { changesAtoms, scopeAtom } from './changes.ts'
@@ -64,7 +65,11 @@ const Side = (props: {
   const said = items[last]?.content
   /** Why it got no further: its turn failed, or its worktree could not be made. */
   const failure = items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
-  const status = making ? `${making.step}…` : state._tag === 'Starting' || state._tag === 'Running' ? 'Working…' : null
+  const status = making
+    ? `${making.step}…`
+    : state._tag === 'Starting' || state._tag === 'Running'
+      ? progressOf(agent, state)
+      : null
   return (
     <section aria-label={agent} className="flex min-w-0 flex-1 flex-col not-first:border-l not-first:border-line">
       <div className="flex items-center gap-2 border-b border-line px-5 py-2">

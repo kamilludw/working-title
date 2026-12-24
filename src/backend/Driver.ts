@@ -13,6 +13,7 @@ import type {
   ItemId,
   Permission,
   Provider,
+  Retry,
   Settings,
   SignInStep,
   Skill,
@@ -58,6 +59,8 @@ export type ProviderEvent =
       /** How much of the total is new if the app has never heard of the conversation. Null when nobody can tell. */
       readonly first: TokenUse | null
     }
+  /** The turn goes on, but only once this is over. */
+  | { readonly _tag: 'Retrying'; readonly retry: Retry }
   | { readonly _tag: 'Notice'; readonly text: string }
 
 export interface Session {

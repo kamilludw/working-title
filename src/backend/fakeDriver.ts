@@ -22,7 +22,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
  * `approve` asks before running a command, `ask` has questions (`ask otherwise` other ones with the same ids), `delegate` uses a subagent, `wait` runs until interrupted, `slow` takes a second, `crash` kills the provider, `settings` shows
- * what the message was sent with, `write name` writes itself to a file, `later a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
+ * what the message was sent with, `write name` writes itself to a file, `later a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, `busy` into a service that is, `retry` waits for one, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer.
  */
@@ -244,6 +244,8 @@ const driver = (provider: Provider): ProviderDriver => ({
                   _tag: 'TurnEnded',
                   failure: { reason: 'API Error: 529 Overloaded.', obstacle: { _tag: 'Busy' } },
                 })
+              case 'retry':
+                return yield* emit({ _tag: 'Retrying', retry: { _tag: 'Busy', attempt: 3, of: 10 } })
               case 'delegate': {
                 const own = id('subagent')
                 const at = (status: Item['status'], steps: ReadonlyArray<string>, result = ''): ProviderEvent => ({

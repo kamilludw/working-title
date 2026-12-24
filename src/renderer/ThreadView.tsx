@@ -20,6 +20,7 @@ import {
 import { GO_ON, obstacleIn, takeOver } from '../shared/limits.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
+import { progressOf } from './amounts.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { CareSwitches } from './Care.tsx'
 import { Composer, renameCommand } from './Composer.tsx'
@@ -287,7 +288,7 @@ export const ThreadView = ({
         )}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
           <p role="status" className="text-muted">
-            {thread.state._tag === 'Starting' ? `Starting ${agent}…` : 'Working…'}
+            {thread.state._tag === 'Starting' ? `Starting ${agent}…` : progressOf(agent, thread.state)}
           </p>
         )}
       </Transcript>

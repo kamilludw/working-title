@@ -23,6 +23,7 @@ import {
   type ItemContent,
   ItemId,
   ProjectId,
+  type Retry,
   type ThreadId,
   type ThreadState,
   UNSET,
@@ -121,6 +122,48 @@ describe('what Claude says about a failed turn', () => {
       { _tag: 'TokensUsed', conversation: 's', total, first: total },
     ])
     assert.deepEqual(tokens(true, result), [{ _tag: 'TokensUsed', conversation: 's', total, first: null }])
+  })
+})
+
+describe('an agent that tries again by itself', () => {
+  it('tells what Claude waits for, but not of a first try that takes a moment', () => {
+    const retry = (rest: object) => {
+      const failed = {
+        attempt: 3,
+        max_retries: 10,
+        retry_delay_ms: 600,
+        error_status: 529,
+        error: 'overloaded',
+        ...rest,
+      }
+      const message = { type: 'system', subtype: 'api_retry', session_id: 's', uuid: 'u', ...failed }
+      return makeConversation('s', [], '/home/plans').receive(message as unknown as SDKMessage)
+    }
+    const told = (retry: Retry) => [{ _tag: 'Retrying', retry }] as const
+    assert.deepEqual(retry({}), told({ _tag: 'Busy', attempt: 3, of: 10 }))
+    assert.deepEqual(retry({ attempt: 1 }), [])
+    assert.deepEqual(retry({ attempt: 1, retry_delay_ms: 5_000 }), told({ _tag: 'Busy', attempt: 1, of: 10 }))
+    assert.deepEqual(retry({ error_status: null, error: 'unknown' }), told({ _tag: 'Offline' }))
+    // It was reached, but said nothing.
+    const silent = { attempt: 1, max_retries: 1, error_status: null, no_response: { waited_ms: 1, retry_wait_ms: 1 } }
+    assert.deepEqual(retry(silent), told({ _tag: 'Busy', attempt: 1, of: 1 }))
+    const waits = { attempt: 1, error_status: 429, usage_limit: { resets_at: 1_800_000_000 } }
+    assert.deepEqual(retry(waits), told({ _tag: 'Limit', resetsAt: 1_800_000_000_000 }))
+  })
+  it('tells what Codex waits for, unless it gave up', () => {
+    const retry = (message: string, httpStatusCode: number | null, willRetry = true) => {
+      const error = { message, codexErrorInfo: { responseStreamDisconnected: { httpStatusCode } } }
+      return translateNotification('error', { error, willRetry })
+    }
+    assert.deepEqual(retry('Reconnecting... 2/5', 503), {
+      _tag: 'Retrying',
+      retry: { _tag: 'Busy', attempt: 2, of: 5 },
+    })
+    assert.isNull(retry('Reconnecting... 1/5', 503))
+    assert.isNull(retry('Boom', 503, false))
+    const offline = { _tag: 'Retrying', retry: { _tag: 'Offline' } } as const
+    assert.deepEqual(retry('Reconnecting... waiting for network', null), offline)
+    assert.deepEqual(retry('Reconnecting... 2/5', null), offline)
   })
 })
 

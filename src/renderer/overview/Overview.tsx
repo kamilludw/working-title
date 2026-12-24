@@ -12,9 +12,17 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { Approval, Place, Project, Provider, ThreadId } from '../../shared/domain.ts'
+import {
+  type Approval,
+  type Place,
+  PROVIDER_NAMES,
+  type Project,
+  type Provider,
+  type ThreadId,
+} from '../../shared/domain.ts'
 import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
 import { age, dateOf } from '../ages.ts'
+import { progressOf } from '../amounts.ts'
 import { useCall } from '../call.ts'
 import { useAppCommands } from '../commands.ts'
 import { PlaceContext, ShortPaths } from '../files/FileLink.tsx'
@@ -368,7 +376,14 @@ export const Overview = (props: {
       : [],
   )
 
-  const row = ({ activity, since, thread }: Group['chats'][number], { name }: Group) => {
+  /** Why it got no further says more than its last step. */
+  const lineOf = ({ activity, thread: { provider, state } }: Group['chats'][number]) => {
+    if (state._tag === 'Running' && state.retry) return progressOf(PROVIDER_NAMES[provider], state)
+    return state._tag === 'Failed' && !activity?.failed ? state.reason : (activity?.line ?? '')
+  }
+
+  const row = (chat: Group['chats'][number], { name }: Group) => {
+    const { activity, since, thread } = chat
     const { id, projectId, state } = thread
     const place = folderOf(thread)
     const approvals = state._tag === 'AwaitingApproval' ? (activity?.approvals ?? []) : []
@@ -384,7 +399,7 @@ export const Overview = (props: {
           unread={thread.unread !== null}
           working={name === 'Working'}
           state={state._tag}
-          line={state._tag === 'Failed' && !activity?.failed ? state.reason : (activity?.line ?? '')}
+          line={lineOf(chat)}
           failed={state._tag === 'Failed' || (activity?.failed ?? false)}
           time={since === null ? '' : age(since, now)}
           since={since}
