@@ -6,8 +6,8 @@ import { fileIn } from './diff.ts'
 import { tryGit } from './git.ts'
 
 /**
- * Reads again and again what a commit, by default the last one, has for a file, as the editor would show it. Null when that is no text, or
- * nothing: a new or ignored file, or a folder without git.
+ * Reads again and again what a commit, by default the last one, has for a file, as the editor would show it. Null when
+ * that is no text, or nothing: a new or ignored file, or a folder without git.
  */
 export const makeCommittedReader = (folder: string, path: string, commit: Commit | 'HEAD' = 'HEAD') => {
   let last: { readonly blob: string; readonly text: string | null } | null = null

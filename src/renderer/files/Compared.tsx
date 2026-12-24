@@ -54,7 +54,7 @@ export const Compared = (props: {
     : found?.text === null
       ? against._tag === 'File'
         ? `${found.name} has no text.`
-        : `${found.name} doesn’t have this file.`
+        : `${found.name} has no text for this file.`
       : found?.text === text
         ? 'No differences'
         : null

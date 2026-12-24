@@ -117,6 +117,7 @@ test('the same file in both halves has one text and one history', async ({ heart
 })
 
 test('compare a file with another, the clipboard, the base branch and a commit', async ({ hearthside }) => {
+  test.slow()
   const { page } = hearthside
   hearthside.write('a.ts', 'export const price = 1\n')
   hearthside.write('b.ts', 'export const price = 2\n')
@@ -168,6 +169,21 @@ test('compare a file with another, the clipboard, the base branch and a commit',
   await item(hearthside, 'README.md').click()
   await command(hearthside, 'Compare with the base branch')
   await expect(panel(hearthside).getByText('No differences')).toBeVisible()
+
+  // Who opens a file again wants the file.
+  await page.keyboard.press('Meta+Alt+w')
+  await expect(panel(hearthside).getByRole('tab', { name: 'README.md' })).toHaveCount(0)
+  await item(hearthside, 'README.md').click()
+  await expect(panel(hearthside).locator('.cm-content')).toHaveText('# Shop')
+
+  // Too large for git's side here, but it is there.
+  hearthside.write('large.txt', 'x\n'.repeat(600_000))
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Large')
+  hearthside.git('branch', '-f', 'main')
+  await item(hearthside, 'large.txt').click()
+  await command(hearthside, 'Compare with the base branch')
+  await expect(panel(hearthside).getByText('main has no text for this file.')).toBeVisible()
 })
 
 const DIAGRAMS = {
@@ -184,12 +200,14 @@ const DIAGRAMS = {
 const fenced = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\`\n`
 
 test('diagrams in a Markdown preview, under the page’s own rules', async ({ hearthside }) => {
+  test.slow()
   const { page } = hearthside
   hearthside.write(
     'docs.md',
     Object.entries(DIAGRAMS)
       .map(([name, code]) => `## ${name}\n\n${fenced(code)}`)
-      .join('\n'),
+      .join('\n')
+      .concat('\nA note[^1].\n\n[^1]: Drawn under a heading of its own.\n'),
   )
   await openWide(hearthside)
   await watchRefusals(page)
@@ -224,10 +242,12 @@ test('diagrams in a Markdown preview, under the page’s own rules', async ({ he
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect(first.getByRole('img')).not.toHaveAttribute('src', light ?? '')
 
-  // The outline goes to a heading in what is drawn.
+  // The outline goes to a heading in what is drawn, also from a comparison.
+  await command(hearthside, 'Compare with the base branch')
+  await expect(panel(hearthside).getByRole('button', { name: 'Close the comparison' })).toBeFocused()
   await panel(hearthside).getByRole('button', { name: 'Outline' }).click()
-  await page.getByRole('option', { name: 'mindmap' }).click()
-  await expect(panel(hearthside).getByRole('heading', { name: 'mindmap' })).toBeInViewport()
+  await page.getByRole('option', { name: 'gantt' }).click()
+  await expect(panel(hearthside).getByRole('heading', { name: 'gantt' })).toBeInViewport()
   await expect(panel(hearthside).locator('.cm-content')).toHaveCount(0)
 })
 

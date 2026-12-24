@@ -8,8 +8,8 @@ import type { Place } from '../../shared/domain.ts'
 import type { FileContent } from '../../shared/rpc/files.ts'
 import { errorAtom, useCall } from '../call.ts'
 import { baseOf, bufferOf, isUnsaved, keepMine, meet, renamed, saved, takeTheirs } from './buffer.ts'
-import { bufferAtom, folderAtom, tabsAtom, unsavedAtom } from './state.ts'
-import { allOpen, close, forget, isIn, move, movedPath, nameOf, show } from './tabs.ts'
+import { bufferAtom, comparedAtom, folderAtom, inHalf, tabsAtom, unsavedAtom } from './state.ts'
+import { allOpen, close, forget, isIn, move, movedPath, nameOf, type Side, show, sideOf } from './tabs.ts'
 
 /**
  * The editor on screen, by the absolute path of its file: with two, the one in the half where the user works. It has to
@@ -77,14 +77,22 @@ export const useBuffers = (place: Place) => {
       return sent && refused.length === 0
     }
 
+    /** Or the file would still be compared when it is opened again. */
+    const endComparison = (side: Side, path: string) => registry.set(comparedAtom(inHalf(side, fileOf(path))), null)
     const forgetFile = (path: string) => {
+      endComparison('left', path)
+      endComparison('right', path)
       registry.update(tabs(), (tabs) => forget(tabs, path))
       registry.set(bufferAtom(fileOf(path)), null)
     }
     /** Asks what to do with unsaved text first. */
     const closeFile = async (path: string) => {
       // The other half still has it, and its text.
-      if (registry.get(tabs()).other?.open.includes(path)) return registry.update(tabs(), (tabs) => close(tabs, path))
+      const now = registry.get(tabs())
+      if (now.other?.open.includes(path)) {
+        endComparison(sideOf(now), path)
+        return registry.set(tabs(), close(now, path))
+      }
       const buffer = registry.get(bufferAtom(fileOf(path)))
       if (buffer && isUnsaved(buffer)) {
         const answer = await window.bridge.confirmCloseFile(nameOf(path))

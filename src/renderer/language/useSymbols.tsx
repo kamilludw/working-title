@@ -3,7 +3,7 @@ import { useContext, useEffect, useState } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { CodeSymbol } from '../../shared/rpc/language.ts'
 import { headingsIn, isMarkdown } from '../files/headings.ts'
-import { bufferAtom, folderAtom, goToAtom, inHalf, previewAtom, tabsAtom } from '../files/state.ts'
+import { bufferAtom, comparedAtom, folderAtom, goToAtom, inHalf, previewAtom, tabsAtom } from '../files/state.ts'
 import { sideOf } from '../files/tabs.ts'
 import { best } from '../fuzzy.ts'
 import { Icon } from '../Icon.tsx'
@@ -80,10 +80,12 @@ export const useSymbols = (place: Place, query: string) => {
         ...(scope === 'project' && { aside: path }),
         run: () => {
           const file = `${folder}/${path}`
+          const shown = inHalf(sideOf(tabs), file)
           // A heading is found in the drawn text too.
-          if (kind === '' && registry.get(previewAtom(inHalf(sideOf(tabs), file))))
+          if (kind === '' && registry.get(previewAtom(shown))) {
+            registry.set(comparedAtom(shown), null)
             registry.set(goToAtom, { file, line: position.line + 1, column: undefined })
-          else openFile(place, path, position.line + 1, position.character + 1)
+          } else openFile(place, path, position.line + 1, position.character + 1)
         },
       }),
     ),

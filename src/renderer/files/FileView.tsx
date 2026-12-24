@@ -8,6 +8,7 @@ import {
   type RefObject,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -242,7 +243,10 @@ const Blame = ({ file, own, path, place }: InEditor & { readonly file: string })
 }
 
 const Preview = ({ file, path }: { readonly file: string; readonly path: string }) => {
-  const text = useAtomValue(bufferAtom(file))?.doc.toString() ?? ''
+  // Later than the keys that are typed in the other half, and not again when only the cursor moves there.
+  const doc = useDeferredValue(useAtomValue(bufferAtom(file))?.doc)
+  const text = useMemo(() => doc?.toString() ?? '', [doc])
+  const prose = useMemo(() => <Prose text={text} />, [text])
   const box = useRef<HTMLDivElement>(null)
   const isActive = useContext(ActiveHalf)
   const [goTo, setGoTo] = useAtom(goToAtom)
@@ -254,8 +258,8 @@ const Preview = ({ file, path }: { readonly file: string; readonly path: string 
     if (line === undefined || !isMarkdown(path)) return
     void headingsIn(text).then((headings) => {
       const at = headings.findLastIndex((heading) => heading.line <= line)
-      const drawn = box.current?.querySelectorAll('h1, h2, h3, h4, h5, h6')
-      // Those before the text are drawn as headings too, but are not among them.
+      const drawn = box.current?.querySelectorAll(':is(h1, h2, h3, h4, h5, h6):not(#footnote-label)')
+      // What is before the text can be drawn as headings too, but is not among them. Nor is that of the footnotes.
       drawn?.[drawn.length - headings.length + at]?.scrollIntoView({ block: 'start' })
     })
   }, [file, goTo, isActive, path, setGoTo, text])
@@ -269,9 +273,7 @@ const Preview = ({ file, path }: { readonly file: string; readonly path: string 
         <Picture url={`data:image/svg+xml,${encodeURIComponent(text)}`} name={nameOf(path)} />
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [&_h1]:text-xl [&_h2]:text-lg">
-          <LinkBase value={parentOf(path)}>
-            <Prose text={text} />
-          </LinkBase>
+          <LinkBase value={parentOf(path)}>{prose}</LinkBase>
         </div>
       )}
     </div>
