@@ -4,6 +4,7 @@ import type { Project, ProjectId } from '../shared/domain.ts'
 import { KNOWN } from '../shared/placeholders.ts'
 import type { Template } from '../shared/rpc/start.ts'
 import { useCall } from './call.ts'
+import { submitOnKey } from './finishKey.ts'
 import { useEditing, useFormDraft } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
 import { templatesAtom } from './startAtoms.ts'
@@ -38,7 +39,7 @@ export const TemplateForm = (props: {
     if (await call((client) => client('SaveTemplate', saved))) close()
   }
   return (
-    <form ref={form} aria-label="Template" className="w-full space-y-2 py-2" onSubmit={submit}>
+    <form ref={form} aria-label="Template" className="w-full space-y-2 py-2" onSubmit={submit} onKeyDown={submitOnKey}>
       <div className="flex gap-2">
         <input
           // biome-ignore lint/a11y/noAutofocus: the user just asked for this form.

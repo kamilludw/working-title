@@ -5,6 +5,7 @@ import type { Thread, ThreadId } from '../shared/domain.ts'
 import { dayMomentOf, localTime } from './amounts.ts'
 import { followUpsAtom } from './backend.ts'
 import { useCall } from './call.ts'
+import { submitOnKey } from './finishKey.ts'
 import { useFormDraft } from './formDraft.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { useIsOver } from './useIsOver.ts'
@@ -55,7 +56,7 @@ export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; rea
       className="mx-auto mt-[12vh] w-[min(28rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
       onPointerDown={(event) => event.target === event.currentTarget && close()}
     >
-      <form ref={form} className="space-y-3 p-4" onSubmit={submit}>
+      <form ref={form} className="space-y-3 p-4" onSubmit={submit} onKeyDown={submitOnKey}>
         <h2 className="truncate font-semibold">Follow up in “{thread.title}”</h2>
         <textarea
           autoFocus

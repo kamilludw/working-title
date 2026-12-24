@@ -5,6 +5,7 @@ import type { Proposal } from '../shared/pullRequest.ts'
 import { useCall } from './call.ts'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { pullRequestDraftAtom } from './drafts.ts'
+import { onFinishKey } from './finishKey.ts'
 import { creatingAtom, type Edits, editsAtom, startAsDraftAtom } from './pullRequestAtoms.ts'
 import { Switch } from './Switch.tsx'
 
@@ -31,7 +32,9 @@ export const NewPullRequest = (props: {
   const { base, body, title } = isMade ? made : { ...proposal, ...edits }
   // For another base, only GitHub knows.
   const isEmpty = !hasCommits && base === proposal.base
+  const blocked = busy || isEmpty || title.trim() === '' || base.trim() === ''
   const create = async () => {
+    if (blocked) return
     setCreating(true)
     const created = await call((client) => client('CreatePullRequest', { place, branch, base, title, body, draft }))
     setCreating(false)
@@ -47,6 +50,7 @@ export const NewPullRequest = (props: {
       className="space-y-3 px-5 py-4"
       // Enter in a field must not publish anything.
       onSubmit={(event) => event.preventDefault()}
+      onKeyDown={onFinishKey(() => void create())}
     >
       <div className="flex min-w-0 items-center gap-2 text-xs text-muted">
         <input
@@ -105,7 +109,8 @@ export const NewPullRequest = (props: {
         <button
           type="button"
           onClick={create}
-          disabled={busy || isEmpty || title.trim() === '' || base.trim() === ''}
+          disabled={blocked}
+          title="⌘⏎"
           className="rounded-lg bg-accent px-4 py-1.5 text-sm text-bg disabled:opacity-40"
         >
           {busy && !writing ? 'Creating…' : pushed ? 'Create' : 'Push and create'}

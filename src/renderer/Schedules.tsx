@@ -8,6 +8,7 @@ import { About } from './About.tsx'
 import { dayMomentOf, localTime } from './amounts.ts'
 import { catalogsAtom, schedulesAtom } from './backend.ts'
 import { useCall } from './call.ts'
+import { submitOnKey } from './finishKey.ts'
 import { useEditing, useFormDraft } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
 import { usable } from './modelLists.ts'
@@ -66,7 +67,7 @@ const ScheduleForm = (props: {
     if (await props.onSave({ ...saved, on: true })) close()
   }
   return (
-    <form ref={form} className="space-y-2 py-2" onSubmit={submit}>
+    <form ref={form} className="space-y-2 py-2" onSubmit={submit} onKeyDown={submitOnKey}>
       <input type="hidden" name="days" value={days.join('')} />
       <input
         // biome-ignore lint/a11y/noAutofocus: the user just asked for this form.

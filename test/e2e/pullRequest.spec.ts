@@ -89,7 +89,10 @@ test('create a pull request from the branch, as a draft', async ({ gitHub, heart
   await hearthside.panel('Pull request')
   await expect(panel.getByLabel('Description')).toHaveValue('## Why\nTo buy things.')
   await expect(panel.getByRole('switch', { name: 'Draft' })).toBeChecked()
-  await panel.getByRole('button', { name: 'Push and create' }).click()
+  // Only with ⌘: Enter alone must not publish anything.
+  await panel.getByLabel('Title').press('Enter')
+  await expect(panel.getByRole('button', { name: 'Push and create' })).toBeEnabled()
+  await panel.getByLabel('Description').press('Meta+Enter')
 
   await expect(panel.getByRole('heading', { name: 'Add a basket #13' })).toBeVisible()
   await expect(panel.getByText('Draft', { exact: true })).toBeVisible()
