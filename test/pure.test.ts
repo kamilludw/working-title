@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bare } from '../src/backend/codex/command.ts'
 import { introFor, threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
+import { withoutDirectives } from '../src/backend/codex/directives.ts'
 import { handOver } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
@@ -47,6 +48,16 @@ describe('commands of Codex', () => {
       'zsh script.sh',
     ])
       expect(bare(command)).toBe(command)
+  })
+})
+
+describe('what Codex tells its own app', () => {
+  it('is left out, except in code and where it says something', () => {
+    expect(withoutDirectives('::browser-complete{title="Added Tea"}')).toBe('')
+    expect(withoutDirectives('Done.\n\n::git-stage{cwd="/a"}\n::git-commit{cwd="/a"}')).toBe('Done.')
+    expect(withoutDirectives('::page-preview{url="x"}\n\nDone.')).toBe('Done.')
+    for (const text of ['```\n::git-stage{cwd="/a"}\n```', '::code-comment{title="Off by one"}', 'use std::fmt{a}'])
+      expect(withoutDirectives(text)).toBe(text)
   })
 })
 

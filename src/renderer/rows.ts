@@ -9,7 +9,8 @@ export interface Row {
 }
 
 const isSilent = ({ content }: Item) =>
-  (content._tag === 'Reasoning' && content.text === '') || (content._tag === 'Plan' && content.steps.length === 0)
+  ((content._tag === 'Reasoning' || content._tag === 'AgentMessage') && content.text === '') ||
+  (content._tag === 'Plan' && content.steps.length === 0)
 /** Whatever went wrong or still runs stays in sight. */
 const isFoldable = ({ content, status }: Item) =>
   status === 'completed' && (content._tag === 'Command' || content._tag === 'Tool')

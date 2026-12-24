@@ -14,6 +14,7 @@ import { PREVIEW_SERVER } from '../agentPreview/access.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import type { Incoming, Reply } from './AppServer.ts'
 import { bare } from './command.ts'
+import { withoutDirectives } from './directives.ts'
 
 // Codex adds fields, item types and enum values almost weekly. These schemas name only what we use, and anything that
 // does not match is skipped instead of failing the turn.
@@ -87,7 +88,7 @@ const blocksToText = (blocks: ReadonlyArray<unknown>) =>
 const contentOf = (item: CodexItem): ItemContent => {
   switch (item.type) {
     case 'agentMessage':
-      return { _tag: 'AgentMessage', text: item.text }
+      return { _tag: 'AgentMessage', text: withoutDirectives(item.text) }
     case 'plan':
       return { _tag: 'Proposal', text: item.text }
     case 'reasoning':
