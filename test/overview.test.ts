@@ -83,6 +83,20 @@ describe('what a chat does right now', () => {
     const notice = item({ _tag: 'Notice', text: 'Claude takes over' })
     assert.strictEqual(lineOf(idle, ...done, notice), 'Done, see a.ts.')
   })
+  it('is of the turn that waits for an answer, or else what the user asked', () => {
+    const asks = waiting(1)
+    const before = [asked(), said('All 214 tests pass.')]
+    assert.strictEqual(lineOf(asks, ...before, asked(), ran('make test')), 'Do it')
+    assert.strictEqual(lineOf(asks, ...before, asked(), said('I need the net.'), ran('curl')), 'I need the net.')
+    const errand = item({ _tag: 'UserMessage', text: 'The check failed: …', by: 'check' })
+    assert.strictEqual(lineOf(asks, ...before, errand), 'Sent the failed check to the agent')
+    const picture = item({ _tag: 'UserMessage', text: '' })
+    assert.strictEqual(lineOf(asks, ...before, picture), '')
+    const failure = item({ _tag: 'Notice', text: 'No network' }, 'failed')
+    const activity = activityOf({ id, state: asks }, { items: [...before, failure, asked()], approvals: [] })
+    assert.deepInclude(activity, { line: 'Do it', failed: false })
+    assert.strictEqual(lineOf(idle, ...before, asked()), 'All 214 tests pass.')
+  })
   it('is that the check failed, until something newer is said', () => {
     const check = (status: Item['status']) => item({ _tag: 'Check', command: 'pnpm test', output: 'no' }, status)
     const failed = [asked(), said('All good.'), check('failed')]

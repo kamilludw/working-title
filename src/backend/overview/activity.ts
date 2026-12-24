@@ -1,4 +1,4 @@
-import { type Approval, type Item, isActive, type Thread } from '../../shared/domain.ts'
+import { type Approval, ERRANDS, type Item, isActive, type Thread } from '../../shared/domain.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 import { checkIn } from '../../shared/transcript.ts'
 import { checkFailed, lastWords } from '../Announcements.ts'
@@ -8,6 +8,8 @@ const oneLine = (text: string) => text.slice(0, LONGEST).replace(/\s+/g, ' ').tr
 
 const textOf = ({ content }: Item): string => {
   switch (content._tag) {
+    case 'UserMessage':
+      return oneLine(content.by === undefined ? content.text : ERRANDS[content.by])
     case 'AgentMessage':
     case 'Proposal':
       return lastWords(content.text)
@@ -28,7 +30,7 @@ const textOf = ({ content }: Item): string => {
   }
 }
 
-/** What tells how a chat stands while it is idle: the last thing said, why it went no further, or a check that failed. */
+/** What tells how a chat stands: the last thing said, why it went no further, or a check that failed. */
 const lastWordIn = (items: ReadonlyArray<Item>) => {
   const check = checkIn(items)
   const isOne = ({ content, id, status }: Item) =>
@@ -53,13 +55,14 @@ export const activityOf = (
   { approvals, items }: { readonly items: ReadonlyArray<Item>; readonly approvals: ReadonlyArray<Approval> },
 ): Activity => {
   const at = items.findLast((item) => item.at !== undefined)?.at ?? null
+  const start = items.findLastIndex(({ content }) => content._tag === 'UserMessage')
+  const turn = items.slice(start + 1)
   if (!isActive(state) || state._tag === 'AwaitingApproval') {
-    const last = lastWordIn(items)
+    // A question is about this turn: what the agent said before would seem to belong to it.
+    const last = isActive(state) ? (lastWordIn(turn) ?? items[start]) : lastWordIn(items)
     const failed = last?.content._tag === 'Notice' || last?.content._tag === 'Check'
     return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals }
   }
-  const start = items.findLastIndex(({ content }) => content._tag === 'UserMessage')
-  const turn = items.slice(start + 1)
   const step = turn.findLast((item) => textOf(item) !== '')
   const line = planned(turn) ?? (step ? textOf(step) : '')
   return { threadId, line, failed: false, startedAt: items[start]?.at ?? null, at, approvals: [] }
