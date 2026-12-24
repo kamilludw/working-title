@@ -51,8 +51,9 @@ flowchart LR
 
 ## Persistence
 - `node:sqlite` via `@effect/sql-sqlite-node`, WAL, `SqliteMigrator`.
-- Tables: `accounts`, `grants`, `projects` (setup command and branch names for new worktrees, check command), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`), `schedules`, `templates`, `pairs` (the two chats of Ask both), `brought_in` (which conversation from elsewhere a chat has a copy of), `care` (what is switched on per chat, and what it was told of its pull request), `token_usage` (per turn and account; stays when the thread is deleted) and `token_totals` (the last running total of each conversation). Images of messages are files next to it, in `images/<thread>/`.
+- Tables: `accounts`, `grants`, `projects` (setup command and branch names for new worktrees, check command), `threads` (account, permission, context use, provider thread id and whose it is, memory last seen, queued messages), `items` (rendered transcript cache, with when each was added), `item_search` (full-text index of `items`, kept up to date by triggers), `settings` (one JSON object per area, see `src/shared/preferences.ts`; `working` lists the chats with a turn, so that a crash can be told), `schedules`, `templates`, `pairs` (the two chats of Ask both), `brought_in` (which conversation from elsewhere a chat has a copy of), `care` (what is switched on per chat, and what it was told of its pull request), `token_usage` (per turn and account; stays when the thread is deleted) and `token_totals` (the last running total of each conversation). Images of messages are files next to it, in `images/<thread>/`.
 - The provider thread id is saved when the first turn starts: neither agent can resume a conversation without one. It is saved again when a turn ends, because `/clear` in Claude starts a new conversation.
+- Migrations that an earlier build skipped are run first: the migrator only looks at the newest one.
 - Before a migration the database is copied to `data.db.<last migration>`; the newest three stay (`src/backend/backup.ts`).
 - Main keeps what it needs before the backend is there (window place, zoom, theme) in `window.json`.
 - Provider remains source of truth for conversation history; we store a resumable id + display cache.
@@ -63,8 +64,9 @@ flowchart LR
 - Made in the backend, so that it goes on without the window. `Threads` holds messages back until it is there.
 - Heads are read from `.git` files every 2 s for all folders in use; asking git would cost a process each.
 - Merged = in the default branch's history, or merging would change nothing (`git merge-tree`), or a merged pull request has the commit (`gh`). A branch without commits of its own is new, not merged.
-- Checkpoint per message (`src/backend/git/checkpoints.ts`): a copy of the index as `GIT_INDEX_FILE` → `write-tree` → `commit-tree` → `refs/hearthside/<thread>/<message>`. The user's index, branch and hooks are never touched. New files over 10 MB are left out.
+- Checkpoint per message (`src/backend/git/checkpoints.ts`): a copy of the index as `GIT_INDEX_FILE` → `write-tree` → `commit-tree` → `refs/hearthside/<thread>/<message>`. The user's index, branch and hooks are never touched. New files over 10 MB and repos inside the folder are left out, and undo doesn't touch them. The commit's message has what was left out and the folder it is of: worktrees share their refs.
 - Undo puts the files back, after showing what it would change, and is itself undoable. The conversation stays, and the agent is told with the next message.
+- A message is `running` until the agent has it. One that it never got is told with the next, like an undo.
 - Diffs come from git and are shown with CodeMirror (ADR 32).
 
 ## Checks and care for pull requests

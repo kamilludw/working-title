@@ -153,7 +153,9 @@ const driver = (provider: Provider): ProviderDriver => ({
           Effect.gen(function* () {
             turn++
             turns++
-            const text = [...before, message, ...(images.length > 0 ? [`[images: ${images.length}]`] : [])].join('\n\n')
+            // Whether a message that was stopped at once had arrived is a matter of milliseconds.
+            const heard = before.filter((news) => !news.startsWith('<not_received>'))
+            const text = [...heard, message, ...(images.length > 0 ? [`[images: ${images.length}]`] : [])].join('\n\n')
             yield* emit({ _tag: 'TurnStarted' })
             if (planning) {
               const content = { _tag: 'Proposal', text: `## Plan\n1. ${text}\n2. Test it` } as const

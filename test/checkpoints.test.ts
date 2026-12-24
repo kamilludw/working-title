@@ -10,13 +10,13 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
 import { forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from '../src/backend/git/checkpoints.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { ItemId, ThreadId } from '../src/shared/domain.ts'
+import { ItemId, type PathChange, ThreadId } from '../src/shared/domain.ts'
 
 const layer = Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))
 const thread = ThreadId.make('t1')
@@ -25,6 +25,17 @@ const [first, second, undo] = ['item-1', 'weird id/..~^:', 'undo-1'].map((id) =>
   ItemId,
   ItemId,
 ]
+
+/** Tells what it said it would change. */
+const restore = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message: ItemId, undo: ItemId) {
+  let told: ReadonlyArray<PathChange> = []
+  yield* restoreCheckpoint(cwd, thread, message, undo, (changes) =>
+    Effect.sync(() => {
+      told = changes
+    }),
+  )
+  return told
+})
 
 const repo = Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
@@ -75,7 +86,7 @@ describe('checkpoints', () => {
       )
       assert.strictEqual(git('status', '--porcelain'), status)
 
-      assert.deepStrictEqual(yield* restoreCheckpoint(dir, thread, first, undo), preview)
+      assert.deepStrictEqual(yield* restore(dir, thread, first, undo), preview)
       assert.strictEqual(read('kept.txt'), 'mine, not committed\n')
       assert.strictEqual(read('gone.txt'), 'old\n')
       assert.strictEqual(read('src/deep/a.txt'), 'a\n')
@@ -84,7 +95,7 @@ describe('checkpoints', () => {
       assert.strictEqual(read('secret'), 'after')
       assert.strictEqual(git('rev-parse', 'HEAD'), head)
 
-      yield* restoreCheckpoint(dir, thread, undo, second)
+      yield* restore(dir, thread, undo, second)
       assert.strictEqual(read('kept.txt'), 'agent\n')
       assert.strictEqual(read('src/deep'), 'now a file\n')
       assert.strictEqual(read('new/file.txt'), 'new\n')
@@ -96,18 +107,18 @@ describe('checkpoints', () => {
     Effect.gen(function* () {
       const { dir, git, read, write } = yield* repo
       const other = ThreadId.make('t2')
-      write('dump.sql', 'x'.repeat(11 * 1024 * 1024))
+      for (const path of ['dump.sql', 'other.sql']) write(path, 'x'.repeat(11 * 1024 * 1024))
       yield* saveCheckpoint(dir, thread, second)
       yield* saveCheckpoint(dir, other, first)
       write('dump.sql', 'small now')
       write('kept.txt', 'two\n')
-      yield* restoreCheckpoint(dir, thread, second, undo)
+      yield* restore(dir, thread, second, undo)
       assert.strictEqual(read('dump.sql'), 'small now')
       assert.strictEqual(read('kept.txt'), 'one\n')
 
       yield* forgetCheckpoints(dir, thread)
       assert.strictEqual(git('for-each-ref', 'refs/hearthside').trim().split('\n').length, 1)
-      const error = yield* Effect.flip(restoreCheckpoint(dir, thread, second, undo))
+      const error = yield* Effect.flip(restore(dir, thread, second, undo))
       assert.match(error.message, /not kept/)
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
@@ -126,8 +137,76 @@ describe('checkpoints', () => {
       set('.git/index')
       yield* saveCheckpoint(dir, thread, second)
       write('kept.txt', 'three\n')
-      yield* restoreCheckpoint(dir, thread, second, undo)
+      yield* restore(dir, thread, second, undo)
       assert.strictEqual(read('kept.txt'), 'two\n')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('never replace a file that has grown too big to be kept', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* repo
+      const big = 'x'.repeat(11 * 1024 * 1024)
+      write('dump.csv', 'small')
+      write('data', 'a file')
+      yield* saveCheckpoint(dir, thread, first)
+      write('dump.csv', big)
+      rmSync(join(dir, 'data'))
+      write('data/dump.csv', big)
+      write('kept.txt', 'two\n')
+      assert.deepStrictEqual(yield* previewRestore(dir, thread, first), [{ path: 'kept.txt', kind: 'update' }])
+      yield* restore(dir, thread, first, undo)
+      assert.strictEqual(read('kept.txt'), 'one\n')
+      assert.strictEqual(read('dump.csv')?.length, big.length)
+      assert.strictEqual(read('data/dump.csv')?.length, big.length)
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('leave other repos in the folder alone, with or without a commit', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      write('was/a.txt', 'before')
+      yield* saveCheckpoint(dir, thread, first)
+      write('kept.txt', 'two\n')
+      for (const name of ['empty', 'nested', 'was']) {
+        write(`${name}/a.txt`, 'theirs')
+        git('init', '-q', name)
+      }
+      git('-C', 'nested', 'commit', '-q', '--allow-empty', '-m', 'x')
+      assert.deepStrictEqual(yield* previewRestore(dir, thread, first), [{ path: 'kept.txt', kind: 'update' }])
+      yield* restore(dir, thread, first, undo)
+      for (const name of ['empty', 'nested', 'was']) assert.strictEqual(read(`${name}/a.txt`), 'theirs')
+      assert.strictEqual(read('kept.txt'), 'one\n')
+
+      // Nor what is left of one.
+      rmSync(join(dir, 'nested/.git'), { recursive: true })
+      yield* restore(dir, thread, undo, second)
+      assert.strictEqual(read('nested/a.txt'), 'theirs')
+      assert.strictEqual(read('kept.txt'), 'two\n')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('are only for the worktree they were made in', () =>
+    Effect.gen(function* () {
+      const { dir, git, write } = yield* repo
+      const worktree = join(dir, '../', `${basename(dir)}-feature`)
+      git('worktree', 'add', '-q', worktree)
+      yield* saveCheckpoint(worktree, thread, first)
+      git('worktree', 'remove', worktree)
+      write('mine.txt', 'not committed')
+      assert.match((yield* Effect.flip(previewRestore(dir, thread, first))).message, /another folder/)
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('from before they said which folder they are of still work', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      write('dump.sql', 'big then')
+      const commit = git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'dump.sql').trim()
+      git('update-ref', `refs/hearthside/${thread}/${Buffer.from(first).toString('hex')}`, commit)
+      write('kept.txt', 'two\n')
+      yield* restore(dir, thread, first, undo)
+      assert.strictEqual(read('kept.txt'), 'one\n')
+      assert.strictEqual(read('dump.sql'), 'big then')
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 

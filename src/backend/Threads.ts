@@ -66,7 +66,7 @@ import { missingRules } from './commandRules.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import { forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
-import { handOver, restoredSince } from './handOver.ts'
+import { handOver, missedBefore } from './handOver.ts'
 import { Images } from './Images.ts'
 import { Memory } from './Memory.ts'
 import { answeredItem } from './questions.ts'
@@ -94,6 +94,9 @@ const firstLine = (text: string) => text.trim().split('\n', 1)[0]?.slice(0, 60) 
 
 const QUIT_BEFORE_WORKTREE =
   'The app was quit before the worktree was ready. This chat works in the project folder unless you choose another.'
+
+/** The setting that has the threads with a turn, so that a crash doesn't go unnoticed. */
+const WORKING = 'working'
 
 /** Everything known about a thread that has been opened since launch. */
 interface Live {
@@ -194,6 +197,8 @@ export class Threads extends Context.Service<
     /** Every thread in which something happens, but for text that is streamed. */
     readonly touched: Stream.Stream<ThreadId>
     readonly finished: Stream.Stream<Finished>
+    /** The threads that were working when the app crashed before this launch. */
+    readonly cutOff: ReadonlyArray<ThreadId>
     /** Adds something that no agent did to a thread, or replaces it. */
     readonly putItem: (id: ThreadId, item: Item) => Effect.Effect<void, Rejected>
     /** Adds text to an item that isn't done yet. */
@@ -256,15 +261,36 @@ export class Threads extends Context.Service<
         readonly stopped: Deferred.Deferred<void>
       }>()
 
+      const saveCutOff = Effect.fnUntraced(function* (row: ThreadRow, text: string) {
+        const content = { _tag: 'Notice', text, news: true } as const
+        yield* store.saveItems(row.id, [{ id: ItemId.make(randomUUID()), status: 'failed', content }])
+        yield* store.saveThread({ ...row, unread: Date.now() })
+      })
+      const saveWorking = (ids: ReadonlyArray<ThreadId>) => store.saveSetting(WORKING, JSON.stringify(ids))
+      const noteWorking = Effect.suspend(() =>
+        saveWorking([...live.values()].flatMap(({ row, workingSince }) => (workingSince === null ? [] : [row.id]))),
+      )
+
       // Streamed text is only saved with its finished item, so keep what a quit would cut off.
       yield* Effect.addFinalizer(() =>
-        Effect.forEach(live.values(), ({ row, transcript }) =>
-          store.saveItems(
-            row.id,
-            transcript.items.filter((item) => item.status === 'running'),
-          ),
-        ),
+        Effect.gen(function* () {
+          for (const { row, transcript, workingSince } of live.values()) {
+            yield* store.saveItems(
+              row.id,
+              transcript.items.filter((item) => item.status === 'running'),
+            )
+            if (workingSince !== null) yield* saveCutOff(row, 'The app was quit while the agent was working.')
+          }
+          yield* saveWorking([])
+        }),
       )
+
+      const working: ReadonlyArray<string> = JSON.parse(
+        (yield* store.settings).find(({ key }) => key === WORKING)?.value ?? '[]',
+      )
+      const crashed = (yield* store.threads).filter(({ id }) => working.includes(id))
+      for (const row of crashed) yield* saveCutOff(row, 'The app stopped while the agent was working.')
+      if (working.length > 0) yield* saveWorking([])
 
       // In parallel, or a quit with many sessions would run out of time before it has stopped them all.
       const threadScopes = yield* Scope.fork(scope, 'parallel')
@@ -428,6 +454,8 @@ export class Threads extends Context.Service<
         }
         const { id } = thread.row
         const { startedAt, steering, stopped, workingSince } = thread
+        // It was about this turn: an agent can start the next one by itself.
+        thread.stopped = false
         thread.endedAt = yield* Clock.currentTimeMillis
         const [next] = thread.row.queue
         if (next && (steering > 0 || (failure === null && !stopped))) {
@@ -436,6 +464,7 @@ export class Threads extends Context.Service<
           return yield* beginQueued(thread, next)
         }
         thread.workingSince = null
+        yield* noteWorking
         // Whoever stops a message right after sending it knows.
         const isNews = !(stopped && Date.now() - startedAt < 5_000) && !thread.row.archived && !lookedAt.includes(id)
         const unread = isNews ? Date.now() : thread.row.unread
@@ -627,7 +656,17 @@ export class Threads extends Context.Service<
           const cwd = yield* folderOf({ projectId: row.projectId, threadId: row.id })
           // Before the agent can read it: what changes in between is then told next time, rather than never.
           const { news, seen } = yield* memory.check(cwd, row.memorySeen)
-          const session = yield* connect(thread)
+          const session = yield* connect(thread).pipe(
+            Effect.catchTag('ProviderError', (error) => {
+              if (!error.isLost) return Effect.fail(error)
+              // A new one, which is told what was said.
+              const patch = { providerThreadOf: NOBODY }
+              return saveRow(thread, { ...patch, providerThreadId: null }).pipe(
+                Effect.andThen(patchThread(row.id, patch)),
+                Effect.andThen(connect(thread)),
+              )
+            }),
+          )
           // Stopped for another message, it still goes: the agent has to know what came before that one.
           const isCalledOff = () => thread.stopRequested && thread.steering === 0
           if (isCalledOff()) return yield* endTurn(thread, null)
@@ -648,10 +687,11 @@ export class Threads extends Context.Service<
               Effect.catchCause((cause) => Effect.logWarning('no checkpoint', cause)),
             )
           if (isCalledOff()) return yield* endTurn(thread, null)
-          const restored = history === null ? restoredSince(thread.transcript.items) : null
-          const before = [history, restored, isNew ? null : news].filter((text) => text !== null)
-          const files = added.map((image) => images.pathOf(row.id, image))
+          const missed = history === null && message ? missedBefore(thread.transcript.items, message) : null
+          const before = [history, ...(missed?.texts ?? []), isNew ? null : news].filter((text) => text !== null)
+          const files = [...new Set([...(missed?.images ?? []), ...added])].map((image) => images.pathOf(row.id, image))
           yield* session.sendTurn(text, settings, before, files, thread.row.planning)
+          if (message) yield* putItem(thread, { ...message, status: 'completed' })
           yield* saveRow(thread, { memorySeen: seen })
           if (thread.stopRequested) yield* session.interrupt
           // From here on Stop goes straight to the session, even if `TurnStarted` is still on its way.
@@ -700,9 +740,12 @@ export class Threads extends Context.Service<
         yield* saveRow(thread, patch)
         yield* patchThread(thread.row.id, patch)
         const id = ItemId.make(randomUUID())
+        const isIdle = thread.workingSince === null
         thread.workingSince ??= id
+        if (isIdle) yield* noteWorking
         const content = { _tag: 'UserMessage', text, ...(images.length > 0 && { images }), ...(by && { by }) } as const
-        yield* putItem(thread, { id, status: 'completed', content })
+        // Until the agent has it. One that never gets it is told with the next.
+        yield* putItem(thread, { id, status: 'running', content })
         // The thread goes on now, so nothing has to do that later.
         const untimed = thread.row.queue.filter(({ at }) => at === undefined)
         if (untimed.length < thread.row.queue.length) yield* setQueue(thread, untimed)
@@ -900,14 +943,26 @@ export class Threads extends Context.Service<
               return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
           const before = stateOf(id)
           if (!(yield* claim(id))) return yield* new Rejected({ message: 'This thread is still working.' })
+          thread.stopped = false
+          const waiting = new Set(thread.row.queue.map(({ id }) => id))
           const undo = ItemId.make(randomUUID())
-          yield* restoreCheckpoint(cwd, id, message, undo).pipe(
+          const to = item.content._tag === 'UserMessage' ? firstLine(item.content.text) || NEW_THREAD : null
+          yield* restoreCheckpoint(cwd, id, message, undo, (changes) =>
+            putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } }),
+          ).pipe(
             Effect.provideService(Exec, exec),
-            Effect.flatMap((changes) => {
-              const to = item.content._tag === 'UserMessage' ? firstLine(item.content.text) || NEW_THREAD : null
-              return putItem(thread, { id: undo, status: 'completed', content: { _tag: 'FilesRestored', to, changes } })
-            }),
-            Effect.ensuring(setState(id, before)),
+            Effect.andThen(
+              Effect.suspend(() => {
+                // Sent meanwhile, to a thread that only seemed to work.
+                const sent = thread.row.queue.find((queued) => !waiting.has(queued.id))
+                return sent && !thread.stopped && live.get(id) === thread
+                  ? beginQueued(thread, sent)
+                  : setState(id, before)
+              }),
+            ),
+            Effect.onError(() => setState(id, before)),
+            // Also when the window that asked for it is gone.
+            Effect.uninterruptible,
           )
         }),
 
@@ -919,12 +974,14 @@ export class Threads extends Context.Service<
             ...row,
             id: ThreadId.make(randomUUID()),
             title: `${row.title} · fork`,
+            // As for every new thread.
+            settings: { ...row.settings, speed: null, ultracode: null },
+            permission: row.permission === 'full' ? ('ask' as const) : row.permission,
             // The agent's own conversation can't be cut. It gets the messages as if from another agent.
             providerThreadId: null,
             providerThreadOf: null,
             context: null,
             memorySeen: null,
-            worktree: null,
             queue: [],
             planning: false,
             pinned: false,
@@ -1019,7 +1076,7 @@ export class Threads extends Context.Service<
           }
           yield* Effect.gen(function* () {
             yield* saveRow(thread, patch)
-            yield* patchThread(id, patch)
+            yield* patchThread(id, { ...patch, background: [] })
             const working = isActive(stateOf(id))
             const { scope: running } = thread
             // A message may bring the thread back before the old agent has stopped.
@@ -1158,6 +1215,7 @@ export class Threads extends Context.Service<
         peek: (id) => Effect.sync(() => live.get(id)?.transcript ?? null),
         touched: Stream.fromPubSub(touched),
         finished: Stream.fromPubSub(finished),
+        cutOff: crashed.map(({ id }) => id),
         putItem: (id, item) => Effect.flatMap(open(id), (thread) => putItem(thread, item)),
         appendText: (id, itemId, text) =>
           Effect.flatMap(open(id), (thread) => emit(thread, { _tag: 'ItemDelta', itemId, text })),
@@ -1236,7 +1294,11 @@ export class Threads extends Context.Service<
           const thread = yield* open(id)
           const at = thread.row.queue.findIndex((queued) => queued.id === message)
           if (at < 0) return yield* new Rejected({ message: 'This message has been sent already.' })
-          if (at < thread.steering) thread.steering--
+          if (at < thread.steering) {
+            thread.steering--
+            // The message that is on its way to the agent no longer has to make room.
+            if (thread.steering === 0) thread.stopRequested = false
+          }
           yield* setQueue(thread, thread.row.queue.toSpliced(at, 1))
         }),
 

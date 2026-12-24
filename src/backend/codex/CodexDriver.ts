@@ -58,7 +58,13 @@ export const openSession = Effect.fnUntraced(function* (
   const startThread = (config: ThreadParams['config']) =>
     resume === null
       ? server.request('thread/start', { ...params, config }, ThreadStarted)
-      : server.request('thread/resume', { ...params, config, threadId: resume, excludeTurns: true }, ThreadStarted)
+      : server
+          .request('thread/resume', { ...params, config, threadId: resume, excludeTurns: true }, ThreadStarted)
+          .pipe(
+            Effect.mapError(
+              ({ message }) => new ProviderError({ message, isLost: message.includes('no rollout found') }),
+            ),
+          )
 
   // Codex merges our MCP servers into its own config field by field, and refuses to start when the same name ends up
   // as both a command and a URL. Its own entry wins then.
