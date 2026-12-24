@@ -1,10 +1,10 @@
 import { RegistryContext } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { useContext, useRef } from 'react'
+import { askToReview } from '../shared/asks.ts'
 import type { ProjectId } from '../shared/domain.ts'
 import { useCall } from './call.ts'
 import { chosenPullRequestAtom } from './pullRequestAtoms.ts'
-import { askToReview } from './pullRequests.ts'
 import { draftsAtom, openedAtom, panelAtom, placeOf, wideAtom } from './ui.ts'
 
 /** Opens a chat in a worktree of a pull request, with that next to it and a request for a review that the user can send. */

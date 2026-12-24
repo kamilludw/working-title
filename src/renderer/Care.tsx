@@ -1,0 +1,79 @@
+import { useAtomValue } from '@effect/atom-react'
+import { Effect, Stream } from 'effect'
+import { AsyncResult, Atom } from 'effect/reactivity'
+import type { ProjectId, Thread, ThreadId } from '../shared/domain.ts'
+import type { Care } from '../shared/rpc/care.ts'
+import { Backend } from './backend.ts'
+import { useCall } from './call.ts'
+import { Switch } from './Switch.tsx'
+import { SavedInput } from './WorktreeList.tsx'
+
+const watchedAtom = Backend.runtime
+  .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchCare', undefined)))))
+  .pipe(Atom.keepAlive)
+const NONE: Care = { commands: {}, threads: {} }
+const careAtom = Atom.make((get) => AsyncResult.getOrElse(get(watchedAtom), () => NONE))
+
+/** The command that checks an agent's work in a project. Only the user sets it, never the repo. */
+export const CheckCommand = ({ projectId }: { readonly projectId: ProjectId }) => {
+  const { commands } = useAtomValue(careAtom)
+  const call = useCall()
+  return (
+    <SavedInput
+      label="Check command"
+      placeholder="Runs after turns that change files, such as pnpm test"
+      value={commands[projectId] ?? ''}
+      onSave={async (command) => {
+        await call((client) => client('SetCheckCommand', { projectId, command }))
+      }}
+    />
+  )
+}
+
+/** What goes to a thread's agent by itself. Whatever is on can be seen, and switched off, wherever the panels are. */
+export const CareSwitches = ({ thread: { id: threadId, projectId } }: { readonly thread: Thread }) => {
+  const { commands, threads } = useAtomValue(careAtom)
+  const { fixing, pullRequest } = threads[threadId] ?? { fixing: false, pullRequest: null }
+  const command = commands[projectId]
+  const call = useCall()
+  return (
+    <>
+      {(command !== undefined || fixing) && (
+        <Switch
+          label="Fix until it passes"
+          title={`Sends the agent the output when ${command ?? 'the check'} fails after a turn, at most 3 times in a row`}
+          checked={fixing}
+          disabled={false}
+          onChange={(on) => void call((client) => client('SetFixing', { threadId, on }))}
+        />
+      )}
+      {pullRequest !== null && (
+        <Switch
+          label={`Look after #${pullRequest}`}
+          title="Sends the agent what is new on the pull request, and asks it to commit and push"
+          checked
+          disabled={false}
+          onChange={() => void call((client) => client('LookAfter', { threadId, pullRequest: null }))}
+        />
+      )}
+    </>
+  )
+}
+
+/** Lets the agent of a thread look after the pull request of its branch. */
+export const LookAfter = ({ number, threadId }: { readonly number: number; readonly threadId: ThreadId }) => {
+  const { threads } = useAtomValue(careAtom)
+  const call = useCall()
+  const isOn = threads[threadId]?.pullRequest === number
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-muted">
+      <Switch
+        label="Look after it"
+        checked={isOn}
+        disabled={false}
+        onChange={(on) => void call((client) => client('LookAfter', { threadId, pullRequest: on ? number : null }))}
+      />
+      <span>The agent gets failed checks, review comments and conflicts, and is asked to commit and push.</span>
+    </div>
+  )
+}

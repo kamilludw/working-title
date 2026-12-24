@@ -19,6 +19,8 @@ export interface ExecOptions {
 }
 
 const MAX_OUTPUT = 64 * 1024 * 1024
+/** How long a tool may take to stop when asked, in milliseconds. */
+const GRACE = 3_000
 
 /**
  * Runs the user's own command line tools, as their login shell would find them. Interrupting it stops the tool and
@@ -49,11 +51,15 @@ export class Exec extends Context.Service<
             let stopped = false
             const stop = () => {
               stopped = true
-              try {
-                if (child.pid !== undefined) process.kill(-child.pid)
-              } catch {
-                // It ended by itself.
+              const kill = (signal: NodeJS.Signals) => {
+                try {
+                  if (child.pid !== undefined) process.kill(-child.pid, signal)
+                } catch {
+                  // It ended by itself.
+                }
               }
+              kill('SIGTERM')
+              setTimeout(kill, GRACE, 'SIGKILL').unref()
               // A daemon it left behind may hold on to these.
               child.stdout?.destroy()
               child.stderr?.destroy()

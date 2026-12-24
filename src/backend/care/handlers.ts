@@ -1,0 +1,29 @@
+import { Effect } from 'effect'
+import { isActive } from '../../shared/domain.ts'
+import { CareRpc } from '../../shared/rpc/care.ts'
+import { Threads } from '../Threads.ts'
+import { makeCareStore } from './CareStore.ts'
+import { makeChecks } from './checks.ts'
+import { makePullRequestCare } from './pullRequests.ts'
+
+/** Answers `CareRpc`, and does what is switched on for as long as the app runs, also without a window. */
+export const careHandlers = Effect.gen(function* () {
+  const threads = yield* Threads
+  const store = yield* makeCareStore
+  const checks = yield* makeChecks(store)
+  const lookAfter = yield* makePullRequestCare(store, checks)
+  return CareRpc.of({
+    WatchCare: () => store.changes,
+    SetCheckCommand: Effect.fnUntraced(function* ({ command, projectId }) {
+      yield* threads.findProject(projectId)
+      yield* store.setCommand(projectId, command.trim() || null)
+    }),
+    SetFixing: Effect.fnUntraced(function* ({ on, threadId }) {
+      const { archived, state } = yield* threads.findThread(threadId)
+      yield* store.save(threadId, { fixingSince: on ? Date.now() : null })
+      if (on && !archived && !isActive(state) && !checks.isChecking(threadId)) yield* checks.fix(threadId)
+    }),
+    StopCheck: ({ threadId }) => checks.stop(threadId),
+    LookAfter: ({ pullRequest, threadId }) => lookAfter(threadId, pullRequest),
+  })
+})

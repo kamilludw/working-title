@@ -24,6 +24,7 @@ import {
   type ApprovalId,
   accountLabel,
   type Catalog,
+  type Errand,
   type Failure,
   type Grant,
   type ImageId,
@@ -114,6 +115,15 @@ interface Live {
   startedAt: number
   /** When the last turn ended. */
   endedAt: number
+  /** The message after which it has been working without a pause. Null while it is idle. */
+  workingSince: ItemId | null
+}
+
+/** A thread that has nothing more to do, after turns that nothing cut short. */
+export interface Finished {
+  readonly threadId: ThreadId
+  /** The first message since it was last idle. */
+  readonly since: ItemId
 }
 
 export class Threads extends Context.Service<
@@ -168,8 +178,20 @@ export class Threads extends Context.Service<
     readonly peek: (id: ThreadId) => Effect.Effect<Transcript.Transcript | null>
     /** Every thread in which something happens, but for text that is streamed. */
     readonly touched: Stream.Stream<ThreadId>
-    /** Only while the thread is idle. */
-    readonly sendTurn: (id: ThreadId, text: string, images?: ReadonlyArray<ImageId>) => Effect.Effect<void, Rejected>
+    readonly finished: Stream.Stream<Finished>
+    /** Adds something that no agent did to a thread, or replaces it. */
+    readonly putItem: (id: ThreadId, item: Item) => Effect.Effect<void, Rejected>
+    /** Adds text to an item that isn't done yet. */
+    readonly appendText: (id: ThreadId, item: ItemId, text: string) => Effect.Effect<void, Rejected>
+    /** Says something in an idle thread that the user should hear about wherever they are. */
+    readonly tell: (id: ThreadId, text: string) => Effect.Effect<void, Rejected>
+    /** Only while the thread is idle. `by` when it isn't the user who sends it. */
+    readonly sendTurn: (
+      id: ThreadId,
+      text: string,
+      images?: ReadonlyArray<ImageId>,
+      by?: Errand,
+    ) => Effect.Effect<void, Rejected>
     /** Sends a message when the turn ends, or stops the turn for it. At once when there is none. */
     readonly queueMessage: (id: ThreadId, message: Message, when: 'afterTurn' | 'now') => Effect.Effect<void, Rejected>
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
@@ -202,6 +224,7 @@ export class Threads extends Context.Service<
       const projects = yield* Semaphore.make(1)
       const live = new Map<ThreadId, Live>()
       const touched = yield* PubSub.unbounded<ThreadId>()
+      const finished = yield* PubSub.unbounded<Finished>()
       let lookedAt: ReadonlyArray<ThreadId> = []
       /** Threads whose worktree is still being made. */
       const preparing = new Map<ThreadId, Deferred.Deferred<void, Rejected>>()
@@ -311,6 +334,7 @@ export class Threads extends Context.Service<
           steering: 0,
           startedAt: 0,
           endedAt: 0,
+          workingSince: null,
         }
         live.set(id, thread)
         return thread
@@ -386,7 +410,7 @@ export class Threads extends Context.Service<
           yield* addItem(thread, { _tag: 'Notice', text, ...(obstacle && { obstacle }) }, 'failed')
         }
         const { id } = thread.row
-        const { startedAt, steering, stopped } = thread
+        const { startedAt, steering, stopped, workingSince } = thread
         thread.endedAt = yield* Clock.currentTimeMillis
         const [next] = thread.row.queue
         if (next && (steering > 0 || (failure === null && !stopped))) {
@@ -394,6 +418,7 @@ export class Threads extends Context.Service<
           yield* setState(id, { _tag: 'Starting' })
           return yield* beginQueued(thread, next)
         }
+        thread.workingSince = null
         // Whoever stops a message right after sending it knows.
         const isNews = !(stopped && Date.now() - startedAt < 5_000) && !thread.row.archived && !lookedAt.includes(id)
         const unread = isNews ? Date.now() : thread.row.unread
@@ -402,6 +427,8 @@ export class Threads extends Context.Service<
           unread,
           state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', ...failure },
         })
+        if (failure === null && !stopped && workingSince !== null)
+          yield* PubSub.publish(finished, { threadId: id, since: workingSince })
       })
 
       const refreshRunning = (thread: Live) => {
@@ -611,7 +638,7 @@ export class Threads extends Context.Service<
       })
 
       /** For a thread that is `Starting`. */
-      const beginTurn = Effect.fnUntraced(function* (thread: Live, message: Message) {
+      const beginTurn = Effect.fnUntraced(function* (thread: Live, message: Message, by?: Errand) {
         const { images, text } = message
         thread.stopRequested = thread.stopped = false
         thread.steering = 0
@@ -620,7 +647,10 @@ export class Threads extends Context.Service<
         const patch = { title, archived: false, unread: null }
         yield* saveRow(thread, patch)
         yield* patchThread(thread.row.id, patch)
-        yield* addItem(thread, { _tag: 'UserMessage', text, ...(images.length > 0 && { images }) })
+        const id = ItemId.make(randomUUID())
+        thread.workingSince ??= id
+        const content = { _tag: 'UserMessage', text, ...(images.length > 0 && { images }), ...(by && { by }) } as const
+        yield* putItem(thread, { id, status: 'completed', content })
         // The thread goes on now, so nothing has to do that later.
         const untimed = thread.row.queue.filter(({ at }) => at === undefined)
         if (untimed.length < thread.row.queue.length) yield* setQueue(thread, untimed)
@@ -731,12 +761,13 @@ export class Threads extends Context.Service<
         id: ThreadId,
         text: string,
         images: ReadonlyArray<ImageId> = [],
+        by?: Errand,
       ) {
         const message = { text, images }
         if (isEmpty(message)) return yield* nothingToSend
         const thread = yield* open(id)
         yield* claimTurn(thread)
-        yield* beginTurn(thread, message)
+        yield* beginTurn(thread, message, by)
       })
 
       return Threads.of({
@@ -1037,6 +1068,18 @@ export class Threads extends Context.Service<
         folderOf,
         peek: (id) => Effect.sync(() => live.get(id)?.transcript ?? null),
         touched: Stream.fromPubSub(touched),
+        finished: Stream.fromPubSub(finished),
+        putItem: (id, item) => Effect.flatMap(open(id), (thread) => putItem(thread, item)),
+        appendText: (id, itemId, text) =>
+          Effect.flatMap(open(id), (thread) => emit(thread, { _tag: 'ItemDelta', itemId, text })),
+        tell: Effect.fn('Threads.tell')(function* (id, text) {
+          const thread = yield* open(id)
+          yield* addItem(thread, { _tag: 'Notice', text, news: true })
+          if (thread.row.archived || lookedAt.includes(id)) return
+          const unread = Date.now()
+          yield* saveRow(thread, { unread })
+          yield* patchThread(id, { unread })
+        }),
 
         listModels: Effect.fn('Threads.listModels')(function* (projectId, account) {
           const { path: cwd } = yield* findProject(projectId)

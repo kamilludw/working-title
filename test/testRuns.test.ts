@@ -7,8 +7,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit } from 'effect'
 import { importedRunner, nameFilter, testLine } from '../src/backend/terminal/testRuns.ts'
 import { editorShortcuts, loadLanguage } from '../src/renderer/editor.ts'
-import { failureAsText } from '../src/renderer/terminal/text.ts'
 import { allTests, isTestFile, testAt, testOn } from '../src/renderer/tests/testsIn.ts'
+import { failureAsText } from '../src/shared/failure.ts'
 import type { TestRun } from '../src/shared/rpc/terminal.ts'
 
 const parsed = async (path: string, text: string) => {

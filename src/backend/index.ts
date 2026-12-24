@@ -11,6 +11,7 @@ import { AgentProcesses } from './AgentProcesses.ts'
 import * as Announcements from './Announcements.ts'
 import { attentionHandlers } from './attentionHandlers.ts'
 import { Continuations } from './Continuations.ts'
+import { careHandlers } from './care/handlers.ts'
 import * as ClaudeDriver from './claude/ClaudeDriver.ts'
 import * as CodexDriver from './codex/CodexDriver.ts'
 import { findRuntime } from './codex/localModels.ts'
@@ -85,6 +86,7 @@ const handlers = BackendRpc.toLayer(
       ...(yield* gitHubHandlers),
       ...(yield* terminalHandlers),
       ...(yield* overviewHandlers),
+      ...(yield* careHandlers),
       WatchWorkspace: () => threads.workspace,
       WatchThread: ({ threadId }) => threads.watch(threadId),
       AddProject: ({ path }) => threads.addProject(path),

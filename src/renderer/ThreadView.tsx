@@ -21,6 +21,7 @@ import { GO_ON, obstacleIn, takeOver } from '../shared/limits.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { type Call, transcriptAtom } from './backend.ts'
+import { CareSwitches } from './Care.tsx'
 import { Composer, renameCommand } from './Composer.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
@@ -291,7 +292,7 @@ export const ThreadView = ({
         input={input}
         thread={thread}
         active={active}
-        latest={transcript?.items.findLast(({ content }) => content._tag === 'UserMessage')}
+        latest={items.findLast(({ content }) => content._tag === 'UserMessage' && content.by === undefined)}
         call={call}
         onSend={send}
         // A second agent can't join halfway.
@@ -316,6 +317,9 @@ export const ThreadView = ({
             return done
           }}
         />
+        <span className="order-last flex flex-wrap gap-x-4 empty:hidden">
+          <CareSwitches thread={thread} />
+        </span>
       </AgentPicker>
     </>
   )

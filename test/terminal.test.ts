@@ -22,8 +22,9 @@ import { groupsOf, parseProcesses } from '../src/backend/terminal/processes.ts'
 import { commandLine, justRecipes, makeTargets } from '../src/backend/terminal/projectCommands.ts'
 import { parseListeners } from '../src/backend/terminal/servers.ts'
 import { terminalEnv, terminalHandlers } from '../src/backend/terminal/terminals.ts'
-import { inCodeBlock, pathsIn } from '../src/renderer/terminal/text.ts'
+import { pathsIn } from '../src/renderer/terminal/text.ts'
 import { type Place, ProjectId, ThreadId, type Workspace } from '../src/shared/domain.ts'
+import { inCodeBlock } from '../src/shared/failure.ts'
 import type { ProjectCommand, Server, Terminal, TerminalEvent, TerminalId } from '../src/shared/rpc/terminal.ts'
 
 const SIZE = { cols: 80, rows: 24 }

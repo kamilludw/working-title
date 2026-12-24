@@ -31,4 +31,13 @@ describe('Exec', () => {
       assert.include((yield* Effect.flip(sh('kill -9 $$'))).message, 'SIGKILL')
     }).pipe(Effect.provide(Tools)),
   )
+
+  it.live('ends one that doesn’t want to stop', () =>
+    Effect.gen(function* () {
+      const started = Date.now()
+      const stubborn = sh('trap "" TERM; while :; do sleep 1; done', { timeout: 200 })
+      assert.include((yield* Effect.flip(stubborn)).message, 'took too long')
+      assert.isBelow(Date.now() - started, 9_000)
+    }).pipe(Effect.provide(Tools)),
+  )
 })

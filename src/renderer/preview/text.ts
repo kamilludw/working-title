@@ -1,5 +1,5 @@
+import { inCodeBlock } from '../../shared/failure.ts'
 import type { PickedElement, Problem } from '../../shared/preview.ts'
-import { inCodeBlock } from '../terminal/text.ts'
 
 /** All that comes from the page goes in the block, its address too: a page can say anything. */
 const asData = (what: string, lines: ReadonlyArray<string>) =>

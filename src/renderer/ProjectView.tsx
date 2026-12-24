@@ -4,6 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { type ReactNode, useRef, useState } from 'react'
 import { type Account, accountLabel, type Project, type Thread, UNSET } from '../shared/domain.ts'
 import { catalogsAtom, projectContextAtom } from './backend.ts'
+import { CheckCommand } from './Care.tsx'
 import { IconButton } from './Icon.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
@@ -46,6 +47,7 @@ export const ProjectView = (props: {
     const { model, shown } = resolve(result.value, UNSET)
     return model?.name ?? shown.model ?? ''
   }
+  const isRepo = head?._tag === 'Branch' || head?._tag === 'Detached'
   const list = (names: ReadonlyArray<string>) => (names.length === 0 ? 'None' : names.join(', '))
   const short = (path: string) => (path.startsWith(`${project.path}/`) ? path.slice(project.path.length + 1) : path)
   return (
@@ -110,7 +112,7 @@ export const ProjectView = (props: {
           <Row name="Templates">
             <Templates projectId={project.id} />
           </Row>
-          {(head?._tag === 'Branch' || head?._tag === 'Detached') && (
+          {isRepo && (
             <>
               <Row name="Branches">
                 <BranchPattern projectId={project.id} />
@@ -118,10 +120,15 @@ export const ProjectView = (props: {
               <Row name="Setup">
                 <SetupCommand projectId={project.id} />
               </Row>
-              <Row name="Worktrees">
-                <WorktreeList project={project} threads={threads} />
-              </Row>
             </>
+          )}
+          <Row name="Check">
+            <CheckCommand projectId={project.id} />
+          </Row>
+          {isRepo && (
+            <Row name="Worktrees">
+              <WorktreeList project={project} threads={threads} />
+            </Row>
           )}
           {AsyncResult.isFailure(context) && (
             <p className="py-3 text-bad">{Cause.prettyErrors(context.cause)[0]?.message}</p>

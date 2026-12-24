@@ -1,9 +1,10 @@
 import { memo, type ReactNode, useState } from 'react'
-import type { Item, ItemStatus, ThreadId } from '../shared/domain.ts'
+import { ERRANDS, type Item, type ItemStatus, type ThreadId } from '../shared/domain.ts'
 import { CopyButton } from './CopyButton.tsx'
+import { useCall } from './call.ts'
 import { Diff } from './Diff.tsx'
 import { FileLink, ShortPaths } from './files/FileLink.tsx'
-import { Icon } from './Icon.tsx'
+import { Icon, IconButton } from './Icon.tsx'
 import { MessageActions } from './MessageActions.tsx'
 import { Picture } from './Picture.tsx'
 import { PlanView } from './PlanView.tsx'
@@ -87,6 +88,44 @@ const Said = (props: { readonly item: Item; readonly text: string; readonly chil
   </div>
 )
 
+/** The project's check command after a turn. */
+const CheckView = (props: {
+  readonly item: Item
+  readonly content: Extract<Item['content'], { _tag: 'Check' }>
+  readonly revealed: boolean
+  readonly threadId: ThreadId
+}) => {
+  const { content, item, revealed, threadId } = props
+  const call = useCall()
+  return (
+    <div className="flex items-start gap-2">
+      <div className="min-w-0 flex-1">
+        <Details
+          status={item.status}
+          revealed={revealed}
+          className="px-3 py-2"
+          summary={
+            <>
+              <span className="shrink-0 text-muted">Check</span>
+              <Code repeated>{content.command}</Code>
+              {item.status === 'completed' && <span className="text-good">passed</span>}
+            </>
+          }
+        >
+          <Output>{`$ ${content.command}\n${content.output}`}</Output>
+        </Details>
+      </div>
+      {item.status === 'running' && (
+        <IconButton
+          icon="stop"
+          label="Stop the check"
+          onClick={() => void call((client) => client('StopCheck', { threadId }))}
+        />
+      )}
+    </div>
+  )
+}
+
 const ItemView = ({
   item,
   revealed,
@@ -102,6 +141,17 @@ const ItemView = ({
   const details = { status, revealed, className: 'space-y-3 px-3 py-2' }
   switch (content._tag) {
     case 'UserMessage':
+      if (content.by !== undefined)
+        return (
+          <div className="flex flex-wrap items-start gap-1">
+            <div className="min-w-0 flex-1">
+              <Details revealed={revealed} className="px-3 py-2" summary={<span>{ERRANDS[content.by]}</span>}>
+                <Output>{content.text}</Output>
+              </Details>
+            </div>
+            <MessageActions threadId={threadId} itemId={item.id} message={null} working={working} />
+          </div>
+        )
       return (
         <Said item={item} text={content.text}>
           <div className="flex flex-row-reverse flex-wrap items-center gap-x-1 gap-y-2">
@@ -175,6 +225,8 @@ const ItemView = ({
           <MessageActions threadId={threadId} itemId={item.id} message={null} working={working} />
         </div>
       )
+    case 'Check':
+      return <CheckView item={item} content={content} revealed={revealed} threadId={threadId} />
     case 'Command':
       return (
         <Details {...details} summary={<Code repeated>{content.command}</Code>}>

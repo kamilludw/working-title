@@ -7,6 +7,7 @@ const lettersOf = (text: string) => text.toLowerCase().replace(/[\s*_`~#]+/g, ''
 const textOf = ({ content }: Item): string => {
   switch (content._tag) {
     case 'Command':
+    case 'Check':
       return `${content.command}\n${content.output}`
     case 'Tool':
       return `${content.name}\n${content.input}\n${content.output}`

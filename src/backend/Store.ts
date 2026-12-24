@@ -201,6 +201,13 @@ const MIGRATIONS = {
       conversation TEXT PRIMARY KEY, input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL
     )`
   }),
+  '0017_care': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE projects ADD COLUMN checkCommand TEXT`
+    yield* sql`CREATE TABLE care (
+      threadId TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, fixingSince INTEGER, pullRequest TEXT
+    )`
+  }),
 }
 const NEWEST = Math.max(...Object.keys(MIGRATIONS).map((name) => Number.parseInt(name, 10)))
 

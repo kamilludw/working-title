@@ -1,7 +1,7 @@
+import { inCodeBlock } from '../shared/failure.ts'
 import { fill, type Known, namesIn } from '../shared/placeholders.ts'
 import type { Issue } from '../shared/rpc/start.ts'
 import type { Ticket } from '../shared/ticket.ts'
-import { inCodeBlock } from './terminal/text.ts'
 
 const isAddress = (ref: string) => /^https?:/.test(ref)
 

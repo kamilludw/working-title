@@ -1,6 +1,7 @@
 import { useAtom } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { type KeyboardEvent, type ReactNode, useState } from 'react'
+import { askToAddress, askToFix } from '../shared/asks.ts'
 import type { Place } from '../shared/domain.ts'
 import type {
   Check,
@@ -10,11 +11,12 @@ import type {
   PullRequestAction,
   ReviewThread,
 } from '../shared/pullRequest.ts'
+import { LookAfter } from './Care.tsx'
 import { useCall } from './call.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
 import { replyAtom } from './pullRequestAtoms.ts'
-import { ago, askToAddress, askToFix, duration, textOfHtml } from './pullRequests.ts'
+import { ago, duration, textOfHtml } from './pullRequests.ts'
 import { useReviewInNewChat } from './reviewInNewChat.ts'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-50'
@@ -454,6 +456,7 @@ export const PullRequestView = (props: {
             {note !== null && <span className={mergeability === 'conflicts' ? 'text-bad' : 'text-muted'}>{note}</span>}
           </div>
         )}
+        {isOpen && askAgent && place.threadId !== null && <LookAfter number={number} threadId={place.threadId} />}
       </div>
       <Checks
         checks={pullRequest.checks}

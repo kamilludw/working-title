@@ -4,25 +4,18 @@ import { runInNewContext } from 'node:vm'
 import { assert, describe, it } from '@effect/vitest'
 import { AtomRegistry } from 'effect/reactivity'
 import { editsAtom } from '../src/renderer/pullRequestAtoms.ts'
-import {
-  ago,
-  askToAddress,
-  askToFix,
-  askToReview,
-  backOff,
-  duration,
-  goodFor,
-  textOfHtml,
-  withMore,
-} from '../src/renderer/pullRequests.ts'
+import { ago, duration, textOfHtml, withMore } from '../src/renderer/pullRequests.ts'
 import { placeOf } from '../src/renderer/ui.ts'
+import { askToAddress, askToFix, askToReview } from '../src/shared/asks.ts'
 import type { ProjectId } from '../src/shared/domain.ts'
 import type { Check, PullRequest, PullRequestAnswer, ReviewThread } from '../src/shared/pullRequest.ts'
+import { backOff, goodFor } from '../src/shared/pullRequestPace.ts'
 
 const check: Check = {
   id: '1',
   name: 'CI / unit',
   state: 'running',
+  isFixable: false,
   startedAt: 0,
   completedAt: null,
   url: 'https://github.com/x',

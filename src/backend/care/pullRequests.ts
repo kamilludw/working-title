@@ -1,0 +1,155 @@
+import { randomUUID } from 'node:crypto'
+import { Clock, Effect, FiberMap, Result } from 'effect'
+import { ItemId, type ThreadId } from '../../shared/domain.ts'
+import type { PullRequest } from '../../shared/pullRequest.ts'
+import { backOff, goodFor } from '../../shared/pullRequestPace.ts'
+import { Rejected } from '../../shared/rejected.ts'
+import { Exec } from '../Exec.ts'
+import { makeGitHub } from '../github/handlers.ts'
+import { Threads } from '../Threads.ts'
+import type { CareStore, LookedAfter } from './CareStore.ts'
+import type { Checks } from './checks.ts'
+import { MESSAGES, messageAbout, type News, nextStep, sentTo } from './looking.ts'
+
+/** Further checks that fail are only named: one message has to stay readable. */
+const MAX_LOGS = 3
+
+/** Watches pull requests for their chats, and tells the agents what is new. Never changes anything on GitHub itself. */
+export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore, checks: Checks) {
+  const threads = yield* Threads
+  const exec = yield* Exec
+  const run = Effect.provideService(Exec, exec)
+  const gitHub = makeGitHub()
+  const watching = yield* FiberMap.make<ThreadId>()
+
+  const isFree = Effect.fnUntraced(function* (id: ThreadId) {
+    const { archived, queue, state } = yield* threads.findThread(id)
+    // Queued messages wait for the user, and would go with the next one.
+    return state._tag === 'Idle' && !archived && queue.length === 0 && !checks.isChecking(id)
+  })
+  const untilFree = (id: ThreadId) =>
+    isFree(id).pipe(
+      Effect.tap((free) => (free ? Effect.void : Effect.sleep('2 seconds'))),
+      Effect.repeat({ until: (free) => free }),
+    )
+
+  const readLogs = Effect.fnUntraced(function* (cwd: string, news: News) {
+    const failed = news.checks.flatMap(({ action, id }) => (action ? [{ id, jobId: action.jobId }] : []))
+    const logs = yield* Effect.forEach(failed.slice(0, MAX_LOGS), ({ id, jobId }) =>
+      gitHub.failedLog(cwd, jobId).pipe(
+        run,
+        Effect.map((log): ReadonlyArray<readonly [string, string]> => [[id, log]]),
+        // The agent can look for itself.
+        Effect.orElseSucceed(() => []),
+      ),
+    )
+    return new Map(logs.flat())
+  })
+
+  /** Does what there is to do. Whether to go on looking. */
+  const act = Effect.fnUntraced(function* (id: ThreadId, cwd: string, pullRequest: PullRequest, care: LookedAfter) {
+    const since = care.since ?? 0
+    const sent = sentTo(yield* checks.itemsOf(id), since)
+    const step = nextStep(pullRequest, { seen: care.seen, since, sent, now: yield* Clock.currentTimeMillis })
+    const remember = (...keys: ReadonlyArray<string>) =>
+      store.save(id, { pullRequest: { ...care, seen: [...care.seen, ...keys] } })
+    const switchOff = store.save(id, { pullRequest: { ...care, since: null } })
+    const name = `Pull request #${pullRequest.number}`
+    switch (step._tag) {
+      case 'Wait':
+        return true
+      case 'Ask': {
+        const text = messageAbout(pullRequest, step.news, yield* readLogs(cwd, step.news))
+        yield* Effect.gen(function* () {
+          // Reading the logs took a while.
+          if (!(yield* isFree(id))) return
+          // First, as the app may quit in between.
+          yield* remember(...step.keys)
+          yield* threads
+            .sendTurn(id, text, [], 'pullRequest')
+            .pipe(Effect.onError(() => store.save(id, { pullRequest: care })))
+        }).pipe(Effect.uninterruptible)
+        return true
+      }
+      case 'Good':
+        yield* remember(step.key)
+        yield* threads.tell(id, `${name}: all checks passed and nothing is open.`)
+        return true
+      case 'GiveUp':
+        yield* switchOff
+        yield* threads.tell(id, `${name} is no longer looked after: ${MESSAGES} messages, and it still isn’t done.`)
+        return false
+      case 'Over':
+        yield* switchOff
+        // Quietly: it may well be the user who did that.
+        yield* threads.putItem(id, {
+          id: ItemId.make(randomUUID()),
+          status: 'completed',
+          content: { _tag: 'Notice', text: `${name} was ${step.state}, so it is no longer looked after.` },
+        })
+        return false
+    }
+  })
+
+  const look = Effect.fnUntraced(function* (id: ThreadId) {
+    for (let failures = 0; ; ) {
+      yield* untilFree(id)
+      const { pullRequest: care } = store.of(id)
+      if (!care || care.since === null) return
+      const { projectId } = yield* threads.findThread(id)
+      const read = yield* Effect.gen(function* () {
+        const cwd = yield* threads.folderOf({ projectId, threadId: id })
+        return { cwd, answer: yield* gitHub.read(cwd, care.number).pipe(run) }
+      }).pipe(Effect.result)
+      if (Result.isFailure(read)) {
+        failures++
+        yield* Effect.sleep(backOff(failures, read.failure._tag === 'GitHubError' ? read.failure.reason : null))
+        continue
+      }
+      failures = 0
+      const { answer, cwd } = read.success
+      // The user may have written meanwhile.
+      if (!(yield* isFree(id))) continue
+      if (answer._tag === 'Found') {
+        const goesOn = yield* act(id, cwd, answer.pullRequest, care).pipe(
+          // It was busy after all, and gets it the next time.
+          Effect.catch(() => Effect.succeed(true)),
+        )
+        if (!goesOn) return
+      }
+      yield* Effect.sleep(goodFor(answer))
+    }
+  })
+  const start = (id: ThreadId) =>
+    FiberMap.run(
+      watching,
+      id,
+      look(id).pipe(
+        // The chat was deleted.
+        Effect.catchTag('Rejected', () => Effect.void),
+        Effect.catchCause((cause) => Effect.logError('a pull request is no longer looked after', cause)),
+      ),
+    )
+
+  for (const { threadId } of store.lookedAfter()) yield* start(threadId)
+
+  return Effect.fnUntraced(function* (id: ThreadId, number: number | null) {
+    const { projectId } = yield* threads.findThread(id)
+    const { pullRequest: before } = store.of(id)
+    if (number === null) {
+      yield* FiberMap.remove(watching, id)
+      if (before) yield* store.save(id, { pullRequest: { ...before, since: null } })
+      return
+    }
+    for (const { pullRequest, threadId } of store.lookedAfter()) {
+      if (threadId === id || pullRequest?.number !== number) continue
+      const other = yield* Effect.option(threads.findThread(threadId))
+      if (other._tag === 'Some' && other.value.projectId === projectId)
+        return yield* new Rejected({ message: `“${other.value.title}” looks after this pull request already.` })
+    }
+    const since = yield* Clock.currentTimeMillis
+    const seen = before?.number === number ? before.seen : []
+    yield* store.save(id, { pullRequest: { number, since, seen } })
+    yield* start(id)
+  })
+})
