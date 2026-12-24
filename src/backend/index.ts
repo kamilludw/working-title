@@ -58,6 +58,11 @@ process.on('uncaughtException', (error) => {
   log(`uncaught ${describeError(error)}`)
   process.exit(1)
 })
+// Electron only prints these too, and goes on.
+process.on('unhandledRejection', (error) => {
+  console.error(error)
+  log(`unhandled ${describeError(error)}`)
+})
 
 /** Electron's Node-side port has the web `MessagePort`'s behaviour but an EventEmitter's interface. */
 const toWebPort = (port: MessagePortMain) => {

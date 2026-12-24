@@ -2,6 +2,7 @@ import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
+import { shownProjects } from './chats.ts'
 import { appCommands } from './commands.ts'
 import { best } from './fuzzy.ts'
 import { Icon } from './Icon.tsx'
@@ -28,7 +29,7 @@ export const CommandPalette = (props: {
       icon: <ProviderIcon provider={thread.provider} />,
       run: () => open(thread.id),
     })),
-    ...projects.map(({ id, name, path }) => ({
+    ...shownProjects(projects, threads).map(({ id, name, path }) => ({
       id,
       title: name,
       detail: path,

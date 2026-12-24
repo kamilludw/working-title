@@ -75,6 +75,21 @@ describe('what is logged', () => {
     assert.notInclude(describeError(new Error('outer', { cause: new ProviderError({ message: 'inner' }) })), 'inner')
   })
 
+  it('blanks a name that has an apostrophe before it, in it, or no end', () => {
+    for (const message of ["can't open 'secret.ts'", "open 'Mum's secret.ts'", 'no field "secret\nmore"']) {
+      assert.notMatch(describeError(new Error(message)), /secret/)
+    }
+  })
+
+  it('takes no line of a message for a place in the code', () => {
+    const printed = 'it said:\n    at secret.ts:1\n  at ["secret"]'
+    for (const error of [new Error(printed), new ProviderError({ message: printed })]) {
+      const text = describeError(error)
+      assert.notInclude(text, 'secret')
+      assert.match(text, /\n\s+at .*health\.test/)
+    }
+  })
+
   it.effect('has every line of a cause', () =>
     Effect.gen(function* () {
       const lines: Array<string> = []
