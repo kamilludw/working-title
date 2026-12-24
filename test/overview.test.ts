@@ -15,7 +15,8 @@ import { activityOf } from '../src/backend/overview/activity.ts'
 import { overviewHandlers } from '../src/backend/overview/handlers.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { groupsOf } from '../src/renderer/overview/groups.ts'
+import { limitText, momentOf } from '../src/renderer/amounts.ts'
+import { groupsOf, lineOf } from '../src/renderer/overview/groups.ts'
 import {
   ApprovalId,
   type Item,
@@ -149,6 +150,31 @@ describe('the overview', () => {
         ['Unread', ['read first 8', 'read later 4']],
         ['Earlier', ['old 2', 'older 1', 'new null']],
       ],
+    )
+  })
+  it('says why a chat got no further, and in red only when something went wrong', () => {
+    const lineFor = (state: ThreadState, now = 0, over: Partial<Activity> = {}) =>
+      lineOf({ thread: chat('t', state), activity: { ...activity('t', over)[1] }, since: null }, now)
+    const resetsAt = Date.now()
+    const limit = { _tag: 'Limit', limit: { period: '5 hours', model: null }, resetsAt } as const
+    const limited: ThreadState = { _tag: 'Failed', reason: 'You’ve hit your session limit.', obstacle: limit }
+    assert.deepStrictEqual(lineFor(limited), { line: limitText(limit, false), failed: false })
+    assert.deepStrictEqual(lineFor(limited, 0, { line: 'No', failed: true }).failed, false)
+    assert.deepStrictEqual(lineFor(limited, resetsAt + 60_000).line, limitText(limit, true))
+    const broken: ThreadState = { _tag: 'Failed', reason: 'No network' }
+    assert.deepStrictEqual(lineFor(broken), { line: 'No network', failed: true })
+    assert.deepStrictEqual(lineFor(broken, 0, { line: 'Check failed', failed: true }).line, 'Check failed')
+    assert.deepStrictEqual(lineFor(idle, 0, { line: 'Done.' }), { line: 'Done.', failed: false })
+  })
+  it('says when a plan limit ends, as far as that is known', () => {
+    const resetsAt = Date.now()
+    const limit = { period: 'Week', model: 'Opus' } as const
+    assert.strictEqual(limitText({ limit: null, resetsAt: null }, false), 'Plan limit reached.')
+    assert.strictEqual(limitText({ limit, resetsAt: null }, false), 'Plan limit reached (Week · Opus).')
+    assert.strictEqual(limitText({ limit: null, resetsAt }, false), `Plan limit reached. Resets ${momentOf(resetsAt)}.`)
+    assert.strictEqual(
+      limitText({ limit, resetsAt }, true),
+      `Plan limit reached (Week · Opus). It was reset at ${momentOf(resetsAt)}.`,
     )
   })
   it('leaves out what is empty', () => {

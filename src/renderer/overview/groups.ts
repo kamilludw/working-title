@@ -1,5 +1,7 @@
-import type { Thread, ThreadId } from '../../shared/domain.ts'
+import { PROVIDER_NAMES, type Thread, type ThreadId } from '../../shared/domain.ts'
+import { continuesAt } from '../../shared/limits.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
+import { limitText, progressOf } from '../amounts.ts'
 
 export interface Chat {
   readonly thread: Thread
@@ -10,6 +12,17 @@ export interface Chat {
 export interface Group {
   readonly name: 'Needs you' | 'Working' | 'Unread' | 'Earlier'
   readonly chats: ReadonlyArray<Chat>
+}
+
+/** What a chat's row says, and whether something went wrong. Why it got no further says more than its last step. */
+export const lineOf = ({ activity, thread: { provider, state } }: Chat, now: number) => {
+  const { failed = false, line = '' } = activity ?? {}
+  if (state._tag === 'Running' && state.retry) return { line: progressOf(PROVIDER_NAMES[provider], state), failed }
+  if (state._tag !== 'Failed') return { line, failed }
+  const { obstacle, reason } = state
+  if (obstacle?._tag !== 'Limit') return { line: failed ? line : reason, failed: true }
+  const isOver = obstacle.resetsAt !== null && continuesAt(obstacle.resetsAt) <= now
+  return { line: limitText(obstacle, isOver), failed: false }
 }
 
 const NAMES: ReadonlyArray<Group['name']> = ['Needs you', 'Working', 'Unread', 'Earlier']

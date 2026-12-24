@@ -1,4 +1,4 @@
-import type { ThreadState, TokenUse, UsageLimit } from '../shared/domain.ts'
+import type { Obstacle, ThreadState, TokenUse, UsageLimit } from '../shared/domain.ts'
 
 const DAY = 24 * 3_600_000
 const compact = new Intl.NumberFormat(undefined, { notation: 'compact' })
@@ -47,6 +47,15 @@ export const progressOf = (agent: string, state: ThreadState) => {
 }
 export const limitName = ({ model, period }: Pick<UsageLimit, 'model' | 'period'>) =>
   model === null ? period : `${period} · ${model}`
+
+export const limitText = (
+  { limit, resetsAt }: Pick<Extract<Obstacle, { _tag: 'Limit' }>, 'limit' | 'resetsAt'>,
+  isOver: boolean,
+) =>
+  [
+    `Plan limit reached${limit ? ` (${limitName(limit)})` : ''}.`,
+    ...(resetsAt === null ? [] : [`${isOver ? 'It was reset at' : 'Resets'} ${momentOf(resetsAt)}.`]),
+  ].join(' ')
 
 /** The first round number that is no less. */
 export const roundUp = (count: number) => {

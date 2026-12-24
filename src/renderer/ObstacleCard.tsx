@@ -2,7 +2,7 @@ import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type Account, accountLabel, type Obstacle, type Settings, type Thread, UNSET } from '../shared/domain.ts'
 import { continuesAt, limitReached } from '../shared/limits.ts'
-import { limitName, momentOf } from './amounts.ts'
+import { limitText, momentOf } from './amounts.ts'
 import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
 import { useIsOver } from './useIsOver.ts'
 
@@ -59,10 +59,7 @@ export const ObstacleCard = (props: {
   const isWaiting = thread.queue.some(({ at }) => at !== undefined)
   return (
     <section aria-label="Plan limit" className="space-y-2">
-      <p className="text-muted">
-        Plan limit reached{obstacle.limit && ` (${limitName(obstacle.limit)})`}.
-        {resetsAt !== null && ` ${isOver ? 'It was reset at' : 'Resets'} ${momentOf(resetsAt)}.`}
-      </p>
+      <p className="text-muted">{limitText(obstacle, isOver)}</p>
       <div className="flex flex-wrap gap-2">
         {isOver && !isWaiting && (
           <button type="button" className={BUTTON} onClick={props.onGoOn}>

@@ -12,17 +12,9 @@ import {
   useRef,
   useState,
 } from 'react'
-import {
-  type Approval,
-  type Place,
-  PROVIDER_NAMES,
-  type Project,
-  type Provider,
-  type ThreadId,
-} from '../../shared/domain.ts'
+import type { Approval, Place, Project, Provider, ThreadId } from '../../shared/domain.ts'
 import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
 import { age, dateOf } from '../ages.ts'
-import { progressOf } from '../amounts.ts'
 import { useCall } from '../call.ts'
 import { finishing } from '../chats.ts'
 import { useAppCommands } from '../commands.ts'
@@ -39,7 +31,7 @@ import { TicketLink } from '../TicketLink.tsx'
 import { placeOf, unsentAtom } from '../ui.ts'
 import { useFresh } from '../useFresh.ts'
 import { headAtom, makingAtom } from '../worktrees.ts'
-import type { Group } from './groups.ts'
+import { type Group, lineOf } from './groups.ts'
 import { branchesAtom, branchPullRequestsAtom, diffTotalsAtom, folderOf, markedAtom, overviewAtom } from './state.ts'
 
 /** The time, every half a minute. */
@@ -416,12 +408,6 @@ export const Overview = (props: {
       : [],
   )
 
-  /** Why it got no further says more than its last step. */
-  const lineOf = ({ activity, thread: { provider, state } }: Group['chats'][number]) => {
-    if (state._tag === 'Running' && state.retry) return progressOf(PROVIDER_NAMES[provider], state)
-    return state._tag === 'Failed' && !activity?.failed ? state.reason : (activity?.line ?? '')
-  }
-
   const row = (chat: Group['chats'][number], { name }: Group) => {
     const { activity, since, thread } = chat
     const { id, projectId, state } = thread
@@ -443,8 +429,7 @@ export const Overview = (props: {
           unread={thread.unread !== null}
           working={name === 'Working'}
           state={state._tag}
-          line={lineOf(chat)}
-          failed={state._tag === 'Failed' || (activity?.failed ?? false)}
+          {...lineOf(chat, now)}
           time={since === null ? '' : age(since, now)}
           since={since}
           marked={id === current}
