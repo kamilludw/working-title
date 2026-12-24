@@ -202,6 +202,28 @@ const readTurn = Effect.fnUntraced(function* (
   return { comparison, ...cut(files) } satisfies ChangedGroup
 }, Effect.scoped)
 
+type Status = ReturnType<typeof parseStatus>
+
+/** Where a push takes the branch: to what it follows, to its own name on a server, or nowhere when that is a fork's. */
+export const findTarget = Effect.fnUntraced(function* (root: string, branch: string, upstream: Status['upstream']) {
+  const { stdout: merge } = yield* tryGit(['config', '--get', `branch.${branch}.merge`], { cwd: root })
+  if (merge.startsWith('refs/pull/')) return 'Fork'
+  const own = merge.trim() === `refs/heads/${branch}`
+  const head = yield* tryGit(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: root })
+  const main = ['origin/main', 'origin/master', head.stdout.trim()]
+  // A branch that was made from `origin/main` follows that one until it has its own.
+  return upstream !== null && (own || !main.includes(upstream.from)) ? 'Upstream' : 'OwnName'
+})
+
+/** How many commits a push would bring. Null when there is nowhere to push to, or git would refuse. */
+const countToPush = Effect.fnUntraced(function* (root: string, { branch, commit, gone, upstream }: Status) {
+  if (branch === null || commit === null || gone) return null
+  const count = yield* countUnpushed(root, commit)
+  if (!count) return count
+  const target = yield* findTarget(root, branch, upstream)
+  return target === 'Fork' || (target === 'Upstream' && upstream?.behind) ? null : count
+})
+
 const readOnce = Effect.fnUntraced(function* (
   folder: string,
   base: string | null,
@@ -211,7 +233,7 @@ const readOnce = Effect.fnUntraced(function* (
   if (at === null) return { changes: { _tag: 'NoRepository' } satisfies Changes, settled: true }
   const { prefix, root } = at
   const [status, compared] = yield* Effect.all([readStatus(root), findBase(root, base)], { concurrency: 'unbounded' })
-  const { branch, commit, conflicted, gone, untracked, upstream } = status
+  const { branch, commit, conflicted, untracked, upstream } = status
   const stopped = yield* readStopped(root, status)
 
   const conflicts = new Set(conflicted)
@@ -255,10 +277,7 @@ const readOnce = Effect.fnUntraced(function* (
     commit === null
       ? ['', null]
       : yield* Effect.all(
-          [
-            git(['log', '-1', '--no-show-signature', '--format=%H%n%B'], { cwd: root }),
-            gone ? Effect.succeed(null) : countUnpushed(root, commit),
-          ],
+          [git(['log', '-1', '--no-show-signature', '--format=%H%n%B'], { cwd: root }), countToPush(root, status)],
           { concurrency: 2 },
         )
   const [head = '', ...message] = said.split('\n')

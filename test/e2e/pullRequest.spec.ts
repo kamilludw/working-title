@@ -371,6 +371,10 @@ test('follow what the chat next to it commits and opens', async ({ gitHub, heart
 
 test('go from the last commit to its pull request', async ({ gitHub: _, hearthside }) => {
   const { page } = hearthside
+  // As a branch that was made from it, and main went on meanwhile.
+  hearthside.git('branch', '-q', '--set-upstream-to=origin/main')
+  const theirs = hearthside.git('commit-tree', '-p', 'main', '-m', 'Theirs', 'main^{tree}').trim()
+  hearthside.git('push', '-q', 'origin', `${theirs}:main`)
   await hearthside.panel('Changes')
   const panel = page.getByRole('complementary', { name: 'Changes' })
   await expect(panel.getByText('1 commit not pushed')).toBeVisible()

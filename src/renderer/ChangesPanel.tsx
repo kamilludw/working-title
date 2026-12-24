@@ -853,9 +853,8 @@ const ChangeList = ({
   readonly repository: Repository
   readonly scope: ChangesScope
 }) => {
-  const { base, branch, stopped, unpushed, upstream } = repository
-  // What is on the server only comes first, or git would refuse.
-  const canPush = scope === 'uncommitted' && branch !== null && !stopped && !!unpushed && !upstream?.behind
+  const { base, stopped, unpushed } = repository
+  const canPush = scope === 'uncommitted' && !stopped && !!unpushed
   const conflicts = scope === 'uncommitted' ? repository.conflicts : []
   const groups = listed(repository, scope)
   return (

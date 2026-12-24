@@ -74,7 +74,7 @@ export const Repository = Schema.TaggedStruct('Repository', {
   message: Schema.String,
   /** Null when the branch isn't on a server, or no longer. */
   upstream: Schema.NullOr(Distance),
-  /** How many commits no server has. Null when there is no server, or the branch was deleted there: then it is done. */
+  /** How many commits a push would bring. Null when it can't, or when the branch was deleted there: then it is done. */
   unpushed: Schema.NullOr(Schema.Number),
   /** What the branch is meant for, null when there is nothing like it. */
   base: Schema.NullOr(Distance),
