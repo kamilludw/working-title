@@ -304,3 +304,38 @@ test('see why something failed when the panel fills the window', async ({ gitHub
   await panel.getByRole('button', { name: 'Back to draft' }).click()
   await expect(hearthside.page.getByRole('alert')).toContainText('Protected by a rule')
 })
+
+test('go from a pull request that is behind to updating its branch', async ({ gitHub, hearthside }) => {
+  const { home, page } = hearthside
+  hearthside.git('push', '-qu', 'origin', 'basket')
+  // Somebody else pushes, and nobody fetches.
+  const other = join(home, 'other')
+  execFileSync('git', ['clone', '-qb', 'main', join(home, 'acme', 'shop.git'), other])
+  const as = ['-c', 'user.name=T', '-c', 'user.email=t@e']
+  execFileSync('git', [...as, 'commit', '-q', '--allow-empty', '-m', 'Theirs'], { cwd: other })
+  execFileSync('git', ['push', '-q'], { cwd: other })
+  gitHub.set({
+    pullRequests: [
+      rawPullRequest({ mergeStateStatus: 'BEHIND' }),
+      rawPullRequest({ number: 20, title: 'Prices', headRefName: 'vat', mergeStateStatus: 'BEHIND' }),
+    ],
+    inbox: {
+      toReview: [{ number: 20, title: 'Prices', isDraft: false, author: { login: 'ben' }, commits: checksOf([]) }],
+      mine: [],
+      assigned: [],
+    },
+  })
+  await page.keyboard.press('Meta+Shift+p')
+  await expect(page.getByRole('dialog').getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  const panel = panelOf(hearthside)
+  await expect(panel.getByRole('heading', { name: 'Prices #20' })).toBeVisible()
+  await expect(panel).toContainText('Behind main')
+  // Its branch isn't here.
+  await expect(panel.getByRole('button', { name: 'Update…' })).toBeHidden()
+  await panel.getByRole('button', { name: 'This branch' }).click()
+  await panel.getByRole('button', { name: 'Update…' }).click()
+  const changes = page.getByRole('complementary', { name: 'Changes' })
+  await expect(changes).toContainText('1 behind origin/main')
+  await expect(changes.getByRole('button', { name: 'Update', exact: true })).toBeVisible()
+})

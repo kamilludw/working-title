@@ -1,5 +1,6 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
 import { type KeyboardEvent, type ReactNode, useState } from 'react'
 import { askToAddress, askToFix } from '../shared/asks.ts'
 import type { Place } from '../shared/domain.ts'
@@ -13,6 +14,7 @@ import type {
 } from '../shared/pullRequest.ts'
 import { LookAfter } from './Care.tsx'
 import { useCall } from './call.ts'
+import { changesAtoms, scopeAtom } from './changes.ts'
 import { FinishChat } from './FinishChat.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
@@ -20,7 +22,8 @@ import { replyAtom } from './pullRequestAtoms.ts'
 import { ago, duration, textOfHtml } from './pullRequests.ts'
 import { useReviewInNewChat } from './reviewInNewChat.ts'
 import { TicketLink } from './TicketLink.tsx'
-import { openedThreadAtom } from './ui.ts'
+import { openedThreadAtom, panelAtom } from './ui.ts'
+import { useSlowAction } from './useGit.ts'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-50'
 const HTML = [textOfHtml]
@@ -61,6 +64,32 @@ const mergeNote = ({ autoMerge, base, mergeability, state }: PullRequest) => {
     case 'queued':
       return 'In the merge queue'
   }
+}
+
+/** Fetches what is new in the base, and shows the changes, which then offer to bring that in. */
+const UpdateButton = ({ place, into }: { readonly place: Place; readonly into: string }) => {
+  const changes = useAtomValue(changesAtoms.uncommitted(place))
+  const { busy, run } = useSlowAction(place)
+  const setScope = useAtomSet(scopeAtom)
+  const setPanel = useAtomSet(panelAtom)
+  const repository = AsyncResult.isSuccess(changes) && changes.value._tag === 'Repository' ? changes.value : null
+  // Fetching asks the branch's own remote, and the offer is about the base that this folder has.
+  const remote = repository?.upstream?.from.split('/', 1)[0]
+  if (!remote || repository?.base?.from !== `${remote}/${into}`) return null
+  return (
+    <button
+      type="button"
+      className={BUTTON}
+      disabled={busy}
+      onClick={() => {
+        void run({ _tag: 'Fetch' })
+        setScope('uncommitted')
+        setPanel('changes')
+      }}
+    >
+      Update…
+    </button>
+  )
 }
 
 const Section = (props: {
@@ -463,6 +492,9 @@ export const PullRequestView = (props: {
               Review in a new chat
             </button>
             {note !== null && <span className={mergeability === 'conflicts' ? 'text-bad' : 'text-muted'}>{note}</span>}
+            {props.isOwn && (mergeability === 'behind' || mergeability === 'conflicts') && (
+              <UpdateButton place={place} into={pullRequest.base} />
+            )}
           </div>
         )}
         {state === 'merged' && props.isOwn && thread && <FinishChat className={BUTTON} thread={thread} />}
