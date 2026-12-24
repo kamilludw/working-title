@@ -37,6 +37,10 @@ test('scratch chats belong to no project', async ({ hearthside }) => {
   const { page } = hearthside
   await expect(hearthside.sidebar()).not.toContainText('Scratch')
   await command(hearthside, 'New scratch chat')
+  // Until then the box is that of the chat before.
+  await expect(
+    hearthside.sidebar().getByRole('region', { name: 'Scratch' }).locator('[aria-current=true]'),
+  ).toBeVisible()
   await hearthside.send('what is a monad')
   await expect(hearthside.transcript()).toContainText('Echo: what is a monad')
   await expect(hearthside.sidebar()).toContainText('Scratch')
@@ -56,6 +60,14 @@ test('scratch chats belong to no project', async ({ hearthside }) => {
 
   await hearthside.restart()
   await expect(hearthside.sidebar()).toContainText('Scratch')
+
+  // Without a chat there is nothing to go to.
+  const again = hearthside.page
+  await again.getByRole('button', { name: 'Delete what is a monad' }).click()
+  await expect(hearthside.sidebar()).not.toContainText('Scratch')
+  await again.keyboard.press('Meta+k')
+  await again.getByRole('combobox', { name: 'Commands and chats' }).fill('scratch')
+  await expect(again.getByRole('option')).toHaveText(['New scratch chat'])
 })
 
 test('ask from any app', async ({ hearthside }) => {

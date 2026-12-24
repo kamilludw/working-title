@@ -7,8 +7,8 @@ const FRAMES = 8
 const LONGEST = 300
 
 const withoutHome = (text: string) => text.replaceAll(homedir(), '~')
-/** Errors put names and values between quotes. */
-const withoutQuotes = (text: string) => text.replace(/"[^"]*"|'[^']*'|`[^`]*`|“[^”]*”/g, '…')
+/** Errors put names and values between quotes. To the end, as a name can have a quote in it. An apostrophe is none. */
+const withoutQuotes = (text: string) => text.replace(/(?<!\w)["'`“].*/, '…')
 /** Tokens by how they begin, what follows a `Bearer`, and addresses of people. */
 const SECRETS = /\b(sk-|gh[a-z]_|github_pat_|xox[a-z]-|eyJ)\S+|\bBearer\s+\S+|\S+@\S+/gi
 const scrub = (text: string) =>
@@ -22,7 +22,10 @@ export const describeError = (error: unknown): string => {
   const { _tag } = error as { readonly _tag?: unknown }
   const name = typeof _tag === 'string' ? _tag : error.name
   const message = PRIVATE.has(name) || PRIVATE.has(error.name) ? '' : scrub(error.message)
-  const frames = (error.stack ?? '')
+  // The stack starts with the message, which can have lines that look like places too.
+  const stack = error.stack ?? ''
+  const start = stack.indexOf(error.message)
+  const frames = (start < 0 ? '' : stack.slice(start + error.message.length))
     .split('\n')
     .filter((line) => /^\s+at /.test(line))
     .slice(0, FRAMES)
