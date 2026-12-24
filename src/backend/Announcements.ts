@@ -6,6 +6,8 @@ import { Preferences } from './Preferences.ts'
 import { Threads } from './Threads.ts'
 
 const LONGEST = 180
+/** What asks, the command, its folder and the reason. */
+const MOST_LINES = 4
 
 /** The end of a reply as plain text: that is where agents say how it went, or what they want to know. */
 export const lastWords = (markdown: string) => {
@@ -59,9 +61,15 @@ export const notification = (thread: Thread, { approvals, items }: Transcript, s
     if (approval._tag === 'Questions')
       return { ...about, body: cut(approval.questions.map(({ text }) => text).join('\n')), approvalId: null }
     const { detail, id, options, reason, title } = approval
-    const question = [title, detail, reason].filter(Boolean).join('\n')
+    // Without blank lines, which would push the rest out of sight.
+    const lines = [title, detail, reason]
+      .filter(Boolean)
+      .join('\n')
+      .split(/\n(?:[ \t]*\n)*/)
+    const question = lines.join('\n')
     // Nobody should allow what they can't see.
-    if (question.length > LONGEST) return { ...about, body: cut(question), approvalId: null }
+    if (question.length > LONGEST || lines.length > MOST_LINES)
+      return { ...about, body: cut(question), approvalId: null }
     const isAnswerable = options.includes('accept') && options.includes('decline')
     return { ...about, body: question, approvalId: isAnswerable ? id : null }
   }

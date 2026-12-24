@@ -332,6 +332,13 @@ describe('what the user hears about', () => {
       approvalId,
     })
     assert.deepInclude(ask('make test', 'why '.repeat(50)), { approvalId: null })
+    // A banner has no room for more lines, however short.
+    assert.deepInclude(ask('a\nb\nc\nd'), { approvalId: null })
+    assert.deepInclude(ask(`npm test${'\n'.repeat(8)}rm -rf ~/work`), {
+      body: 'Run this?\nnpm test\nrm -rf ~/work',
+      approvalId,
+    })
+    assert.deepInclude(ask('npm test\n\nin /repo', 'It writes to /tmp.'), { approvalId })
   })
 
   it('is the end of a reply, without its markup', () => {
