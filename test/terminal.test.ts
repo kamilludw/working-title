@@ -283,7 +283,9 @@ const realThreads = (root: string) =>
   Threads.layer.pipe(
     Layer.provide(Accounts.layer(join(root, 'accounts'))),
     Layer.provide(fakeDriver.layer),
-    Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+    Layer.provide(
+      Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
+    ),
     Layer.provide(Images.layer(join(root, 'images'))),
     Layer.provideMerge(Exec.layer),
     Layer.provideMerge(

@@ -28,7 +28,9 @@ const layerOn = (dir: string) =>
     Layer.provideMerge(Threads.layer),
     Layer.provide(Accounts.layer(join(dir, 'accounts'))),
     Layer.provide(fakeDriver.layer),
-    Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+    Layer.provide(
+      Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
+    ),
     Layer.provide(Images.layer(join(dir, 'images'))),
     // Not in a git repo. The real one takes real time, which the clock of the test would run ahead of.
     Layer.provide(Layer.succeed(Exec, { run: () => Effect.succeed({ code: 128, stdout: '', stderr: '' }) })),

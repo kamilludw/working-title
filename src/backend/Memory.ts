@@ -1,6 +1,8 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context, Effect, Layer } from 'effect'
+import type { Rejected } from '../shared/rejected.ts'
+import { moveMemory } from './context/claudeMemory.ts'
 import { ProviderError } from './Driver.ts'
 import { clipIndex, findMemory } from './SharedContext.ts'
 
@@ -38,11 +40,14 @@ export class Memory extends Context.Service<
       cwd: string,
       seen: Readonly<Record<string, number>> | null,
     ) => Effect.Effect<{ readonly seen: Readonly<Record<string, number>>; readonly news: string | null }, ProviderError>
+    /** Brings the memory along when a project's folder is somewhere else now, or has another name. */
+    readonly move: (from: string, to: string) => Effect.Effect<void, Rejected>
   }
 >()('hearthside/backend/Memory') {
   static readonly layer = Layer.succeed(
     Memory,
     Memory.of({
+      move: moveMemory,
       check: Effect.fn('Memory.check')(function* (cwd, seen) {
         const dir = yield* findMemory(cwd)
         return yield* Effect.tryPromise({

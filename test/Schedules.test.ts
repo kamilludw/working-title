@@ -49,7 +49,9 @@ describe('Schedules', () => {
       Layer.provideMerge(Threads.layer),
       Layer.provide(Accounts.layer(join(dir, 'accounts'))),
       Layer.provide(fakeDriver.layer),
-      Layer.provide(Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }) })),
+      Layer.provide(
+        Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
+      ),
       Layer.provide(Images.layer(join(dir, 'images'))),
       Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
       Layer.provide(Store.layer(join(dir, 'data.db'))),

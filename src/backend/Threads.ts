@@ -112,6 +112,14 @@ const folderAt = (input: string) =>
     },
     catch: () => new Rejected({ message: `${input} is not a folder.` }),
   })
+/** The path as it is now when only its capitals changed, or else as it was. */
+const respelled = (path: string) =>
+  Effect.promise(() =>
+    realpath(path).then(
+      (now) => (now.toLowerCase() === path.toLowerCase() ? now : path),
+      () => path,
+    ),
+  )
 /** After this long without a turn an agent is stopped. It takes some 250 MB, and seconds to come back. */
 const IDLE = 30 * 60_000
 
@@ -200,14 +208,10 @@ export class Threads extends Context.Service<
     /** Only in the app: the folder keeps its own name. */
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void, Rejected>
     /**
-     * For a project whose folder is gone: where that is now. Moves no files. `first` gets both paths once it is sure
-     * to work. Its threads start new conversations with a hand-over, but for those in a worktree.
+     * For a project whose folder is gone: where that is now. Moves no files but brings the memory along. Its threads
+     * start new conversations with a hand-over, but for those in a worktree.
      */
-    readonly moveProject: (
-      id: ProjectId,
-      path: string,
-      first: (from: string, to: string) => Effect.Effect<unknown, Rejected>,
-    ) => Effect.Effect<void, Rejected>
+    readonly moveProject: (id: ProjectId, path: string) => Effect.Effect<void, Rejected>
     /** Agents have to ask again for these commands. */
     readonly disallow: (id: ProjectId, rule: string) => Effect.Effect<void, Rejected>
     /** With its threads. Never touches the files in the folder. */
@@ -343,6 +347,7 @@ export class Threads extends Context.Service<
       const opening = yield* Semaphore.make(1)
       /** So that nothing is added to a project, or its folder again, while it is being deleted. */
       const projects = yield* Semaphore.make(1)
+      const respelling = yield* Semaphore.make(1)
       const live = new Map<ThreadId, Live>()
       const touched = yield* PubSub.unbounded<ThreadId>()
       const finished = yield* PubSub.unbounded<Finished>()
@@ -456,6 +461,22 @@ export class Threads extends Context.Service<
           return thread ? Effect.succeed(thread) : gone
         })
 
+      /** A Mac finds a folder whatever its capitals, but the memory goes by its real name. */
+      const respell = Effect.fnUntraced(
+        function* (id: ProjectId) {
+          const { path: from } = yield* findProject(id)
+          const path = yield* respelled(from)
+          if (path === from) return
+          yield* memory.move(from, path)
+          yield* store.respellProject(id, path)
+          yield* SubscriptionRef.update(workspace, (w) => ({
+            ...w,
+            projects: w.projects.map((project) => (project.id === id ? { ...project, path } : project)),
+          }))
+        },
+        respelling.withPermit,
+        Effect.uninterruptible,
+      )
       const projectFolder = Effect.fnUntraced(function* (id: ProjectId) {
         const { path } = yield* findProject(id)
         if (yield* isFolder(path)) return path
@@ -464,6 +485,9 @@ export class Threads extends Context.Service<
         })
       })
       const folderOf = Effect.fnUntraced(function* ({ projectId, threadId }: Place) {
+        const { path } = yield* findProject(projectId)
+        // Its worktrees too have the memory of the repo.
+        if ((yield* respelled(path)) !== path) yield* respell(projectId)
         if (threadId === null) return yield* projectFolder(projectId)
         const thread = yield* findThread(threadId)
         if (thread.projectId !== projectId) return yield* gone
@@ -1353,7 +1377,7 @@ export class Threads extends Context.Service<
         }, projects.withPermit),
 
         moveProject: Effect.fn('Threads.moveProject')(
-          function* (id, input, first) {
+          function* (id, input) {
             if (id === SCRATCH) return yield* builtIn
             const { path: from } = yield* findProject(id)
             if (yield* isFolder(from))
@@ -1366,7 +1390,7 @@ export class Threads extends Context.Service<
               thread.projectId !== id || thread.worktree !== null
             if (threads.some((thread) => !stays(thread) && isActive(thread.state)))
               return yield* new Rejected({ message: 'A chat is still working in this project.' })
-            yield* first(from, path)
+            yield* memory.move(from, path)
             yield* store.moveProject(id, path)
             for (const thread of live.values()) {
               if (stays(thread.row)) continue

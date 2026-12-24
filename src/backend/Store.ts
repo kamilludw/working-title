@@ -339,6 +339,8 @@ export class Store extends Context.Service<
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void>
     /** The agents' conversations in its folder stay behind. */
     readonly moveProject: (id: ProjectId, path: string) => Effect.Effect<void>
+    /** For the same folder under another name: its threads keep their conversations. */
+    readonly respellProject: (id: ProjectId, path: string) => Effect.Effect<void>
     /** The command that prepares every new worktree of a project. */
     readonly setup: (id: ProjectId) => Effect.Effect<string | null>
     readonly setSetup: (id: ProjectId, command: string | null) => Effect.Effect<void>
@@ -475,6 +477,8 @@ export class Store extends Context.Service<
             Effect.asVoid,
             Effect.orDie,
           ),
+        respellProject: (id, path) =>
+          sql`UPDATE projects SET path = ${path} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         setup: (id) =>
           sql<{ setup: string | null }>`SELECT setup FROM projects WHERE id = ${id}`.pipe(
             Effect.map(([row]) => row?.setup ?? null),

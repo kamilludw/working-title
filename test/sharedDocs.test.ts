@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { bringNotes, claudeMemoryDir, missingClaudeNotes, moveMemory } from '../src/backend/context/claudeMemory.ts'
@@ -168,6 +168,20 @@ describe('shared docs', () => {
       // Somebody threw it away.
       rmSync(memory, { recursive: true })
       assert.strictEqual(yield* findMemory(shop), memory)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('stay when only the capitals of the folder change', () =>
+    Effect.gen(function* () {
+      const { dir, write } = yield* home
+      const [old, now] = [join(dir, 'Shop'), join(dir, 'shop')]
+      write('Shop/.git/HEAD', 'ref: refs/heads/main')
+      write(`.agents/memory/${memoryKey(old)}/tea.md`, 'tea')
+      renameSync(old, now)
+      yield* moveMemory(old, now)
+      const memory = yield* findMemory(now)
+      assert.strictEqual(basename(memory), memoryKey(now))
+      assert.deepStrictEqual(readdirSync(memory), ['tea.md'])
     }).pipe(Effect.scoped),
   )
 

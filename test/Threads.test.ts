@@ -73,7 +73,7 @@ const setup = Effect.gen(function* () {
   const permissions: Array<Permission> = []
   const granted: Array<ReadonlyArray<Grant>> = []
   /** When the only file of the shared memory last changed. */
-  const memory = { changed: 0 }
+  const memory = { changed: 0, stuck: false, moved: [] as Array<ReadonlyArray<string>> }
   /** What the provider calls the conversation, and how long it takes to close. */
   /** Whether the agent left something running. */
   const leftRunning = { is: false }
@@ -175,6 +175,12 @@ const setup = Effect.gen(function* () {
                   seen: { a: memory.changed },
                   news: seen?.a === memory.changed ? null : `news ${memory.changed}`,
                 })),
+              move: (...paths) =>
+                Effect.suspend(() => {
+                  if (memory.stuck) return new Rejected({ message: 'disk full' })
+                  memory.moved.push(paths)
+                  return Effect.void
+                }),
             }),
           ),
           Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
@@ -2161,7 +2167,7 @@ describe('Accounts', () => {
 
   it.live('says that a project’s folder is gone, and goes on where it is now', () =>
     Effect.gen(function* () {
-      const { calls, dir, emit, launch, ready } = yield* setup
+      const { calls, dir, emit, launch, memory, ready } = yield* setup
       yield* Deferred.succeed(ready, undefined)
       const { quit, threads } = yield* launch
       const [shop, moved, other, tree] = ['shop', 'moved', 'other', 'tree'].map((name) => join(realpathSync(dir), name))
@@ -2182,9 +2188,7 @@ describe('Accounts', () => {
       const { id: inTree } = yield* threads.createThread(projectId, { worktree: { path: tree, base: null } })
       yield* talk(inTree)
 
-      const followed: Array<ReadonlyArray<string>> = []
-      const move = (path: string) =>
-        threads.moveProject(projectId, path, (...paths) => Effect.sync(() => followed.push(paths)))
+      const move = (path: string) => threads.moveProject(projectId, path)
       assert.include((yield* Effect.flip(move(other))).message, 'still there')
       renameSync(shop, moved)
       const count = calls.length
@@ -2194,9 +2198,9 @@ describe('Accounts', () => {
       assert.strictEqual(yield* threads.folderOf({ projectId, threadId: inTree }), tree)
       assert.include((yield* Effect.flip(move(other))).message, 'other')
       assert.include((yield* Effect.flip(move(shop))).message, 'is not a folder')
-      assert.deepStrictEqual(followed, [])
+      assert.deepStrictEqual(memory.moved, [])
       yield* move(moved)
-      assert.deepStrictEqual(followed, [[shop, moved]])
+      assert.deepStrictEqual(memory.moved, [[shop, moved]])
       assert.strictEqual((yield* threads.findThread(inTree)).providerThreadOf, CODEX)
       yield* quit
 
@@ -2206,6 +2210,46 @@ describe('Accounts', () => {
       yield* stateIs(again, id, 'Running')
       assert.strictEqual(calls.at(-2), 'start null')
       assert.include(calls.at(-1), '<earlier_conversation>')
+    }),
+  )
+
+  it.live('brings the memory along when only the capitals of a project’s folder changed', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, memory, ready } = yield* setup
+      const [old, now, tree] = ['Shop', 'shop', 'tree'].map((name) => join(realpathSync(dir), name))
+      if (!old || !now || !tree) return
+      mkdirSync(old)
+      // Only on a disk that ignores them, as a Mac's does.
+      if (!existsSync(now)) return
+      mkdirSync(tree)
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const id = yield* newThread(threads, old)
+      const { id: projectId } = yield* threads.addProject(old)
+      const { id: inTree } = yield* threads.createThread(projectId, { worktree: { path: tree, base: null } })
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      renameSync(old, now)
+      // The worktree has its memory from the same repo. Not without it, or the agent would hear that all was deleted.
+      memory.stuck = true
+      assert.include((yield* Effect.flip(threads.sendTurn(inTree, 'b'))).message, 'disk full')
+      memory.stuck = false
+      const places = [id, inTree].map((threadId) => threads.folderOf({ projectId, threadId }))
+      assert.deepStrictEqual(yield* Effect.all(places, { concurrency: 2 }), [now, tree])
+      assert.deepStrictEqual(memory.moved, [[old, now]])
+      assert.strictEqual((yield* threads.addProject(now)).id, projectId)
+      yield* quit
+
+      const again = (yield* launch).threads
+      assert.strictEqual((yield* again.findProject(projectId)).path, now)
+      yield* again.sendTurn(id, 'c')
+      yield* stateIs(again, id, 'Running')
+      // It goes on with its conversation.
+      assert.notStrictEqual(calls.at(-2), 'start null')
+      assert.strictEqual(memory.moved.length, 1)
     }),
   )
 
