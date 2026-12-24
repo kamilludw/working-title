@@ -45,8 +45,6 @@ import { goAlong, type Stop, type Trail, visit } from './trail.ts'
 import { UsageRefresh } from './Usage.tsx'
 import {
   answeringAtom,
-  draftAtom,
-  draftImagesAtom,
   groupsAtom,
   openedAtom,
   openedProjectAtom,
@@ -59,6 +57,7 @@ import {
   targetAtom,
   terminalAtom,
   terminalTallAtom,
+  unsentAtom,
   wideAtom,
 } from './ui.ts'
 import { useLooking } from './useLooking.ts'
@@ -179,8 +178,7 @@ export const App = () => {
         thread.worktree === null &&
         !registry.get(makingsAtom)?.some(({ threadId }) => threadId === thread.id) &&
         !AsyncResult.getOrElse(followUps, () => []).some(({ threadId }) => threadId === thread.id) &&
-        registry.get(draftAtom(thread.id)).trim() === '' &&
-        registry.get(draftImagesAtom(thread.id)).length === 0,
+        registry.get(unsentAtom(thread.id)) === null,
     )
   /** Null for one without a project. */
   const createThread = async (projectId: ProjectId | null) => {

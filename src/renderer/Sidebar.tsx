@@ -20,7 +20,7 @@ import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
 import { UsageList } from './Usage.tsx'
-import { closedProjectsAtom, filterAtom, groupsAtom, openArchivesAtom } from './ui.ts'
+import { closedProjectsAtom, filterAtom, groupsAtom, openArchivesAtom, unsentAtom } from './ui.ts'
 import { headAtom } from './worktrees.ts'
 
 interface Status {
@@ -35,6 +35,7 @@ const STATUS: Record<ThreadState['_tag'], Status | null> = {
   Failed: { label: 'Failed', className: 'bg-bad' },
 }
 const UNREAD: Status = { label: 'Unread', className: 'bg-text' }
+const UNSENT: Status = { label: 'Unsent message', className: 'border border-muted' }
 const LIMITED: Status = { label: 'Plan limit reached', className: 'bg-warn' }
 const statusOf = ({ archived, queue: [next], state, unread }: Thread): Status | null => {
   if (!archived && next?.at !== undefined && next.at > Date.now())
@@ -55,6 +56,12 @@ const StatusDot = ({ status }: { readonly status: Status | null }) => (
     <span className="sr-only">{status?.label}</span>
   </span>
 )
+
+/** Apart from its row, which then stays as it is while the user types. */
+const ThreadDot = ({ selected, thread }: { readonly thread: Thread; readonly selected: boolean }) => {
+  const unsent = useAtomValue(unsentAtom(thread.id))
+  return <StatusDot status={statusOf(thread) ?? (unsent === null || selected ? null : UNSENT)} />
+}
 
 const DeleteButton = (props: { readonly name: string; readonly onClick: (event: MouseEvent<HTMLElement>) => void }) => (
   <IconButton
@@ -168,7 +175,7 @@ const ThreadRow = (props: {
         >
           <ProviderIcon provider={thread.provider} />
           <Title thread={thread} />
-          <StatusDot status={statusOf(thread)} />
+          <ThreadDot thread={thread} selected={props.selected} />
         </button>
         {renaming && (
           <div className="absolute inset-0 flex items-center gap-2 pl-2">

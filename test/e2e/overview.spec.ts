@@ -55,6 +55,38 @@ test('see what every chat does, and answer it there', async ({ hearthside }) => 
   await expect(chat(hearthside, 'one')).toContainText('1 file+2−0')
 })
 
+test('see which chats have a message that was never sent', async ({ hearthside }) => {
+  const { page: window } = hearthside
+  const box = window.getByLabel('Message', { exact: true })
+  const row = (title: string) => hearthside.sidebar().getByRole('button', { name: `Claude ${title}` })
+  for (const title of ['one', 'approve two']) {
+    if (title !== 'one') await hearthside.newThread()
+    await hearthside.send(title)
+    await expect(heading(hearthside, title)).toBeVisible()
+  }
+  await expect(row('approve two')).toContainText('Needs you')
+  await box.fill('not yet')
+  await row('one').click()
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  await box.fill('\nAnd then\nthis')
+  // Not in the chat that is open: there it is in sight.
+  await expect(row('one')).not.toContainText('Unsent message')
+  await show(hearthside)
+  await expect(row('one')).toContainText('Unsent message')
+  await expect(group(hearthside, 'Earlier')).toContainText('Unsent: And then')
+  await expect(group(hearthside, 'Earlier')).not.toContainText('Echo: one')
+  // Whatever else there is to say goes first.
+  await expect(row('approve two')).toContainText('Needs you')
+  await expect(group(hearthside, 'Needs you')).not.toContainText('Unsent')
+
+  await open(hearthside, 'one').click()
+  await box.press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: And then')
+  await show(hearthside)
+  await expect(chat(hearthside, 'one')).toContainText('Echo: And then')
+  await expect(hearthside.sidebar()).not.toContainText('Unsent message')
+})
+
 test('questions with the same id in two chats have their own answers', async ({ hearthside }) => {
   await hearthside.send('ask one')
   await expect(heading(hearthside, 'ask one')).toBeVisible()

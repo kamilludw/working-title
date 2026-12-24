@@ -37,6 +37,13 @@ export const draftAtom = Atom.family((threadId: ThreadId) => saved(`draft-${thre
 const NO_IMAGES: ReadonlyArray<ImageId> = []
 /** The images that go with it. */
 export const draftImagesAtom = Atom.family((threadId: ThreadId) => saved(`draft-images-${threadId}`, NO_IMAGES))
+/** The first line of a draft, or what else is in it. Null without one. */
+export const unsentAtom = Atom.family((threadId: ThreadId) =>
+  Atom.make((get) => {
+    const [line = ''] = get(draftAtom(threadId)).trim().split('\n')
+    return line || (get(draftImagesAtom(threadId)).length > 0 ? 'images' : null)
+  }),
+)
 /** Sets the draft of any thread. */
 export const draftsAtom = Atom.writable(
   () => null,

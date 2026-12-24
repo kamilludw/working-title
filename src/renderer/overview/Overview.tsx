@@ -36,7 +36,7 @@ import { chosenPullRequestAtom } from '../pullRequestAtoms.ts'
 import { allGoodFor } from '../pullRequests.ts'
 import { ApprovalView } from '../ThreadView.tsx'
 import { TicketLink } from '../TicketLink.tsx'
-import { placeOf } from '../ui.ts'
+import { placeOf, unsentAtom } from '../ui.ts'
 import { useFresh } from '../useFresh.ts'
 import { headAtom, makingAtom } from '../worktrees.ts'
 import type { Group } from './groups.ts'
@@ -168,7 +168,9 @@ const Row = memo(
     const making = useAtomValue(makingAtom(id))
     const branch = making?.branch ?? (head?._tag === 'Branch' ? head.name : null)
     const pullRequest = props.pullRequests.find((it) => it.branch === branch && it.projectId === place.projectId)
-    const line = making ? `${making.step}…` : props.line
+    const unsent = useAtomValue(unsentAtom(id))
+    const isQuiet = props.state === 'Idle' && !props.unread && !props.failed
+    const line = making ? `${making.step}…` : unsent !== null && isQuiet ? `Unsent: ${unsent}` : props.line
     // One stop for Tab per page, not three for each chat.
     const tabIndex = props.marked ? 0 : -1
     const finishing = pullRequest?.state === 'merged' && !making ? props.finishing : null
