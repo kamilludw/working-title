@@ -343,3 +343,28 @@ test('a chat says which project it is in, also in a small window', async ({ hear
   await project.click()
   await expect(page.getByRole('heading', { level: 1, name: 'shop' })).toBeVisible()
 })
+
+test('the header fits next to the sidebar, with a long project name and a ticket', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const main = page.getByRole('main')
+  const rename = async (name: string) => {
+    await main.getByRole('button', { name: 'Rename' }).click()
+    await main.locator('header').getByRole('textbox').fill(name)
+    await page.keyboard.press('Enter')
+  }
+  await rename('ADPLAT-7 A title that is much longer than there is room for')
+  await page.getByRole('button', { name: 'Open the project shop' }).click()
+  const address = page.getByLabel('Ticket address')
+  await address.fill('https://example.atlassian.net/browse/{{TICKET}}')
+  await address.press('Enter')
+  await rename('customer-statements-and-invoices')
+  await hearthside.sidebar().getByText('ADPLAT-7').first().click()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 500))
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(640)
+  await expect(hearthside.sidebar()).toBeVisible()
+  await expect(main.locator('header').getByRole('link', { name: 'ADPLAT-7' })).toBeVisible()
+  const project = page.getByRole('button', { name: 'Open the project customer-statements-and-invoices' })
+  for (const it of [page.getByRole('heading', { level: 1 }), project])
+    expect((await it.boundingBox())?.width).toBeGreaterThan(30)
+  await expect(page.getByRole('toolbar', { name: 'Panels' }).getByRole('button').last()).toBeInViewport({ ratio: 1 })
+})

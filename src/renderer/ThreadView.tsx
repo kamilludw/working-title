@@ -314,14 +314,14 @@ export const ThreadView = ({
           <RenameInput name={thread.title} focusAfter={input} onDone={rename} />
         ) : (
           <>
-            <h1 className="truncate font-semibold">{thread.title}</h1>
+            <h1 className="min-w-8 shrink-[99] truncate font-semibold">{thread.title}</h1>
             <IconButton icon="pencil" label="Rename" onClick={() => setRenaming(true)} />
             {project && (
               <button
                 type="button"
                 aria-label={`Open the project ${project.name}`}
                 title="Open the project"
-                className="max-w-40 shrink-0 truncate rounded text-xs text-muted hover:text-text"
+                className="max-w-40 min-w-0 truncate rounded text-xs text-muted hover:text-text"
                 onClick={() => setOpened(project.id)}
               >
                 {project.name}
