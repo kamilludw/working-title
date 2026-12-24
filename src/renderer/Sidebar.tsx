@@ -13,7 +13,7 @@ import type { ItemAction } from '../shared/menu.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import { momentOf } from './amounts.ts'
 import { needsFilter } from './chats.ts'
-import { keysOf } from './commands.ts'
+import { keysOf, withKeys } from './commands.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { useUndoDelete } from './Leaving.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -250,8 +250,19 @@ const ProjectHeader = (props: {
           </div>
         )}
       </h2>
-      <IconButton icon="plus" label={`New chat in ${project.name}`} data-new-thread onClick={props.onCreateThread} />
-      <IconButton icon="folder" label={`Open the folder of ${project.name}`} onClick={props.onOpenFolder} />
+      <IconButton
+        icon="plus"
+        label={`New chat in ${project.name}`}
+        title={withKeys('New chat', 'new-thread')}
+        data-new-thread
+        onClick={props.onCreateThread}
+      />
+      <IconButton
+        icon="folder"
+        label={`Open the folder of ${project.name}`}
+        title="Open the folder"
+        onClick={props.onOpenFolder}
+      />
       {isOwn && (
         <>
           <RenameButton name={project.name} onClick={onStart} />

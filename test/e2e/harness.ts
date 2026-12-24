@@ -48,6 +48,8 @@ export class Hearthside {
       dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
     }, this.project)
     await this.page.getByRole('button', { name: 'Add project' }).click()
+    // It starts with a chat, or a second one would be made meanwhile.
+    await expect(this.page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
   }
   async newThread() {
     await this.sidebar().getByRole('button', { name: 'New chat in' }).click()

@@ -63,8 +63,8 @@ test('open a folder that was dropped on the app', async ({ hearthside }) => {
   await hearthside.answer(0)
   await page.keyboard.press('Meta+,')
   await open(other)
-  await expect(title('other')).toBeVisible()
-  await expect(hearthside.sidebar()).toContainText('other')
+  await expect(title('New chat')).toBeVisible()
+  await expect(hearthside.sidebar().getByRole('region', { name: 'other' })).toContainText('New chat')
 })
 
 test('a panel that fills the window makes way for what is opened', async ({ hearthside }) => {

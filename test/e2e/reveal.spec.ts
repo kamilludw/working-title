@@ -67,7 +67,9 @@ test('a new chat from the overview, and a project that is added is shown', async
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
   }, blog)
   await page.getByRole('button', { name: 'Add project' }).click()
-  await expect(heading('blog')).toBeVisible()
+  await expect(hearthside.sidebar().getByRole('region', { name: 'blog' }).locator('[aria-current=true]')).toContainText(
+    'New chat',
+  )
   await page.keyboard.press('Meta+Shift+d')
   await expect(heading('Overview')).toBeVisible()
   await page.getByRole('button', { name: 'Add project' }).click()

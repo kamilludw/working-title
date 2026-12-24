@@ -68,6 +68,7 @@ import { makingsAtom } from './worktrees.ts'
 export const App = () => {
   const workspace = useAtomValue(workspaceAtom)
   const call = useCall()
+  const registry = useContext(RegistryContext)
   const [opened, setOpened] = useAtom(openedAtom)
   /** Shown instead of the threads, unless null. */
   const [settings, setSettings] = useState<SettingsSection | null>(null)
@@ -141,9 +142,20 @@ export const App = () => {
     const path = await window.bridge.pickFolder()
     if (path !== null) await openProject(path)
   }
-  /** Adds it, unless it is there already. */
+  /** Adds it, unless it is there already. Without a chat it starts with one. */
   const openProject = (path: string) =>
-    call((client) => client('AddProject', { path }).pipe(Effect.tap(({ id }) => Effect.sync(() => show(id)))))
+    call((client) =>
+      client('AddProject', { path }).pipe(
+        Effect.tap(({ id }) =>
+          Effect.sync(() => {
+            // Choosing a folder takes a while, so the ones of now.
+            const { threads } = AsyncResult.getOrElse(registry.get(workspaceAtom), () => ({ threads: [] }))
+            if (threads.some(({ projectId }) => projectId === id)) show(id)
+            else void createThread(id)
+          }),
+        ),
+      ),
+    )
   const known = AsyncResult.isSuccess(workspace) ? workspace.value.projects : null
   useEffect(() => {
     if (known === null) return
@@ -154,7 +166,6 @@ export const App = () => {
       await openProject(path)
     })
   }, [known])
-  const registry = useContext(RegistryContext)
   // Read here, as most pages don't show them.
   const followUps = useAtomValue(followUpsAtom)
   /** One that was never used, so that they don't pile up. A worktree or a pin is a choice, and so are a draft and a follow-up. */

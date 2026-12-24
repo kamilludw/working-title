@@ -38,6 +38,13 @@ const pickFolder = async (folder: string, trust: boolean) => {
     { folder, trust },
   )
   await page.getByRole('button', { name: 'Add project' }).click()
+  // It starts with a chat, or a second one would be made meanwhile.
+  if (trust)
+    await expect(
+      sidebar()
+        .getByRole('region', { name: basename(folder) })
+        .locator('[aria-current=true]'),
+    ).toBeVisible()
 }
 const send = async (text: string) => {
   await page.getByLabel('Message').fill(text)
@@ -96,6 +103,17 @@ test('add a project, chat, and pick up after a restart', async () => {
   await expect(transcript()).toContainText('Echo: hello there')
   await send('again')
   await expect(transcript()).toContainText('Resumed echo: again')
+})
+
+test('a new project starts with a chat, one that has chats with its page', async () => {
+  await pickFolder(dir, true)
+  await expect(page.getByLabel('Message')).toBeFocused()
+  await expect(row('New chat')).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'New chat in' })).toHaveAttribute('title', 'New chat ⌘N')
+  await expect(page.getByRole('button', { name: 'Open the folder of' })).toHaveAttribute('title', 'Open the folder')
+  await pickFolder(dir, true)
+  await expect(page.getByRole('main').getByRole('region', { name: basename(dir) })).toBeVisible()
+  await expect(row('New chat')).toHaveCount(1)
 })
 
 test('approve and decline a command', async () => {
