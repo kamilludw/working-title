@@ -22,7 +22,7 @@ import {
 import { type TerminalView, viewOf } from './terminal/view.ts'
 import { draftAtom, terminalTallAtom } from './ui.ts'
 
-const focusMessage = () => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus()
+export const focusMessage = () => document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus()
 
 const State = ({ command, state }: Terminal) => {
   if (command === null) return <Icon name="terminal" />

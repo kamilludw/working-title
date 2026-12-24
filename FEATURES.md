@@ -18,6 +18,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 | New chat from a message | Copies what came before it, with the message as a draft | Ask differently, or try another agent, without losing the first answer | The files stay as they are now |
 | Switch agent halfway | The new agent gets the earlier messages | Get a second opinion without starting over | Neither CLI can read the other's history |
 | Short titles | A new chat is named by its agent's cheapest model, in a few words; until then, and with a local model, by the first words of its message | A list you can read | First words said too little and made the sidebar wide. One tiny request, only for messages of more than 32 letters |
+| No pile of empty chats | A new chat goes back to one of the project that was never used, if there is one | The list only has what matters | A chat with a draft, a pin or a worktree is in use |
 | Rename and delete | Pencil, right-click or `/rename`; the bin deletes a chat at once, with Undo for ten seconds, a project after asking | Keep the list readable | A slip costs nothing, so there is no question. Only the project can't come back. Folders are never touched |
 | `/` menu | The app's commands and the agent's installed skills | See what is installed without remembering it | Asked from the agent itself, so it is what will really run |
 | Unread | A chat that finished while you looked elsewhere has a dot and a bold title until you open it | See at a glance what is new | Kept over a restart: an agent may finish while you are away |
@@ -101,7 +102,7 @@ What Hearthside can do, what each thing is for, and why it is there. New ones ar
 
 | Feature | What it is | Purpose | Rationale |
 |---|---|---|---|
-| Project page | Folder, agents, instructions, skills, MCP servers and memory of a project | See what an agent will get | Answers "why did it do that?" |
+| Project page | A project's folder and agents, then in groups what agents know, what they may do, its chats and git | See what an agent will get, and set up the project in one place | Answers "why did it do that?" |
 | Worktrees of a project | On the project page: changes, commits ahead and behind, merged or not, chats and size, with new chat, open and remove | Keep a hundred folders in hand | All that git knows, whoever made them |
 | Clean up worktrees | Ticks those that are clean and merged, also when squashed, and removes them after asking | Get the disk back | Says exactly what would be lost, also in repos inside. Branches stay, unless they are merged and you tick them |
 | Menu bar | Closing the window leaves agents working; the icon has Open, Settings, Close and Quit | Out of the way, not off | Long tasks outlive the window |

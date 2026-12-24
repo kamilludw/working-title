@@ -1,4 +1,4 @@
-import { type Project, type ProjectId, SCRATCH, type Thread, type ThreadId } from '../shared/domain.ts'
+import { NEW_THREAD, type Project, type ProjectId, SCRATCH, type Thread, type ThreadId } from '../shared/domain.ts'
 
 /** A project as the sidebar shows it. */
 export interface Group {
@@ -9,6 +9,10 @@ export interface Group {
   readonly archived: ReadonlyArray<Thread>
   readonly archiveOpen: boolean
 }
+
+/** Whether nothing was ever sent in it. */
+export const isUnused = ({ providerThreadOf, queue, state, title }: Thread) =>
+  title === NEW_THREAD && providerThreadOf === null && queue.length === 0 && state._tag === 'Idle'
 
 /** With fewer chats, looking is faster than typing. */
 export const needsFilter = (threads: ReadonlyArray<Thread>) => threads.filter(({ archived }) => !archived).length > 15

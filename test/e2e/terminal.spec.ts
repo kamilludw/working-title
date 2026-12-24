@@ -80,7 +80,8 @@ test('several terminals, named after what runs, that ask before a program is sto
   await page.getByRole('button', { name: 'Close sleep' }).click()
   await expect(tabs(hearthside)).toHaveText(['deep'])
 
-  // Another chat has terminals of its own.
+  // Another chat has terminals of its own. Without a draft it would be the same one.
+  await page.getByLabel('Message', { exact: true }).fill('later')
   await page.keyboard.press('Meta+n')
   await expect(page.getByRole('button', { name: 'New terminal' }).last()).toBeVisible()
   await expect(tabs(hearthside)).toHaveCount(0)
@@ -249,6 +250,7 @@ test('closing a tab shows the next one, and problems show when the terminal fill
   await expect(screen(hearthside)).toContainText('three $ pwd')
 
   const message = page.getByLabel('Message', { exact: true })
+  await message.fill('later')
   await page.getByRole('button', { name: 'Fill the window' }).click()
   await expect(message).toBeHidden()
   await page.keyboard.press('Meta+n')
