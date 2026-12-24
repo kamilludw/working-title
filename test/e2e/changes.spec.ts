@@ -448,3 +448,22 @@ test('in a low window the panel scrolls above the terminal, not under it', async
     expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(terminal?.y ?? 0)
   }
 })
+
+test('git leaves no empty space while it says nothing', async ({ hearthside }) => {
+  const { page } = hearthside
+  prepare(hearthside)
+  const hook = join(hearthside.project, '.git/hooks/pre-commit')
+  writeFileSync(hook, '#!/bin/sh\nexec sleep 60\n')
+  chmodSync(hook, 0o755)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await panel.getByLabel('Commit message').fill('Sum the cart')
+  await panel.getByLabel('Commit message').press('Meta+Enter')
+  const bar = panel.getByRole('region', { name: 'Git' })
+  await expect(bar).toContainText('Committing')
+  const stop = bar.getByRole('button', { name: 'Stop' })
+  const [around, button] = [await bar.boundingBox(), await stop.boundingBox()]
+  if (!around || !button) throw new Error('Not in sight')
+  expect(around.y + around.height - button.y - button.height).toBeLessThanOrEqual(9)
+  await stop.click()
+})

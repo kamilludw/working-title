@@ -527,7 +527,10 @@ const Progress = ({ place }: { readonly place: Place }) => {
   }, [said])
   if (!busy && failure === null) return null
   return (
-    <section aria-label="Git" className="flex min-h-16 flex-col border-t border-line px-3 py-2">
+    <section
+      aria-label="Git"
+      className={`flex flex-col border-t border-line px-3 py-2 ${said === '' ? 'shrink-0' : 'min-h-16'}`}
+    >
       <div className="flex items-center gap-2">
         <p role="status" className={`flex-1 ${failure === null ? 'text-muted' : 'text-bad'}`}>
           {failure === null
