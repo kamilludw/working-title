@@ -221,7 +221,7 @@ test('say so when an address has no page to show', async ({ hearthside, port }) 
   await visit(hearthside, `localhost:${port}/file`)
   await expect(panel(hearthside).getByRole('button', { name: 'Console, ' })).toBeVisible()
   await expect(field).toHaveValue(`localhost:${port}`)
-  expect(await isShown(hearthside)).toBe(true)
+  await expect.poll(() => isShown(hearthside)).toBe(true)
 })
 
 test('open the developer tools', async ({ hearthside, port }) => {
