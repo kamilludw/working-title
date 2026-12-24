@@ -60,7 +60,7 @@ const nextOf = ({ after, at, keeper, list, pressed, row }: Held) => {
 
 const giveBack = () => {
   if (!held) return
-  const { area, keeper, pressed, target } = held
+  const { area, keeper, pressed, row, target } = held
   const isLost = document.activeElement === document.body
   if (target.isConnected) {
     const isDisabled = target.matches(':disabled')
@@ -71,8 +71,8 @@ const giveBack = () => {
   if (!isLost) return release()
   if (keeper.isConnected) nextOf(held)?.focus()
   else keepFocus(area?.isConnected ? area.localName : 'main')
-  // Still the same press, when the row goes only after its buttons.
-  hold(pressed)
+  // Still the same press, when the row goes only after its buttons. The next row hasn't been pressed.
+  hold(pressed && row?.isConnected === true)
 }
 const observer = new MutationObserver(giveBack)
 

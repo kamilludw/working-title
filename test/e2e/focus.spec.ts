@@ -98,6 +98,25 @@ test('a held Enter deletes one, not the next ones too', async ({ hearthside }) =
   await expect(remove).toHaveCount(1)
 })
 
+test('a message that goes by itself does not give the focus to the next one', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('wait')
+  await expect(button(hearthside, 'Stop')).toBeVisible()
+  // The first of them takes three seconds, then the next one goes.
+  for (const text of ['delegate', 'first', 'wait', 'third']) await hearthside.send(text)
+  const remove = page.getByRole('button', { name: 'Delete queued' })
+  await expect(remove).toHaveCount(4)
+  await button(hearthside, 'Stop').click()
+  await button(hearthside, 'Send queued').click()
+  await expect(remove).toHaveCount(3)
+  await remove.first().press('Enter')
+  await expect(remove).toHaveCount(2)
+  await expect(remove.first()).toBeFocused()
+  await expect(remove).toHaveCount(1)
+  await page.waitForTimeout(300)
+  await expect(remove).not.toBeFocused()
+})
+
 test('the focus stays in a list whose form closes or whose row goes', async ({ hearthside }) => {
   const { page } = hearthside
   await openProject(hearthside)
