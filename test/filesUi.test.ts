@@ -1,7 +1,9 @@
 import { undo } from '@codemirror/commands'
-import type { EditorState, TransactionSpec } from '@codemirror/state'
+import { SearchQuery } from '@codemirror/search'
+import { EditorState, type TransactionSpec } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
 import { indentationOf } from '../src/renderer/editor.ts'
+import { countOf } from '../src/renderer/editorFind.ts'
 import {
   baseOf,
   bufferOf,
@@ -252,4 +254,31 @@ describe('short paths', () => {
     assert.strictEqual(home('/Users/sam/a.md x/Users/kim/a.md'), '/Users/sam/a.md x/Users/kim/a.md')
   })
   it('is the whole path without a folder', () => assert.strictEqual(shorten('', 'Read /a/b'), 'Read /a/b'))
+})
+
+describe('counting what the editor finds', () => {
+  const count = (search: string, selected: readonly [number, number] = [0, 0], over = {}) =>
+    countOf(
+      EditorState.create({ doc: 'cat Cat concat\ncat', selection: { anchor: selected[0], head: selected[1] } }),
+      new SearchQuery({ search, ...over }),
+    )
+  it('says which one is selected, and how many there are', () => {
+    assert.strictEqual(count(''), '')
+    assert.strictEqual(count('dog'), 'None')
+    assert.strictEqual(count('cat'), '4 found')
+    assert.strictEqual(count('cat', [4, 7]), '2 of 4')
+    // Selected from its end.
+    assert.strictEqual(count('cat', [18, 15]), '4 of 4')
+    assert.strictEqual(count('cat', [0, 3], { caseSensitive: true, wholeWord: true }), '1 of 2')
+    assert.strictEqual(count('c.t$', [0, 0], { regexp: true }), '2 found')
+    assert.strictEqual(count('(', [0, 0], { regexp: true }), 'Not valid')
+  })
+  it('stops at a thousand', () => {
+    const state = (length: number, at = 0) =>
+      EditorState.create({ doc: 'x'.repeat(length), selection: { anchor: at, head: at + 1 } })
+    const x = new SearchQuery({ search: 'x' })
+    assert.strictEqual(countOf(state(1_000), x), '1 of 1,000')
+    assert.strictEqual(countOf(state(1_001), x), '1 of 1,000+')
+    assert.strictEqual(countOf(state(2_000, 1_500), x), '1,000+ found')
+  })
 })

@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react'
+import type { SearchOptions } from '../shared/rpc/files.ts'
 
 /** Every icon in the app, except the agents' logos in `ProviderIcon`. Lines on a 16 × 16 grid. */
 const PATHS = {
@@ -94,6 +95,12 @@ const PATHS = {
   undo: 'M5.5 3L2.5 6l3 3M2.5 6H10a3.8 3.8 0 010 7.6H6',
 }
 export type IconName = keyof typeof PATHS
+/** How a search can be narrowed, in files and in the editor. */
+export const SEARCH_SWITCHES: ReadonlyArray<readonly [keyof SearchOptions, IconName, string]> = [
+  ['matchCase', 'case', 'Match case'],
+  ['wholeWord', 'word', 'Whole word'],
+  ['regex', 'regex', 'Regular expression'],
+]
 
 const LINES = { fill: 'none', stroke: 'currentColor', 'stroke-width': '1.3', 'stroke-linecap': 'round' }
 /** For what isn't drawn by React, such as the editor's gutter. */
@@ -122,6 +129,9 @@ export const Icon = ({ className = '', name }: { readonly name: IconName; readon
   </svg>
 )
 
+export const buttonLook = (icon: IconName) =>
+  `shrink-0 rounded p-1.5 text-muted disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-line aria-pressed:text-text ${icon === 'trash' ? 'hover:text-bad' : 'hover:text-text'}`
+
 export const IconButton = ({
   icon,
   label,
@@ -132,12 +142,7 @@ export const IconButton = ({
   ComponentProps<'button'>,
   'children'
 >) => (
-  <button
-    type="button"
-    aria-label={label}
-    className={`shrink-0 rounded p-1.5 text-muted disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-line aria-pressed:text-text ${icon === 'trash' ? 'hover:text-bad' : 'hover:text-text'} ${className}`}
-    {...button}
-  >
+  <button type="button" aria-label={label} className={`${buttonLook(icon)} ${className}`} {...button}>
     <Icon name={icon} className={filled ? 'fill-current' : ''} />
   </button>
 )

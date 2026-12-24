@@ -2,20 +2,14 @@ import { useAtom, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type KeyboardEvent, useEffect, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import type { SearchMatch, SearchOptions } from '../../shared/rpc/files.ts'
+import type { SearchMatch } from '../../shared/rpc/files.ts'
 import { messageOf } from '../call.ts'
 import { withKeys } from '../commands.ts'
-import { Icon, IconButton, type IconName } from '../Icon.tsx'
+import { Icon, IconButton, SEARCH_SWITCHES } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
 import { replacingAtom } from './replacing.ts'
 import { optionsAtom, queryAtom, searchAtom, searchWantedAtom } from './state.ts'
 import { nameOf, parentOf } from './tabs.ts'
-
-const SWITCHES: ReadonlyArray<readonly [keyof SearchOptions, IconName, string]> = [
-  ['matchCase', 'case', 'Match case'],
-  ['wholeWord', 'word', 'Whole word'],
-  ['regex', 'regex', 'Regular expression'],
-]
 
 /** `onQuery`: whoever types a search wants to see that, and not what else is listed. */
 export const SearchBox = ({ onQuery }: { readonly onQuery: () => void }) => {
@@ -54,7 +48,7 @@ export const SearchBox = ({ onQuery }: { readonly onQuery: () => void }) => {
         }}
       />
       {query !== '' &&
-        SWITCHES.map(([option, icon, label]) => (
+        SEARCH_SWITCHES.map(([option, icon, label]) => (
           <IconButton
             key={option}
             icon={icon}

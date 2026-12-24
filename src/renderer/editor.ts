@@ -30,7 +30,6 @@ import {
   gotoLine,
   highlightSelectionMatches,
   openSearchPanel,
-  search,
   searchKeymap,
   selectNextOccurrence,
   selectSelectionMatches,
@@ -50,6 +49,7 @@ import {
   rectangularSelection,
 } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
+import { editorFind } from './editorFind.ts'
 import { drawIcon } from './Icon.tsx'
 
 const colours = HighlightStyle.define([
@@ -112,16 +112,16 @@ const look = EditorView.theme({
   '.cm-panels': { backgroundColor: 'var(--panel)', color: 'var(--text)', font: '12px system-ui, sans-serif' },
   '.cm-panels-top': { borderBottom: '1px solid var(--line)' },
   '.cm-panels-bottom': { borderTop: '1px solid var(--line)' },
-  '.cm-panel.cm-search, .cm-panel.cm-goto-line': { padding: '4px 28px 4px 8px' },
-  '.cm-panel input[type=text], .cm-panel .cm-textfield, .cm-panel .cm-button': { ...field, backgroundImage: 'none' },
+  '.cm-panel.cm-goto-line': { padding: '4px 28px 4px 8px' },
+  '.cm-panel .cm-textfield, .cm-panel .cm-button': { ...field, backgroundImage: 'none' },
   '.cm-panel .cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--line)' },
-  '.cm-panel.cm-search label, .cm-panel.cm-goto-line label': {
+  '.cm-panel.cm-goto-line label': {
     display: 'inline-flex',
     alignItems: 'center',
     gap: '4px',
     fontSize: '12px',
   },
-  '.cm-panel.cm-search [name=close], .cm-panel .cm-dialog-close': {
+  '.cm-panel .cm-dialog-close': {
     top: '4px',
     right: '8px',
     color: 'var(--muted)',
@@ -220,17 +220,7 @@ export const editorSetup: Extension = [
   EditorView.editorAttributes.of({ 'data-own-keys': '⌘[ ⌘]' }),
   EditorState.lineSeparator.of('\n'),
   EditorView.clipboardInputFilter.of((text) => text.replace(/\r\n?/g, '\n')),
-  EditorState.phrases.of({
-    next: 'Next',
-    previous: 'Previous',
-    all: 'All',
-    'match case': 'Match case',
-    regexp: 'Regex',
-    'by word': 'Whole word',
-    replace: 'Replace',
-    'replace all': 'Replace all',
-    go: 'Go',
-  }),
+  EditorState.phrases.of({ go: 'Go' }),
   EditorState.allowMultipleSelections.of(true),
   lineNumbers(),
   highlightActiveLineGutter(),
@@ -245,7 +235,7 @@ export const editorSetup: Extension = [
   indentOnInput(),
   bracketMatching(),
   closeBrackets(),
-  search({ top: true }),
+  editorFind,
   keymap.of(KEYS),
 ]
 

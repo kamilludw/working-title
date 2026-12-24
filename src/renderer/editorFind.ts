@@ -1,0 +1,162 @@
+import {
+  closeSearchPanel,
+  findNext,
+  findPrevious,
+  getSearchQuery,
+  replaceAll,
+  replaceNext,
+  SearchQuery,
+  search,
+  setSearchQuery,
+} from '@codemirror/search'
+import type { EditorState } from '@codemirror/state'
+import { type EditorView, type Panel, runScopeHandlers } from '@codemirror/view'
+import { buttonLook, drawIcon, type IconName, SEARCH_SWITCHES } from './Icon.tsx'
+
+const MOST = 1_000
+
+/** Which match is selected and how many there are, such as `2 of 7`. */
+export const countOf = (state: EditorState, query: SearchQuery) => {
+  if (query.search === '') return ''
+  if (!query.valid) return 'Not valid'
+  const { main } = state.selection
+  const cursor = query.getCursor(state)
+  let [at, count] = [0, 0]
+  for (let next = cursor.next(); !next.done; next = cursor.next()) {
+    if (++count > MOST) break
+    if (next.value.from === main.from && next.value.to === main.to) at = count
+  }
+  if (count === 0) return 'None'
+  const all = `${Math.min(count, MOST).toLocaleString('en')}${count > MOST ? '+' : ''}`
+  return at === 0 ? `${all} found` : `${at.toLocaleString('en')} of ${all}`
+}
+
+/** What CodeMirror calls the switches. */
+const OPTIONS = { matchCase: 'caseSensitive', wholeWord: 'wholeWord', regex: 'regexp' } as const
+
+const element = <Tag extends keyof HTMLElementTagNameMap>(tag: Tag, className: string) => {
+  const it = document.createElement(tag)
+  it.className = className
+  return it
+}
+const fieldFor = (label: string, placeholder: string) => {
+  const field = element(
+    'input',
+    'min-w-32 flex-1 rounded border border-line bg-bg px-2 py-1 outline-none focus:border-accent',
+  )
+  field.ariaLabel = label
+  field.placeholder = placeholder
+  return field
+}
+const iconButton = (icon: IconName, label: string, run: () => void) => {
+  const button = element('button', buttonLook(icon))
+  button.type = 'button'
+  button.ariaLabel = label
+  button.title = label
+  const drawn = drawIcon(icon)
+  drawn.setAttribute('class', 'size-3.5')
+  button.append(drawn)
+  button.onclick = run
+  return button
+}
+const textButton = (label: string, run: () => void) => {
+  const button = element('button', 'rounded border border-line px-2 py-1 hover:bg-line')
+  button.type = 'button'
+  button.textContent = label
+  button.onclick = run
+  return button
+}
+
+/** Like the bar that chats have, but Enter goes down: a file is read from the top. */
+const createPanel = (view: EditorView): Panel => {
+  let query = getSearchQuery(view.state)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const field = fieldFor('Find in file', 'Find')
+  field.setAttribute('main-field', '')
+  const replacement = fieldFor('Replace with', 'Replace')
+  const status = element('span', 'px-1 text-muted tabular-nums')
+  status.role = 'status'
+
+  const ask = (change: Partial<ConstructorParameters<typeof SearchQuery>[0]>) => {
+    const { caseSensitive, literal, regexp, replace, search, wholeWord } = query
+    view.dispatch({
+      effects: setSearchQuery.of(
+        new SearchQuery({ caseSensitive, literal, regexp, replace, search, wholeWord, ...change }),
+      ),
+    })
+  }
+  field.oninput = () => ask({ search: field.value })
+  replacement.oninput = () => ask({ replace: replacement.value })
+  const switches = SEARCH_SWITCHES.map(([name, icon, label]) => {
+    const option = OPTIONS[name]
+    return { option, button: iconButton(icon, label, () => ask({ [option]: !query[option] })) }
+  })
+
+  const replacing = element('div', 'flex items-center gap-1')
+  replacing.append(
+    replacement,
+    textButton('Replace', () => replaceNext(view)),
+    textButton('Replace all', () => replaceAll(view)),
+  )
+  const showReplacing = (on: boolean) => {
+    replacing.hidden = !on
+    toggle.ariaPressed = `${on}`
+  }
+  const toggle = iconButton('replace', 'Replace', () => {
+    showReplacing(replacing.hidden === true)
+    ;(replacing.hidden ? field : replacement).focus()
+  })
+
+  const show = () => {
+    // Only when it differs, or the cursor would jump to the end.
+    if (field.value !== query.search) field.value = query.search
+    if (replacement.value !== query.replace) replacement.value = query.replace
+    for (const { button, option } of switches) button.ariaPressed = `${query[option]}`
+  }
+  const count = () => {
+    status.textContent = countOf(view.state, query)
+  }
+
+  const bar = element('div', 'flex flex-wrap items-center gap-x-1')
+  const buttons = element('div', 'flex items-center')
+  buttons.append(
+    iconButton('arrowUp', 'Previous match', () => findPrevious(view)),
+    iconButton('arrowDown', 'Next match', () => findNext(view)),
+    ...switches.map(({ button }) => button),
+    ...(view.state.readOnly ? [] : [toggle]),
+    iconButton('close', 'Close', () => closeSearchPanel(view)),
+  )
+  bar.append(field, status, buttons)
+  const dom = element('search', 'block space-y-1 px-2 py-1 text-xs')
+  dom.append(bar, replacing)
+  dom.onkeydown = (event) => {
+    if (event.isComposing) return
+    if (runScopeHandlers(view, event, 'search-panel')) event.preventDefault()
+    else if (event.key === 'Enter' && event.target === field) (event.shiftKey ? findPrevious : findNext)(view)
+    else if (event.key === 'Enter' && event.target === replacement) replaceNext(view)
+    else return
+    event.preventDefault()
+  }
+  showReplacing(!view.state.readOnly && query.replace !== '')
+  show()
+  count()
+  return {
+    dom,
+    top: true,
+    mount: () => field.select(),
+    update: ({ docChanged, selectionSet, state }) => {
+      const now = getSearchQuery(state)
+      const isOther = !now.eq(query)
+      query = now
+      if (isOther) show()
+      if (!isOther && !docChanged && !selectionSet) return
+      clearTimeout(timer)
+      // Not with every key: it reads the whole text.
+      timer = setTimeout(count, 100)
+    },
+    destroy: () => clearTimeout(timer),
+  }
+}
+
+/** Find and replace in an editor. */
+export const editorFind = search({ createPanel })
