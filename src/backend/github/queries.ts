@@ -61,7 +61,8 @@ export const MORE_CHECKS = `query($id: ID!, $after: String!) {
 }`
 
 const SUMMARY = `nodes { ... on PullRequest {
-  number title isDraft author { login } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  number title isDraft author { login } reviewDecision
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 } }`
 
 const WORK = 'nodes { ... on PullRequest { number title url headRefName } }'
@@ -96,7 +97,7 @@ export const byBranches = (branches: ReadonlyArray<string>, numbers: ReadonlyArr
   repository(owner: $owner, name: $name) { ${asked.join('\n')} }
 }
 fragment Brief on PullRequest {
-  number title state isDraft author { login } headRefName headRefOid headRepository { nameWithOwner }
+  number title state isDraft author { login } reviewDecision headRefName headRefOid headRepository { nameWithOwner }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`,
     variables: Object.fromEntries([
@@ -244,6 +245,7 @@ const RawSummary = Struct({
   title: Text,
   isDraft: Flag,
   author: Author,
+  reviewDecision: NullOr(Text),
   commits: nodes(Struct({ commit: Struct({ statusCheckRollup: NullOr(Struct({ state: Text })) }) })),
 })
 export const Inbox = Struct({ toReview: nodes(RawSummary), mine: nodes(RawSummary), assigned: nodes(RawSummary) })
@@ -388,6 +390,7 @@ const REVIEW: Readonly<Record<string, PullRequest['review']>> = {
   CHANGES_REQUESTED: 'changesRequested',
   REVIEW_REQUIRED: 'required',
 }
+const reviewOf = ({ reviewDecision }: Pick<RawPullRequest, 'reviewDecision'>) => REVIEW[reviewDecision ?? ''] ?? null
 const VERDICT: Readonly<Record<string, 'approved' | 'changesRequested'>> = {
   APPROVED: 'approved',
   CHANGES_REQUESTED: 'changesRequested',
@@ -432,7 +435,7 @@ export const toPullRequest = (
     methods: methodsOf(repo),
     autoMerge: raw.autoMergeRequest ? 'on' : raw.viewerCanEnableAutoMerge ? 'possible' : 'unavailable',
     canUpdate: raw.viewerCanUpdate,
-    review: REVIEW[raw.reviewDecision ?? ''] ?? null,
+    review: reviewOf(raw),
     reviewers: reviewersOf(raw),
     labels: present(raw.labels).map(({ name }) => name),
     checks: toChecks(checks),
@@ -468,10 +471,15 @@ export const toPullRequest = (
   }
 }
 
-const toSummary = ({ author, commits, isDraft, number, title }: typeof RawSummary.Type): PullRequestSummary => {
-  const state = present(commits)[0]?.commit.statusCheckRollup?.state
+const toSummary = (raw: typeof RawSummary.Type): PullRequestSummary => {
+  const { author, isDraft, number, title } = raw
+  const state = present(raw.commits)[0]?.commit.statusCheckRollup?.state
   const checks = state === undefined ? null : checkState(state)
-  return { number, title, author: nameOf(author), draft: isDraft, checks: checks === 'skipped' ? 'passed' : checks }
+  return {
+    ...{ number, title, author: nameOf(author), draft: isDraft },
+    checks: checks === 'skipped' ? 'passed' : checks,
+    review: reviewOf(raw),
+  }
 }
 export const toBrief = (raw: RawBrief) => ({ ...toSummary(raw), state: stateOf(raw) })
 

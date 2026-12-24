@@ -23,6 +23,12 @@ export const CHECKS = {
   running: { icon: 'dot', className: 'text-warn', name: 'checks run' },
   passed: { icon: 'check', className: 'text-muted', name: 'checks passed' },
 } as const
+/** Waiting for one is what most of them do. */
+export const REVIEWS = {
+  approved: { name: 'approved', className: '' },
+  changesRequested: { name: 'changes requested', className: 'text-bad' },
+  required: null,
+} as const
 
 const InboxPalette = (props: {
   readonly place: Place
@@ -39,13 +45,15 @@ const InboxPalette = (props: {
     if (!result.waiting && !AsyncResult.isInitial(result)) refresh()
   }, [atom])
   const inbox = Option.getOrNull(AsyncResult.value(result))
-  const choiceOf = ({ author, checks, draft, number, title }: PullRequestSummary, group: string): Choice => {
+  const choiceOf = ({ author, checks, draft, number, review, title }: PullRequestSummary, group: string): Choice => {
     const state = checks && CHECKS[checks]
     return {
       id: `${number}`,
       title,
       group,
-      detail: [`#${number}`, author, draft && 'draft', state?.name].filter(Boolean).join(' · '),
+      detail: [`#${number}`, author, draft && 'draft', state?.name, review && REVIEWS[review]?.name]
+        .filter(Boolean)
+        .join(' · '),
       icon: state ? <Icon name={state.icon} className={state.className} /> : <Icon name="pullRequest" />,
       run: () => props.onChoose(number),
       other: { icon: 'review', label: 'Review in a new chat', run: () => props.onReview(number) },

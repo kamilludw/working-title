@@ -129,7 +129,8 @@ test('the pull requests of all branches, with one question', async ({ hearthside
   const gitHub = new FakeGh(join(hearthside.home, 'bin'))
   hearthside.git('remote', 'add', 'origin', 'git@github.com:acme/shop.git')
   hearthside.git('checkout', '-qb', 'basket')
-  gitHub.set({ pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', 'FAILURE')]) })] })
+  const failing = { commits: checksOf([checkRun('unit', 'FAILURE')]) }
+  gitHub.set({ pullRequests: [rawPullRequest({ ...failing, reviewDecision: 'CHANGES_REQUESTED' })] })
   await hearthside.send('one')
   await expect(hearthside.transcript()).toContainText('Echo: one')
   await hearthside.app.close()
@@ -142,8 +143,10 @@ test('the pull requests of all branches, with one question', async ({ hearthside
   await hearthside.send('two')
   await expect(hearthside.transcript()).toContainText('Echo: two')
   await show(hearthside)
-  const button = chat(hearthside, 'one').getByRole('button', { name: 'Pull request 12, checks fail' })
-  await expect(button).toBeVisible()
+  const button = chat(hearthside, 'one').getByRole('button', {
+    name: 'Pull request 12, checks fail, changes requested',
+  })
+  await expect(button).toHaveText('#12changes requested')
   const asks = () => gitHub.calls().filter(({ input }) => input.includes('fragment Brief'))
   expect(asks()).toHaveLength(1)
   // As a rebase does.

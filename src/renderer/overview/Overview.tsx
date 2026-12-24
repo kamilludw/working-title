@@ -23,7 +23,7 @@ import { PlaceContext, ShortPaths } from '../files/FileLink.tsx'
 import { folderAtom } from '../files/state.ts'
 import { Icon, IconButton } from '../Icon.tsx'
 import { ProviderIcon } from '../ProviderIcon.tsx'
-import { CHECKS } from '../PullRequestInbox.tsx'
+import { CHECKS, REVIEWS } from '../PullRequestInbox.tsx'
 import { chosenPullRequestAtom } from '../pullRequestAtoms.ts'
 import { allGoodFor } from '../pullRequests.ts'
 import { ApprovalView } from '../ThreadView.tsx'
@@ -109,9 +109,11 @@ const PullRequestButton = (props: {
   readonly tabIndex: number
   readonly onClick: () => void
 }) => {
-  const { checks, number, state, title } = props.pullRequest
-  const look = state === 'open' || state === 'draft' ? checks && CHECKS[checks] : null
-  const about = [state !== 'open' && state, look?.name].filter(Boolean).join(', ')
+  const { checks, number, review, state, title } = props.pullRequest
+  const isOpen = state === 'open' || state === 'draft'
+  const look = isOpen ? checks && CHECKS[checks] : null
+  const reviewed = isOpen ? review && REVIEWS[review] : null
+  const about = [state !== 'open' && state, look?.name, reviewed?.name].filter(Boolean).join(', ')
   return (
     <button
       type="button"
@@ -124,6 +126,7 @@ const PullRequestButton = (props: {
       <Icon name={look?.icon ?? 'pullRequest'} className={look?.className ?? ''} />
       <span className="tabular-nums">#{number}</span>
       {state !== 'open' && state}
+      {reviewed && <span className={reviewed.className}>{reviewed.name}</span>}
     </button>
   )
 }

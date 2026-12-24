@@ -183,7 +183,7 @@ test('find a pull request and look at it from another branch', async ({ gitHub, 
   gitHub.set({
     inbox: {
       toReview: [summary(20, 'Show prices with VAT', 'FAILURE'), summary(21, 'Bump the framework', 'SUCCESS')],
-      mine: [summary(12, 'Add a basket', 'PENDING', 'ana')],
+      mine: [{ ...summary(12, 'Add a basket', 'PENDING', 'ana'), reviewDecision: 'APPROVED' }],
       assigned: [],
     },
     pullRequests: [
@@ -200,6 +200,7 @@ test('find a pull request and look at it from another branch', async ({ gitHub, 
   const dialog = page.getByRole('dialog', { name: 'Pull requests' })
   await expect(dialog.getByRole('option')).toHaveCount(3)
   await expect(dialog.getByText('Waiting for your review')).toBeVisible()
+  await expect(dialog.getByText('#12 · ana · checks run · approved')).toBeVisible()
   await page.keyboard.type('vat')
   await expect(dialog.getByRole('option')).toHaveCount(1)
   await page.keyboard.press('Enter')

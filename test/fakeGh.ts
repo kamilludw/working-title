@@ -185,7 +185,10 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
       return say({ data: { viewer: { login: state.login ?? 'ana' }, ...Object.fromEntries(answers) } })
     }
     if (query.includes('toReview: search')) {
-      const lists = Object.entries(state.inbox).map(([name, nodes]) => [name, { nodes }])
+      const lists = Object.entries(state.inbox as NonNullable<GitHubState['inbox']>).map(([name, nodes]) => [
+        name,
+        { nodes: nodes.map((node) => ({ reviewDecision: null, ...(node as object) })) },
+      ])
       return say({ data: Object.fromEntries(lists) })
     }
     if (query.includes('fragment Brief')) {

@@ -134,6 +134,7 @@ export const PullRequestSummary = Schema.Struct({
   author: Schema.String,
   draft: Schema.Boolean,
   checks: Schema.NullOr(Schema.Literals(['failing', 'running', 'passed'])),
+  review: PullRequest.fields.review,
 })
 export type PullRequestSummary = typeof PullRequestSummary.Type
 

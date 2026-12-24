@@ -298,11 +298,12 @@ describe('asked of the backend', () => {
       git('config', 'branch.pr-20.merge', 'refs/pull/20/head')
       gh.set({
         pullRequests: [
-          rawPullRequest({ commits: checksOf([checkRun('unit', 'FAILURE')]) }),
+          rawPullRequest({ commits: checksOf([checkRun('unit', 'FAILURE')]), reviewDecision: 'CHANGES_REQUESTED' }),
           rawPullRequest({
             number: 14,
             headRefName: 'prices',
             isDraft: true,
+            reviewDecision: 'REVIEW_REQUIRED',
             commits: checksOf([checkRun('a', null)]),
           }),
           rawPullRequest({ number: 15, headRefName: 'forked', headRepository: { nameWithOwner: 'mallory/shop' } }),
@@ -312,11 +313,11 @@ describe('asked of the backend', () => {
       })
       const { found, problems } = yield* ask(wanted('basket', 'prices', 'basket', 'forked', 'went-on', 'none', 'pr-20'))
       assert.deepStrictEqual(
-        found.map(({ branch, checks, number, state }) => [branch, number, state, checks]),
+        found.map(({ branch, checks, number, review, state }) => [branch, number, state, checks, review]),
         [
-          ['basket', 12, 'open', 'failing'],
-          ['prices', 14, 'draft', 'running'],
-          ['pr-20', 20, 'open', null],
+          ['basket', 12, 'open', 'failing', 'changesRequested'],
+          ['prices', 14, 'draft', 'running', 'required'],
+          ['pr-20', 20, 'open', null, null],
         ],
       )
       assert.deepStrictEqual(problems, [])
