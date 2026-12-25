@@ -78,7 +78,8 @@ const createIfMissing = (file: string, text: string) =>
   })
 
 /** The user's own, for every agent. */
-export const readInstructions = async () => (await readOr(join(homedir(), '.agents/AGENTS.md'), '')).trim()
+export const instructionsFile = () => join(homedir(), '.agents/AGENTS.md')
+export const readInstructions = async () => (await readOr(instructionsFile(), '')).trim()
 
 const unreadable = (error: unknown) => new ProviderError({ message: `Could not read ~/.agents: ${String(error)}` })
 

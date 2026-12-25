@@ -1150,7 +1150,7 @@ export class Threads extends Context.Service<
           const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
           const cwd = yield* folderOf({ projectId: row.projectId, threadId: row.id })
           // Before the agent can read it: what changes in between is then told next time, rather than never.
-          const { news, seen } = yield* memory.check(cwd, row.sharedSeen)
+          const { news, seen } = yield* memory.check(cwd, row.sharedSeen, thread.transcript.items[0]?.at ?? null)
           const session = yield* connect(thread).pipe(
             Effect.catchTag('ProviderError', (error) => {
               if (!error.isLost) return Effect.fail(error)

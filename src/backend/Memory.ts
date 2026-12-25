@@ -4,7 +4,7 @@ import { Context, Effect, Layer } from 'effect'
 import type { Rejected } from '../shared/rejected.ts'
 import { moveMemory } from './context/claudeMemory.ts'
 import { ProviderError } from './Driver.ts'
-import { clipIndex, findMemory, readInstructions } from './SharedContext.ts'
+import { clipIndex, findMemory, instructionsFile, readInstructions } from './SharedContext.ts'
 
 const INDEX = 'MEMORY.md'
 const INSTRUCTIONS = '~/.agents/AGENTS.md'
@@ -84,14 +84,25 @@ export const newsOf = (dir: string, seen: Seen | null, now: Seen) => {
   return news.filter((part) => part !== null).join('\n\n') || null
 }
 
+/**
+ * `seen` as this build would have kept it. An older one only noted when the index changed, and nothing of the
+ * instructions: those are what the agent has if they are older than its conversation.
+ */
+const fromBefore = (seen: Seen, now: Seen, indexAt: number | undefined, isOlder: boolean): Seen => ({
+  ...(isOlder && { [INSTRUCTIONS]: now[INSTRUCTIONS] ?? '' }),
+  ...seen,
+  ...(indexAt !== undefined && seen[INDEX] === indexAt && { [INDEX]: now[INDEX] ?? '' }),
+})
+
 /** Agents only read the shared context when they start, so this tells the open chats what changed in it. */
 export class Memory extends Context.Service<
   Memory,
   {
-    /** `seen` is what the last call returned. */
+    /** `seen` is what the last call returned. `began`: when the chat did, null when nobody knows. */
     readonly check: (
       cwd: string,
       seen: Seen | null,
+      began: number | null,
     ) => Effect.Effect<{ readonly seen: Seen; readonly news: string | null }, ProviderError>
     /** Brings the memory along when a project's folder is somewhere else now, or has another name. */
     readonly move: (from: string, to: string) => Effect.Effect<void, Rejected>
@@ -101,7 +112,7 @@ export class Memory extends Context.Service<
     Memory,
     Memory.of({
       move: moveMemory,
-      check: Effect.fn('Memory.check')(function* (cwd, seen) {
+      check: Effect.fn('Memory.check')(function* (cwd, seen, began) {
         const dir = yield* findMemory(cwd)
         return yield* Effect.tryPromise({
           try: async () => {
@@ -115,7 +126,10 @@ export class Memory extends Context.Service<
               ...(names.includes(INDEX) && { [INDEX]: await readFile(join(dir, INDEX), 'utf8') }),
               [INSTRUCTIONS]: await readInstructions(),
             }
-            return { seen: now, news: newsOf(dir, seen, now) }
+            const changedAt = began === null ? undefined : (await stat(instructionsFile()).catch(() => null))?.mtimeMs
+            const isOlder = began !== null && changedAt !== undefined && changedAt < began
+            const indexAt = files.find(([name]) => name === INDEX)?.[1]
+            return { seen: now, news: newsOf(dir, seen && fromBefore(seen, now, indexAt, isOlder), now) }
           },
           catch: (error) => new ProviderError({ message: `Could not read the shared context: ${String(error)}` }),
         })

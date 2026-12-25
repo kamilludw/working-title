@@ -76,7 +76,7 @@ const setup = Effect.gen(function* () {
   /** Whether each agent was started for a stranger's code. */
   const strange: Array<boolean> = []
   /** When the only file of the shared memory last changed. */
-  const memory = { changed: 0, stuck: false, moved: [] as Array<ReadonlyArray<string>> }
+  const memory = { changed: 0, began: null as number | null, stuck: false, moved: [] as Array<ReadonlyArray<string>> }
   /** What the provider calls the conversation, and how long it takes to close. */
   /** Whether the agent takes messages while it works. */
   const steering = { works: false }
@@ -182,11 +182,12 @@ const setup = Effect.gen(function* () {
           ),
           Layer.provide(
             Layer.succeed(Memory, {
-              check: (_, seen) =>
-                Effect.sync(() => ({
-                  seen: { a: memory.changed },
-                  news: seen?.a === memory.changed ? null : `news ${memory.changed}`,
-                })),
+              check: (_, seen, began) =>
+                Effect.sync(() => {
+                  memory.began = began
+                  const news = seen?.a === memory.changed ? null : `news ${memory.changed}`
+                  return { seen: { a: memory.changed }, news }
+                }),
               move: (...paths) =>
                 Effect.suspend(() => {
                   if (memory.stuck) return new Rejected({ message: 'disk full' })
@@ -1217,6 +1218,9 @@ describe('Threads', () => {
       const { threads } = yield* launch
       yield* chat(rest, threads, id, 'e')
       assert.deepStrictEqual(turns(), ['turn news 2 e'])
+      const [oldest] = (yield* snapshot(threads, id)).items
+      assert.isDefined(oldest?.at)
+      assert.strictEqual(memory.began, oldest?.at)
       memory.changed = 3
       yield* threads.configureThread(id, CLAUDE, UNSET)
       yield* chat(rest, threads, id, 'f')
