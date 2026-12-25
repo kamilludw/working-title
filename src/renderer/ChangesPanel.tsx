@@ -30,6 +30,7 @@ import { BlockedBar, DivergedBar, UndoBar } from './BranchBars.tsx'
 import { BranchMenu } from './BranchMenu.tsx'
 import { workspaceAtom } from './backend.ts'
 import { BRANCH_DOING, squashingAtom } from './branches.ts'
+import { usePassed } from './Care.tsx'
 import { CommitActions } from './CommitActions.tsx'
 import { ConflictView } from './ConflictView.tsx'
 import { messageOf } from './call.ts'
@@ -641,6 +642,18 @@ const Progress = ({ place }: { readonly place: Place }) => {
 }
 
 const NO_FILES = { comparison: { _tag: 'Unstaged' }, files: [] } as const
+
+const Passed = ({ place }: { readonly place: Place }) => {
+  const { command, refresh } = usePassed(place)
+  useFresh(place, refresh)
+  if (command === null) return null
+  return (
+    <p title={`${command}\nWhat git ignores may have changed`} className="mb-2 text-xs text-muted">
+      Check passed on this code
+    </p>
+  )
+}
+
 const CommitBox = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
   const [message, setMessage] = useAtom(messageAtom(place))
   const [amend, setAmend] = useAtom(amendAtom(useAtomValue(placeInAtom(place))))
@@ -689,6 +702,8 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
         commit()
       }}
     >
+      {/* With only a part staged, a commit would have other code. */}
+      {groups.length < 2 && <Passed place={place} />}
       <div className="flex items-start rounded-lg border border-line bg-panel has-focus-visible:outline-2 has-focus-visible:outline-accent">
         <textarea
           aria-label="Commit message"

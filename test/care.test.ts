@@ -22,6 +22,7 @@ import { Memory } from '../src/backend/Memory.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
+import { Watch } from '../src/backend/Watch.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
 import { Ports } from '../src/backend/worktrees/Ports.ts'
 import {
@@ -372,6 +373,7 @@ const setup = Effect.gen(function* () {
           ),
           Layer.provide(Images.layer(join(dir, 'images'))),
           Layer.provideMerge(Exec.layer),
+          Layer.provideMerge(Watch.layer),
           Layer.provideMerge(
             Layer.succeed(
               LoginEnv,
@@ -1581,6 +1583,66 @@ describe('checks after a turn', () => {
         assert.deepStrictEqual(yield* lastly(one, 'check completed'), mended)
         yield* lastly(two, 'check completed')
         assert.deepStrictEqual(yield* story(two), ['user', 'check completed'])
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'say that they passed only for exactly the files they saw',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, launch } = yield* setup
+        const { care, lastly, newThread, projectId, quit, threads, until } = yield* launch
+        const id = yield* newThread
+        const passedAt = (threadId: ThreadId | null) =>
+          Effect.map(Stream.runHead(care.WatchPassed({ place: { projectId, threadId } })), Option.getOrNull)
+        let now: string | null | undefined
+        yield* care.WatchPassed({ place: { projectId, threadId: id } }).pipe(
+          Stream.runForEach((passed) =>
+            Effect.sync(() => {
+              now = passed
+            }),
+          ),
+          Effect.forkScoped({ startImmediately: true }),
+        )
+        const becomes = (passed: string | null) =>
+          until(
+            Effect.sync(() => now),
+            (it) => it === passed,
+          )
+        const check = Effect.fnUntraced(function* (command: string, status: string) {
+          yield* care.SetCheckCommand({ projectId, command })
+          yield* threads.sendTurn(id, `write a.txt ${command}`)
+          yield* until(threads.findThread(id), ({ state }) => state._tag === 'Idle')
+          yield* lastly(id, `check ${status}`)
+        })
+        yield* becomes(null)
+        yield* check('true', 'completed')
+        yield* becomes('true')
+        const file = join(folder, 'a.txt')
+        const text = readFileSync(file, 'utf8')
+        writeFileSync(file, 'broken now')
+        yield* becomes(null)
+        writeFileSync(file, text)
+        yield* becomes('true')
+        git('add', '.')
+        git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'y')
+        yield* Effect.promise(() => setTimeout(1_500))
+        assert.strictEqual(yield* passedAt(null), 'true')
+        assert.strictEqual(now, 'true')
+
+        // In another checkout nothing ran.
+        const path = join(folder, '..', 'two')
+        git('worktree', 'add', '-qb', 'two', path)
+        const { id: other } = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
+        assert.isNull(yield* passedAt(other))
+
+        yield* check('exit 1', 'failed')
+        assert.isNull(yield* passedAt(id))
+        // Nobody knows which files the rest of it saw.
+        yield* check('echo formatted >> a.txt', 'completed')
+        assert.isNull(yield* passedAt(id))
         yield* quit
       }),
     120_000,

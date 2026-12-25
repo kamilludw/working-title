@@ -1,11 +1,13 @@
-import { useAtomValue } from '@effect/atom-react'
+import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import type { ProjectId, Thread } from '../shared/domain.ts'
+import type { Place, ProjectId, Thread } from '../shared/domain.ts'
 import type { Care } from '../shared/rpc/care.ts'
 import { Backend } from './backend.ts'
 import { useCall } from './call.ts'
+import { folderAtom } from './files/state.ts'
 import { Switch } from './Switch.tsx'
+import { whileVisible } from './visible.ts'
 import { SavedInput } from './WorktreeList.tsx'
 
 const watchedAtom = Backend.runtime
@@ -84,4 +86,20 @@ export const LookAfter = ({ number, thread }: { readonly number: number; readonl
       </span>
     </div>
   )
+}
+
+/** By folder too, as a chat can move to another one. */
+const passedIn = Atom.family(({ place }: { readonly place: Place; readonly folder: string }) =>
+  Backend.runtime.atom(
+    whileVisible(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchPassed', { place }))))),
+  ),
+)
+/** The project's check if that passed on exactly the code that is there now. Null unless that is certain. */
+export const usePassed = (place: Place) => {
+  const { commands } = useAtomValue(careAtom)
+  const atom = passedIn({ place, folder: useAtomValue(folderAtom(place)) })
+  const result = useAtomValue(atom)
+  const refresh = useAtomRefresh(atom)
+  const command = AsyncResult.isSuccess(result) ? result.value : null
+  return { command: command !== null && command === commands[place.projectId] ? command : null, refresh }
 }

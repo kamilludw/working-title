@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkRun, checksOf, FakeGh, rawPullRequest } from '../fakeGh.ts'
 import { expect, test } from './harness.ts'
@@ -32,6 +33,18 @@ test('a check after a turn fails, goes to the agent, and passes', async ({ heart
   await changes.getByRole('button', { name: 'Last turn' }).click()
   await expect(changes.getByRole('button', { name: 'fixes.txt' }).first()).toBeVisible()
   await expect(changes.getByRole('button', { name: 'a.txt' }).first()).toBeVisible()
+
+  // Beside Commit, for as long as it is true of what would be committed.
+  await changes.getByRole('button', { name: 'Uncommitted' }).click()
+  const passed = changes.getByText('Check passed on this code')
+  await expect(passed).toBeVisible()
+  await changes.getByRole('button', { name: 'Stage a.txt' }).click()
+  await expect(changes.getByRole('button', { name: 'Unstage a.txt' })).toBeVisible()
+  await expect(passed).toBeHidden()
+  await changes.getByRole('button', { name: 'Unstage a.txt' }).click()
+  await expect(passed).toBeVisible()
+  writeFileSync(join(hearthside.project, 'a.txt'), 'broken now')
+  await expect(passed).toBeHidden()
 })
 
 test('a check that hangs can be stopped', async ({ hearthside }) => {

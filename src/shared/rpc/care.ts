@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { ProjectId, ThreadId } from '../domain.ts'
+import { Place, ProjectId, ThreadId } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
 
 /** What the app does by itself after an agent's turn. All of it is off until the user switches it on. */
@@ -27,6 +27,13 @@ export const CareRpc = RpcGroup.make(
   /** A check that has just failed goes to the agent at once. */
   Rpc.make('SetFixing', { payload: { threadId: ThreadId, on: Schema.Boolean }, error: Rejected }),
   Rpc.make('StopCheck', { payload: { threadId: ThreadId } }),
+  /** The command that passed on exactly the files that are in the place's folder now. Null unless that is certain. */
+  Rpc.make('WatchPassed', {
+    payload: { place: Place },
+    success: Schema.NullOr(Schema.String),
+    error: Rejected,
+    stream: true,
+  }),
   /** Looks after a pull request of the thread's branch until it is merged or closed. Null ends that. */
   Rpc.make('LookAfter', { payload: { threadId: ThreadId, pullRequest: Schema.NullOr(Schema.Int) }, error: Rejected }),
 )

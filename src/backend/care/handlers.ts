@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Effect, Stream } from 'effect'
 import { isActive } from '../../shared/domain.ts'
 import { CareRpc } from '../../shared/rpc/care.ts'
 import { Threads } from '../Threads.ts'
@@ -24,6 +24,7 @@ export const careHandlers = Effect.gen(function* () {
       if (on && !archived && !isActive(state) && !checks.isChecking(threadId)) yield* checks.fix(threadId)
     }),
     StopCheck: ({ threadId }) => checks.stop(threadId),
+    WatchPassed: ({ place }) => Stream.unwrap(Effect.map(threads.folderOf(place), checks.watchPassed)),
     LookAfter: ({ pullRequest, threadId }) => lookAfter(threadId, pullRequest),
   })
 })

@@ -18,7 +18,14 @@ import { basename, dirname, join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
-import { forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from '../src/backend/git/checkpoints.ts'
+import {
+  forgetCheckpoints,
+  isStill,
+  previewRestore,
+  restoreCheckpoint,
+  saveCheckpoint,
+  seeFiles,
+} from '../src/backend/git/checkpoints.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { ItemId, type PathChange, ThreadId } from '../src/shared/domain.ts'
 
@@ -354,6 +361,81 @@ describe('checkpoints', () => {
       const { dir } = yield* repo
       const { message } = yield* Effect.flip(previewRestore(join(dir, 'src'), thread, first))
       assert.strictEqual(message, 'The files of that moment were not kept, or are of another folder.')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+})
+
+describe('the files that a check saw', () => {
+  it.effect('are the same until one differs, whatever is staged or committed', () =>
+    Effect.gen(function* () {
+      const { dir, git, write } = yield* repo
+      write('new.txt', 'new')
+      const seen = yield* seeFiles(join(dir, 'src'))
+      assert(seen)
+      const status = git('status', '--porcelain')
+      const same = isStill(seen)
+      assert.isTrue(yield* seen.isUntouched)
+      assert.isTrue(yield* same)
+      write('secret', 'ignored')
+      assert.isTrue(yield* same)
+      for (const [path, before] of [
+        ['kept.txt', 'one\n'],
+        ['new.txt', 'new'],
+      ] as const) {
+        write(path, 'now')
+        assert.isFalse(yield* same, path)
+        rmSync(join(dir, path))
+        assert.isFalse(yield* same, path)
+        write(path, before)
+        assert.isTrue(yield* same, path)
+      }
+      write('other.txt', '')
+      assert.isFalse(yield* same)
+      rmSync(join(dir, 'other.txt'))
+      chmodSync(join(dir, 'kept.txt'), 0o755)
+      assert.isFalse(yield* same)
+      chmodSync(join(dir, 'kept.txt'), 0o644)
+      assert.strictEqual(git('status', '--porcelain'), status)
+      git('add', '.')
+      git('commit', '-qm', 'Second')
+      assert.isTrue(yield* same)
+      git('init', '-q', 'inside')
+      assert.isFalse(yield* same)
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('were touched when one was written meanwhile, also as it was', () =>
+    Effect.gen(function* () {
+      const { dir, write } = yield* repo
+      const touchedBy = Effect.fnUntraced(function* (change: () => void) {
+        const seen = yield* seeFiles(dir)
+        assert(seen)
+        assert.isTrue(yield* seen.isUntouched)
+        change()
+        return !(yield* seen.isUntouched)
+      }, Effect.scoped)
+      assert.isFalse(yield* touchedBy(() => write('secret', 'x')))
+      assert.isTrue(yield* touchedBy(() => write('kept.txt', 'two\n')))
+      assert.isTrue(
+        yield* touchedBy(() => {
+          write('kept.txt', 'three\n')
+          write('kept.txt', 'two\n')
+        }),
+      )
+      assert.isTrue(yield* touchedBy(() => write('new.txt', '')))
+      assert.isTrue(yield* touchedBy(() => rmSync(join(dir, 'gone.txt'))))
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
+  it.effect('are not known where git can’t tell all of them', () =>
+    Effect.gen(function* () {
+      const { dir, git, write } = yield* repo
+      write('dump.sql', 'x'.repeat(10 * 1024 * 1024 + 1))
+      assert.isNull(yield* seeFiles(dir))
+      rmSync(join(dir, 'dump.sql'))
+      git('init', '-q', 'inside')
+      assert.isNull(yield* seeFiles(dir))
+      assert.isNull(yield* seeFiles(dirname(dir)))
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 })

@@ -69,8 +69,11 @@ const isKeepable = async (path: string) => {
   )
 }
 
-/** Commits everything in the folder, except what git ignores and repos inside, without the user's branch or index noticing. */
-const snapshot = Effect.fnUntraced(function* (root: string) {
+/**
+ * Commits everything in the folder, except what git ignores and repos inside, without the user's branch or index noticing.
+ * The index in `env` stays until the scope closes.
+ */
+const commitAll = Effect.fnUntraced(function* (root: string) {
   const env = yield* ownIndex(root)
   const untracked = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }))
   const keepable = yield* Effect.promise(() => Promise.all(untracked.map((path) => isKeepable(join(root, path)))))
@@ -83,8 +86,14 @@ const snapshot = Effect.fnUntraced(function* (root: string) {
   const tree = (yield* git(['write-tree'], { cwd: root, env })).trim()
   const head = (yield* git(['rev-parse', 'HEAD'], { cwd: root })).trim()
   const input = JSON.stringify({ root, leftOut } satisfies typeof About.Type)
-  return (yield* git([...QUIET, 'commit-tree', tree, '-p', head, '-F', '-'], { cwd: root, env, input })).trim()
-}, Effect.scoped)
+  const commit = (yield* git([...QUIET, 'commit-tree', tree, '-p', head, '-F', '-'], { cwd: root, env, input })).trim()
+  return { commit, env, leftOut }
+})
+const snapshot = (root: string) =>
+  commitAll(root).pipe(
+    Effect.map(({ commit }) => commit),
+    Effect.scoped,
+  )
 
 /** Remembers how the files were before a message. Does nothing outside git. */
 export const saveCheckpoint = Effect.fn('saveCheckpoint')(function* (cwd: string, thread: ThreadId, message: ItemId) {
@@ -166,6 +175,38 @@ export const indexWith = Effect.fnUntraced(function* (root: string, untracked: R
   yield* tryGit([...QUIET, ...args], { cwd: root, env: { ...env, GIT_LITERAL_PATHSPECS: '1' }, input })
   return env
 })
+
+/** Whether there is nothing that git neither ignores nor has in this index. */
+const knowsAll = (root: string, env: Record<string, string>) =>
+  Effect.map(git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }), (others) => others === '')
+
+/**
+ * The files as they are now, but for what git ignores. Null when git can't tell all of them. `isUntouched`: whether none
+ * was written since, not even as it was. It needs the scope to be open.
+ */
+export const seeFiles = Effect.fnUntraced(function* (cwd: string) {
+  const root = yield* findRoot(cwd)
+  if (root === null) return null
+  const began = Date.now()
+  const { commit, env, leftOut } = yield* commitAll(root)
+  if (leftOut.length > 0) return null
+  const isUntouched = Effect.gen(function* () {
+    if (!(yield* knowsAll(root, env))) return false
+    const files = paths(yield* git(['ls-files', '-z'], { cwd: root, env }))
+    // By when they last changed in any way, which nothing can set back.
+    const infos = yield* Effect.promise(() => Promise.all(files.map((path) => look(join(root, path)))))
+    return infos.every((info) => info !== null && info.ctimeMs < began)
+  })
+  return { root, commit, isUntouched }
+})
+export type SeenFiles = NonNullable<Effect.Success<ReturnType<typeof seeFiles>>>
+
+/** Whether the files are what they were then. */
+export const isStill = Effect.fnUntraced(function* ({ commit, root }: Pick<SeenFiles, 'commit' | 'root'>) {
+  const env = yield* indexSince({ commit, root, leftOut: [] })
+  const args = ['diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', commit, '--']
+  return (yield* tryGit([...QUIET, ...args], { cwd: root, env })).code === 0 && (yield* knowsAll(root, env))
+}, Effect.scoped)
 
 /** Of what `git diff --raw` says about a path. */
 const SUBMODULE = /^:(\d+ )?160000 /

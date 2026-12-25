@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { Cause, Clock, Effect, FiberMap, Option, Queue, Scope, Semaphore, Stream } from 'effect'
+import { Cause, Clock, Effect, FiberMap, Option, Queue, Scope, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { PUSH_IT } from '../../shared/asks.ts'
 import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
@@ -7,9 +7,12 @@ import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
 import { isWorking } from '../Announcements.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
+import { isStill, type SeenFiles, seeFiles } from '../git/checkpoints.ts'
+import { unhurried } from '../git/handlers.ts'
 import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { LATE } from '../steady.ts'
 import { type Finished, Threads, type Work } from '../Threads.ts'
+import { Watch } from '../Watch.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { isStrange } from '../worktrees/repo.ts'
 import type { CareStore } from './CareStore.ts'
@@ -34,6 +37,11 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const login = yield* LoginEnv
   const folderEnv = yield* FolderEnv
   const ports = yield* Ports
+  const watch = yield* Watch
+  /** By folder: its last check if that passed, and what files it saw. Not saved: to say nothing is always right. */
+  const passed = yield* SubscriptionRef.make<
+    ReadonlyMap<string, Pick<SeenFiles, 'commit' | 'root'> & { readonly command: string }>
+  >(new Map())
   const running = yield* FiberMap.make<ThreadId>()
   /** Null once there is nothing left to check. */
   const owe = (id: ThreadId, owedSince: ItemId | null) =>
@@ -112,6 +120,11 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       })
     const run = Effect.gen(function* () {
       yield* put('running')
+      yield* SubscriptionRef.update(passed, (all) => new Map([...all].filter(([folder]) => folder !== cwd)))
+      const seen = yield* seeFiles(cwd).pipe(
+        Effect.provideService(Exec, exec),
+        Effect.orElseSucceed(() => null),
+      )
       const heard = yield* Queue.make<string>()
       yield* Stream.fromQueue(heard).pipe(
         Stream.runForEach((text) => threads.appendText(threadId, id, plain(text))),
@@ -119,7 +132,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       )
       // The user's own command line, so it needs their shell.
       const env = yield* login
-      return yield* exec.run(env.SHELL ?? '/bin/zsh', ['-c', command], {
+      const { code } = yield* exec.run(env.SHELL ?? '/bin/zsh', ['-c', command], {
         cwd,
         env: { ...(yield* folderEnv(cwd)), ...extra },
         timeout: (MINUTES + 1) * 60_000,
@@ -128,10 +141,14 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
           Queue.offerUnsafe(heard, text)
         },
       })
+      if (code !== 0) return 'failed' as const
+      // Written during the check, also by the check itself: nobody knows which of them it saw.
+      if (seen && (yield* Effect.orElseSucceed(seen.isUntouched.pipe(Effect.provideService(Exec, exec)), () => false)))
+        yield* SubscriptionRef.update(passed, (all) => new Map(all).set(cwd, { ...seen, command }))
+      return 'completed' as const
     }).pipe(
       // Ends the listening too: nothing may be added once the check is done.
       Effect.scoped,
-      Effect.map(({ code }) => (code === 0 ? ('completed' as const) : ('failed' as const))),
       // Killed, say, or too talkative.
       Effect.catch(({ message }) => {
         said += `\n${message}`
@@ -308,6 +325,24 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     stop: (id: ThreadId) =>
       Effect.andThen(FiberMap.remove(running, id), owe(id, null)).pipe(Effect.ensuring(threads.settle(id))),
     fix,
+    /** The command that passed in a folder, for as long as the files are exactly those that it saw. Otherwise null. */
+    watchPassed: (folder: string) =>
+      SubscriptionRef.changes(passed).pipe(
+        Stream.map((all) => all.get(folder)),
+        Stream.changes,
+        Stream.switchMap((last) => {
+          if (!last) return Stream.succeed(null)
+          const read = unhurried(
+            isStill(last).pipe(
+              Effect.provideService(Exec, exec),
+              Effect.orElseSucceed(() => false),
+              Effect.map((is) => (is ? last.command : null)),
+            ),
+          )
+          return Stream.mapEffect(watch.changes(last.root), () => read)
+        }),
+        Stream.changes,
+      ),
   }
 })
 export type Checks = Effect.Success<ReturnType<typeof makeChecks>>
