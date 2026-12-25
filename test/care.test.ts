@@ -2032,6 +2032,16 @@ describe('a chat that looks after its pull request', () => {
         assert.isBelow((yield* Clock.currentTimeMillis) - archivedAt, 3_600_000)
         yield* threads.archive(id, false)
         yield* inTime(isUnderway)
+        // Nor while it waits for a yes, and then again once it is done.
+        yield* threads.sendTurn(id, 'approve')
+        const { state } = yield* until(threads.findThread(id), ({ state }) => state._tag === 'AwaitingApproval')
+        const askedAt = yield* Clock.currentTimeMillis
+        yield* inTime(Effect.map(isUnderway, (is) => !is))
+        assert.isBelow((yield* Clock.currentTimeMillis) - askedAt, 3_600_000)
+        if (state._tag === 'AwaitingApproval') yield* threads.respond(id, state.approvalId, 'accept')
+        yield* idle(id)
+        yield* TestClock.adjust('6 minutes')
+        yield* inTime(isUnderway)
         // Nor while its queue waits for the user.
         yield* threads.sendTurn(id, 'wait')
         yield* until(threads.findThread(id), ({ state }) => state._tag === 'Running')

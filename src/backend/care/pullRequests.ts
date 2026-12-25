@@ -41,7 +41,7 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
     // Queued messages wait for the user, and would go with the next one.
     const waits = archived || (!isActive(state) && queue.length > 0)
     // Nobody hears of its checks until then.
-    if (waits) yield* awaiting.letGo(id)
+    if (waits || state._tag === 'AwaitingApproval') yield* awaiting.letGo(id)
     const isIdle = !waits && !isActive(state) && !checks.isChecking(id)
     return isIdle && (yield* isSteady)
   })
