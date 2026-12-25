@@ -20,7 +20,7 @@ export const useCommands = (
   useEffect(() => {
     if (!result.waiting && !AsyncResult.isInitial(result)) refresh()
   }, [atom])
-  if (query === null) return { commands: [], note: null }
+  if (query === null) return { commands: [], note: null, isLoading: false }
   const note = AsyncResult.isInitial(result)
     ? 'Loading skills…'
     : AsyncResult.isFailure(result) && !result.waiting
@@ -32,5 +32,6 @@ export const useCommands = (
       query,
     ),
     note,
+    isLoading: AsyncResult.isInitial(result),
   }
 }

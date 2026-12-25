@@ -17,9 +17,11 @@ export const useFiles = (place: Place, query: string | null) => {
     if (!result.waiting && !AsyncResult.isInitial(result)) refresh()
   }, [atom])
   const files = AsyncResult.getOrElse(result, () => null)
+  const isLoading = query !== null && AsyncResult.isInitial(result)
   return {
     files: useMemo(() => (query === null || !files ? [] : filesMatching(files, query, 8)), [files, query]),
     // Without a list, an @ is just an @.
-    note: query !== null && AsyncResult.isInitial(result) ? 'Loading files…' : null,
+    note: isLoading ? 'Loading files…' : null,
+    isLoading,
   }
 }

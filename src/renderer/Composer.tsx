@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -107,10 +108,14 @@ export const Composer = (props: {
 
   const query = closed ? null : (/^\/(\S*)$/.exec(text)?.[1] ?? null)
   const mention = closed ? null : mentionAt(text, caret)
-  const { commands: skills, note } = useCommands({ projectId, accountId: thread.account }, query)
+  const { commands: skills, isLoading, note } = useCommands({ projectId, accountId: thread.account }, query)
   const own = templates.filter((template) => template.projectId === null || template.projectId === projectId)
   const commands = query === null ? [] : withTemplates(skills, own, query)
-  const { files, note: filesNote } = useFiles(placeOf(projectId, threadId), mention?.query ?? null)
+  const {
+    files,
+    isLoading: isLoadingFiles,
+    note: filesNote,
+  } = useFiles(placeOf(projectId, threadId), mention?.query ?? null)
 
   const change = (value: string, at = value.length) => {
     setClosed(false)
@@ -140,6 +145,7 @@ export const Composer = (props: {
     ? {
         label: 'Files',
         note: filesNote,
+        isLoading: isLoadingFiles,
         completions: files.map((path) => {
           const from = path.lastIndexOf('/') + 1
           return { id: path, name: path.slice(from), detail: path.slice(0, from) }
@@ -153,6 +159,7 @@ export const Composer = (props: {
     : {
         label: 'Commands',
         note,
+        isLoading,
         completions: commands.map(({ detail, id, name, template }) => ({
           id,
           name: template ? name : `/${name}`,
@@ -178,6 +185,15 @@ export const Composer = (props: {
     setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
     setImages((added) => [...images, ...added])
   }
+  /** The text that Enter was pressed on before the list was there. Whatever the user does next takes that back. */
+  const [picking, setPicking] = useState<string | null>(null)
+  useEffect(() => {
+    if (picking === null || completing.isLoading) return
+    setPicking(null)
+    if (picking !== text) return
+    if (choice && choice.id !== query) choose(choice.id)
+    else void send((message) => props.onSend(message, false))
+  }, [picking, completing.isLoading])
   const addImages = async (files: ReadonlyArray<File>) => {
     setAdding((n) => n + files.length)
     const added: Array<ImageId> = []
@@ -240,6 +256,7 @@ export const Composer = (props: {
   }
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const { key, metaKey } = event
+    if (!event.repeat) setPicking(null)
     if (!metaKey && inMenu(event)) return event.preventDefault()
     // `isComposing`: Enter also confirms a word in Japanese, Chinese and Korean input.
     if (event.nativeEvent.isComposing) return
@@ -260,7 +277,9 @@ export const Composer = (props: {
     } else if (key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       // An Enter held down from elsewhere, say after renaming the thread, must not send the draft.
-      if (!event.repeat) void send((message) => props.onSend(message, metaKey))
+      if (event.repeat) return
+      if (completing.isLoading && !choice && !metaKey) setPicking(text)
+      else void send((message) => props.onSend(message, metaKey))
     }
   }
   return (
@@ -360,7 +379,11 @@ export const Composer = (props: {
               void addImages(files)
             }}
             onKeyDown={onKeyDown}
-            onBlur={() => setClosed(true)}
+            onPointerDown={() => setPicking(null)}
+            onBlur={() => {
+              setPicking(null)
+              setClosed(true)
+            }}
           />
         </div>
         {active && (

@@ -340,6 +340,40 @@ const give = ({ page }: Hearthside, how: 'paste' | 'drop', width: number, type =
     { how, type, width },
   )
 
+test('Enter waits for the list of skills or files, and then picks from it', async ({ hearthside }) => {
+  const enterEarly = async (text: string, meanwhile = async () => {}) => {
+    await expect(box(hearthside)).toBeVisible()
+    await hearthside.beforeAnswers(async () => {
+      await box(hearthside).fill('')
+      await hearthside.page.keyboard.type(text)
+      await hearthside.page.keyboard.press('Enter')
+      await meanwhile()
+    })
+  }
+  await enterEarly('/find')
+  await expect(box(hearthside)).toHaveValue('/find-skills ')
+  await enterEarly('see @READ')
+  await expect(box(hearthside)).toHaveValue('see README.md ')
+  await expect(hearthside.transcript()).not.toContainText('find')
+
+  // What isn't in the list may be a command of the agent's own.
+  await hearthside.restart()
+  await enterEarly('/nothing', () => expect(box(hearthside)).toHaveValue('/nothing'))
+  await expect(hearthside.transcript()).toContainText('Echo: /nothing')
+
+  // Whoever goes on typing isn't done.
+  await hearthside.restart()
+  await enterEarly('/find', () => hearthside.page.keyboard.type('-'))
+  await hearthside.page.waitForTimeout(500)
+  await expect(box(hearthside)).toHaveValue('/find-')
+
+  await hearthside.app.close()
+  writeFileSync(join(hearthside.home, 'signed-out'), '')
+  await hearthside.launch()
+  await enterEarly('/finding')
+  await expect(box(hearthside)).toHaveValue('')
+})
+
 test('paste a table as text, though it comes with a picture of it', async ({ hearthside }) => {
   const prevented = (text: string, name: string) =>
     box(hearthside).evaluate(
