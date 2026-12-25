@@ -25,6 +25,7 @@ import { Icon } from '../Icon.tsx'
 import { openDocuments } from '../language/documents.ts'
 import { languageHelp } from '../language/extension.ts'
 import { LanguageBar } from '../language/LanguageBar.tsx'
+import { Outside, type OutsideFile } from '../language/Outside.tsx'
 import { useActions } from '../language/useActions.ts'
 import { useProse } from '../language/useProse.tsx'
 import { Prose } from '../Prose.tsx'
@@ -353,7 +354,13 @@ export const FileView = (props: {
   useEffect(() => {
     if (content) buffers.read(path, content)
   }, [content, buffers, path])
-  const actions = useActions(place, path, buffers)
+  const [outside, setOutside] = useState<OutsideFile | null>(null)
+  const [goTo, setGoTo] = useAtom(goToAtom)
+  // Somebody wants to see this file itself.
+  useEffect(() => {
+    if (goTo?.file === file) setOutside(null)
+  }, [goTo, file])
+  const actions = useActions(place, path, buffers, setOutside)
   useHalfCommands([{ id: 'save-file', run: () => void actions.save() }])
 
   const missing = theirs?.version === null
@@ -378,6 +385,8 @@ export const FileView = (props: {
         )}
         {against ? (
           <Compared place={place} path={path} against={against} onClose={() => setAgainst(null)} />
+        ) : outside ? (
+          <Outside place={place} file={outside} onClose={() => setGoTo({ file, line: undefined, column: undefined })} />
         ) : preview ? (
           <Preview file={file} path={path} />
         ) : (

@@ -69,6 +69,13 @@ export const CodeLocation = Schema.Struct({
 })
 export type CodeLocation = typeof CodeLocation.Type
 
+export const Definition = Schema.Union([
+  Schema.TaggedStruct('Inside', CodeLocation.fields),
+  /** Outside the place's folder, where nothing can be opened by its path. So its text comes with it. */
+  Schema.TaggedStruct('Outside', { ...CodeLocation.fields, text: Schema.String }),
+])
+export type Definition = typeof Definition.Type
+
 export const Completion = Schema.Struct({
   label: Schema.String,
   /** As CodeMirror calls them: `function`, `variable`, `type` and so on. */
@@ -141,7 +148,7 @@ export const LanguageRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('SignatureHelp', { payload: where, success: Schema.NullOr(Signature), error: Rejected }),
-  Rpc.make('FindDefinition', { payload: where, success: Schema.Array(CodeLocation), error: Rejected }),
+  Rpc.make('FindDefinition', { payload: where, success: Schema.NullOr(Definition), error: Rejected }),
   /** `complete`: whether nothing can be missing, such as what uses it in a package that the server hasn't loaded. */
   Rpc.make('FindReferences', {
     payload: where,

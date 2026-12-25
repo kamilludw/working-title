@@ -462,7 +462,7 @@ describe('language servers', () => {
         yield* a.until(isReady)
         const on = { place, path: 'a.ts', position: at(0, 5) }
         assert.match(yield* handlers.Hover(on), /Says \*\*price\*\*/)
-        assert.deepStrictEqual(yield* handlers.FindDefinition(on), [{ path: 'b.ts', position: at(0, 4) }])
+        assert.deepStrictEqual(yield* handlers.FindDefinition(on), { _tag: 'Inside', path: 'b.ts', position: at(0, 4) })
         assert.deepStrictEqual(
           (yield* handlers.FindReferences(on)).matches.map(({ line, path, text }) => `${path}:${line} ${text}`),
           ['a.ts:1 use price  ', 'b.ts:1 def price', 'b.ts:2 price'],
@@ -637,7 +637,11 @@ describe('language servers', () => {
         const hover = yield* handlers.Hover(at0)
         assert.match(hover, /const price: 100/)
         assert.match(hover, /In cents/)
-        assert.deepStrictEqual(yield* handlers.FindDefinition(at0), [{ path: 'price.ts', position: at(1, 13) }])
+        assert.deepStrictEqual(yield* handlers.FindDefinition(at0), {
+          _tag: 'Inside',
+          path: 'price.ts',
+          position: at(1, 13),
+        })
         const { items } = yield* handlers.Complete({ ...at0, position: at(2, 3), typed: null })
         assert.strictEqual(items[0]?.label, 'price')
         const { edits } = yield* handlers.RenameSymbol({ ...at0, name: 'cost' })
@@ -794,6 +798,42 @@ describe('language servers', () => {
           'packages/web/src/index.ts: @m/core/tax',
         ])
         assert.deepStrictEqual(yield* move(handlers, 'packages/core/package.json', 'packages/core/p.txt'), [])
+      }),
+    )
+  })
+
+  it.live('give the text of a definition outside the folder, but only of code', () => {
+    writePackages()
+    const top = root
+    write('tax.ts', '\nexport const tax = 1\n')
+    write('keys.json', '{ "key": 1 }')
+    root = join(top, 'packages/api')
+    installTypeScript()
+    const text =
+      "import { tax } from '../../../tax.js'\nimport { Price } from '@m/core'\nimport keys from '../../../keys.json'\n"
+    write('src/index.ts', text)
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const path = 'src/index.ts'
+        const file = yield* opened(handlers, path, text)
+        yield* file.until(isReady)
+        const find = (line: number, character: number) =>
+          handlers.FindDefinition({ place, path, position: at(line, character) })
+        assert.deepStrictEqual(yield* find(0, 10), {
+          _tag: 'Outside',
+          path: join(top, 'tax.ts'),
+          position: at(1, 13),
+          text: '\nexport const tax = 1\n',
+        })
+        const price = yield* find(1, 10)
+        assert.deepStrictEqual([price?._tag, price?.path], ['Outside', join(top, core)])
+        const refused = yield* Effect.flip(find(2, 35))
+        assert.strictEqual(refused.message, `${join(top, 'keys.json')} can’t be shown.`)
+        // Nothing else reads there, also not after a server has named it.
+        for (const path of [join(top, 'tax.ts'), '../../tax.ts']) {
+          const { message } = yield* Effect.flip(Stream.runDrain(handlers.OpenDocument({ place, path })))
+          assert.match(message, /outside/)
+        }
       }),
     )
   })

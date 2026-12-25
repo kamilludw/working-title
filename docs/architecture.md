@@ -85,6 +85,7 @@ flowchart LR
 - The editor sends the whole text, in order, and gets a number for it. Problems say which text they are about, and the editor moves them along with what was typed since, so none is ever drawn at a wrong place.
 - What the watcher sees is passed on to servers that asked for it: agents write files that no editor has open.
 - TypeScript only knows the packages of open files. For references and renames the backend opens those that have the name, and closes them again (`uses.ts`, ADR 136).
+- A definition outside the folder is answered with its text, as the window can't ask for a file there (ADR 137).
 - Changes from a server are data: the backend refuses paths outside the folder or in packages, and files that changed after it was asked. A server can't change files by itself (`workspace/applyEdit` is refused).
 
 ## Permissions and approvals

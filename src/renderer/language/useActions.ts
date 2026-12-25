@@ -14,6 +14,7 @@ import { addToDraft } from '../review.ts'
 import { draftAtom, revealAtom } from '../ui.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
 import { problemsIn } from './extension.ts'
+import type { OutsideFile } from './Outside.tsx'
 import { fixesAtom, startsAtom } from './state.ts'
 import { useApply } from './useApply.ts'
 
@@ -43,7 +44,13 @@ export const problemsAsText = (path: string, state: EditorState) =>
   ].join('\n')
 
 /** What language servers can do with the file at `path`, which is on screen. */
-export const useActions = (place: Place, path: string, buffers: Buffers) => {
+export const useActions = (
+  place: Place,
+  path: string,
+  buffers: Buffers,
+  /** Shows a definition that isn't in the place's folder. */
+  showOutside: (file: OutsideFile) => void,
+) => {
   const registry = useContext(RegistryContext)
   const call = useCall()
   const applying = useApply(place, buffers)
@@ -69,8 +76,9 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
           NOT_KNOWN),
         view,
       )
-      const [first] = answer?.value ?? []
-      if (first) openFile(place, first.path, first.position.line + 1, first.position.character + 1)
+      const found = answer?.value
+      if (found?._tag === 'Outside') showOutside(found)
+      else if (found) openFile(place, found.path, found.position.line + 1, found.position.character + 1)
       else if (answer) say('No definition found.')
     }
     const withView =
@@ -217,7 +225,7 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
           registry.update(startsAtom(folder), (starts) => starts + 1)
       },
     }
-  }, [registry, call, applying, place, path, buffers])
+  }, [registry, call, applying, place, path, buffers, showOutside])
 }
 export type Actions = ReturnType<typeof useActions>
 

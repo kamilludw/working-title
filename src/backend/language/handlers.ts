@@ -5,7 +5,15 @@ import type { Place } from '../../shared/domain.ts'
 import { applyChanges, changedLines, linesWith, partsAt, toChanges } from '../../shared/edits.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { SearchMatch } from '../../shared/rpc/files.ts'
-import type { Applied, Completions, DocumentState, FileEdits, Position, Range } from '../../shared/rpc/language.ts'
+import type {
+  Applied,
+  Completions,
+  Definition,
+  DocumentState,
+  FileEdits,
+  Position,
+  Range,
+} from '../../shared/rpc/language.ts'
 import type { Exec } from '../Exec.ts'
 import { readContent, saveText } from '../files/files.ts'
 import { toChange, toWrite } from '../files/paths.ts'
@@ -56,6 +64,8 @@ type Where = At & { readonly position: Position }
 
 const uriIn = (root: string, file: string) => protocol.uriOf(join(root, file))
 const isPackage = (path: string) => path.split(sep).includes('node_modules')
+/** Not data, which can hold secrets: a text can be written so that a server names any file. */
+const isCode = (path: string) => ![null, 'json', 'jsonc', 'terraform-vars'].includes(languageOf(path))
 const overlaps = (a: Range, b: Range) => {
   const isBefore = (one: Position, other: Position) =>
     one.line < other.line || (one.line === other.line && one.character < other.character)
@@ -489,12 +499,17 @@ export const languageHandlers = Effect.gen(function* () {
       return answers.map(({ answer }) => protocol.readSignature(answer)).find((signature) => signature !== null) ?? null
     }),
 
-    FindDefinition: Effect.fnUntraced(function* (at: Where) {
+    FindDefinition: Effect.fnUntraced(function* (at: Where): Effect.fn.Return<Definition | null, Rejected> {
       const document = yield* documentAt(at)
       const answers = yield* ask(document, 'textDocument/definition', () => place(document, at.position))
-      return answers
+      const [first] = answers
         .flatMap(({ answer }) => protocol.readLocations(answer))
         .flatMap((location) => protocol.locationIn(document.root, location) ?? [])
+      if (!first) return null
+      if (!isAbsolute(first.path)) return { _tag: 'Inside', ...first }
+      const content = isCode(first.path) ? yield* tryTo(() => textAt('/', relative('/', first.path))) : null
+      if (!content) return yield* new Rejected({ message: `${first.path} can’t be shown.` })
+      return { _tag: 'Outside', ...first, text: content.text }
     }),
 
     FindReferences: Effect.fnUntraced(function* (at: Where) {

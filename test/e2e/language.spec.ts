@@ -1,4 +1,4 @@
-import { readFileSync, utimesSync } from 'node:fs'
+import { readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { installLanguageServer } from '../languageServer.ts'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -148,6 +148,39 @@ test('what a name is, where it is from and where it is used', async ({ hearthsid
   await expect(page.getByRole('dialog').getByRole('option')).toHaveText([/price.*price\.ts/])
   await page.keyboard.press('Enter')
   await expect(panel.getByRole('tab', { selected: true })).toContainText('price.ts')
+})
+
+test('shows a definition outside the folder over the file, to read', async ({ hearthside }) => {
+  const { bar, editor, goTo, open, page, panel } = await setUp(hearthside)
+  const far = join(hearthside.project, '..', 'far.ts')
+  writeFileSync(far, `${'\n'.repeat(200)}  def far\n`)
+  hearthside.write('near.ts', 'far away\n')
+  await open('near.ts')
+  await expect(bar).toHaveText('TypeScript')
+  const definition = panel.getByRole('region', { name: 'Definition' })
+  const tree = await panel.getByRole('treeitem').allTextContents()
+  await goTo(1, 1)
+  await page.keyboard.press('F12')
+  await expect(definition).toContainText('far.tsRead-only')
+  await expect(editor.locator('.cm-activeLine')).toHaveText('  def far', { useInnerText: true })
+  await expect(editor).toBeFocused()
+  await page.keyboard.type('X')
+  await expect(editor.locator('.cm-activeLine')).toHaveText('  def far', { useInnerText: true })
+  await expect(panel.getByRole('tab')).toHaveText(['near.ts'])
+  expect(await panel.getByRole('treeitem').allTextContents()).toEqual(tree)
+
+  // Escape goes back to where it was asked.
+  await page.keyboard.press('Escape')
+  await expect(definition).toBeHidden()
+  await expect(editor).toBeFocused()
+  await page.keyboard.type('X')
+  await expect(editor.locator('.cm-line').first()).toHaveText('fXar away')
+  await page.keyboard.press('Meta+z')
+
+  await page.keyboard.press('F12')
+  await expect(definition).toBeVisible()
+  await open('near.ts')
+  await expect(definition).toBeHidden()
 })
 
 test('completions and the parameters of a call', async ({ hearthside }) => {

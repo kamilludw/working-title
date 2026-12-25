@@ -106,7 +106,8 @@ const answers = {
         }
       : null,
   'textDocument/definition': (params) =>
-    all().flatMap((uri) =>
+    // In a file next to the project's folder.
+    (wordAt(params) === 'far' ? [pathToFileURL(join(root, '..', 'far.ts')).href] : all()).flatMap((uri) =>
       symbols(uri)
         .filter(({ word }) => word === wordAt(params))
         .map(({ range }) => ({ uri, range })),
