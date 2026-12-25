@@ -27,7 +27,7 @@ import {
   type Retry,
   type TokenUse,
 } from '../../shared/domain.ts'
-import { CLEARED, STARTED, SUMMARISED } from '../../shared/transcript.ts'
+import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import { isFinal } from '../commandRules.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { isInside } from '../files/paths.ts'
@@ -603,7 +603,7 @@ export const makeConversation = (
         return onUser(message, end)
       case 'conversation_reset':
         used = null
-        return [notice(CLEARED), STARTED_OVER, contextUnknown()]
+        return [notice(clearedBy('claude')), STARTED_OVER, contextUnknown()]
       case 'rate_limit_event': {
         const { isUsingOverage, status } = message.rate_limit_info
         // With extra usage, Claude goes on after the plan is used up.

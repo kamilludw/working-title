@@ -1,5 +1,5 @@
 import type { ContextPart, Item, ItemContent } from '../shared/domain.ts'
-import { CLEARED, handOver, itemsAfter, joinedIn, SUMMARISED } from '../shared/transcript.ts'
+import { handOver, isCleared, itemsAfter, joinedIn, SUMMARISED } from '../shared/transcript.ts'
 
 /** Roughly, for English and code. */
 const CHARACTERS_PER_TOKEN = 4
@@ -24,6 +24,9 @@ const partOf = (content: ItemContent): readonly [name: string, characters: numbe
   }
 }
 
+const isSummarised = ({ content }: Item) =>
+  content._tag === 'Notice' && Object.values<string>(SUMMARISED).includes(content.text)
+
 /** What probably fills the context of an agent that only tells how full it is, the largest first. */
 export const estimateParts = (items: ReadonlyArray<Item>, used: number): ReadonlyArray<ContextPart> => {
   const counted = new Map<string, number>()
@@ -35,10 +38,7 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
     total += tokens
   }
   const countAll = (items: ReadonlyArray<Item>) => {
-    const forgotten = items.findLastIndex(
-      ({ content }) =>
-        content._tag === 'Notice' && [CLEARED, SUMMARISED.claude, SUMMARISED.codex].includes(content.text),
-    )
+    const forgotten = items.findLastIndex((item) => isCleared(item) || isSummarised(item))
     // Without an answer it never got the message, and the agent from before may have gone on.
     const isAnswered = (at: number) =>
       items.slice(at).find(({ content }) => !['Notice', 'Check', 'FilesRestored'].includes(content._tag))?.content

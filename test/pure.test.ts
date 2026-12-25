@@ -37,7 +37,7 @@ import {
   UNSET,
 } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
-import { CLEARED, handOver as handOverTo, imagesToHandOver, TOOK_OVER } from '../src/shared/transcript.ts'
+import { clearedBy, handOver as handOverTo, imagesToHandOver, TOOK_OVER } from '../src/shared/transcript.ts'
 
 describe('a choice that is shown before it is saved', () => {
   const before = { permission: 'ask', planning: false, settings: UNSET } as const
@@ -648,9 +648,13 @@ describe('handing a thread over', () => {
     expect(handOver([task, { ...command, status: 'declined' }, next])).toContain(
       'User: task\n\nAgent ran (declined): rm x',
     )
-    const notice: ItemContent = { _tag: 'Notice', text: CLEARED }
-    expect(handOver(items(user('old'), agent('old'), notice, user('b')))).toBeUndefined()
-    expect(handOver(items(user('old'), agent('old'), notice, user('a'), agent('new'), user('b')))).not.toContain('old')
+    for (const by of ['claude', 'codex'] as const) {
+      const notice: ItemContent = { _tag: 'Notice', text: clearedBy(by) }
+      expect(handOver(items(user('old'), agent('old'), notice, user('b')))).toBeUndefined()
+      expect(handOver(items(user('old'), agent('old'), notice, user('a'), agent('new'), user('b')))).not.toContain(
+        'old',
+      )
+    }
   })
   it('gives the end of what the last commands printed, as far as there is room', () => {
     const ran = (command: string, output: string, status: Item['status'] = 'completed'): Item => ({

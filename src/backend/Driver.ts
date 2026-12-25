@@ -190,8 +190,12 @@ export const Cut = Schema.Struct({
 })
 export type Cut = typeof Cut.Type
 
-/** The one of the agents' own commands that is offered. A skill with that name comes before it. */
+/** One of the agents' own commands, which are offered too. A skill with that name comes before it. */
 export const COMPACT: Skill = { name: 'compact', description: 'Shorten this chat to free up space' }
+
+/** Claude's own too. For the others `Threads` does it, as a new conversation takes a new session. */
+export const CLEAR: Skill = { name: 'clear', description: 'Start afresh: the agent forgets the messages above' }
+export const isClearing = (text: string) => /^\/clear(\s|$)/.test(text)
 
 export interface ProviderDriver {
   /** The session, and any process behind it that nothing else uses, lives as long as the scope. */

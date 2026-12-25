@@ -4,7 +4,7 @@ import { partsOf } from '../src/backend/claude/contextParts.ts'
 import { estimateParts } from '../src/renderer/contextParts.ts'
 import { modelLists } from '../src/renderer/modelLists.ts'
 import { type Account, AccountId, type Item, type ItemContent, ItemId } from '../src/shared/domain.ts'
-import { GOES_ON, handOver, SUMMARISED, TAKES_OVER, TOOK_OVER } from '../src/shared/transcript.ts'
+import { clearedBy, GOES_ON, handOver, SUMMARISED, TAKES_OVER, TOOK_OVER } from '../src/shared/transcript.ts'
 
 const row = (id: string, tokens: number, kind = 'used') => ({ id, name: id, tokens, kind })
 
@@ -87,12 +87,14 @@ describe('what probably fills the context of Codex', () => {
   })
 
   it('leaves out what it no longer sees, and long output that it never saw', () => {
-    const chat = items(
-      { _tag: 'AgentMessage', text: text(50_000) },
-      { _tag: 'Notice', text: SUMMARISED.codex },
-      { _tag: 'Command', command: '', output: text(25_000) },
-    )
-    expect(estimateParts(chat, 12_000).map(({ tokens }) => tokens)).toEqual([10_000, 2_000])
+    for (const notice of [SUMMARISED.codex, clearedBy('codex')]) {
+      const chat = items(
+        { _tag: 'AgentMessage', text: text(50_000) },
+        { _tag: 'Notice', text: notice },
+        { _tag: 'Command', command: '', output: text(25_000) },
+      )
+      expect(estimateParts(chat, 12_000).map(({ tokens }) => tokens)).toEqual([10_000, 2_000])
+    }
   })
 
   it('counts what another agent did before only as far as it was told', () => {

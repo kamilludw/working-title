@@ -1233,7 +1233,7 @@ describe('Codex edge cases', () => {
         )
         yield* push(started)
         yield* settle
-        yield* Effect.flip(session.steer(QueuedId.make('a'), '/compact', []))
+        for (const own of ['/compact', '/clear']) yield* Effect.flip(session.steer(QueuedId.make('a'), own, []))
         assert.lengthOf(requests('turn/steer'), 0)
         yield* crash
       }),

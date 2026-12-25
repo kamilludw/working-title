@@ -9,7 +9,7 @@ import {
   type ThreadState,
   type UsageLimit,
 } from './domain.ts'
-import { CLEARED, toHandOver } from './transcript.ts'
+import { isCleared, toHandOver } from './transcript.ts'
 
 /** The agent's clock may be a little behind, and too early would only fail again. */
 export const continuesAt = (resetsAt: number) => resetsAt + 60_000
@@ -145,9 +145,8 @@ export const GO_ON: Message = { text: 'Go on where you stopped.', images: [] }
 /** Makes another agent go on. When none has done anything yet, nothing is handed over, so it gets the messages again. */
 export const takeOver = (items: ReadonlyArray<Item>): Message => {
   if (toHandOver(items).length > 0) return GO_ON
-  const cleared = items.findLastIndex(({ content }) => content._tag === 'Notice' && content.text === CLEARED)
   const messages = items
-    .slice(cleared + 1)
+    .slice(items.findLastIndex(isCleared) + 1)
     .flatMap(({ content }) => (content._tag === 'UserMessage' && content.text !== GO_ON.text ? [content] : []))
   if (messages.length === 0) return GO_ON
   return {

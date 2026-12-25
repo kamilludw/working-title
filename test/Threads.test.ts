@@ -96,6 +96,8 @@ const setup = Effect.gen(function* () {
   const forgotten = { is: false }
   /** Whether the agent can copy a conversation. */
   const copying = { fails: false }
+  /** What more is installed for the agents. */
+  const installed: Array<string> = []
   const ready = yield* Deferred.make<void, ProviderError>()
   let events = yield* Queue.make<ProviderEvent, ProviderError>()
   /** Whether listing models works. */
@@ -136,7 +138,7 @@ const setup = Effect.gen(function* () {
           ? new ProviderError({ message: 'not signed in' })
           : Effect.succeed({ models: listing.isEmpty ? [] : [MODEL], defaults: UNSET })
       }),
-    skills: () => Effect.succeed([{ name: `${name}skill`, description: '' }]),
+    skills: () => Effect.succeed([`${name}skill`, ...installed].map((name) => ({ name, description: '' }))),
     draft: () => Effect.succeed(''),
     conversations: () => Effect.succeed([]),
     adopt: () => new ProviderError({ message: 'none' }),
@@ -249,6 +251,7 @@ const setup = Effect.gen(function* () {
     leftRunning,
     forgotten,
     copying,
+    installed,
     ready,
     launch,
     emit: (event: ProviderEvent) => Queue.offer(events, event),
@@ -931,6 +934,7 @@ describe('Threads', () => {
       yield* Deferred.succeed(ready, undefined)
       const first = yield* launch
       const id = yield* newThread(first.threads, dir)
+      yield* first.threads.configureThread(id, CLAUDE, UNSET)
       yield* first.threads.sendTurn(id, '/clear')
       yield* emit({ _tag: 'TurnStarted' })
       yield* stateIs(first.threads, id, 'Running')
@@ -941,7 +945,7 @@ describe('Threads', () => {
       const { threads } = yield* launch
       yield* threads.sendTurn(id, 'more')
       yield* stateIs(threads, id, 'Running')
-      assert.include(calls, 'start provider-2')
+      assert.include(calls, 'claude start provider-2')
     }),
   )
 
@@ -3056,7 +3060,7 @@ describe('Accounts', () => {
       // The agent was still in another folder.
       yield* add('three')
       yield* add('four')
-      yield* emit({ _tag: 'Notice', text: Transcript.CLEARED })
+      yield* emit({ _tag: 'Notice', text: Transcript.clearedBy('claude') })
       yield* more('five')
       yield* add('four')
       yield* add('five')
@@ -3147,7 +3151,7 @@ describe('Accounts', () => {
       yield* cleared.app.threads.sendTurn(cleared.id, '/clear')
       yield* stateIs(cleared.app.threads, cleared.id, 'Running')
       yield* cleared.emit({ _tag: 'TurnStarted' })
-      yield* cleared.emit({ _tag: 'Notice', text: Transcript.CLEARED })
+      yield* cleared.emit({ _tag: 'Notice', text: Transcript.clearedBy('claude') })
       yield* cleared.emit({ _tag: 'TurnEnded', failure: null })
       yield* stateIs(cleared.app.threads, cleared.id, 'Idle')
       yield* cleared.pick(CODEX, 'provider-2')
@@ -3173,6 +3177,81 @@ describe('Accounts', () => {
       assert.match(moved.last(), whole)
     }),
   )
+
+  describe('/clear, for an agent that has none', () => {
+    const clear = Effect.fnUntraced(function* (threads: Service, id: ThreadId, text = '/clear') {
+      yield* threads.sendTurn(id, text)
+      yield* stateIs(threads, id, text === '/clear' ? 'Idle' : 'Failed')
+    })
+
+    for (const isRestarted of [false, true])
+      it.live(`starts a new conversation without what was before${isRestarted ? ', also after a restart' : ''}`, () =>
+        Effect.gen(function* () {
+          const { again, app, id, last, notices, pick, say, starts, thread } = yield* passedOn()
+          yield* say('three')
+          yield* clear(app.threads, id)
+          assert.strictEqual((yield* notices).at(-1), 'Codex no longer sees the messages above.')
+          assert.match(last(), /three$/)
+          assert.deepInclude(yield* thread, { context: null, away: {} })
+          if (isRestarted) yield* again
+          yield* pick(CODEX, 'provider-2')
+          yield* say('four')
+          assert.deepStrictEqual([starts().at(-1), last()], ['start null', 'turn four'])
+          // Nor does the other one go on with what it had.
+          yield* pick(CLAUDE, 'claude-2')
+          yield* say('five')
+          assert.strictEqual(starts().at(-1), 'claude start null')
+          assert.match(last(), /:\n\nUser: four\n\nCodex: re: four\n<.*five$/s)
+        }),
+      )
+
+    it.live('says what that ended', () =>
+      Effect.gen(function* () {
+        const { app, emit, id, notices, say } = yield* passedOn()
+        yield* say('three')
+        yield* emit({ _tag: 'BackgroundChanged', tasks: [{ id: '1', name: 'npm run dev' }] })
+        yield* app.threads.workspace.pipe(
+          Stream.takeUntil((w) => w.threads.some(({ background }) => background.length > 0)),
+          Stream.runDrain,
+          soon,
+        )
+        yield* clear(app.threads, id)
+        assert.deepStrictEqual((yield* notices).slice(-2), [
+          'Codex no longer sees the messages above.',
+          'That ended what was still running: npm run dev',
+        ])
+      }),
+    )
+
+    it.live('leaves a copied chat without a copy of the conversation', () =>
+      Effect.gen(function* () {
+        const { app, did, id, say } = yield* copied()
+        yield* clear(app.threads, id)
+        yield* say('new')
+        assert.deepStrictEqual(did(), ['start null', 'turn new'])
+      }),
+    )
+
+    it.live('takes no text with it, and is left to a skill of that name', () =>
+      Effect.gen(function* () {
+        const { app, id, installed, last, notices, say } = yield* passedOn()
+        yield* clear(app.threads, id, '/clear the cache')
+        assert.include((yield* notices).at(-1), 'Send /clear by itself')
+        installed.push('clear')
+        yield* say('/clear')
+        assert.match(last(), /\/clear$/)
+      }),
+    )
+
+    it.live('is in the list of commands', () =>
+      Effect.gen(function* () {
+        const { app, dir } = yield* passedOn()
+        const { id } = yield* app.threads.addProject(dir)
+        const names = (yield* app.threads.listSkills(id, CODEX)).map(({ name }) => name)
+        assert.deepStrictEqual(names, ['skill', 'clear'])
+      }),
+    )
+  })
 
   it.live('never takes an account back to a conversation from before another sign-in', () =>
     Effect.gen(function* () {

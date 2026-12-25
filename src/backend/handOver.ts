@@ -1,5 +1,5 @@
 import type { Item } from '../shared/domain.ts'
-import { CLEARED, itemsAfter, joinedIn, restoredText, wasCleared } from '../shared/transcript.ts'
+import { isCleared, itemsAfter, joinedIn, restoredText } from '../shared/transcript.ts'
 import type { ThreadRow } from './Store.ts'
 
 /** Not what came once the last message that it got was done with: other messages, and files that the user put back. */
@@ -25,7 +25,7 @@ export const takeUp = (row: ThreadRow, items: ReadonlyArray<Item>): Partial<Thre
     providerThreadId === null || providerThreadOf === null || upTo === null
       ? others
       : { ...others, [providerThreadOf]: { providerThreadId, sharedSeen, context, upTo } }
-  if (own && !wasCleared(itemsAfter(items, own.upTo))) return { ...own, providerThreadOf: account, away }
+  if (own && !itemsAfter(items, own.upTo).some(isCleared)) return { ...own, providerThreadOf: account, away }
   if (providerThreadId === null && !own) return null
   return { providerThreadId: null, sharedSeen: null, context: null, upTo: null, away }
 }
@@ -48,7 +48,7 @@ export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cw
       joinedIn(content) !== null ||
       (content._tag === 'Notice' && (content.text.startsWith(WORKS_IN) || content.text === BACK_IN_PROJECT)),
   )
-  if (isOther || wasCleared(after)) return null
+  if (isOther || after.some(isCleared)) return null
   const next = after.findIndex(({ content }) => content._tag === 'UserMessage' && !content.during)
   const turn = next === -1 ? after : after.slice(0, next)
   const reply = turn.find(({ content }) => !['UserMessage', 'Notice', 'Check', 'FilesRestored'].includes(content._tag))
@@ -68,10 +68,8 @@ export const missedBefore = (items: ReadonlyArray<Item>, message: Item, isNew: b
     0,
     items.findIndex(({ id }) => id === message.id),
   )
-  const got = earlier.findLastIndex(({ content, status }) =>
-    isNew
-      ? content._tag === 'Notice' && content.text === CLEARED
-      : content._tag === 'UserMessage' && status === 'completed',
+  const got = earlier.findLastIndex((item) =>
+    isNew ? isCleared(item) : item.content._tag === 'UserMessage' && item.status === 'completed',
   )
   const since = earlier.slice(got + 1).map(({ content }) => content)
   const sent = since.flatMap((content) => (content._tag === 'UserMessage' ? [content] : []))

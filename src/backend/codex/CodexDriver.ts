@@ -14,6 +14,7 @@ import {
   COMPACT,
   type DraftRequest,
   type Home,
+  isClearing,
   missingFrom,
   orNotRead,
   type ProviderDriver,
@@ -111,6 +112,8 @@ const pictureAt = (path: string) =>
   }).pipe(Effect.orElseSucceed(() => []))
 
 const isShortening = (text: string) => /^\/compact(\s|$)/.test(text)
+/** What goes only between two turns. */
+const isOwnCommand = (text: string) => isShortening(text) || isClearing(text)
 
 const GOAL_ENDED =
   'Codex’s goal was stopped too, so it won’t go on by itself. To change that, write “Set the goal again and go on.”'
@@ -544,7 +547,7 @@ export const openSession = Effect.fnUntraced(function* (
         // The next turn may begin with this very message.
         const expectedTurnId = turnId
         const refused = new ProviderError({ message: 'Codex can’t take a message now.' })
-        if ((expectedTurnId === null && !isWithSubagents()) || isShortening(text)) return yield* refused
+        if ((expectedTurnId === null && !isWithSubagents()) || isOwnCommand(text)) return yield* refused
         const input = yield* inputOf(text, images)
         if (expectedTurnId === null) return yield* isWithSubagents() ? begin(id, input) : refused
         given.set(id, { input, at: 'sending' })

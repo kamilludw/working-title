@@ -107,7 +107,9 @@ export const WAITING_FOR_CHAT = 'Waiting for another chat in this folder…'
 export const isWaiting = (output: string) => output === WAITING || output === WAITING_FOR_CHAT
 
 /** The notice after which an agent has forgotten the messages before it, because the user asked for that. */
-export const CLEARED = 'Claude no longer sees the messages above.'
+export const clearedBy = (agent: Provider) => `${PROVIDER_NAMES[agent]} no longer sees the messages above.`
+export const isCleared = ({ content }: Item) =>
+  content._tag === 'Notice' && Provider.literals.some((agent) => content.text === clearedBy(agent))
 /** The end of the notice after which an agent only knows what `handOver` told it of what was before. */
 export const TAKES_OVER = 'takes over. It gets the messages above, but not all that commands and tools returned.'
 /** The same for one that was here before, but has lost its conversation. */
@@ -145,17 +147,13 @@ export const SUMMARISED = {
   codex: 'Codex summarised the conversation so far to free up space.',
 } as const
 
-export const wasCleared = (items: ReadonlyArray<Item>) =>
-  items.some(({ content }) => content._tag === 'Notice' && content.text === CLEARED)
-
 /** All of them when nobody knows that one. */
 export const itemsAfter = (items: ReadonlyArray<Item>, last: ItemId | null) =>
   items.slice(items.findIndex(({ id }) => id === last) + 1)
 
 /** What an agent that joins a thread has to be told about. Empty when no agent has done anything yet. */
 export const toHandOver = (items: ReadonlyArray<Item>) => {
-  const cleared = items.findLastIndex(({ content }) => content._tag === 'Notice' && content.text === CLEARED)
-  const earlier = items.slice(cleared + 1)
+  const earlier = items.slice(items.findLastIndex(isCleared) + 1)
   return earlier.every(({ content }) => ['UserMessage', 'Notice', 'FilesRestored'].includes(content._tag))
     ? []
     : earlier

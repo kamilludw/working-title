@@ -77,7 +77,7 @@ import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
 import { AppTools } from './appTools/access.ts'
 import { foldersOf, isStillRule, missingRules } from './commandRules.ts'
-import { Drivers, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
+import { CLEAR, Drivers, isClearing, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import {
   copyCheckpoints,
@@ -1334,12 +1334,60 @@ export class Threads extends Context.Service<
         if (copy !== null) yield* update(thread, { providerThreadId: copy, providerThreadOf: id })
       })
 
+      /** For undo, which is not worth holding up the message for. */
+      const saveFiles = (thread: Live, cwd: string, message: ItemId) =>
+        saveCheckpoint(cwd, thread.row.id, message).pipe(
+          Effect.provideService(Exec, exec),
+          Effect.timeoutOrElse({
+            duration: '10 seconds',
+            orElse: () => new Rejected({ message: 'saving the files took too long' }),
+          }),
+          Effect.catchCause((cause) => {
+            const said = Cause.prettyErrors(cause)[0]?.message.split('\n') ?? []
+            // Git warns about other files before it says what is wrong.
+            const why = said.find((line) => !line.startsWith('warning: '))?.replace(/^(?:error|fatal): /, '') ?? ''
+            const isTold = thread.noUndo === why
+            thread.noUndo = why
+            return Effect.andThen(
+              Effect.logWarning('no checkpoint', cause),
+              isTold ? Effect.void : addItem(thread, { _tag: 'Notice', text: `No undo for this message: ${why}` }),
+            )
+          }),
+        )
+
+      /** Whether the app does what `/clear` says. Claude does it itself, and a skill of that name wins. */
+      const clears = Effect.fnUntraced(function* ({ row }: Live, text: string, cwd: string) {
+        if (!isClearing(text) || row.provider === 'claude') return false
+        const home = yield* accounts.home(yield* accounts.find(row.account))
+        return yield* drivers[row.provider].skills(cwd, home).pipe(
+          Effect.map((skills) => !skills.some(({ name }) => name === CLEAR.name)),
+          Effect.orElseSucceed(() => true),
+        )
+      })
+      /** The next message begins a new conversation, and no agent goes back to one from before. */
+      const clear = Effect.fnUntraced(function* (thread: Live, { images, text }: Message, cwd: string) {
+        if (text.trim() !== '/clear' || images.length > 0)
+          return yield* new Rejected({ message: 'Send /clear by itself.' })
+        const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
+        if (message) yield* saveFiles(thread, cwd, message.id)
+        if (thread.stopRequested && thread.steering === 0) return yield* endTurn(thread, null)
+        const left = leftIn(yield* findThread(thread.row.id), yield* Clock.currentTimeMillis)
+        yield* drop(thread)
+        yield* update(thread, { ...ELSEWHERE, sharedSeen: null, copyOf: null })
+        if (message) yield* putItem(thread, { ...message, status: 'completed' })
+        yield* addItem(thread, { _tag: 'Notice', text: Transcript.clearedBy(thread.row.provider) })
+        if (left) yield* addItem(thread, { _tag: 'Notice', text: `That ended ${left.what}` })
+        yield* endTurn(thread, null)
+      })
+
       const startTurn = Effect.fnUntraced(
-        function* (thread: Live, { images: added, text }: Message) {
+        function* (thread: Live, sent: Message) {
+          const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: thread.row.id })
+          if (yield* clears(thread, sent.text, cwd)) return yield* clear(thread, sent, cwd)
+          const { images: added, text } = sent
           const { copyOf, providerThreadOf: before } = thread.row
           const taken = takeUp(thread.row, thread.transcript.items)
           if (taken) yield* update(thread, taken)
-          const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: thread.row.id })
           yield* copyConversation(thread, cwd)
           const { row } = thread
           const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
@@ -1418,26 +1466,7 @@ export class Threads extends Context.Service<
           else if (goesOn && ![null, account.provider].includes(Transcript.latestAgent(unknown)))
             yield* addItem(thread, { _tag: 'Notice', text: `${label} goes on.`, joined })
           const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
-          // Undo is not worth holding up the message for.
-          if (message)
-            yield* saveCheckpoint(cwd, row.id, message.id).pipe(
-              Effect.provideService(Exec, exec),
-              Effect.timeoutOrElse({
-                duration: '10 seconds',
-                orElse: () => new Rejected({ message: 'saving the files took too long' }),
-              }),
-              Effect.catchCause((cause) => {
-                const said = Cause.prettyErrors(cause)[0]?.message.split('\n') ?? []
-                // Git warns about other files before it says what is wrong.
-                const why = said.find((line) => !line.startsWith('warning: '))?.replace(/^(?:error|fatal): /, '') ?? ''
-                const isTold = thread.noUndo === why
-                thread.noUndo = why
-                return Effect.andThen(
-                  Effect.logWarning('no checkpoint', cause),
-                  isTold ? Effect.void : addItem(thread, { _tag: 'Notice', text: `No undo for this message: ${why}` }),
-                )
-              }),
-            )
+          if (message) yield* saveFiles(thread, cwd, message.id)
           // The agent died meanwhile, which has ended the turn.
           if (thread.session?.api !== session) return
           if (isCalledOff()) return yield* endTurn(thread, null)
@@ -2235,9 +2264,10 @@ export class Threads extends Context.Service<
           const cwd = yield* projectFolder(projectId)
           yield* waitUntilFree(id)
           const account = yield* accounts.find(id)
-          return yield* drivers[account.provider]
+          const skills = yield* drivers[account.provider]
             .skills(cwd, yield* accounts.home(account))
             .pipe(Effect.mapError((error) => new Rejected({ message: error.message })))
+          return [...skills, CLEAR]
         }),
 
         setGrant: Effect.fn('Threads.setGrant')(function* (grant, on) {
