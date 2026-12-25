@@ -12,7 +12,7 @@ import { keep } from '../storage.ts'
 import type { Trail } from '../trail.ts'
 import { saved } from '../ui.ts'
 import { whileVisible } from '../visible.ts'
-import { baseOf, type Disk, isUnsaved, restored } from './buffer.ts'
+import { baseOf, type Draft, isUnsaved, restored } from './buffer.ts'
 import { allOpen, NO_TABS, nameOf, type Side, show, type Tabs, within } from './tabs.ts'
 
 /** What a file can be compared with. */
@@ -57,7 +57,7 @@ const draftKey = (file: string) => `unsaved-${file}`
 const readDraft = (file: string) => {
   try {
     const draft = localStorage.getItem(draftKey(file))
-    return draft === null ? null : restored(nameOf(file), JSON.parse(draft) as Disk)
+    return draft === null ? null : restored(nameOf(file), JSON.parse(draft) as Draft)
   } catch {
     return null
   }
@@ -70,7 +70,7 @@ const writeDraft = (file: string) => {
   waiting.delete(file)
   drafts.delete(file)
   if (!buffer) return keep(draftKey(file), null)
-  const draft: Disk = { text: buffer.doc.toString(), version: baseOf(buffer).version }
+  const draft: Draft = { text: buffer.doc.toString(), version: baseOf(buffer).version }
   keep(draftKey(file), JSON.stringify(draft))
 }
 /** Soon, and not for every key: a file can be large. */

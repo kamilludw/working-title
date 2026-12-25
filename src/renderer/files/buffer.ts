@@ -19,8 +19,21 @@ import { blameSlot } from './blame.ts'
 import { changeMarks } from './changeMarks.ts'
 import { merge } from './merge.ts'
 
-/** A file as it is on disk. Without a version it isn't there. */
-export interface Disk {
+export interface OnDisk {
+  readonly text: string
+  readonly version: FileVersion
+}
+/** Nothing that can be edited, and why. Null when there is no file. */
+export interface NoText {
+  readonly text: null
+  readonly version: null
+  readonly why: string | null
+}
+/** What a file has now. */
+export type Disk = OnDisk | NoText
+export const GONE: NoText = { text: null, version: null, why: null }
+/** A text, and the version of the file that it was made from. */
+export interface Draft {
   readonly text: string
   readonly version: FileVersion | null
 }
@@ -28,7 +41,7 @@ export interface Disk {
 /** What the text in an editor was made from. */
 export interface Base {
   readonly version: FileVersion | null
-  /** Null for unsaved text of an earlier run, until the file has been read again. */
+  /** Null when there was no file, and for unsaved text of an earlier run until the file has been read again. */
   readonly text: Text | null
   /** What somebody else has made of the file since, when that can't be merged. The user decides which one stays. */
   readonly theirs: Disk | null
@@ -38,7 +51,7 @@ const setBase = StateEffect.define<Base>()
 /** The text was made from this now, which may be older than what is on disk. */
 const rebase = StateEffect.define<Pick<Base, 'version' | 'text'>>()
 const rebased = ({ text, theirs, version }: Base, on: Pick<Base, 'version' | 'text'>): Base => {
-  const newest = theirs ?? { text: text?.toString() ?? '', version }
+  const newest = theirs ?? (text && version !== null ? { text: text.toString(), version } : GONE)
   return { ...on, theirs: newest.version === on.version ? null : newest }
 }
 const baseField = StateField.define<Base>({
@@ -80,10 +93,10 @@ const create = (name: string, text: string, base: Base) =>
   })
 
 /** An editor for a file that was just read. Its state holds the text, the history and what is on disk. */
-export const bufferOf = (name: string, { text, version }: Disk) =>
+export const bufferOf = (name: string, { text, version }: Draft) =>
   create(name, text, { version, text: textOf(text), theirs: null })
 /** With unsaved text of an earlier run. */
-export const restored = (name: string, { text, version }: Disk) =>
+export const restored = (name: string, { text, version }: Draft) =>
   create(name, text, { version, text: null, theirs: null })
 
 export const baseOf = (buffer: EditorState) => buffer.field(baseField)
@@ -137,20 +150,27 @@ export const asideOf = ({ doc, selection }: EditorState, changes: ChangeSet): Tr
 export const changeTo = (state: EditorState, text: string) =>
   asideOf(state, state.changes(differences(state.doc, text)))
 
+const settle = ({ text, version }: Disk) =>
+  setBase.of({ version, text: text === null ? null : textOf(text), theirs: null })
+const isSame = (one: Disk, other: Disk) =>
+  one.version === other.version && (one.text === null && one.why) === (other.text === null && other.why)
+
 /** What has to happen in an editor when `disk` is what the file has now. Null for nothing. */
 export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null => {
   const base = baseOf(buffer)
+  const settled = settle(disk)
+  if (disk.version === base.version && (disk.text !== null || disk.why === null))
+    return base.theirs || (base.text === null && disk.text !== null) ? { effects: settled } : null
+  const asking = setBase.of({ ...base, theirs: disk })
+  const isAsked = base.theirs !== null && isSame(disk, base.theirs)
+  if (disk.text === null) return isAsked ? null : { effects: asking }
   const text = textOf(disk.text)
-  const settled = setBase.of({ version: disk.version, text, theirs: null })
-  if (disk.version === base.version) return base.text === null || base.theirs ? { effects: settled } : null
   if (buffer.doc.eq(text)) return { effects: settled }
   // Following the disk would leave an undone merge to be redone, and its lines would be there twice.
   if (isUnsaved(buffer) || (base.theirs && redoDepth(buffer) > 0)) {
-    // Already asked about.
-    if (disk.version === base.theirs?.version) return null
-    const asking = setBase.of({ ...base, theirs: disk })
+    if (isAsked) return null
     // A merge would end what can be redone: text of the user that is nowhere else.
-    const changes = base.text && disk.version !== null && redoDepth(buffer) === 0 && merge(base.text, buffer.doc, text)
+    const changes = base.text && redoDepth(buffer) === 0 && merge(base.text, buffer.doc, text)
     if (!changes) return { effects: asking }
     if (changes.length === 0) return { effects: settled }
     return {
@@ -176,12 +196,10 @@ export const saved = (buffer: EditorState, sent: EditorState, version: FileVersi
   return { effects: setBase.of(isOlder ? rebased(written, base) : written) }
 }
 /** The next save replaces what somebody else wrote. */
-export const keepMine = ({ text, version }: Disk): TransactionSpec => ({
-  effects: setBase.of({ version, text: textOf(text), theirs: null }),
-})
+export const keepMine = (theirs: Disk): TransactionSpec => ({ effects: settle(theirs) })
 /** Can be undone, which brings the unsaved text back. */
-export const takeTheirs = (buffer: EditorState, { text, version }: Disk): TransactionSpec => ({
-  ...changeTo(buffer, text),
-  effects: setBase.of({ version, text: textOf(text), theirs: null }),
+export const takeTheirs = (buffer: EditorState, theirs: OnDisk): TransactionSpec => ({
+  ...changeTo(buffer, theirs.text),
+  effects: settle(theirs),
   annotations: isolateHistory.of('full'),
 })

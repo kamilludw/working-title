@@ -413,14 +413,18 @@ export const FileView = (props: {
   const actions = useActions(place, path, buffers, setOutside)
   useHalfCommands([{ id: 'save-file', run: () => void actions.save() }])
 
-  const missing = theirs?.version === null
+  const missing = theirs?.text === null && theirs.why === null
+  /** Why the file is no text any more. */
+  const why = theirs?.text === null ? theirs.why : null
   if (isOpen)
     return (
       <>
         {theirs && (
           <div role="alert" className="flex items-center gap-3 border-b border-line bg-panel px-3 py-1 text-xs">
-            <span className="flex-1 text-warn">{missing ? 'Deleted on disk' : 'Changed on disk'}</span>
-            {!missing && (
+            <span className="flex-1 text-warn">
+              {missing ? 'Deleted on disk' : `Changed on disk${why === null ? '' : `: ${why}`}`}
+            </span>
+            {theirs.text !== null && (
               <button type="button" className="hover:underline" onClick={() => setAgainst({ _tag: 'Disk', path })}>
                 Compare
               </button>
@@ -428,9 +432,12 @@ export const FileView = (props: {
             <button type="button" className="hover:underline" onClick={() => buffers.takeTheirs(path)}>
               {missing ? 'Close' : 'Reload'}
             </button>
-            <button type="button" className="hover:underline" onClick={() => buffers.keepMine(path)}>
-              Keep mine
-            </button>
+            {/* What is there instead can't be written over. */}
+            {why === null && (
+              <button type="button" className="hover:underline" onClick={() => buffers.keepMine(path)}>
+                Keep mine
+              </button>
+            )}
           </div>
         )}
         {against ? (

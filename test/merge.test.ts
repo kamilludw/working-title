@@ -4,6 +4,7 @@ import { assert, describe, it } from '@effect/vitest'
 import {
   baseOf,
   bufferOf,
+  GONE,
   isUnsaved,
   keepMine,
   meet,
@@ -193,9 +194,31 @@ describe('unsaved text and a change on disk', () => {
   })
 
   it('ask when the file is gone, or what it was isn’t known', () => {
-    assert.isNotNull(baseOf(apply(mine, meet(mine, { text: '', version: null }))).theirs)
+    assert.isNotNull(baseOf(apply(mine, meet(mine, GONE))).theirs)
+    // Nor is no text the same as no file.
+    const empty = start.update({ changes: { from: 0, to: start.doc.length } }).state
+    const gone = apply(empty, meet(empty, GONE))
+    assert.deepStrictEqual(baseOf(gone).theirs, GONE)
+    const kept = apply(gone, keepMine(GONE))
+    assert.isTrue(isUnsaved(kept))
+    assert.isNull(meet(kept, GONE))
     const back = restored('a.ts', disk('my a\nb\nc\n', '1'))
     assert.isNotNull(baseOf(apply(back, meet(back, theirs))).theirs)
+  })
+
+  it('ask when the file is no text any more, once for each reason', () => {
+    const [latin, folder] = ['Not UTF-8', 'A folder'].map((why) => ({ text: null, version: null, why }) as const)
+    if (!latin || !folder) return assert.fail()
+    const asked = apply(mine, meet(mine, latin))
+    assert.deepStrictEqual(baseOf(asked).theirs, latin)
+    assert.isNull(meet(asked, latin))
+    assert.deepStrictEqual(baseOf(apply(asked, meet(asked, folder))).theirs, folder)
+    // Also once the letters are taken back: it isn't what the disk has.
+    assert.deepStrictEqual(baseOf(run(undo, asked)).theirs, latin)
+    assert.isNull(baseOf(apply(asked, meet(asked, disk('a\nb\nc\n', '1')))).theirs)
+    // Of a file that was gone, and kept.
+    const kept = apply(mine, keepMine(GONE))
+    assert.deepStrictEqual(baseOf(apply(kept, meet(kept, latin))).theirs, latin)
   })
 
   it('leave nothing to undo when only the bytes are others', () => {

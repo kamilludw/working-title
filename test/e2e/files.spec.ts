@@ -129,6 +129,25 @@ test('unsaved text and an agent’s change become one, or can be compared', asyn
   await expect(asks).toHaveCount(2)
 })
 
+test('a file that is no text any more says so next to unsaved text', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('notes.txt', 'one\n')
+  await openWide(hearthside)
+  await item(hearthside, 'notes.txt').click()
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.type('my ')
+  writeFileSync(join(hearthside.project, 'notes.txt'), Buffer.from('caf\u00e9\n', 'latin1'))
+  const asks = panel(hearthside).getByRole('alert')
+  await expect(asks).toContainText('Changed on disk: Not UTF-8, so only to read.')
+  await expect(asks.getByRole('button')).toHaveText(['Reload'])
+  // Taken back, it still isn't what the disk has.
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace')
+  await expect(asks).toBeVisible()
+  await asks.getByRole('button', { name: 'Reload' }).click()
+  await expect(editor(hearthside)).toHaveText('caf\u00e9')
+  await expect(asks).toBeHidden()
+})
+
 test('unsaved text survives other chats, panels and a restart, and closing asks', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.panel('Files')

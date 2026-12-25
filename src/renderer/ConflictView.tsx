@@ -17,10 +17,10 @@ import { loadLanguage } from './editor.ts'
 import {
   baseOf,
   bufferOf,
-  type Disk,
   isUnsaved,
   keepMine,
   meet,
+  type OnDisk,
   saved,
   takeTheirs,
   withHelp,
@@ -41,7 +41,7 @@ const REST = 400
  * An editor that keeps its text in the file, marks and all. What somebody else writes there shows up, or waits for the
  * user when both changed it. Its buffer is that of the Files panel, so what can't be saved is still there afterwards.
  */
-const useConflictEditor = (place: Place, prefix: string, path: string, disk: Disk, sides: Sides) => {
+const useConflictEditor = (place: Place, prefix: string, path: string, disk: OnDisk, sides: Sides) => {
   const call = useCall()
   const registry = useContext(RegistryContext)
   const folder = useAtomValue(folderAtom(place))
@@ -55,7 +55,7 @@ const useConflictEditor = (place: Place, prefix: string, path: string, disk: Dis
   const lastSave = useRef<Promise<unknown>>(Promise.resolve())
   /** While saving, what is read may be from before that. */
   const isSaving = useRef(false)
-  const readMeanwhile = useRef<Disk | null>(null)
+  const readMeanwhile = useRef<OnDisk | null>(null)
 
   /** Also works without the view, for a last save after it is closed. */
   const change = (make: (state: EditorState) => TransactionSpec | null) => {
@@ -66,7 +66,7 @@ const useConflictEditor = (place: Place, prefix: string, path: string, disk: Dis
     if (view) view.dispatch(spec)
     else registry.set(buffer, now.update(spec).state)
   }
-  const read = (now: Disk) => {
+  const read = (now: OnDisk) => {
     if (isSaving.current) readMeanwhile.current = now
     else change((state) => meet(state, now))
   }
@@ -146,7 +146,7 @@ const TextConflict = (props: {
   readonly place: Place
   readonly prefix: string
   readonly path: string
-  readonly disk: Disk
+  readonly disk: OnDisk
   readonly sides: Sides
   readonly onSolved: () => void
 }) => {
@@ -173,9 +173,11 @@ const TextConflict = (props: {
       {theirs && (
         <div role="alert" className="flex items-center gap-2 border-b border-line bg-panel px-3 py-1.5 text-xs">
           <span className="flex-1 text-warn">The file changed meanwhile</span>
-          <button type="button" className={BUTTON} onClick={() => view()?.dispatch(takeTheirs(state, theirs))}>
-            Load it
-          </button>
+          {theirs.text !== null && (
+            <button type="button" className={BUTTON} onClick={() => view()?.dispatch(takeTheirs(state, theirs))}>
+              Load it
+            </button>
+          )}
           <button
             type="button"
             className={BUTTON}

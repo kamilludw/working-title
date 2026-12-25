@@ -8,7 +8,7 @@ import type { Place } from '../../shared/domain.ts'
 import type { Change } from '../../shared/edits.ts'
 import type { FileContent } from '../../shared/rpc/files.ts'
 import { errorAtom, useCall } from '../call.ts'
-import { baseOf, bufferOf, isUnsaved, keepMine, meet, renamed, saved, takeTheirs } from './buffer.ts'
+import { baseOf, bufferOf, type Disk, GONE, isUnsaved, keepMine, meet, renamed, saved, takeTheirs } from './buffer.ts'
 import { bufferAtom, comparedAtom, folderAtom, inHalf, tabsAtom, unsavedAtom } from './state.ts'
 import { allOpen, close, forget, isIn, move, movedPath, nameOf, type Side, show, sideOf } from './tabs.ts'
 
@@ -19,6 +19,12 @@ import { allOpen, close, forget, isIn, move, movedPath, nameOf, type Side, show,
 export const views = new Map<string, EditorView>()
 /** Files that are being saved, with what was read from the disk meanwhile. */
 const saving = new Map<string, FileContent | null>()
+
+const diskOf = (content: FileContent): Disk => {
+  if (content._tag === 'Text') return content
+  if (content._tag === 'Missing') return GONE
+  return { text: null, version: null, why: content._tag === 'Image' ? 'Not a text file.' : content.why }
+}
 
 /** What can happen to the open files of a place. */
 export const useBuffers = (place: Place) => {
@@ -42,12 +48,11 @@ export const useBuffers = (place: Place) => {
       const file = fileOf(path)
       if (saving.has(file)) return void saving.set(file, content)
       const buffer = registry.get(bufferAtom(file))
-      const lost = content._tag !== 'Text'
+      const disk = diskOf(content)
       if (!buffer) {
-        if (!lost) registry.set(bufferAtom(file), bufferOf(nameOf(path), content))
-      } else if (lost && !isUnsaved(buffer)) registry.set(bufferAtom(file), null)
-      else if (content._tag === 'Text') change(file, (buffer) => meet(buffer, content))
-      else if (content._tag === 'Missing') change(file, (buffer) => meet(buffer, { text: '', version: null }))
+        if (disk.text !== null) registry.set(bufferAtom(file), bufferOf(nameOf(path), disk))
+      } else if (disk.text === null && !isUnsaved(buffer)) registry.set(bufferAtom(file), null)
+      else change(file, (buffer) => meet(buffer, disk))
     }
 
     /** Whether everything is on disk now. */
@@ -132,14 +137,16 @@ export const useBuffers = (place: Place) => {
           const { theirs } = baseOf(buffer)
           return theirs && keepMine(theirs)
         }),
-      /** Undo brings the user's text back, unless the file is gone. */
+      /** Undo brings the user's text back, unless there is no text any more. */
       takeTheirs: (path: string) => {
-        const buffer = registry.get(bufferAtom(fileOf(path)))
-        if (buffer && baseOf(buffer).theirs?.version === null) return forgetFile(path)
-        change(fileOf(path), (buffer) => {
-          const { theirs } = baseOf(buffer)
-          return theirs && takeTheirs(buffer, theirs)
-        })
+        const file = fileOf(path)
+        const buffer = registry.get(bufferAtom(file))
+        const theirs = buffer && baseOf(buffer).theirs
+        if (!theirs) return
+        if (theirs.text !== null) change(file, (buffer) => takeTheirs(buffer, theirs))
+        else if (theirs.why === null) forgetFile(path)
+        // Then what is there shows, or why it can't.
+        else registry.set(bufferAtom(file), null)
       },
       /** Whether something can be moved to `to`. A deleted file can still have unsaved text there, and that would be lost. */
       isFree: (to: string) => {
