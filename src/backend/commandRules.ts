@@ -428,8 +428,11 @@ const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>)
 const ruleWithOwnTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>) => {
   if (args.every((arg) => arg.startsWith('-'))) return ruleFrom(start)
   const skips = /^(gradle|mvn)w?$/.test(programOf(start.at(-1) ?? ''))
-  const task = args.find((arg) => !(skips && HOW_IT_RUNS.test(arg))) ?? ''
-  return runsAnything(task) || isGrave(task) ? null : ruleFrom([...start, task])
+  const [task = '', ...rest] = args.slice(args.findIndex((arg) => !(skips && HOW_IT_RUNS.test(arg))))
+  // `just run` may run whatever follows. To Gradle and Maven that is an option or one more task.
+  const isWhole = !WRAPPERS.has(task) || (skips && rest.every((arg) => arg.startsWith('-')))
+  const named = isWhole ? [task] : [task, ...rest.slice(0, 1)]
+  return named.some((word) => runsAnything(word) || isGrave(word)) ? null : ruleFrom([...start, ...named])
 }
 
 /** Whether Python is to find a module, for which it looks in the folder first. */

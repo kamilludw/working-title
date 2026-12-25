@@ -683,6 +683,21 @@ describe('missingRules', () => {
     ] as const)
       expect(missingRules(line, [rule], '/repo'), line).toBeNull()
   })
+  it('names what follows a task called run, exec and the like, as that may be what it runs', () => {
+    for (const rule of [
+      ...['just run web', 'just exec web', 'make compose up', 'gradle run web', './just run web'],
+      ...['bundle exec rake run web', 'make run', 'just run', 'gradle run', './gradlew run'],
+    ])
+      expect(missing(rule), rule).toEqual([rule])
+    expect(missing('just run web --port 80', 'just run web')).toEqual([])
+    expect(missing('just run worker', 'just run', 'just run web')).toEqual(['just run worker'])
+    for (const line of [
+      ...['just run node -e 1', 'just run python -c x', 'just run bash', 'just exec -- psql', 'just run -c x'],
+      ...['just run drop-db', 'make run -j4 node', './just run node -e 1', 'bundle exec rake run node'],
+    ])
+      expect(missing(line, 'just run', 'just exec', 'make run', './just run', 'bundle exec rake run'), line).toBeNull()
+    expect(missing('just exec psql -c x', 'just exec')).toEqual(['just exec psql'])
+  })
   it('goes on allowing a script or program that is given a file, a number or options', () => {
     for (const [line, rule] of [
       ['uv run pytest tests/a.py', 'uv run pytest'],
