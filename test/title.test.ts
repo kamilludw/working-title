@@ -25,6 +25,14 @@ describe('names that an agent gave', () => {
     ['Exchange rates and the nightly fetch job retries', 'Exchange rates'],
     ['Raise the limit to 10,000 requests per minute', 'Raise the limit'],
     ['Update the broken checkout page tests in CI now', 'Update the broken checkout page tests'],
+    ['Identify project, harbour, and lantern details', 'Identify project, harbour'],
+    // It says what it was asked to do, not what the chat is about. When that is all, the first words will do.
+    ['Naming the chat: Four questions, no tools', 'Four questions, no tools'],
+    ['Naming chat: four-part question on codeword, harbour, lanterns, tides', 'four-part question on codeword'],
+    ['Naming a chat that asks about codewords, harbours, deploy freezes, and tide skills', ''],
+    ['Naming the chat', ''],
+    ['Fix login: wrong redirect', 'Fix login: wrong redirect'],
+    ['Naming the chatty logger', 'Naming the chatty logger'],
     // Nothing is left of these, or there is no such place.
     ['Fix, the extraordinarily complicated login test', 'Fix, the extraordinarily complicated'],
     ['Prüfe die Anmeldung der neuen Benutzer morgen', 'Prüfe die Anmeldung der neuen Benutzer'],
