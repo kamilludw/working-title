@@ -90,7 +90,7 @@ export const worktreeHandlers = Effect.gen(function* () {
   const chosen = Effect.fnUntraced(function* (projectId: ProjectId, path: string) {
     const { cwd, worktree } = yield* find(projectId, path)
     if (worktree.gone) return yield* new Rejected({ message: `${path} is not there any more.` })
-    return { path, base: yield* Repo.defaultBranch(cwd).pipe(run) }
+    return { path, base: yield* Repo.baseOf(cwd, worktree.branch).pipe(run) }
   })
   const projectOf = Effect.fnUntraced(function* (threadId: ThreadId) {
     const thread = (yield* workspace).threads.find(({ id }) => id === threadId)

@@ -380,6 +380,19 @@ export const PARENT = 'hearthside-parent'
 
 const onServer = (name: string) => name.replace(/^origin\//, '')
 
+/**
+ * What a branch is meant for: the one it started from, as `addWorktree` or gh notes it, or else the default one. Nobody
+ * notes a start that only exists here.
+ */
+export const baseOf = Effect.fnUntraced(function* (cwd: string, branch: string | null) {
+  if (branch !== null) {
+    const noted = yield* tryGit(['config', '--get', `branch.${branch}.gh-merge-base`], { cwd })
+    const base = `origin/${noted.stdout.trim()}`
+    if (noted.code === 0 && (yield* exists(cwd, `${REMOTE}${base}`))) return base
+  }
+  return yield* defaultBranch(cwd)
+})
+
 /** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */
 const readStart = Effect.fnUntraced(function* (cwd: string, name: string) {
   const short = onServer(name)
@@ -417,7 +430,7 @@ export const addWorktree = Effect.fnUntraced(function* (
   const problem = failed.find((reason) => reason !== null)
   const isRemote = yield* exists(cwd, `${REMOTE}origin/${branch}`)
   const chosen = from?._tag === 'Branch' && !isLocal && !isRemote ? yield* readStart(cwd, from.name) : null
-  const base = chosen?.base ?? known ?? (yield* defaultBranch(cwd))
+  const base = chosen?.base ?? (yield* baseOf(cwd, branch))
   const isFork =
     chosen?.isFork || (from?._tag === 'Commit' && from.isFork) || (isLocal && (yield* followsPull(cwd, branch)))
 

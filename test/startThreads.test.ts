@@ -166,6 +166,23 @@ describe('worktrees', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('are compared with the branch they started from in every chat', () =>
+    Effect.gen(function* () {
+      const { dir, git, shop, threads, until, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      git(shop, 'update-ref', 'refs/remotes/origin/parent', 'HEAD')
+      const path = join(dir, 'shop-child')
+      git(shop, 'worktree', 'add', '-qb', 'child', path)
+      git(shop, 'config', 'branch.child.gh-merge-base', 'parent')
+      const worktree = { path, base: 'origin/parent' }
+      const { id } = yield* worktrees.CreateThreadIn({ projectId, path })
+      assert.deepStrictEqual((yield* threads.findThread(id)).worktree, worktree)
+      const moved = yield* threads.createThread(projectId)
+      yield* worktrees.MoveThread({ threadId: moved.id, path })
+      assert.deepStrictEqual((yield* until(moved.id, (thread) => thread.worktree !== null)).worktree, worktree)
+    }).pipe(Effect.scoped),
+  )
+
   it.live('stay while they are being set up, and can go after that', () =>
     Effect.gen(function* () {
       const { dir, shop, threads, until, worktrees } = yield* setup

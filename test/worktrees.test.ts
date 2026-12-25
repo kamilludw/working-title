@@ -189,6 +189,13 @@ describe('worktrees', () => {
 
         commit(worktree.path, { 'd.txt': '' })
         assert.strictEqual(yield* nameOfBase(worktree.path), 'origin/parent')
+        // Also for the next chat there, and when it is opened again after a clean-up.
+        assert.strictEqual(yield* Repo.baseOf(shop, 'child'), 'origin/parent')
+        yield* Repo.removeWorktree(shop, worktree.path, false)
+        const again = yield* Repo.addWorktree(shop, 'child', Effect.void)
+        assert.deepStrictEqual(again.worktree, worktree)
+        for (const branch of ['child-2', 'main', null])
+          assert.strictEqual(yield* Repo.baseOf(shop, branch), 'origin/main')
         git(colleague, 'switch', '-q', 'main')
         git(colleague, 'merge', '-q', '--squash', 'parent')
         git(colleague, 'commit', '-qm', 'Squashed')
@@ -199,6 +206,8 @@ describe('worktrees', () => {
         // A pull request into a branch that main has too is still one into that.
         git(shop, 'config', '--unset', 'branch.child.hearthside-parent')
         assert.strictEqual(yield* nameOfBase(worktree.path), 'origin/parent')
+        git(shop, 'update-ref', '-d', 'refs/remotes/origin/parent')
+        assert.strictEqual(yield* Repo.baseOf(shop, 'child'), 'origin/main')
       }).pipe(Effect.provide(tools))
     }),
   )
