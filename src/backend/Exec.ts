@@ -4,7 +4,7 @@ import { Context, Effect, Layer } from 'effect'
 import { Rejected } from '../shared/rejected.ts'
 import { signalGroup } from './AgentProcesses.ts'
 import { afterAwake } from './awakeTime.ts'
-import { LoginEnv } from './LoginEnv.ts'
+import { type EnvChange, LoginEnv } from './LoginEnv.ts'
 import { realGit } from './realGit.ts'
 
 export interface Output {
@@ -15,7 +15,7 @@ export interface Output {
 export interface ExecOptions {
   readonly cwd: string
   readonly input?: string
-  readonly env?: Readonly<Record<string, string>>
+  readonly env?: EnvChange
   /** In milliseconds, while the Mac is awake. 30 seconds unless said otherwise. */
   readonly timeout?: number
   /** Gets what it prints as it comes, both kinds, for tools that take long. */

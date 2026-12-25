@@ -5,6 +5,8 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { isFromFork } from './worktrees/head.ts'
 
 export type Env = Readonly<Record<string, string>>
+/** To put on top of another. Undefined is for a variable that has to go. */
+export type EnvChange = Readonly<Record<string, string | undefined>>
 
 const MARK = '__hearthside_env__'
 
@@ -37,9 +39,12 @@ export const ShellAnswer = Context.Reference<Effect.Effect<'awaited' | 'given' |
  * What the user's shell has in a folder on top of `LoginEnv`, such as the Node that its `.nvmrc` names. For commands of
  * the project. Agents and git do without.
  */
-export const FolderEnv = Context.Reference<(folder: string) => Effect.Effect<Env>>('hearthside/backend/FolderEnv', {
-  defaultValue: () => () => Effect.succeed({}),
-})
+export const FolderEnv = Context.Reference<(folder: string) => Effect.Effect<EnvChange>>(
+  'hearthside/backend/FolderEnv',
+  {
+    defaultValue: () => () => Effect.succeed({}),
+  },
+)
 
 const ENVRC = '.envrc'
 const VERSIONS = ['.nvmrc', '.node-version', '.tool-versions', 'mise.toml', '.mise.toml', ENVRC]
@@ -63,11 +68,11 @@ const chosenIn = async (folder: string, home: string | undefined) => {
   return found
 }
 /** `direnv export json`: null is for a variable that has to go. */
-const parseExport = (json: string): Env =>
+const parseExport = (json: string): EnvChange =>
   json.trim() === ''
     ? {}
     : Object.fromEntries(
-        Object.entries(JSON.parse(json)).filter((e): e is [string, string] => typeof e[1] === 'string'),
+        Object.entries<string | null>(JSON.parse(json)).map(([name, value]) => [name, value ?? undefined]),
       )
 
 /**

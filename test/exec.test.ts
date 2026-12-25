@@ -12,8 +12,8 @@ describe('Exec', () => {
   it.live('returns what a tool prints, as it comes and at the end, and how it ended', () =>
     Effect.gen(function* () {
       const heard: Array<string> = []
-      const options = { input: 'in', env: { WHO: 'me' }, onOutput: (text: string) => heard.push(text) }
-      const output = yield* sh('cat; printf "$WHO"; sleep 0.1; printf no >&2; exit 3', options)
+      const options = { input: 'in', env: { WHO: 'me', HOME: undefined }, onOutput: (text: string) => heard.push(text) }
+      const output = yield* sh('cat; printf "$WHO$(printenv HOME)"; sleep 0.1; printf no >&2; exit 3', options)
       assert.deepStrictEqual(output, { code: 3, stdout: 'inme', stderr: 'no' })
       assert.strictEqual(heard.join(''), 'inmeno')
     }).pipe(Effect.provide(Tools)),

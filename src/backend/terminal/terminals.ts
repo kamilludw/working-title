@@ -16,7 +16,7 @@ import {
 } from '../../shared/rpc/terminal.ts'
 import { Exec } from '../Exec.ts'
 import { listFiles } from '../files/list.ts'
-import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
+import { type Env, type EnvChange, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
@@ -38,11 +38,12 @@ const LONGEST_PAUSE = 100
 const NAME_DELAY = 300
 
 /** The user's own environment, without what this app, or `pnpm dev` when it runs from source, added. */
-export const terminalEnv = (env: Env): Env => ({
+export const terminalEnv = (env: EnvChange): Env => ({
   LANG: 'en_US.UTF-8',
   ...Object.fromEntries(
     Object.entries(env).filter(
-      ([name]) => !/^(ELECTRON_|HEARTHSIDE_|npm_|NODE_ENV|TERM|INIT_CWD$|SHLVL$|OLDPWD$)/.test(name),
+      (e): e is [string, string] =>
+        e[1] !== undefined && !/^(ELECTRON_|HEARTHSIDE_|npm_|NODE_ENV|TERM|INIT_CWD$|SHLVL$|OLDPWD$)/.test(e[0]),
     ),
   ),
   TERM: 'xterm-256color',

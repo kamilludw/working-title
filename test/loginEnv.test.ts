@@ -159,12 +159,14 @@ describe('the environment of a folder', () => {
       write('.envrc')
       assert.isUndefined((yield* envOf(shop)).KEY)
       // It says nothing on its output for a file that isn't allowed.
-      script('direnv', `[ -e "${dir}/allowed" ] || exit 1; echo '{"KEY":"'$(cat "${dir}/allowed")'","GONE":null}'`)
+      script('direnv', `[ -e "${dir}/allowed" ] || exit 1; echo '{"KEY":"'$(cat "${dir}/allowed")'","NODE":null}'`)
       assert.strictEqual((yield* envOf(shop)).NODE, '')
       assert.isUndefined((yield* envOf(shop)).KEY)
       for (const value of ['one', 'two']) {
         writeFileSync(join(dir, 'allowed'), value)
-        assert.strictEqual((yield* envOf(shop)).KEY, value)
+        const env = yield* envOf(shop)
+        assert.strictEqual(env.KEY, value)
+        assert.isTrue('NODE' in env && env.NODE === undefined)
       }
       assert.strictEqual(runsIn(shop), 1)
     }).pipe(Effect.provide(layer(20_000))),
