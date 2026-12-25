@@ -87,6 +87,12 @@ export const findRoot = Effect.fnUntraced(function* (folder: string) {
   return yield* new Rejected({ message: stderr.trim().replace(/^fatal: /, '') })
 })
 
+/** The same for what can't do without one. */
+export const requireRoot = Effect.fnUntraced(function* (folder: string) {
+  const at = yield* findRoot(folder)
+  return at?.root ?? (yield* new Rejected({ message: 'This folder is not in a git repository.' }))
+})
+
 const DEFAULTS = ['remotes/origin/HEAD', 'remotes/origin/main', 'remotes/origin/master', 'heads/main', 'heads/master']
 
 const nameOfRef = (ref: string) =>

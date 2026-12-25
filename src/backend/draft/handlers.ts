@@ -3,7 +3,7 @@ import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { DraftRpc } from '../../shared/rpc/draft.ts'
 import type { Exec } from '../Exec.ts'
-import { findRoot, readStatus } from '../git/changes.ts'
+import { readStatus, requireRoot } from '../git/changes.ts'
 import { Threads } from '../Threads.ts'
 import { readBranchChange, readCommit, readConventions, readRules, readTemplate } from './material.ts'
 import { commitRequest, editRequest, newLinesIn, pullRequestRequest, refusalOf, splitTitle } from './prompt.ts'
@@ -14,10 +14,7 @@ export const draftHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const services = yield* Effect.context<Exec>()
 
-  const rootOf = Effect.fnUntraced(function* (place: Place) {
-    const at = yield* findRoot(yield* threads.folderOf(place))
-    return at?.root ?? (yield* new Rejected({ message: 'This folder is not in a git repository.' }))
-  })
+  const rootOf = (place: Place) => Effect.flatMap(threads.folderOf(place), requireRoot)
 
   const write = yield* makeWriter
 

@@ -8,7 +8,7 @@ import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
 import { runAction } from './actions.ts'
-import { findRoot, readChanges } from './changes.ts'
+import { findRoot, readChanges, requireRoot } from './changes.ts'
 import { readConflict, saveConflict } from './conflicts.ts'
 import { makeDiffReader } from './diff.ts'
 import { turnOf } from './turns.ts'
@@ -61,10 +61,7 @@ export const gitHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const watch = yield* Watch
   const services = yield* Effect.context<Exec | Desktop>()
-  const rootOf = Effect.fnUntraced(function* (place: Place) {
-    const at = yield* findRoot(yield* threads.folderOf(place))
-    return at?.root ?? (yield* new Rejected({ message: 'This folder is not in a git repository.' }))
-  })
+  const rootOf = (place: Place) => Effect.flatMap(threads.folderOf(place), requireRoot)
   const baseOf = wantedBase(threads)
 
   return {

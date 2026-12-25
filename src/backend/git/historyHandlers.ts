@@ -1,12 +1,11 @@
 import { Effect, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
-import { Rejected } from '../../shared/rejected.ts'
 import type { Commit } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
 import { makeBlameReader } from './blame.ts'
-import { findRoot } from './changes.ts'
+import { findRoot, requireRoot } from './changes.ts'
 import { makeCommittedReader } from './committed.ts'
 import { fileIn } from './diff.ts'
 import { unhurried } from './handlers.ts'
@@ -19,8 +18,7 @@ export const historyHandlers = Effect.gen(function* () {
   const services = yield* Effect.context<Exec>()
   const find = Effect.fnUntraced(function* (place: Place) {
     const folder = yield* threads.folderOf(place)
-    const at = yield* findRoot(folder)
-    return at ? { folder, root: at.root } : yield* new Rejected({ message: 'This folder is not in a git repository.' })
+    return { folder, root: yield* requireRoot(folder) }
   })
 
   return {

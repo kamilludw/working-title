@@ -1,6 +1,6 @@
 import { Effect, Semaphore, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
-import { Rejected } from '../../shared/rejected.ts'
+import type { Rejected } from '../../shared/rejected.ts'
 import type { BranchAction } from '../../shared/rpc/branches.ts'
 import type { Commit, DiffOf } from '../../shared/rpc/git.ts'
 import type { Discarded, Part } from '../../shared/rpc/parts.ts'
@@ -15,7 +15,7 @@ import {
   readReplaced,
   runBranchAction,
 } from './branches.ts'
-import { findRoot } from './changes.ts'
+import { requireRoot } from './changes.ts'
 import { applyParts, putBack } from './parts.ts'
 import { turnOf } from './turns.ts'
 
@@ -23,10 +23,7 @@ import { turnOf } from './turns.ts'
 export const branchHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const exec = yield* Exec
-  const find = Effect.fnUntraced(function* (place: Place) {
-    const at = yield* findRoot(yield* threads.folderOf(place))
-    return at?.root ?? (yield* new Rejected({ message: 'This folder is not in a git repository.' }))
-  })
+  const find = (place: Place) => Effect.flatMap(threads.folderOf(place), requireRoot)
   const look = <A>(place: Place, work: (root: string) => Effect.Effect<A, Rejected, Exec>) =>
     Effect.flatMap(find(place), work).pipe(Effect.provideService(Exec, exec))
   const change = <A>(place: Place, work: (root: string) => Effect.Effect<A, Rejected, Exec>) =>
