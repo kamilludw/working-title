@@ -1,4 +1,4 @@
-import { useAtom } from '@effect/atom-react'
+import { useAtom, useAtomValue } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
 import { useLayoutEffect, useRef } from 'react'
 
@@ -41,6 +41,9 @@ export const useFormDraft = (key: string | null) => {
     },
   }
 }
+
+/** Whether something is kept for a form, so that it opens again. */
+export const useHasDraft = (key: string) => useAtomValue(fieldsAtom(key)) !== null
 
 /** Which item of a list is open in a form: its id, or `new`. It may be gone by the time the user is back. */
 export const useEditing = (list: string, ids: ReadonlyArray<string>) => {

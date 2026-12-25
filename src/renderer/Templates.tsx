@@ -52,7 +52,7 @@ export const TemplateForm = (props: {
           className={`${FIELD} min-w-0 flex-1`}
         />
         {project && (
-          <select name="scope" aria-label="For" className={FIELD}>
+          <select name="scope" aria-label="For" defaultValue={kept?.scope ?? 'all'} className={FIELD}>
             <option value="all">Every project</option>
             <option value="project">{project.name}</option>
           </select>

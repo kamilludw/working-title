@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { type ItemId, type Message, type PathChange, SCRATCH, type ThreadId } from '../shared/domain.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
+import { useHasDraft } from './formDraft.ts'
 import { IconButton } from './Icon.tsx'
 import { TemplateForm } from './Templates.tsx'
 import { draftsAtom, openedAtom, openedProjectAtom } from './ui.ts'
@@ -25,7 +26,8 @@ export const MessageActions = (props: {
   const open = useAtomSet(openedAtom)
   const setDraft = useAtomSet(draftsAtom)
   const project = useAtomValue(openedProjectAtom)
-  const [saving, setSaving] = useState(false)
+  const keepAs = `template/from/${threadId}/${itemId}`
+  const [saving, setSaving] = useState(useHasDraft(keepAs))
   const [changes, setChanges] = useState<ReadonlyArray<PathChange> | null>(null)
   const at = { threadId, itemId }
   const preview = () =>
@@ -74,6 +76,7 @@ export const MessageActions = (props: {
         <TemplateForm
           template={{ id: null, projectId: null, name: '', text: message.text }}
           project={project}
+          keepAs={keepAs}
           onClose={() => setSaving(false)}
         />
       )}
