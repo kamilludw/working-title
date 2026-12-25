@@ -84,11 +84,15 @@ const setup = Effect.gen(function* () {
     began: null as number | null,
     seen: null as Seen | null,
     stuck: false,
+    /** Until this, checking takes. */
+    slow: null as Deferred.Deferred<void> | null,
     moved: [] as Array<ReadonlyArray<string>>,
   }
   /** What the provider calls the conversation, and how long it takes to close. */
   /** Whether the agent takes messages while it works. */
   const steering = { works: false }
+  /** What the agent does with the next message, once it does. */
+  const taking = { slow: null as Deferred.Deferred<void, ProviderError> | null }
   /** Whether the agent left something running. */
   const leftRunning = { is: false }
   const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
@@ -171,9 +175,12 @@ const setup = Effect.gen(function* () {
           },
           events: Stream.fromQueue(events),
           sendTurn: (text, settings, before, images = [], planning = false) =>
-            Effect.sync(() => {
+            Effect.suspend(() => {
               calls.push(`${planning ? 'plan ' : ''}turn ${[...before, text, ...images].join(' ')}`)
               sentWith.push(settings)
+              const { slow } = taking
+              taking.slow = null
+              return slow ? Deferred.await(slow) : Effect.void
             }),
           steer: (_, text, images) =>
             Effect.suspend(() => {
@@ -201,8 +208,9 @@ const setup = Effect.gen(function* () {
           Layer.provide(
             Layer.succeed(Memory, {
               check: (_, seen, began, isStrange) =>
-                Effect.sync(() => {
+                Effect.gen(function* () {
                   checked.push(isStrange)
+                  if (memory.slow) yield* Deferred.await(memory.slow)
                   memory.began = began
                   memory.seen = seen
                   const news = seen?.a === memory.changed ? null : `news ${memory.changed}`
@@ -248,6 +256,7 @@ const setup = Effect.gen(function* () {
     login,
     conversation,
     steering,
+    taking,
     leftRunning,
     forgotten,
     copying,
@@ -1974,7 +1983,7 @@ describe('Threads', () => {
 
   it.live('knows the message whose reply was the first that you missed, also after a restart', () =>
     Effect.gen(function* () {
-      const { dir, emit, launch, ready } = yield* setup
+      const { calls, dir, emit, launch, ready } = yield* setup
       yield* Deferred.succeed(ready, undefined)
       const first = yield* launch
       const id = yield* newThread(first.threads, dir)
@@ -1986,10 +1995,9 @@ describe('Threads', () => {
       const next = (text: string) =>
         Effect.andThen(
           emit({ _tag: 'TurnEnded', failure: null }),
-          snapshotIs(first.threads, id, ({ items }) =>
-            items.some(({ content }) => content._tag === 'UserMessage' && content.text === text),
-          ),
-        )
+          // Not before the agent has it.
+          Effect.repeat(Effect.sleep('5 millis'), { until: () => calls.at(-1)?.endsWith(` ${text}`) === true }),
+        ).pipe(soon)
       const { look, queueMessage, sendTurn } = first.threads
       yield* sendTurn(id, 'a')
       yield* stateIs(first.threads, id, 'Running')
@@ -4738,6 +4746,83 @@ describe('Messages', () => {
       yield* threads.sendTurn(id, 'two')
       yield* stateIs(threads, id, 'Running')
       assert.match(turnsIn(calls).join('|'), /^turn <not_received>.*User: one\n<\/not_received> two$/s)
+    }),
+  )
+
+  it.live('gives a message to a new agent when the old one ends before it could get it', () =>
+    Effect.gen(function* () {
+      const { calls, checked, crash, dir, emit, launch, memory, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'one')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      const sendSlowly = Effect.fnUntraced(function* (text: string, meanwhile: Effect.Effect<unknown, unknown>) {
+        const slow = yield* Deferred.make<void>()
+        memory.slow = slow
+        const before = checked.length
+        yield* threads.sendTurn(id, text)
+        yield* Effect.repeat(Effect.sleep('5 millis'), { until: () => checked.length > before }).pipe(soon)
+        yield* meanwhile
+        memory.slow = null
+        yield* Deferred.succeed(slow, undefined)
+        yield* lastIs(calls, `turn ${text}`)
+        yield* stateIs(threads, id, 'Running')
+      })
+      const closed = Effect.repeat(Effect.sleep('5 millis'), { until: () => calls.includes('closed') }).pipe(soon)
+      yield* sendSlowly('two', Effect.andThen(crash(), closed))
+      assert.deepStrictEqual(turnsIn(calls), ['turn one', 'turn two'])
+      assert.lengthOf(
+        calls.filter((call) => call.startsWith('start')),
+        2,
+      )
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+
+      // Nor does a turn end with one that the agent had begun itself.
+      const own = Effect.gen(function* () {
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit(ended)
+        yield* emit({ _tag: 'Notice', text: 'by itself' })
+        yield* snapshotIs(threads, id, ({ items }) => JSON.stringify(items).includes('by itself'))
+      })
+      yield* sendSlowly('three', own)
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      assert.notInclude(JSON.stringify((yield* snapshot(threads, id)).items), 'failed')
+    }),
+  )
+
+  it.live('doesn’t end the turn of a message when the one before fails late', () =>
+    Effect.gen(function* () {
+      const { calls, crash, dir, emit, launch, ready, taking } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const slow = yield* Deferred.make<void, ProviderError>()
+      taking.slow = slow
+      yield* threads.sendTurn(id, 'one')
+      yield* turnIs(calls, 'one')
+      yield* threads.queueMessage(id, say('two'), 'now')
+      yield* crash()
+      yield* lastIs(
+        calls,
+        'turn <not_received>\nSent before this message, but it never reached you:\n\nUser: one\n</not_received> two',
+      )
+      yield* stateIs(threads, id, 'Running')
+      yield* Deferred.fail(slow, new ProviderError({ message: 'refused late' }))
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'ItemUpdated', item: reply('completed', 're: two') })
+      yield* snapshotIs(threads, id, ({ items }) => items.at(-1)?.content._tag === 'AgentMessage')
+      assert.strictEqual((yield* threadOf(threads, id))?.state._tag, 'Running')
+      assert.notInclude(JSON.stringify((yield* snapshot(threads, id)).items), 'refused late')
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
     }),
   )
 
