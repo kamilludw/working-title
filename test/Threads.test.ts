@@ -2843,6 +2843,47 @@ describe('an agent that goes to a worktree by itself', () => {
       }),
     60_000,
   )
+
+  it.live(
+    'keeps what it left running there when the worktree has a port, and starts anew for that once nothing is',
+    () =>
+      Effect.gen(function* () {
+        const { calls, dir: home, emit, launch, leftRunning, ready } = yield* setup
+        yield* Deferred.succeed(ready, undefined)
+        const dir = join(realpathSync(home), 'repo')
+        const tree = join(dir, '.claude', 'worktrees', 'try-it')
+        mkdirSync(dir)
+        const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+        git('init', '-qb', 'main')
+        git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'x')
+        git('worktree', 'add', '-q', '-b', 'try-it', tree)
+        const first = yield* launch
+        const id = yield* newThread(first.threads, dir)
+        yield* first.quit
+        const db = new DatabaseSync(join(home, 'data.db'))
+        db.exec('UPDATE projects SET ports = 1')
+        db.close()
+        const { threads } = yield* launch
+        const turn = Effect.fnUntraced(function* (...events: ReadonlyArray<ProviderEvent>) {
+          yield* threads.sendTurn(id, 'a')
+          yield* stateIs(threads, id, 'Running')
+          for (const event of [{ _tag: 'TurnStarted' } as const, ...events]) yield* emit(event)
+          yield* emit({ _tag: 'TurnEnded', failure: null })
+          yield* stateIs(threads, id, 'Idle')
+        })
+        const starts = () => calls.filter((call) => call.startsWith('start')).length
+        const tasks = [{ id: '1', name: 'pnpm dev' }]
+        yield* turn({ _tag: 'Moved', path: tree }, { _tag: 'BackgroundChanged', tasks })
+        leftRunning.is = true
+        yield* turn()
+        assert.strictEqual(starts(), 1)
+        assert.deepStrictEqual((yield* threads.findThread(id)).background, tasks)
+        yield* emit({ _tag: 'BackgroundChanged', tasks: [] })
+        leftRunning.is = false
+        yield* turn()
+        assert.strictEqual(starts(), 2)
+      }),
+  )
 })
 
 describe('going back', () => {

@@ -1307,7 +1307,9 @@ export class Threads extends Context.Service<
         const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
         const port = yield* ports.portOf(projectId, cwd)
         const { session: open } = thread
-        if (open?.grants === grants && open.port === port && open.isStrange === isStrange) {
+        // The port can wait: the agent may have gone to another folder itself, and left something running there.
+        const fits = open?.grants === grants && open.isStrange === isStrange
+        if (fits && (open.port === port || (yield* open.api.isNeeded)) && thread.session === open) {
           turn.at = 'connected'
           return open.api
         }
