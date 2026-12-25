@@ -1,14 +1,27 @@
 import { LanguageDescription, LanguageSupport, StreamLanguage } from '@codemirror/language'
 import { languages as known } from '@codemirror/language-data'
 
-const terraform = StreamLanguage.define<{ inComment: boolean }>({
+/** What goes on over lines, until `end`. */
+interface Inside {
+  readonly style: 'comment' | 'string'
+  readonly end: RegExp
+}
+
+const terraform = StreamLanguage.define<{ inside: Inside | null }>({
   name: 'terraform',
-  startState: () => ({ inComment: false }),
+  startState: () => ({ inside: null }),
   token: (stream, state) => {
-    if (state.inComment || stream.match('/*')) {
-      state.inComment = !stream.match(/^.*?\*\//)
-      if (state.inComment) stream.skipToEnd()
-      return 'comment'
+    if (!state.inside && stream.match('/*')) state.inside = { style: 'comment', end: /^.*?\*\// }
+    if (state.inside) {
+      const { end, style } = state.inside
+      if (stream.match(end)) state.inside = null
+      else stream.skipToEnd()
+      return style
+    }
+    const heredoc = stream.match(/^<<-?([\w-]+)/)
+    if (heredoc) {
+      state.inside = { style: 'string', end: new RegExp(`^\\s*${(heredoc as RegExpMatchArray)[1]}\\s*$`) }
+      return 'string'
     }
     if (stream.match(/^(?:#|\/\/).*/)) return 'comment'
     if (stream.match(/^"(?:[^"\\]|\\.)*"?/)) return 'string'

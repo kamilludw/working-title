@@ -104,3 +104,31 @@ resource "aws_s3_bucket" "logs" { // one
     'true:atom',
   ])
 })
+
+it('a heredoc of Terraform is text up to its end word', async () => {
+  const code = `a = <<-EOF
+  #!/bin/sh
+  rm /tmp/* # EOF
+
+  EOF
+count = 3
+b = <<END
+EOF
+END
+c = 4`
+  assert.deepStrictEqual(await colours('tf', code), [
+    'a:propertyName',
+    '<<-EOF:string',
+    '  #!/bin/sh:string',
+    '  rm /tmp/* # EOF:string',
+    '  EOF:string',
+    'count:propertyName',
+    '3:number',
+    'b:propertyName',
+    '<<END:string',
+    'EOF:string',
+    'END:string',
+    'c:propertyName',
+    '4:number',
+  ])
+})
