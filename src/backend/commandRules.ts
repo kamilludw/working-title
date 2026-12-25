@@ -19,7 +19,7 @@ const ONE_WORD = new Set(
 const INTERPRETERS = new Set('node python python3 ruby perl php sh bash zsh fish tsx ts-node bun deno'.split(' '))
 const RUNS_ANYTHING = new Set([
   ...INTERPRETERS,
-  ...'env sudo xargs eval command time nohup ssh npm npx pnpm pnpx yarn bunx uvx ipython cross-env cross-env-shell dotenv dotenvx env-cmd concurrently nodemon'.split(
+  ...'env sudo xargs eval command time nohup ssh npm npx pnpm pnpx yarn bunx uvx ipython cross-env cross-env-shell dotenv dotenvx env-cmd concurrently nodemon irb pry execa shx zx jiti vite-node esno babel-node swc-node ts-node-dev tsimp onchange chokidar tsc-watch start-server-and-test'.split(
     ' ',
   ),
 ])
@@ -43,6 +43,9 @@ const GIT = new Set(
 )
 /** What only reads on GitHub, of a pull request, a run or anything else. */
 const GH = new Set(['view', 'list', 'status', 'checks', 'diff', 'watch'])
+/** What Docker does that loses nothing, changes no other machine and runs nothing in a container of its own accord. */
+const DOCKER_SAFE =
+  /^((compose )?(build|images|logs|port|ps|pull|start|stats|stop|restart|top|version|wait|events)|info|inspect|history|diff|search|compose (up|down|config|ls|watch|volumes)|(builder|buildx|container|context|image|manifest|network|plugin|system|volume) (ls|list|inspect|logs|df|du|info|show|build|top|stats|port|diff)|image history)$/
 /** Things of Docker's that the next word does something to. */
 const DOCKER = new Set('builder buildx container context image manifest network plugin system volume'.split(' '))
 /** Every argument of these can be one more thing to do. */
@@ -61,12 +64,14 @@ const RISKY: ReadonlyMap<string, RegExp> = new Map([
   ['go', /^--?(exec|toolexec|vettool|overlay|modfile|o|C|(test\.)?(\w+profile|trace|outputdir))(=|$)|-ext(ld|ar)/],
   ['make', /^-[^-]*[fCIE]|^--(e|f|ma|di|inc)|=/],
   ['cargo', /^--(config|manifest-path)/],
-  ['docker', /^(-v|-o|--volumes|--output)/],
+  ['docker', /^(-v|-o|--volumes|--output|--push)/],
   // It takes several letters at once, also after two dashes, and `C` is another folder.
   ['npm', new RegExp(`${NODE.source}|^-+[?BCDEHLOPSacdfghlmnpqsvwy]*C[?BCDEHLOPSacdfghlmnpqsvwy]*(=|$)`)],
   ['pnpm', NODE],
   ['yarn', NODE],
   ['bun', new RegExp(`${NODE.source}|^-[cr]|^--(config|preload|require|import|reporter-outfile|coverage-dir)`)],
+  // These run any command, or bring in code.
+  ['nx', /^(e|exec|watch|migrate|import|connect)$/],
   ['rake', /^-[^-]*[eEfgGIpRr]|^--(e|l|ra|re|sy)|^\w+=/],
 ])
 /** Options of the tools that do one thing with which they load code or settings from any file, or write to one. */
@@ -96,7 +101,10 @@ const LOOSE: ReadonlyMap<string, RegExp> = new Map([
   ['rspec', /^-[a-z]*[rfoIO]|^--(require|format|out|options)/],
   ['rubocop', /^-[a-z]*[rcfo]|^--(require|config|format|out|plugin)/],
   ['phpunit', /^-[a-z]*[cd]|^--(configuration|bootstrap|log|coverage|extension|testdox.)/],
-  ['xcodebuild', /^--(xcconfig|cc|cplusplus|ld|ldplusplus|swiftexec|libtool)$/],
+  [
+    'xcodebuild',
+    /^--(xcconfig|cc|cplusplus|ld|ldplusplus|swiftexec|libtool|exportarchive|exportnotarizedapp|allowprovisioningupdates)$/,
+  ],
   ['swiftlint', /^--(config|output|reporter)/],
   ['golangci-lint', /^-[a-z]*c|^--(config|out)/],
   ['shellcheck', /^--rcfile/],
@@ -115,10 +123,18 @@ const GRAVE =
   /^(publish|push|reset|clean|config|merge|delete|remove|rm|api|auth|login|logout|secret|deploy|upload|destroy|prune|checkout|restore|rebase|stash|create|comment|edit|review|close|reopen|install|uninstall|i|ci|update|upgrade)$/
 /** The same as a part of a name, as in `db:drop`. Fewer, as `test:ci` and `build:clean` are harmless. */
 const GRAVE_PART =
-  /^(deploy|publish|unpublish|release|push|drop|destroy|delete|erase|nuke|prune|purge|reset|truncate|yank)$/i
+  /^(deploy|publish|unpublish|release|push|drop|destroy|del|delete|erase|kill|rimraf|fkill|nuke|prune|purge|reset|truncate|yank)$/i
 /** What other tools call it when they install, or run whatever follows. */
 const GRAVE_COMMAND =
-  /^(pnpm (up|un|it|install-test)|yarn (up|global|workspaces (foreach|focus))|bun a|go get|uv (pip )?sync|poetry (self )?sync|mix (do|\w+\.(get|update|install))|(uv|dotnet) tool run)( |$)/
+  /^(pnpm (up|un|it|install-test|set|link|ln|unlink|runtime|with|approve-builds|rebuild|rb|dedupe|patch-commit|version|pkg|self-update|setup)|(pnpm|yarn) (access|adduser|deprecate|dist-tags?|hook|org|owner|profile|star|tag|team|token|trust|undeprecate|unstar)|yarn (up|global|set|link|unlink|dedupe|rebuild|patch-commit|plugin|unplug|policies|pnpify|self-update|upgrade-?interactive|version|workspaces (foreach|focus))|bun (a|c|link|unlink|patch|repl|pm (?!(ls|bin|hash)( |$))\S+)|go get|cargo (watch|binstall|script|owner)|uv (pip )?sync|poetry ((self )?sync|shell)|mix (do|cmd|\w+\.(get|update|install|uninstall)|hex\.(owner|retire|user|organization|config)|profile\.\w+)|dotnet (dev-certs|dnx|fsi|nuget locals|package|reference|script|store|user-secrets|watch|workload)|swift (package|package-registry|repl|sdk)|deno (repl|sandbox|jupyter|approve-scripts)|(uv|dotnet) tool run)( |$)/i
+/** Deno's own commands with any settings, code to load first, or code from elsewhere. */
+const DENO_LOOSE =
+  /^deno (?!run |task |x )\S+ (.* )?(-c|--(config|import-map|preload|import|require|plugin)|(https?|npm|jsr):)/
+/** What Bundler does that neither installs nor runs any code. It takes the start of every other name too. */
+const BUNDLE = new Set('exec check doctor help info licenses list outdated platform show version'.split(' '))
+/** Programs that publish or reach others, some of them when they are given nothing. */
+const REACHES_OTHERS =
+  /^(vercel|now|np|surge|gh-pages|netlify|heroku|typeorm query|ngrok|localtunnel|pulumi up|cdk (watch|bootstrap|import|gc)|eas (submit|build)|lerna version|sentry-cli|wrangler (kv|r2|d1))( |$)/
 /** The same for the tasks of a script or of a program that nobody knows: what loses data or runs anything. */
 const GRAVE_TASK = /^(dbshell|console|repl|eval|exec|execute|run-operation|apply|down|rm|remove)$/i
 const GRAVE_TASK_PART = /^(shell|tinker|flush|wipe|fresh|downgrade|rollback)$/i
@@ -140,7 +156,9 @@ const ARTISAN = /^(db|migrate:refresh|queue:clear|install:.*|.*:install)$/
 /** Python's way to start a tool that is judged by itself. Anything else after `-m`, or before it, may be any code. */
 const PYTHON_MODULE = /^((uv|poetry) run )?((\.\/)?\.?venv\/bin\/)?python3? -m (pytest|mypy|ruff)$/
 /** What Rails does with any code, template or query. */
-const RAILS_ANYTHING = /^(runner|r|console|c|dbconsole|db|new|plugin)$/
+const RAILS_ANYTHING = /^(runner|r|console|c|dbconsole|db|query|new|plugin|d)$/
+/** Tasks of Rails that replace what is in the database, which their names don't say. */
+const REPLACES_DB = /^db:((schema|structure|fixtures):load|setup|seed:replant|environment:set)/
 /** Its own commands whose options look like those of rake, which gets nearly all the rest. */
 const RAILS_OWN = /^(test(:\w+)?|t|routes|server|s|generate|g|notes)$/
 /** What Composer calls it. It takes any start of these too. */
@@ -260,6 +278,8 @@ const PULL_REQUEST = /^(refs\/)?(pull|merge-requests)\/\d+\//
 /** Whether git gets code from anywhere but `origin`: any other word may be a folder that came with a commit. */
 const isForeign = ([command = '', ...args]: ReadonlyArray<string>) => {
   if (!/^(fetch|pull)$/.test(command)) return false
+  // It reads what to fetch from the part before it.
+  if (args.some((arg) => arg.startsWith('--std'))) return true
   const from = args.findIndex((arg) => !arg.startsWith('-'))
   if (from === -1) return false
   return (
@@ -327,6 +347,7 @@ const isRisky = (tool: string, written: ReadonlyArray<string>) => {
       return true
   }
   if (name === 'rails' && RAILS_ANYTHING.test(args.find((arg) => !arg.startsWith('-')) ?? '')) return true
+  if (/^(rails|rake)$/.test(name) && args.some((arg) => REPLACES_DB.test(arg))) return true
   // Its other arguments are files and names.
   if (name === 'rails' && args.some((arg) => /^\w+:\w/.test(arg) && isGrave(arg))) return true
   const risky = RISKY.get(name === 'rails' && !RAILS_OWN.test(args[0] ?? '') ? 'rake' : name)
@@ -412,6 +433,7 @@ const withoutWorkspaces = (args: ReadonlyArray<string>) => {
 const startsGrave = (words: ReadonlyArray<string>) => {
   const [started = '', ...args] = startedBy(words)
   const program = programOf(started)
+  if (REACHES_OTHERS.test([program, ...args].join(' '))) return true
   if (TASKS.has(program)) return isRisky(started, args)
   if (TWO_WORDS.has(program)) return args.length > 0 && ruleOf([program, ...args]) === null
   if (ONE_WORD.has(program)) return false
@@ -511,7 +533,7 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
     return inside && rule(tool, ...inside.split(' '))
   }
   if (tool === 'terraform') return /^(validate|fmt)$/.test(second) ? rule(tool, second) : null
-  if (tool === 'cargo' && second === 'run') {
+  if (tool === 'cargo' && /^r(un)?$/.test(second)) {
     // The code that `cargo test` runs too, but with tasks of its own.
     if (args.some((arg) => arg !== '--release' && isGraveTask(arg))) return null
     const end = args.indexOf('--')
@@ -530,7 +552,8 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   }
   if (tool === 'git') return GIT.has(second) ? rule(tool, second) : null
   if (tool === 'gh') return GH.has(third) ? rule(tool, second, third) : null
-  if (tool === 'docker' && [second, third].some((word) => word === 'run' || word === 'exec')) return null
+  if (tool === 'docker' && !DOCKER_SAFE.test(second) && !DOCKER_SAFE.test(`${second} ${third}`)) return null
+  if (tool === 'bundle' && !BUNDLE.has(second)) return null
   if (tool === 'npm' && (!NPM.has(second) || (second === 'audit' && args.includes('fix')))) return null
   if (tool === 'composer' && COMPOSER.some((name) => name.startsWith(second))) return null
   if (tool === 'pnpm' && second === 'audit' && args.includes('--fix')) return null
@@ -541,7 +564,8 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
     const options = end === -1 ? args : args.slice(0, end)
     if (options.some((arg) => MORE_PACKAGES.test(arg) || ALL_PACKAGES.test(arg))) return null
   }
-  if (GRAVE_COMMAND.test([tool, ...args].join(' ')) || startsGrave([tool, ...args])) return null
+  const whole = [tool, ...args].join(' ')
+  if (GRAVE_COMMAND.test(whole) || DENO_LOOSE.test(whole) || startsGrave([tool, ...args])) return null
   if (tool === 'yarn' && /^workspaces?$/.test(second)) {
     const where = second === 'workspace' ? 2 : 1
     const inside = ruleOf([tool, ...args.slice(where)])
