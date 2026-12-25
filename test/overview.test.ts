@@ -18,6 +18,7 @@ import { Threads } from '../src/backend/Threads.ts'
 import { limitText, momentOf } from '../src/renderer/amounts.ts'
 import { groupsOf, lineOf } from '../src/renderer/overview/groups.ts'
 import {
+  AccountId,
   ApprovalId,
   type Item,
   type ItemContent,
@@ -118,7 +119,19 @@ describe('what a chat does right now', () => {
 
 describe('the overview', () => {
   const chat = (name: string, state: ThreadState, over: Partial<Thread> = {}) =>
-    ({ id: ThreadId.make(name), state, unread: null, archived: false, ...over }) as Thread
+    ({
+      id: ThreadId.make(name),
+      ...{ state, unread: null, archived: false },
+      ...{ account: AccountId.make('claude'), providerThreadOf: AccountId.make('claude') },
+      ...over,
+    }) as Thread
+  const cutOff: ThreadState = { _tag: 'Failed', reason: 'The app was quit.', obstacle: { _tag: 'CutOff' } }
+  const unsent: ThreadState = { ...cutOff, obstacle: { _tag: 'CutOff', unsent: true } }
+  const limited: ThreadState = {
+    _tag: 'Failed',
+    reason: 'You’ve hit your session limit.',
+    obstacle: { _tag: 'Limit', limit: null, resetsAt: null },
+  }
   const activity = (name: string, over: Partial<Activity>): [ThreadId, Activity] => [
     ThreadId.make(name),
     { threadId: ThreadId.make(name), line: '', failed: false, startedAt: null, at: null, approvals: [], ...over },
@@ -137,6 +150,11 @@ describe('the overview', () => {
         chat('making', idle),
         chat('read later', { _tag: 'Failed', reason: 'x' }, { unread: 4 }),
         chat('read first', idle, { unread: 8 }),
+        chat('cut off', cutOff, { unread: 6 }),
+        chat('cut off, seen', cutOff),
+        chat('at its limit', limited),
+        chat('at its limit, moved', limited, { account: AccountId.make('codex') }),
+        chat('cut off before its first turn', unsent, { providerThreadOf: null }),
         chat('gone', waiting(1), { archived: true }),
       ],
       new Map([
@@ -144,6 +162,10 @@ describe('the overview', () => {
         activity('working', { startedAt: 5 }),
         activity('older', { at: 1 }),
         activity('old', { at: 2 }),
+        activity('cut off, seen', { at: 5 }),
+        activity('at its limit', { at: 4 }),
+        activity('at its limit, moved', { at: 3 }),
+        activity('cut off before its first turn', { at: 3 }),
       ]),
       new Set([ThreadId.make('making')]),
     )
@@ -151,9 +173,10 @@ describe('the overview', () => {
       groups.map(({ chats, name }) => [name, chats.map(({ since, thread }) => `${thread.id} ${since}`)]),
       [
         ['Needs you', ['question 3', 'late question 9']],
+        ['Stopped', ['cut off 6', 'cut off, seen 5', 'at its limit 4', 'cut off before its first turn 3']],
         ['Working', ['working 5', 'young 7', 'making null']],
         ['Unread', ['read first 8', 'read later 4']],
-        ['Earlier', ['old 2', 'older 1', 'new null']],
+        ['Earlier', ['at its limit, moved 3', 'old 2', 'older 1', 'new null']],
       ],
     )
   })
@@ -166,6 +189,10 @@ describe('the overview', () => {
     assert.deepStrictEqual(lineFor(limited), { line: limitText(limit, false), failed: false })
     assert.deepStrictEqual(lineFor(limited, 0, { line: 'No', failed: true }).failed, false)
     assert.deepStrictEqual(lineFor(limited, resetsAt + 60_000).line, limitText(limit, true))
+    assert.deepStrictEqual(lineFor(cutOff, 0, { line: 'The app was quit.' }), {
+      line: 'The app was quit.',
+      failed: false,
+    })
     const broken: ThreadState = { _tag: 'Failed', reason: 'No network' }
     assert.deepStrictEqual(lineFor(broken), { line: 'No network', failed: true })
     assert.deepStrictEqual(lineFor(broken, 0, { line: 'Check failed', failed: true }).line, 'Check failed')

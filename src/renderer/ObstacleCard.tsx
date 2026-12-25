@@ -22,6 +22,28 @@ const SwitchButton = (props: { readonly account: Account; readonly label: string
   )
 }
 
+/** Goes on in the same chat, now or once its limit is over. Nothing while it waits for that, or nobody knows when. */
+export const GoOnButton = (props: {
+  readonly obstacle: Obstacle
+  readonly thread: Pick<Thread, 'queue'>
+  readonly onGoOn: () => void
+  readonly onWait: () => void
+}) => {
+  const { obstacle, onGoOn, onWait } = props
+  const at = obstacle._tag === 'Limit' && obstacle.resetsAt !== null ? continuesAt(obstacle.resetsAt) : null
+  const isOver = useIsOver(at)
+  // The second half of a double click would send it again, or hit whatever moved up to take its place.
+  const button = (label: string, onClick: () => void) => (
+    <button type="button" className={BUTTON} onClick={({ detail }) => detail < 2 && onClick()}>
+      {label}
+    </button>
+  )
+  if (obstacle._tag === 'CutOff') return button(obstacle.unsent ? 'Try again' : 'Go on', onGoOn)
+  if (obstacle._tag === 'Busy') return button('Try again', onGoOn)
+  if (at === null || props.thread.queue.some(({ at }) => at !== undefined)) return null
+  return isOver ? button('Continue', onGoOn) : button(`Continue at ${momentOf(at)}`, onWait)
+}
+
 /** Why the last turn stopped, and the ways to go on. */
 export const ObstacleCard = (props: {
   readonly obstacle: Obstacle
@@ -35,21 +57,13 @@ export const ObstacleCard = (props: {
   const workspace = useAtomValue(workspaceAtom)
   const resetsAt = obstacle._tag === 'Limit' ? obstacle.resetsAt : null
   const isOver = useIsOver(resetsAt === null ? null : continuesAt(resetsAt))
-  if (obstacle._tag === 'CutOff')
-    return (
-      <div>
-        <button type="button" className={BUTTON} onClick={props.onGoOn}>
-          Go on
-        </button>
-      </div>
-    )
+  const goOn = <GoOnButton obstacle={obstacle} thread={thread} onGoOn={props.onGoOn} onWait={props.onWait} />
+  if (obstacle._tag === 'CutOff') return goOn
   if (obstacle._tag === 'Busy')
     return (
       <section aria-label="Temporary problem" className="flex flex-wrap items-center gap-2">
         <span className="mr-2 text-muted">A temporary problem with the agent’s service, or the way to it.</span>
-        <button type="button" className={BUTTON} onClick={props.onGoOn}>
-          Try again
-        </button>
+        {goOn}
       </section>
     )
 
@@ -64,21 +78,11 @@ export const ObstacleCard = (props: {
     .filter(({ id, provider }) => id !== thread.account && provider !== 'local')
     // The same agent first.
     .toSorted((a, b) => Number(b.provider === thread.provider) - Number(a.provider === thread.provider))
-  const isWaiting = thread.queue.some(({ at }) => at !== undefined)
   return (
     <section aria-label="Plan limit" className="space-y-2">
       <p className="text-muted">{limitText(obstacle, isOver)}</p>
       <div className="flex flex-wrap gap-2">
-        {isOver && !isWaiting && (
-          <button type="button" className={BUTTON} onClick={props.onGoOn}>
-            Continue
-          </button>
-        )}
-        {resetsAt !== null && !isOver && !isWaiting && (
-          <button type="button" className={BUTTON} onClick={props.onWait}>
-            Continue at {momentOf(continuesAt(resetsAt))}
-          </button>
-        )}
+        {goOn}
         {others.map((account) => (
           <SwitchButton
             key={account.id}

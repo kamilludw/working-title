@@ -12,9 +12,11 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { Approval, Place, Project, Provider, ThreadId } from '../../shared/domain.ts'
+import type { Approval, Obstacle, Place, Project, Provider, Thread, ThreadId } from '../../shared/domain.ts'
+import { GO_ON, stoppedBy } from '../../shared/limits.ts'
 import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
 import { age, dateOf } from '../ages.ts'
+import type { Call } from '../backend.ts'
 import { useCall } from '../call.ts'
 import { finishing } from '../chats.ts'
 import { useAppCommands } from '../commands.ts'
@@ -22,6 +24,7 @@ import { aboutFinishing, useFinishChat } from '../FinishChat.tsx'
 import { PlaceContext, ShortPaths } from '../files/FileLink.tsx'
 import { folderAtom } from '../files/state.ts'
 import { Icon, IconButton } from '../Icon.tsx'
+import { GoOnButton } from '../ObstacleCard.tsx'
 import { ProviderIcon } from '../ProviderIcon.tsx'
 import { CHECKS, REVIEWS } from '../PullRequestInbox.tsx'
 import { chosenPullRequestAtom } from '../pullRequestAtoms.ts'
@@ -287,6 +290,33 @@ const Approvals = (props: {
   )
 }
 
+/** For another account, or to read why, there is the chat. */
+const GoOn = (props: { readonly thread: Thread; readonly obstacle: Obstacle; readonly onGone: () => void }) => {
+  const { obstacle, thread } = props
+  const { id: threadId } = thread
+  const call = useCall()
+  const ask = async (request: Call) => {
+    if (await call(request)) props.onGone()
+  }
+  const isUnsent = obstacle._tag === 'CutOff' && obstacle.unsent
+  return (
+    <div className="pt-1 pr-2 pb-2 pl-7.5 empty:hidden">
+      <GoOnButton
+        obstacle={obstacle}
+        thread={thread}
+        onGoOn={() =>
+          void ask((client) =>
+            isUnsent
+              ? client('SendAgain', { threadId })
+              : client('SendTurn', { threadId, message: GO_ON, when: 'afterTurn' }),
+          )
+        }
+        onWait={() => void ask((client) => client('ContinueAfterLimit', { threadId }))}
+      />
+    </div>
+  )
+}
+
 /** All chats of all projects, by what the user has to do. */
 export const Overview = (props: {
   readonly projects: ReadonlyArray<Project>
@@ -422,6 +452,7 @@ export const Overview = (props: {
       thread,
       chats.map((chat) => chat.thread),
     )
+    const obstacle = name === 'Stopped' ? stoppedBy(thread) : null
     const approvals = state._tag === 'AwaitingApproval' ? (activity?.approvals ?? []) : []
     return (
       <PlaceContext key={id} value={place}>
@@ -447,6 +478,7 @@ export const Overview = (props: {
           {approvals.length > 0 && (
             <Approvals threadId={id} place={place} approvals={approvals} onAnswered={() => focus(id)} />
           )}
+          {obstacle && <GoOn thread={thread} obstacle={obstacle} onGone={() => focus(id)} />}
         </Row>
       </PlaceContext>
     )

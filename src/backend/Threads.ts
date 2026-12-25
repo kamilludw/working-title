@@ -65,7 +65,7 @@ import {
   type Worktree,
 } from '../shared/domain.ts'
 import { SET_BY_AGENT } from '../shared/followUp.ts'
-import { continuesAt, GO_ON, limitReached, obstacleIn, unsentIn } from '../shared/limits.ts'
+import { continuesAt, GO_ON, limitReached, obstacleIn, stateAtStart, unsentIn } from '../shared/limits.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
@@ -441,14 +441,14 @@ export class Threads extends Context.Service<
           yield* saveCutOff(row, withoutWorktree('stopped'))
       if (waiting.length > 0) yield* savePreparing
 
-      const limited = yield* store.limited
+      const stopped = yield* store.stopped
       const workspace = yield* SubscriptionRef.make<Omit<Workspace, 'accounts'>>({
         grants: yield* store.grants,
         projects: yield* store.projects,
         threads: (yield* store.threads).map(({ providerThreadId: _, memorySeen: __, ...row }) => {
           // Of all that can go wrong only this has yet to go on, perhaps the next day.
-          const limit = limited.get(row.id)
-          return { ...row, state: limit ? { _tag: 'Failed', ...limit } : { _tag: 'Idle' }, background: [] }
+          const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent))
+          return { ...row, state, background: [] }
         }),
       })
 

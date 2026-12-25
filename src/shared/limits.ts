@@ -1,4 +1,4 @@
-import type { Errand, Item, Message, Obstacle, UsageLimit } from './domain.ts'
+import type { Errand, Item, Message, Obstacle, Thread, ThreadState, UsageLimit } from './domain.ts'
 import { CLEARED, toHandOver } from './transcript.ts'
 
 /** Of the account's limits, the one that keeps it from working. */
@@ -51,6 +51,25 @@ export const unsentIn = (items: ReadonlyArray<Item>): (Message & { readonly by?:
   // What a check or a pull request had to say may no longer be so.
   if (by !== undefined && by !== 'followUp') return null
   return { text, images, ...(by && { by }) }
+}
+
+type Stopped = Pick<Thread, 'account' | 'providerThreadOf' | 'state'>
+/** What a thread can go on after. After a switch it is no longer about this account. */
+export const stoppedBy = ({ account, providerThreadOf, state }: Stopped): Obstacle | null => {
+  const obstacle = state._tag === 'Failed' ? state.obstacle : undefined
+  if (!obstacle) return null
+  const isUnsent = obstacle._tag === 'CutOff' && obstacle.unsent
+  return isUnsent || providerThreadOf === account ? obstacle : null
+}
+
+/** How a thread starts with the app: idle, unless something still keeps it from going on. */
+export const stateAtStart = (thread: Omit<Stopped, 'state'>, items: ReadonlyArray<Item>): ThreadState => {
+  const failure = failureIn(items)
+  if (!failure?.obstacle) return { _tag: 'Idle' }
+  const isUnsent = failure.obstacle._tag === 'CutOff' && unsentIn(items) !== null
+  const obstacle: Obstacle = isUnsent ? { _tag: 'CutOff', unsent: true } : failure.obstacle
+  const state = { _tag: 'Failed', reason: failure.text, obstacle } as const
+  return stoppedBy({ ...thread, state }) ? state : { _tag: 'Idle' }
 }
 
 export const GO_ON: Message = { text: 'Go on where you stopped.', images: [] }

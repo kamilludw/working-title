@@ -24,8 +24,9 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
 
   const isFree = Effect.fnUntraced(function* (id: ThreadId) {
     const { archived, queue, state } = yield* threads.findThread(id)
+    const isIdle = state._tag === 'Idle' || (state._tag === 'Failed' && state.obstacle?._tag === 'CutOff')
     // Queued messages wait for the user, and would go with the next one.
-    return state._tag === 'Idle' && !archived && queue.length === 0 && !checks.isChecking(id)
+    return isIdle && !archived && queue.length === 0 && !checks.isChecking(id)
   })
   const untilFree = (id: ThreadId) =>
     isFree(id).pipe(

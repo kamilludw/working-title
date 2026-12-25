@@ -5,7 +5,6 @@ import {
   Account,
   AccountId,
   ContextUse,
-  type Failure,
   Grant,
   Item,
   ItemId,
@@ -348,8 +347,8 @@ export class Store extends Context.Service<
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
     /** The newest item of a thread that says something, with when anything last happened. Empty when there is none. */
     readonly lastWord: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>
-    /** Why the last turn failed, of every thread that the limit of a plan keeps from going on. */
-    readonly limited: Effect.Effect<ReadonlyMap<ThreadId, Failure>>
+    /** The newest message and why it got no further, of every thread that a plan limit, a quit or a crash stopped. */
+    readonly stopped: Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<Item>>>
     readonly addProject: (project: Project) => Effect.Effect<void>
     readonly renameProject: (id: ProjectId, name: string) => Effect.Effect<void>
     /** The agents' conversations in its folder stay behind. */
@@ -445,7 +444,11 @@ export class Store extends Context.Service<
             Effect.orDie,
           ),
         // Like `lastWord`, but for all threads at once, as the app waits for it when it starts.
-        limited: sql<{ id: ThreadId; json: string }>`SELECT id, json FROM (
+        stopped: sql<{ id: ThreadId; json: string; message: string | null }>`SELECT id, json, (
+            SELECT json FROM items
+            WHERE threadId = last.id AND json ->> '$.content._tag' = 'UserMessage'
+            ORDER BY seq DESC LIMIT 1
+          ) AS message FROM (
             SELECT id, (
               SELECT json FROM items
               WHERE seq IN (SELECT seq FROM items WHERE threadId = threads.id ORDER BY seq DESC LIMIT 50) AND (
@@ -454,22 +457,16 @@ export class Store extends Context.Service<
               )
               ORDER BY seq DESC LIMIT 1
             ) AS json FROM threads
-            -- Not a fork, nor one that went to another account: the limit was of somebody else.
-            WHERE providerThreadOf = account
-          ) WHERE json ->> '$.content.obstacle._tag' = 'Limit'`.pipe(
+          ) AS last WHERE json ->> '$.content.obstacle._tag' IN ('Limit', 'CutOff')`.pipe(
           Effect.flatMap(
-            Effect.forEach(({ id, json }) => Effect.map(decodeItem(json), ({ content }) => ({ id, content }))),
-          ),
-          Effect.map(
-            (all) =>
-              new Map(
-                all.flatMap(({ content, id }) =>
-                  content._tag === 'Notice' && content.obstacle
-                    ? [[id, { reason: content.text, obstacle: content.obstacle }] as const]
-                    : [],
-                ),
+            Effect.forEach(({ id, json, message }) =>
+              Effect.map(
+                Effect.forEach(message === null ? [json] : [message, json], (it) => decodeItem(it)),
+                (items) => [id, items] as const,
               ),
+            ),
           ),
+          Effect.map((all) => new Map(all)),
           Effect.orDie,
         ),
         addProject: ({ allowed, ...project }) =>

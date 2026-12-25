@@ -107,7 +107,10 @@ export const Obstacle = Schema.Union([
   /** The agent's service has too much to do, or a fault of its own. */
   Schema.TaggedStruct('Busy', {}),
   /** The app was quit, or crashed, while the agent worked or waited for the user. */
-  Schema.TaggedStruct('CutOff', {}),
+  Schema.TaggedStruct('CutOff', {
+    /** Only in the state of a thread: the message that it was about never reached the agent. */
+    unsent: Schema.optionalKey(Schema.Literal(true)),
+  }),
 ])
 export type Obstacle = typeof Obstacle.Type
 /** Why a turn failed. `reason` is what the agent says about it. */

@@ -1,5 +1,5 @@
 import { PROVIDER_NAMES, type Thread, type ThreadId } from '../../shared/domain.ts'
-import { continuesAt } from '../../shared/limits.ts'
+import { continuesAt, stoppedBy } from '../../shared/limits.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 import { limitText, progressOf } from '../amounts.ts'
 
@@ -10,7 +10,7 @@ export interface Chat {
   readonly since: number | null
 }
 export interface Group {
-  readonly name: 'Needs you' | 'Working' | 'Unread' | 'Earlier'
+  readonly name: 'Needs you' | 'Stopped' | 'Working' | 'Unread' | 'Earlier'
   readonly chats: ReadonlyArray<Chat>
 }
 
@@ -18,14 +18,14 @@ export interface Group {
 export const lineOf = ({ activity, thread: { provider, state } }: Chat, now: number) => {
   const { failed = false, line = '' } = activity ?? {}
   if (state._tag === 'Running' && state.retry) return { line: progressOf(PROVIDER_NAMES[provider], state), failed }
-  if (state._tag !== 'Failed') return { line, failed }
+  if (state._tag !== 'Failed' || state.obstacle?._tag === 'CutOff') return { line, failed }
   const { obstacle, reason } = state
   if (obstacle?._tag !== 'Limit') return { line: failed ? line : reason, failed: true }
   const isOver = obstacle.resetsAt !== null && continuesAt(obstacle.resetsAt) <= now
   return { line: limitText(obstacle, isOver), failed: false }
 }
 
-const NAMES: ReadonlyArray<Group['name']> = ['Needs you', 'Working', 'Unread', 'Earlier']
+const NAMES: ReadonlyArray<Group['name']> = ['Needs you', 'Stopped', 'Working', 'Unread', 'Earlier']
 
 /** The chats by what the user has to do. `making`: those whose worktree isn't ready yet. */
 export const groupsOf = (
@@ -42,6 +42,8 @@ export const groupsOf = (
       if (state._tag === 'AwaitingApproval') return { ...chat, name: 'Needs you', since: state.since }
       if (state._tag === 'Starting' || state._tag === 'Running' || making.has(id))
         return { ...chat, name: 'Working', since: activity?.startedAt ?? null }
+      // Also once it was looked at, or it would seem to be finished.
+      if (stoppedBy(thread)) return { ...chat, name: 'Stopped', since: unread ?? activity?.at ?? null }
       if (unread !== null) return { ...chat, name: 'Unread', since: unread }
       return { ...chat, name: 'Earlier', since: activity?.at ?? null }
     })

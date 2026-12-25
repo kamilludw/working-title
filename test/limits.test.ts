@@ -394,6 +394,53 @@ describe('going on after a limit', () => {
     }),
   )
 
+  it.effect('is no different for a chat that a quit cut off: looking at it is not going on', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      const during = <A, E>(work: Effect.Effect<A, E, Threads>) =>
+        work.pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+      const obstacleOf = Effect.fnUntraced(function* (id: ThreadId) {
+        const state = (yield* threadOf(id))?.state
+        return state?._tag === 'Failed' ? state.obstacle : state?._tag
+      })
+      const [id, first] = yield* during(
+        Effect.gen(function* () {
+          const id = yield* start(dir, 'wait')
+          yield* until(id, 'Running')
+          // Its agent has yet to start when the app is quit.
+          const first = yield* start(dir, 'hello')
+          return [id, first] as const
+        }),
+      )
+      yield* during(
+        Effect.gen(function* () {
+          assert.deepStrictEqual(yield* obstacleOf(id), { _tag: 'CutOff' })
+          assert.deepStrictEqual(yield* obstacleOf(first), { _tag: 'CutOff', unsent: true })
+          yield* (yield* Threads).look([id, first])
+          assert.isNull((yield* threadOf(id))?.unread)
+        }),
+      )
+      const fork = yield* during(
+        Effect.gen(function* () {
+          const threads = yield* Threads
+          assert.deepStrictEqual(yield* obstacleOf(id), { _tag: 'CutOff' })
+          assert.deepStrictEqual(yield* obstacleOf(first), { _tag: 'CutOff', unsent: true })
+          yield* threads.sendTurn(id, GO_ON.text)
+          yield* threads.sendAgain(first)
+          yield* until(id, 'Idle')
+          yield* until(first, 'Idle')
+          const last = (yield* threads.peek(id))?.items.findLast(({ content }) => content._tag === 'UserMessage')
+          return (yield* threads.forkThread(id, last?.id ?? ItemId.make(''))).id
+        }),
+      )
+      yield* during(
+        Effect.gen(function* () {
+          for (const one of [id, first, fork]) assert.strictEqual(yield* obstacleOf(one), 'Idle')
+        }),
+      )
+    }),
+  )
+
   it.effect('is still there when the folder is somewhere else, as the account is the same', () =>
     Effect.gen(function* () {
       const dir = yield* temporary
