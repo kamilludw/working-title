@@ -61,8 +61,10 @@ import { nameOf, parentOf, type Side } from './tabs.ts'
 import { oneHistory, openEditor } from './twins.ts'
 import { type Buffers, views } from './useBuffers.ts'
 
-/** Where each file was scrolled to when it was last on screen. By `inHalf`. */
-const scrolled = new Map<string, ReturnType<EditorView['scrollSnapshot']>>()
+/** Where the user was in each file when it was last on screen. By `inHalf`. */
+const left = new Map<string, { readonly scrollTo: ReturnType<EditorView['scrollSnapshot']>; readonly cursor: number }>()
+const leave = (view: EditorView, side: Side, file: string) =>
+  left.set(inHalf(side, file), { scrollTo: view.scrollSnapshot(), cursor: view.state.selection.main.head })
 
 /** Goes to the line that somebody wants to see. */
 const useGoTo = (file: string, own: RefObject<EditorView | null>) => {
@@ -89,24 +91,33 @@ const useGoTo = (file: string, own: RefObject<EditorView | null>) => {
 const ReadOnlyText = ({
   file,
   path,
+  side,
   text,
 }: {
   readonly file: string
+  readonly side: Side
   readonly path: string
   readonly text: string
 }) => {
   const parent = useRef<HTMLDivElement>(null)
   const own = useRef<EditorView>(null)
   const first = useRef(text)
+  first.current = text
+  const isActive = useContext(ActiveHalf)
   useLayoutEffect(() => {
     if (!parent.current) return
-    const { close, view } = openReadOnly(parent.current, path, first.current)
+    const { close, view } = openReadOnly(parent.current, path, first.current, left.get(inHalf(side, file)))
     own.current = view
     return () => {
+      leave(view, side, file)
+      if (views.get(file) === view) views.delete(file)
       own.current = null
       close()
     }
-  }, [path])
+  }, [file, path, side])
+  useLayoutEffect(() => {
+    if (isActive && own.current) views.set(file, own.current)
+  }, [file, isActive])
   useEffect(() => {
     const view = own.current
     if (view) view.dispatch({ changes: changeTo(view.state.doc, text) })
@@ -142,7 +153,7 @@ const CodeEditor = (props: {
 
   useLayoutEffect(() => {
     if (!parent.current || !first.current) return
-    const scrollTo = scrolled.get(inHalf(side, file))
+    const scrollTo = left.get(inHalf(side, file))?.scrollTo
     const { close, view } = openEditor(
       file,
       { state: first.current, parent: parent.current, ...(scrollTo && { scrollTo }) },
@@ -165,7 +176,7 @@ const CodeEditor = (props: {
       () => {},
     )
     return () => {
-      scrolled.set(inHalf(side, file), view.scrollSnapshot())
+      leave(view, side, file)
       own.current = null
       close()
     }
@@ -451,17 +462,19 @@ export const FileView = (props: {
   switch (content?._tag) {
     case 'Image':
       return <Picture url={content.url} name={nameOf(path)} />
-    case 'ReadOnly': {
-      const View = preview ? Drawn : ReadOnlyText
+    case 'ReadOnly':
       return (
         <>
           <p role="status" className="border-b border-line px-3 py-1 text-xs text-muted">
             {content.why}
           </p>
-          <View key={file} file={file} path={path} text={content.text} />
+          {preview ? (
+            <Drawn key={file} file={file} path={path} text={content.text} />
+          ) : (
+            <ReadOnlyText key={file} file={file} side={side} path={path} text={content.text} />
+          )}
         </>
       )
-    }
     case 'Unreadable':
       return <Elsewhere place={place} path={path} why={content.why} />
     case 'Missing':

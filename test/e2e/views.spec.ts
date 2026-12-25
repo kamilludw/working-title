@@ -492,7 +492,21 @@ test('large files and those of Excel can be read, not changed', async ({ hearths
   await expect(text.locator('.cm-line', { hasText: 'line 140000 of it' })).toBeInViewport()
   lines[139_999] = 'line 140000 of the agent'
   hearthside.write('big.log', lines.join('\n'))
-  await expect(text.locator('.cm-line', { hasText: 'line 140000 of the agent' })).toBeInViewport()
+  const line = text.locator('.cm-line', { hasText: 'line 140000 of the agent' })
+  await expect(line).toBeInViewport()
+
+  // It is still there after another tab, and Back finds the line too.
+  const tab = (name: string) => panel(hearthside).getByRole('tab', { name })
+  await tab('villes.csv').click()
+  await expect(text).toContainText('Orléans;5 €')
+  await tab('big.log').click()
+  await expect(line).toBeInViewport()
+  await page.keyboard.press('Meta+Shift+f')
+  await page.keyboard.type('line 7 of')
+  await panel(hearthside).locator('[data-result]', { hasText: 'line 7 of' }).click()
+  await expect(text.locator('.cm-line', { hasText: 'line 7 of it' })).toBeInViewport()
+  await page.keyboard.press('Control+-')
+  await expect(line).toBeInViewport()
 })
 
 test('a chat says which project it is in, also in a small window', async ({ hearthside }) => {

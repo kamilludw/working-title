@@ -1,13 +1,21 @@
-import { EditorState } from '@codemirror/state'
+import { EditorState, type StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { loadLanguage } from '../editor.ts'
 import { bufferOf, withHelp, withLanguage } from './buffer.ts'
 import { nameOf } from './tabs.ts'
 
-/** An editor for a text that is only to read. */
-export const openReadOnly = (parent: HTMLElement, path: string, text: string) => {
-  const { state } = bufferOf(nameOf(path), { text, version: null }).update(withHelp(EditorState.readOnly.of(true)))
-  const view = new EditorView({ state, parent })
+/** An editor for a text that is only to read, where it was `left`. */
+export const openReadOnly = (
+  parent: HTMLElement,
+  path: string,
+  text: string,
+  left?: { readonly scrollTo: StateEffect<unknown>; readonly cursor: number },
+) => {
+  const buffer = bufferOf(nameOf(path), { text, version: null })
+  const { state } = buffer.update(withHelp(EditorState.readOnly.of(true)), {
+    selection: { anchor: Math.min(left?.cursor ?? 0, buffer.doc.length) },
+  })
+  const view = new EditorView({ state, parent, ...(left && { scrollTo: left.scrollTo }) })
   let isShown = true
   void loadLanguage(path).then(
     (language) => isShown && view.dispatch(withLanguage(language)),
