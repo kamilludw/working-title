@@ -1155,6 +1155,8 @@ it('expects a chat to go on when it is due within 12 hours, and for a moment aft
   }
   assert.isFalse(isExpected(chat({ queue: queued(now + hour), timer: { at: now + hour }, archived: true })))
   assert.isFalse(isExpected(chat({ timer: { at: null } })), 'nobody knows when')
+  const asks = { _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('a') } as const
+  assert.isFalse(isExpected(chat({ state: asks, timer: { at: now + hour } })), 'it waits for the user first')
 })
 
 it.effect('says that the Mac should stay awake once a follow-up is near, and no longer when it is gone', () =>

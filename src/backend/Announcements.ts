@@ -114,7 +114,8 @@ export const isExpected = (threads: ReadonlyArray<Thread>, followUps: ReadonlyAr
     if (archived) return []
     // Claude itself waits then.
     if (state._tag === 'Running' && state.retry?._tag === 'Limit') return [state.retry.resetsAt]
-    return [next?.at, timer?.at].filter((at) => typeof at === 'number')
+    // It can't wake Claude during a turn, which may wait for the user.
+    return [next?.at, isActive(state) ? null : timer?.at].filter((at) => typeof at === 'number')
   })
   return [...continuing, ...followUps.map(({ at }) => at)].some((at) => at - now <= AHEAD && now - at < GRACE)
 }
