@@ -166,7 +166,9 @@ export const openSession = Effect.fnUntraced(function* (
   )
   const changes = new Map<ItemId, FileChanges>()
   const subagents = makeSubagents()
-  const running = makeRunning(server, thread.id)
+  const running = makeRunning(server, thread.id, scope, (threadId) =>
+    tell(`Codex didn’t stop its subagent “${subagents.nameOf(threadId)}”. It may still be working.`),
+  )
   let turnId: string | null = null
   let stopWanted = false
   let hasGoal = false
@@ -249,7 +251,7 @@ export const openSession = Effect.fnUntraced(function* (
     if (message._tag === 'Request') return yield* onRequest(message)
     const begun = running.hear(message)
     // Codex can tell of a subagent only after the turn that Stop ended.
-    if (begun !== null && stopWanted && turnId === null) yield* Effect.forkIn(running.endIn(begun), scope)
+    if (begun !== null && stopWanted && turnId === null) yield* Effect.forkIn(running.endSubagent(begun), scope)
     const isSignedOut = message.method === MCP_STATUS && JSON.stringify(message.params).includes(SIGNED_OUT)
     const told = translateNotification(message.method, message.params, isSignedOut ? yield* ourServers : [])
     const event = yield* readable(told, !message.subagent)

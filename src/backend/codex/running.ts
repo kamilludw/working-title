@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Option, Schema, type Scope } from 'effect'
 import type { BackgroundTask, ItemId } from '../../shared/domain.ts'
 import type { AppServer, Incoming } from './AppServer.ts'
 import { bare } from './command.ts'
@@ -16,7 +16,13 @@ const commandIn = Schema.decodeUnknownOption(
 const turnIn = Schema.decodeUnknownOption(Struct({ threadId: Str, turn: Struct({ id: Str }) }))
 
 /** The commands and subagents of a conversation. `turn/interrupt` ends neither: both go on with their work. */
-export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: string) => {
+export const makeRunning = (
+  server: Pick<AppServer, 'request'>,
+  conversation: string,
+  scope: Scope.Scope,
+  /** Told of a subagent that goes on although it was to end. */
+  onUnstopped: (threadId: string) => Effect.Effect<unknown>,
+) => {
   /** By Codex's id. `isOld`: left running by an earlier turn. */
   const commands = new Map<string, { readonly threadId: string; readonly step: ItemId; readonly isOld: boolean }>()
   /** The turn that each subagent is at. */
@@ -79,15 +85,31 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
       Effect.catch((error) => Effect.as(Effect.logWarning(`Codex did not end what it runs: ${error.message}`), null)),
     )
 
+  const endSubagent = (threadId: string) =>
+    Effect.suspend(() => {
+      const turnId = subagents.get(threadId)
+      const begun = [...commands].flatMap(([id, it]) => (it.threadId === threadId && !it.isOld ? [id] : []))
+      // Codex can refuse because it was just done, so what counts is whether it then tells of the end.
+      const check = Effect.suspend(() =>
+        (turnId !== undefined && subagents.get(threadId) === turnId) || begun.some((id) => commands.has(id))
+          ? onUnstopped(threadId)
+          : Effect.void,
+      )
+      // Longer than `endIn` takes, as what Codex says meanwhile can wait for that.
+      return Effect.andThen(Effect.forkIn(Effect.delay(check, '10 seconds'), scope), endIn(threadId))
+    })
+
   /** Gives the commands that go on after it. */
   const endTurn = Effect.fnUntraced(function* (isStopped: boolean) {
     const now = [...commands].filter(([, { isOld }]) => !isOld)
     const threads = new Set([...subagents.keys(), ...now.map(([, { threadId }]) => threadId)])
     const left = new Map(
       isStopped
-        ? yield* Effect.forEach(threads, (id) => Effect.map(endIn(id), (it) => [id, it] as const), {
-            concurrency: 'unbounded',
-          })
+        ? yield* Effect.forEach(
+            threads,
+            (id) => Effect.map(id === conversation ? endIn(id) : endSubagent(id), (it) => [id, it] as const),
+            { concurrency: 'unbounded' },
+          )
         : [],
     ).get(conversation)
     const isLeft = (id: string) => !left || left.some((it) => it.itemId === undefined || it.itemId === id)
@@ -100,7 +122,7 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
 
   return {
     hear,
-    endIn,
+    endSubagent,
     endTurn,
     /** Asks for all that runs in the background, also what the turn waits for. */
     look: Effect.tap(list(conversation), (all) => Effect.sync(() => (terminals = all))),

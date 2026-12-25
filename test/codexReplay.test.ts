@@ -730,6 +730,50 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('says so when a subagent goes on after Stop, but not when it was only just done', () =>
+    Effect.gen(function* () {
+      const child = (method: string, rest: object) => ({
+        method,
+        params: { threadId: 'child', turnId: '9', ...rest },
+      })
+      const over = child('turn/completed', { turn: { id: '9', status: 'completed' } })
+      const command = { type: 'commandExecution', id: 'c', command: 'make', status: 'inProgress' }
+      for (const [after, notices] of [
+        [[], 1],
+        // A command of it goes on.
+        [[over], 1],
+        [[over, child('item/completed', { item: { ...command, status: 'completed' } })], 0],
+      ] as const) {
+        const { push, server } = yield* scripted({
+          ...signedIn,
+          'thread/read': { thread: { parentThreadId: 't' } },
+          'thread/backgroundTerminals/list': new Error('unknown method'),
+          'turn/interrupt': ({ threadId }: { threadId: string }) => (threadId === 't' ? {} : new Error('no')),
+        })
+        const session = yield* openSession(server, PARAMS, null, [])
+        const { events } = yield* listen(session)
+        yield* session.sendTurn('hi', UNSET, [])
+        yield* push(started)
+        const activity = { type: 'subAgentActivity', id: 'x', agentThreadId: 'child', agentPath: '/root/count_words' }
+        yield* push({ method: 'item/started', params: { threadId: 't', turnId: '1', item: activity } })
+        yield* push(child('turn/started', { turn: { id: '9' } }))
+        yield* push(child('item/started', { item: command }))
+        yield* settle
+        yield* session.interrupt
+        yield* push({ method: 'turn/completed', params: { threadId: 't', turn: { id: '1', status: 'interrupted' } } })
+        yield* settle
+        yield* Effect.forEach(after, push)
+        yield* settle
+        yield* TestClock.adjust('10 seconds')
+        yield* settle
+        const text = 'Codex didn’t stop its subagent “count words”. It may still be working.'
+        assert.deepStrictEqual(
+          events.flatMap((event) => (event._tag === 'Notice' ? [event.text] : [])),
+          Array.from({ length: notices }, () => text),
+        )
+      }
+    }),
+  )
   it.effect('gives its own advice about a sign-in only for the MCP servers it knows', () =>
     Effect.gen(function* () {
       const { push, server } = yield* scripted({

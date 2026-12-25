@@ -74,5 +74,5 @@ export const makeSubagents = () => {
         return named(params)
     }
   }
-  return { named, did }
+  return { named, did, nameOf: (threadId: string) => known.get(threadId)?.content.name ?? NEW.name }
 }
