@@ -407,8 +407,11 @@ const Checks = (props: {
       {group('Failing', failing)}
       {group('Running', running)}
       {passed.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-xs text-muted">Passed {passed.length}</summary>
+        <details className="group">
+          <summary className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+            <Icon name="chevron" className="group-open:rotate-90" />
+            Passed {passed.length}
+          </summary>
           {rows(passed)}
         </details>
       )}

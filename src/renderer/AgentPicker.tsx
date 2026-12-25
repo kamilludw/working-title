@@ -13,9 +13,9 @@ import {
 } from '../shared/domain.ts'
 import { catalogsAtom, modelsAtom } from './backend.ts'
 import { ContextBar } from './ContextBar.tsx'
-import { Icon } from './Icon.tsx'
 import { ModelMenu } from './ModelMenu.tsx'
 import { modelLists } from './modelLists.ts'
+import { PlainSelect } from './PlainSelect.tsx'
 import { Segments, Switch } from './Switch.tsx'
 import { resolve, withModel } from './settings.ts'
 
@@ -34,25 +34,20 @@ export const PermissionSelect = ({
   readonly disabled: boolean
   readonly onChange: (permission: Permission) => void
 }) => (
-  <span
-    className={`relative flex items-center has-enabled:hover:text-text ${permission === 'full' ? 'text-warn' : ''}`}
+  <PlainSelect
+    aria-label="Permissions"
     title={PERMISSIONS[permission].title}
+    className={permission === 'full' ? 'text-warn' : ''}
+    value={permission}
+    disabled={disabled}
+    onChange={(event) => onChange(event.target.value as Permission)}
   >
-    <select
-      aria-label="Permissions"
-      value={permission}
-      disabled={disabled}
-      className="field-sizing-content appearance-none rounded bg-transparent py-1 pr-5"
-      onChange={(event) => onChange(event.target.value as Permission)}
-    >
-      {Object.entries(PERMISSIONS).map(([id, { name, title }]) => (
-        <option key={id} value={id} title={title}>
-          {name}
-        </option>
-      ))}
-    </select>
-    <Icon name="chevron" className="pointer-events-none absolute right-0 rotate-90" />
-  </span>
+    {Object.entries(PERMISSIONS).map(([id, { name, title }]) => (
+      <option key={id} value={id} title={title}>
+        {name}
+      </option>
+    ))}
+  </PlainSelect>
 )
 
 const NOT_OFFERED = '(not offered)'
@@ -125,32 +120,26 @@ export const AgentPicker = ({
         onPick={pick}
       />
       {efforts.length > 0 && (
-        <span
-          className="relative flex items-center has-enabled:hover:text-text"
+        <PlainSelect
+          aria-label="Effort"
           title={
             now?.gone.effort
               ? `${model} doesn’t offer this level, so the agent may ignore it.`
               : 'How long it thinks. More gives better answers, but slower, and uses more of your plan.'
           }
+          value={shown.effort ?? ''}
+          disabled={disabled}
+          onChange={(event) => set({ effort: event.target.value || null })}
         >
-          <select
-            aria-label="Effort"
-            value={shown.effort ?? ''}
-            disabled={disabled}
-            className="field-sizing-content appearance-none rounded bg-transparent py-1 pr-5"
-            onChange={(event) => set({ effort: event.target.value || null })}
-          >
-            {!efforts.includes(shown.effort ?? '') && (
-              <option value={shown.effort ?? ''}>
-                {(shown.effort ?? 'Default effort') + (now?.gone.effort ? ` ${NOT_OFFERED}` : '')}
-              </option>
-            )}
-            {efforts.map((effort) => (
-              <option key={effort}>{effort}</option>
-            ))}
-          </select>
-          <Icon name="chevron" className="pointer-events-none absolute right-0 rotate-90" />
-        </span>
+          {!efforts.includes(shown.effort ?? '') && (
+            <option value={shown.effort ?? ''}>
+              {(shown.effort ?? 'Default effort') + (now?.gone.effort ? ` ${NOT_OFFERED}` : '')}
+            </option>
+          )}
+          {efforts.map((effort) => (
+            <option key={effort}>{effort}</option>
+          ))}
+        </PlainSelect>
       )}
       {normal && fast && speeds.length === 2 && (
         <Switch

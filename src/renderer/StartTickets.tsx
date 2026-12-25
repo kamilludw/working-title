@@ -22,6 +22,7 @@ import { catalogsAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { ModelMenu } from './ModelMenu.tsx'
 import { modelLists } from './modelLists.ts'
+import { PlainSelect } from './PlainSelect.tsx'
 import { Switch } from './Switch.tsx'
 import { lastSelection } from './selection.ts'
 import { resolve, withModel } from './settings.ts'
@@ -40,8 +41,6 @@ const NO_PROBLEMS: ReadonlyArray<string> = []
 const problemsAtom = Atom.make(NO_PROBLEMS).pipe(Atom.keepAlive)
 /** The one used last. */
 const templateAtom = saved<Template['id'] | null>('ticket-template', null)
-
-const FIELD = 'min-w-0 rounded border border-line bg-bg px-2 py-1'
 
 const ticketsIn = (text: string) =>
   [
@@ -187,7 +186,7 @@ export const StartTickets = (props: {
           onKeyDown={onKeyDown}
         />
         {inGit && tickets.length > 0 && (
-          <ul aria-label="Branches" className="max-h-24 overflow-y-auto px-1 font-mono text-xs text-muted">
+          <ul aria-label="Branches" className="max-h-24 overflow-y-auto font-mono text-xs text-muted">
             {tickets.map(({ line, ticket }) => (
               <li key={line} className="truncate">
                 {branchOf(ticket)}
@@ -196,10 +195,9 @@ export const StartTickets = (props: {
             ))}
           </ul>
         )}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <select
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
+          <PlainSelect
             aria-label="Project"
-            className={`${FIELD} max-w-48`}
             disabled={busy}
             value={project.id}
             onChange={({ target }) =>
@@ -211,10 +209,9 @@ export const StartTickets = (props: {
                 {name}
               </option>
             ))}
-          </select>
-          <select
+          </PlainSelect>
+          <PlainSelect
             aria-label="Template"
-            className={`${FIELD} max-w-48`}
             disabled={busy}
             value={template === null ? '' : (templateId ?? '')}
             onChange={({ target }) => setTemplateId(templates.find(({ id }) => id === target.value)?.id ?? null)}
@@ -225,7 +222,7 @@ export const StartTickets = (props: {
                 {name}
               </option>
             ))}
-          </select>
+          </PlainSelect>
           {account && (
             <ModelMenu
               provider={account.provider}
