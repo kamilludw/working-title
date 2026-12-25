@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readlink, realpath, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { Effect, Option, Schema } from 'effect'
 import { ProviderError } from './Driver.ts'
 import { gitDirOf, notThere, sharedGitDir } from './worktrees/head.ts'
@@ -83,7 +83,8 @@ const createIfMissing = (file: string, text: string) =>
 export const instructionsFile = () => join(homedir(), '.agents/AGENTS.md')
 export const readInstructions = async () => (await readOr(instructionsFile(), '')).trim()
 
-const unreadable = (error: unknown) => new ProviderError({ message: `Could not read ~/.agents: ${String(error)}` })
+const unreadable = (error: unknown) =>
+  error instanceof ProviderError ? error : new ProviderError({ message: `Could not read ~/.agents: ${String(error)}` })
 
 /**
  * The main checkout, also from a worktree. Reads files instead of asking git: one slow answer would give a chat another,
@@ -114,9 +115,18 @@ export const findMemory = Effect.fnUntraced(function* (cwd: string) {
   const dir = memoryDirOf(yield* repoRoot(cwd))
   return yield* Effect.tryPromise({
     try: async () => {
-      // A link for each time the project moved, perhaps to a folder that was thrown away.
+      const there = await realpath(dir).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ELOOP') throw new ProviderError({ message: `The links at ${dir} lead to each other.` })
+        return notThere(error)
+      })
+      if (there !== null) return there
+      // A link for each time the project moved, or the user's own, to a folder that was thrown away.
       let end = dir
-      for (let at: string | null = dir; at !== null; at = await readlink(at).catch(() => null)) end = at
+      for (let at: string | null = dir; at !== null; ) {
+        end = at
+        const to: string | null = await readlink(at).catch(() => null)
+        at = to && resolve(await realpath(dirname(at)), to)
+      }
       await mkdir(end, { recursive: true })
       // The sandbox compares real paths.
       return realpath(dir)

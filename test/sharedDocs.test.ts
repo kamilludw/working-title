@@ -224,6 +224,29 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('are found through links that the user made, wherever the app runs', () =>
+    Effect.gen(function* () {
+      const { dir } = yield* home
+      const memory = join(dir, '.agents/memory')
+      const linked = (name: string, to: string) => {
+        symlinkSync(to, join(memory, memoryKey(join(dir, name))))
+        return findMemory(join(dir, name))
+      }
+      mkdirSync(join(memory, 'dot'), { recursive: true })
+      const around = readdirSync(process.cwd())
+      assert.strictEqual(yield* linked('there', 'dot'), join(memory, 'dot'))
+      assert.strictEqual(yield* linked('gone', 'dots/new'), join(memory, 'dots/new'))
+      // A link to a link, each from its own folder.
+      symlinkSync('../newer', join(memory, 'dot/next'))
+      assert.strictEqual(yield* linked('twice', 'dot/next'), join(memory, 'newer'))
+      assert.deepStrictEqual(readdirSync(process.cwd()), around)
+      const own = memoryKey(join(dir, 'circle'))
+      symlinkSync(own, join(memory, 'back'))
+      const { message } = yield* Effect.flip(linked('circle', 'back'))
+      assert.strictEqual(message, `The links at ${join(memory, own)} lead to each other.`)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('stay those of a repo that is still there when only a project in it moves to another', () =>
     Effect.gen(function* () {
       const { dir, read, write } = yield* home

@@ -7,6 +7,7 @@ import { instructionFiles, textOf } from './codex/claudeMd.ts'
 import { moveMemory } from './context/claudeMemory.ts'
 import { ProviderError } from './Driver.ts'
 import { clipIndex, findMemory, instructionsFile, readInstructions } from './SharedContext.ts'
+import { notThere } from './worktrees/head.ts'
 
 const INDEX = 'MEMORY.md'
 const INSTRUCTIONS = '~/.agents/AGENTS.md'
@@ -217,9 +218,10 @@ export class Memory extends Context.Service<
               // Another chat may delete one at any time.
               names.map(async (name) => [name, (await stat(join(dir, name)).catch(() => null))?.mtimeMs] as const),
             )
+            const index = await readFile(join(dir, INDEX), 'utf8').catch(notThere)
             const now = {
               ...Object.fromEntries(files.flatMap(([name, at]) => (at === undefined ? [] : [[name, at]]))),
-              ...(names.includes(INDEX) && { [INDEX]: await readFile(join(dir, INDEX), 'utf8') }),
+              ...(index !== null && { [INDEX]: index }),
               [INSTRUCTIONS]: await readInstructions(),
               ...(await projectSeen(cwd, seen, isStrange)),
             }

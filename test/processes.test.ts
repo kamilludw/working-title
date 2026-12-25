@@ -10,6 +10,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -560,6 +561,19 @@ describe('Memory', () => {
       write('changed')
       assert.include((yield* check(strange.seen, false)).news, 'AGENTS.md')
       assert.isNull((yield* check((yield* check(null, true)).seen, false)).news)
+    }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+  )
+})
+
+describe('an index that is gone', () => {
+  it.live('is none, also when only a link to it is left', () =>
+    Effect.gen(function* () {
+      const memory = yield* Memory
+      const { memoryDir } = yield* load(dir)
+      symlinkSync('gone.md', join(memoryDir, 'MEMORY.md'))
+      const { news, seen } = yield* memory.check(dir, null, null, false)
+      assert.isNull(news)
+      assert.notProperty(seen, 'MEMORY.md')
     }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
   )
 })
