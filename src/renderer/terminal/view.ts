@@ -35,9 +35,15 @@ export interface TerminalView {
 /** The keys that a terminal wants for itself, although the app has a command for them. */
 export const OWN_KEYS = '⌘K ⌃- ⌃⇧_'
 /** What a Mac's own text fields do, as shells understand it. */
-const EDITING = { '⌘←': '\x01', '⌘→': '\x05', '⌘⌫': '\x15' }
-/** By words. A program that has the whole screen, such as an editor, knows the keys themselves. */
-const WORDS = { '⌥←': '\x1bb', '⌥→': '\x1bf' }
+const IN_SHELL = { '⌘←': '\x01', '⌘→': '\x05', '⌘⌫': '\x15', '⌥←': '\x1bb', '⌥→': '\x1bf' }
+/**
+ * For a program that has the whole screen those are commands: ⌃A in vim adds one to a number in the file. So it gets Home
+ * and End, in the form it asked for, and knows ⌥ with the arrows itself.
+ */
+const fullScreenKeys = (isApplication: boolean) => {
+  const start = isApplication ? '\x1bO' : '\x1b['
+  return { '⌘←': `${start}H`, '⌘→': `${start}F`, '⌘⌫': '' }
+}
 
 /** How a screen answers questions about itself, such as where the cursor is. Of all keys only ⇧F3 looks like it. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminals are controlled by them.
@@ -203,7 +209,8 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
     true,
   )
   terminal.attachCustomKeyEventHandler((event) => {
-    const known = terminal.buffer.active.type === 'normal' ? { ...EDITING, ...WORDS } : EDITING
+    const known =
+      terminal.buffer.active.type === 'normal' ? IN_SHELL : fullScreenKeys(terminal.modes.applicationCursorKeysMode)
     const input = Object.entries(known).find(([keys]) => isShortcut(event, keys))?.[1]
     const clears = isShortcut(event, '⌘K')
     if (input === undefined && !clears) return true

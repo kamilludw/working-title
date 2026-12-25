@@ -184,6 +184,32 @@ test('move by words, except in a program that has the whole screen', async ({ he
   await page.waitForTimeout(500)
   await page.keyboard.press('Alt+ArrowLeft')
   await expect(screen(hearthside)).toContainText('^[[1;3D')
+  // Not what shells take for those: ⌃A changes a number in vim.
+  for (const key of ['ArrowLeft', 'ArrowRight', 'Backspace']) await page.keyboard.press(`Meta+${key}`)
+  await page.keyboard.type('.')
+  await expect(screen(hearthside)).toContainText('^[[1;3D^[[H^[[F.')
+  await page.keyboard.press('Control+c')
+  await enter(hearthside, "printf '\\e[?1h'; cat -v")
+  await page.waitForTimeout(500)
+  await page.keyboard.press('Meta+ArrowLeft')
+  await expect(screen(hearthside)).toContainText('^[OH')
+})
+
+test('⌘← and ⌘→ move in vim, and change nothing', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('port.txt', 'port 8080\n')
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await enter(hearthside, 'vim -u NONE port.txt')
+  await expect(screen(hearthside)).toContainText('~')
+  await page.keyboard.press('Meta+ArrowRight')
+  await page.keyboard.press('Meta+ArrowLeft')
+  await page.keyboard.press('Meta+Backspace')
+  await page.keyboard.type('iMY ')
+  await page.keyboard.press('Escape')
+  await enter(hearthside, ':wq')
+  await expect(screen(hearthside)).toContainText('shop $')
+  expect(readFileSync(join(hearthside.project, 'port.txt'), 'utf8')).toBe('MY port 8080\n')
 })
 
 test('find in what a terminal printed, and go on typing', async ({ hearthside }) => {
