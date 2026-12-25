@@ -47,6 +47,8 @@ export const unsentAtom = Atom.family((threadId: ThreadId) =>
     return line || (get(draftImagesAtom(threadId)).length > 0 ? 'images' : null)
   }),
 )
+/** Chats that a message went off in. The workspace only shows a moment later that they are used. */
+export const sentAtom = Atom.make<ReadonlySet<ThreadId>>(new Set<ThreadId>()).pipe(Atom.keepAlive)
 /** Sets the draft of any thread. */
 export const draftsAtom = Atom.writable(
   () => null,

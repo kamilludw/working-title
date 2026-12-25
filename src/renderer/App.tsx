@@ -50,6 +50,7 @@ import {
   placeAtom,
   placeOf,
   revealAtom,
+  sentAtom,
   settingsAtom,
   sidebarAtom,
   targetAtom,
@@ -179,6 +180,7 @@ export const App = () => {
       (thread) =>
         thread.projectId === projectId &&
         isAsNew(thread) &&
+        !registry.get(sentAtom).has(thread.id) &&
         !registry.get(makingsAtom)?.some(({ threadId }) => threadId === thread.id) &&
         !AsyncResult.getOrElse(followUps, () => []).some(({ threadId }) => threadId === thread.id) &&
         registry.get(unsentAtom(thread.id)) === null,

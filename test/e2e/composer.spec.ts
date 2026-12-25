@@ -1057,6 +1057,35 @@ test('what is typed before a new chat is there goes into it, not into the one be
   await expect(hearthside.transcript()).not.toContainText('Fix the')
 })
 
+test('a new chat right after a first message is another one', async ({ hearthside }) => {
+  const { page } = hearthside
+  const heading = page.getByRole('heading', { level: 1 })
+  await hearthside.beforeAnswers(async () => {
+    await hearthside.send('one')
+    await page.keyboard.press('Meta+n')
+    await page.keyboard.type('two')
+  })
+  await expect(hearthside.sidebar().getByText('one', { exact: true })).toBeVisible()
+  await expect(heading).toHaveText('New chat')
+  await expect(box(hearthside)).toHaveValue('two')
+  await box(hearthside).press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: two')
+  await expect(hearthside.transcript()).not.toContainText('one')
+
+  // One whose message could not be sent has it back, and is in use too.
+  await hearthside.newThread()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.exec("CREATE TRIGGER broken BEFORE INSERT ON threads BEGIN SELECT RAISE(FAIL, 'odd'); END")
+  await hearthside.send('three')
+  await expect(page.getByRole('alert')).toContainText('odd')
+  await expect(box(hearthside)).toHaveValue('three')
+  db.exec('DROP TRIGGER broken')
+  db.close()
+  await page.keyboard.press('Meta+n')
+  await expect(box(hearthside)).toHaveValue('')
+  await expect(hearthside.sidebar().getByRole('button', { name: /^Claude New chat/ })).toHaveCount(2)
+})
+
 test('after a crash, what you typed is there and what you sent is not', async ({ hearthside }) => {
   await box(hearthside).fill('sent')
   // Chromium writes the first change by itself after 5 seconds, and what follows up to a minute later.

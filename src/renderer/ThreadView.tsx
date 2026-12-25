@@ -47,7 +47,7 @@ import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
 import { NearLimit } from './Usage.tsx'
-import { draftAtom, draftImagesAtom, draftsAtom, openedAtom, openedProjectAtom, targetAtom } from './ui.ts'
+import { draftAtom, draftImagesAtom, draftsAtom, openedAtom, openedProjectAtom, sentAtom, targetAtom } from './ui.ts'
 import { nextCard, useAnswering } from './useAnswering.ts'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
@@ -216,6 +216,7 @@ export const ThreadView = ({
   const [unread] = useState(saved.unread !== null)
   const setDraft = useAtomSet(draftsAtom)
   const setOpened = useAtomSet(openedAtom)
+  const setSent = useAtomSet(sentAtom)
   const project = useAtomValue(openedProjectAtom)
   const saving = useRef(Promise.resolve(true))
   const thread = { ...saved, ...chosen }
@@ -266,6 +267,7 @@ export const ThreadView = ({
     if (title !== null) void call((client) => client('RenameThread', { threadId, title }))
   }
   const active = isActive(thread.state)
+  const markSent = () => setSent((sent) => new Set(sent).add(threadId))
   const send = async (message: Message, now: boolean) => {
     const title = renameCommand(message)
     if (title === '') {
@@ -273,6 +275,7 @@ export const ThreadView = ({
       return true
     }
     if (title !== null) return call((client) => client('RenameThread', { threadId, title }))
+    markSent()
     if (!(await saving.current)) return false
     controls.current?.follow()
     return call((client) => client('SendTurn', { threadId, message, when: now ? 'now' : 'afterTurn' }))
@@ -284,6 +287,7 @@ export const ThreadView = ({
   }
   const askBoth = async (message: Message) => {
     if (renameCommand(message) !== null) return send(message, false)
+    markSent()
     if (!(await saving.current) || !(await call((client) => client('AskBoth', { threadId, message })))) return false
     compare(threadId)
     return true
