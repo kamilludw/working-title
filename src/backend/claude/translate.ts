@@ -16,6 +16,7 @@ import {
   ApprovalId,
   type BackgroundTask,
   type Failure,
+  type FileChange,
   type Item,
   type ItemContent,
   ItemId,
@@ -42,10 +43,10 @@ const decode =
     Schema.decodeUnknownOption(schema)(value).pipe(Option.getOrNull)
 
 const bashInput = decode(Struct({ command: Str }))
-const editInput = decode(
+export const editInput = decode(
   Struct({ file_path: Str, old_string: Str, new_string: Str, replace_all: optionalKey(Schema.Boolean) }),
 )
-const writeInput = decode(Struct({ file_path: Str, content: Str }))
+export const writeInput = decode(Struct({ file_path: Str, content: Str }))
 const Hunk = Struct({
   oldStart: Schema.Number,
   oldLines: Schema.Number,
@@ -716,6 +717,8 @@ export const translateAction = (
   options: AskOptions,
   cwd: string,
   shellAt: string | null = null,
+  /** What it does to the file as that is now. Null when nobody knows. */
+  ahead: FileChange | null = null,
 ) => {
   const content = contentOf(name, input)
   const grant = sessionGrant(cwd, content, options)
@@ -746,15 +749,16 @@ export const translateAction = (
             'Claude asked to run this outside the sandbox, if one is on.',
         )
       case 'FileChange':
+        if (ahead?.diff === '' && ahead.kind === 'update') return ask('Write this file?', ahead.path, 'No change')
         return name === 'Write'
           ? {
-              ...ask('Write this file?', 'This replaces anything already in the file.'),
-              // All of it is written, whatever was there.
-              changes: content.changes.map((change) => ({ ...change, kind: 'add' })),
+              ...ask('Write this file?', !ahead && 'This replaces anything already in the file.'),
+              // Unless it is known what was there, all of it counts as new.
+              changes: ahead ? [ahead] : content.changes.map((change) => ({ ...change, kind: 'add' })),
             }
           : {
               ...ask('Apply this change?', Boolean(input.replace_all) && 'This changes every match in the file.'),
-              changes: content.changes,
+              changes: ahead ? [ahead] : content.changes,
             }
       default:
         return ask(
@@ -799,8 +803,9 @@ export const translateAsk = (
   options: AskOptions,
   cwd: string,
   shellAt?: string,
+  ahead?: FileChange | null,
 ): Ask | null => {
-  if (name !== ASK) return translateAction(name, input, options, cwd, shellAt)
+  if (name !== ASK) return translateAction(name, input, options, cwd, shellAt, ahead)
   const asked = askInput(input)
   if (!asked) return null
   return {

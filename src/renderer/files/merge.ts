@@ -1,6 +1,6 @@
 import type { Text } from '@codemirror/state'
 import type { Change } from '../../shared/edits.ts'
-import { diffLines } from './lineDiff.ts'
+import { diffLines } from '../../shared/lineDiff.ts'
 
 /** In milliseconds. A file with little in common with what it was must not hold up the window. */
 const TIMEOUT = 100

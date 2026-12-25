@@ -19,9 +19,9 @@ import {
   type ViewUpdate,
   WidgetType,
 } from '@codemirror/view'
+import { byLine } from '../../shared/lineDiff.ts'
 import { withKeys } from '../commands.ts'
 import { drawIcon, type IconName } from '../Icon.tsx'
-import { byLine } from './lineDiff.ts'
 
 /** Typing has to stay smooth, also in a file that has little in common with the commit. */
 const EFFORT = byLine({ scanLimit: 500, timeout: 100 })

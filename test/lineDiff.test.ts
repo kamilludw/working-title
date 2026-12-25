@@ -1,8 +1,12 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Chunk, diff } from '@codemirror/merge'
 import { ChangeSet, type ChangeSpec, Text } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
-import { byLine } from '../src/renderer/files/lineDiff.ts'
 import { applyChanges } from '../src/shared/edits.ts'
+import { byLine, patchOf } from '../src/shared/lineDiff.ts'
 
 const HOW = byLine({ scanLimit: 1_000, timeout: 60_000 })
 const textOf = (lines: ReadonlyArray<string>) => Text.of([...lines])
@@ -61,6 +65,47 @@ describe('a diff by lines', () => {
       insert: after.slice(fromB, toB),
     }))
     assert.strictEqual(applyChanges(before, specs), after)
+  })
+
+  it('writes a patch as git does', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'patch-'))
+    const [a, b] = [join(dir, 'a'), join(dir, 'b')]
+    const git = (before: string, after: string) => {
+      writeFileSync(a, before)
+      writeFileSync(b, after)
+      const { stdout } = spawnSync('git', ['diff', '--no-index', '--no-ext-diff', '--no-color', a, b], {
+        encoding: 'utf8',
+      })
+      const hunks = stdout.slice(stdout.search(/^@@/m)).replace(/\n$/, '')
+      // Git leaves out a count of 1, and adds the function that a hunk is in.
+      return hunks.replace(
+        /^@@ -(\d+)(,\d+)? \+(\d+)(,\d+)? @@.*/gm,
+        (_, one, a = ',1', two, b = ',1') => `@@ -${one}${a} +${two}${b} @@`,
+      )
+    }
+    const line = (at: number) => `line ${at}`
+    const text = (...gone: ReadonlyArray<number>) =>
+      Array.from({ length: 30 }, (_, at) => (gone.includes(at) ? `new ${at}` : line(at)))
+    const pairs = [
+      [text(), text(0)],
+      [text(), text(29)],
+      [text(), text(5, 12)],
+      [text(), text(5, 13)],
+      [text(), ['first', ...text(20)]],
+      [text(), text().filter((_, at) => at !== 14)],
+      [text(), []],
+      [[], text()],
+    ].flatMap(([before = [], after = []]) => {
+      const [one, two] = [before.join('\n'), after.join('\n')]
+      return [
+        [one, two],
+        [`${one}\n`, `${two}\n`],
+        [`${one}\n`, two],
+      ] as const
+    })
+    for (const [before, after] of pairs) assert.strictEqual(patchOf(before, after, 60_000), git(before, after))
+    assert.strictEqual(patchOf('a\n', 'a\n', 60_000), '')
+    rmSync(dir, { recursive: true })
   })
 
   it('is the same while one types as when it is made anew', () => {

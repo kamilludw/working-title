@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import {
   mkdirSync,
   mkdtempSync,
@@ -13,12 +14,13 @@ import { join } from 'node:path'
 import type { PermissionUpdate, SDKMessage, SubagentStartHookInput } from '@anthropic-ai/claude-agent-sdk/core'
 import { Schema } from 'effect'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { changeAhead } from '../src/backend/claude/changeAhead.ts'
 import { instructHelper, queryOptions, resolveServers } from '../src/backend/claude/config.ts'
 import { askedOnlyInClaude, askedOnlyInCodex, findClaudeSkills, linkSkills } from '../src/backend/claude/skills.ts'
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
-import { ApprovalId, Item, type Permission, QueuedId } from '../src/shared/domain.ts'
+import { ApprovalId, type FileChange, Item, type Permission, QueuedId } from '../src/shared/domain.ts'
 
 const message = (value: object) =>
   ({ parent_tool_use_id: null, session_id: 's', uuid: 'u', ...value }) as unknown as SDKMessage
@@ -504,7 +506,8 @@ describe('Claude requests', () => {
     name: string,
     input: Record<string, unknown>,
     options: Omit<Parameters<typeof translateAction>[2], 'toolUseID'> = {},
-  ) => translateAction(name, input, { toolUseID: 't', ...options }, '/r')
+    ahead: FileChange | null = null,
+  ) => translateAction(name, input, { toolUseID: 't', ...options }, '/r', null, ahead)
   const rule: PermissionUpdate = {
     type: 'addRules',
     behavior: 'allow',
@@ -624,6 +627,15 @@ describe('Claude requests', () => {
     expect(approval.detail).toBe('This replaces anything already in the file.')
     expect(approval.changes).toEqual([{ path: '/r/a', kind: 'add', diff: '' }])
   })
+  it('shows what a write does to the file that is there', () => {
+    const input = { file_path: '/r/a', content: 'b\n' }
+    const change = { path: '/r/a', kind: 'update', diff: '@@ -1,1 +1,1 @@\n-a\n+b' } as const
+    const { approval } = ask('Write', input, {}, change)
+    expect(approval).toMatchObject({ title: 'Write this file?', detail: '', changes: [change] })
+    const same = ask('Write', input, {}, { ...change, diff: '' }).approval
+    expect(same.detail).toBe('/r/a\n\nNo change')
+    expect(same.changes).toBeUndefined()
+  })
   it('says what a skill may do, and when a command leaves the sandbox', () => {
     const { detail } = ask('Skill', { skill: 'x' }, { description: 'Formats code' }).approval
     expect(detail).toContain('Formats code')
@@ -661,6 +673,58 @@ describe('Claude requests', () => {
     expect(approval.changes).toEqual([{ path: '/r/a', kind: 'update', diff: '-a\n+b' }])
     const mcp = ask('mcp__docs__find', { q: 1 })
     expect(mcp.approval).toMatchObject({ title: 'Allow docs · find?', detail: '{\n  "q": 1\n}' })
+  })
+})
+
+describe('a change that Claude asks for', () => {
+  let dir = ''
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'ahead-'))
+  })
+  afterEach(() => rmSync(dir, { recursive: true }))
+  const file = (text: string | Buffer) => {
+    const path = join(dir, 'a.ts')
+    writeFileSync(path, text)
+    return path
+  }
+  const write = (file_path: string, content: string) => changeAhead('Write', { file_path, content })
+  const edit = (file_path: string, old_string: string, new_string: string, replace_all = false) =>
+    changeAhead('Edit', { file_path, old_string, new_string, replace_all })
+
+  it('shows a new file as new, and of a rewritten one what goes and what comes', async () => {
+    const path = join(dir, 'new.ts')
+    expect(await write(path, 'x\n')).toEqual({ path, kind: 'add', diff: 'x\n' })
+    expect(await edit(path, '', 'x\n')).toEqual({ path, kind: 'add', diff: 'x\n' })
+    const old = file('a\nb\nc\n')
+    expect(await write(old, 'a\nc\n')).toEqual({ path: old, kind: 'update', diff: '@@ -1,3 +1,2 @@\n a\n-b\n c' })
+    expect((await write(old, 'a\nb\nc\n'))?.diff).toBe('')
+    expect((await write(old, ''))?.diff).toBe('@@ -1,3 +0,0 @@\n-a\n-b\n-c')
+  })
+  it('shows an edit in its place, once or everywhere', async () => {
+    const path = file('one\ntwo $1\ntwo\n')
+    expect((await edit(path, 'one', "$& $'"))?.diff).toBe("@@ -1,3 +1,3 @@\n-one\n+$& $'\n two $1\n two")
+    expect((await edit(path, 'two', '2', true))?.diff).toBe('@@ -1,3 +1,3 @@\n one\n-two $1\n-two\n+2 $1\n+2')
+    // As Claude does it: no empty line stays.
+    expect((await edit(path, 'one', ''))?.diff).toBe('@@ -1,3 +1,2 @@\n-one\n two $1\n two')
+    expect((await edit(file(''), '', 'x'))?.diff).toBe('@@ -0,0 +1,1 @@\n+x\n\\ No newline at end of file')
+  })
+  it('keeps to the words when the file has other line endings, and tells when only those change', async () => {
+    const path = file('a\r\nb\r\n')
+    expect((await edit(path, 'a\nb', 'a\nB'))?.diff).toBe('@@ -1,2 +1,2 @@\n a\n-b\n+B')
+    expect(await write(path, 'a\nb\n')).toBeNull()
+  })
+  it('says nothing of what it can’t know', async () => {
+    const path = file('say “hi”\n')
+    expect(await edit(path, 'say "hi"', 'no')).toBeNull()
+    expect(await write('a.ts', 'x')).toBeNull()
+    expect(await write(dir, 'x')).toBeNull()
+    expect(await write(join(path, 'under'), 'x')).toBeNull()
+    expect(await write(file(Buffer.from([0, 1, 2])), 'x')).toBeNull()
+    expect(await write(file('x'.repeat(1024 * 1024 + 1)), 'x')).toBeNull()
+    expect(await changeAhead('Bash', { command: 'ls' })).toBeNull()
+    const pipe = join(dir, 'pipe')
+    execFileSync('mkfifo', [pipe])
+    expect(await write(pipe, 'x')).toBeNull()
   })
 })
 

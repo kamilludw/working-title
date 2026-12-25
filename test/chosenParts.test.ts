@@ -2,8 +2,8 @@ import { unifiedMergeView } from '@codemirror/merge'
 import { EditorState, Text } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
 import { take } from '../src/backend/git/parts.ts'
-import { byLine } from '../src/renderer/files/lineDiff.ts'
 import { chosenOf, partsOf, removedIn, roomAt } from '../src/renderer/parts.ts'
+import { byLine } from '../src/shared/lineDiff.ts'
 import type { Part } from '../src/shared/rpc/parts.ts'
 
 const stateOf = (before: string, after: string) =>

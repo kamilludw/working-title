@@ -37,6 +37,7 @@ import * as SharedContext from '../SharedContext.ts'
 import { seemsStrange } from '../worktrees/repo.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
+import { changeAhead } from './changeAhead.ts'
 import { instructHelper, queryOptions, resolveServers, settingsFor } from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
@@ -150,21 +151,24 @@ export const openSession = Effect.fnUntraced(function* (
           },
         ],
       },
-      canUseTool: (name, toolInput, details) =>
-        new Promise((resolve) => {
-          const proposal = proposalOf(name, toolInput, details.toolUseID)
-          if (proposal) {
-            emit([proposal])
-            return resolve(PLAN_SHOWN)
-          }
-          const ask = translateAsk(name, toolInput, details, options.cwd, folders.get(details.toolUseID))
-          if (!ask) {
-            const text = 'Claude asked something that Hearthside can’t show. It was told to ask in plain text.'
-            emit([{ _tag: 'Notice', text }])
-            return resolve(ASK_PLAINLY)
-          }
-          const by = conversation.subagent(details.agentID)
-          const { id } = ask.approval
+      canUseTool: async (name, toolInput, details) => {
+        const proposal = proposalOf(name, toolInput, details.toolUseID)
+        if (proposal) {
+          emit([proposal])
+          return PLAN_SHOWN
+        }
+        const ahead = await changeAhead(name, toolInput)
+        const ask = translateAsk(name, toolInput, details, options.cwd, folders.get(details.toolUseID), ahead)
+        if (!ask) {
+          const text = 'Claude asked something that Hearthside can’t show. It was told to ask in plain text.'
+          emit([{ _tag: 'Notice', text }])
+          return ASK_PLAINLY
+        }
+        // Stopped while the file was read.
+        if (details.signal.aborted) return ask.answer('decline')
+        const by = conversation.subagent(details.agentID)
+        const { id } = ask.approval
+        return new Promise((resolve) => {
           asks.set(id, { ask, resolve })
           details.signal.addEventListener('abort', () => {
             if (!asks.delete(id)) return
@@ -178,7 +182,8 @@ export const openSession = Effect.fnUntraced(function* (
               command: ask.command ?? null,
             },
           ])
-        }),
+        })
+      },
     },
   })
   yield* Effect.addFinalizer(() => Effect.sync(() => claude.close()))

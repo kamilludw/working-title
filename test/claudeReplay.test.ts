@@ -392,6 +392,43 @@ describe('Claude edge cases', () => {
     }).pipe(Effect.scoped, soon),
   )
 
+  it.effect('asks with the change to the file as it is, unless it is stopped while that is read', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(join(tmpdir(), 'ahead-'))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true })),
+      )
+      const file_path = join(dir, 'a.ts')
+      writeFileSync(file_path, 'a\n')
+      const { launcher, say } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      const ask = (id: string) => ({
+        type: 'control_request',
+        request_id: id,
+        request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path, content: 'b\n' }, tool_use_id: id },
+      })
+      say(ask('stopped'), { type: 'control_cancel_request', request_id: 'stopped' }, ask('asked'))
+      while (events.length === 0) yield* settle
+      yield* settle
+      assert.deepStrictEqual(
+        events.map((event) => event._tag === 'ApprovalRequested' && event.approval),
+        [
+          {
+            _tag: 'Action',
+            id: ApprovalId.make('asked'),
+            item: ItemId.make('asked'),
+            title: 'Write this file?',
+            detail: '',
+            reason: null,
+            options: ['accept', 'decline'],
+            changes: [{ path: file_path, kind: 'update', diff: '@@ -1,1 +1,1 @@\n-a\n+b' }],
+          },
+        ],
+      )
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('gives the reason when Claude dies while starting', () =>
     Effect.gen(function* () {
       const { crash, launcher } = scripted({}, 'initialize')

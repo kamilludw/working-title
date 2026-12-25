@@ -81,3 +81,46 @@ export const byLine = (effort: { readonly scanLimit: number; readonly timeout: n
     })
   },
 })
+
+/** Lines around a change, as git shows them. */
+const AROUND = 3
+/** As git writes it. */
+const NO_END = '\\ No newline at end of file'
+
+/** How one text becomes the other, as git would show it. Empty when they are the same, null when there is too much to compare. */
+export const patchOf = (before: string, after: string, timeout: number) => {
+  const [old, now] = [before, after].map((text) => (text === '' ? [] : linesOf(text))) as [Array<string>, Array<string>]
+  const changes = diffLines(old, now, timeout)
+  if (changes === null) return null
+  const hunks: Array<Array<Change>> = []
+  for (const change of changes) {
+    const last = hunks.at(-1)
+    if (last && change.fromA - (last.at(-1)?.toA ?? 0) <= 2 * AROUND) last.push(change)
+    else hunks.push([change])
+  }
+  const written = (mark: string, lines: ReadonlyArray<string>) =>
+    lines.flatMap((line) => (line.endsWith('\n') ? [mark + line.slice(0, -1)] : [mark + line, NO_END]))
+  /** Git counts from 1, but an empty part is where the line before it is. */
+  const place = (from: number, to: number) => `${to > from ? from + 1 : from},${to - from}`
+  return hunks
+    .flatMap((hunk) => {
+      const [first, last] = [hunk[0], hunk.at(-1)]
+      if (!first || !last) return []
+      const before = Math.min(AROUND, first.fromA)
+      const [fromA, fromB] = [first.fromA - before, first.fromB - before]
+      const after = Math.min(AROUND, old.length - last.toA)
+      const [toA, toB] = [last.toA + after, last.toB + after]
+      let at = fromA
+      const body = hunk.flatMap((change) => {
+        const same = old.slice(at, change.fromA)
+        at = change.toA
+        return [
+          ...written(' ', same),
+          ...written('-', old.slice(change.fromA, change.toA)),
+          ...written('+', now.slice(change.fromB, change.toB)),
+        ]
+      })
+      return [`@@ -${place(fromA, toA)} +${place(fromB, toB)} @@`, ...body, ...written(' ', old.slice(at, toA))]
+    })
+    .join('\n')
+}
