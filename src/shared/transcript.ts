@@ -1,4 +1,14 @@
-import type { Approval, ImageId, Item, ItemContent, ItemId, ThreadEvent } from './domain.ts'
+import {
+  type Approval,
+  type ImageId,
+  type Item,
+  type ItemContent,
+  type ItemId,
+  type Joined,
+  PROVIDER_NAMES,
+  Provider,
+  type ThreadEvent,
+} from './domain.ts'
 
 export interface Transcript {
   readonly items: ReadonlyArray<Item>
@@ -100,11 +110,17 @@ export const isWaiting = (output: string) => output === WAITING || output === WA
 export const CLEARED = 'Claude no longer sees the messages above.'
 /** The end of the notice after which an agent only knows what `handOver` told it of what was before. */
 export const TAKES_OVER = 'takes over. It gets the messages above, but not what commands and tools returned.'
+/** The same for one that was here before, but has lost its conversation. */
+export const STARTS_ANEW = 'starts anew. It gets the messages above, but not what commands and tools returned.'
 /** The same for one that comes back to a conversation of its own. */
 export const GOES_ON = 'goes on. It gets what was done meanwhile, but not what commands and tools returned.'
-/** What a notice says of an agent that joins: `since` is the last item it knew. Null when it is no such notice. */
-export const joinedIn = (content: ItemContent) =>
-  content._tag !== 'Notice' ? null : (content.joined ?? (content.text.endsWith(TAKES_OVER) ? { since: null } : null))
+/** Null when it is no notice of an agent that comes to the chat. An older one starts with the agent's name. */
+export const joinedIn = (content: ItemContent): Joined | null => {
+  if (content._tag !== 'Notice') return null
+  if (content.joined) return content.joined
+  const to = Provider.literals.find((it) => content.text.startsWith(`${PROVIDER_NAMES[it]} `))
+  return to && content.text.endsWith(TAKES_OVER) ? { from: null, to, since: null } : null
+}
 /** The end of a command's output for as long as Claude hasn't told how it ended in the background. */
 export const STARTED = 'Started in the background.'
 /** Most of a conversation that is handed over, in characters: about 15,000 tokens. */
@@ -151,32 +167,51 @@ const imageLine = (images: ReadonlyArray<ImageId>, attached: ReadonlyArray<Image
   return `[images: ${images.length}, ${numbers.length > 0 ? `attached as number ${numbers.join(', ')}` : 'not included'}]`
 }
 
-const lineFor = ({ content, status }: Item, attached: ReadonlyArray<ImageId>): string | null => {
+const nameOf = (agent: Provider | null) => (agent === null ? 'Agent' : PROVIDER_NAMES[agent])
+
+/** Which agent did each of these. Null when nobody knows. */
+const agentsOf = (items: ReadonlyArray<Item>, from: Provider | null) => {
+  const first = items.map(({ content }) => joinedIn(content)).find((joined) => joined !== null)
+  let agent = first ? first.from : from
+  const agents = new Map<ItemId, Provider | null>()
+  for (const { content, id } of items) {
+    agent = joinedIn(content)?.to ?? agent
+    agents.set(id, agent)
+  }
+  return agents
+}
+
+/** The one that came last, as far as the chat says. */
+export const latestAgent = (items: ReadonlyArray<Item>) =>
+  items.map(({ content }) => joinedIn(content)).findLast((joined) => joined !== null)?.to ?? null
+
+type Line = (item: Item) => string | null
+const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArray<ImageId>): ReturnType<Line> => {
   const outcome = status === 'completed' ? '' : ` (${status})`
   switch (content._tag) {
     case 'UserMessage':
       return `${content.by === undefined ? 'User' : 'The app'}: ${[content.text, content.images && imageLine(content.images, attached)].filter(Boolean).join('\n')}`
     case 'AgentMessage':
-      return content.text && `Agent: ${content.text}`
+      return content.text && `${agent}: ${content.text}`
     case 'Command':
-      return `Agent ran${outcome}: ${content.command}`
+      return `${agent} ran${outcome}: ${content.command}`
     case 'Check':
       return `The app checked with ${content.command}: ${status === 'completed' ? 'passed' : status}`
     case 'FileChange':
-      return `Agent changed${outcome}: ${content.changes.map(({ path }) => path).join(', ')}`
+      return `${agent} changed${outcome}: ${content.changes.map(({ path }) => path).join(', ')}`
     case 'Tool':
-      return `Agent used${outcome}: ${content.name}`
+      return `${agent} used${outcome}: ${content.name}`
     case 'Subagent':
-      return `Agent had a subagent do${outcome}: ${content.name}${content.result && `\nIt said: ${content.result}`}`
+      return `${agent} had a subagent do${outcome}: ${content.name}${content.result && `\nIt said: ${content.result}`}`
     case 'FilesRestored':
       return restoredText(content)
     case 'Plan':
-      return `Agent’s plan:\n${content.steps.map(({ status, text }) => `- ${text} (${status})`).join('\n')}`
+      return `${agent}’s plan:\n${content.steps.map(({ status, text }) => `- ${text} (${status})`).join('\n')}`
     case 'Proposal':
-      return `Agent proposed:\n${content.text}`
+      return `${agent} proposed:\n${content.text}`
     case 'Answers':
       return content.answers
-        .map(({ answer, question }) => `Agent asked: ${question}\nUser: ${answer ?? '(skipped)'}`)
+        .map(({ answer, question }) => `${agent} asked: ${question}\nUser: ${answer ?? '(skipped)'}`)
         .join('\n')
     case 'Reasoning':
     case 'Notice':
@@ -184,18 +219,19 @@ const lineFor = ({ content, status }: Item, attached: ReadonlyArray<ImageId>): s
   }
 }
 
-const textOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>) =>
-  items
-    .map((item) => lineFor(item, attached))
-    .filter(Boolean)
-    .join('\n\n')
+const linesOf = (items: ReadonlyArray<Item>, from: Provider | null, attached: ReadonlyArray<ImageId>): Line => {
+  const agents = agentsOf(items, from)
+  return (item) => lineFor(item, nameOf(agents.get(item.id) ?? null), attached)
+}
 
-const firstOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>) =>
-  textOf(items.slice(0, items.findIndex(({ content }) => content._tag === 'UserMessage') + 1), attached)
+const textOf = (items: ReadonlyArray<Item>, line: Line) => items.map(line).filter(Boolean).join('\n\n')
+
+const firstOf = (items: ReadonlyArray<Item>, line: Line) =>
+  textOf(items.slice(0, items.findIndex(({ content }) => content._tag === 'UserMessage') + 1), line)
 
 /** How a conversation that is too long is told: its start, and how much room that leaves for its end. */
-const startOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>, limit = MAX_HANDED_OVER) => {
-  const first = firstOf(items, attached).slice(0, MAX_FIRST).toWellFormed()
+const startOf = (items: ReadonlyArray<Item>, line: Line, limit = MAX_HANDED_OVER) => {
+  const first = firstOf(items, line).slice(0, MAX_FIRST).toWellFormed()
   const firstAt = items.findIndex(({ content }) => content._tag === 'UserMessage')
   let start = first
   // The older one first: it makes the end shorter, which can cut off the other.
@@ -203,8 +239,8 @@ const startOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>, l
     .map((tag) => ({ at: items.findLastIndex(({ content }) => content._tag === tag), most: MAX_PINNED[tag] }))
     .sort((one, other) => one.at - other.at)
   for (const { at, most } of pinned) {
-    if (at <= firstAt || textOf(items.slice(at), attached).length <= limit - start.length) continue
-    const text = textOf(items.slice(at, at + 1), attached)
+    if (at <= firstAt || textOf(items.slice(at), line).length <= limit - start.length) continue
+    const text = textOf(items.slice(at, at + 1), line)
     start += `\n\n${text.length <= most ? text : `${text.slice(0, most).toWellFormed()}\n[…]`}`
   }
   return { start, room: limit - start.length, hasPlan: start !== first }
@@ -214,11 +250,12 @@ const startOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>, l
  * The user's images before the new message, the oldest first, and whether `handOver` still tells which message each
  * belongs to. A message that was sent again has the same ones.
  */
-export const imagesToHandOver = (items: ReadonlyArray<Item>) => {
+export const imagesToHandOver = (items: ReadonlyArray<Item>, { from }: Joined) => {
   const earlier = toHandOver(items.slice(0, -1))
-  const first = firstOf(earlier, []).length
-  const isShort = textOf(earlier, []).length < MAX_HANDED_OVER - ROOM_FOR_IMAGE_LINES
-  const { room } = startOf(earlier, [], MAX_HANDED_OVER - ROOM_FOR_IMAGE_LINES)
+  const line = linesOf(earlier, from, [])
+  const first = firstOf(earlier, line).length
+  const isShort = textOf(earlier, line).length < MAX_HANDED_OVER - ROOM_FOR_IMAGE_LINES
+  const { room } = startOf(earlier, line, MAX_HANDED_OVER - ROOM_FOR_IMAGE_LINES)
   const firstAt = earlier.findIndex(({ content }) => content._tag === 'UserMessage')
   const all = earlier.flatMap((item, at) => {
     const images = imagesIn(item)
@@ -226,27 +263,40 @@ export const imagesToHandOver = (items: ReadonlyArray<Item>) => {
       images.length > 0 &&
       (isShort ||
         (at === firstAt && first < MAX_FIRST - ROOM_FOR_IMAGE_LINES) ||
-        textOf(earlier.slice(at + 1), []).length < room)
+        textOf(earlier.slice(at + 1), line).length < room)
     return images.map((image) => ({ image, isTold }))
   })
   return all.filter(({ image }, at) => all.findLastIndex((other) => other.image === image) === at)
 }
 
+/** Who did it, for an agent that would otherwise take its own work for another's. */
+const openingFor = (earlier: ReadonlyArray<Item>, { from, since, to }: Joined) => {
+  const agents = agentsOf(earlier, from)
+  const did = earlier.filter(
+    ({ content }) => !['UserMessage', 'Notice', 'FilesRestored', 'Check'].includes(content._tag),
+  )
+  const all = new Set(did.map(({ id }) => agents.get(id) ?? null))
+  const others = [...all].flatMap((agent) => (agent === null || agent === to ? [] : [PROVIDER_NAMES[agent]]))
+  if (since !== null)
+    return `While you were away, ${all.has(null) || others.length === 0 ? 'another agent' : others.join(' and ')} went on with this chat:`
+  const who = [...(all.has(to) ? ['You'] : []), ...(all.has(null) ? ['An agent, perhaps you,'] : []), ...others]
+  const gone = 'you no longer have your own conversation of it. '
+  const own = all.has(to) ? `Y${gone.slice(1)}` : all.has(null) ? `If so, ${gone}` : ''
+  return `${who.join(' and ')} worked on this until now. ${own}For context:`
+}
+
 /**
  * What an agent that joins a thread is told about it, or null when no agent has done anything yet. Agents can't open
- * each other's conversations. The last item is the message it is about to get. `isBack`: it has a conversation of its
- * own of what was before these.
+ * each other's conversations. The items are those since what it knows, and the last is the message it is about to get.
  */
-export const handOver = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId> = [], isBack = false) => {
+export const handOver = (items: ReadonlyArray<Item>, joined: Joined, attached: ReadonlyArray<ImageId> = []) => {
   const earlier = toHandOver(items.slice(0, -1))
   if (earlier.length === 0) return null
-  const all = textOf(earlier, attached)
+  const line = linesOf(earlier, joined.from, attached)
+  const all = textOf(earlier, line)
   const isWhole = all.length <= MAX_HANDED_OVER
-  const { hasPlan, room, start } = startOf(earlier, attached)
+  const { hasPlan, room, start } = startOf(earlier, line)
   const kept = isWhole ? all : `${start}\n\n[…]\n${all.slice(-room).toWellFormed()}`
-  const opening = isBack
-    ? 'While you were away, another agent went on with this chat:'
-    : 'Another agent worked on this until now. For context:'
-  const text = `<earlier_conversation>\n${opening}\n\n${kept}\n</earlier_conversation>`
-  return { text, leftOut: isWhole ? null : leftOut(hasPlan, isBack) }
+  const text = `<earlier_conversation>\n${openingFor(earlier, joined)}\n\n${kept}\n</earlier_conversation>`
+  return { text, leftOut: isWhole ? null : leftOut(hasPlan, joined.since !== null) }
 }

@@ -45,6 +45,7 @@ import {
   NEW_REVIEW,
   NEW_THREAD,
   type Obstacle,
+  ownerOf,
   type PathChange,
   type Permission,
   type Place,
@@ -1049,7 +1050,10 @@ export class Threads extends Context.Service<
         (effect, _, { approval }) => Effect.orElseSucceed(effect, () => approval),
       )
 
-      /** After its agent, which goes on with the same conversation, as no other can. Only to where git says that the project has a worktree. */
+      /**
+       * After its agent, which goes on with the same conversation. Those of others stay behind. Only to where git says
+       * that the project has a worktree.
+       */
       const follow = Effect.fnUntraced(function* (thread: Live, to: string) {
         const { projectId, worktree: before } = thread.row
         const say = (text: string) => addItem(thread, { _tag: 'Notice', text })
@@ -1292,6 +1296,7 @@ export class Threads extends Context.Service<
 
       const startTurn = Effect.fnUntraced(
         function* (thread: Live, { images: added, text }: Message) {
+          const { providerThreadOf: before } = thread.row
           const taken = takeUp(thread.row, thread.transcript.items)
           if (taken) yield* update(thread, taken)
           const { row } = thread
@@ -1339,25 +1344,35 @@ export class Threads extends Context.Service<
                 item.content.output.endsWith(Transcript.STARTED)
               )
                 yield* putItem(thread, { ...item, status: 'interrupted' })
+          const all = yield* accounts.all
+          const from = before === null ? undefined : all.find(({ id }) => id === ownerOf(before))
+          const joined = { from: from?.provider ?? null, to: account.provider, since: isBack ? upTo : null }
           const unknown = isBack ? Transcript.itemsAfter(thread.transcript.items, upTo) : thread.transcript.items
           const shown =
-            goesOn && !isBack ? [] : Transcript.imagesToHandOver(unknown).filter(({ image }) => !added.includes(image))
+            goesOn && !isBack
+              ? []
+              : Transcript.imagesToHandOver(unknown, joined).filter(({ image }) => !added.includes(image))
           // Many a local model can't take any, and would refuse the message.
           const usable = shown.flatMap(({ image, isTold }) =>
             isTold && account.provider !== 'local' && existsSync(images.pathOf(row.id, image)) ? [image] : [],
           )
           const attached = usable.slice(Math.max(0, usable.length + added.length - MOST_HANDED_OVER))
-          const history = goesOn && !isBack ? null : Transcript.handOver(unknown, [...attached, ...added], isBack)
+          const history = goesOn && !isBack ? null : Transcript.handOver(unknown, joined, [...attached, ...added])
+          const label = accountLabel(account, all)
           if (history !== null) {
-            yield* addItem(thread, {
-              _tag: 'Notice',
-              text: `${accountLabel(account, yield* accounts.all)} ${isBack ? Transcript.GOES_ON : Transcript.TAKES_OVER}`,
-              joined: { since: isBack ? upTo : null },
-            })
+            const how = isBack
+              ? Transcript.GOES_ON
+              : providerThreadOf !== null && ownerOf(providerThreadOf) === account.id
+                ? Transcript.STARTS_ANEW
+                : Transcript.TAKES_OVER
+            yield* addItem(thread, { _tag: 'Notice', text: `${label} ${how}`, joined })
             if (history.leftOut) yield* addItem(thread, { _tag: 'Notice', text: history.leftOut })
             const left = shown.length - attached.length
             if (left > 0) yield* addItem(thread, { _tag: 'Notice', text: `It doesn’t get ${left} of the images.` })
           }
+          // The chat says that another one came, but that has done nothing.
+          else if (isBack && ![null, account.provider].includes(Transcript.latestAgent(unknown)))
+            yield* addItem(thread, { _tag: 'Notice', text: `${label} goes on.`, joined })
           const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
           // Undo is not worth holding up the message for.
           if (message)
@@ -1383,13 +1398,13 @@ export class Threads extends Context.Service<
           if (thread.session?.api !== session) return
           if (isCalledOff()) return yield* endTurn(thread, null)
           const missed = history === null && message ? missedBefore(unknown, message, !goesOn || isBack) : null
-          const before = [history?.text ?? null, ...(missed?.texts ?? []), isNew ? null : news].filter(
+          const told = [history?.text ?? null, ...(missed?.texts ?? []), isNew ? null : news].filter(
             (text) => text !== null,
           )
           const files = [...new Set([...attached, ...(missed?.images ?? []), ...added])].map((image) =>
             images.pathOf(row.id, image),
           )
-          yield* session.sendTurn(text, settings, before, files, thread.row.planning)
+          yield* session.sendTurn(text, settings, told, files, thread.row.planning)
           if (message) yield* putItem(thread, { ...message, status: 'completed' })
           // The agent may have started over meanwhile, and forgotten what came before this.
           if (thread.row.sharedSeen === seenBefore) yield* saveRow(thread, { sharedSeen: seen })

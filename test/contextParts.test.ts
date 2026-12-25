@@ -104,7 +104,9 @@ describe('what probably fills the context of Codex', () => {
       { _tag: 'Notice', text: `Codex ${TAKES_OVER}` },
       { _tag: 'AgentMessage', text: text(10) },
     )
-    const told = Math.round((handOver(chat.slice(0, 4))?.text.length ?? 0) / 4)
+    const told = Math.round(
+      (handOver(chat.slice(0, 4), { from: null, to: 'codex', since: null })?.text.length ?? 0) / 4,
+    )
     expect(told).toBeGreaterThan(300)
     expect(told).toBeLessThan(400)
     expect(estimateParts(chat, 5_000).map(({ name, tokens }) => [name, tokens])).toEqual([
@@ -116,17 +118,18 @@ describe('what probably fills the context of Codex', () => {
   })
 
   it('counts what an agent that came back knew, and what it was told of the time between', () => {
+    const joined = { from: 'claude', to: 'codex', since: ItemId.make('1') } as const
     const chat = items(
       { _tag: 'UserMessage', text: text(200) },
       { _tag: 'Command', command: text(100), output: text(900) },
       { _tag: 'UserMessage', text: text(50) },
-      { _tag: 'Notice', text: `Claude ${TAKES_OVER}`, joined: { since: null } },
+      { _tag: 'Notice', text: `Claude ${TAKES_OVER}`, joined: { from: 'codex', to: 'claude', since: null } },
       { _tag: 'Command', command: text(10), output: text(5_000) },
       { _tag: 'UserMessage', text: text(30) },
-      { _tag: 'Notice', text: `Codex ${GOES_ON}`, joined: { since: ItemId.make('1') } },
+      { _tag: 'Notice', text: `Codex ${GOES_ON}`, joined },
       { _tag: 'AgentMessage', text: text(10) },
     )
-    const told = Math.round((handOver(chat.slice(2, 6), [], true)?.text.length ?? 0) / 4)
+    const told = Math.round((handOver(chat.slice(2, 6), joined)?.text.length ?? 0) / 4)
     expect(told).toBeLessThan(150)
     const [rest, ...parts] = estimateParts(chat, 5_000).map(({ name, tokens }) => [name, tokens])
     expect(rest?.[0]).toBe('Instructions, tools and thinking')

@@ -48,11 +48,11 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
     // The message that it joined for is before the notice.
     for (const { content } of items.slice(hasJoined ? joined - 1 : forgotten + 1))
       count(...(partOf(content) ?? ['', 0]))
-    const notice = hasJoined && items[joined]
+    const notice = hasJoined && items[joined] && joinedIn(items[joined].content)
     if (!notice) return
-    const since = joinedIn(notice.content)?.since ?? null
+    const { since } = notice
     const told = itemsAfter(items.slice(0, joined), since)
-    count('Conversation before it took over', handOver(told, [], since !== null)?.text.length ?? 0)
+    count('Conversation before it took over', handOver(told, notice)?.text.length ?? 0)
     if (since !== null) countAll(items.slice(0, joined - told.length))
   }
   countAll(items)

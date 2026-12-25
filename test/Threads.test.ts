@@ -1506,7 +1506,7 @@ describe('Threads', () => {
 
       const [, second = '', handedOver = '', last] = calls.filter((call) => call.startsWith('turn'))
       assert.strictEqual(second, 'turn b')
-      assert.match(handedOver, /^turn <earlier_conversation>.*User: a\n\nAgent: re: a.*User: b.*c$/s)
+      assert.match(handedOver, /^turn <earlier_conversation>.*User: a\n\nCodex: re: a.*User: b.*c$/s)
       assert.strictEqual(handedOver.match(/\bc\b/g)?.length, 1)
       assert.strictEqual(last, 'turn d')
       assert.deepStrictEqual(
@@ -1617,7 +1617,7 @@ describe('Threads', () => {
       assert.deepStrictEqual(yield* statuses, ['server interrupted', 'tests completed', 'watch completed'])
       assert.include(
         calls.findLast((call) => call.startsWith('turn')),
-        'Agent ran (interrupted): server',
+        'Codex ran (interrupted): server',
       )
       // The first one comes back, to a conversation that says nothing of this.
       yield* threads.configureThread(id, CODEX, UNSET)
@@ -2074,7 +2074,10 @@ describe('Threads', () => {
         calls.filter((call) => call.startsWith('start')),
         ['start null', 'start provider-1', 'start null'],
       )
-      assert.match(calls.findLast((call) => call.startsWith('turn')) ?? '', /<earlier_conversation>.*User: a.* b$/s)
+      assert.match(
+        calls.findLast((call) => call.startsWith('turn')) ?? '',
+        /<earlier_conversation>\nYou worked on this until now.*User: a\n\nCodex: re: a.* b$/s,
+      )
     }),
   )
 
@@ -2741,7 +2744,10 @@ describe('Accounts', () => {
       const { items } = yield* snapshot(threads, id)
       const [notice] = items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : []))
       assert.include(notice, 'Codex · Work takes over.')
-      assert.match(calls.findLast((call) => call.startsWith('turn')) ?? '', /User: a\n\nAgent: re: a/)
+      assert.match(
+        calls.findLast((call) => call.startsWith('turn')) ?? '',
+        /^turn <earlier_conversation>\nYou worked on this.*User: a\n\nCodex: re: a/s,
+      )
     }),
   )
 
@@ -2812,7 +2818,7 @@ describe('Accounts', () => {
       assert.deepStrictEqual(starts(), ['start null', 'claude start null', 'start provider-1'])
       assert.match(
         last(),
-        /^turn <earlier_conversation>\nWhile you were away, .*:\n\nUser: two\n\n\w+: re: two\n<.*three$/s,
+        /^turn <earlier_conversation>\nWhile you were away, Claude went on with this chat:\n\nUser: two\n\nClaude: re: two\n<.*three$/s,
       )
       assert.include((yield* notices).at(-1), 'Codex goes on. It gets what was done meanwhile')
       assert.deepStrictEqual((yield* thread)?.context, { used: 5, size: 10 })
@@ -2829,7 +2835,7 @@ describe('Accounts', () => {
 
   it.live('tells an agent that comes back again what it missed when its message didn’t get through', () =>
     Effect.gen(function* () {
-      const { app, crash, id, last, pick, say, starts } = yield* passedOn()
+      const { app, crash, id, last, notices, pick, say, starts } = yield* passedOn()
       yield* app.threads.sendTurn(id, 'lost')
       yield* stateIs(app.threads, id, 'Running')
       yield* crash()
@@ -2847,9 +2853,17 @@ describe('Accounts', () => {
       yield* pick(CODEX, 'provider-1')
       yield* say('four')
       assert.match(last(), /^turn <not_received>.*User: lost too\n<.*four$/s)
+      // Or what it does now would seem to be Claude's.
+      assert.deepStrictEqual((yield* notices).filter((text) => text !== 'gone').slice(-2), [
+        `Claude ${Transcript.GOES_ON}`,
+        'Codex goes on.',
+      ])
       yield* pick(CLAUDE, 'claude-1')
       yield* say('five')
-      assert.match(last(), /^turn <earlier.*:\n\nUser: lost\n\n.*User: three.*User: lost too.*User: four.*five$/s)
+      assert.match(
+        last(),
+        /^turn <earlier.*:\n\nUser: lost\n\n.*User: three.*User: lost too.*User: four\n\nCodex: re: four\n.*five$/s,
+      )
     }),
   )
 
@@ -2874,7 +2888,8 @@ describe('Accounts', () => {
       yield* lost.say('three')
       assert.deepStrictEqual(lost.starts().slice(-2), ['start provider-1', 'start null'])
       assert.match(lost.last(), whole)
-      assert.include((yield* lost.notices).at(-1), 'takes over')
+      assert.include((yield* lost.notices).at(-1), 'Codex starts anew. It gets the messages above')
+      assert.include(lost.last(), 'You and Claude worked on this until now.')
       // Only that one was lost.
       assert.deepStrictEqual(Object.keys((yield* lost.thread)?.away ?? {}), [CLAUDE])
 
@@ -3074,7 +3089,7 @@ describe('Accounts', () => {
         4,
       )
       assert.lengthOf(
-        calls.filter((call) => /^turn .*Agent: re: a.*b$/s.test(call)),
+        calls.filter((call) => /^turn .*Claude: re: a.*b$/s.test(call)),
         2,
       )
 

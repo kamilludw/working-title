@@ -12,6 +12,8 @@ export const AccountId = Schema.String.pipe(Schema.brand('AccountId'))
 export type AccountId = typeof AccountId.Type
 /** Has the conversations that an account can't open any more, say after another sign-in. */
 export const formerly = (id: AccountId) => AccountId.make(`formerly ${id}`)
+/** The account that has, or had, those conversations. */
+export const ownerOf = (id: AccountId) => AccountId.make(id.replace(/^formerly /, ''))
 
 export const Provider = Schema.Literals(['codex', 'claude', 'local'])
 /** `local` is Codex too, but with a model that runs on this computer. */
@@ -378,6 +380,14 @@ export const Question = Schema.Struct({
 })
 export type Question = typeof Question.Type
 
+/** An agent that comes to a chat, after `from` if that is known. `since`: the last item of its own conversation, if it has one. */
+export const Joined = Schema.Struct({
+  from: Schema.NullOr(Provider),
+  to: Provider,
+  since: Schema.NullOr(ItemId),
+})
+export type Joined = typeof Joined.Type
+
 export const ItemContent = Schema.Union([
   Schema.TaggedStruct('UserMessage', {
     text: Schema.String,
@@ -426,8 +436,8 @@ export const ItemContent = Schema.Union([
     news: Schema.optionalKey(Schema.Literal(true)),
     /** The pull request whose news waits until the user says that the agent goes on. */
     newsOf: Schema.optionalKey(Schema.Int),
-    /** An agent joins here. `since`: the last item of its own conversation, null when it has none. Older ones lack this. */
-    joined: Schema.optionalKey(Schema.Struct({ since: Schema.NullOr(ItemId) })),
+    /** Whoever does something from here on. Older notices only say so. */
+    joined: Schema.optionalKey(Joined),
   }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {

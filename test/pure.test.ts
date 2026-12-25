@@ -31,12 +31,13 @@ import {
   type Item,
   type ItemContent,
   ItemId,
+  type Joined,
   type Model,
   type Settings,
   UNSET,
 } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
-import { CLEARED, handOver as handOverAll, imagesToHandOver } from '../src/shared/transcript.ts'
+import { CLEARED, handOver as handOverTo, imagesToHandOver, TAKES_OVER } from '../src/shared/transcript.ts'
 
 describe('a choice that is shown before it is saved', () => {
   const before = { permission: 'ask', planning: false, settings: UNSET } as const
@@ -523,6 +524,9 @@ describe('handing a thread over', () => {
     contents.map((content, i): Item => ({ id: ItemId.make(`${i}`), status: 'completed', content }))
   const user = (text: string): ItemContent => ({ _tag: 'UserMessage', text })
   const agent = (text: string): ItemContent => ({ _tag: 'AgentMessage', text })
+  const joined = (to: Joined['to'], from: Joined['from'] = null, since: Joined['since'] = null) => ({ to, from, since })
+  const handOverAll = (all: ReadonlyArray<Item>, attached?: ReadonlyArray<ImageId>) =>
+    handOverTo(all, joined('claude'), attached)
   const handOver = (...args: Parameters<typeof handOverAll>) => handOverAll(...args)?.text
 
   it('tells what was said and done, without the new message', () => {
@@ -538,6 +542,47 @@ describe('handing a thread over', () => {
     )
     expect(text).toContain('User: fix it\n\nAgent ran: make\n\nAgent changed: a.ts\n\nAgent: done')
     expect(text).not.toMatch(/new message|secret|long output/)
+  })
+  it('says who did what, as far as the chat tells, and never that its own work is another’s', () => {
+    const came = (text: string, who?: Joined): ItemContent => ({
+      _tag: 'Notice',
+      text,
+      ...(who && { joined: who }),
+    })
+    const to = (joined: Joined, ...contents: ReadonlyArray<ItemContent>) =>
+      handOverTo(items(...contents, user('next')), joined)
+        ?.text.replace(/<\/?earlier_conversation>/g, '')
+        .trim()
+    const gone = 'ou no longer have your own conversation of it. For context:'
+    const [asked, ran]: ReadonlyArray<ItemContent> = [user('go'), { _tag: 'Command', command: 'ls', output: '' }]
+    if (!asked || !ran) throw new Error('unreachable')
+
+    expect(to(joined('claude', 'claude'), asked, ran)).toBe(
+      `You worked on this until now. Y${gone}\n\nUser: go\n\nClaude ran: ls`,
+    )
+    expect(to(joined('claude', 'codex'), asked, ran)).toBe(
+      'Codex worked on this until now. For context:\n\nUser: go\n\nCodex ran: ls',
+    )
+    expect(to(joined('claude'), asked, ran)).toBe(
+      `An agent, perhaps you, worked on this until now. If so, y${gone}\n\nUser: go\n\nAgent ran: ls`,
+    )
+    const both = [asked, ran, user('b'), came('Codex takes over. …', joined('codex', 'claude')), agent('mine')]
+    expect(to(joined('claude', 'codex'), ...both)).toBe(
+      `You and Codex worked on this until now. Y${gone}\n\nUser: go\n\nClaude ran: ls\n\nUser: b\n\nCodex: mine`,
+    )
+    // From before the notices said it.
+    const old = [asked, ran, user('b'), came(`Codex · Work ${TAKES_OVER}`), agent('mine')]
+    expect(to(joined('claude', 'codex'), ...old)).toBe(
+      `An agent, perhaps you, and Codex worked on this until now. If so, y${gone}\n\nUser: go\n\nAgent ran: ls\n\nUser: b\n\nCodex: mine`,
+    )
+    const back = joined('claude', 'codex', ItemId.make('x'))
+    expect(to(back, ...both.slice(2))).toBe(
+      'While you were away, Codex went on with this chat:\n\nUser: b\n\nCodex: mine',
+    )
+    // Another account of the same agent.
+    expect(to(back, came('Claude · Work takes over. …', joined('claude', 'claude')), ran)).toBe(
+      'While you were away, another agent went on with this chat:\n\nClaude ran: ls',
+    )
   })
   it('says nothing when no agent answered', () => {
     expect(handOver(items(user('a'), user('b')))).toBeUndefined()
@@ -609,7 +654,7 @@ describe('handing a thread over', () => {
     const [a, b] = ['a', 'b'].map((id) => ImageId.make(`${id.repeat(36)}.png`))
     if (!a || !b) throw new Error('unreachable')
     const sent = (...images: ReadonlyArray<ImageId>): ItemContent => ({ _tag: 'UserMessage', text: '', images })
-    expect(imagesToHandOver(items(sent(a), sent(b), sent(a), agent('ok'), user('b')))).toEqual([
+    expect(imagesToHandOver(items(sent(a), sent(b), sent(a), agent('ok'), user('b')), joined('claude'))).toEqual([
       { image: b, isTold: true },
       { image: a, isTold: true },
     ])
@@ -619,7 +664,7 @@ describe('handing a thread over', () => {
     const look = (text: string): ItemContent => ({ _tag: 'UserMessage', text, images: [image] })
     const isTold = (...contents: ReadonlyArray<ItemContent>) => {
       const chat = items(...contents, user('b'))
-      const [shown] = imagesToHandOver(chat)
+      const [shown] = imagesToHandOver(chat, joined('claude'))
       if (shown?.isTold) expect(handOver(chat, [image])).toContain('[images: 1, attached as number 1]')
       return shown?.isTold
     }
