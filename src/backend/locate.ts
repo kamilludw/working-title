@@ -37,12 +37,15 @@ export interface Cli {
   readonly name: string
   readonly command: string
   readonly minimum: string
+  /** The newest one that this build was tested with. */
+  readonly tested?: string
   /** Copies inside a desktop app, best first. These paths are undocumented, so they can move. */
   readonly bundled: (env: Env) => Promise<ReadonlyArray<string>>
   readonly install: string
 }
 
 export interface AgentCli extends Cli {
+  readonly tested: string
   /** The subcommand that signs the user's own login in. */
   readonly signIn: string
 }
@@ -52,6 +55,8 @@ export const CODEX: AgentCli = {
   command: 'codex',
   // The build inside ChatGPT.app when v0 was written; every feature we use was checked against it.
   minimum: '0.171.0-alpha.13',
+  // That of the newest recording in test/fixtures.
+  tested: '0.179.0',
   bundled: async () => ['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'],
   install: 'Install the Codex CLI or the ChatGPT desktop app',
   signIn: 'login',
@@ -62,6 +67,8 @@ export const CLAUDE: AgentCli = {
   command: 'claude',
   // The first that takes its settings over stdin instead of the command line.
   minimum: '2.1.327',
+  // The SDK's own.
+  tested: '2.1.354',
   bundled: async ({ HOME = '' }) => {
     const root = join(HOME, 'Library/Application Support/Claude/claude-code')
     const list = (dir: string) => readdir(dir).catch(() => [])

@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -15,7 +16,7 @@ import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Cause, Effect, Logger, Schema } from 'effect'
 import { ProviderError } from '../src/backend/Driver.ts'
 import { readInstalled, readSizes, tilde } from '../src/backend/health.ts'
-import { CLAUDE } from '../src/backend/locate.ts'
+import { CLAUDE, CODEX, compareVersions } from '../src/backend/locate.ts'
 import { describeError, makeLogger } from '../src/backend/log.ts'
 import { reportOf } from '../src/renderer/healthReport.ts'
 import { appendToLog, logFileIn } from '../src/shared/logFile.ts'
@@ -145,6 +146,22 @@ describe('health', () => {
     )
   })
 
+  it('names the version it was tested with when the installed one is newer', () => {
+    const installed = { _tag: 'Found', path: '~/bin/claude', version: '9.0.0', tested: '8.0.0' } as const
+    const report = reportOf({ ...healthy, agents: [{ provider: 'claude', installed }] })
+    assert.include(report, 'Claude: 9.0.0, tested with 8.0.0 · ~/bin/claude\n')
+  })
+
+  it('was tested with the version of the SDK and of the newest recording', () => {
+    const root = join(import.meta.dirname, '..')
+    const sdk = readFileSync(join(root, 'node_modules/@anthropic-ai/claude-agent-sdk/package.json'), 'utf8')
+    assert.strictEqual(CLAUDE.tested, JSON.parse(sdk).claudeCodeVersion)
+    const recorded = readdirSync(join(root, 'test/fixtures')).flatMap(
+      (name) => /^codex-(.*)-turns/.exec(name)?.[1] ?? [],
+    )
+    assert.strictEqual(CODEX.tested, recorded.sort(compareVersions).at(-1))
+  })
+
   it('says what to do about a tool that is there but does not work', () => {
     const git = { _tag: 'Broken', path: '/usr/bin/git', isSlow: false, install: 'Install it.' } as const
     assert.include(reportOf({ ...healthy, git }), 'git: /usr/bin/git (It does not start. Install it.)')
@@ -218,7 +235,12 @@ describe('health', () => {
         minimum: CLAUDE.minimum,
       })
       says('999.0.0')
-      assert.deepStrictEqual(yield* readInstalled(cli, env), { _tag: 'Found', path: file, version: '999.0.0' })
+      const { tested } = CLAUDE
+      assert.deepStrictEqual(yield* readInstalled(cli, env), { _tag: 'Found', path: file, version: '999.0.0', tested })
+      says(CLAUDE.tested)
+      assert.deepStrictEqual(yield* readInstalled(cli, env), { _tag: 'Found', path: file, version: CLAUDE.tested })
+      says(CLAUDE.minimum)
+      assert.notProperty(yield* readInstalled(cli, env), 'tested')
     }).pipe(Effect.provide(NodeServices.layer)),
   )
 })

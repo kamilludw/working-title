@@ -12,7 +12,7 @@ import { Exec } from './Exec.ts'
 import { problemOf, tryGh } from './github/gh.ts'
 import { type Env, LoginEnv, ShellAnswer } from './LoginEnv.ts'
 import { installedServers } from './language/known.ts'
-import { CLAUDE, type Cli, CODEX, lookFor } from './locate.ts'
+import { CLAUDE, type Cli, CODEX, compareVersions, lookFor } from './locate.ts'
 import { Threads } from './Threads.ts'
 
 const tool = (command: string, install: string): Cli => ({
@@ -62,7 +62,12 @@ export const readInstalled = Effect.fn('readInstalled')(function* (cli: Cli, env
     tooOld: [old],
   } = yield* lookFor(cli, env)
   const install = `${cli.install}.`
-  if (found) return { _tag: 'Found', path: tilde(found.path), version: found.version } satisfies Installed
+  if (found) {
+    const { tested } = cli
+    const isNewer = tested !== undefined && compareVersions(found.version, tested) > 0
+    const { path, version } = found
+    return { _tag: 'Found', path: tilde(path), version, ...(isNewer && { tested }) } satisfies Installed
+  }
   if (broken)
     return { _tag: 'Broken', path: tilde(broken.path), isSlow: broken.error === null, install } satisfies Installed
   if (old)

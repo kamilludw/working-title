@@ -4,7 +4,12 @@ import { HostedProvider } from '../domain.ts'
 
 /** A program of the user's. Paths never name the home folder. */
 export const Installed = Schema.Union([
-  Schema.TaggedStruct('Found', { path: Schema.String, version: Schema.String }),
+  Schema.TaggedStruct('Found', {
+    path: Schema.String,
+    version: Schema.String,
+    /** The one this build was tested with, when that is older. */
+    tested: Schema.optionalKey(Schema.String),
+  }),
   Schema.TaggedStruct('TooOld', { path: Schema.String, version: Schema.String, minimum: Schema.String }),
   /** It is there, but doesn't tell its version. What it says instead may be private, and this goes into the report. */
   Schema.TaggedStruct('Broken', { path: Schema.String, isSlow: Schema.Boolean, install: Schema.String }),

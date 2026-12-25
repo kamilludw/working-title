@@ -22,8 +22,10 @@ export interface HealthRow {
 
 const ofTool = (name: string, tool: Installed): HealthRow => {
   switch (tool._tag) {
-    case 'Found':
-      return { name, value: `${tool.version} · ${tool.path}`, advice: null }
+    case 'Found': {
+      const tested = tool.tested === undefined ? '' : `, tested with ${tool.tested}`
+      return { name, value: `${tool.version}${tested} · ${tool.path}`, advice: null }
+    }
     case 'TooOld':
       return {
         name,
