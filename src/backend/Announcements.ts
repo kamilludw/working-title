@@ -75,9 +75,9 @@ export const notification = (thread: Thread, { approvals, items }: Transcript, s
   }
   const check = checkIn(items)
   const last = items.findLast(
-    ({ content, id }) =>
+    ({ content, id, status }) =>
       content._tag === 'AgentMessage' ||
-      (content._tag === 'Notice' && content.news) ||
+      (content._tag === 'Notice' && (content.news || status === 'failed')) ||
       (check?.status === 'failed' && id === check.id),
   )?.content
   const said =
@@ -88,7 +88,7 @@ export const notification = (thread: Thread, { approvals, items }: Transcript, s
         : last?._tag === 'Check'
           ? cut(checkFailed(last.command))
           : ''
-  return { ...about, body: state._tag === 'Failed' ? state.reason : said || 'Finished.', approvalId: null }
+  return { ...about, body: said || (state._tag === 'Failed' ? state.reason : 'Finished.'), approvalId: null }
 }
 
 /** The side of the main process that the backend talks to. */

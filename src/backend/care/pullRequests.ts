@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Clock, Effect, FiberMap, Result } from 'effect'
-import { ItemId, type ThreadId } from '../../shared/domain.ts'
+import { ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
 import type { PullRequest } from '../../shared/pullRequest.ts'
 import { backOff, goodFor } from '../../shared/pullRequestPace.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -24,9 +24,12 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
 
   const isFree = Effect.fnUntraced(function* (id: ThreadId) {
     const { archived, queue, state } = yield* threads.findThread(id)
-    const isIdle = state._tag === 'Idle' || (state._tag === 'Failed' && state.obstacle?._tag === 'CutOff')
     // Queued messages wait for the user, and would go with the next one.
-    return isIdle && !archived && queue.length === 0 && !checks.isChecking(id)
+    return !isActive(state) && !archived && queue.length === 0 && !checks.isChecking(id)
+  })
+  /** Its last turn was stopped or got no further. What it left half done mustn't be pushed. */
+  const waitsForUser = Effect.fnUntraced(function* (id: ThreadId) {
+    return (yield* threads.findThread(id)).state._tag === 'Failed' || (yield* threads.isHalted(id))
   })
   const untilFree = (id: ThreadId) =>
     isFree(id).pipe(
@@ -50,7 +53,8 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
   /** Does what there is to do. Whether to go on looking. */
   const act = Effect.fnUntraced(function* (id: ThreadId, cwd: string, pullRequest: PullRequest, care: LookedAfter) {
     const since = care.since ?? 0
-    const sent = sentTo(yield* checks.itemsOf(id), since)
+    const items = yield* checks.itemsOf(id)
+    const sent = sentTo(items, since)
     const step = nextStep(pullRequest, { seen: care.seen, since, sent, now: yield* Clock.currentTimeMillis })
     const remember = (...keys: ReadonlyArray<string>) =>
       store.save(id, { pullRequest: { ...care, seen: [...care.seen, ...keys] } })
@@ -60,10 +64,17 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
       case 'Wait':
         return true
       case 'Ask': {
+        if (yield* waitsForUser(id)) {
+          const text = `${name} has news. The agent gets it once you go on.`
+          const last = items.findLastIndex(({ content }) => content._tag === 'UserMessage')
+          if (!items.slice(last + 1).some(({ content }) => content._tag === 'Notice' && content.text === text))
+            yield* threads.tell(id, text)
+          return true
+        }
         const text = messageAbout(pullRequest, step.news, yield* readLogs(cwd, step.news))
         yield* Effect.gen(function* () {
           // Reading the logs took a while.
-          if (!(yield* isFree(id))) return
+          if (!(yield* isFree(id)) || (yield* waitsForUser(id))) return
           // First, as the app may quit in between.
           yield* remember(...step.keys)
           yield* threads

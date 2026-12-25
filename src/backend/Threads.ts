@@ -166,6 +166,8 @@ const WORKING = 'working'
 const PREPARING = 'preparing'
 /** The setting with what `setUnread` did. */
 const SET_UNREAD = 'setUnread'
+/** The setting with the threads whose last turn the user stopped. */
+const HALTED = 'halted'
 
 /** Everything known about a thread that has been opened since launch. */
 interface Live {
@@ -190,8 +192,6 @@ interface Live {
   stopped: boolean
   /** The turn began without the user while messages were queued, so those go on waiting for the user. */
   held: boolean
-  /** The user stopped the last turn and hasn't written since. */
-  halted: boolean
   /** The agent has begun the turn for the newest message, so that is in its conversation. */
   begun: boolean
   /** How many of the first queued messages can't wait for the end of the turn. */
@@ -317,6 +317,8 @@ export class Threads extends Context.Service<
     readonly finished: Stream.Stream<Finished>
     /** The threads that were working when the app crashed before this launch. */
     readonly cutOff: ReadonlyArray<ThreadId>
+    /** Whether the user stopped its last turn, also before a restart, and nothing was sent since. */
+    readonly isHalted: (id: ThreadId) => Effect.Effect<boolean>
     /** Adds something that no agent did to a thread, or replaces it. */
     readonly putItem: (id: ThreadId, item: Item) => Effect.Effect<void, Rejected>
     /** Adds text to an item that isn't done yet. */
@@ -450,6 +452,15 @@ export class Threads extends Context.Service<
       const settingOf = (name: string) => JSON.parse(settings.find(({ key }) => key === name)?.value ?? '[]')
       const marked: ReadonlyArray<readonly [ThreadId, number]> = settingOf(SET_UNREAD)
       for (const [id, unread] of marked) setByUser.set(id, unread)
+      /** The user stopped the last turn of these and nothing was sent since, so nobody but the user goes on with it. */
+      const halted = new Set<ThreadId>(settingOf(HALTED))
+      const setHalted = (id: ThreadId, is: boolean) =>
+        Effect.suspend(() => {
+          if (halted.has(id) === is) return Effect.void
+          if (is) halted.add(id)
+          else halted.delete(id)
+          return Effect.ignoreCause(store.saveSetting(HALTED, JSON.stringify([...halted])), { log: 'Error' })
+        })
       const working: ReadonlyArray<string> = settingOf(WORKING)
       const crashed = (yield* store.threads).filter(({ id }) => working.includes(id))
       for (const row of crashed)
@@ -577,7 +588,6 @@ export class Threads extends Context.Service<
           stopRequested: false,
           stopped: false,
           held: false,
-          halted: false,
           begun: false,
           steering: 0,
           handed: new Set(),
@@ -750,7 +760,7 @@ export class Threads extends Context.Service<
         thread.stopped = false
         // What it didn't read, it never gets.
         thread.handed.clear()
-        thread.halted ||= stopped
+        if (stopped) yield* setHalted(id, true)
         thread.endedAt = yield* Clock.currentTimeMillis
         const [next] = thread.row.queue
         if (next && (steering > 0 || (failure === null && !stopped && !thread.held))) {
@@ -768,7 +778,7 @@ export class Threads extends Context.Service<
           unread,
           state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', ...failure },
         })
-        if (failure === null && !thread.halted && workingSince !== null)
+        if (failure === null && !halted.has(id) && workingSince !== null)
           yield* PubSub.publish(finished, { threadId: id, since: workingSince })
       })
 
@@ -1133,7 +1143,8 @@ export class Threads extends Context.Service<
       ) {
         const { images, text } = message
         thread.held = !isAttended && thread.row.queue.length > 0
-        thread.stopRequested = thread.stopped = thread.halted = thread.begun = false
+        thread.stopRequested = thread.stopped = thread.begun = false
+        yield* setHalted(thread.row.id, false)
         thread.steering = 0
         thread.startedAt = Date.now()
         const { title: before } = thread.row
@@ -1546,6 +1557,7 @@ export class Threads extends Context.Service<
             yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: w.threads.filter((t) => t.id !== id) }))
             yield* Scope.close(thread.scope, Exit.void)
             yield* store.deleteThread(id)
+            yield* setHalted(id, false)
             yield* Effect.forkIn(forget(path, [id]), scope)
             yield* images.deleteAll(id)
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
@@ -1750,6 +1762,7 @@ export class Threads extends Context.Service<
         touched: Stream.fromPubSub(touched),
         finished: Stream.fromPubSub(finished),
         cutOff: crashed.map(({ id }) => id),
+        isHalted: (id) => Effect.sync(() => halted.has(id)),
         putItem: (id, item) => Effect.flatMap(open(id), (thread) => putItem(thread, item)),
         appendText: (id, itemId, text) =>
           Effect.flatMap(open(id), (thread) => emit(thread, { _tag: 'ItemDelta', itemId, text })),

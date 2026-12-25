@@ -337,8 +337,9 @@ describe('what the user hears about', () => {
 
   it('is that the check failed, rather than what the agent said before it', () => {
     const item = (content: Item['content'], status: Item['status']): Item => ({ id: ItemId.make('i'), status, content })
-    const bodyOf = (...items: ReadonlyArray<Item>) => {
-      const thread = { id: ThreadId.make('t'), title: 't', state: { _tag: 'Idle' } } as Thread
+    const bodyOf = (...items: ReadonlyArray<Item>) => bodyIn({ _tag: 'Idle' }, ...items)
+    const bodyIn = (state: Thread['state'], ...items: ReadonlyArray<Item>) => {
+      const thread = { id: ThreadId.make('t'), title: 't', state } as Thread
       const told = Announcements.notification(thread, { items, approvals: [] }, false)
       return told._tag === 'Notify' && told.body
     }
@@ -349,6 +350,10 @@ describe('what the user hears about', () => {
     assert.strictEqual(bodyOf(check('failed'), said), 'All tests pass.')
     const gaveUp = item({ _tag: 'Notice', text: 'Stopped fixing: no.', news: true }, 'completed')
     assert.strictEqual(bodyOf(said, check('failed'), gaveUp), 'Stopped fixing: no.')
+    const reason = 'The agent crashed.'
+    const crash = item({ _tag: 'Notice', text: reason }, 'failed')
+    assert.strictEqual(bodyIn({ _tag: 'Failed', reason }, said, crash), reason)
+    assert.strictEqual(bodyIn({ _tag: 'Failed', reason }, said, crash, gaveUp), 'Stopped fixing: no.')
   })
 
   it('can only be answered there when all of the question is', () => {
