@@ -309,7 +309,7 @@ export const translateNotification = (
       return when(ItemEvent, ({ item, turnId }) => {
         const isStarted = method === 'item/started'
         // It says that it is done, and the user may still stop it.
-        if (isStarted && item.type === 'contextCompaction') return null
+        if (isStarted && item.type === 'contextCompaction') return { _tag: 'Retrying', retry: { _tag: 'Shortening' } }
         const seen = imagesOf(item)
         return {
           _tag: 'ItemUpdated',

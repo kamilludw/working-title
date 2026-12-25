@@ -503,6 +503,9 @@ export const makeConversation = (
         const said = message.status === 'stopped' ? '' : message.summary
         return [{ _tag: 'CommandEnded', itemId: ItemId.make(id), status, said }]
       }
+      case 'status':
+        if (message.status === 'compacting') return [{ _tag: 'Retrying', retry: { _tag: 'Shortening' } }]
+        return message.compact_result === undefined ? [] : [{ _tag: 'Retrying', retry: null }]
       case 'compact_boundary':
         used = message.compact_metadata.post_tokens ?? null
         return [

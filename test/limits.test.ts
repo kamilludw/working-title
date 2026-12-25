@@ -40,6 +40,7 @@ import {
   takeOver,
   unsentIn,
 } from '../src/shared/limits.ts'
+import { progressOf } from '../src/shared/obstacleText.ts'
 import { dayOf, lastDays, totalOf, usedSince } from '../src/shared/usage.ts'
 import { pretending } from './agents.ts'
 import { asBefore } from './oldDatabase.ts'
@@ -214,6 +215,28 @@ describe('an agent that tries again by itself', () => {
     })
     assert.deepEqual(receive(start), [{ _tag: 'Retrying', retry: null }])
     assert.deepEqual(receive(start), [])
+  })
+  it('tells while either agent shortens the chat', () => {
+    const conversation = makeConversation('s', [], '/home/plans')
+    const status = (rest: object) =>
+      conversation.receive({
+        type: 'system',
+        subtype: 'status',
+        session_id: 's',
+        uuid: 'u',
+        ...rest,
+      } as unknown as SDKMessage)
+    const retry = { _tag: 'Shortening' } as const
+    const shortening = { _tag: 'Retrying', retry } as const
+    assert.deepEqual(status({ status: 'requesting' }), [])
+    assert.deepEqual(status({ status: 'compacting' }), [shortening])
+    // Another setting can change meanwhile.
+    assert.deepEqual(status({ status: null, permissionMode: 'plan' }), [])
+    for (const compact_result of ['success', 'failed'])
+      assert.deepEqual(status({ status: null, compact_result }), [{ _tag: 'Retrying', retry: null }])
+    const item = { type: 'contextCompaction', id: 'c' }
+    assert.deepEqual(translateNotification('item/started', { turnId: '1', item }), shortening)
+    assert.strictEqual(progressOf('claude', { _tag: 'Running', retry }), 'Shortening the chat…')
   })
   it('tells what Codex waits for, unless it gave up', () => {
     const retry = (message: string, httpStatusCode: number | null, willRetry = true, additionalDetails = '') => {

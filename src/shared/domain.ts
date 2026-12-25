@@ -180,13 +180,15 @@ export const ProjectContext = Schema.Struct({
 })
 export type ProjectContext = typeof ProjectContext.Type
 
-/** What an agent waits for before it tries again by itself. */
+/** Why an agent's turn stands still for now. It goes on by itself. */
 export const Retry = Schema.Union([
   /** Its service has too much to do, or a fault of its own. */
   Schema.TaggedStruct('Busy', { attempt: Schema.Number, of: Schema.Number }),
   Schema.TaggedStruct('Offline', {}),
   /** The plan is used up until then, in milliseconds. */
   Schema.TaggedStruct('Limit', { resetsAt: Schema.Number }),
+  /** It makes the conversation shorter, which can take a while. */
+  Schema.TaggedStruct('Shortening', {}),
 ])
 export type Retry = typeof Retry.Type
 

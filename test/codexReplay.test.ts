@@ -1332,6 +1332,7 @@ describe('Codex edge cases', () => {
       const item = { type: 'contextCompaction', id: 'c' }
       yield* push({ method: 'item/started', params: { threadId: 't', turnId: '1', item } })
       yield* settle
+      assert.deepStrictEqual(events.at(-1), { _tag: 'Retrying', retry: { _tag: 'Shortening' } })
       assert.isFalse(events.some((event) => event._tag === 'ItemUpdated'))
       yield* push({ method: 'item/completed', params: { threadId: 't', turnId: '1', item } })
       yield* settle
