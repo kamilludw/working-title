@@ -247,6 +247,14 @@ const countToPush = Effect.fnUntraced(function* (root: string, { branch, commit,
   return target === 'Fork' || (target === 'Upstream' && upstream?.behind) ? null : count
 })
 
+/** Whether the branch was once where its upstream is, and was rewritten since. */
+const isReplaced = Effect.fnUntraced(function* (root: string, { branch, upstream }: Status) {
+  if (!upstream || upstream.ahead === 0 || upstream.behind === 0) return false
+  const { stdout: tip } = yield* tryGit(['rev-parse', '--verify', '--quiet', '@{upstream}'], { cwd: root })
+  const past = yield* tryGit(['log', '--walk-reflogs', '--format=%H', `refs/heads/${branch}`, '--'], { cwd: root })
+  return past.stdout.split('\n').includes(tip.trim())
+})
+
 const readOnce = Effect.fnUntraced(function* (
   folder: string,
   base: string | null,
@@ -258,6 +266,7 @@ const readOnce = Effect.fnUntraced(function* (
   const [status, compared] = yield* Effect.all([readStatus(root), findBase(root, base)], { concurrency: 'unbounded' })
   const { branch, commit, conflicted, untracked, upstream } = status
   const stopped = yield* readStopped(root, status)
+  const replaced = yield* isReplaced(root, status)
 
   const conflicts = new Set(conflicted)
   const group = Effect.fnUntraced(function* (comparison: Comparison) {
@@ -306,7 +315,8 @@ const readOnce = Effect.fnUntraced(function* (
   const [head = '', ...message] = said.split('\n')
   return {
     changes: {
-      ...{ _tag: 'Repository', branch, commit, message: message.join('\n').trim(), upstream, stopped, prefix },
+      ...{ _tag: 'Repository', branch, commit, message: message.join('\n').trim(), stopped, prefix },
+      upstream: upstream && { ...upstream, replaced },
       unpushed,
       conflicts: conflicted,
       base: compared?.distance ?? null,

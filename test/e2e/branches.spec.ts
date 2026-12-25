@@ -180,6 +180,59 @@ test('squash, reset, revert and force push', async ({ hearthside }) => {
   expect(hearthside.git('ls-remote', 'origin', 'basket')).toContain(last)
 })
 
+test('a branch that went on here and on the server', async ({ hearthside }) => {
+  withRemote(hearthside)
+  const theirs = hearthside.home.concat('/theirs')
+  execFileSync('git', ['clone', '-q', join(hearthside.home, 'acme', 'shop.git'), theirs])
+  const push = (name: string) => {
+    const git = (...args: ReadonlyArray<string>) =>
+      execFileSync('git', ['-c', 'user.name=C', '-c', 'user.email=c@e', ...args], { cwd: theirs, stdio: 'ignore' })
+    git('fetch', '-q')
+    git('checkout', '-qB', name, `origin/${name}`)
+    git('commit', '-q', '--allow-empty', '-m', `Theirs on ${name}`)
+    git('push', '-q', 'origin', name)
+    hearthside.git('fetch', '-q')
+  }
+  const panel = changes(hearthside)
+  const update = panel.getByRole('button', { name: 'Update', exact: true })
+  const force = panel.getByRole('button', { name: 'Force push…' })
+  const subjects = (count: number) => hearthside.git('log', `-${count}`, '--format=%s')
+  await hearthside.panel('Changes')
+
+  commit(hearthside, 'Mine on main', { 'a.ts': 'one\n' })
+  push('main')
+  await expect(panel).toContainText('Diverged from origin/main')
+  await expect(force).toHaveCount(0)
+  await panel.getByText('Rebase', { exact: true }).click()
+  await expect(panel.getByRole('radio', { name: 'Rebase' })).toBeChecked()
+  await update.click()
+  await expect(panel.getByRole('img', { name: '1 ahead, 0 behind origin/main' })).toBeVisible()
+  expect(subjects(2)).toBe('Mine on main\nTheirs on main')
+  await expect(update).toHaveCount(0)
+
+  hearthside.git('checkout', '-qb', 'basket')
+  hearthside.git('push', '-qu', 'origin', 'basket')
+  commit(hearthside, 'Mine', { 'b.ts': 'one\n' })
+  push('basket')
+  // Behind both: first what is new in the branch itself.
+  push('main')
+  await expect(panel).toContainText('Diverged from origin/basket')
+  await expect(update).toHaveCount(1)
+  await expect(force).toBeVisible()
+  await update.click()
+  // Now for what is new in main, which would change what is pushed.
+  await expect(panel).toContainText('Rebases pushed commits')
+  await expect(panel).not.toContainText('Diverged')
+  expect(subjects(2)).toBe('Mine\nTheirs on basket')
+
+  // An update would bring back what was amended.
+  hearthside.git('push', '-q', 'origin', 'basket')
+  hearthside.git('commit', '-q', '--amend', '-m', 'Mine, better')
+  await expect(force).toBeVisible()
+  await expect(panel).toContainText('Rebases pushed commits')
+  await expect(update).toHaveCount(1)
+})
+
 test('cherry-pick a commit of another branch, into a conflict', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.git('checkout', '-qb', 'other')

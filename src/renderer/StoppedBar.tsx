@@ -3,6 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import type { Repository, Stopped } from '../shared/rpc/git.ts'
 import { preferencesAtom } from './backend.ts'
+import { partingOf } from './branches.ts'
 import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
 import { askToSolve, OPERATIONS, sentenceOf, shownConflictAtom } from './conflicts.ts'
@@ -140,36 +141,29 @@ const WAYS = [
   { id: 'merge', name: 'Merge' },
   { id: 'rebase', name: 'Rebase' },
 ]
-/** Brings what is new in the base into the branch, in the way the user had it last in this project. */
-export const UpdateBar = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
-  const { base, branch, stopped, upstream } = repository
-  const { busy, run } = useSlowAction(place)
+/** The way the user had it last in this project. */
+const useWay = ({ projectId }: Place) => {
   const preferences = useAtomValue(preferencesAtom)
+  const rebasing = AsyncResult.isSuccess(preferences) ? preferences.value.updating.rebase : null
+  return { how: rebasing?.includes(projectId) ? 'rebase' : 'merge', rebasing } as const
+}
+
+/** Brings what is new in a branch into the one here. */
+export const UpdateFrom = ({ place, from }: { readonly place: Place; readonly from: string }) => {
+  const { busy, run } = useSlowAction(place)
+  const { how, rebasing } = useWay(place)
   const call = useCall()
   const { projectId } = place
-  const isBehind =
-    base !== null && base.behind > 0 && stopped === null && branch !== null && upstream?.from !== base.from
-  const rebasing = AsyncResult.isSuccess(preferences) ? preferences.value.updating.rebase : []
-  const how = rebasing.includes(projectId) ? 'rebase' : 'merge'
-  const update = () => base && run({ _tag: 'Update', base: base.from, how })
-  useAppCommands(isBehind && !busy ? [{ id: 'git-Update', title: `Update from ${base.from}`, run: update }] : [])
-  if (!isBehind) return null
-  // Those would get other hashes, so that pushing again needs force.
-  const rewrites = how === 'rebase' && upstream !== null && base.ahead > upstream.ahead
-  const others = rebasing.filter((id) => id !== projectId)
+  const update = () => run({ _tag: 'Update', base: from, how })
+  useAppCommands(busy ? [] : [{ id: 'git-Update', title: `Update from ${from}`, run: update }])
+  const others = rebasing?.filter((id) => id !== projectId) ?? []
   return (
-    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3 text-xs text-muted">
-      <span
-        className={`min-w-0 flex-1 truncate ${rewrites ? 'text-warn' : ''}`}
-        title={`${base.behind} behind ${base.from}${rewrites ? '. Pushing after this needs force' : ''}`}
-      >
-        {rewrites ? 'Rebases pushed commits' : `${base.behind.toLocaleString('en')} behind ${base.from}`}
-      </span>
+    <>
       <Segments
         label="How to update"
         options={WAYS}
         value={how}
-        disabled={busy || !AsyncResult.isSuccess(preferences)}
+        disabled={busy || rebasing === null}
         onChange={(id) =>
           void call((client) =>
             client('SetPreferences', {
@@ -181,6 +175,28 @@ export const UpdateBar = ({ place, repository }: { readonly place: Place; readon
       <button type="button" disabled={busy} className={`${BUTTON} text-text`} onClick={update}>
         Update
       </button>
+    </>
+  )
+}
+
+/** For a branch that is behind its base. First it has to agree with its own copy on the server. */
+export const UpdateBar = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
+  const { base, branch, stopped, upstream } = repository
+  const { how } = useWay(place)
+  const isBehind =
+    base !== null && base.behind > 0 && stopped === null && branch !== null && upstream?.from !== base.from
+  if (!isBehind || partingOf(repository)?.update) return null
+  // Those would get other hashes, so that pushing again needs force.
+  const rewrites = how === 'rebase' && upstream !== null && base.ahead > upstream.ahead
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3 text-xs text-muted">
+      <span
+        className={`min-w-0 flex-1 truncate ${rewrites ? 'text-warn' : ''}`}
+        title={`${base.behind} behind ${base.from}${rewrites ? '. Pushing after this needs force' : ''}`}
+      >
+        {rewrites ? 'Rebases pushed commits' : `${base.behind.toLocaleString('en')} behind ${base.from}`}
+      </span>
+      <UpdateFrom place={place} from={base.from} />
     </div>
   )
 }

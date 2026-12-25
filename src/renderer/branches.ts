@@ -15,6 +15,18 @@ export const branchesAtom = Atom.family((place: Place) =>
     return Backend.use((client) => client('ListBranches', { place }))
   }),
 )
+/**
+ * What can bring together a branch and its copy on the server that both went on, or null. An update would bring back
+ * what was replaced here, and main is never forced.
+ */
+export const partingOf = ({ base, branch, stopped, upstream }: Repository) => {
+  if (upstream === null || upstream.ahead === 0 || upstream.behind === 0 || stopped) return null
+  const isOwn = upstream.from.replace(/^[^/]+\//, '') === branch
+  const isBase = upstream.from === base?.from
+  const parting = { from: upstream.from, update: isOwn ? !upstream.replaced : isBase, force: isOwn && !isBase }
+  return parting.update || parting.force ? parting : null
+}
+
 /** What pushing and committing change. */
 type Position = Pick<Repository, 'commit' | 'upstream'>
 interface At {

@@ -503,6 +503,29 @@ describe('git actions', () => {
       assert.strictEqual(git('rev-list', '--count', '--merges', 'HEAD'), '1')
     }))
 
+  test('tells a branch that was rewritten here from one that others went on with', ({ folder, git, read }) =>
+    Effect.gen(function* () {
+      const server = join(folder, 'server.git')
+      execFileSync('git', ['init', '-q', '--bare', '-b', 'main', server])
+      git('remote', 'add', 'origin', server)
+      const commit = (message: string) => git('commit', '-q', '--allow-empty', '-m', message)
+      git('checkout', '-qb', 'feature')
+      commit('First')
+      git('push', '-qu', 'origin', 'feature')
+      const parted = { from: 'origin/feature', ahead: 1, behind: 1 }
+      git('commit', '-q', '--amend', '--allow-empty', '-m', 'Better')
+      assert.deepStrictEqual((yield* read()).upstream, { ...parted, replaced: true })
+      git('push', '-qf')
+      const theirs = git('commit-tree', '-p', 'feature', '-m', 'Theirs', 'feature^{tree}').trim()
+      git('push', '-q', 'origin', `${theirs}:feature`)
+      assert.deepStrictEqual((yield* read()).upstream, { ...parted, ahead: 0, replaced: false })
+      commit('Mine')
+      assert.deepStrictEqual((yield* read()).upstream, { ...parted, replaced: false })
+      // Amending what nobody has yet changes nothing about that.
+      git('commit', '-q', '--amend', '--allow-empty', '-m', 'Mine too')
+      assert.deepStrictEqual((yield* read()).upstream, { ...parted, replaced: false })
+    }))
+
   test('push a branch to its own name, pull and fetch', ({ folder, git, read, refusal, run, write }) =>
     Effect.gen(function* () {
       assert.include(yield* refusal({ _tag: 'Push' }), 'no remote')
@@ -511,7 +534,7 @@ describe('git actions', () => {
       execFileSync('git', ['init', '-q', '--bare', '-b', 'main', server])
       git('remote', 'add', 'origin', server)
       yield* run({ _tag: 'Push' })
-      assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/main', ahead: 0, behind: 0 })
+      assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/main', ahead: 0, behind: 0, replaced: false })
       // Follows `origin/main`, as every branch that is made from it.
       git('checkout', '-qb', 'feature', 'origin/main')
       git('commit', '-q', '--allow-empty', '-m', 'Second')
@@ -519,7 +542,7 @@ describe('git actions', () => {
       // Nor does it matter that main went on meanwhile.
       const aside = git('commit-tree', '-p', 'main', '-m', 'Aside', 'main^{tree}').trim()
       git('push', '-q', 'origin', `${aside}:main`)
-      assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/main', ahead: 1, behind: 1 })
+      assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/main', ahead: 1, behind: 1, replaced: false })
       assert.strictEqual((yield* read()).unpushed, 1)
       yield* run({ _tag: 'Push' })
       assert.strictEqual((yield* read()).unpushed, 0)
@@ -532,7 +555,7 @@ describe('git actions', () => {
       theirs('commit', '-q', '--allow-empty', '-m', 'Third')
       theirs('push', '-q')
       yield* run({ _tag: 'Fetch' })
-      assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/feature', ahead: 0, behind: 1 })
+      assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/feature', ahead: 0, behind: 1, replaced: false })
       yield* run({ _tag: 'Pull' })
       assert.strictEqual((yield* read()).upstream?.behind, 0)
       // One that was made from another branch follows that, but git only pushes there when told to.
@@ -544,7 +567,7 @@ describe('git actions', () => {
       assert.isNull((yield* read()).unpushed)
       git('config', '--unset', 'push.default')
       yield* run({ _tag: 'Push' })
-      assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/stacked', ahead: 0, behind: 0 })
+      assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/stacked', ahead: 0, behind: 0, replaced: false })
       assert.strictEqual(git('rev-parse', 'origin/feature').trim(), aside)
       git('checkout', '-q', 'feature')
       git('push', '-q', '--force')

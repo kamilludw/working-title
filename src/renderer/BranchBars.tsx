@@ -3,11 +3,12 @@ import { Effect } from 'effect'
 import type { Place } from '../shared/domain.ts'
 import type { Replaced } from '../shared/rpc/branches.ts'
 import type { Repository } from '../shared/rpc/git.ts'
-import { blockedAtom, useUndisturbed, useUndo } from './branches.ts'
+import { blockedAtom, partingOf, useUndisturbed, useUndo } from './branches.ts'
 import { useCall } from './call.ts'
 import { useAppCommands } from './commands.ts'
 import { placeInAtom } from './files/state.ts'
 import { IconButton } from './Icon.tsx'
+import { UpdateFrom } from './StoppedBar.tsx'
 import { useSlowAction } from './useGit.ts'
 
 const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 text-xs text-text hover:bg-panel disabled:opacity-40'
@@ -83,14 +84,11 @@ export const UndoBar = ({ place, repository }: { readonly place: Place; readonly
   )
 }
 
-/** For a branch that was rewritten since it was pushed: replaces the one on the server, after showing what goes. */
+/** For a branch whose copy on the server went on by itself: brings that in, or replaces it after showing what goes. */
 export const DivergedBar = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
-  const { base, branch, stopped, upstream } = repository
+  const parting = partingOf(repository)
   const { busy, run } = useSlowAction(place)
   const call = useCall()
-  const isOwn = branch !== null && upstream !== null && upstream.from.replace(/^[^/]+\//, '') === branch
-  // The backend knows better which one is the main branch, and refuses it.
-  const isApart = isOwn && upstream.ahead > 0 && upstream.behind > 0 && upstream.from !== base?.from && !stopped
   const push = async () => {
     const found: Array<Replaced> = []
     const isRead = await call((client) =>
@@ -103,16 +101,20 @@ export const DivergedBar = ({ place, repository }: { readonly place: Place; read
     if (await window.bridge.confirmGit({ _tag: 'ForcePush', from, commits: subjects, unlisted }))
       run({ _tag: 'ForcePush', branch, tip, seen })
   }
-  useAppCommands(isApart && !busy ? [{ id: 'git-ForcePush', run: () => void push() }] : [])
-  if (!isApart) return null
+  useAppCommands(parting?.force && !busy ? [{ id: 'git-ForcePush', run: () => void push() }] : [])
+  if (parting === null) return null
   return (
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3 text-xs text-muted">
-      <span className="min-w-0 flex-1 truncate" title={`${upstream.behind} only on ${upstream.from}`}>
-        Diverged from {upstream.from}
+      <span className="min-w-0 flex-1 truncate" title={`${repository.upstream?.behind} only on ${parting.from}`}>
+        Diverged from {parting.from}
       </span>
-      <button type="button" disabled={busy} className={BUTTON} onClick={() => void push()}>
-        Force push…
-      </button>
+      {parting.update && <UpdateFrom place={place} from={parting.from} />}
+      {/* The backend knows better which one is the main branch, and refuses it. */}
+      {parting.force && (
+        <button type="button" disabled={busy} className={BUTTON} onClick={() => void push()}>
+          Force push…
+        </button>
+      )}
     </div>
   )
 }
