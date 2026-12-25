@@ -35,7 +35,7 @@ const NPM = new Set(
 )
 /** What git does that no argument turns into something else. Not `branch` or `tag`, say, which delete too. */
 const GIT = new Set(
-  'add blame cat-file cherry-pick commit describe diff fetch grep log ls-files ls-tree merge-base mv pull rev-list rev-parse revert shortlog show status'.split(
+  'add blame cat-file cherry-pick commit describe diff fetch grep log ls-files ls-tree merge-base pull rev-list rev-parse revert shortlog show status'.split(
     ' ',
   ),
 )

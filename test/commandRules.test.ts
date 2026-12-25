@@ -175,6 +175,10 @@ describe('missingRules', () => {
       ['npx cross-env CI=1 rm -rf /work', 'npx cross-env'],
       ['docker exec web rm -rf /data', 'docker exec web'],
       ['docker compose exec db dropdb prod', 'docker compose exec'],
+      // It can make a file a hook, also through a link that came with a commit.
+      ['git mv a .git/hooks/pre-commit', 'git mv'],
+      ['git mv a link/pre-commit', 'git mv'],
+      ['git mv a b', 'git mv'],
     ] as const)
       expect(missing(line, rule), line).toBeNull()
   })
@@ -210,7 +214,6 @@ describe('missingRules', () => {
       ['git fetch . +old:main', 'git fetch'],
       ['git fetch -qf origin main', 'git fetch'],
       ['git fetch --fo origin main', 'git fetch'],
-      ['git mv --f a b', 'git mv'],
       ['git pull https://evil.example/x', 'git pull'],
       ['git fetch --depth 5 evil:repo', 'git fetch'],
       ['git pull ../evil', 'git pull'],
@@ -422,6 +425,8 @@ describe('missingRules', () => {
       ['git fetch --all --prune', 'git fetch'],
       ['git fetch -pq --jobs=4 origin main feature/x --depth 5', 'git fetch'],
       ['git pull', 'git pull'],
+      ['git add -A', 'git add'],
+      ['git status --short', 'git status'],
       ['git diff --function-context --format=x', 'git diff'],
       ['go build -ldflags "-X main.version=1" ./...', 'go build'],
       ['bun test --bail src', 'bun test'],
