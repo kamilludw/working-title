@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -22,6 +23,7 @@ import { listFiles, listFolder } from '../src/backend/files/list.ts'
 import { isInside, toChange, toRead } from '../src/backend/files/paths.ts'
 import { parseMatch, search } from '../src/backend/files/search.ts'
 import { Watcher } from '../src/backend/files/Watcher.ts'
+import { recase } from '../src/backend/git/recase.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
@@ -50,6 +52,18 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }))
 
 const tools = Exec.layer.pipe(Layer.provideMerge(Layer.sync(LoginEnv, () => Effect.succeed(process.env as Env))))
+/** With handlers for `root`. */
+const provided = flow(
+  Effect.scoped,
+  Effect.provide(Watcher.layer),
+  Effect.provide(Watch.layer),
+  Effect.provide(tools),
+  Effect.provideServiceEffect(
+    Threads,
+    Effect.sync(() => ({ folderOf: () => Effect.succeed(root) }) as unknown as Threads['Service']),
+  ),
+  Effect.provideService(Desktop, { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }),
+)
 const plain = { matchCase: false, wholeWord: false, regex: false }
 const refused = (work: Promise<unknown>, pattern: RegExp) =>
   work.then(
@@ -157,6 +171,79 @@ describe('changing files', () => {
     await move(root, 'B.ts', 'lib/c.ts')
     assert.strictEqual(read('lib/c.ts'), 'b')
   })
+})
+
+describe('renaming only the capitals', () => {
+  const rename = (path: string, to: string) =>
+    Effect.gen(function* () {
+      const recased = yield* Effect.promise(() => move(root, path, to))
+      assert.isNotNull(recased)
+      if (recased) yield* recase(recased.from, recased.to)
+    }).pipe(Effect.provide(tools))
+  const said = (...args: ReadonlyArray<string>) => String(git('-c', 'core.quotePath=false', ...args)).trimEnd()
+
+  it.live('reaches git, with what is staged as it was', () =>
+    Effect.gen(function* () {
+      git('init', '-q')
+      write('app/src/dir/a.ts', 'a')
+      write('app/src/dir/[b]/b.ts', 'b')
+      write('app/src/directory.ts', '')
+      write('app/price.ts', 'one')
+      commit()
+      write('app/price.ts', 'two')
+      git('add', '-A')
+      write('app/price.ts', 'three')
+      write('app/new.ts', '')
+      yield* rename('app/price.ts', 'app/Price.ts')
+      yield* rename('app/new.ts', 'app/New.ts')
+      yield* rename('app/src/dir', 'app/src/Dir')
+      const all = ['app/Price.ts', 'app/src/Dir/[b]/b.ts', 'app/src/Dir/a.ts', 'app/src/directory.ts']
+      assert.deepStrictEqual(said('ls-files').split('\n'), all)
+      assert.strictEqual(said('show', ':app/Price.ts'), 'two')
+      assert.strictEqual(read('app/Price.ts'), 'three')
+      assert.strictEqual(said('diff', '--name-only'), 'app/Price.ts')
+      assert.include(said('status', '--short'), '?? app/New.ts')
+
+      yield* rename('app/Price.ts', 'app/price.ts')
+      yield* rename('app/src/Dir', 'app/src/dir')
+      assert.strictEqual(said('status', '--short'), 'MM app/price.ts\n?? app/New.ts')
+    }),
+  )
+
+  it.live('keeps a conflict, and needs no repo', () =>
+    Effect.gen(function* () {
+      write('x.ts', '')
+      yield* rename('x.ts', 'X.ts')
+      git('init', '-q')
+      write('a.ts', 'one')
+      commit()
+      const oid = said('rev-parse', 'HEAD:a.ts')
+      const stages = (path: string) => [1, 2, 3].map((stage) => `100644 ${oid} ${stage}\t${path}`).join('\n')
+      git('rm', '-q', '--cached', 'a.ts')
+      execFileSync('git', ['update-index', '--index-info'], { cwd: root, input: `${stages('a.ts')}\n` })
+      yield* rename('a.ts', 'A.ts')
+      assert.strictEqual(said('ls-files', '--stage', 'A.ts', 'a.ts'), stages('A.ts'))
+    }),
+  )
+
+  it.live('stands when git can’t be told', () =>
+    Effect.gen(function* () {
+      git('init', '-q')
+      write('a.ts', 'one')
+      commit()
+      write('.git/index.lock', '')
+      // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
+      const { MoveFile } = (yield* filesHandlers) as any
+      const rename = (path: string, to: string): Effect.Effect<string | null> =>
+        MoveFile({ place: { projectId: ProjectId.make('p'), threadId: null } satisfies Place, path, to })
+      assert.match((yield* rename('a.ts', 'A.ts')) ?? '', /^Renamed, but git still has the old name: .*index\.lock/)
+      assert.deepStrictEqual(readdirSync(root), ['.git', 'A.ts'])
+      rmSync(join(root, '.git/index.lock'))
+      yield* rename('A.ts', 'a.ts')
+      assert.isNull(yield* rename('a.ts', 'A.ts'))
+      assert.strictEqual(said('ls-files'), 'A.ts')
+    }).pipe(provided),
+  )
 })
 
 describe('listing', () => {
@@ -335,17 +422,6 @@ describe('search in one folder', () => {
 })
 
 describe('watching', () => {
-  const provided = flow(
-    Effect.scoped,
-    Effect.provide(Watcher.layer),
-    Effect.provide(Watch.layer),
-    Effect.provide(tools),
-    Effect.provideServiceEffect(
-      Threads,
-      Effect.sync(() => ({ folderOf: () => Effect.succeed(root) }) as unknown as Threads['Service']),
-    ),
-    Effect.provideService(Desktop, { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }),
-  )
   it.live('tells what a file and a folder have become', () =>
     Effect.gen(function* () {
       write('src/a.ts', 'one')

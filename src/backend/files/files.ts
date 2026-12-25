@@ -14,6 +14,7 @@ import {
 import { Desktop } from '../Desktop.ts'
 import type { Exec } from '../Exec.ts'
 import { unhurried } from '../git/handlers.ts'
+import { recase } from '../git/recase.ts'
 import type { LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
@@ -113,6 +114,8 @@ export const create = async (root: string, path: string, kind: FileKind) => {
   else await writeFile(target, '', { flag: 'wx' })
 }
 
+const isSameBut = (a: string, b: string) => a !== b && a.normalize().toLowerCase() === b.normalize().toLowerCase()
+/** Gives the real paths before and after when only capitals changed, on a disk that ignores them. */
 export const move = async (root: string, path: string, to: string) => {
   const [from, target] = [await toChange(root, path), await toChange(root, to)]
   const [old, there] = [await lstat(from), await lstat(target).catch(() => null)]
@@ -120,6 +123,7 @@ export const move = async (root: string, path: string, to: string) => {
   if (there && there.ino !== old.ino) throw new Rejected({ message: `${to} is there already.` })
   await mkdir(dirname(target), { recursive: true })
   await rename(from, target)
+  return there && isSameBut(from, target) ? { from, to: target } : null
 }
 
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
@@ -176,7 +180,15 @@ export const filesHandlers = Effect.gen(function* () {
     SaveFile: ({ path, place, text, version }) =>
       inFolder(place, (root) => io(path, () => saveText(root, path, text, version))),
     CreateFile: ({ kind, path, place }) => inFolder(place, (root) => io(path, () => create(root, path, kind))),
-    MoveFile: ({ path, place, to }) => inFolder(place, (root) => io(path, () => move(root, path, to))),
+    MoveFile: ({ path, place, to }) =>
+      Effect.gen(function* () {
+        const recased = yield* inFolder(place, (root) => io(path, () => move(root, path, to)))
+        if (!recased) return null
+        return yield* recase(recased.from, recased.to).pipe(
+          Effect.as(null),
+          Effect.catch(({ message }) => Effect.succeed(`Renamed, but git still has the old name: ${message}`)),
+        )
+      }).pipe(Effect.provideContext(context)),
     TrashFile: ({ path, place }) =>
       inFolder(place, (root) =>
         Effect.flatMap(

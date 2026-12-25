@@ -128,7 +128,12 @@ export const FilesRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('CreateFile', { payload: { ...at, kind: FileKind }, error: Rejected }),
-  Rpc.make('MoveFile', { payload: { ...at, to: Schema.String }, error: Rejected }),
+  /** Gives what the user has to know although it moved. */
+  Rpc.make('MoveFile', {
+    payload: { ...at, to: Schema.String },
+    success: Schema.NullOr(Schema.String),
+    error: Rejected,
+  }),
   /** Files and folders. They can be put back from the Trash. */
   Rpc.make('TrashFile', { payload: at, error: Rejected }),
   Rpc.make('RevealFile', { payload: at, error: Rejected }),

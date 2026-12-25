@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 import { useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { Edits } from '../../shared/rpc/language.ts'
-import { useCall } from '../call.ts'
+import { errorAtom, useCall } from '../call.ts'
 import { expandedAtom, folderAtom } from '../files/state.ts'
 import { movedPath, nameOf } from '../files/tabs.ts'
 import type { Buffers } from '../files/useBuffers.ts'
@@ -18,7 +18,12 @@ export const useMove = (place: Place, buffers: Buffers) => {
   return async (path: string, to: string) => {
     const folder = registry.get(folderAtom(place))
     const move = async (from: string, to: string) => {
-      if (!(await call((client) => client('MoveFile', { place, path: from, to })))) return false
+      const hasMoved = await call((client) =>
+        Effect.tap(client('MoveFile', { place, path: from, to }), (note) =>
+          Effect.sync(() => note !== null && registry.set(errorAtom, note)),
+        ),
+      )
+      if (!hasMoved) return false
       buffers.moved(from, to)
       registry.update(expandedAtom(folder), (expanded) => expanded.map((other) => movedPath(other, from, to)))
       return true
