@@ -3,7 +3,7 @@ import { CLEARED, itemsAfter, joinedIn, restoredText, wasCleared } from '../shar
 import type { ThreadRow } from './Store.ts'
 
 /** Not what came once the last message that it got was done with: other messages, and files that the user put back. */
-const lastKnown = (items: ReadonlyArray<Item>) => {
+export const lastKnown = (items: ReadonlyArray<Item>) => {
   const got = items.findLastIndex(({ content, status }) => content._tag === 'UserMessage' && status === 'completed')
   const next = items.findIndex(
     ({ content }, at) => at > got && (content._tag === 'UserMessage' || content._tag === 'FilesRestored'),

@@ -87,7 +87,7 @@ import {
   restoreCheckpoint,
   saveCheckpoint,
 } from './git/checkpoints.ts'
-import { BACK_IN_PROJECT, cutAt, FILES_AS_NOW, missedBefore, takeUp, WORKS_IN } from './handOver.ts'
+import { BACK_IN_PROJECT, cutAt, FILES_AS_NOW, lastKnown, missedBefore, takeUp, WORKS_IN } from './handOver.ts'
 import { Images } from './Images.ts'
 import { legible } from './legible.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
@@ -1389,7 +1389,9 @@ export class Threads extends Context.Service<
           const all = yield* accounts.all
           const earlier = before === null ? copyOf?.account : ownerOf(before)
           const from = all.find(({ id }) => id === earlier)
-          const joined = { from: from?.provider ?? null, to: account.provider, since: isBack ? upTo : null }
+          // A copied conversation has all that was copied.
+          const known = upTo ?? lastKnown(thread.transcript.items)
+          const joined = { from: from?.provider ?? null, to: account.provider, since: goesOn ? known : null }
           const unknown = isBack ? Transcript.itemsAfter(thread.transcript.items, upTo) : thread.transcript.items
           const shown =
             goesOn && !isBack
@@ -1414,7 +1416,7 @@ export class Threads extends Context.Service<
             if (left > 0) yield* addItem(thread, { _tag: 'Notice', text: `It doesn’t get ${left} of the images.` })
           }
           // The chat says that another one came, but that has done nothing.
-          else if (isBack && ![null, account.provider].includes(Transcript.latestAgent(unknown)))
+          else if (goesOn && ![null, account.provider].includes(Transcript.latestAgent(unknown)))
             yield* addItem(thread, { _tag: 'Notice', text: `${label} goes on.`, joined })
           const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
           // Undo is not worth holding up the message for.

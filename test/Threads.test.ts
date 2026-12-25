@@ -3023,6 +3023,27 @@ describe('Accounts', () => {
     }),
   )
 
+  it.live('says that the agent goes on with its copy when another one was to take over', () =>
+    Effect.gen(function* () {
+      const all = yield* copied()
+      const { app, calls, id, say, texts } = all
+      yield* app.threads.configureThread(id, CLAUDE, UNSET)
+      yield* lose(all, 'first')
+      yield* app.threads.configureThread(id, CODEX, UNSET)
+      yield* say('second')
+      assert.include(calls, 'start copied')
+      assert.deepStrictEqual((yield* texts).slice(-3), ['second', 'Codex goes on.', 're: second'])
+      const { items } = yield* snapshot(app.threads, id)
+      const notice = items.findLast(({ content }) => content._tag === 'Notice')?.content
+      // All that was copied is its own.
+      const known = items.find(({ content }) => content._tag === 'AgentMessage')?.id ?? null
+      assert.deepStrictEqual(notice && Transcript.joinedIn(notice), { from: 'codex', to: 'codex', since: known })
+      yield* app.threads.configureThread(id, CLAUDE, UNSET)
+      yield* say('third')
+      assert.include(calls.at(-1), 'Codex: re: second')
+    }),
+  )
+
   it.live('only copies what the conversation had, as the first message of a turn', () =>
     Effect.gen(function* () {
       const { app, did, emit, from, fork } = yield* copied()
