@@ -21,10 +21,11 @@ export const FOLLOW_UP: Tool = {
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 }
 
-const moment = new Intl.DateTimeFormat('en-GB', {
-  ...{ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' },
-  ...{ hour: '2-digit', minute: '2-digit' },
-})
+const moment = (at: number) =>
+  new Date(at).toLocaleString('en-GB', {
+    ...{ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' },
+    ...{ hour: '2-digit', minute: '2-digit' },
+  })
 const localTime = (at: number) => {
   const date = new Date(at)
   return new Date(at - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
@@ -75,10 +76,10 @@ export const followUpTool = Layer.effectDiscard(
       const isLowered = (yield* threads.findThread(threadId)).permission === 'full'
       const reasons = [
         ...(isLowered ? ['Runs with Edit files, not Full access.'] : []),
-        ...(other ? [`Replaces the one of ${moment.format(other.at)}: ${other.text}`] : []),
+        ...(other ? [`Replaces the one of ${moment(other.at)}: ${other.text}`] : []),
       ]
       const answer = yield* threads.askUser(threadId, {
-        title: `Follow up ${moment.format(time)} (in ${distance(time - now)})?`,
+        title: `Follow up ${moment(time)} (in ${distance(time - now)})?`,
         detail: text,
         reason: reasons.join('\n') || null,
       })

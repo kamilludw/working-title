@@ -16,8 +16,10 @@ import { type ThreadId, UNSET } from '../shared/domain.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import { nextRun, Schedule, ScheduleId, When } from '../shared/schedule.ts'
+import { dayOf } from '../shared/usage.ts'
 import { makeSteady } from './steady.ts'
 import { Threads } from './Threads.ts'
+import { refreshTimeZone } from './timeZone.ts'
 
 const Row = Schema.Struct({
   ...Schedule.fields,
@@ -27,7 +29,7 @@ const Row = Schema.Struct({
 const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
 const encode = Schema.encodeEffect(Row)
 
-const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+const day = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
 /** One that was missed for longer, say over a holiday, is skipped: its moment has passed. */
 const LATE = 12 * 3_600_000
@@ -66,7 +68,7 @@ export class Schedules extends Context.Service<
       const start = Effect.fnUntraced(function* (schedule: Schedule, byItself: boolean) {
         const { account, id } = yield* threads.createThread(schedule.projectId)
         yield* Effect.gen(function* () {
-          yield* threads.renameThread(id, `${schedule.name} · ${day.format(yield* Clock.currentTimeMillis)}`)
+          yield* threads.renameThread(id, `${schedule.name} · ${day(yield* Clock.currentTimeMillis)}`)
           // Otherwise it has copied the model of the newest chat, as every new one does.
           if (account !== schedule.account) yield* threads.configureThread(id, schedule.account, UNSET)
           yield* threads.setPermission(id, schedule.permission)
@@ -83,19 +85,26 @@ export class Schedules extends Context.Service<
         // A quit in between would lose it. This way the chat is there, and says that it was cut off.
       }, Effect.uninterruptible)
 
+      /** The day each last ran for: on a journey west, its time comes twice on one day. */
+      const ran = new Map<ScheduleId, string>()
+
       const runOne = Effect.fnUntraced(function* (schedule: Schedule, now: number) {
         // First, so that one that can't start doesn't try again every time.
         yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly' })
         const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
-        if (recent !== null && recent <= now)
-          yield* start(schedule, true).pipe(
-            Effect.catchCause((cause) => Effect.logError('a schedule could not start', cause)),
-          )
+        if (recent === null || recent > now) return
+        const date = dayOf(new Date(recent))
+        if (date <= (ran.get(schedule.id) ?? '')) return
+        ran.set(schedule.id, date)
+        yield* start(schedule, true).pipe(
+          Effect.catchCause((cause) => Effect.logError('a schedule could not start', cause)),
+        )
       }, Effect.uninterruptible)
 
       const isSteady = makeSteady()
       const runDue = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
+        refreshTimeZone()
         if (!isSteady(now)) return
         // Those of a deleted project are gone.
         yield* reload
@@ -117,6 +126,8 @@ export class Schedules extends Context.Service<
           if (schedule.on && nextRun(schedule.when, since) === null)
             return yield* new Rejected({ message: 'That time has passed. Choose a later one.' })
           yield* write({ ...schedule, name, id: id ?? ScheduleId.make(randomUUID()), since })
+          // It may be for later today.
+          if (id) ran.delete(id)
         }),
         remove: (id) => sql`DELETE FROM schedules WHERE id = ${id}`.pipe(Effect.orDie, Effect.andThen(reload)),
         run: Effect.fn('Schedules.run')(function* (id) {

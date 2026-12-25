@@ -21,7 +21,7 @@ import { Threads } from './Threads.ts'
 /** `byAgent`: the text is an agent's, which the user agreed to. */
 const Row = Schema.Struct({ ...FollowUp.fields, byAgent: Schema.BooleanFromBit })
 const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
-const moment = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 /** Later than this its moment has passed, and an agent that starts by itself would be a surprise. */
 const LATE = 12 * 3_600_000
@@ -109,7 +109,7 @@ export class FollowUps extends Context.Service<
         // Nobody looks in the archive.
         if ((yield* threads.findThread(threadId)).archived) yield* threads.archive(threadId, false)
         if (isLate) {
-          const why = `This follow-up was not sent, as it was due more than 12 hours ago, at ${moment.format(at)}.`
+          const why = `This follow-up was not sent, as it was due more than 12 hours ago, at ${moment(at)}.`
           return yield* threads.tell(threadId, `${why}\n\n${text}`)
         }
         yield* send(followUp).pipe(

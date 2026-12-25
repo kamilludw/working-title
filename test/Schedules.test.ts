@@ -223,6 +223,42 @@ describe('Schedules', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('go by the time zone the Mac is in, but once a day', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      const { TZ } = process.env
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (TZ === undefined) delete process.env.TZ
+          else process.env.TZ = TZ
+        }),
+      )
+      process.env.TZ = 'Europe/London'
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const { id: projectId } = yield* (yield* Threads).addProject(dir)
+        const when = { _tag: 'Weekly', days: [0, 1, 2, 3, 4, 5, 6], time: '23:30' } as const
+        const account = AccountId.make('codex')
+        const look = { projectId, name: 'Look', message: 'look', account, permission: 'ask', on: true } as const
+        yield* (yield* Schedules).save({ id: null, ...look, when })
+        yield* TestClock.adjust('16 hours')
+        yield* untilCount(1)
+        process.env.TZ = 'America/New_York'
+        // Half past eleven again, on the same day.
+        yield* TestClock.setTime(at('2026-12-24T12:00'))
+        assert.lengthOf((yield* titles) ?? [], 1)
+        yield* TestClock.setTime(at('2026-12-24T23:29'))
+        assert.lengthOf((yield* titles) ?? [], 1)
+        yield* TestClock.adjust('2 minutes')
+        yield* untilCount(2)
+        assert.match((yield* titles)?.[0] ?? '', /24/)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('say in the chat why it could not start, unless the user is there to be told', () =>
     Effect.gen(function* () {
       const dir = yield* Effect.acquireRelease(
