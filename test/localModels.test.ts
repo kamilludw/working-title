@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -91,6 +91,8 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
         )
         const home = join(dir, 'local')
         mkdirSync(home)
+        // Or else it downloads OpenAI's list of plugins now and then, which takes a minute.
+        writeFileSync(join(home, 'config.toml'), '[features]\nplugins = false\n')
         const { seen, url } = yield* runtime(list('small:1', 'big:2'))
         const env = Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin', HOME: dir }))
         yield* Effect.gen(function* () {
