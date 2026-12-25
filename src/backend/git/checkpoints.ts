@@ -36,24 +36,35 @@ const About = Schema.fromJsonString(
 )
 const readAbout = Schema.decodeUnknownEffect(About)
 
-/** The top folder of the repo around `cwd`, or null without one or before its first commit. */
-export const findRoot = Effect.fnUntraced(function* (cwd: string) {
-  const { code, stdout } = yield* tryGit(['rev-parse', '--show-toplevel', 'HEAD'], { cwd })
-  return code === 0 ? (stdout.split('\n')[0] ?? null) : null
+/** The repo around a folder: its top folder, the user's index and the newest commit. */
+interface Place {
+  readonly root: string
+  readonly index: string
+  readonly head: string
+}
+/** Null without a repo or before its first commit. All in one call, as this is done at every message. */
+const placeOf = Effect.fnUntraced(function* (cwd: string) {
+  const args = ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-path', 'index', 'HEAD']
+  const { code, stdout } = yield* tryGit(args, { cwd })
+  const [root = '', index = '', head = ''] = stdout.split('\n')
+  return code === 0 ? ({ root, index, head } satisfies Place) : null
 })
+/** The top folder of that repo. */
+export const findRoot = (cwd: string) => Effect.map(placeOf(cwd), (place) => place?.root ?? null)
 
-/** An index of our own, so that what the user has staged stays as it is. */
-export const ownIndex = (root: string) =>
+/** An index of our own, so that what the user has staged stays as it is. `theirs` is the user's, if known. */
+export const ownIndex = (root: string, theirs?: string) =>
   Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(join(tmpdir(), 'hearthside-index-'))),
       (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
     )
     const index = join(dir, 'index')
-    const theirs = yield* git(['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: root })
+    const args = ['rev-parse', '--path-format=absolute', '--git-path', 'index']
+    const from = theirs ?? (yield* git(args, { cwd: root })).trim()
     // A copy knows which files are unchanged, so that git needn't read them all. It has to look as old as it is: git
     // only doubts files that changed in the same second as the index.
-    yield* Effect.promise(() => cp(theirs.trim(), index, { preserveTimestamps: true }).catch(() => {}))
+    yield* Effect.promise(() => cp(from, index, { preserveTimestamps: true }).catch(() => {}))
     return { GIT_INDEX_FILE: index, ...WHO }
   })
 
@@ -108,42 +119,52 @@ const ignoredSince = Effect.fnUntraced(function* (root: string, commit: string, 
 
 /**
  * Commits everything in the folder, except what git ignores and repos inside, without the user's branch or index noticing.
- * Of what git ignores it takes what is in `since`. The index in `env` stays until the scope closes.
+ * For undo it notes what git ignores, and takes what is in `since` of that. The index in `env` stays until the scope
+ * closes.
  */
-const commitAll = Effect.fnUntraced(function* (root: string, since: string | null = null) {
-  const env = yield* ownIndex(root)
-  const untracked = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }))
+const commitAll = Effect.fnUntraced(function* (
+  { head, index, root }: Place,
+  undo: { readonly since: string | null } | null,
+) {
+  const env = yield* ownIndex(root, index)
+  // Each goes through all folders.
+  const [others, ignored] = yield* Effect.all(
+    [
+      git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }),
+      undo ? listIgnored(root, env) : Effect.succeed([]),
+    ],
+    { concurrency: 2 },
+  )
+  const untracked = paths(others)
   const keepable = yield* Effect.promise(() => Promise.all(untracked.map((path) => isKeepable(join(root, path)))))
   const leftOut = untracked.filter((path, index) => isRepo(path) || !keepable[index])
-  const ignored = yield* listIgnored(root, env)
   yield* git([...QUIET, 'add', '-A', '--sparse', ...allBut(leftOut)], {
     cwd: root,
     env,
     timeout: 20_000,
   })
-  const hidden = since === null ? [] : yield* ignoredSince(root, since, ignored)
+  const hidden = undo?.since ? yield* ignoredSince(root, undo.since, ignored) : []
   if (hidden.length > 0) {
     const args = ['add', '--force', '--sparse', '--pathspec-from-file=-', '--pathspec-file-nul']
     const input = hidden.map((path) => `${path}\0`).join('')
     yield* git([...QUIET, ...args], { cwd: root, env: { ...env, GIT_LITERAL_PATHSPECS: '1' }, input })
   }
   const tree = (yield* git(['write-tree'], { cwd: root, env })).trim()
-  const head = (yield* git(['rev-parse', 'HEAD'], { cwd: root })).trim()
   const input = JSON.stringify({ root, leftOut, ignored } satisfies typeof About.Type)
   const commit = (yield* git([...QUIET, 'commit-tree', tree, '-p', head, '-F', '-'], { cwd: root, env, input })).trim()
   return { commit, env, leftOut }
 })
-const snapshot = (root: string, since: string | null = null) =>
-  commitAll(root, since).pipe(
+const snapshot = (place: Place, since: string | null = null) =>
+  commitAll(place, { since }).pipe(
     Effect.map(({ commit }) => commit),
     Effect.scoped,
   )
 
 /** Remembers how the files were before a message. Does nothing outside git. */
 export const saveCheckpoint = Effect.fn('saveCheckpoint')(function* (cwd: string, thread: ThreadId, message: ItemId) {
-  const root = yield* findRoot(cwd)
-  if (root === null) return
-  yield* git([...QUIET, 'update-ref', refOf(thread, message), yield* snapshot(root)], { cwd: root })
+  const place = yield* placeOf(cwd)
+  if (place === null) return
+  yield* git([...QUIET, 'update-ref', refOf(thread, message), yield* snapshot(place)], { cwd: place.root })
 })
 
 const isWorktree = (root: string) => Effect.promise(async () => (await sharedGitDir(await gitDirOf(root))) !== null)
@@ -261,10 +282,11 @@ export const changedUnseen = Effect.fnUntraced(function* (
  * was written since, not even as it was. It needs the scope to be open.
  */
 export const seeFiles = Effect.fnUntraced(function* (cwd: string) {
-  const root = yield* findRoot(cwd)
-  if (root === null || (yield* overlooks(root))) return null
+  const place = yield* placeOf(cwd)
+  if (place === null || (yield* overlooks(place.root))) return null
+  const { root } = place
   const began = Date.now()
-  const { commit, env, leftOut } = yield* commitAll(root)
+  const { commit, env, leftOut } = yield* commitAll(place, null)
   if (leftOut.length > 0) return null
   const isUntouched = Effect.gen(function* () {
     if (!(yield* knowsAll(root, env))) return false
@@ -323,10 +345,17 @@ const planRestore = Effect.fnUntraced(function* ({ commit, ignored, leftOut, roo
   })
 })
 
+/** The files as they are now, with those of the checkpoint that git ignores by now. */
+const snapshotFor = Effect.fnUntraced(function* ({ commit, root }: Checkpoint) {
+  const place = yield* placeOf(root)
+  if (place === null) return yield* new Rejected({ message: 'This folder is not in a git repository.' })
+  return yield* snapshot(place, commit)
+})
+
 /** What going back to before a message would do to the files. */
 export const previewRestore = Effect.fn('previewRestore')(function* (cwd: string, thread: ThreadId, message: ItemId) {
   const then = yield* find(cwd, thread, message)
-  return yield* planRestore(then, yield* snapshot(then.root, then.commit))
+  return yield* planRestore(then, yield* snapshotFor(then))
 })
 
 /**
@@ -344,7 +373,7 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
   const then = yield* find(cwd, thread, message)
   const { commit, root } = then
   return yield* Effect.gen(function* () {
-    const now = yield* snapshot(root, commit)
+    const now = yield* snapshotFor(then)
     yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
     const changes = yield* planRestore(then, now)
     const env = yield* ownIndex(root)

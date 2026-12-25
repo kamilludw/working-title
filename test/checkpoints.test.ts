@@ -400,6 +400,39 @@ describe('checkpoints', () => {
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
+  it.effect(
+    'take few calls of git, in a subfolder and a worktree too, and only for undo look for what git ignores',
+    () =>
+      Effect.gen(function* () {
+        const { dir, git, write } = yield* repo
+        write('kept.txt', 'two\n')
+        write('secret', 'x')
+        const worktree = join(dir, 'tree')
+        git('worktree', 'add', '-qb', 'other', worktree)
+        const exec = yield* Exec
+        const callsOf = Effect.fnUntraced(function* <A, E, R>(what: Effect.Effect<A, E, R>) {
+          const calls: Array<ReadonlyArray<string>> = []
+          yield* Effect.provideService(what, Exec, {
+            run: (command, args, options) => {
+              calls.push(args)
+              return exec.run(command, args, options)
+            },
+          })
+          return calls
+        })
+        for (const cwd of [dir, join(dir, 'src'), worktree, join(worktree, 'src')]) {
+          assert.lengthOf(yield* callsOf(saveCheckpoint(cwd, thread, first)), 7, cwd)
+          const ref = git('for-each-ref', '--format=%(objectname) %(parent)', 'refs/hearthside').trim()
+          assert.strictEqual(ref.split(' ')[1], git('rev-parse', 'HEAD').trim())
+          const { root, ignored } = JSON.parse(git('log', '-1', '--format=%B', ref.split(' ')[0] ?? ''))
+          assert.strictEqual(root, cwd.startsWith(worktree) ? worktree : dir)
+          assert.deepStrictEqual(ignored, cwd.startsWith(worktree) ? [] : ['secret'])
+        }
+        const seeing = yield* callsOf(Effect.scoped(seeFiles(dir)))
+        assert.isFalse(seeing.some((args) => args.includes('--directory')))
+      }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
   it.effect('do nothing outside git', () =>
     Effect.gen(function* () {
       const dir = yield* Effect.acquireRelease(
