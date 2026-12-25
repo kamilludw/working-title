@@ -8,7 +8,8 @@ import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn, makeVersionsReader } from './diff.ts'
 import { git, Hookless, loudGit, onPaths, setting } from './git.ts'
 import { abort, goOn, update } from './operations.ts'
-import { readBefore, readStopped } from './stopped.ts'
+import { refuseLossOfMerge } from './overwritten.ts'
+import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
 const quiet = <E, R>(effect: Effect.Effect<unknown, E, R>) => Stream.drain(Stream.fromEffect(effect))
 
@@ -128,6 +129,21 @@ const push = Effect.fnUntraced(function* (root: string) {
   return loudGit(['push', '--set-upstream', '--', remote, `${ref}:${ref}`], { cwd: root })
 })
 
+/** What a pull does, but with a look at what it would overwrite before it goes on from fetching. */
+const pull = (root: string) => {
+  const join = Effect.gen(function* () {
+    const fetched = ((yield* readNote(yield* gitDirAt(root), 'FETCH_HEAD')) ?? '')
+      .split('\n')
+      .map((it) => it.split('\t'))
+    const [[commit = '', mark] = [], next] = fetched
+    // Git says itself what is wrong when there is not exactly one thing to pull.
+    if (mark !== '' || next?.[1] === '') return loudGit(['pull', '--ff-only'], { cwd: root })
+    yield* refuseLossOfMerge(root, commit, null)
+    return loudGit(['pull', '--ff-only', '.', commit], { cwd: root })
+  })
+  return Stream.concat(loudGit(['fetch'], { cwd: root }), Stream.unwrap(join))
+}
+
 type Emits<A> = Stream.Stream<A, Rejected, Desktop | Effect.Services<ReturnType<typeof git>>>
 
 /** Emits what git prints while it does it. */
@@ -183,7 +199,7 @@ const run = (root: string, action: Exclude<GitAction, { _tag: 'Update' }>): Emit
     case 'Push':
       return Stream.unwrap(push(root))
     case 'Pull':
-      return loudGit(['pull', '--ff-only'], { cwd: root })
+      return pull(root)
     case 'Fetch':
       return loudGit(['fetch'], { cwd: root })
     case 'Continue':

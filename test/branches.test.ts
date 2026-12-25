@@ -317,6 +317,98 @@ describe('branches', () => {
       assert.match(git('stash', 'list'), /Before switching to feature$/)
     }))
 
+  test('are not switched when they would replace a file that git ignores', ({
+    commit,
+    git,
+    goBack,
+    root,
+    run,
+    step,
+    text,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      write('.gitignore', '.env\nout/\nsame\n')
+      const base = commit('Ignore', {})
+      git('switch', '-qc', 'feature')
+      write('.env', 'example\n')
+      write('out', 'a file\n')
+      write('same', 'same\n')
+      git('add', '-f', '.env', 'out', 'same')
+      const theirs = commit('Theirs', {})
+      git('switch', '-q', 'main')
+      const mine = () => [text('.env'), text('out/built'), git('branch', '--show-current'), git('stash', 'list')]
+      write('.env', 'mine\n')
+      mkdirSync(join(root, 'out'))
+      write('out/built', 'built\n')
+      write('same', 'same\n')
+      const make = { _tag: 'NewBranch', name: 'new', start: { _tag: 'Base', name: 'feature' }, stash: false } as const
+      for (const action of [to('feature'), to('feature', { stash: true }), make, { ...make, stash: true }])
+        assert.deepStrictEqual(yield* run(action), { _tag: 'Blocked', paths: ['.env', 'out/built'], ignored: true })
+      assert.match(yield* refusal(run({ _tag: 'CherryPick', commit: theirs })), /overwrite \.env, out\/built\. Move/)
+      assert.match(yield* refusal(goBack({ _tag: 'Loose', commit: theirs })), /overwrite \.env/)
+      const way = { _tag: 'Tip', branch: 'main', from: base, to: theirs, files: true } as const
+      assert.match(yield* refusal(goBack(way)), /overwrite \.env/)
+      assert.deepStrictEqual(mine(), ['mine\n', 'built\n', 'main', ''])
+
+      // Nothing is lost of one that is the same there.
+      rmSync(join(root, '.env'))
+      rmSync(join(root, 'out'), { recursive: true })
+      yield* step(to('feature'))
+      assert.strictEqual(text('same'), 'same\n')
+
+      git('rm', '-q', '.env')
+      const gone = commit('Not here', {})
+      write('.env', 'mine\n')
+      assert.match(yield* refusal(run({ _tag: 'Revert', commit: gone })), /overwrite \.env/)
+      assert.strictEqual(text('.env'), 'mine\n')
+    }))
+
+  test('are not switched when a staged file has the name of a folder there, unless it is stashed', ({
+    commit,
+    git,
+    goBack,
+    root,
+    run,
+    step,
+    text,
+    tip,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      const base = tip()
+      git('switch', '-qc', 'feature')
+      mkdirSync(join(root, 'tool'))
+      const theirs = commit('Theirs', { 'tool/x': 'x\n', bag: 'b\n' })
+      git('switch', '-q', 'main')
+      write('tool', 'mine\n')
+      mkdirSync(join(root, 'bag'))
+      write('bag/in', 'mine too\n')
+      git('add', '.')
+      const end = yield* run(to('feature'))
+      assert(end._tag === 'Blocked' && !end.ignored)
+      assert.sameMembers([...end.paths], ['tool', 'bag/in'])
+      const way = { _tag: 'Tip', branch: 'main', from: base, to: theirs, files: true } as const
+      assert.match(yield* refusal(goBack(way)), /overwrite (tool|bag)/)
+      assert.strictEqual(git('status', '--porcelain'), 'A  bag/in\nA  tool')
+      yield* step(to('feature', { stash: true }))
+      assert.strictEqual(git('show', 'stash@{0}:tool'), 'mine')
+
+      git('switch', '-q', '--orphan', 'fresh')
+      write('tool', 'mine\n')
+      git('add', '.')
+      assert.strictEqual((yield* run(to('feature')))._tag, 'Blocked')
+      git('rm', '-qf', 'tool')
+      yield* step(to('feature'))
+
+      // One that is committed gives way as ever.
+      git('switch', '-qc', 'third')
+      rmSync(join(root, 'tool'), { recursive: true })
+      commit('A file', { tool: 'file\n' })
+      yield* step(to('feature'))
+      assert.strictEqual(text('tool/x'), 'x\n')
+    }))
+
   it('tell which files are in the way', () => {
     const files = '\ta b.txt\n\tc.txt\n'
     const said = `error: Your local changes to the following files would be overwritten by checkout:\n${files}Please commit your changes or stash them before you switch branches.\nerror: The following untracked working tree files would be overwritten by checkout:\n\td\nPlease move or remove them before you switch branches.\nAborting\n`

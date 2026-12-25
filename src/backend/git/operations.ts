@@ -7,6 +7,7 @@ import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
 import { isReplaced, ownIndex, QUIET } from './checkpoints.ts'
 import { git, loudGit, setting, tryGit } from './git.ts'
+import { refuseLossOfMerge, refuseLossOfRebase } from './overwritten.ts'
 import { gitDirAt, readNote, readStopped } from './stopped.ts'
 
 const COMMANDS = { merge: 'merge', rebase: 'rebase', cherryPick: 'cherry-pick', revert: 'revert' } as const
@@ -101,8 +102,13 @@ export const update = Effect.fnUntraced(function* (
     const now = yield* readyToUpdate(root)
     if (now !== branch)
       return yield* new Rejected({ message: `This folder is on ${now} by now, so nothing was updated.` })
-    if (how === 'merge') return untilConflicts(root, ['merge', '-m', message, ref])
-    return untilConflicts(root, ['rebase', '--onto', ref, yield* startOf(root, branch, ref)])
+    if (how === 'merge') {
+      yield* refuseLossOfMerge(root, ref, null)
+      return untilConflicts(root, ['merge', '-m', message, ref])
+    }
+    const start = yield* startOf(root, branch, ref)
+    yield* refuseLossOfRebase(root, ref, start)
+    return untilConflicts(root, ['rebase', '--onto', ref, start])
   })
   return { fetched: fetch ? loudGit(fetch, { cwd: root }) : Stream.empty, joined: Stream.unwrap(join) }
 })

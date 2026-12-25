@@ -17,6 +17,25 @@ const withRemote = (hearthside: Hearthside) => {
 }
 const branch = (hearthside: Hearthside) => hearthside.git('branch', '--show-current')
 
+test('say which ignored file is in the way of another branch', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('checkout', '-qb', 'basket')
+  commit(hearthside, 'Add settings', { '.env': 'example\n' })
+  hearthside.git('checkout', '-q', 'main')
+  hearthside.write('.git/info/exclude', '.env\n')
+  hearthside.write('.env', 'mine\n')
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'Branch: ' }).click()
+  await page.getByRole('dialog', { name: 'Branches' }).getByRole('button', { name: 'basket' }).first().click()
+  const blocked = panel.getByRole('region', { name: 'Not switched' })
+  await expect(blocked).toContainText('Your ignored files are in the way of basket')
+  await expect(blocked).toContainText('Move away first: .env')
+  // A stash would leave it there.
+  await expect(blocked.getByRole('button', { name: 'Stash and switch' })).toBeHidden()
+  expect(branch(hearthside)).toBe('main')
+})
+
 test('switch, make, rename and delete branches', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.git('checkout', '-qb', 'basket')

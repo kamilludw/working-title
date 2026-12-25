@@ -19,6 +19,7 @@ import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
 import { commitAt, git, Hookless, loudGit, setting, tryGit } from './git.ts'
 import { findBranch, untilConflicts } from './operations.ts'
+import { emptyTree, lostTo, refuseLoss, refuseLossOfMerge } from './overwritten.ts'
 import { readStopped } from './stopped.ts'
 
 type Events = Stream.Stream<BranchEvent, Rejected, Exec>
@@ -222,16 +223,24 @@ const bringsForksCode = Effect.fnUntraced(function* (root: string, source: strin
 })
 
 /**
- * Runs `git switch`. When changes are in its way, `stash` puts them away first, and brings them back if that is no help.
+ * Runs `git switch` to `to`, unless that is where it is. When changes are in its way, `stash` puts them away first, and
+ * brings them back if that is no help.
  * `hookless` is for the switch alone, whose hooks come with the branch it goes to.
  */
 const switchTo = Effect.fnUntraced(function* (
   root: string,
   args: ReadonlyArray<string>,
+  to: string | null,
   name: string,
   stash: boolean,
   hookless = false,
 ) {
+  const lost = to === null ? null : yield* lostTo(root, to)
+  // A stash leaves those that git ignores.
+  if (lost && lost.ignored.length > 0)
+    return Stream.succeed<BranchEvent>({ _tag: 'Blocked', paths: lost.ignored, ignored: true })
+  if (lost && lost.paths.length > 0 && !stash)
+    return Stream.succeed<BranchEvent>({ _tag: 'Blocked', paths: lost.paths, ignored: false })
   const old = yield* commitAt(root, 'HEAD')
   const branch = yield* readBranch(root)
   const way = Effect.gen(function* () {
@@ -246,7 +255,9 @@ const switchTo = Effect.fnUntraced(function* (
     return run.pipe(
       Stream.catch((error) => {
         const paths = filesInTheWay(error.message)
-        return paths.length > 0 ? Stream.succeed<BranchEvent>({ _tag: 'Blocked', paths }) : Stream.fail(error)
+        return paths.length > 0
+          ? Stream.succeed<BranchEvent>({ _tag: 'Blocked', paths, ignored: false })
+          : Stream.fail(error)
       }),
     )
   const message = `Before switching to ${name}`
@@ -281,11 +292,12 @@ const switchBranch = Effect.fnUntraced(function* (
   const ref = `refs/${isRemote ? 'remotes' : 'heads'}/${name}`
   if (name.startsWith('-') || (yield* commitAt(root, ref)) === null)
     return yield* fail(`There is no branch ${name} any more.`)
-  if (!isRemote) return yield* switchTo(root, ['--no-guess', name], name, stash, yield* bringsForksCode(root, name))
+  if (!isRemote)
+    return yield* switchTo(root, ['--no-guess', name], ref, name, stash, yield* bringsForksCode(root, name))
   const remotes = lines(yield* git(['remote'], { cwd: root }))
   const remote = remotes.find((it) => name.startsWith(`${it}/`)) ?? ''
   const own = name.slice(remote.length + 1)
-  return yield* switchTo(root, ['--track', '-c', yield* branchFrom(root, own), ref], own, stash)
+  return yield* switchTo(root, ['--track', '-c', yield* branchFrom(root, own), ref], ref, own, stash)
 })
 
 const newBranch = Effect.fnUntraced(function* (
@@ -305,15 +317,18 @@ const newBranch = Effect.fnUntraced(function* (
   if (start._tag !== 'Base') {
     // It is here already, so there is nothing to refuse.
     const isFork = yield* isStrange(root)
-    const from = start._tag === 'At' ? [start.commit] : []
-    return noted(yield* switchTo(root, [...args, ...from], branch, stash, isFork), isFork)
+    const from = start._tag === 'At' ? start.commit : null
+    return noted(yield* switchTo(root, [...args, ...(from ? [from] : [])], from, branch, stash, isFork), isFork)
   }
   const { fetch, ref } = yield* findBranch(root, start.name)
   const isFork = ref.startsWith('refs/heads/') && (yield* bringsForksCode(root, start.name))
   // Without a network it starts from what was fetched last.
   const fetched =
     fetch === null ? Stream.empty : said(loudGit(fetch, { cwd: root }).pipe(Stream.catch(() => Stream.empty)))
-  return Stream.concat(fetched, noted(Stream.unwrap(switchTo(root, [...args, ref], branch, stash, isFork)), isFork))
+  return Stream.concat(
+    fetched,
+    noted(Stream.unwrap(switchTo(root, [...args, ref], ref, branch, stash, isFork)), isFork),
+  )
 })
 
 const renameBranch = Effect.fnUntraced(function* (root: string, name: string, to: string) {
@@ -353,6 +368,9 @@ const pick = Effect.fnUntraced(function* (root: string, command: 'revert' | 'che
   if (old === null) return yield* fail('There is no commit yet.')
   const branch = yield* settledAt(root, old)
   const parents = (yield* git(['rev-parse', `${commit}^@`], { cwd: root })).trim().split('\n')
+  const before = parents[0] || (yield* emptyTree(root))
+  if (command === 'revert') yield* refuseLossOfMerge(root, before, commit)
+  else yield* refuseLossOfMerge(root, commit, before)
   // Of a merge, it is about what that brought into the branch.
   const args = [command, ...(command === 'revert' ? ['--no-edit'] : []), ...(parents.length > 1 ? ['-m', '1'] : [])]
   const unlessEmpty = Effect.fnUntraced(function* (error: Rejected) {
@@ -420,13 +438,16 @@ const goBack = Effect.fnUntraced(function* (root: string, way: WayBack) {
     case 'Tip': {
       const { branch, files, from, to } = way
       if ((yield* settledAt(root, from)) !== branch) return yield* fail('This is another branch now.')
-      // Unlike `git reset --keep`, it leaves alone what is staged. It also refuses when a change would be lost.
+      // Unlike `git reset --keep`, it leaves alone what is staged. It also refuses when most changes would be lost.
       const args = ['switch', ...(branch === null ? ['--detach'] : ['--no-track', '-C', branch]), to]
-      if (files) yield* git([...QUIET, ...args], { cwd: root, timeout: TIMEOUT })
-      else yield* moveTip(root, from, to, `undo: moving to ${to}`)
+      if (files) {
+        yield* refuseLoss(root, to)
+        yield* git([...QUIET, ...args], { cwd: root, timeout: TIMEOUT })
+      } else yield* moveTip(root, from, to, `undo: moving to ${to}`)
       return nothing
     }
     case 'Loose':
+      yield* refuseLoss(root, way.commit)
       return Stream.concat(said(loudGit(['switch', '--detach', way.commit], { cwd: root })), nothing)
     case 'Deleted': {
       const { commit, name, settings } = way

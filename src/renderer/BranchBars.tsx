@@ -20,7 +20,7 @@ export const BlockedBar = ({ place }: { readonly place: Place }) => {
   const { busy, run } = useSlowAction(place)
   const undisturbed = useUndisturbed(place)
   if (blocked === null) return null
-  const { action, paths } = blocked
+  const { action, ignored, paths } = blocked
   const stash = async () => {
     if (await undisturbed()) run({ ...action, stash: true })
   }
@@ -33,16 +33,19 @@ export const BlockedBar = ({ place }: { readonly place: Place }) => {
     >
       <div className="min-w-0 flex-1">
         <p role="alert" className="text-warn">
-          Your changes are in the way of {action.name}
+          Your {ignored ? 'ignored files' : 'changes'} are in the way of {action.name}
         </p>
         <p className="text-xs wrap-anywhere text-muted" title={paths.join('\n')}>
+          {ignored && 'Move away first: '}
           {paths.slice(0, MAX_NAMED).join(', ')}
           {more > 0 && ` and ${more} more`}
         </p>
       </div>
-      <button type="button" disabled={busy} className={BUTTON} onClick={() => void stash()}>
-        Stash and switch
-      </button>
+      {!ignored && (
+        <button type="button" disabled={busy} className={BUTTON} onClick={() => void stash()}>
+          Stash and switch
+        </button>
+      )}
       <IconButton icon="close" label="Dismiss" onClick={() => setBlocked(null)} />
     </section>
   )

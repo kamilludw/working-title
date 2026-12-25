@@ -49,8 +49,8 @@ export const isBranchAction = Schema.is(BranchAction)
 
 export const BranchEvent = Schema.Union([
   Said,
-  /** Nothing happened: git would have to overwrite these files, which have changes. */
-  Schema.TaggedStruct('Blocked', { paths: Schema.Array(Schema.String) }),
+  /** Nothing happened: git would have to overwrite these files, which have changes, or are `ignored`: no stash takes those. */
+  Schema.TaggedStruct('Blocked', { paths: Schema.Array(Schema.String), ignored: Schema.Boolean }),
   Schema.TaggedStruct('Done', { way: Schema.NullOr(WayBack) }),
 ])
 export type BranchEvent = typeof BranchEvent.Type

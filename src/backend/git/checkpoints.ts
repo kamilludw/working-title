@@ -1,4 +1,4 @@
-import { access, constants, cp, lstat, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { access, constants, cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect, Schema, Semaphore } from 'effect'
@@ -6,6 +6,7 @@ import type { ItemId, PathChange, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { gitDirOf, sharedGitDir } from '../worktrees/head.ts'
 import { git, NO_HOOKS, tryGit } from './git.ts'
+import { look, standingAt } from './overwritten.ts'
 import { turnOf } from './turns.ts'
 
 const refsOf = (thread: ThreadId) => `refs/hearthside/${thread}`
@@ -55,8 +56,6 @@ export const ownIndex = (root: string) =>
     yield* Effect.promise(() => cp(theirs.trim(), index, { preserveTimestamps: true }).catch(() => {}))
     return { GIT_INDEX_FILE: index, ...WHO }
   })
-
-const look = (path: string) => lstat(path).catch(() => null)
 
 /** Whether a folder is there now, or a link instead of a folder above it. Git gives up on all paths for one of those. */
 export const isReplaced = async (root: string, path: string) => {
@@ -274,22 +273,10 @@ const changesBetween = Effect.fnUntraced(function* (root: string, from: string, 
   })
 })
 
-/** Whether there is a file at `path`, or in the folder that is there, other than those in `known`, by their `ino`. */
-const hasOther = async (path: string, known: ReadonlySet<number>): Promise<boolean> => {
-  const there = await look(path)
-  if (!there?.isDirectory()) return there !== null && !known.has(there.ino)
-  for (const name of await readdir(path)) if (await hasOther(join(path, name), known)) return true
-  return false
-}
-/** Whether writing `path` would replace a file that is not in `known`. */
+/** Whether writing `path` would replace a file that is not in `known`, by their `ino`. */
 const isTaken = async (root: string, path: string, known: ReadonlySet<number>) => {
-  // From the top, as a link to another folder would show what is there.
-  for (let end = path.indexOf('/'); end !== -1; end = path.indexOf('/', end + 1)) {
-    const above = await look(join(root, path.slice(0, end)))
-    if (above === null) return false
-    if (!above.isDirectory()) return !known.has(above.ino)
-  }
-  return hasOther(join(root, path), known)
+  for await (const { info } of standingAt(root, path)) if (!known.has(info.ino)) return true
+  return false
 }
 
 /**

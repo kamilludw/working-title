@@ -102,6 +102,43 @@ const test = (
 ) => it.live(name, () => setup.pipe(Effect.flatMap(body), Effect.scoped, Effect.provide(Tools)))
 
 describe('updating a branch', () => {
+  test('is refused when it would replace a file that git ignores', ({
+    commit,
+    git,
+    moved,
+    refusal,
+    text,
+    theirs,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      theirs({ '.env': 'example\n' })
+      commit('Mine', { '.gitignore': '.env\n' })
+      write('.env', 'mine\n')
+      const tip = git('rev-parse', 'HEAD')
+      for (const how of ['merge', 'rebase'] as const)
+        assert.match(yield* refusal({ _tag: 'Update', base: 'origin/main', how }), /overwrite \.env/)
+      git('reset', '-q', '--hard', 'HEAD~1')
+      // Also when it only goes forward.
+      write('.git/info/exclude', '.env\n')
+      assert.match(yield* refusal({ _tag: 'Update', base: 'origin/main', how: 'merge' }), /overwrite \.env/)
+      assert.strictEqual(text('.env'), 'mine\n')
+
+      // What the branch itself took out of git stays, whatever main has. Only a rebase would write it for a while.
+      git('reset', '-q', '--hard', tip)
+      git('add', '-f', '.env')
+      commit('By mistake', {})
+      git('switch', '-qc', 'local')
+      commit('Other', { 'other.txt': 'theirs\n' })
+      git('switch', '-q', 'feature')
+      git('rm', '-q', '--cached', '.env')
+      commit('Taken out', {})
+      write('.env', 'newer\n')
+      assert.match(yield* refusal({ _tag: 'Update', base: 'local', how: 'rebase' }), /overwrite \.env/)
+      assert.isDefined(yield* moved({ _tag: 'Update', base: 'local', how: 'merge' }))
+      assert.strictEqual(text('.env'), 'newer\n')
+    }))
+
   it.effect('are all listed when git finds them while the files are being read', () =>
     Effect.gen(function* () {
       const { commit, git, read, root, tryTo, write } = yield* setup

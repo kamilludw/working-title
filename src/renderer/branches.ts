@@ -64,6 +64,7 @@ export const blockedAtom = Atom.family((_: PlaceIn) =>
   Atom.make<{
     readonly action: Extract<BranchAction, { _tag: 'Switch' | 'NewBranch' }>
     readonly paths: ReadonlyArray<string>
+    readonly ignored: boolean
   } | null>(null).pipe(Atom.keepAlive),
 )
 
@@ -109,7 +110,7 @@ export const noteBranchEvent = (
 ) => {
   if (event._tag === 'Blocked') {
     if (action._tag === 'Switch' || action._tag === 'NewBranch')
-      get.set(blockedAtom(here), { action, paths: event.paths })
+      get.set(blockedAtom(here), { action, paths: event.paths, ignored: event.ignored })
     return
   }
   // Without a way back of its own, what was done before can still be taken back.

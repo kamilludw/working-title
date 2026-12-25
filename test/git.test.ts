@@ -875,7 +875,7 @@ describe('git actions', () => {
       assert.deepStrictEqual((yield* read()).upstream, { ...parted, replaced: false })
     }))
 
-  test('push a branch to its own name, pull and fetch', ({ folder, git, read, refusal, run, write }) =>
+  test('push a branch to its own name, pull and fetch', ({ folder, git, read, refusal, root, run, write }) =>
     Effect.gen(function* () {
       assert.include(yield* refusal({ _tag: 'Push' }), 'no remote')
       assert.isNull((yield* read()).unpushed)
@@ -907,11 +907,25 @@ describe('git actions', () => {
       assert.deepStrictEqual((yield* read()).upstream, { from: 'origin/feature', ahead: 0, behind: 1, replaced: false })
       yield* run({ _tag: 'Pull' })
       assert.strictEqual((yield* read()).upstream?.behind, 0)
+      yield* run({ _tag: 'Pull' })
+      // One that git ignores here, and that came to be there.
+      writeFileSync(join(colleague, '.env'), 'example\n')
+      theirs('add', '.')
+      theirs('commit', '-qm', 'Theirs')
+      theirs('push', '-q')
+      write('.git/info/exclude', '.env\n')
+      write('.env', 'mine\n')
+      assert.include(yield* refusal({ _tag: 'Pull' }), 'overwrite .env')
+      assert.strictEqual(readFileSync(join(root, '.env'), 'utf8'), 'mine\n')
+      assert.strictEqual((yield* read()).upstream?.behind, 1)
+      rmSync(join(root, '.env'))
+      yield* run({ _tag: 'Pull' })
+      assert.strictEqual(readFileSync(join(root, '.env'), 'utf8'), 'example\n')
       // One that was made from another branch follows that, but git only pushes there when told to.
       git('checkout', '-qb', 'stacked', 'origin/feature')
       git('commit', '-q', '--allow-empty', '-m', 'Fourth')
       git('push', '-q', 'origin', `${aside}:refs/heads/feature`, '--force')
-      assert.strictEqual((yield* read()).unpushed, 3)
+      assert.strictEqual((yield* read()).unpushed, 4)
       git('config', 'push.default', 'upstream')
       assert.isNull((yield* read()).unpushed)
       git('config', '--unset', 'push.default')
