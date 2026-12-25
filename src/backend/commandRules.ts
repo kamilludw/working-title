@@ -216,10 +216,13 @@ export const partsOf = (line: string): ReadonlyArray<Part> | null => {
   return parts.every(({ words }) => words.length > 0) ? parts : null
 }
 
-/** Whether a line may send output to a file. Quotes only count where it is plain which ones belong together. */
+/**
+ * Whether a line may send output to a file. Quotes only count where it is plain which ones belong together: not from
+ * the first text on in which a shell fills something in, as that may have quotes of its own.
+ */
 export const mayFillFile = (line: string) =>
   />(?!(&\d|[ \t]*\/dev\/null)(?![^\s;|&]))/.test(
-    /[\\#\n]/.test(line) ? line : line.replace(/'[^']*'|"[^"$`]*"/g, "''"),
+    /[\\#\n]/.test(line) ? line : line.replace(/'[^']*'|"[^"$`]*"|("[\s\S]*)/g, "''$1"),
   )
 
 /** Changes nothing and shows nothing from outside the folder. */

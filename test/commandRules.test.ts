@@ -162,6 +162,7 @@ describe('mayFillFile', () => {
         'echo "`ls > a`"',
       ],
       // Nobody can tell here at a glance where a quote ends.
+      ...['echo "a$" > "b"', 'echo "$HOME" > "a"', 'echo "`date`" > "a"', 'echo "$(echo "a" > b)"', 'ls "$a" "b" >"c"'],
       ...['echo \\" > a \\"', "ls # '\necho x > a # '", "ls #' > a '", 'echo x\n> a'],
     ])
       expect(mayFillFile(line), line).toBe(true)
@@ -178,6 +179,7 @@ describe('mayFillFile', () => {
         'cmp a b >/dev/null',
       ],
       ...[`grep "=>" src`, `grep '->' a | wc -l`, `git log --format='<%an>'`],
+      ...[`awk '$3 > 5' a | grep "=>"`, `grep "=>" a "$HOME"`],
     ])
       expect(mayFillFile(line), line).toBe(false)
   })
