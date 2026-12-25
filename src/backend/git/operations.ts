@@ -1,12 +1,11 @@
 import { existsSync } from 'node:fs'
-import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { GitAction, Stopped } from '../../shared/rpc/git.ts'
 import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
-import { ownIndex, QUIET } from './checkpoints.ts'
+import { isReplaced, ownIndex, QUIET } from './checkpoints.ts'
 import { git, loudGit, setting, tryGit } from './git.ts'
 import { gitDirAt, readNote, readStopped } from './stopped.ts'
 
@@ -160,15 +159,6 @@ const BROUGHT = {
   cherryPick: ['--merge-base=CHERRY_PICK_HEAD^', 'HEAD', 'CHERRY_PICK_HEAD'],
   revert: ['--merge-base=REVERT_HEAD', 'HEAD', 'REVERT_HEAD^'],
 } as const
-
-/** Whether a folder is there now, or a link instead of a folder above it. Git gives up on all paths for one of those. */
-const isReplaced = async (root: string, path: string) => {
-  const look = (at: string) => lstat(join(root, at)).catch(() => null)
-  if ((await look(path))?.isDirectory()) return true
-  for (let end = path.indexOf('/'); end !== -1; end = path.indexOf('/', end + 1))
-    if ((await look(path.slice(0, end)))?.isSymbolicLink()) return true
-  return false
-}
 
 /** Aborting also resets files it has nothing to do with. What somebody changed in those goes to the stashes. */
 const stashOthers = Effect.fnUntraced(function* (

@@ -174,7 +174,7 @@ describe('checkpoints', () => {
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
-  it.effect('leave alone what they could not bring back: files that grew big or are ignored by now', () =>
+  it.effect('leave alone what they could not bring back: files that grew big or came ignored', () =>
     Effect.gen(function* () {
       const { dir, git, read, write } = yield* repo
       write('data.db', 'small')
@@ -195,10 +195,10 @@ describe('checkpoints', () => {
       const preview = yield* previewRestore(dir, thread, first)
       assert.sameMembers(
         preview.filter(({ path }) => !/case/i.test(path)).map(({ kind, path }) => `${kind} ${path}`),
-        ['update kept.txt', 'delete out/new'],
+        ['update .env', 'update kept.txt', 'delete out/new'],
       )
       assert.deepStrictEqual(yield* restoreCheckpoint(dir, thread, first, undo), preview)
-      assert.deepStrictEqual([read('.env'), read('out/built'), read('Case.txt')], ['keys', 'built', 'case'])
+      assert.deepStrictEqual([read('.env'), read('out/built'), read('Case.txt')], ['old', 'built', 'case'])
       assert.strictEqual(read('data.db')?.length, big.length)
       yield* restoreCheckpoint(dir, thread, undo, second)
       assert.deepStrictEqual([read('.env'), read('out/new'), read('kept.txt')], ['keys', 'new', 'two\n'])

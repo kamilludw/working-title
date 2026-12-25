@@ -58,6 +58,14 @@ export const ownIndex = (root: string) =>
 
 const look = (path: string) => lstat(path).catch(() => null)
 
+/** Whether a folder is there now, or a link instead of a folder above it. Git gives up on all paths for one of those. */
+export const isReplaced = async (root: string, path: string) => {
+  if ((await look(join(root, path)))?.isDirectory()) return true
+  for (let end = path.indexOf('/'); end !== -1; end = path.indexOf('/', end + 1))
+    if ((await look(join(root, path.slice(0, end))))?.isSymbolicLink()) return true
+  return false
+}
+
 /** For `git add`: all of the repo but these. */
 const allBut = (left: ReadonlyArray<string>) => ['--', ':/', ...left.map((path) => `:(top,exclude,literal)${path}`)]
 /** Only another repo is listed as a folder. */
@@ -89,11 +97,21 @@ const isKeepable = async (path: string) => {
   )
 }
 
+/** Those of the files in `commit` that are still there, but that git ignores by now. */
+const ignoredSince = Effect.fnUntraced(function* (root: string, commit: string, ignored: ReadonlyArray<string>) {
+  const then = paths(yield* git(['ls-tree', '-rz', '--name-only', '--full-tree', commit], { cwd: root }))
+  const hidden = then.filter((path) => isAmong(path, ignored))
+  const isThere = async (path: string) =>
+    (await look(join(root, path))) !== null && !(await isReplaced(root, path)) && isKeepable(join(root, path))
+  const there = yield* Effect.promise(() => Promise.all(hidden.map(isThere)))
+  return hidden.filter((_, index) => there[index])
+})
+
 /**
  * Commits everything in the folder, except what git ignores and repos inside, without the user's branch or index noticing.
- * The index in `env` stays until the scope closes.
+ * Of what git ignores it takes what is in `since`. The index in `env` stays until the scope closes.
  */
-const commitAll = Effect.fnUntraced(function* (root: string) {
+const commitAll = Effect.fnUntraced(function* (root: string, since: string | null = null) {
   const env = yield* ownIndex(root)
   const untracked = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }))
   const keepable = yield* Effect.promise(() => Promise.all(untracked.map((path) => isKeepable(join(root, path)))))
@@ -104,14 +122,20 @@ const commitAll = Effect.fnUntraced(function* (root: string) {
     env,
     timeout: 20_000,
   })
+  const hidden = since === null ? [] : yield* ignoredSince(root, since, ignored)
+  if (hidden.length > 0) {
+    const args = ['add', '--force', '--sparse', '--pathspec-from-file=-', '--pathspec-file-nul']
+    const input = hidden.map((path) => `${path}\0`).join('')
+    yield* git([...QUIET, ...args], { cwd: root, env: { ...env, GIT_LITERAL_PATHSPECS: '1' }, input })
+  }
   const tree = (yield* git(['write-tree'], { cwd: root, env })).trim()
   const head = (yield* git(['rev-parse', 'HEAD'], { cwd: root })).trim()
   const input = JSON.stringify({ root, leftOut, ignored } satisfies typeof About.Type)
   const commit = (yield* git([...QUIET, 'commit-tree', tree, '-p', head, '-F', '-'], { cwd: root, env, input })).trim()
   return { commit, env, leftOut }
 })
-const snapshot = (root: string) =>
-  commitAll(root).pipe(
+const snapshot = (root: string, since: string | null = null) =>
+  commitAll(root, since).pipe(
     Effect.map(({ commit }) => commit),
     Effect.scoped,
   )
@@ -290,7 +314,7 @@ const planRestore = Effect.fnUntraced(function* ({ commit, ignored, leftOut, roo
 /** What going back to before a message would do to the files. */
 export const previewRestore = Effect.fn('previewRestore')(function* (cwd: string, thread: ThreadId, message: ItemId) {
   const then = yield* find(cwd, thread, message)
-  return yield* planRestore(then, yield* snapshot(then.root))
+  return yield* planRestore(then, yield* snapshot(then.root, then.commit))
 })
 
 /**
@@ -308,7 +332,7 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
   const then = yield* find(cwd, thread, message)
   const { commit, root } = then
   return yield* Effect.gen(function* () {
-    const now = yield* snapshot(root)
+    const now = yield* snapshot(root, commit)
     yield* git([...QUIET, 'update-ref', refOf(thread, undo), now], { cwd: root })
     const changes = yield* planRestore(then, now)
     const env = yield* ownIndex(root)
