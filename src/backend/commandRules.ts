@@ -365,6 +365,11 @@ const hasGrave = (program: string, args: ReadonlyArray<string>) =>
         !isSelected(program, args, index) &&
         (isGraveTask(arg) || (GRAVE.test(arg) && !NAMES_PART.test(`${program} ${arg}`)))),
   )
+/** Without the names of packages that npm takes, up to `--`, after its own option for them. */
+const withoutWorkspaces = (args: ReadonlyArray<string>) => {
+  const end = args.indexOf('--')
+  return args.filter((_, index) => (end !== -1 && index >= end) || !/^(-w|--workspace)$/.test(args[index - 1] ?? ''))
+}
 /** Whether what a runner starts would be asked if it stood there by itself. Of a program nobody knows, names tell. */
 const startsGrave = (words: ReadonlyArray<string>) => {
   const [started = '', ...args] = startedBy(words)
@@ -374,7 +379,8 @@ const startsGrave = (words: ReadonlyArray<string>) => {
   if (ONE_WORD.has(program)) return false
   if (RUNS_PROGRAM.test(words.join(' ')))
     return args.some((arg, index) => !arg.startsWith('-') && !isSelected(program, args, index) && isGrave(arg))
-  return isScriptOrProgram(words) && !ABOUT_TESTS.test(started) && hasGrave(started, args)
+  const given = words[0] === 'npm' ? withoutWorkspaces(args) : args
+  return isScriptOrProgram(words) && !ABOUT_TESTS.test(started) && hasGrave(started, given)
 }
 
 const ruleFrom = (words: ReadonlyArray<string>) =>

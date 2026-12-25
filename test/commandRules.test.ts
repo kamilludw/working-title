@@ -554,6 +554,22 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
   })
+  it('takes what follows -w or --workspace of npm for the name of a package', () => {
+    for (const [line, rule] of [
+      ['npm run build -w push-service', 'npm run build'],
+      ['npm run build --workspace push-service', 'npm run build'],
+      ['npm run dev --silent -w release-notes -w web -- --port 80', 'npm run dev'],
+      ['npm start -w push-service', 'npm start'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
+    for (const line of [
+      ...['npm run cdk -w web deploy', 'npm run cdk -w web -- deploy', 'npm run cdk -- -w deploy'],
+      ...['npm run cdk -w -- -w deploy', 'npm run cdk -w -- deploy', 'npm run cdk -w web -- --workspace deploy'],
+    ])
+      expect(missing(line, 'npm run cdk'), line).toBeNull()
+    // To pnpm it is the root and has no name.
+    expect(missing('pnpm cdk -w deploy', 'pnpm cdk')).toBeNull()
+  })
   it('names the packages that pnpm is to run a script of', () => {
     for (const [line, rule] of [
       ['pnpm --filter web test', 'pnpm --filter web test'],
