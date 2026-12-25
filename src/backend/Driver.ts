@@ -139,6 +139,8 @@ export type Home = string | null
 
 export interface SessionConfig {
   readonly cwd: string
+  /** Whether the code there is a stranger's, so that nothing of it may run by itself. */
+  readonly isStrange: boolean
   readonly home: Home
   readonly resume: string | null
   /** For an agent that would otherwise pay for a name of its own. */

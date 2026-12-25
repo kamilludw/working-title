@@ -67,6 +67,9 @@ export const instructHelper = Array.from(
     },
 )
 
+/** Otherwise what a stranger's code brings would start with Claude, without a question: hooks, MCP servers, `apiKeyHelper`. */
+export const settingsFor = (isStrange: boolean) => (isStrange ? { settingSources: ['user' as const] } : {})
+
 export const queryOptions = (input: {
   readonly cwd: string
   readonly context: SharedContext
@@ -77,13 +80,12 @@ export const queryOptions = (input: {
   readonly mcpServers: Record<string, McpServerConfig>
   readonly permission: Permission
   readonly grants: ReadonlyArray<Grant>
-  readonly isFork?: boolean
+  readonly isStrange?: boolean
   readonly tools: AppAccess | null
 }) =>
   ({
     cwd: input.cwd,
-    // Otherwise the hooks and MCP servers in a stranger's code would start with Claude, without a question.
-    ...(input.isFork && { settingSources: ['user' as const] }),
+    ...settingsFor(input.isStrange === true),
     // Without this, the user's or the project's own settings could start in a mode that doesn't ask.
     permissionMode: MODES[input.permission],
     // Only then: a project's subagents could otherwise ask for that mode too.

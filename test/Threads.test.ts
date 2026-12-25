@@ -73,6 +73,8 @@ const setup = Effect.gen(function* () {
   const sentWith: Array<Settings> = []
   const permissions: Array<Permission> = []
   const granted: Array<ReadonlyArray<Grant>> = []
+  /** Whether each agent was started for a stranger's code. */
+  const strange: Array<boolean> = []
   /** When the only file of the shared memory last changed. */
   const memory = { changed: 0, stuck: false, moved: [] as Array<ReadonlyArray<string>> }
   /** What the provider calls the conversation, and how long it takes to close. */
@@ -132,10 +134,11 @@ const setup = Effect.gen(function* () {
         calls.push(`${name}${folderOf(home)}usage`)
         return []
       }),
-    start: ({ grants, home, permission, resume }) =>
+    start: ({ grants, home, isStrange, permission, resume }) =>
       Effect.gen(function* () {
         permissions.push(permission)
         granted.push(grants)
+        strange.push(isStrange)
         calls.push(`${name}${folderOf(home)}start ${resume}`)
         yield* Effect.addFinalizer(() => {
           const close = Effect.sync(() => calls.push('closed'))
@@ -212,6 +215,7 @@ const setup = Effect.gen(function* () {
     sentWith,
     permissions,
     granted,
+    strange,
     memory,
     listing,
     login,
@@ -734,6 +738,40 @@ describe('Threads', () => {
       assert.deepStrictEqual(
         answers(),
         [1, 2, 3].map((n) => `respond ${n} "accept"`),
+      )
+    }),
+  )
+
+  it.live('starts the agent anew when the project folder goes to a fork’s branch, or back', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready, strange } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const send = Effect.fnUntraced(function* (text: string) {
+        yield* threads.sendTurn(id, text)
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      })
+      yield* send('no repo')
+      git('init', '-q', '-b', 'main')
+      git('-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '-q', '--allow-empty', '-m', 'first')
+      git('branch', 'theirs')
+      git('config', 'branch.theirs.remote', 'origin')
+      git('config', 'branch.theirs.merge', 'refs/pull/12/head')
+      yield* send('own')
+      git('switch', '-q', 'theirs')
+      yield* send('theirs')
+      yield* send('still theirs')
+      git('switch', '-q', 'main')
+      yield* send('own again')
+      assert.deepStrictEqual(strange, [false, true, false])
+      assert.deepStrictEqual(
+        calls.filter((call) => call.startsWith('start')),
+        ['start null', 'start provider-1', 'start provider-1'],
       )
     }),
   )

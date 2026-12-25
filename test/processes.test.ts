@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -22,10 +23,12 @@ import { makeLauncher } from '../src/backend/claude/process.ts'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import { Drivers } from '../src/backend/Driver.ts'
+import { Exec } from '../src/backend/Exec.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
 import { afterStartingOver, Memory } from '../src/backend/Memory.ts'
 import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
+import { ConversationId } from '../src/shared/rpc/bringIn.ts'
 import { soon } from './soon.ts'
 
 let dir: string
@@ -415,6 +418,7 @@ describe('Memory', () => {
 describe('accounts', () => {
   const agents = () =>
     processes().pipe(
+      Layer.provideMerge(Exec.layer),
       Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed({ PATH: `${dir}:/usr/bin:/bin`, HOME: dir }))),
     )
   /** Answers `--version` and writes down what else it was started with. */
@@ -487,7 +491,10 @@ esac; done`,
       const codex = yield* CodexDriver.make(null)
       assert.deepStrictEqual(yield* codex.status(null), { _tag: 'SignedOut', command: 'codex login' })
       assert.deepStrictEqual(yield* codex.status(home), { _tag: 'SignedOut', command: null })
-      const config = { cwd: dir, resume: null, title: 'Mend it', permission: 'ask' as const, grants: [], tools: null }
+      const config = {
+        ...{ cwd: dir, isStrange: false, resume: null, title: 'Mend it' },
+        ...{ permission: 'ask' as const, grants: [], tools: null },
+      }
       const start = (home: string | null) =>
         Effect.map(Effect.flip(Effect.scoped(codex.start({ ...config, home }))), ({ message }) => message)
       assert.strictEqual(yield* start(null), 'Codex is not signed in. Run `codex login` in a terminal.')
@@ -556,6 +563,50 @@ esac; done`,
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 
+  it.live('loads nothing of the project when a fork’s branch is checked out in its folder', () =>
+    Effect.gen(function* () {
+      const id = ConversationId.make(randomUUID())
+      cli('claude', '2.1.354', 'exit 1')
+      cli(
+        'codex',
+        '0.171.0-alpha.13',
+        `while read line; do echo "$line" >> "$0.log"; case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *thread/read*) echo '{"id":1,"result":{"thread":{"id":"${id}","cwd":"${dir}/repo","updatedAt":1,"preview":"x","name":null,"originator":null,"parentThreadId":null}}}';;
+  *thread/turns/list*) echo '{"id":2,"result":{"data":[],"nextCursor":null}}';;
+  *account/read*) echo '{"id":1,"result":{"account":null,"requiresOpenaiAuth":false}}';;
+  *thread/start*) echo '{"id":2,"result":{"thread":{"id":"t"},"model":"m"}}';;
+  *thread/fork*) echo '{"id":1,"result":{"thread":{"id":"copy"}}}';;
+esac; done`,
+      )
+      const cwd = join(dir, 'repo')
+      mkdirSync(cwd)
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd })
+      git('init', '-q', '-b', 'main')
+      const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
+      const codex = yield* CodexDriver.make(null)
+      const config = { cwd, home: null, resume: null, title: 'x', permission: 'ask' as const, grants: [], tools: null }
+      const seen = Effect.fnUntraced(function* (isStrange: boolean) {
+        for (const name of ['claude', 'codex']) rmSync(join(dir, `${name}.log`), { force: true })
+        yield* Effect.flip(Effect.scoped(claude.start({ ...config, isStrange })))
+        yield* Effect.flip(claude.models(cwd, null))
+        yield* Effect.flip(claude.skills(cwd, null))
+        yield* Effect.scoped(codex.start({ ...config, isStrange }))
+        yield* codex.adopt(id, [cwd], null)
+        return {
+          claude: logOf('claude').map((line) => /--setting-sources[= ](\S*)/.exec(line)?.[1] ?? null),
+          codex: logOf('codex').flatMap((line) => /"trust_level":"(\w+)"/.exec(line)?.[1] ?? []),
+        }
+      })
+      assert.deepStrictEqual(yield* seen(false), { claude: [null, null, null], codex: ['trusted', 'trusted'] })
+      git('config', 'branch.main.merge', 'refs/pull/7/head')
+      assert.deepStrictEqual(yield* seen(true), {
+        claude: ['user', 'user', 'user'],
+        codex: ['untrusted', 'untrusted'],
+      })
+    }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
   it.live(
     'stops the agents with their sessions, not only when the app quits',
     () =>
@@ -582,6 +633,7 @@ esac; done; sleep 300`
         assert.isFalse(alive(pidOf('codex')))
         const session = {
           cwd: dir,
+          isStrange: false,
           home: null,
           resume: null,
           title: 'Mend it',
@@ -613,6 +665,7 @@ esac; done`
         const driver = yield* CodexDriver.make(null)
         const start = driver.start({
           cwd: dir,
+          isStrange: false,
           home: null,
           resume: null,
           title: 'Mend it',

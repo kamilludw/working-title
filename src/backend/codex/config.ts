@@ -147,7 +147,7 @@ export const threadParams = (
   permission: Permission,
   grants: ReadonlyArray<Grant>,
   runtime: Runtime | null = null,
-  isFork = false,
+  isStrange = false,
 ) => {
   const { approvalPolicy, sandbox } = PERMISSIONS[permission]
   const profile = canWriteOnlyMemory(permission, grants) ? memoryOnly(context.memoryDir) : null
@@ -168,9 +168,9 @@ export const threadParams = (
       ...profile,
       ...(runtime && runtimeConfig(runtime)),
       sandbox_workspace_write: { writable_roots: [context.memoryDir] },
-      // The user trusted the folder when adding it, but not the code of a fork. Saying so here keeps Codex from writing
+      // The user trusted the folder when adding it, but not a stranger's code. Saying so here keeps Codex from writing
       // it to config.toml.
-      projects: { [cwd]: { trust_level: isFork ? 'untrusted' : 'trusted' } },
+      projects: { [cwd]: { trust_level: isStrange ? 'untrusted' : 'trusted' } },
     },
   }
 }

@@ -19,13 +19,14 @@ import {
   type ProviderEvent,
   type Session,
 } from '../Driver.ts'
+import { Exec } from '../Exec.ts'
 import { imageTypeOf } from '../Images.ts'
 import { agentEnv, type Env, LoginEnv, ShellAnswer } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
 import { tellSignIn, withSignIn } from '../ownSignIn.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
-import { isFromFork } from '../worktrees/head.ts'
+import { seemsStrange } from '../worktrees/repo.ts'
 import * as AppServer from './AppServer.ts'
 import { skippedInstructions } from './claudeMd.ts'
 import { bare } from './command.ts'
@@ -443,7 +444,8 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
   const services = Context.pick(
     ChildProcessSpawner.ChildProcessSpawner,
     AgentProcesses,
-  )(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>()).pipe(
+    Exec,
+  )(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses | Exec>()).pipe(
     Context.add(ShellAnswer, shellAnswer),
   )
 
@@ -481,10 +483,9 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
   /** Of a process that is not for a project. */
   const accountKey = (home: Home) => JSON.stringify([home ?? homedir(), home, []])
 
-  const load = Effect.fnUntraced(function* (cwd: string, home: Home) {
+  const load = Effect.fnUntraced(function* (cwd: string, home: Home, isStrange: boolean) {
     const shared = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
-    const isFork = yield* Effect.promise(() => isFromFork(cwd))
-    const skipped = isFork ? '' : yield* Effect.promise(() => skippedInstructions(cwd))
+    const skipped = isStrange ? '' : yield* Effect.promise(() => skippedInstructions(cwd))
     const { named, unnamed } = yield* Effect.promise(() => askedOnlyInClaude(cwd, homedir(), home === null))
     // Codex has no setting for this that keeps `/name` working.
     const restraint = named.length > 0 && `Use these skills only when the user names them: ${named.join(', ')}.`
@@ -493,12 +494,13 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     const notices = unnamed.map(
       (name) => `Codex may start the skill “${name}” on its own. Name it without spaces or signs to prevent that.`,
     )
-    return { context, isFork, notices, mcp: translateServers(context.mcpServers, yield* login) }
+    return { context, notices, mcp: translateServers(context.mcpServers, yield* login) }
   })
 
   const projectServer = Effect.fnUntraced(function* (cwd: string, home: Home) {
-    const { mcp } = yield* load(cwd, home)
-    return yield* RcMap.get(servers, JSON.stringify([cwd, home, [...new Set(mcp.needs)].sort()]))
+    const { mcpServers } = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
+    const { needs } = translateServers(mcpServers, yield* login)
+    return yield* RcMap.get(servers, JSON.stringify([cwd, home, [...new Set(needs)].sort()]))
   })
 
   const orSignIn =
@@ -520,10 +522,10 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       return [...skills.map(({ description, name }) => ({ name, description })), COMPACT]
     }, Effect.scoped),
     start: Effect.fn('CodexDriver.start')(
-      function* ({ cwd, env: extra, grants, home, permission, resume, tools }) {
+      function* ({ cwd, env: extra, grants, home, isStrange, permission, resume, tools }) {
         const env = yield* login
         const runtime = findRuntime && (yield* findRuntime)
-        const { context, isFork, mcp: servers, notices } = yield* load(cwd, home)
+        const { context, mcp: servers, notices } = yield* load(cwd, home, isStrange)
         const mcp = withAppTools(servers, tools)
         // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
         // and what was allowed "for this session" survive a change to a stricter permission.
@@ -532,7 +534,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
           ...mcp.env,
           ...(tools && pastProxies(env)),
         })
-        const params = threadParams(cwd, context, mcp, permission, grants, runtime, isFork)
+        const params = threadParams(cwd, context, mcp, permission, grants, runtime, isStrange)
         const intro = introFor(context.memoryDir, permission, grants, tools)
         return yield* openSession(server, params, resume, [...mcp.notices, ...notices], intro)
       },
@@ -553,9 +555,10 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     }, Effect.scoped),
     adopt: Effect.fn('CodexDriver.adopt')(function* (id, folders, home) {
       const kept = yield* readConversation(yield* RcMap.get(servers, accountKey(home)), id, folders)
-      const { context, isFork } = yield* load(kept.cwd, home)
+      const isStrange = yield* Effect.provideContext(seemsStrange(kept.cwd), services)
+      const { context } = yield* load(kept.cwd, home, isStrange)
       // The copy gets the instructions now. MCP servers can wait for the session, which knows what to do when they clash.
-      const params = threadParams(kept.cwd, context, translateServers({}, {}), 'ask', [], null, isFork)
+      const params = threadParams(kept.cwd, context, translateServers({}, {}), 'ask', [], null, isStrange)
       const copy = yield* forkConversation(yield* startServer(kept.cwd, home, []), params, id)
       return { ...kept, providerThreadId: copy }
     }, Effect.scoped),

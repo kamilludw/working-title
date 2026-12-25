@@ -156,6 +156,28 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('takes a folder for a stranger’s when git can’t say, unless it was known before', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      const plain = join(dir, 'plain')
+      mkdirSync(plain)
+      git(shop, 'switch', '-qc', 'theirs')
+      commit(shop, { 'a.txt': 'theirs\n' })
+      yield* Effect.gen(function* () {
+        assert.isFalse(yield* Repo.seemsStrange(plain))
+        assert.isFalse(yield* Repo.seemsStrange(shop))
+        git(shop, 'config', 'branch.theirs.merge', 'refs/pull/7/head')
+        assert.isTrue(yield* Repo.seemsStrange(shop))
+        commit(shop, { 'a.txt': 'more\n' })
+        assert.throws(() => git(shop, 'rebase', '-q', '--exec', 'false', 'HEAD~1'))
+        assert.isTrue(yield* Repo.seemsStrange(shop))
+        // Git can't be started there.
+        assert.isTrue(yield* Repo.seemsStrange(join(dir, 'gone')))
+        assert.isFalse(yield* Repo.seemsStrange(join(dir, 'gone'), false))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('still makes one when the remote can’t be reached, and without a remote', () =>
     Effect.gen(function* () {
       const { dir, git, shop, tools } = yield* setup

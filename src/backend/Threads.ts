@@ -85,7 +85,7 @@ import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
 import { mayHideRepo } from './worktrees/head.ts'
 import { Ports } from './worktrees/Ports.ts'
-import { isStrange } from './worktrees/repo.ts'
+import { isStrange, seemsStrange } from './worktrees/repo.ts'
 
 const gone = new Rejected({ message: 'This chat no longer exists.' })
 const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
@@ -195,6 +195,7 @@ interface Live {
     readonly scope: Scope.Closeable
     readonly grants: ReadonlyArray<Grant>
     readonly port: number | null
+    readonly isStrange: boolean
   } | null
   /** What the app itself asks the user for the agent. Null when the turn ends first. */
   readonly asking: Map<ApprovalId, Deferred.Deferred<Answer | null>>
@@ -1006,8 +1007,9 @@ export class Threads extends Context.Service<
         const { projectId, permission, providerThreadId, providerThreadOf } = thread.row
         const cwd = yield* folderOf({ projectId, threadId: thread.row.id })
         const port = yield* ports.portOf(projectId, cwd)
+        const isStrange = yield* Effect.provideService(seemsStrange(cwd, thread.session?.isStrange), Exec, exec)
         const { session: open } = thread
-        if (open?.grants === grants && open.port === port) return open.api
+        if (open?.grants === grants && open.port === port && open.isStrange === isStrange) return open.api
         // It keeps what it was given when it started.
         yield* drop(thread)
         // An old session could still write to the same conversation, or be on its way out of it.
@@ -1029,6 +1031,7 @@ export class Threads extends Context.Service<
         const api = yield* drivers[account.provider]
           .start({
             cwd,
+            isStrange,
             home,
             permission,
             grants,
@@ -1041,7 +1044,7 @@ export class Threads extends Context.Service<
             Scope.provide(sessionScope),
             Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
           )
-        thread.session = { api, scope: sessionScope, grants, port }
+        thread.session = { api, scope: sessionScope, grants, port, isStrange }
         yield* patchThread(thread.row.id, { background: [] })
         /** Not after the user picked another agent. */
         const isCurrent = () => thread.session?.api === api

@@ -453,6 +453,12 @@ export const isStrange = Effect.fnUntraced(function* (folder: string) {
   return branch?.startsWith(LOCAL) === true && (yield* hasForksCode(folder, branch.slice(LOCAL.length)))
 })
 
+/**
+ * The same for agents, which start in any folder. When git can't say, what was known before counts. Without that it is a
+ * stranger's: the agent then only lacks the project's own settings.
+ */
+export const seemsStrange = (folder: string, before = true) => Effect.orElseSucceed(isStrange(folder), () => before)
+
 /** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */
 const readStart = Effect.fnUntraced(function* (cwd: string, name: string) {
   const short = onServer(name)

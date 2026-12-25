@@ -17,6 +17,7 @@ import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import type { ProviderError } from '../src/backend/Driver.ts'
+import { Exec } from '../src/backend/Exec.ts'
 import { FolderEnv, LoginEnv, ShellAnswer } from '../src/backend/LoginEnv.ts'
 import { soon } from './soon.ts'
 
@@ -237,6 +238,7 @@ describe('an agent that is not found', () => {
       const told = Effect.fnUntraced(function* (answer: Answer) {
         const config = {
           cwd: dir,
+          isStrange: false,
           home: null,
           resume: null,
           title: 'Mend it',
@@ -257,6 +259,7 @@ describe('an agent that is not found', () => {
           Effect.provide(
             AgentProcesses.layer(join(dir, 'agents')).pipe(
               Layer.provideMerge(NodeServices.layer),
+              Layer.provideMerge(Exec.layer),
               Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed({ PATH: dir, HOME: dir }))),
               Layer.provideMerge(Layer.succeed(ShellAnswer, Effect.succeed(answer))),
             ),
@@ -297,6 +300,7 @@ esac; done`,
     let now = answer
     const config = {
       cwd: dir,
+      isStrange: false,
       home: null,
       resume: 'x',
       title: 'Mend it',
@@ -313,6 +317,7 @@ esac; done`,
       Effect.provide(
         AgentProcesses.layer(join(dir, 'agents')).pipe(
           Layer.provideMerge(NodeServices.layer),
+          Layer.provideMerge(Exec.layer),
           Layer.provideMerge(
             Layer.succeed(
               LoginEnv,

@@ -106,7 +106,7 @@ flowchart LR
 - Always allowed in a project (`commandRules.ts`) is answered by the app, for both agents. It needs to know which program runs and where (ADR 123): Codex sends the folder with its request, Claude in the `PreToolUse` hook before it.
 - Limit: with Claude's own sandbox on, a command allowed for the session may also run outside it.
 - Codex subagents run in their own threads; `thread/read.parentThreadId` routes their requests to the parent.
-- Adding a folder asks whether the user trusts it, and only trusted ones are added: Claude loads a project's hooks and MCP servers without asking. In a fork's worktree it gets `settingSources: ['user']` instead (ADR 42).
+- Adding a folder asks whether the user trusts it, and only trusted ones are added: Claude loads a project's hooks and MCP servers without asking. With a fork's code in the folder it gets `settingSources: ['user']` instead (ADR 42, 178).
 - Credentials: owned by each CLI. User signs in via the CLI's own flow (`claude auth login`, Codex login) run unmodified with plain pipes; status via `claude auth status` / Codex `account/read`. App stores no keys or tokens, never reads credential files, never uses `--bare` (breaks OAuth), and sets `CLAUDE_CONFIG_DIR` / `CODEX_HOME` only for an added account (ADR 28).
 
 ## Agent lifecycle and cancellation
@@ -184,11 +184,11 @@ flowchart LR
 - Memory text is data: injected under a heading saying so.
 
 ### Trust
-- Codex `thread/start` with `cwd` writes `trusted` to `~/.codex/config.toml` when no trust level is set and the sandbox can write cwd. Every folder in the app is trusted but a fork's worktree (ADR 42, `untrusted`), so we pass `projects.<cwd>.trust_level = "trusted"` in `thread/start.config` and nothing is written ([spike](research/spike.md)).
+- Codex `thread/start` with `cwd` writes `trusted` to `~/.codex/config.toml` when no trust level is set and the sandbox can write cwd. Every folder in the app is trusted but one with a fork's code (ADR 42 and 178, `untrusted`), so we pass `projects.<cwd>.trust_level = "trusted"` in `thread/start.config` and nothing is written ([spike](research/spike.md)).
 
 ### Precedence and conflicts
 - Additive, not overriding: Claude still loads `~/.claude/CLAUDE.md` and repo CLAUDE.md; Codex still loads `~/.codex/AGENTS.md`. Native user files stay per tool.
-- Dir with both AGENTS.md and CLAUDE.md: Claude reads both, Codex only AGENTS.md → we add the CLAUDE.md to its `developerInstructions`, unless it only imports or repeats the other (`src/backend/codex/claudeMd.ts`). Also what only Claude looks for, in any folder from the repo's root down: `.claude/CLAUDE.md`, `CLAUDE.local.md`, and `.claude/rules/**/*.md` without `paths`. Each is marked as a file of the project (ADR 150), 32 KB in all, and a file that was cut says so in its mark. Not in a fork's worktree.
+- Dir with both AGENTS.md and CLAUDE.md: Claude reads both, Codex only AGENTS.md → we add the CLAUDE.md to its `developerInstructions`, unless it only imports or repeats the other (`src/backend/codex/claudeMd.ts`). Also what only Claude looks for, in any folder from the repo's root down: `.claude/CLAUDE.md`, `CLAUDE.local.md`, and `.claude/rules/**/*.md` without `paths`. Each is marked as a file of the project (ADR 150), 32 KB in all, and a file that was cut says so in its mark. Not with a fork's code.
 - Skills: Claude ≥2.1.309 runs a bridged skill that clashes with a native one as `<repo-key>:<name>` (bridge folder name); Codex lists both. A notice names skipped ones.
 - “Only when asked” (`askedOnlyInClaude`, `askedOnlyInCodex`): each agent has a mark that the other ignores. Codex's becomes `skillOverrides: user-invocable-only` in Claude's settings, by the name of the folder (`<repo-key>:<name>` for one that clashes; of two in Claude's own folders the user's counts, as it does for Claude); tried with 2.1.354. Claude's becomes a line in Codex's `developerInstructions`, by its name or else its folder, whichever is plain (if neither is, the chat says so), as Codex can only switch a skill off, `/name` too.
 - MCP same name: Codex merges `thread/start.config` into user/project config field by field and fails when command and URL mix, so that server is dropped from ours with a notice; Claude: SDK `mcpServers` wins for `reconnectMcpServer`/`toggleMcpServer` name resolution (≥2.1.257); load-time precedence unverified.

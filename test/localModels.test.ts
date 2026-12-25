@@ -9,6 +9,7 @@ import { Effect, Fiber, Layer, Schedule, Stream } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import { findRuntime } from '../src/backend/codex/localModels.ts'
+import { Exec } from '../src/backend/Exec.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { QueuedId, UNSET } from '../src/shared/domain.ts'
 
@@ -95,7 +96,11 @@ const codexWith = (url: string) =>
     writeFileSync(join(home, 'config.toml'), '[features]\nplugins = false\n')
     const env = Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin', HOME: dir }))
     const services = yield* Layer.build(
-      AgentProcesses.layer(join(dir, 'agents')).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(env)),
+      AgentProcesses.layer(join(dir, 'agents')).pipe(
+        Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(Exec.layer),
+        Layer.provideMerge(env),
+      ),
     )
     const driver = yield* Effect.provide(
       CodexDriver.make(findRuntime([{ name: 'Fake', url, context: '/ps' }])),
@@ -103,6 +108,7 @@ const codexWith = (url: string) =>
     )
     const session = driver.start({
       cwd: dir,
+      isStrange: false,
       home,
       resume: null,
       title: 'Mend it',

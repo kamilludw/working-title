@@ -27,16 +27,17 @@ import {
   type ProviderEvent,
   type Session,
 } from '../Driver.ts'
+import { Exec } from '../Exec.ts'
 import { imageTypeOf } from '../Images.ts'
 import { agentEnv, type Env, LoginEnv, ShellAnswer } from '../LoginEnv.ts'
 import { CLAUDE, locate } from '../locate.ts'
 import { tellSignIn, withSignIn } from '../ownSignIn.ts'
 import { runSignIn } from '../runSignIn.ts'
 import * as SharedContext from '../SharedContext.ts'
-import { isFromFork } from '../worktrees/head.ts'
+import { seemsStrange } from '../worktrees/repo.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
-import { instructHelper, queryOptions, resolveServers } from './config.ts'
+import { instructHelper, queryOptions, resolveServers, settingsFor } from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
 import { flagSettings, listModels } from './models.ts'
@@ -341,7 +342,8 @@ export const make = (bridges: string) =>
     const services = Context.pick(
       ChildProcessSpawner.ChildProcessSpawner,
       AgentProcesses,
-    )(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses>()).pipe(
+      Exec,
+    )(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | AgentProcesses | Exec>()).pipe(
       Context.add(ShellAnswer, shellAnswer),
     )
 
@@ -369,6 +371,7 @@ export const make = (bridges: string) =>
       env: extra,
       grants,
       home,
+      isStrange,
       permission,
       resume,
       title,
@@ -379,7 +382,6 @@ export const make = (bridges: string) =>
       const context = yield* SharedContext.load(cwd)
       const mcp = resolveServers(context.mcpServers, env)
       const { bridge, folders, skipped } = yield* shareSkills(env, cwd, home)
-      const isFork = yield* Effect.promise(() => isFromFork(cwd))
       const options = {
         ...queryOptions({
           cwd,
@@ -389,7 +391,7 @@ export const make = (bridges: string) =>
           mcpServers: mcp.servers,
           permission,
           grants,
-          isFork,
+          isStrange,
           tools,
         }),
         hooks: { SubagentStart: [{ hooks: instructHelper }] },
@@ -410,13 +412,20 @@ export const make = (bridges: string) =>
       const env = yield* login
       const binary = yield* locate(CLAUDE, env)
       const launcher = yield* makeLauncher
-      return yield* listModels({ cwd, env: envOf(env, home), pathToClaudeCodeExecutable: binary }, launcher)
+      const settings = settingsFor(yield* seemsStrange(cwd))
+      return yield* listModels(
+        { cwd, env: envOf(env, home), pathToClaudeCodeExecutable: binary, ...settings },
+        launcher,
+      )
     }, Effect.scoped)
     const skills = Effect.fn('ClaudeDriver.skills')(function* (cwd: string, home: Home) {
       const env = yield* login
       const pathToClaudeCodeExecutable = yield* locate(CLAUDE, env)
       const { bridge } = yield* shareSkills(env, cwd, home)
-      const options = { cwd, additionalDirectories: [bridge], env: envOf(env, home), pathToClaudeCodeExecutable }
+      const options = {
+        ...{ cwd, additionalDirectories: [bridge], env: envOf(env, home), pathToClaudeCodeExecutable },
+        ...settingsFor(yield* seemsStrange(cwd)),
+      }
       const commands = yield* askClaude(options, yield* makeLauncher, 'list its skills', (claude) =>
         claude.supportedCommands(),
       )
