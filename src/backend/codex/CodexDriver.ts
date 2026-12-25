@@ -405,12 +405,15 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     const shared = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
     const isFork = yield* Effect.promise(() => isFromFork(cwd))
     const skipped = isFork ? '' : yield* Effect.promise(() => skippedInstructions(cwd))
-    const askedOnly = yield* Effect.promise(() => askedOnlyInClaude(cwd, homedir(), home === null))
+    const { named, unnamed } = yield* Effect.promise(() => askedOnlyInClaude(cwd, homedir(), home === null))
     // Codex has no setting for this that keeps `/name` working.
-    const restraint = askedOnly.length > 0 && `Use these skills only when the user names them: ${askedOnly.join(', ')}.`
+    const restraint = named.length > 0 && `Use these skills only when the user names them: ${named.join(', ')}.`
     const instructions = [shared.instructions, restraint, skipped].filter(Boolean).join('\n\n')
     const context = { ...shared, instructions }
-    return { context, isFork, mcp: translateServers(context.mcpServers, yield* login) }
+    const notices = unnamed.map(
+      (name) => `Codex may start the skill “${name}” on its own. Name it without spaces or signs to prevent that.`,
+    )
+    return { context, isFork, notices, mcp: translateServers(context.mcpServers, yield* login) }
   })
 
   const projectServer = Effect.fnUntraced(function* (cwd: string, home: Home) {
@@ -440,7 +443,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       function* ({ cwd, env: extra, grants, home, permission, resume, tools }) {
         const env = yield* login
         const runtime = findRuntime && (yield* findRuntime)
-        const { context, isFork, mcp: servers } = yield* load(cwd, home)
+        const { context, isFork, mcp: servers, notices } = yield* load(cwd, home)
         const mcp = withAppTools(servers, tools)
         // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
         // and what was allowed "for this session" survive a change to a stricter permission.
@@ -451,7 +454,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
         })
         const params = threadParams(cwd, context, mcp, permission, grants, runtime, isFork)
         const intro = introFor(context.memoryDir, permission, grants, tools)
-        return yield* openSession(server, params, resume, mcp.notices, intro)
+        return yield* openSession(server, params, resume, [...mcp.notices, ...notices], intro)
       },
       orNotRead(login, shellAnswer),
       (session, { home }) => orSignIn(home)(session),

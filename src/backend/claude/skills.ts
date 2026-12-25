@@ -46,17 +46,26 @@ export const findClaudeSkills = async (cwd: string, home: string, withUsers: boo
   return own.filter(({ name }) => !known.has(name) && known.add(name))
 }
 
-/** The skills that have Claude's mark for “only when the user asks”, but not Codex's, by the name that Codex has for them. */
+/** These go into Codex's instructions, where a project's file must not say anything else. */
+const isPlain = (name: string) => /^[\p{L}\p{M}\p{N}_.:-]+$/u.test(name)
+
+/**
+ * The skills that have Claude's mark for “only when the user asks”, but not Codex's: what to call them to Codex, and the
+ * folders of those that can't be named there.
+ */
 export const askedOnlyInClaude = async (cwd: string, home: string, withUsers: boolean) => {
   const skills = [...(await findSkills(cwd, home)), ...(await findClaudeSkills(cwd, home, withUsers))]
-  const names = await Promise.all(
-    skills.map(async (skill) => {
-      const { name, onlyWhenAsked } = await readSkill(join(skill.folder, skill.name))
-      return onlyWhenAsked.claude && !onlyWhenAsked.codex ? name || skill.name : ''
-    }),
-  )
-  // They go into Codex's instructions, where a project's file must not say anything else.
-  return [...new Set(names)].filter((name) => /^[\w.:-]+$/.test(name))
+  const named = new Set<string>()
+  const unnamed: Array<string> = []
+  for (const skill of skills) {
+    const { name, onlyWhenAsked } = await readSkill(join(skill.folder, skill.name))
+    if (!onlyWhenAsked.claude || onlyWhenAsked.codex) continue
+    if (isPlain(name || skill.name)) named.add(name || skill.name)
+    // Codex sees the path of each skill.
+    else if (isPlain(skill.name)) named.add(`the one in the folder ${skill.name}`)
+    else unnamed.push(skill.name)
+  }
+  return { named: [...named], unnamed }
 }
 
 interface ClaudeFolders {
