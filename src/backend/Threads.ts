@@ -290,6 +290,8 @@ interface Live {
   noUndo: string | null
   /** The message after which it has been working without a pause. Null while it is idle. */
   workingSince: ItemId | null
+  /** The end of an agent took its timer since the last message was sent. */
+  lostTimer: boolean
 }
 
 /** Why a message goes that the user isn't sending now. `later`: the user wrote it, only earlier. */
@@ -801,6 +803,7 @@ export class Threads extends Context.Service<
           grown: new Set(),
           noUndo: null,
           workingSince: null,
+          lostTimer: false,
         }
         live.set(id, thread)
         return thread
@@ -918,7 +921,9 @@ export class Threads extends Context.Service<
       const loseLeft = Effect.fnUntraced(function* (thread: Live, how: string) {
         const { id } = thread.row
         const chat = SubscriptionRef.getUnsafe(workspace).threads.find((it) => it.id === id)
-        const left = chat && leftIn(chat, yield* Clock.currentTimeMillis)
+        const now = yield* Clock.currentTimeMillis
+        const left = chat && leftIn(chat, now)
+        if (chat && isAhead(chat.timer, now)) thread.lostTimer = true
         yield* patchThread(id, NOTHING_LEFT)
         if (!left) return
         const lost = lostItem(how, left)
@@ -963,9 +968,10 @@ export class Threads extends Context.Service<
           yield* emit(thread, { _tag: 'ApprovalRemoved', id: approval.id })
         for (const item of thread.transcript.items)
           if (item.status === 'running') yield* emit(thread, { _tag: 'ItemUpserted', item: interruptIfRunning(item) })
+        const obstacle = thread.lostTimer && ({ obstacle: { _tag: 'CutOff' } } as const)
         const last = thread.transcript.items.at(-1)?.content
         if (last?._tag !== 'Notice' || last.text !== reason) {
-          const content = { _tag: 'Notice', text: reason } as const
+          const content = { _tag: 'Notice', text: reason, ...obstacle } as const
           yield* emit(thread, {
             _tag: 'ItemUpserted',
             item: { id: ItemId.make(randomUUID()), status: 'failed', content, at: yield* Clock.currentTimeMillis },
@@ -974,7 +980,7 @@ export class Threads extends Context.Service<
         // Saved with whatever can be saved next.
         if (isMissed(thread)) thread.row = { ...thread.row, unread: Date.now() }
         const { queue, unread } = thread.row
-        yield* patchThread(id, { queue, handed: [], unread, state: { _tag: 'Failed', reason } })
+        yield* patchThread(id, { queue, handed: [], unread, state: { _tag: 'Failed', reason, ...obstacle } })
         yield* setHalted(id, true)
         yield* Effect.ignoreCause(noteWorking)
         yield* tellFinished(thread, since, false)
@@ -994,7 +1000,14 @@ export class Threads extends Context.Service<
       ) {
         // At once, as two may tell of the same end.
         thread.turn = null
-        const failure = reported && (yield* withLimit(thread.row.account, reported))
+        // Nothing goes on by itself any more. A message that wasn't read can be sent again, which is better.
+        const isCutOff = thread.lostTimer && !thread.transcript.items.some(isOnItsWay)
+        const failure =
+          reported &&
+          (yield* withLimit(thread.row.account, {
+            ...(isCutOff && { obstacle: { _tag: 'CutOff' } }),
+            ...reported,
+          }))
         for (const approval of thread.transcript.approvals)
           yield* emit(thread, { _tag: 'ApprovalRemoved', id: approval.id })
         for (const asked of thread.asking.values()) yield* Deferred.succeed(asked, null)
@@ -1634,6 +1647,7 @@ export class Threads extends Context.Service<
         thread.held = !isAttended && thread.row.queue.length > 0
         thread.stopRequested = thread.stopped = false
         thread.wokenAt = null
+        thread.lostTimer = false
         if (isAttended) yield* setHalted(thread.row.id, false)
         thread.steering.clear()
         thread.startedAt = Date.now()

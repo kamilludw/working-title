@@ -1227,7 +1227,39 @@ describe('Threads', () => {
         yield* crash()
         yield* stateIs(threads, id, 'Failed')
         const notices = [`The agent stopped, which ended ${all}`, 'gone']
+        // The message can be sent again instead.
         assert.deepStrictEqual(yield* told, { notices, canGoOn: false, isNew: true })
+      }),
+    )
+
+    it.live('when its process ends a turn that had begun, which can then go on, also after a restart', () =>
+      Effect.gen(function* () {
+        const { crash, emit, id, launch, quit, threads, told } = yield* waiting
+        yield* threads.sendTurn(id, 'b')
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* crash()
+        yield* stateIs(threads, id, 'Failed')
+        const notices = [`The agent stopped, which ended ${all}`, 'gone']
+        assert.deepStrictEqual(yield* told, { notices, canGoOn: true, isNew: true })
+        yield* quit
+        const { state } = yield* (yield* launch).threads.findThread(id)
+        assert.deepStrictEqual(state, { _tag: 'Failed', reason: 'gone', obstacle: { _tag: 'CutOff' } })
+      }),
+    )
+
+    it.live('when a turn can’t be saved, which can then go on', () =>
+      Effect.gen(function* () {
+        const { dir, emit, id, threads, told } = yield* waiting
+        yield* threads.sendTurn(id, 'b')
+        yield* stateIs(threads, id, 'Running')
+        const { fail, mend } = breaking(dir)
+        fail('items')
+        yield* emit({ _tag: 'ItemUpdated', item: reply('completed', 'c') })
+        yield* stateIs(threads, id, 'Failed')
+        mend()
+        const { canGoOn, notices } = yield* told
+        assert.deepStrictEqual([canGoOn, notices[0]], [true, `An error stopped the agent, which ended ${all}`])
       }),
     )
 
