@@ -108,21 +108,34 @@ describe('Claude turns', () => {
     const stop = { reason: 'A hook stopped Claude.' }
     expect(failure('stopped_by_hook')).toEqual([{ _tag: 'TurnStarted' }, { _tag: 'TurnEnded', failure: stop }])
   })
-  it('go on when a hook refuses a message in the middle, which the chat says', () => {
+  it('end with the refusal of a message sent into it, unless Claude goes on with the work', () => {
+    const [first, second] = [QueuedId.make('q'), QueuedId.make('r')]
+    const about = (id: string, state: string) => message({ type: 'command_lifecycle', command_uuid: id, state })
+    const start = message({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm' } } })
+    const reason = 'A hook refused this message, so Claude hasn’t seen it: Not allowed here'
+    const notice = { _tag: 'Notice', text: reason }
+    const after = (...events: ReadonlyArray<SDKMessage>) => {
+      const conversation = makeConversation('s', [], '/home/plans')
+      conversation.receive(running)
+      for (const id of [first, second]) conversation.steer(id)
+      const all = [about(first, 'started'), refused, about(first, 'completed'), about(second, 'cancelled'), ...events]
+      return all.flatMap((it) => conversation.receive(it)).slice(1)
+    }
+    // Claude had already broken off what it was writing.
+    expect(after(result(), idle)).toEqual([{ _tag: 'TurnEnded', failure: { reason } }])
+    expect(after(result(), start, result(), idle)).toEqual([notice, { _tag: 'TurnEnded', failure: null }])
+  })
+  it('tell of a refused message before the next one, and at once while subagents still work', () => {
     const conversation = makeConversation('s', [], '/home/plans')
     const id = QueuedId.make('q')
-    const about = (state: string) => message({ type: 'command_lifecycle', command_uuid: id, state })
-    conversation.receive(running)
+    const receive = (...messages: ReadonlyArray<SDKMessage>) => messages.flatMap((it) => conversation.receive(it))
+    receive(running)
     conversation.steer(id)
-    const events = [about('queued'), about('started'), refused, about('completed'), result(), idle]
-    expect(events.flatMap((it) => conversation.receive(it))).toEqual([
-      { _tag: 'Steered', id },
-      { _tag: 'Notice', text: 'A hook refused this message, so Claude hasn’t seen it: Not allowed here' },
-      { _tag: 'TurnEnded', failure: null },
-    ])
-    conversation.receive(running)
-    conversation.receive(refused)
-    expect(conversation.receive(idle)).toMatchObject([{ failure: { reason: expect.stringContaining('refused') } }])
+    const started = message({ type: 'command_lifecycle', command_uuid: id, state: 'started' })
+    expect(tags(receive(refused, started, idle))).toEqual(['Notice', 'Steered', 'TurnEnded'])
+    receive(running, toolUse('a', 'Agent', { description: 'Look', prompt: 'Look' }))
+    receive(toolResult('a', 'Started', {}, { status: 'async_launched' }))
+    expect(tags(receive(refused))).toEqual(['Notice'])
   })
   it('pass on what Claude warns of, once each, but not what it only mentions', () => {
     const says = (level: string, content: string) =>

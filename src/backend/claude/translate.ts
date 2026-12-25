@@ -258,8 +258,8 @@ export const makeConversation = (
   let error: SDKAssistantMessage['error']
   /** Only told when it changes, so it stays for later turns. */
   let rejected: SDKRateLimitInfo | null = null
-  /** Whether this turn was given a message after the one that it began with. */
-  let isJoined = false
+  /** Why a hook refused the newest message or stopped Claude. The turn ends with it, unless Claude goes on after it. */
+  let refusal: string | null = null
   /** What Claude warned of in this turn. */
   const warned = new Set<string>()
   const declined = new Set<string>()
@@ -301,16 +301,22 @@ export const makeConversation = (
       planId = null
       return [{ _tag: 'TurnStarted' }]
     }
-    const end: ProviderEvent = { _tag: 'TurnEnded', failure }
-    failure = null
+    const end: ProviderEvent = { _tag: 'TurnEnded', failure: refusal === null ? failure : { reason: refusal } }
+    refusal = failure = null
     error = undefined
     tools.clear()
     quiet.clear()
     reporting.clear()
     declined.clear()
-    isJoined = false
     warned.clear()
     return [end]
+  }
+
+  /** Claude does more in this turn, so the refusal is only news. */
+  const pastRefusal = (): ReadonlyArray<ProviderEvent> => {
+    const text = refusal
+    refusal = null
+    return text === null ? [] : [notice(text)]
   }
 
   const onLifecycle = (id: QueuedId, state: string): ReadonlyArray<ProviderEvent> => {
@@ -321,8 +327,7 @@ export const makeConversation = (
     // What ended for it, or just before it, says nothing about how this turn ends.
     failure = null
     error = undefined
-    isJoined = true
-    return [{ _tag: 'Steered', id }]
+    return [...pastRefusal(), { _tag: 'Steered', id }]
   }
 
   const updated = (id: string, status: ItemStatus, content: ItemContent) => {
@@ -351,10 +356,10 @@ export const makeConversation = (
         used = usage
           ? usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
           : null
-        const planned = plansWith(event.message.model ?? '')
-        if (!isRetrying) return planned
+        const news = [...pastRefusal(), ...plansWith(event.message.model ?? '')]
+        if (!isRetrying) return news
         isRetrying = false
-        return [{ _tag: 'Retrying', retry: null }, ...planned]
+        return [{ _tag: 'Retrying', retry: null }, ...news]
       }
       case 'message_delta':
         if (used !== null) used += event.usage.output_tokens
@@ -535,9 +540,9 @@ export const makeConversation = (
               ? 'A hook refused this message, so Claude hasn’t seen it'
               : 'A hook stopped Claude'
           const reason = outcome.reason ? `${what}: ${outcome.reason}` : `${what}.`
-          // The work that the message was added to goes on.
-          if (isJoined) return [notice(reason)]
-          failure = { reason }
+          // Claude goes on once its subagents are done, which can take long.
+          if (reporting.size > 0) return [notice(reason)]
+          refusal = reason
           return []
         }
         if (message.level !== 'warning' || warned.has(message.content)) return []
