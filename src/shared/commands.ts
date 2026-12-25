@@ -68,6 +68,8 @@ const GROUPS = {
     // Not ⌘W, which is the window's.
     'close-file': { title: 'Close file', keys: '⌘⌥W' },
     'open-beside': { title: 'Open this file beside', keys: '⌘\\' },
+    'code-back': { title: 'Back in the code', keys: '⌃-' },
+    'code-forward': { title: 'Forward in the code', keys: '⌃⇧_' },
     'other-half': { title: 'Go to the other half of the editor' },
     'next-change': { title: 'Next change', keys: '⌥F5' },
     'previous-change': { title: 'Previous change', keys: '⇧⌥F5' },

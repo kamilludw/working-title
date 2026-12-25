@@ -348,6 +348,49 @@ test('results of a search stay right while files change, and are selected', asyn
   await expect(panel(hearthside).getByRole('status')).toHaveText('3 in 2 files')
 })
 
+test('back and forward through the places that were jumped to', async ({ hearthside }) => {
+  const { page } = hearthside
+  const lines = Array.from({ length: 100 }, (_, n) => `const a${n + 1} = 0`)
+  hearthside.write('a.ts', `${lines.join('\n')}\n`)
+  hearthside.write('b.ts', 'const b1 = 0\nconst b2 = 0\n')
+  await openWide(hearthside)
+  const jump = async (to: string) => {
+    await page.keyboard.press('Meta+p')
+    await page.keyboard.type(to)
+    await expect(page.getByRole('dialog').getByRole('option', { selected: true })).toContainText(to.split(':')[0] ?? '')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('dialog')).toBeHidden()
+  }
+  const line = panel(hearthside).locator('.cm-activeLine')
+  await jump('a.ts:50')
+  await expect(line).toHaveText('const a50 = 0')
+  // Where the cursor went meanwhile is what counts.
+  await page.keyboard.press('ArrowDown')
+  await jump('b.ts:2')
+  await expect(line).toHaveText('const b2 = 0')
+  await jump('a.ts:3')
+  await expect(line).toHaveText('const a3 = 0')
+  await page.keyboard.press('Meta+ArrowUp')
+  await page.keyboard.type('new\n')
+  await page.keyboard.press('Control+-')
+  await expect(line).toHaveText('const b2 = 0')
+  await page.keyboard.press('Control+-')
+  await expect(line).toHaveText('const a51 = 0')
+  await expect(line).toBeInViewport()
+  await page.keyboard.press('Control+-')
+  await expect(line).toHaveText('const a51 = 0')
+  await page.keyboard.press('Control+Shift+_')
+  await expect(line).toHaveText('const b2 = 0')
+  await page.keyboard.press('Control+Shift+_')
+  await expect(line).toHaveText('const a1 = 0')
+  await expect(editor(hearthside)).toBeFocused()
+  // A shell has these keys for itself.
+  await page.keyboard.press('Meta+j')
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+  await page.keyboard.press('Control+-')
+  await expect(tab(hearthside, /a\.ts/)).toHaveAttribute('aria-selected', 'true')
+})
+
 test('find and replace in the editor, with the switches of the search in files', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('src/cats.ts', 'cat Cat concat\ncat\n')

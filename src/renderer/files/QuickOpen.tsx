@@ -10,12 +10,14 @@ import { foundAtom } from '../language/state.ts'
 import { useSymbols } from '../language/useSymbols.tsx'
 import { openFile, type Shown, setOpener } from '../openFile.ts'
 import { Palette } from '../Palette.tsx'
+import { goAlong, visit } from '../trail.ts'
 import { openedAtom, panelAtom, terminalTallAtom } from '../ui.ts'
 import { makeFinder, parseLocation } from './find.ts'
 import { relativeTo } from './links.ts'
 import { replacingAtom } from './replacing.ts'
 import {
   browsingAtom,
+  bufferAtom,
   choosingAtom,
   comparedAtom,
   expandedAtom,
@@ -23,6 +25,7 @@ import {
   folderAtom,
   goToAtom,
   inHalf,
+  jumpsAtom,
   previewAtom,
   queryAtom,
   quickOpenAtom,
@@ -30,6 +33,7 @@ import {
   tabsAtom,
 } from './state.ts'
 import { foldersAbove, nameOf, parentOf, show, sideOf } from './tabs.ts'
+import { views } from './useBuffers.ts'
 
 const FileFinder = (props: {
   readonly place: Place
@@ -92,28 +96,60 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
   const [quick, setQuick] = useAtom(quickOpenAtom)
   const [choosing, setChoosing] = useAtom(choosingAtom)
   const setPanel = useAtomSet(panelAtom)
-  const [showing] = useState(() => (place: Place, path: string, line?: number, at?: number | Shown) => {
-    const folder = registry.get(folderAtom(place))
-    const relative = relativeTo(folder, path)
-    if (relative === null) return registry.set(errorAtom, `${path} is outside this chat’s folder.`)
-    const file = `${folder}/${relative}`
-    registry.set(openedAtom, place.threadId ?? place.projectId)
-    registry.update(tabsAtom(folder), (tabs) => show(tabs, relative))
-    const shown = inHalf(sideOf(registry.get(tabsAtom(folder))), file)
-    registry.update(expandedAtom(folder), (expanded) => [...new Set([...expanded, ...foldersAbove(relative)])])
-    registry.set(browsingAtom, false)
-    // A line can only be shown in the text itself.
-    if (line !== undefined) {
-      registry.set(previewAtom(shown), false)
-      registry.set(comparedAtom(shown), null)
+  const [{ go, jump }] = useState(() => {
+    const showAt = (place: Place, path: string, line?: number, at?: number | Shown) => {
+      const folder = registry.get(folderAtom(place))
+      const file = `${folder}/${path}`
+      registry.set(openedAtom, place.threadId ?? place.projectId)
+      registry.update(tabsAtom(folder), (tabs) => show(tabs, path))
+      const shown = inHalf(sideOf(registry.get(tabsAtom(folder))), file)
+      registry.update(expandedAtom(folder), (expanded) => [...new Set([...expanded, ...foldersAbove(path)])])
+      registry.set(browsingAtom, false)
+      // A line can only be shown in the text itself.
+      if (line !== undefined) {
+        registry.set(previewAtom(shown), false)
+        registry.set(comparedAtom(shown), null)
+      }
+      const isColumn = typeof at === 'number'
+      registry.set(goToAtom, { file, line, column: isColumn ? at : undefined, shown: isColumn ? undefined : at })
+      registry.set(panelAtom, 'files')
+      // It would hide the file.
+      registry.set(terminalTallAtom, false)
     }
-    const isColumn = typeof at === 'number'
-    registry.set(goToAtom, { file, line, column: isColumn ? at : undefined, shown: isColumn ? undefined : at })
-    registry.set(panelAtom, 'files')
-    // It would hide the file.
-    registry.set(terminalTallAtom, false)
+    /** Where the user is in the files of a folder. Null without an open one. */
+    const spotIn = (folder: string) => {
+      const tabs = registry.get(tabsAtom(folder))
+      if (tabs.shown === null) return null
+      const file = `${folder}/${tabs.shown}`
+      const state = registry.get(previewAtom(inHalf(sideOf(tabs), file)))
+        ? undefined
+        : (views.get(file)?.state ?? registry.get(bufferAtom(file)))
+      const line = state?.doc.lineAt(state.selection.main.head)
+      const at = line && state ? state.selection.main.head - line.from : 0
+      return { path: tabs.shown, line: line?.number, shown: line && { text: line.text, ranges: [[at, at]] as const } }
+    }
+    const jump: Parameters<typeof setOpener>[0] = (place, path, line, at) => {
+      const folder = registry.get(folderAtom(place))
+      const relative = relativeTo(folder, path)
+      if (relative === null) return registry.set(errorAtom, `${path} is outside this chat’s folder.`)
+      registry.update(jumpsAtom(folder), (jumps) => visit({ ...jumps, now: spotIn(folder) }, null))
+      showAt(place, relative, line, at)
+    }
+    const go = (place: Place, direction: 'back' | 'forward') => {
+      const folder = registry.get(folderAtom(place))
+      const now = spotIn(folder)
+      const next = goAlong(
+        { ...registry.get(jumpsAtom(folder)), now },
+        direction,
+        (spot) => spot !== null && (spot.path !== now?.path || spot.line !== now.line),
+      )
+      if (!next?.now) return
+      registry.set(jumpsAtom(folder), next)
+      showAt(place, next.now.path, next.now.line, next.now.shown)
+    }
+    return { go, jump }
   })
-  useEffect(() => setOpener(showing), [showing])
+  useEffect(() => setOpener(jump), [jump])
 
   const searchFiles = (replacing: boolean) => {
     registry.set(replacingAtom, replacing)
@@ -128,6 +164,8 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
     { id: 'open-file', run: () => setQuick('') },
     { id: 'search-files', run: () => searchFiles(false) },
     { id: 'replace-in-files', run: () => searchFiles(true) },
+    { id: 'code-back', run: () => go(place, 'back') },
+    { id: 'code-forward', run: () => go(place, 'forward') },
   ])
   if (quick === null && choosing === null) return null
   const close = () => {

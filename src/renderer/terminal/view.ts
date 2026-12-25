@@ -32,7 +32,7 @@ export interface TerminalView {
 }
 
 /** The keys that a terminal wants for itself, although the app has a command for them. */
-export const OWN_KEYS = '⌘K'
+export const OWN_KEYS = '⌘K ⌃- ⌃⇧_'
 /** What a Mac's own text fields do, as shells understand it. */
 const EDITING = { '⌘←': '\x01', '⌘→': '\x05', '⌘⌫': '\x15' }
 

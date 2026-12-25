@@ -7,6 +7,7 @@ import type { VersionOf } from '../../shared/rpc/versions.ts'
 import { askForFocus } from '../areas.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
 import type { Shown } from '../openFile.ts'
+import type { Trail } from '../trail.ts'
 import { saved } from '../ui.ts'
 import { whileVisible } from '../visible.ts'
 import { baseOf, type Disk, isUnsaved, restored } from './buffer.ts'
@@ -139,6 +140,17 @@ export const goToAtom = Atom.writable<(GoTo & { readonly mayFocus: () => boolean
   () => null,
   (context, goTo) => context.setSelf(goTo && { ...goTo, mayFocus: askForFocus() }),
 ).pipe(Atom.keepAlive)
+
+/** A place in a file: its line as it was then, and the cursor in it. Without a line, the file as it was left. */
+interface Spot {
+  readonly path: string
+  readonly line: number | undefined
+  readonly shown: Shown | undefined
+}
+/** Where the user was in the files of a folder before each jump. `now` is only known when it is left. */
+export const jumpsAtom = Atom.family((_folder: string) =>
+  Atom.make<Trail<Spot | null>>({ back: [], now: null, forward: [] }).pipe(Atom.keepAlive),
+)
 
 export interface Row {
   readonly path: string
