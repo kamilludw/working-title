@@ -228,15 +228,23 @@ test('stage, unstage, discard and commit', async ({ hearthside }) => {
   })
   await hearthside.panel('Changes')
   const panel = page.getByRole('complementary', { name: 'Changes' })
+  const staged = panel.getByRole('region', { name: 'Staged', exact: true }).getByRole('listitem')
+  const unstaged = panel.getByRole('region', { name: 'Not staged' }).getByRole('listitem')
   await panel.getByRole('button', { name: 'Stage src/cart.ts' }).click()
-  await expect(panel.getByRole('region', { name: 'Staged', exact: true }).getByRole('listitem')).toHaveCount(1)
-  await expect(panel.getByRole('region', { name: 'Not staged' }).getByRole('listitem')).toHaveCount(2)
+  await expect(staged).toHaveCount(1)
+  await expect(unstaged).toHaveCount(2)
 
   // Asks first.
   await hearthside.answer(1)
   await panel.getByRole('button', { name: 'Move to Trash src/new/basket.ts' }).click()
-  await hearthside.answer(0)
+  await hearthside.asked()
+  // Git does something with it, by when it would have been gone.
+  await panel.getByRole('button', { name: 'Stage src/new/basket.ts' }).click()
+  await expect(staged).toHaveCount(2)
+  await panel.getByRole('button', { name: 'Unstage src/new/basket.ts' }).click()
+  await expect(unstaged).toHaveCount(2)
   expect(existsSync(join(hearthside.project, 'src/new/basket.ts'))).toBe(true)
+  await hearthside.answer(0)
   await panel.getByRole('button', { name: 'Move to Trash src/new/basket.ts' }).click()
   await expect(panel.getByRole('button', { name: 'Stage src/new/basket.ts' })).toBeHidden()
   expect(existsSync(join(hearthside.project, 'src/new/basket.ts'))).toBe(false)
@@ -358,11 +366,18 @@ test('amend only the message while there are other changes', async ({ hearthside
   expect(hearthside.git('rev-parse', 'HEAD^{tree}')).toBe(tree)
   await expect(files).toHaveCount(3)
 
-  await panel.getByLabel('Amend').check()
+  // The panel hears of the new commit a moment later, and until then would amend the one before it.
+  await expect(async () => {
+    await panel.getByLabel('Amend').uncheck()
+    await panel.getByLabel('Amend').check()
+    await expect(panel.getByLabel('Commit message')).toHaveValue('Better words', { timeout: 500 })
+  }).toPass()
   await panel.getByRole('button', { name: 'Stage src/cart.ts' }).click()
   await panel.getByRole('button', { name: 'Amend 1' }).click()
+  await expect(panel.getByLabel('Amend')).not.toBeChecked()
   await expect(files).toHaveCount(2)
-  expect(hearthside.git('show', '--format=%s', '--name-only', 'HEAD')).toContain('src/cart.ts')
+  expect(hearthside.git('show', 'HEAD:src/cart.ts')).toContain('export const total')
+  expect(hearthside.git('log', '--format=%s')).toBe('Better words\nFirst')
 })
 
 test('push a branch, and see all of it', async ({ hearthside }) => {

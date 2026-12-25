@@ -169,8 +169,9 @@ test('a double click on the bin of a queued message deletes that one only', asyn
   for (const text of ['one', 'two', 'three']) await hearthside.send(text)
   await expect(queue(hearthside)).toHaveCount(3)
   await doubleClick(queue(hearthside).nth(2).getByRole('button', { name: 'Delete' }))
-  await hearthside.page.waitForTimeout(500)
-  await expect(queue(hearthside)).toHaveText(['one', 'two'])
+  // A second click that did count would have arrived before this.
+  await hearthside.send('four')
+  await expect(queue(hearthside)).toHaveText(['one', 'two', 'four'])
 })
 
 test('decline and say why, with what is in the message box', async ({ hearthside }) => {
@@ -514,7 +515,7 @@ test('read what the agent did', async ({ hearthside }) => {
   await expect(reply.getByRole('button', { name: 'Copied' })).toBeVisible()
   expect(await copied()).toBe('const price = "10" // euro')
   await log.getByRole('button', { name: 'Copy text' }).last().click()
-  expect(await copied()).toContain('Echo: some code')
+  await expect.poll(copied).toContain('Echo: some code')
   await reply.getByText('and a bold').hover()
   await expect(log.locator('time').last()).toHaveCSS('opacity', '1')
   await expect(log.locator('time').last()).toHaveText(/\d+:\d\d/)
