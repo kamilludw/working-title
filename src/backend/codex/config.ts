@@ -185,7 +185,9 @@ export const threadParams = (
       // Codex 0.176+ hides skill descriptions, which stops it picking skills by itself.
       features: { omit_skill_descriptions: false },
       ...profile,
-      ...(runtime && runtimeConfig(runtime)),
+      // All folders share this from the root down. With Codex's own 32 KiB the nearest one, which counts most, would be
+      // the first to be left out. A local model may have too little room for more.
+      ...(runtime ? runtimeConfig(runtime) : { project_doc_max_bytes: 1_000_000 }),
       sandbox_workspace_write: { writable_roots: [context.memoryDir] },
       // The user trusted the folder when adding it, but not a stranger's code. Saying so here keeps Codex from writing
       // it to config.toml.

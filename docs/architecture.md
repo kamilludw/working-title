@@ -173,7 +173,7 @@ flowchart LR
 ### Injected per Codex thread (`codex app-server`)
 - `CODEX_HOME` only for an added account.
 - `thread/start.developerInstructions`: `~/.agents/AGENTS.md` + memory protocol + `MEMORY.md` (first 200 lines / 25 KB, mirroring Claude).
-- `thread/start.config`: `project_doc_fallback_filenames: ["CLAUDE.md"]` (CLAUDE.md-only repos; AGENTS.md still wins per dir); `mcp_servers.<name>.*` from `mcp.json`; `features.omit_skill_descriptions: false` (descriptions listed, as in Claude); `sandbox_workspace_write.writable_roots: [<abs memory dir>]`.
+- `thread/start.config`: `project_doc_fallback_filenames: ["CLAUDE.md"]` (CLAUDE.md-only repos; AGENTS.md still wins per dir); `project_doc_max_bytes: 1000000`, not for local models (all dirs share it from the root down, so Codex's own 32 KiB left out the nearest first); `mcp_servers.<name>.*` from `mcp.json`; `features.omit_skill_descriptions: false` (descriptions listed, as in Claude); `sandbox_workspace_write.writable_roots: [<abs memory dir>]`.
 - Skills: `~/.agents/skills`, repo `.agents/skills` native. Those in `.claude/skills` of the repo and, for the user's own account, of the home folder → `skills/extraRoots/set`, one root per skill (Claude keeps other things in there). Process-wide; fine, as sessions never share an app-server.
 
 ### Memory
@@ -205,7 +205,7 @@ flowchart LR
 - Not a goal for now (ADR 20). Terminal bridge (design A in [research](research/shared-context.md#designs-considered)) parked in roadmap Later.
 
 ### Parity gaps (accepted v1)
-- Instructions: Codex never loads AGENTS.md above the repo root, caps at 32 KiB, shows `@path` literally; Claude does all three. Below cwd Codex loads none, and Claude only when it opens a file there with its own Read tool, so both are told where there are some (`src/backend/context/nestedInstructions.ts`, ADR 204). It gets no `.claude/rules` with `paths`. Keep repo AGENTS.md single-file, import-free, <32 KiB.
+- Instructions: Codex never loads AGENTS.md above the repo root, shows `@path` literally; Claude does both. Below cwd Codex loads none, and Claude only when it opens a file there with its own Read tool, so both are told where there are some (`src/backend/context/nestedInstructions.ts`, ADR 204). It gets no `.claude/rules` with `paths`. Keep repo AGENTS.md single-file, import-free.
 - Native user files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) and the user's native MCP configs still load per tool: "same" means the shared layer and what the project has. Claude puts `${NAME}` of a project's server in as it stands, as its environment has only basic variables; `${NAME:-default}` works there and not in Codex.
 - Skill behaviour: Claude-only frontmatter features, see canonical layout.
 - Windows: bridge symlinks need Developer Mode; junctions untested.

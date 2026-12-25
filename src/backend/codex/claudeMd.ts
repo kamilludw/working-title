@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { foldersUpwards } from '../claude/skills.ts'
 import { frontmatterOf } from '../skillFile.ts'
 
-/** What Codex reads of its own instructions. */
+/** Of all these files together. Codex gets more of what it reads itself, but this part says where it was cut. */
 const MAX_LENGTH = 32_768
 
 export const textOf = (path: string) =>

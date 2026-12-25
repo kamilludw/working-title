@@ -383,11 +383,16 @@ describe('mcp.json for Codex', () => {
     })
     expect(params.config).toMatchObject({
       project_doc_fallback_filenames: ['CLAUDE.md'],
+      project_doc_max_bytes: 1_000_000,
       projects: { '/repo': { trust_level: 'trusted' } },
       sandbox_workspace_write: { writable_roots: ['/m'] },
       shell_environment_policy: { exclude: ['TOKEN'] },
     })
     expect(params).toMatchObject({ sandbox: 'workspace-write', approvalPolicy: 'on-request' })
+    // The model of a local one may have little room.
+    const local = { name: 'x', url: 'http://localhost:1', models: ['m'], context: 8_000 } as const
+    const { config } = threadParams('/repo', context, { config: {}, needs: [] }, 'ask', [], local)
+    expect(config).not.toHaveProperty('project_doc_max_bytes')
     const none = { config: {}, needs: [] }
     expect(threadParams('/repo', context, none, 'ask', []).sandbox).toBe('read-only')
     const trust = (isFork: boolean) => threadParams('/repo', context, none, 'ask', [], null, isFork).config.projects
