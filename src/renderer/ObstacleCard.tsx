@@ -28,16 +28,23 @@ export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at })
 /** Goes on in the same chat, now or once its limit is over. Nothing while it waits for that, or if nobody knows when. */
 export const GoOnButton = (props: {
   readonly obstacle: Obstacle
-  readonly thread: Pick<Thread, 'queue'>
+  readonly thread: Pick<Thread, 'queue' | 'title'>
+  /** Among other chats, where its name has to say which. */
+  readonly inRow?: { readonly className: string; readonly tabIndex: number }
   readonly onGoOn: () => void
   readonly onWait: () => void
 }) => {
-  const { obstacle, onGoOn, onWait } = props
+  const { inRow, obstacle, onGoOn, onWait, thread } = props
   const at = obstacle._tag === 'Limit' && obstacle.resetsAt !== null ? continuesAt(obstacle.resetsAt) : null
   const isOver = useIsOver(at)
   // The second half of a double click would send it again, or hit whatever moved up to take its place.
   const button = (label: string, onClick: () => void) => (
-    <button type="button" className={BUTTON} onClick={({ detail }) => detail < 2 && onClick()}>
+    <button
+      type="button"
+      className={BUTTON}
+      {...(inRow && { ...inRow, 'aria-label': `${label}: ${thread.title}` })}
+      onClick={({ detail }) => detail < 2 && onClick()}
+    >
       {label}
     </button>
   )
@@ -45,7 +52,7 @@ export const GoOnButton = (props: {
   if (obstacle._tag === 'Busy') return button('Try again', onGoOn)
   if (at === null) return null
   if (isOver) return button('Continue', onGoOn)
-  return isTimed(props.thread) ? null : button(`Continue at ${momentOf(at)}`, onWait)
+  return isTimed(thread) ? null : button(`Continue at ${momentOf(at)}`, onWait)
 }
 
 /** Why the last turn stopped, and the ways to go on. */

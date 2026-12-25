@@ -145,7 +145,20 @@ test('go on from the overview, also with a chat that was only looked at', async 
   await expect(stopped.getByRole('listitem')).toHaveCount(3)
   await expect(chat('wait two').locator('[data-open]')).toContainText('The app was quit while the agent was working.')
 
-  await chat('ask one').getByRole('button', { name: 'Go on', exact: true }).click()
+  // In the row, with the look and the one Tab stop of the other buttons there.
+  const goOn = chat('ask one').getByRole('button', { name: 'Go on: ask one' })
+  const inRow = async () => {
+    const [button, open] = [await goOn.boundingBox(), await chat('ask one').locator('[data-open]').boundingBox()]
+    return button && open && button.y + button.height <= open.y + open.height
+  }
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1300, 800))
+  await expect.poll(inRow).toBe(true)
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(700, 800))
+  await expect.poll(inRow).toBe(false)
+  await expect(goOn).toHaveAttribute('tabindex', '-1')
+  await chat('ask one').locator('[data-open]').focus()
+  await expect(goOn).toHaveAttribute('tabindex', '0')
+  await goOn.click()
   await expect(chat('ask one')).toBeHidden()
   await expect(page.locator('[data-open]').filter({ hasText: 'ask one' })).toBeFocused()
   await expect(page.getByRole('main')).toContainText('Resumed echo: Go on where you stopped.')
@@ -154,7 +167,7 @@ test('go on from the overview, also with a chat that was only looked at', async 
     .click()
   await expect(chat('limit 3600').getByRole('button', { name: /^Continue/ })).toBeHidden()
   await expect(inSidebar('limit 3600')).toContainText('Goes on at')
-  await expect(chat('wait two').getByRole('button', { name: 'Go on', exact: true })).toBeVisible()
+  await expect(chat('wait two').getByRole('button', { name: 'Go on: wait two' })).toBeVisible()
 })
 
 test('go on with another agent after a quit', async ({ hearthside }) => {
@@ -191,7 +204,7 @@ test('go on from the overview when the app was closed at the end of a limit', as
   await expect(card(page).getByRole('button', { name: 'Continue', exact: true })).toBeHidden()
   await page.keyboard.press('Meta+Shift+d')
   const stopped = page.getByRole('main').getByRole('region', { name: 'Stopped' })
-  await stopped.getByRole('button', { name: 'Continue', exact: true }).click()
+  await stopped.getByRole('button', { name: 'Continue: limit 3600' }).click()
   await expect(stopped).toBeHidden()
   await page.keyboard.press('Enter')
   await expect(hearthside.transcript()).toContainText('echo: Go on where you stopped.', { ignoreCase: true })

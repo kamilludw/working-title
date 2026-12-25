@@ -140,6 +140,8 @@ const PullRequestButton = (props: {
   )
 }
 
+const BUTTON = 'shrink-0 rounded border border-line px-2 py-0.5 hover:bg-line'
+
 type Action = 'open' | 'openPullRequest' | 'pin' | 'archive' | 'finish' | 'menu' | 'mark'
 
 /** Only what it shows, so that one chat that goes on doesn't draw all of them again. */
@@ -164,6 +166,7 @@ const Row = memo(
     readonly finishing: string | null
     readonly isFinishing: boolean
     readonly act: (id: ThreadId, action: Action) => void
+    readonly goOn: ReactNode
     readonly children?: ReactNode
   }) => {
     const { act, id, pinned, place, title } = props
@@ -186,7 +189,7 @@ const Row = memo(
     )
     return (
       <li ref={ref} data-chat={id} className="rounded hover:bg-panel focus-within:bg-panel">
-        <div className="@container/chat flex items-center gap-3 pr-1 text-xs">
+        <div className="@container/chat flex flex-wrap items-center gap-x-3 pr-1 text-xs">
           <button
             type="button"
             data-open
@@ -222,6 +225,7 @@ const Row = memo(
               onClick={() => act(id, 'openPullRequest')}
             />
           )}
+          {props.goOn}
           {finishing !== null && (
             <button
               type="button"
@@ -230,7 +234,7 @@ const Row = memo(
               title={finishing}
               // A disabled one would lose the focus to a question that is then cancelled.
               aria-disabled={props.isFinishing}
-              className="shrink-0 rounded border border-line px-2 py-0.5 hover:bg-line aria-disabled:opacity-50"
+              className={`${BUTTON} aria-disabled:opacity-50`}
               // As with Archive.
               onClick={({ detail }) => detail < 2 && act(id, 'finish')}
             >
@@ -297,7 +301,12 @@ const Approvals = (props: {
 }
 
 /** For another account, or to read why, there is the chat. */
-const GoOn = (props: { readonly thread: Thread; readonly obstacle: Obstacle; readonly onGone: () => void }) => {
+const GoOn = (props: {
+  readonly thread: Thread
+  readonly obstacle: Obstacle
+  readonly tabIndex: number
+  readonly onGone: () => void
+}) => {
   const { obstacle, thread } = props
   const { id: threadId } = thread
   const call = useCall()
@@ -306,8 +315,10 @@ const GoOn = (props: { readonly thread: Thread; readonly obstacle: Obstacle; rea
   }
   const isUnsent = obstacle._tag === 'CutOff' && obstacle.unsent
   return (
-    <div className="pt-1 pr-2 pb-2 pl-7.5 empty:hidden">
+    // In a small window below the row, where the title needs the room.
+    <div className="flex empty:hidden @max-[600px]/chat:order-last @max-[600px]/chat:w-full @max-[600px]/chat:pt-1 @max-[600px]/chat:pb-2 @max-[600px]/chat:pl-7.5">
       <GoOnButton
+        inRow={{ className: BUTTON, tabIndex: props.tabIndex }}
         obstacle={obstacle}
         thread={thread}
         onGoOn={() =>
@@ -500,11 +511,15 @@ export const Overview = (props: {
           finishing={how && aboutFinishing(how)}
           isFinishing={isFinishing}
           act={act}
+          goOn={
+            obstacle && (
+              <GoOn thread={thread} obstacle={obstacle} tabIndex={id === current ? 0 : -1} onGone={() => focus(id)} />
+            )
+          }
         >
           {approvals.length > 0 && (
             <Approvals threadId={id} place={place} approvals={approvals} onAnswered={() => focus(id)} />
           )}
-          {obstacle && <GoOn thread={thread} obstacle={obstacle} onGone={() => focus(id)} />}
         </Row>
       </PlaceContext>
     )
