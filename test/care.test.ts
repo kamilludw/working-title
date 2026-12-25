@@ -881,6 +881,59 @@ describe('checks after a turn', () => {
     120_000,
   )
 
+  it.live(
+    'stay due when their chat was deleted and came back',
+    () =>
+      Effect.gen(function* () {
+        const { folder, launch } = yield* setup
+        const { care, lastly, newThread, projectId, quit, story, threads, until } = yield* launch
+        const go = join(folder, '..', 'go')
+        yield* care.SetCheckCommand({ projectId, command: waitFor(go) })
+        const during = yield* newThread
+        yield* threads.sendTurn(during, 'write a.txt')
+        yield* lastly(during, 'check running')
+        yield* threads.archive(during, 'leaving')
+        yield* lastly(during, 'check interrupted')
+        yield* threads.archive(during, false)
+        const working = yield* newThread
+        yield* threads.sendTurn(working, 'wait')
+        yield* until(threads.findThread(working), ({ state }) => state._tag === 'Running')
+        writeFileSync(join(folder, 'b.txt'), 'b')
+        yield* threads.archive(working, 'leaving')
+        yield* threads.archive(working, false)
+        writeFileSync(go, '')
+        yield* Effect.promise(() => setTimeout(500))
+        for (const id of [during, working]) {
+          assert.notInclude(yield* story(id), 'check completed')
+          yield* threads.sendTurn(id, 'hello')
+          yield* lastly(id, 'check completed')
+        }
+        // Archived by hand later, it is done with like any other.
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
+        yield* threads.sendTurn(during, 'write d.txt')
+        yield* lastly(during, 'check running')
+        yield* threads.archive(during, true)
+        yield* lastly(during, 'check interrupted')
+        yield* threads.archive(during, false)
+        yield* threads.sendTurn(during, 'hello')
+        yield* until(threads.findThread(during), ({ state }) => state._tag === 'Idle')
+        yield* Effect.promise(() => setTimeout(500))
+        assert.strictEqual((yield* story(during)).at(-1), 'user')
+        // One that is gone for good takes along what it owes.
+        const gone = yield* newThread
+        yield* threads.sendTurn(gone, 'write e.txt')
+        yield* lastly(gone, 'check running')
+        yield* threads.archive(gone, 'leaving')
+        yield* threads.deleteThread(gone)
+        yield* quit
+        const next = yield* launch
+        const { threads: cared } = yield* next.state
+        assert.notProperty(cared, gone)
+        yield* next.quit
+      }),
+    120_000,
+  )
+
   it.effect(
     'are only told of when the quit was long ago',
     () =>

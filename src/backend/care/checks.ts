@@ -145,10 +145,11 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   /** Ends when a thread works again, or is no longer there to see. */
   const goesOn = (id: ThreadId) =>
     threads.workspace.pipe(
-      Stream.map((workspace) => {
+      Stream.mapEffect((workspace) => {
         const thread = workspace.threads.find((other) => other.id === id)
-        if (!thread || isActive(thread.state)) return 'left'
-        return thread.archived ? 'archived' : 'here'
+        if (!thread || isActive(thread.state)) return Effect.succeed('left' as const)
+        if (!thread.archived) return Effect.succeed('here' as const)
+        return Effect.map(threads.isLeaving(id), (is) => (is ? 'left' : 'archived'))
       }),
       Stream.filter((where) => where !== 'here'),
       Stream.runHead,
@@ -192,7 +193,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         yield* giveUp(threadId, 'the agent changed nothing')
       return null
     }).pipe(Effect.raceFirst(goesOn(threadId)))
-    // Whoever archives it is done with it. Otherwise it stays due.
+    // Whoever archives it is done with it. Otherwise it stays due, also when its deletion may be undone.
     if (outcome === 'archived') return yield* owe(threadId, null)
     if (outcome !== 'failed') return
     const isDealtWith =

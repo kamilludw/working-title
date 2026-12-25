@@ -29,7 +29,11 @@ export const AttentionRpc = RpcGroup.make(
   Rpc.make('Look', { payload: { threadIds: Schema.Array(ThreadId), moved: Schema.Boolean }, error: Rejected }),
   Rpc.make('MarkUnread', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('PinThread', { payload: { threadId: ThreadId, on: Schema.Boolean }, error: Rejected }),
-  Rpc.make('ArchiveThread', { payload: { threadId: ThreadId, on: Schema.Boolean }, error: Rejected }),
+  /** `leaving`: it was deleted, but the user can still undo that. */
+  Rpc.make('ArchiveThread', {
+    payload: { threadId: ThreadId, on: Schema.Union([Schema.Boolean, Schema.Literal('leaving')]) },
+    error: Rejected,
+  }),
   Rpc.make('SearchChats', { payload: { query: Schema.String }, success: Hits }),
   Rpc.make('WatchPreferences', { success: Preferences, stream: true }),
   Rpc.make('SetPreferences', { payload: { changes: PreferenceChanges } }),

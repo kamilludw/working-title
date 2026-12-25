@@ -19,7 +19,7 @@ export const useDeleteThread = () => {
     ({ archived, id, title }: Thread) => {
       recent.add(id)
       setLeaving((leaving) => [...leaving, { id, title, archived }])
-      if (!archived) void call((client) => client('ArchiveThread', { threadId: id, on: true }))
+      if (!archived) void call((client) => client('ArchiveThread', { threadId: id, on: 'leaving' }))
     },
     [call, setLeaving],
   )

@@ -308,8 +308,10 @@ export class Threads extends Context.Service<
       },
     ) => Effect.Effect<Thread, Rejected>
     readonly pin: (id: ThreadId, on: boolean) => Effect.Effect<void, Rejected>
-    /** Also stops its agent. The next message brings it back. */
-    readonly archive: (id: ThreadId, on: boolean) => Effect.Effect<void, Rejected>
+    /** Also stops its agent. The next message brings it back. `leaving`: deleted, but the user can still undo that. */
+    readonly archive: (id: ThreadId, on: boolean | 'leaving') => Effect.Effect<void, Rejected>
+    /** Of one that is archived: whether that is only for as long as its deletion can be undone. */
+    readonly isLeaving: (id: ThreadId) => Effect.Effect<boolean>
     /** Tells which threads the user has in front of them, and whether that is because they went to another one. */
     readonly look: (ids: ReadonlyArray<ThreadId>, moved: boolean) => Effect.Effect<void, Rejected>
     readonly isLookedAt: (id: ThreadId) => boolean
@@ -337,7 +339,7 @@ export class Threads extends Context.Service<
     readonly peek: (id: ThreadId) => Effect.Effect<Transcript.Transcript | null>
     /** Every thread in which something happens, but for text that is streamed. */
     readonly touched: Stream.Stream<ThreadId>
-    /** Not for one that was archived meanwhile. */
+    /** Not for one that was archived meanwhile, unless it is leaving. */
     readonly finished: Stream.Stream<Finished>
     /** What the last quit or a crash cut off. */
     readonly unfinished: ReadonlyArray<Work>
@@ -408,6 +410,8 @@ export class Threads extends Context.Service<
       const live = new Map<ThreadId, Live>()
       const touched = yield* PubSub.unbounded<ThreadId>()
       const finished = yield* PubSub.unbounded<Finished>()
+      /** Those that were last archived by a deletion. */
+      const undoable = new Set<ThreadId>()
       const refilled = yield* PubSub.unbounded<ThreadId>()
       let lookedAt: ReadonlyArray<ThreadId> = []
       /** What `setUnread` gave threads as `unread`, since the user last went to another one. */
@@ -740,7 +744,7 @@ export class Threads extends Context.Service<
       }
 
       const tellFinished = ({ row }: Live, since: ItemId | null, isDone: boolean) =>
-        since === null || row.archived
+        since === null || (row.archived && !undoable.has(row.id))
           ? Effect.void
           : Effect.asVoid(PubSub.publish(finished, { threadId: row.id, since, isDone }))
 
@@ -1630,6 +1634,7 @@ export class Threads extends Context.Service<
           yield* Effect.gen(function* () {
             // First, so that nothing can start or show the thread any more.
             live.delete(id)
+            undoable.delete(id)
             yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: w.threads.filter((t) => t.id !== id) }))
             yield* Scope.close(thread.scope, Exit.void)
             yield* store.deleteThread(id)
@@ -1643,10 +1648,12 @@ export class Threads extends Context.Service<
           yield* update(yield* open(id), { pinned }, choose)
         }),
 
-        archive: Effect.fn('Threads.archive')(function* (id, archived) {
+        archive: Effect.fn('Threads.archive')(function* (id, on) {
           const thread = yield* open(id)
-          const patch = { archived, unread: null }
-          if (!archived) return yield* update(thread, patch, choose)
+          const patch = { archived: on !== false, unread: null }
+          if (on === false) return yield* update(thread, patch, choose)
+          if (on === 'leaving') undoable.add(id)
+          else undoable.delete(id)
           yield* Effect.gen(function* () {
             yield* choose(thread, patch)
             yield* patchThread(id, { ...patch, background: [] })
@@ -1840,6 +1847,7 @@ export class Threads extends Context.Service<
         finished: Stream.fromPubSub(finished),
         cutOff: crashed.map(({ id }) => id),
         unfinished: working.flatMap((it) => (typeof it === 'string' ? [] : [{ threadId: it[0], since: it[1] }])),
+        isLeaving: (id) => Effect.sync(() => undoable.has(id)),
         isHalted: (id) => Effect.sync(() => halted.has(id)),
         putItem: (id, item) => Effect.flatMap(open(id), (thread) => putItem(thread, item)),
         appendText: (id, itemId, text) =>
