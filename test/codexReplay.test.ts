@@ -292,6 +292,36 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it('allows an MCP tool for the session only where Codex can remember just that', () => {
+    const ask = (meta: object) => {
+      const params = {
+        ...{ threadId: 't', mode: 'form', serverName: 'files', message: 'Run delete?' },
+        requestedSchema: { type: 'object', properties: {} },
+        _meta: { codex_approval_kind: 'mcp_tool_call', tool_params: {}, ...meta },
+      }
+      const method = 'mcpServer/elicitation/request'
+      const asked = translateRequest({ _tag: 'Request', id: 1, method, params, subagent: false }, new Map())
+      if (asked._tag !== 'Ask' || asked.approval._tag !== 'Action') return assert.fail(asked._tag)
+      return { ...asked.approval, answer: asked.answer }
+    }
+    for (const persist of ['session', ['session', 'always']]) {
+      const { answer, detail, options } = ask({ persist })
+      assert.deepStrictEqual(options, ['accept', 'acceptForSession', 'decline'])
+      assert.include(detail, '“Allow for this session” covers: this tool of files, whatever it is given')
+      const yes = { action: 'accept', content: {}, _meta: null }
+      assert.deepStrictEqual(answer('accept'), { result: yes })
+      assert.deepStrictEqual(answer('acceptForSession'), { result: { ...yes, _meta: { persist: 'session' } } })
+      assert.deepStrictEqual(answer('decline'), { result: { action: 'decline', content: null, _meta: null } })
+    }
+    for (const meta of [{}, { persist: 'always' }, { persist: ['always'] }, { persist: null }, { persist: { a: 1 } }]) {
+      const { detail, options } = ask(meta)
+      assert.deepStrictEqual(options, ['accept', 'decline'])
+      assert.notInclude(detail, 'session')
+    }
+    // A server that asks something itself is not a tool.
+    assert.deepStrictEqual(ask({ codex_approval_kind: 'other', persist: 'session' }).options, ['accept', 'decline'])
+  })
+
   it('lets a rule of the project answer only for a command, and shows what else is asked', () => {
     const ask = (rest: object) => {
       const params = { threadId: 't', turnId: '1', itemId: 'c', command: 'npm test', cwd: '/repo', ...rest }

@@ -397,7 +397,12 @@ const Elicitation = Struct({
   requestedSchema: Struct({ properties: Schema.Record(Str, Schema.Unknown) }),
   _meta: optionalKey(Schema.Unknown),
 })
-const ToolCall = Struct({ codex_approval_kind: Literal('mcp_tool_call'), tool_params: Schema.Unknown })
+const ToolCall = Struct({
+  codex_approval_kind: Literal('mcp_tool_call'),
+  tool_params: Schema.Unknown,
+  /** How long Codex can remember a yes, in one word or several. `always` would save it outside the app. */
+  persist: optionalKey(Schema.Unknown),
+})
 const isToolCall = Schema.is(ToolCall)
 
 const UserInput = Struct({
@@ -515,18 +520,27 @@ export const translateRequest = (
       const decline: Reply = { result: { action: 'decline', content: null, _meta: null } }
       return Schema.decodeUnknownOption(Elicitation)(params).pipe(
         Option.filter((e) => Object.keys(e.requestedSchema.properties).length === 0),
-        Option.map((e) =>
-          ask(
+        Option.map((e) => {
+          const call = isToolCall(e._meta) ? e._meta : null
+          const canLast = [call?.persist].flat().includes('session')
+          return ask(
             {
               title: `Allow ${e.serverName}?`,
-              detail: lines(e.message, isToolCall(e._meta) && JSON.stringify(e._meta.tool_params, null, 2)),
+              detail: lines(
+                e.message,
+                call && JSON.stringify(call.tool_params, null, 2),
+                canLast && `“Allow for this session” covers: this tool of ${e.serverName}, whatever it is given`,
+              ),
               reason: null,
             },
-            (decision) =>
-              decision === 'decline' ? decline : { result: { action: 'accept', content: {}, _meta: null } },
-            ['accept', 'decline'],
-          ),
-        ),
+            (decision) => {
+              if (decision === 'decline') return decline
+              const _meta = decision === 'acceptForSession' ? { persist: 'session' } : null
+              return { result: { action: 'accept', content: {}, _meta } }
+            },
+            canLast ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline'],
+          )
+        }),
         Option.getOrElse(() =>
           refuse(
             'An MCP server asked for something that Hearthside can’t show, such as a form. It was declined.',
