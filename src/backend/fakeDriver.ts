@@ -476,7 +476,7 @@ const CATALOGS: Record<Provider, Catalog> = {
   codex: {
     models: [
       { ...plain, id: 'sol', name: 'GPT-6-Sol', speeds: speeds.slice(0, 2) },
-      { ...plain, id: 'sol-5', name: 'GPT-5.6-Sol', speeds },
+      { ...plain, id: 'sol-5', name: 'GPT-5.6-Sol', speeds, ultracode: true },
     ],
     defaults: { ...UNSET, model: 'sol', effort: 'high' },
   },

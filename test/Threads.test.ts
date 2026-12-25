@@ -784,9 +784,13 @@ describe('Threads', () => {
       old
         .prepare("UPDATE threads SET provider = 'claude', account = 'claude', providerThreadOf = 'claude' WHERE id = ?")
         .run(id)
+      old.prepare('UPDATE threads SET settings = ? WHERE id = ?').run(JSON.stringify({ ...UNSET, effort: 'ultra' }), id)
       old.close()
 
       const { threads } = yield* launch
+      const [workspace] = yield* threads.workspace.pipe(Stream.take(1), Stream.runCollect)
+      const settings = workspace?.threads.find((thread) => thread.id === id)?.settings
+      assert.deepStrictEqual(settings, { ...UNSET, ultracode: true })
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
       yield* threads.sendTurn(legacy, 'b')

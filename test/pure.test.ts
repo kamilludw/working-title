@@ -402,6 +402,10 @@ describe('settings', () => {
     // Claude's own name for one of the listed models, so it may be missing while it still works.
     expect(gone({ model: 'default' })).toEqual({ model: false, effort: false })
   })
+  it('leave Ultracode out for a model without it, whatever the agent is set to', () => {
+    expect(shown({ model: 'none' }, { ultracode: true })).toMatchObject({ ultracode: false })
+    expect(shown({ model: 'unknown' }, { ultracode: true })).toMatchObject({ ultracode: true })
+  })
   it('survive a change of model as far as the new one allows', () => {
     const all = { model: 'big', effort: 'max', speed: 'fast', ultracode: true }
     expect(withModel(all, model)).toEqual(all)

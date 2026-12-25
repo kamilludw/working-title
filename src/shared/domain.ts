@@ -57,7 +57,7 @@ export const Settings = Schema.Struct({
   model: Schema.NullOr(Schema.String),
   effort: Schema.NullOr(Schema.String),
   speed: Schema.NullOr(Schema.String),
-  /** Claude only: it plans and runs many subagents by itself. */
+  /** It plans and runs many subagents by itself. */
   ultracode: Schema.NullOr(Schema.Boolean),
 })
 export type Settings = typeof Settings.Type

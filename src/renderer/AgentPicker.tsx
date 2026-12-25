@@ -106,6 +106,8 @@ export const AgentPicker = ({
   const { efforts = [], speeds = [], ultracode = false } = now?.model ?? {}
   const [normal, fast] = speeds
   const model = now?.model?.name ?? id ?? `${PROVIDER_NAMES[provider]} default`
+  // Codex has it instead of an effort, Claude beside one.
+  const isUltra = ultracode && shown.ultracode === true && provider === 'codex'
   const hasTwo = accounts.filter((other) => other.provider === provider).length > 1
   return (
     <>
@@ -123,12 +125,14 @@ export const AgentPicker = ({
         <PlainSelect
           aria-label="Effort"
           title={
-            now?.gone.effort
-              ? `${model} doesn’t offer this level, so the agent may ignore it.`
-              : 'How long it thinks. More gives better answers, but slower, and uses more of your plan.'
+            isUltra
+              ? 'Ultracode decides how long it thinks.'
+              : now?.gone.effort
+                ? `${model} doesn’t offer this level, so the agent may ignore it.`
+                : 'How long it thinks. More gives better answers, but slower, and uses more of your plan.'
           }
           value={shown.effort ?? ''}
-          disabled={disabled}
+          disabled={disabled || isUltra}
           onChange={(event) => set({ effort: event.target.value || null })}
         >
           {!efforts.includes(shown.effort ?? '') && (
@@ -164,7 +168,7 @@ export const AgentPicker = ({
       {ultracode && (
         <Switch
           label="Ultracode"
-          title="Claude plans the work and runs many subagents. Uses far more of your plan."
+          title={`${PROVIDER_NAMES[provider]} plans the work and runs many subagents. Uses far more of your plan.`}
           checked={shown.ultracode ?? false}
           disabled={disabled}
           onChange={(on) => set({ ultracode: on })}

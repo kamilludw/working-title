@@ -1,5 +1,5 @@
 import { Effect, Schema } from 'effect'
-import { type Catalog, type Model, type Settings, UNSET } from '../../shared/domain.ts'
+import type { Catalog, Model, Settings } from '../../shared/domain.ts'
 import type { AppServer } from './AppServer.ts'
 import { eachOf } from './each.ts'
 import { requireSignIn } from './signIn.ts'
@@ -20,6 +20,11 @@ const Config = Schema.Struct({
   config: Schema.Struct({ model: Optional, model_reasoning_effort: Optional, service_tier: Optional }),
 })
 
+/** Among the efforts, but it is what Claude calls Ultracode: as much thought as there is, and many subagents. */
+const ULTRA = 'ultra'
+/** With Ultracode, the chosen effort only counts again once that is off. */
+export const effortOf = ({ effort, ultracode }: Settings) => (ultracode ? ULTRA : effort)
+
 /** Codex's own id for normal speed. Leaving the tier out keeps the last one. */
 const NORMAL_SPEED = { id: 'default', name: 'Standard' }
 
@@ -32,15 +37,16 @@ export const listModels = Effect.fnUntraced(function* (server: AppServer, cwd: s
     const page: typeof ModelList.Type = yield* server.request('model/list', { cursor }, ModelList)
     for (const model of yield* eachOf('models', CodexModel, page.data)) {
       const speeds = model.serviceTiers ?? []
+      const efforts = (model.supportedReasoningEfforts ?? []).map((option) => option.reasoningEffort)
       if (model.isDefault) preset = model.model
       models.push({
         id: model.model,
         name: model.displayName,
-        efforts: (model.supportedReasoningEfforts ?? []).map((option) => option.reasoningEffort),
+        efforts: efforts.filter((effort) => effort !== ULTRA),
         defaultEffort: model.defaultReasoningEffort ?? null,
         speeds: speeds.length === 0 ? [] : [NORMAL_SPEED, ...speeds],
         defaultSpeed: model.defaultServiceTier ?? NORMAL_SPEED.id,
-        ultracode: false,
+        ultracode: efforts.includes(ULTRA),
       })
     }
     cursor = page.nextCursor ?? null
@@ -48,23 +54,27 @@ export const listModels = Effect.fnUntraced(function* (server: AppServer, cwd: s
 
   const { config } = yield* server.request('config/read', { cwd, includeLayers: false }, Config)
   const model = config.model ?? preset
+  const own = models.find(({ id }) => id === model)
+  const effort = config.model_reasoning_effort
   // The config also takes a tier's name, such as "fast" for "priority".
   const tier = config.service_tier?.toLowerCase()
   const speed = models.flatMap((m) => m.speeds).find(({ id, name }) => id === tier || name.toLowerCase() === tier)
-  return {
-    models,
-    defaults: {
-      ...UNSET,
-      model,
-      effort: config.model_reasoning_effort ?? models.find(({ id }) => id === model)?.defaultEffort ?? null,
-      speed: speed?.id ?? null,
-    },
-  } satisfies Catalog
+  const defaults: Settings = {
+    model,
+    effort: (effort === ULTRA ? null : effort) ?? own?.defaultEffort ?? null,
+    speed: speed?.id ?? null,
+    ultracode: (effort === ULTRA && own?.ultracode) || null,
+  }
+  return { models, defaults } satisfies Catalog
 })
 
 /** Codex keeps these for later turns too, so they only have to be right when a turn starts. */
-export const turnSettings = ({ effort, model, speed }: Settings) => ({
-  ...(model !== null && { model }),
-  ...(effort !== null && { effort }),
-  ...(speed !== null && { serviceTier: speed }),
-})
+export const turnSettings = (settings: Settings) => {
+  const { model, speed } = settings
+  const effort = effortOf(settings)
+  return {
+    ...(model !== null && { model }),
+    ...(effort !== null && { effort }),
+    ...(speed !== null && { serviceTier: speed }),
+  }
+}

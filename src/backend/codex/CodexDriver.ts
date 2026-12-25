@@ -31,7 +31,7 @@ import { bare } from './command.ts'
 import { draftParams, introFor, type ThreadParams, threadParams, translateServers, withAppTools } from './config.ts'
 import { forkConversation, listConversations, readConversation } from './history.ts'
 import { catalogOf, type Runtime } from './localModels.ts'
-import { listModels, turnSettings } from './models.ts'
+import { effortOf, listModels, turnSettings } from './models.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
 import { listSkills, messageInput } from './skills.ts'
 import { makeSubagents } from './subagents.ts'
@@ -334,7 +334,7 @@ export const openSession = Effect.fnUntraced(function* (
             // These win from the ones beside it.
             settings: {
               model: settings.model ?? model,
-              reasoning_effort: settings.effort ?? reasoningEffort,
+              reasoning_effort: effortOf(settings) ?? reasoningEffort,
               developer_instructions: null,
             },
           },

@@ -687,14 +687,35 @@ describe('Codex edge cases', () => {
       const { crash, requests, server } = yield* scripted(signedIn)
       const session = yield* openSession(server, PARAMS, null, [])
       yield* session.sendTurn('one', UNSET, [])
-      yield* session.sendTurn('two', { model: 'sol', effort: 'ultra', speed: 'priority', ultracode: null }, ['before'])
+      yield* session.sendTurn('two', { model: 'sol', effort: 'max', speed: 'priority', ultracode: null }, ['before'])
       const [one, two] = requests('turn/start').map(({ params }) => params)
       assert.hasAllKeys(one, ['threadId', 'input'])
       assert.deepStrictEqual(
         ((two?.input ?? []) as ReadonlyArray<Json>).map(({ text }) => text),
         ['before', 'two'],
       )
-      assert.deepInclude(two, { model: 'sol', effort: 'ultra', serviceTier: 'priority' })
+      assert.deepInclude(two, { model: 'sol', effort: 'max', serviceTier: 'priority' })
+      yield* crash
+    }),
+  )
+
+  it.effect('sends Ultracode as the effort that it is for Codex, also while planning, and takes it back', () =>
+    Effect.gen(function* () {
+      const { crash, requests, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const settings = { ...UNSET, model: 'sol', effort: 'low' }
+      yield* session.sendTurn('one', { ...settings, ultracode: true }, [])
+      yield* session.sendTurn('two', { ...settings, ultracode: true }, [], [], true)
+      yield* session.sendTurn('three', { ...settings, ultracode: false }, [])
+      const efforts = requests('turn/start').map(({ params }) => {
+        const { settings } = (params?.collaborationMode ?? {}) as { settings?: Json }
+        return [params?.effort, settings?.reasoning_effort]
+      })
+      assert.deepStrictEqual(efforts, [
+        ['ultra', undefined],
+        ['ultra', 'ultra'],
+        ['low', 'low'],
+      ])
       yield* crash
     }),
   )
@@ -1254,10 +1275,10 @@ describe('Codex edge cases', () => {
 
   it.effect('lists all pages of models, and the ones the user has configured', () =>
     Effect.gen(function* () {
-      const model = (name: string, isDefault: boolean, serviceTiers: ReadonlyArray<object>) => ({
+      const model = (name: string, isDefault: boolean, serviceTiers: ReadonlyArray<object>, ...more: string[]) => ({
         model: name,
         displayName: name,
-        supportedReasoningEfforts: [{ reasoningEffort: 'low' }],
+        supportedReasoningEfforts: ['low', ...more].map((reasoningEffort) => ({ reasoningEffort })),
         defaultReasoningEffort: 'low',
         serviceTiers,
         isDefault,
@@ -1267,22 +1288,29 @@ describe('Codex edge cases', () => {
         ...signedIn,
         'model/list': ({ cursor }: Json) =>
           cursor === null
-            ? { data: [model('sol', true, [{ id: 'priority', name: 'Fast' }])], nextCursor: 'more' }
+            ? { data: [model('sol', true, [{ id: 'priority', name: 'Fast' }], 'ultra')], nextCursor: 'more' }
             : { data: [model('luna', false, [])], nextCursor: null },
         'config/read': () => ({ config }),
       })
       const { defaults, models } = yield* listModels(server, '/')
       assert.deepStrictEqual(defaults, { ...UNSET, model: 'sol', effort: 'low' })
       assert.deepStrictEqual(
-        models.map(({ id, speeds }) => [id, speeds.map((speed) => speed.id)]),
+        models.map(({ efforts, id, speeds, ultracode }) => [id, speeds.map((speed) => speed.id), efforts, ultracode]),
         [
-          ['sol', ['default', 'priority']],
-          ['luna', []],
+          ['sol', ['default', 'priority'], ['low'], true],
+          ['luna', [], ['low'], false],
         ],
       )
       Object.assign(config, { model: 'mine', model_reasoning_effort: 'high', service_tier: 'fast' })
       const mine = { model: 'mine', effort: 'high', speed: 'priority', ultracode: null }
       assert.deepStrictEqual((yield* listModels(server, '/')).defaults, mine)
+      const ultra = Effect.fnUntraced(function* (model: string) {
+        Object.assign(config, { model, model_reasoning_effort: 'ultra', service_tier: null })
+        const { defaults } = yield* listModels(server, '/')
+        return [defaults.effort, defaults.ultracode]
+      })
+      assert.deepStrictEqual(yield* ultra('sol'), ['low', true])
+      assert.deepStrictEqual(yield* ultra('luna'), ['low', null])
     }),
   )
 

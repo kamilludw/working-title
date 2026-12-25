@@ -11,7 +11,7 @@ export const resolve = ({ defaults, models }: Catalog, settings: Settings) => {
       model: id,
       effort: settings.effort ?? (settings.model === null ? defaults.effort : null) ?? model?.defaultEffort ?? null,
       speed: settings.speed ?? preset ?? model?.defaultSpeed ?? null,
-      ultracode: settings.ultracode ?? defaults.ultracode ?? false,
+      ultracode: settings.ultracode ?? (model?.ultracode !== false && defaults.ultracode === true),
     },
     /** What was chosen here, but isn't offered any more. */
     gone: {

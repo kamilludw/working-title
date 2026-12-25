@@ -548,6 +548,13 @@ test('choose a model with the keyboard, and one of three speeds', async () => {
   await expect(model).toBeFocused()
   await page.getByText('Ultrafast').click()
   await expect(page.getByRole('radio', { name: 'Ultrafast' })).toBeChecked()
+  const effort = page.getByRole('combobox', { name: 'Effort' })
+  const ultracode = page.getByRole('switch', { name: 'Ultracode' })
+  await expect(page.getByTitle('Codex plans the work and runs many subagents.')).toBeVisible()
+  await ultracode.check()
+  await expect(effort).toBeDisabled()
+  await ultracode.uncheck()
+  await expect(effort).toBeEnabled()
 
   await model.press('Enter')
   await page.keyboard.press('ArrowRight')

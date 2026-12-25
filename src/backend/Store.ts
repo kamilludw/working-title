@@ -50,6 +50,10 @@ const ThreadRow = Schema.Struct({
 })
 export type ThreadRow = typeof ThreadRow.Type
 
+/** Older builds took Codex's Ultracode for one more effort, and carried it into new chats. */
+const withUltracode = (row: ThreadRow): ThreadRow =>
+  row.settings.effort === 'ultra' ? { ...row, settings: { ...row.settings, effort: null, ultracode: true } } : row
+
 /** What a search found: the whole text of an item. */
 const Found = Schema.Struct({
   threadId: ThreadId,
@@ -450,7 +454,11 @@ export class Store extends Context.Service<
           Effect.orDie,
         ),
         setAside: (threadId) => sql`INSERT INTO asides ${sql.insert({ threadId })}`.pipe(Effect.asVoid, Effect.orDie),
-        threads: sql`SELECT * FROM threads ORDER BY rowid DESC`.pipe(Effect.flatMap(decodeThreads), Effect.orDie),
+        threads: sql`SELECT * FROM threads ORDER BY rowid DESC`.pipe(
+          Effect.flatMap(decodeThreads),
+          Effect.map((rows) => rows.map(withUltracode)),
+          Effect.orDie,
+        ),
         items: (threadId) =>
           sql<{ json: string }>`SELECT json FROM items WHERE threadId = ${threadId} ORDER BY seq`.pipe(
             Effect.flatMap(Effect.forEach((row) => decodeItem(row.json))),
