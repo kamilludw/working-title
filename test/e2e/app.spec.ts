@@ -197,7 +197,7 @@ test('always allow a command in a project, until it is taken back', async () => 
   await expect(transcript().getByText('You chose accept')).toHaveCount(2)
 
   await sidebar().getByText(basename(dir), { exact: true }).click()
-  await expect(page.getByText('whatever follows, unless')).toBeVisible()
+  await expect(page.getByText('an option such as --reset')).toBeVisible()
   await page.getByRole('button', { name: 'Ask again for make test' }).click()
   await expect(page.getByText('Agents ask before they run one')).toBeVisible()
   await sidebar().getByText('approve this').click()

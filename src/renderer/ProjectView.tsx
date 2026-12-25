@@ -188,8 +188,8 @@ export const ProjectView = (props: {
               ) : (
                 <>
                   <p className="text-muted">
-                    Agents run these without asking, whatever follows, unless that is another task that needs its own
-                    yes, as after <code>uv run dbt</code>.
+                    Agents run these without asking. They may still ask because of what follows: another task, an option
+                    such as --reset, or a path outside the project.
                   </p>
                   <ul data-keep>
                     {project.allowed.map((rule) => (
