@@ -13,6 +13,7 @@ import { keepLines } from './keepLines.ts'
 import { limitMarkdown } from './limitMarkdown.ts'
 import { lineBreaks } from './lineBreaks.ts'
 import { linkTickets } from './linkTickets.ts'
+import { loneDefinitions } from './loneDefinitions.ts'
 import { ticketAddressesAtom } from './TicketLink.tsx'
 import { placeAtom } from './ui.ts'
 import { wholeRows } from './wholeRows.ts'
@@ -109,7 +110,7 @@ export const Prose = (props: {
   const all = useMemo(
     (): Options['remarkPlugins'] => [
       ...plugins,
-      ...(props.keepsLines ? [keepLines] : []),
+      ...(props.keepsLines ? [loneDefinitions, keepLines] : []),
       ...(props.plugins ?? []),
       ...(address === undefined ? [] : [[linkTickets, address] as [typeof linkTickets, string]]),
     ],

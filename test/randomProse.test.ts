@@ -46,8 +46,8 @@ const problemWith = (text: string) => {
   const page = html.replace(/<(\w+) data-repeated="true".*?<\/\1>/gs, '').replace(/<(?:"[^"]*"|[^>"])*>/g, '')
   const item: Item = { id: ItemId.make('a'), status: 'completed', content: { _tag: 'AgentMessage', text } }
   for (const word of new Set(text.match(/w\d+q/g))) {
-    // The language of a block isn't shown, nor is what only a link would use.
-    if (!html.includes(word) && !new RegExp(`~~~${word}|\\[${word}\\]:`).test(text)) return `${word} is lost`
+    // The language of a block isn't shown.
+    if (!html.includes(word) && !text.includes(`~~~${word}`)) return `${word} is lost`
     const [found, shown] = [finderFor(word).lookIn([item]).count, count(page, word)]
     if (found !== shown) return `${word} is there ${shown} times, but found ${found}`
   }
@@ -88,4 +88,17 @@ it('draws a long text full of brackets at once, with its links', () => {
 it('has every address as a link in a long text of short paragraphs', () => {
   const text = `<p>\n\nOpen http://localhost:3000/*a*/b\n\n${'Some words.\n\n'.repeat(2_000)}`
   expect(draw(text)).toContain('<a href="http://localhost:3000/*a*/b"')
+})
+
+it('shows what looks like the address of a link that isn’t there', () => {
+  const [log, link, comment] = [
+    '[Error]: no such file\n[Warning]: old',
+    'See [docs].\n\n[docs]: https://a.example',
+    '[//]: # (hidden)',
+  ]
+  expect(draw(`It says:\n\n${log}`)).toContain('<p>[Error]: no such file<br/>[Warning]: old</p>')
+  expect(draw(link)).toBe(
+    '<div class="prose"><p>See <a href="https://a.example" title="https://a.example" target="_blank" rel="noreferrer">docs</a>.</p></div>',
+  )
+  expect(draw(comment)).not.toContain('hidden')
 })
