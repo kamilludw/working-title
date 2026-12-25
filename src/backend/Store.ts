@@ -337,7 +337,8 @@ const MIGRATIONS = {
     yield* sql`CREATE VIRTUAL TABLE item_search
       USING fts5(text, content='', contentless_delete=1, tokenize='trigram remove_diacritics 1')`
     // Filled once the app is open: with many items that takes a while.
-    yield* sql`INSERT INTO settings (key, value) SELECT ${UNFILLED}, 'true' WHERE EXISTS (SELECT 1 FROM items)`
+    yield* sql`INSERT INTO settings (key, value) SELECT ${UNFILLED}, 'true' WHERE EXISTS (SELECT 1 FROM items)
+      ON CONFLICT DO NOTHING`
   }),
 }
 
