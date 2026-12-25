@@ -8,8 +8,11 @@ import { useCall } from './call.ts'
 import { chosenPullRequestAtom } from './pullRequestAtoms.ts'
 import { draftsAtom, openedAtom, panelAtom, placeOf, revealAtom } from './ui.ts'
 
-/** For the whole window: the button in the list lies over the one in the panel, and a double click can press both. */
-let asked: { readonly projectId: ProjectId; readonly number: number; mayOpen: () => boolean } | null = null
+/**
+ * Those that GitHub is asked about, by project and number, with whether each may open. For the whole window: the button
+ * in the list lies over the one in the panel, and a double click can press both.
+ */
+const asked = new Map<string, () => boolean>()
 
 /**
  * Makes a chat in a worktree of a pull request, with that next to it and a request for a review that the user can send.
@@ -19,14 +22,14 @@ export const useReviewInNewChat = (projectId: ProjectId) => {
   const registry = useContext(RegistryContext)
   const call = useCall()
   return async (number: number) => {
-    const mayOpen = askToOpen(() => registry.get(openedAtom))
+    const key = `${projectId} ${number}`
     // GitHub takes a moment, and whoever asks again meanwhile wants one chat, and still wants it opened.
-    if (asked) {
-      if (asked.projectId === projectId && asked.number === number) asked.mayOpen = mayOpen
-      return false
-    }
-    const asking = { projectId, number, mayOpen }
-    asked = asking
+    const isAsked = asked.has(key)
+    asked.set(
+      key,
+      askToOpen(() => registry.get(openedAtom)),
+    )
+    if (isAsked) return false
     let isOpened = false
     await call((client) =>
       client('ReviewPullRequest', { projectId, number }).pipe(
@@ -35,7 +38,7 @@ export const useReviewInNewChat = (projectId: ProjectId) => {
             registry.set(draftsAtom, { id, message: { text: askToReview({ number, ...pullRequest }), images: [] } })
             // Its worktree, and with it the branch, takes a while.
             registry.set(chosenPullRequestAtom(placeOf(projectId, id)), number)
-            if (!asking.mayOpen()) return
+            if (!asked.get(key)?.()) return
             isOpened = true
             registry.set(panelAtom, 'pullRequest')
             registry.set(revealAtom, undefined)
@@ -44,7 +47,7 @@ export const useReviewInNewChat = (projectId: ProjectId) => {
         ),
       ),
     )
-    asked = null
+    asked.delete(key)
     return isOpened
   }
 }

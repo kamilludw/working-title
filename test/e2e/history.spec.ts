@@ -297,6 +297,31 @@ test('review a pull request from a fork in a chat and a folder of its own', asyn
   await chats.first().click()
   await expect(message(hearthside)).toHaveValue(/^Review pull request #20 by @cat/)
   await expect(panel.getByRole('heading', { name: 'Show prices with VAT #20' })).toBeVisible()
+
+  // Another one meanwhile is a chat too, and the one that opens.
+  hearthside.git('push', '-q', 'origin', 'HEAD:refs/pull/21/head')
+  const other = { ...summary, number: 21, title: 'Round the prices' }
+  const [headRefName, headRepository] = ['round', { nameWithOwner: 'cat/shop' }]
+  gitHub.set({
+    inbox: { toReview: [summary, other], mine: [], assigned: [] },
+    pullRequests: [
+      rawPullRequest({ number: 20, title, author, headRefName: 'vat', headRepository }),
+      rawPullRequest({ number: 21, title: other.title, author, headRefName, headRepository }),
+    ],
+  })
+  const review = (row: string) => inbox.getByRole('option', { name: row }).getByRole('button')
+  await page.keyboard.press('Meta+Shift+p')
+  await expect(inbox.getByRole('option')).toHaveCount(2)
+  await hearthside.beforeAnswers(async () => {
+    await review(title).click()
+    await page.keyboard.press('Meta+Shift+p')
+    await review(other.title).click()
+  })
+  await expect(page.getByRole('heading', { level: 1, name: '#21 Round the prices' })).toBeVisible()
+  await expect(message(hearthside)).toHaveValue(/^Review pull request #21 by @cat/)
+  await expect(chats).toHaveCount(6)
+  await chats.first().click()
+  await expect(message(hearthside)).toHaveValue(/^Review pull request #20 by @cat/)
 })
 
 test('blame that is turned off in one tab is off in the others', async ({ hearthside }) => {
