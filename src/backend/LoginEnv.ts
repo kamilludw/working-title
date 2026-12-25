@@ -181,21 +181,22 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
               ),
             ),
         })
-        /** Whose `.envrc` takes too long to wait for each time. */
-        const slow = new Set<string>()
+        /** When an `.envrc` took too long, to not wait for it each time. It may be quick once its tools are there. */
+        const slow = new Map<string, number>()
         const folderEnv = Effect.fnUntraced(function* (folder: string) {
           const chosen = yield* Effect.promise(() => chosenIn(folder, own.HOME))
           if (chosen.length === 0) return {}
           const key = [folder, ...chosen.map(({ stamp }) => stamp)].join('\0')
           const env = yield* Cache.get(shells, key)
           if (env === null) return {}
-          if (slow.has(key) || !chosen.some(({ name }) => name === ENVRC)) return env
+          if (!chosen.some(({ name }) => name === ENVRC)) return env
+          if (Date.now() - (slow.get(key) ?? Number.NEGATIVE_INFINITY) < limit) return env
           // Shells only do this before a prompt. It runs no file that the user hasn't allowed.
           const more = yield* outputOf('direnv', ['export', 'json'], { env: { ...own, ...env }, cwd: folder }).pipe(
             Effect.flatMap((json) => Effect.try(() => parseExport(json))),
             Effect.timeout(wait / 2),
             Effect.catchTag('TimeoutError', () => {
-              slow.add(key)
+              slow.set(key, Date.now())
               return Effect.as(Effect.logWarning('direnv took too long'), {})
             }),
             // Most have no direnv.

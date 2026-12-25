@@ -125,8 +125,8 @@ describe('the environment of a folder', () => {
       .split('\n')
       .filter((line) => line === folder).length
   const envOf = (folder: string) => Effect.flatMap(FolderEnv, (folderEnv) => folderEnv(folder))
-  const layer = (wait: number) =>
-    Layer.fresh(LoginEnv.layerWith({ wait, limit: 60_000 })).pipe(Layer.provide(NodeServices.layer))
+  const layer = (wait: number, limit = 60_000) =>
+    Layer.fresh(LoginEnv.layerWith({ wait, limit })).pipe(Layer.provide(NodeServices.layer))
 
   it.live('is what the shell tells there, asked once per version', () =>
     Effect.gen(function* () {
@@ -189,6 +189,20 @@ describe('the environment of a folder', () => {
       for (let i = 0; i < 3; i++) assert.strictEqual((yield* envOf(shop)).NODE, '')
       assert.strictEqual(readFileSync(join(dir, 'direnv.runs'), 'utf8'), 'x\n')
     }).pipe(Effect.provide(layer(20_000))),
+  )
+
+  it.live('asks a slow .envrc again later, as it may be ready by then', () =>
+    Effect.gen(function* () {
+      write('.envrc')
+      script('direnv', 'sleep 60')
+      assert.isUndefined((yield* envOf(shop)).KEY)
+      script('direnv', `echo '{"KEY":"x"}'`)
+      yield* envOf(shop).pipe(
+        Effect.filterOrFail(({ KEY }) => KEY === 'x'),
+        Effect.retry(Schedule.spaced('50 millis')),
+        Effect.timeout('20 seconds'),
+      )
+    }).pipe(Effect.provide(layer(10_000, 500))),
   )
 })
 
