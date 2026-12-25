@@ -2090,13 +2090,14 @@ describe('Codex edge cases', () => {
         ['1/a', 'running', ''],
         ['1/a', 'completed', ''],
         ['1/b', 'running', ''],
-        ['1/b', 'completed', ''],
+        // Beside it for as long as it only thinks: it may be stopped, or break too.
         ['1/c', 'running', ''],
       ])
       yield* say(item('started', 'c', '1', 'reasoning'), item('completed', 'c', '1', 'reasoning'))
       yield* say(item('started', 'd'), item('completed', 'd', '1', 'agentMessage', 'Hi'), item('started', 'e'), retry)
       assert.deepStrictEqual(said(), [
         ['1/c', 'running', ''],
+        ['1/b', 'completed', ''],
         ['1/c', 'completed', ''],
         ['1/d', 'running', ''],
         ['1/d', 'completed', 'Hi'],
@@ -2116,6 +2117,19 @@ describe('Codex edge cases', () => {
       yield* say(completed, { method: 'turn/started', params: { threadId: 't', turn: { id: '2' } } })
       yield* say(item('started', 'f', '2'))
       assert.deepStrictEqual(said(), [['2/f', 'running', '']])
+      yield* say(
+        item('started', 'h', '2', 'reasoning'),
+        item('started', 'i', '2', 'reasoning'),
+        item('started', 'j', '2'),
+      )
+      assert.deepStrictEqual(said(), [
+        ['2/h', 'running', ''],
+        ['2/h', 'completed', ''],
+        ['2/i', 'running', ''],
+        ['2/f', 'completed', ''],
+        ['2/i', 'completed', ''],
+        ['2/j', 'running', ''],
+      ])
     }),
   )
   it.effect('says when it made the conversation shorter', () =>

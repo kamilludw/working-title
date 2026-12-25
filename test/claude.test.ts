@@ -246,6 +246,41 @@ describe('Claude items', () => {
       ['m1/0', ['running', { _tag: 'AgentMessage', text: '' }]],
       ['m2/0', ['running', { _tag: 'AgentMessage', text: '' }]],
     ])
+    // Until there is something in its place: the new one may break too, or be stopped while it thinks.
+    const half = ['m1/0', ['running', { _tag: 'AgentMessage', text: '' }]]
+    const again = stream({ type: 'message_start', message: { id: 'm3' } })
+    // Claude ends one that broke with this too.
+    const stop = stream({ type: 'message_stop' })
+    expect(last(running, ...begin('m1', 'text', 'Hi'), stop, again, stop, gaveUp, idle)).toEqual([half])
+    const thought = begin('m2', 'thinking', 'Hm')
+    expect(last(running, ...begin('m1', 'text', 'Hi'), ...thought)[0]).toEqual(half)
+    expect(last(running, ...begin('m1', 'text', 'Hi'), ...thought, again, ...begin('m4', 'text', 'x'))).toEqual([
+      ['m1/0', ['completed', { _tag: 'AgentMessage', text: '' }]],
+      ['m2/0', ['completed', { _tag: 'Reasoning', text: '' }]],
+      ['m4/0', ['running', { _tag: 'AgentMessage', text: '' }]],
+    ])
+    // A reply that has no text this time.
+    const onlyTool = [toolUse('t', 'Bash', { command: 'ls' }), stream({ type: 'message_delta', usage: {} })]
+    expect(last(running, ...begin('m1', 'text', 'Hi'), again, ...onlyTool)[0]).toEqual([
+      'm1/0',
+      ['completed', { _tag: 'AgentMessage', text: '' }],
+    ])
+  })
+  it('keeps a finished text when the connection breaks after it, as Claude goes on from there', () => {
+    const events = feed(
+      running,
+      stream({ type: 'message_start', message: { id: 'm1' } }),
+      stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+      message({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'I’ll write it.' }] } }),
+      stream({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't', input: {} } }),
+      stream({ type: 'message_start', message: { id: 'm2' } }),
+      stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+    )
+    expect(items(events).map(({ content, id }) => [id, 'text' in content && content.text])).toEqual([
+      ['m1/0', ''],
+      ['m1/0', 'I’ll write it.'],
+      ['m2/0', ''],
+    ])
   })
   it('shows what an edit really changed', () => {
     const patch = [{ oldStart: 3, oldLines: 1, newStart: 3, newLines: 1, lines: ['-a', '+b'] }]

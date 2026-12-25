@@ -254,6 +254,12 @@ export const reasonOf = (result: SDKResultMessage) => {
   return said.filter((it) => typeof it === 'string').join('\n') || 'Claude stopped without saying why. Try again.'
 }
 
+/** Text or thinking that Claude is writing. */
+interface Writing {
+  readonly id: ItemId
+  readonly tag: 'AgentMessage' | 'Reasoning'
+}
+
 /** Follows one conversation and turns what Claude says into events. */
 export const makeConversation = (
   initialSessionId: string,
@@ -293,7 +299,9 @@ export const makeConversation = (
   const reporting = new Set<string>()
   let background: ReadonlyArray<BackgroundTask> = []
   /** The text or thinking block that is streaming now. Finished blocks arrive without their index. */
-  let block: { readonly id: ItemId; readonly tag: 'AgentMessage' | 'Reasoning' } | null = null
+  let block: Writing | null = null
+  /** Blocks that the connection broke in. Claude says them anew, but goes on from those that it had finished. */
+  let halves: ReadonlyArray<Writing> = []
   let messageId = ''
   /** The model as Claude names it when it reports usage, and how much fits in it. */
   let model = ''
@@ -383,30 +391,38 @@ export const makeConversation = (
     return [notice(`Claude plans with ${actual}, not ${chosen}.`)]
   }
 
+  /** Empties what has something in its place now. A thought alone doesn't replace text: Claude may never get to that. */
+  const replaced = (by: Writing['tag']) => {
+    const isGone = ({ tag }: Writing) => by === 'AgentMessage' || tag === by
+    const gone = halves.filter(isGone)
+    halves = halves.filter((half) => !isGone(half))
+    return gone.map(({ id, tag }) => updated(id, 'completed', { _tag: tag, text: '' }))
+  }
+
   const onStream = ({ event }: SDKPartialAssistantMessage): ReadonlyArray<ProviderEvent> => {
     switch (event.type) {
       case 'message_start': {
-        // The connection broke in the middle of it, and Claude says all of it anew.
-        const half = block ? [updated(block.id, 'completed', { _tag: block.tag, text: '' })] : []
+        if (block) halves = [...halves, block]
         block = null
         messageId = event.message.id
         const { usage } = event.message
         used = usage
           ? usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
           : null
-        const news = [...half, ...pastRefusal(), ...pastFailure(), ...plansWith(event.message.model ?? '')]
+        const news = [...pastRefusal(), ...pastFailure(), ...plansWith(event.message.model ?? '')]
         if (!isRetrying) return news
         isRetrying = false
         return [{ _tag: 'Retrying', retry: null }, ...news]
       }
       case 'message_delta':
         if (used !== null) used += event.usage.output_tokens
-        return contextUsed()
+        // Only a whole reply has this. Claude ends one that broke with `message_stop` too.
+        return [...replaced('AgentMessage'), ...contextUsed()]
       case 'content_block_start': {
         const { type } = event.content_block
         const tag = type === 'text' ? 'AgentMessage' : type === 'thinking' ? 'Reasoning' : null
         block = tag && { id: ItemId.make(`${messageId}/${event.index}`), tag }
-        return block ? [updated(block.id, 'running', { _tag: block.tag, text: '' })] : []
+        return block ? [...replaced(block.tag), updated(block.id, 'running', { _tag: block.tag, text: '' })] : []
       }
       case 'content_block_delta': {
         const { delta } = event
@@ -623,6 +639,7 @@ export const makeConversation = (
       case 'result': {
         // Nobody says anew what is only half there now.
         block = null
+        halves = []
         let past: ReadonlyArray<ProviderEvent> = []
         const reason = reasonOf(message)
         if (reason !== null) {

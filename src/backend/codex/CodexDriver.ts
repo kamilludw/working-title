@@ -503,7 +503,7 @@ export const openSession = Effect.fnUntraced(function* (
               message._tag === 'Notification'
                 ? readable(tokensUsed(message.method, message.params, resume !== null && !message.subagent), false)
                 : Effect.succeed(null),
-              Effect.sync(() => (message.subagent ? null : halfBefore(message.method, message.params))),
+              Effect.sync(() => (message.subagent ? [] : halfBefore(message.method, message.params))),
               translate(message),
               Effect.succeed(
                 message.method === 'item/completed' && !message.subagent && isCompaction(message.params)

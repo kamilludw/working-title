@@ -323,28 +323,43 @@ const speechIn = Schema.decodeUnknownOption(
     item: Struct({ type: Schema.Literals(['agentMessage', 'reasoning']), id: Str, text: optionalKey(Str) }),
   }),
 )
+interface Writing {
+  readonly id: ItemId
+  readonly turnId: string
+  readonly tag: 'AgentMessage' | 'Reasoning'
+}
 /**
- * Empties what the model had begun to say when its connection broke, once it says that anew: Codex never says that the
- * first half is void. It has only one such item at a time, so another that starts tells.
+ * Empties what the model had begun to say when its connection broke, once something is in its place: Codex never says
+ * that the first half is void. It has only one such item at a time, so another that starts tells. A thought replaces a
+ * message only when it is whole: until then the turn may well end without another.
  */
 export const makeHalves = () => {
-  let begun: { readonly id: ItemId; readonly turnId: string; readonly tag: 'AgentMessage' | 'Reasoning' } | null = null
-  return (method: string, params: unknown): ProviderEvent | null => {
-    if (method !== 'item/started' && method !== 'item/completed') return null
+  let begun: Writing | null = null
+  let halves: ReadonlyArray<Writing> = []
+  return (method: string, params: unknown): ReadonlyArray<ProviderEvent> => {
+    if (method !== 'item/started' && method !== 'item/completed') return []
     const said = Option.getOrNull(speechIn(params))
-    if (!said) return null
+    if (!said) return []
     const { item, turnId } = said
     const id = itemId(turnId, item.id)
-    const half = begun
-    if (method === 'item/completed') {
-      if (half?.id === id) begun = null
-      return null
+    const tag = item.type === 'reasoning' ? 'Reasoning' : 'AgentMessage'
+    const isWhole = method === 'item/completed'
+    if (isWhole) {
+      if (begun?.id === id) begun = null
+      if (tag === 'AgentMessage') return []
+    } else {
+      // A question, which comes whole and can wait for its answer while the model goes on.
+      if (item.text) return []
+      halves = [...halves, ...(begun ? [begun] : [])].filter((half) => half.id !== id && half.turnId === turnId)
+      begun = { id, turnId, tag }
     }
-    // A question, which comes whole and can wait for its answer while the model goes on.
-    if (item.text) return null
-    begun = { id, turnId, tag: item.type === 'reasoning' ? 'Reasoning' : 'AgentMessage' }
-    if (half === null || half.id === id || half.turnId !== turnId) return null
-    return { _tag: 'ItemUpdated', item: { id: half.id, status: 'completed', content: { _tag: half.tag, text: '' } } }
+    const isGone = (half: Writing) => isWhole || tag === 'AgentMessage' || half.tag === tag
+    const gone = halves.filter(isGone)
+    halves = halves.filter((half) => !isGone(half))
+    return gone.map((half) => ({
+      _tag: 'ItemUpdated',
+      item: { id: half.id, status: 'completed', content: { _tag: half.tag, text: '' } },
+    }))
   }
 }
 
