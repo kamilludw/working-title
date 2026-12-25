@@ -23,7 +23,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something), `ask` has questions (`ask otherwise` other ones with the same ids), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `crash` kills the provider, `settings` shows
+ * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command), `ask` has questions (`ask otherwise` other ones with the same ids), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file, `say text` replies with only that, `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one, `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds (`limit` alone doesn't say when), `busy` into a service that is, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `retry` waits for one, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer, with
@@ -298,7 +298,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                     questions: message === 'ask otherwise' ? OTHER_QUESTIONS : QUESTIONS,
                   },
                 })
-              case 'approve':
+              case 'approve': {
                 if (message === 'approve changes')
                   return yield* emit({
                     _tag: 'ApprovalRequested',
@@ -320,6 +320,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                       options: ['accept', 'decline'],
                     },
                   })
+                const line = message.startsWith('approve run ') ? message.slice(12) : 'make test'
                 if (message === 'approve another' || message === 'approve its network')
                   yield* emit({
                     _tag: 'ItemUpdated',
@@ -334,7 +335,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                   status: 'running',
                   content: {
                     _tag: 'Command',
-                    command: 'make test',
+                    command: line,
                     output: message === 'approve outside' ? 'Not permitted' : '',
                   },
                 }
@@ -348,14 +349,15 @@ const driver = (provider: Provider): ProviderDriver => ({
                       // That comes while the command runs.
                       ...(message !== 'approve its network' && { item: command.id }),
                       title: 'Run this command?',
-                      detail: 'make test',
+                      detail: line,
                       reason: 'Needs network access',
                       options: ['accept', 'acceptForSession', 'decline'],
                     },
-                    command: { line: 'make test', cwd: null },
+                    command: { line, cwd: null },
                   },
                 )
                 return
+              }
               case 'say':
                 return yield* finish(message.slice(4))
               default:

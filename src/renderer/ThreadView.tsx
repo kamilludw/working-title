@@ -106,7 +106,6 @@ const ApprovalCard = (props: {
   const { changes = [], detail } = approval
   // A long change leaves the others out of sight.
   const names = changes.length > 1 && changes.map(({ kind, path }) => `${kind} ${path}`).join('\n')
-  const about = [names, detail].filter(Boolean).join('\n\n')
   const [busy, setBusy] = useState(false)
   const decide = async (answer: Answer) => {
     setBusy(true)
@@ -122,13 +121,15 @@ const ApprovalCard = (props: {
       className="space-y-2 rounded-lg border border-warn p-3"
     >
       <h3 className="font-semibold">{approval.title}</h3>
-      {(about || changes.length > 0) && (
-        <div className="max-h-96 space-y-2 overflow-auto text-xs">
-          {about && (
+      {(detail || changes.length > 0) && (
+        <div className="max-h-96 space-y-2 overflow-auto text-xs wrap-anywhere">
+          {names && (
             <pre className="font-mono whitespace-pre-wrap">
-              <ShortPaths>{about}</ShortPaths>
+              <ShortPaths>{names}</ShortPaths>
             </pre>
           )}
+          {/* As it is: a shorter path in a command is another command. */}
+          {detail && <pre className="font-mono whitespace-pre-wrap">{detail}</pre>}
           {changes.map((change, at) => (
             <FileDiff key={at} change={change} className="" />
           ))}

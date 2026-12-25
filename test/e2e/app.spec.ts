@@ -133,6 +133,18 @@ test('approve and decline a command', async () => {
   await expect(sidebar()).not.toContainText('Needs you')
 })
 
+test('a card shows a command as it will run, with the whole path of the folder', async () => {
+  await pickFolder(dir, true)
+  await newThread()
+  const card = page.getByRole('region', { name: 'Run this command?' })
+  for (const line of [`rm -rf ${dir}/ build`, `cd /tmp/x && node ${dir}/run.js`]) {
+    await send(`approve run ${line}`)
+    await expect(card.locator('pre')).toHaveText(line)
+    await card.getByRole('button', { name: 'Decline' }).click()
+    await expect(card).toBeHidden()
+  }
+})
+
 test('always allow a command in a project, until it is taken back', async () => {
   await pickFolder(dir, true)
   await newThread()
