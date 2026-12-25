@@ -400,3 +400,21 @@ test('a shell that starts late leaves the keyboard where the user went', async (
   await page.keyboard.type('thought')
   await expect(message).toHaveValue('half a thought')
 })
+
+test('a shell that starts late leaves the keyboard also where the user came back to', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await message.click()
+  await hearthside.beforeAnswers(async () => {
+    await page.keyboard.press('Meta+Shift+j')
+    await click(hearthside)
+    await message.click()
+    await page.keyboard.type('half a ')
+  })
+  await expect(tabs(hearthside)).toHaveCount(2)
+  await expect(screen(hearthside)).toContainText('shop $')
+  await page.keyboard.type('thought')
+  await expect(message).toHaveValue('half a thought')
+})

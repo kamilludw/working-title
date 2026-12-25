@@ -22,6 +22,8 @@ const last = new WeakMap<Element, HTMLElement>()
 let latest: { readonly area: HTMLElement; readonly target: HTMLElement; readonly top: number } | null = null
 /** How often the user did something. */
 let acts = 0
+/** How often that was a click, which is a choice also where the focus already is. */
+let clicks = 0
 /** Where the app itself put the focus, which is nobody's choice. Null once the user clicks or the focus moves on. */
 let kept: Element | null = null
 // Unit tests have no window.
@@ -35,8 +37,14 @@ if (typeof window !== 'undefined') {
   })
   // Before a shortcut that asks for the focus is heard.
   for (const event of ['keydown', 'pointerdown']) window.addEventListener(event, () => acts++, { capture: true })
-  // Also in the field that already has it.
-  window.addEventListener('pointerdown', () => (kept = null), { capture: true })
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      kept = null
+      clicks++
+    },
+    { capture: true },
+  )
 }
 
 const startOf = (area: HTMLElement) => {
@@ -69,8 +77,12 @@ export const keepFocus = (which: string) => {
 /** For what takes a while to be there. Tells later whether it may take the focus: not when the user went elsewhere. */
 export const askForFocus = () => {
   const from = document.activeElement
-  const before = acts
-  return () => acts === before || [from, kept, document.body, null].includes(document.activeElement)
+  const before = { acts, clicks }
+  return () => {
+    const { activeElement } = document
+    if (acts === before.acts || [kept, document.body, null].includes(activeElement)) return true
+    return activeElement === from && clicks === before.clicks
+  }
 }
 
 /** When the row with the focus is gone, say because its file was staged, arrow keys go on from where it was. */

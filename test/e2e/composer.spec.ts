@@ -97,6 +97,7 @@ test('a message that the agent has but did not read can only be changed after St
   await hearthside.send('later')
   await expect(queue(hearthside).nth(1).getByRole('button')).toHaveCount(2)
   await queue(hearthside).nth(1).getByRole('button', { name: 'Delete' }).click()
+  await expect(queue(hearthside)).toHaveCount(1)
   await message.press('Meta+ArrowUp')
   await expect(message).toHaveValue('wait for it')
   await button(hearthside, 'Stop').click()
