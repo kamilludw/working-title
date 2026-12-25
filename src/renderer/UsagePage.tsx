@@ -146,8 +146,8 @@ export const UsagePage = () => {
       <div>
         <h2>Last {USAGE_DAYS} days, in this app</h2>
         <About>
-          How many tokens your chats here used. What you do in a terminal or in the agents’ own apps isn’t in it. How
-          much of your plan is left is with the accounts, under Providers.
+          How many tokens your chats here used. What you do in a terminal or in the agents’ own apps isn’t in it, nor
+          are the names of chats, drafts and ⌘I. How much of your plan is left is with the accounts, under Providers.
         </About>
       </div>
       <Chart days={lastDays(new Date(), USAGE_DAYS)} uses={uses} />
