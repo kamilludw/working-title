@@ -1856,7 +1856,9 @@ export class Threads extends Context.Service<
           if (leaving.has(path)) return yield* beingRemoved
           if ([...preparing.values()].some((folder) => folder.path === path))
             return yield* new Rejected({ message: 'This worktree is still being made.' })
-          const inside = SubscriptionRef.getUnsafe(workspace).threads.filter(({ worktree }) => worktree?.path === path)
+          const chatsInside = () =>
+            SubscriptionRef.getUnsafe(workspace).threads.filter(({ worktree }) => worktree?.path === path)
+          const inside = chatsInside()
           if (inside.some(({ state }) => isActive(state)))
             return yield* new Rejected({ message: 'A chat is still working in this worktree.' })
           leaving.add(path)
@@ -1870,8 +1872,13 @@ export class Threads extends Context.Service<
               if (inside.some(({ id }) => id === thread)) yield* Deferred.await(stopped)
             yield* remove
             if (branch === null) return
-            for (const { id, worktree } of inside)
-              if (worktree) yield* update(yield* open(id), { worktree: { ...worktree, branch } })
+            // Some may have been moved or deleted meanwhile. The folder is gone, so nothing here may fail any more.
+            for (const { id, worktree } of chatsInside())
+              if (worktree)
+                yield* Effect.ignoreCause(
+                  Effect.flatMap(open(id), (thread) => update(thread, { worktree: { ...worktree, branch } })),
+                  { log: 'Error' },
+                )
           }).pipe(Effect.ensuring(Effect.sync(() => leaving.delete(path))))
         }),
 

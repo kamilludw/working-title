@@ -2748,6 +2748,26 @@ describe('Accounts', () => {
     }),
   )
 
+  it.live('notes the branch of a removed worktree only for the chats that are still in it', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { threads } = yield* launch
+      const [stays, moves, goes] = [
+        yield* newThread(threads, dir),
+        yield* newThread(threads, dir),
+        yield* newThread(threads, dir),
+      ]
+      const one = { path: join(dir, 'one'), base: null }
+      mkdirSync(one.path)
+      for (const id of [goes, moves, stays]) yield* threads.moveThread(id, one)
+      const remove = Effect.orDie(Effect.andThen(threads.moveThread(moves, null), threads.deleteThread(goes)))
+      yield* threads.vacate(one.path, remove, 'fix')
+      assert.deepStrictEqual((yield* threads.findThread(stays)).worktree, { ...one, branch: 'fix' })
+      assert.isNull((yield* threads.findThread(moves)).worktree)
+      yield* Effect.flip(threads.findThread(goes))
+    }),
+  )
+
   it.live('keeps a message until the worktree is there', () =>
     Effect.gen(function* () {
       const { calls, dir, launch, ready } = yield* setup
