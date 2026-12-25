@@ -69,3 +69,18 @@ it('shows every word of a reply, and finds it as often as it is there', () => {
     expect.fail(`Seed ${seed}: ${problemWith(text)} in ${JSON.stringify(text)}`)
   }
 })
+
+it('draws a long text full of brackets at once, with its links', () => {
+  const list = Array.from({ length: 500 }, (_, id) => ({
+    id,
+    tags: ['a', 'b'],
+    price: 1.5,
+    at: `https://a.example/${id}`,
+  }))
+  const text = JSON.stringify(list, null, 2)
+  draw(text)
+  const start = process.cpuUsage()
+  expect(count(draw(text), '<a href="https://a.example/')).toBe(500)
+  // Generous, and in processor time, for a busy machine: it takes about 100 ms, and took over a second.
+  expect(process.cpuUsage(start).user / 1000).toBeLessThan(500)
+})

@@ -20,6 +20,16 @@ import { widenFences } from './widenFences.ts'
 
 // The others go through all that is left.
 const plugins = [remarkGfm, limitMarkdown, wholeRows, lineBreaks]
+/**
+ * The parser looks back at each word for a `[` that is still open, which takes seconds in a long paragraph, such as JSON
+ * without a fence. Without that, addresses are only made links once it is parsed: `_` in one can then be Markdown.
+ */
+const LONG = 20_000
+function lateAddresses(this: { readonly data: () => object }) {
+  const data: { micromarkExtensions?: Array<object> } = this.data()
+  data.micromarkExtensions ??= []
+  data.micromarkExtensions.push({ disable: { null: ['wwwAutolink', 'protocolAutolink', 'emailAutolink'] } })
+}
 /** The path in a link, without `#a-heading`. GitHub's `#L12` is a line. */
 const decoded = (href: string) => {
   const path = href.replace(/#L(\d+).*$/, ':$1').replace(/#.*$/, '')
@@ -103,6 +113,7 @@ export const Prose = (props: {
     ],
     [props.keepsLines, props.plugins, address],
   )
+  const forLong = useMemo((): Options['remarkPlugins'] => [...(all ?? []), lateAddresses], [all])
   // Other plugins may need the whole text, and that one doesn't grow.
   const blocks = props.plugins
     ? [props.text]
@@ -111,7 +122,7 @@ export const Prose = (props: {
     <div className="prose">
       {blocks.map((block, at) => (
         <Boundary key={at} of={block} instead={() => <p className="whitespace-pre-wrap">{block}</p>}>
-          <Block remarkPlugins={all} components={components} urlTransform={addressOf}>
+          <Block remarkPlugins={block.length > LONG ? forLong : all} components={components} urlTransform={addressOf}>
             {block}
           </Block>
         </Boundary>
