@@ -294,7 +294,8 @@ describe('a conversation that an agent can’t find', () => {
 while read line; do case "$line" in
   *'"initialize"'*) echo '{"id":0,"result":{}}';;
   *account/read*) echo '{"id":1,"result":{"account":null,"requiresOpenaiAuth":false}}';;
-  *thread/resume*) echo '{"id":2,"error":{"code":1,"message":"no rollout found for thread id x"}}';;
+  *thread/goal/get*) echo '{"id":2,"error":{"code":1,"message":"thread not found: x"}}';;
+  *thread/resume*) echo '{"id":3,"error":{"code":1,"message":"no rollout found for thread id x"}}';;
 esac; done`,
     )
     let now = answer
