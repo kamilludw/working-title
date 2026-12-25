@@ -1090,7 +1090,8 @@ describe('Threads', () => {
       const crashed = yield* launch
       const ended = 'The app stopped, which ended the timer that Codex had set, and what was still running: sleep 45'
       assert.deepStrictEqual(yield* told(crashed.threads, id), [ended, 'CutOff', true])
-      assert.deepStrictEqual((yield* told(crashed.threads, archived))[0], 'a')
+      const away = 'Putting the chat away ended what was still running: sleep 45'
+      assert.deepStrictEqual(yield* told(crashed.threads, archived), [away, null, false])
       assert.deepStrictEqual((yield* told(crashed.threads, working))[0], 'The app stopped while the agent was working.')
       assert.sameMembers([...crashed.threads.cutOff], [id, working])
       const count = Effect.map(snapshot(crashed.threads, id), ({ items }) => items.length)
@@ -1164,6 +1165,110 @@ describe('Threads', () => {
       yield* again.quit
     }),
   )
+
+  describe('says what ended with an agent that nobody stopped', () => {
+    const all = 'the timer that Codex had set, and what was still running: pnpm dev'
+    const later = { _tag: 'TimerChanged', timer: { at: Date.now() + 60 * 60_000 } } as const
+    const runs = { _tag: 'BackgroundChanged', tasks: [{ id: '1', name: 'pnpm dev' }] } as const
+    const waiting = Effect.gen(function* () {
+      const made = yield* setup
+      const { dir, emit, launch, ready } = made
+      yield* Deferred.succeed(ready, undefined)
+      const { accounts, quit, threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const { id: work } = yield* accounts.add('codex')
+      yield* threads.configureThread(id, work, UNSET)
+      const path = join(dir, 'tree')
+      mkdirSync(path)
+      yield* threads.moveThread(id, { path, base: null })
+      const turn = Effect.fnUntraced(function* (...left: ReadonlyArray<ProviderEvent>) {
+        yield* threads.sendTurn(id, 'a')
+        yield* stateIs(threads, id, 'Running')
+        for (const event of [{ _tag: 'TurnStarted' } as const, ...left]) yield* emit(event)
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+      })
+      yield* turn(runs, later)
+      yield* threads.look([id], true)
+      yield* threads.look([], true)
+      const told = Effect.gen(function* () {
+        const { background, state, timer, unread } = yield* threads.findThread(id)
+        assert.deepStrictEqual([background, timer], [[], null])
+        const { items } = yield* snapshot(threads, id)
+        const notices = items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : []))
+        return {
+          notices,
+          canGoOn: state._tag === 'Failed' && state.obstacle?._tag === 'CutOff',
+          isNew: unread !== null,
+        }
+      })
+      return { ...made, id, path, quit, threads, told, turn, work }
+    })
+
+    it.live('when its process ends, and only once', () =>
+      Effect.gen(function* () {
+        const { crash, id, launch, quit, threads, told } = yield* waiting
+        yield* crash()
+        yield* stateIs(threads, id, 'Failed')
+        const notices = [`The agent stopped, which ended ${all}`]
+        yield* Effect.sleep('50 millis')
+        assert.deepStrictEqual(yield* told, { notices, canGoOn: true, isNew: true })
+        yield* quit
+        const { items } = yield* snapshot((yield* launch).threads, id)
+        assert.strictEqual(items.filter(({ content }) => content._tag === 'Notice').length, 1)
+      }),
+    )
+
+    it.live('when its process ends during a turn, before what the turn says of that', () =>
+      Effect.gen(function* () {
+        const { crash, id, threads, told } = yield* waiting
+        yield* threads.sendTurn(id, 'b')
+        yield* stateIs(threads, id, 'Running')
+        yield* crash()
+        yield* stateIs(threads, id, 'Failed')
+        const notices = [`The agent stopped, which ended ${all}`, 'gone']
+        assert.deepStrictEqual(yield* told, { notices, canGoOn: false, isNew: true })
+      }),
+    )
+
+    it.live('when a message needs a new one, which goes on already', () =>
+      Effect.gen(function* () {
+        const { threads, told, turn } = yield* waiting
+        yield* threads.setGrant('memory', true)
+        yield* turn()
+        const notices = [`The agent had to start anew, which ended ${all}`]
+        assert.deepStrictEqual(yield* told, { notices, canGoOn: false, isNew: true })
+      }),
+    )
+
+    it.live('when its worktree is to be removed, also when that fails', () =>
+      Effect.gen(function* () {
+        const { path, threads, told } = yield* waiting
+        yield* Effect.flip(threads.vacate(path, new Rejected({ message: 'Changed meanwhile.' })))
+        const notices = [`To remove its worktree, the app ended ${all}`]
+        assert.deepStrictEqual(yield* told, { notices, canGoOn: true, isNew: true })
+      }),
+    )
+
+    it.live('when it is brought back after its deletion', () =>
+      Effect.gen(function* () {
+        const { id, threads, told } = yield* waiting
+        yield* threads.archive(id, 'leaving')
+        yield* threads.archive(id, false)
+        const notices = [`Putting the chat away ended ${all}`]
+        assert.deepStrictEqual(yield* told, { notices, canGoOn: true, isNew: false })
+      }),
+    )
+
+    it.live('when its account is signed in again', () =>
+      Effect.gen(function* () {
+        const { threads, told, work } = yield* waiting
+        yield* Fiber.interrupt(yield* signingIn(threads, work))
+        const notices = [`Signing in anew ended ${all}`]
+        assert.deepStrictEqual(yield* told, { notices, canGoOn: true, isNew: true })
+      }),
+    )
+  })
 
   it.live('is still being checked after a changed permission ended a timer, and only then offers to go on', () =>
     Effect.gen(function* () {
@@ -1845,8 +1950,11 @@ describe('Threads', () => {
       assert.strictEqual(calls.at(-1), 'closed')
       assert.deepStrictEqual((yield* threadOf(threads, id))?.background, [])
       assert.isNull((yield* threadOf(threads, id))?.timer)
-      // It had nothing to go on with.
-      assert.deepStrictEqual((yield* threadOf(threads, id))?.state, { _tag: 'Idle' })
+      // Nor does that wake it any more, so it can go on once it is back.
+      const reason = 'Putting the chat away ended the timer that Codex had set, and what was still running: dev server'
+      const cutOff = { _tag: 'Failed', reason, obstacle: { _tag: 'CutOff' } } as const
+      assert.deepStrictEqual((yield* threadOf(threads, id))?.state, cutOff)
+      assert.isNull((yield* threadOf(threads, id))?.unread)
       yield* threads.sendTurn(id, 'd')
       yield* stateIs(threads, id, 'Running')
       yield* rest.emit({ _tag: 'ItemUpdated', item: reply('completed', 'back') })
@@ -3494,8 +3602,8 @@ describe('Accounts', () => {
         )
         yield* clear(app.threads, id)
         assert.deepStrictEqual((yield* notices).slice(-2), [
+          '/clear ended what was still running: npm run dev',
           'Codex no longer sees the messages above.',
-          'That ended what was still running: npm run dev',
         ])
       }),
     )

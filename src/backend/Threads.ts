@@ -148,6 +148,8 @@ const ELSEWHERE = { providerThreadId: null, context: null, upTo: null, away: {} 
 const UNSETTLED = { unread: null, state: { _tag: 'Idle', checking: true } } as const
 /** For the window, once an agent is gone. */
 const NOTHING_LEFT = { background: [], timer: null }
+/** How the chat begins to say what was lost when the agent was stopped as something could not be saved. */
+const FAILED_TO_SAVE = 'An error stopped the agent, which ended'
 /** After this long without a turn an agent is stopped. It takes some 250 MB, and seconds to come back. */
 const IDLE = 30 * 60_000
 
@@ -174,7 +176,8 @@ const leftIn = ({ background, provider, state, timer }: Thread, now: number) => 
   if (!isSet) return running ? { what: running, isWaiting: false } : null
   const set = `the timer that ${PROVIDER_NAMES[provider]} had set`
   // Nobody can tell a server from what the agent waits for, but with a timer it had meant to go on.
-  return { what: running ? `${set}, and ${running}` : `${set}.`, isWaiting: state._tag !== 'Failed' }
+  const isWaiting = state._tag !== 'Failed' && !isActive(state)
+  return { what: running ? `${set}, and ${running}` : `${set}.`, isWaiting }
 }
 type Left = NonNullable<ReturnType<typeof leftIn>>
 /** What a chat says of that. After a timer it is a failure, so that Go on is offered. */
@@ -596,6 +599,8 @@ export class Threads extends Context.Service<
             const lost = chat && leftIn(chat, Date.now())
             if (workingSince !== null) yield* saveCutOff(row, quitDuring(transcript.approvals), { _tag: 'CutOff' })
             else if (lost) yield* saveLost(row, 'Quitting ended', lost)
+            // Or it would say so again once its agent has stopped.
+            yield* patchThread(row.id, NOTHING_LEFT)
           }
           yield* store.saveSetting(LEFT, '[]')
           yield* saveWorking(workingNow().map(([id, since]) => [id, since, 'quit']))
@@ -903,15 +908,38 @@ export class Threads extends Context.Service<
       /** Whether the user has to be told of what happens in a thread. */
       const isMissed = ({ row }: Live) => !row.archived && !lookedAt.includes(row.id)
 
-      /** Takes the session from a thread, so that its next turn starts a new one. The agent stops in the background. */
-      const drop = (thread: Live) => {
+      /** The window hears of it once the check is done. */
+      const noteMissed = (thread: Live) =>
+        Effect.suspend(() => {
+          if (!isMissed(thread)) return Effect.void
+          return (isChecking(stateOf(thread.row.id)) ? saveRow : update)(thread, { unread: Date.now() })
+        })
+
+      /** For every end of an agent but a quit: the chat says what went with it, and after a timer offers to go on. */
+      const loseLeft = Effect.fnUntraced(function* (thread: Live, how: string) {
+        const { id } = thread.row
+        const chat = SubscriptionRef.getUnsafe(workspace).threads.find((it) => it.id === id)
+        const left = chat && leftIn(chat, yield* Clock.currentTimeMillis)
+        yield* patchThread(id, NOTHING_LEFT)
+        if (!left) return
+        const lost = lostItem(how, left)
+        // It is shown even if it can't be saved, and the agent has to stop all the same.
+        yield* Effect.ignoreCause(putItem(thread, lost), { log: 'Error' })
+        if (isActive(stateOf(id))) return
+        // Otherwise `settle` says so.
+        if (left.isWaiting && !isChecking(stateOf(id))) yield* setState(id, stateAtStart(thread.row, [lost]))
+        yield* Effect.ignoreCause(noteMissed(thread), { log: 'Error' })
+      })
+
+      /**
+       * Takes the session from a thread, so that its next turn starts a new one. The agent stops in the background. `how`
+       * begins what the chat says if that ends anything.
+       */
+      const drop = (thread: Live, how: string) => {
         const { session } = thread
         thread.session = null
         if (!session) return Effect.void
-        return Effect.andThen(
-          patchThread(thread.row.id, NOTHING_LEFT),
-          Effect.forkIn(Scope.close(session.scope, Exit.void), scope),
-        )
+        return Effect.andThen(Effect.forkIn(Scope.close(session.scope, Exit.void), scope), loseLeft(thread, how))
       }
 
       const tellFinished = ({ row }: Live, since: ItemId | null, isDone: boolean) =>
@@ -925,7 +953,7 @@ export class Threads extends Context.Service<
         const { id } = thread.row
         const since = thread.workingSince
         const reason = whyFailed(cause)
-        yield* drop(thread)
+        yield* drop(thread, FAILED_TO_SAVE)
         // Also one that is still starting.
         thread.turn = null
         thread.stopped = true
@@ -1263,7 +1291,10 @@ export class Threads extends Context.Service<
         if (!isIdle() || (yield* Clock.currentTimeMillis) - endedAt < IDLE) return
         if (yield* session.api.isNeeded) return
         // A turn may have started meanwhile.
-        if (isIdle()) yield* drop(thread)
+        if (!isIdle()) return
+        // The list may be older than that answer.
+        yield* patchThread(thread.row.id, NOTHING_LEFT)
+        yield* drop(thread, 'Half an hour without a message ended')
       })
       yield* Effect.suspend(() => Effect.forEach([...live.values()], stopIdle, { discard: true })).pipe(
         Effect.repeat(Schedule.spaced('1 minute')),
@@ -1281,7 +1312,7 @@ export class Threads extends Context.Service<
           return open.api
         }
         // It keeps what it was given when it started.
-        yield* drop(thread)
+        yield* drop(thread, 'The agent had to start anew, which ended')
         // An old session could still write to the same conversation, or be on its way out of it.
         for (const { stopped, thread: owner } of [...sessions])
           if (owner === thread.row.id) yield* Deferred.await(stopped)
@@ -1316,26 +1347,31 @@ export class Threads extends Context.Service<
           )
         thread.session = { api, scope: sessionScope, grants, port, isStrange, inTurn: false }
         turn.at = 'connected'
-        yield* patchThread(thread.row.id, NOTHING_LEFT)
         /** Not after the user picked another agent. */
         const isCurrent = () => thread.session?.api === api
+        const lose = loseLeft(thread, 'The agent stopped, which ended')
 
         yield* api.events.pipe(
           Stream.runForEach((event) => (isCurrent() ? onEvent(thread, event) : Effect.void)),
           // The provider is gone: end the turn, and let the next one start a fresh session.
-          Effect.catchTag('ProviderError', (error) => {
-            if (!isCurrent()) return Effect.void
-            // First, so that a queued message gets a new one.
-            thread.session = null
-            // A message that is still on its way goes to a new one too.
-            if (thread.turn?.at === 'starting' || !isActive(stateOf(thread.row.id))) return Effect.void
-            // Without a beginning the message can be sent again, which is better.
-            const isUnsent = thread.transcript.items.some(isOnItsWay)
-            return endTurn(thread, {
-              reason: error.message,
-              ...(error.isSignedOut && !isUnsent && { obstacle: { _tag: 'SignedOut' } }),
-            })
-          }),
+          Effect.catchTag(
+            'ProviderError',
+            Effect.fnUntraced(function* (error) {
+              if (!isCurrent()) return
+              // First, so that a queued message gets a new one.
+              thread.session = null
+              // Before the turn ends, which is what the user is told of.
+              yield* lose
+              // A message that is still on its way goes to a new one too.
+              if (thread.turn?.at === 'starting' || !isActive(stateOf(thread.row.id))) return
+              // Without a beginning the message can be sent again, which is better.
+              const isUnsent = thread.transcript.items.some(isOnItsWay)
+              yield* endTurn(thread, {
+                reason: error.message,
+                ...(error.isSignedOut && !isUnsent && { obstacle: { _tag: 'SignedOut' } }),
+              })
+            }),
+          ),
           Effect.catchCauseIf(Cause.hasDies, (cause) =>
             isCurrent() && isActive(stateOf(thread.row.id))
               ? giveUp(thread, cause)
@@ -1345,7 +1381,7 @@ export class Threads extends Context.Service<
             Effect.suspend(() => {
               if (isCurrent()) thread.session = null
               return Effect.andThen(
-                thread.session ? Effect.void : patchThread(thread.row.id, NOTHING_LEFT),
+                thread.session ? Effect.void : lose,
                 Effect.forkIn(Scope.close(sessionScope, Exit.void), scope),
               )
             }),
@@ -1411,12 +1447,10 @@ export class Threads extends Context.Service<
         if (message) yield* saveFiles(thread, cwd, message.id)
         if (thread.turn !== turn) return
         if (thread.stopRequested && thread.steering.size === 0) return yield* endTurn(thread, null)
-        const left = leftIn(yield* findThread(thread.row.id), yield* Clock.currentTimeMillis)
-        yield* drop(thread)
+        yield* drop(thread, '/clear ended')
         yield* update(thread, { ...ELSEWHERE, sharedSeen: null, copyOf: null })
         if (message) yield* putItem(thread, { ...message, status: 'completed' })
         yield* addItem(thread, { _tag: 'Notice', text: Transcript.clearedBy(thread.row.provider) })
-        if (left) yield* addItem(thread, { _tag: 'Notice', text: `That ended ${left.what}` })
         yield* endTurn(thread, null)
       })
 
@@ -1553,7 +1587,7 @@ export class Threads extends Context.Service<
                       ? Effect.void
                       : Effect.andThen(
                           // The agent may have the message by now.
-                          Cause.hasDies(cause) ? drop(thread) : Effect.void,
+                          Cause.hasDies(cause) ? drop(thread, FAILED_TO_SAVE) : Effect.void,
                           endTurn(thread, { reason: whyFailed(cause) }),
                         ),
                   ),
@@ -1562,10 +1596,7 @@ export class Threads extends Context.Service<
       )
 
       const markUnread = Effect.fnUntraced(function* (id: ThreadId) {
-        const thread = yield* open(id)
-        // The window hears of it once the check is done.
-        const change = isChecking(stateOf(id)) ? saveRow : update
-        if (isMissed(thread)) yield* change(thread, { unread: Date.now() })
+        yield* noteMissed(yield* open(id))
       })
 
       const settle = Effect.fn('Threads.settle')(function* (id: ThreadId) {
@@ -1696,7 +1727,6 @@ export class Threads extends Context.Service<
         Effect.gen(function* () {
           if (isActive(stateOf(thread.row.id))) return yield* new Rejected({ message: 'This chat is still working.' })
           const old = thread.row
-          const left = leftIn(yield* findThread(old.id), yield* Clock.currentTimeMillis)
           // Another model has room for more or less. For another account, the old one's stays, in case the user goes back.
           const resized =
             patch.account === old.account && patch.settings !== undefined && patch.settings.model !== old.settings.model
@@ -1708,13 +1738,8 @@ export class Threads extends Context.Service<
             (thread.row.account !== old.account && 'agent') ||
             (thread.row.permission !== old.permission && 'permission') ||
             (thread.row.worktree !== old.worktree && 'folder')
-          if (changed) yield* drop(thread)
+          if (changed) yield* drop(thread, `Changing the ${changed} ended`)
           yield* save
-          if (!changed || !left) return
-          const lost = lostItem(`Changing the ${changed} ended`, left)
-          yield* putItem(thread, lost)
-          // Otherwise `settle` says so.
-          if (left.isWaiting && !isChecking(stateOf(old.id))) yield* setState(old.id, stateAtStart(thread.row, [lost]))
         })
 
       /** Nobody waits for it, and git cleans up nothing before that. */
@@ -1729,7 +1754,7 @@ export class Threads extends Context.Service<
       })
 
       /** Keeps threads off an account while the scope is open. */
-      const hold = Effect.fnUntraced(function* (id: AccountId) {
+      const hold = Effect.fnUntraced(function* (id: AccountId, how: string) {
         const over = yield* Deferred.make<void>()
         yield* Effect.acquireRelease(
           Effect.suspend(() => {
@@ -1746,7 +1771,7 @@ export class Threads extends Context.Service<
               return Deferred.succeed(over, undefined)
             }),
         )
-        for (const thread of live.values()) if (thread.row.account === id) yield* drop(thread)
+        for (const thread of live.values()) if (thread.row.account === id) yield* drop(thread, how)
         for (const { account, stopped } of [...sessions]) if (account === id) yield* Deferred.await(stopped)
       })
 
@@ -2028,8 +2053,9 @@ export class Threads extends Context.Service<
             yield* store.moveProject(id, path)
             for (const thread of live.values()) {
               if (stays(thread.row)) continue
-              yield* drop(thread)
+              // First, or what is lost would be saved with the old one.
               thread.row = { ...thread.row, ...ELSEWHERE }
+              yield* drop(thread, 'Moving the project ended')
             }
             yield* SubscriptionRef.update(workspace, (w) => ({
               ...w,
@@ -2078,12 +2104,13 @@ export class Threads extends Context.Service<
           yield* setUndoable(id, on === 'leaving')
           yield* Effect.gen(function* () {
             yield* choose(thread, patch)
-            yield* patchThread(id, { ...patch, ...NOTHING_LEFT })
+            yield* patchThread(id, patch)
+            thread.session = null
+            yield* loseLeft(thread, 'Putting the chat away ended')
             const working = isActive(stateOf(id))
             const { scope: running } = thread
             // A message may bring the thread back before the old agent has stopped.
             thread.scope = yield* Scope.fork(threadScopes, 'parallel')
-            thread.session = null
             // What is queued waits.
             thread.stopped = true
             thread.steering.clear()
@@ -2199,7 +2226,7 @@ export class Threads extends Context.Service<
             Effect.flatMap(
               Effect.fnUntraced(function* ({ notices, stopped = false, worktree }) {
                 if (!isThere()) return stopped
-                yield* drop(thread)
+                yield* drop(thread, 'Going to its worktree ended')
                 yield* update(thread, { worktree }, choose)
                 for (const text of notices) yield* say(text)
                 return stopped
@@ -2251,7 +2278,7 @@ export class Threads extends Context.Service<
             for (const [guest, folder] of [...guests]) if (folder === path) yield* Fiber.interrupt(guest)
             for (const { id } of inside) {
               const thread = live.get(id)
-              if (thread) yield* drop(thread)
+              if (thread) yield* drop(thread, 'To remove its worktree, the app ended')
             }
             for (const { stopped, thread } of [...sessions])
               if (inside.some(({ id }) => id === thread)) yield* Deferred.await(stopped)
@@ -2503,7 +2530,7 @@ export class Threads extends Context.Service<
         signIn: (id) =>
           Stream.unwrap(
             Effect.gen(function* () {
-              yield* hold(id)
+              yield* hold(id, 'Signing in anew ended')
               const signingIn = yield* accounts.signIn(id)
               // It may be somebody else's login, with other models. Even a cancelled sign-in can end the old one.
               yield* disown(id)
@@ -2513,7 +2540,7 @@ export class Threads extends Context.Service<
           ),
 
         removeAccount: Effect.fn('Threads.removeAccount')(function* (id) {
-          yield* hold(id)
+          yield* hold(id, 'Removing its account ended')
           // Also when it fails: it may be signed out by then.
           yield* accounts.remove(id).pipe(Effect.ensuring(Cache.invalidateAll(models)))
         }, Effect.scoped),
