@@ -27,6 +27,8 @@ import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
 import { AccountId, PROVIDER_NAMES, type Thread, type ThreadId, UNSET } from '../src/shared/domain.ts'
 
 const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
+/** Only so that a wait for ever says where. One may take 37 starts of git, each of which can take a second on a busy Mac. */
+const patiently = Effect.timeout('100 seconds')
 const ASKING = { permission: 'ask', planning: false } as const
 
 /** The handlers on a database of their own, with a repo `shop` and a folder `plain` that is none. */
@@ -77,7 +79,7 @@ const setup = Effect.gen(function* () {
         Stream.filter((thread) => thread !== undefined && wanted(thread)),
         Stream.runHead,
         Effect.map((thread) => Option.getOrThrow(thread) as Thread),
-        Effect.timeout('20 seconds'),
+        patiently,
       )
     const answered = (id: ThreadId) => until(id, ({ context, state }) => context !== null && state._tag === 'Idle')
     const said = (id: ThreadId) =>
@@ -196,7 +198,7 @@ describe('worktrees', () => {
       yield* worktrees.CreateWorktree({ threadId: id, branch: 'two' })
       yield* Effect.sync(() => existsSync(begun)).pipe(
         Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }),
-        Effect.timeout('20 seconds'),
+        patiently,
       )
       const path = `${shop}-two`
       const losing = { files: 0, commits: 0, repositories: 0 }
@@ -217,10 +219,7 @@ describe('worktrees', () => {
   )
 
   const eventually = (is: () => boolean) =>
-    Effect.sync(is).pipe(
-      Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }),
-      Effect.timeout('20 seconds'),
-    )
+    Effect.sync(is).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }), patiently)
   const isAlive = (pid: number) => {
     try {
       return process.kill(pid, 0)
