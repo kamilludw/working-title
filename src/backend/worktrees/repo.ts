@@ -454,7 +454,7 @@ const isFetched = Effect.fnUntraced(function* (cwd: string) {
   const { stdout } = yield* tryGit(['log', '--walk-reflogs', '--format=%H %gs', 'HEAD', '--'], { cwd })
   // The newest first.
   const moves = stdout.split('\n').filter(Boolean)
-  const fetched = moves.filter((move) => / to FETCH_HEAD\b/.test(move))
+  const fetched = moves.filter((move) => /^\w+ (?:checkout: moving from \S+|reset: moving) to FETCH_HEAD\b/.test(move))
   if (fetched.length === 0) return false
   const last = moves.findIndex((move) => /^\w+ checkout: /.test(move))
   // Also what was here before an amend or a rebase.

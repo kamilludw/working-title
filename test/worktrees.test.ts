@@ -171,6 +171,8 @@ describe('worktrees', () => {
         git(shop, 'checkout', '-q', '--detach')
         commit(shop, { 'b.txt': 'mine\n' })
         assert.isFalse(yield* isStrange)
+        git(shop, 'commit', '-q', '--amend', '-m', 'Say how to get to FETCH_HEAD')
+        assert.isFalse(yield* isStrange)
         git(shop, 'fetch', '-q', 'origin', 'main')
         git(shop, 'checkout', '-q', 'FETCH_HEAD')
         commit(shop, { 'b.txt': 'mine too\n' })
