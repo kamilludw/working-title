@@ -58,6 +58,7 @@ import {
   tokensUsed,
   translateNotification,
   translateRequest,
+  turnIdOf,
   type Unreadable,
 } from './translate.ts'
 import { readUsage } from './usage.ts'
@@ -683,6 +684,14 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     )
     return { context, notices, mcp: translateServers(context.mcpServers, yield* login) }
   })
+  /** Copies a conversation, or what it had before a turn. */
+  const copyOf = Effect.fnUntraced(function* (id: string, cwd: string, home: Home, beforeTurnId?: string) {
+    const isStrange = yield* Effect.provideContext(seemsStrange(cwd), services)
+    const { context } = yield* load(cwd, home, isStrange)
+    // The copy gets the instructions now. MCP servers can wait for the session, which knows what to do when they clash.
+    const params = threadParams(cwd, context, translateServers({}, {}), 'ask', [], null, isStrange)
+    return yield* forkConversation(yield* startServer(cwd, home, []), params, id, beforeTurnId)
+  })
 
   /**
    * What the project's own `.mcp.json` adds. A name that is taken stays with who has it: Codex merges two of one name, so
@@ -763,12 +772,12 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     }, Effect.scoped),
     adopt: Effect.fn('CodexDriver.adopt')(function* (id, folders, home) {
       const kept = yield* readConversation(yield* RcMap.get(servers, accountKey(home)), id, folders)
-      const isStrange = yield* Effect.provideContext(seemsStrange(kept.cwd), services)
-      const { context } = yield* load(kept.cwd, home, isStrange)
-      // The copy gets the instructions now. MCP servers can wait for the session, which knows what to do when they clash.
-      const params = threadParams(kept.cwd, context, translateServers({}, {}), 'ask', [], null, isStrange)
-      const copy = yield* forkConversation(yield* startServer(kept.cwd, home, []), params, id)
-      return { ...kept, providerThreadId: copy }
+      return { ...kept, providerThreadId: yield* copyOf(id, kept.cwd, home) }
+    }, Effect.scoped),
+    copyUpTo: Effect.fn('CodexDriver.copyUpTo')(function* ({ providerThreadId, reply }, cwd, home) {
+      const turn = reply === null ? undefined : turnIdOf(reply)
+      if (turn === undefined) return yield* new ProviderError({ message: 'Codex did nothing for this message.' })
+      return yield* copyOf(providerThreadId, cwd, home, turn)
     }, Effect.scoped),
     status: Effect.fn('CodexDriver.status')(function* (home) {
       if (findRuntime) {

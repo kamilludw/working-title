@@ -77,7 +77,7 @@ import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
 import { AppTools } from './appTools/access.ts'
 import { foldersOf, isStillRule, missingRules } from './commandRules.ts'
-import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
+import { Drivers, ProviderError, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import {
   copyCheckpoints,
@@ -87,7 +87,7 @@ import {
   restoreCheckpoint,
   saveCheckpoint,
 } from './git/checkpoints.ts'
-import { FILES_AS_NOW, missedBefore, takeUp } from './handOver.ts'
+import { BACK_IN_PROJECT, cutAt, FILES_AS_NOW, missedBefore, takeUp, WORKS_IN } from './handOver.ts'
 import { Images } from './Images.ts'
 import { legible } from './legible.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
@@ -287,6 +287,7 @@ const forWindow = <Row extends Partial<ThreadRow>>({
   sharedSeen: _,
   providerThreadId: __,
   upTo: ___,
+  copyOf: ____,
   ...row
 }: Row) => ({
   ...row,
@@ -850,14 +851,15 @@ export class Threads extends Context.Service<
 
       const saveProviderThread = (thread: Live) => {
         const providerThreadId = thread.session?.api.providerThreadId
-        const { account, providerThreadOf } = thread.row
+        const { account, copyOf, providerThreadOf, upTo } = thread.row
+        const known = { upTo: null, copyOf: null }
         if (
           providerThreadId === undefined ||
           (account === providerThreadOf && providerThreadId === thread.row.providerThreadId)
         )
-          return thread.row.upTo === null ? Effect.void : update(thread, { upTo: null })
+          return upTo === null && copyOf === null ? Effect.void : update(thread, known)
         // What the old conversation used says nothing about this one.
-        return update(thread, { providerThreadId, providerThreadOf: account, context: null, upTo: null })
+        return update(thread, { providerThreadId, providerThreadOf: account, context: null, ...known })
       }
 
       /** Not every agent says which limit it was, but the account does. */
@@ -1069,7 +1071,7 @@ export class Threads extends Context.Service<
         if (path === (yield* realOf(project.path))) {
           if (before === null) return
           yield* update(thread, { worktree: null, away: {} })
-          return yield* say('Back in the project folder.')
+          return yield* say(BACK_IN_PROJECT)
         }
         if (path === before?.path) return
         const worktree = yield* Effect.gen(function* () {
@@ -1084,7 +1086,7 @@ export class Threads extends Context.Service<
             `The agent now works in ${path}, which is no worktree of this project. This chat’s files, changes and undo stay where they were.`,
           )
         yield* update(thread, { worktree, away: {} })
-        yield* say(`Now works in ${basename(path)}.`)
+        yield* say(`${WORKS_IN}${basename(path)}.`)
       })
 
       const onEvent = Effect.fnUntraced(function* (thread: Live, event: ProviderEvent) {
@@ -1301,14 +1303,31 @@ export class Threads extends Context.Service<
         return api
       })
 
+      /** Has the agent of a copied thread copy its conversation too. Without one the thread is handed over. */
+      const copyConversation = Effect.fnUntraced(function* (thread: Live, cwd: string) {
+        const { account: id, copyOf, providerThreadOf } = thread.row
+        if (copyOf === null || providerThreadOf !== null || copyOf.account !== id || copyOf.cwd !== cwd) return
+        const account = yield* accounts.find(id)
+        const home = yield* accounts.home(account)
+        const copy = yield* drivers[account.provider].copyUpTo(copyOf, cwd, home).pipe(
+          Effect.timeoutOrElse({
+            duration: '10 seconds',
+            orElse: () => new ProviderError({ message: 'It took too long.' }),
+          }),
+          Effect.catchCause((cause) => Effect.as(Effect.logWarning('conversation not copied', cause), null)),
+        )
+        if (copy !== null) yield* update(thread, { providerThreadId: copy, providerThreadOf: id, copyOf: null })
+      })
+
       const startTurn = Effect.fnUntraced(
         function* (thread: Live, { images: added, text }: Message) {
-          const { providerThreadOf: before } = thread.row
+          const { copyOf, providerThreadOf: before } = thread.row
           const taken = takeUp(thread.row, thread.transcript.items)
           if (taken) yield* update(thread, taken)
+          const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: thread.row.id })
+          yield* copyConversation(thread, cwd)
           const { row } = thread
           const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
-          const cwd = yield* folderOf({ projectId: row.projectId, threadId: row.id })
           const isStrange = yield* Effect.provideService(seemsStrange(cwd, thread.session?.isStrange), Exec, exec)
           // Before the agent can read it: what changes in between is then told next time, rather than never.
           const { news, seen: now } = yield* memory.check(
@@ -1352,7 +1371,8 @@ export class Threads extends Context.Service<
               )
                 yield* putItem(thread, { ...item, status: 'interrupted' })
           const all = yield* accounts.all
-          const from = before === null ? undefined : all.find(({ id }) => id === ownerOf(before))
+          const earlier = before === null ? copyOf?.account : ownerOf(before)
+          const from = all.find(({ id }) => id === earlier)
           const joined = { from: from?.provider ?? null, to: account.provider, since: isBack ? upTo : null }
           const unknown = isBack ? Transcript.itemsAfter(thread.transcript.items, upTo) : thread.transcript.items
           const shown =
@@ -1405,7 +1425,7 @@ export class Threads extends Context.Service<
           if (thread.session?.api !== session) return
           if (isCalledOff()) return yield* endTurn(thread, null)
           const missed = history === null && message ? missedBefore(unknown, message, !goesOn || isBack) : null
-          const isCopy = history !== null && before === null
+          const isCopy = before === null && (history !== null || goesOn)
           const told = [
             history?.text ?? null,
             isCopy ? FILES_AS_NOW : null,
@@ -1415,7 +1435,7 @@ export class Threads extends Context.Service<
           const files = [...new Set([...attached, ...(missed?.images ?? []), ...added])].map((image) =>
             images.pathOf(row.id, image),
           )
-          yield* session.sendTurn(text, settings, told, files, thread.row.planning)
+          yield* session.sendTurn(text, settings, told, files, thread.row.planning, message?.id)
           if (message) yield* putItem(thread, { ...message, status: 'completed' })
           // The agent may have started over meanwhile, and forgotten what came before this.
           if (thread.row.sharedSeen === seenBefore) yield* saveRow(thread, { sharedSeen: seen })
@@ -1622,8 +1642,13 @@ export class Threads extends Context.Service<
         const gone = { providerThreadId: null, providerThreadOf: formerly(id), upTo: null }
         const without = <A>({ [id]: _, ...others }: Readonly<Record<AccountId, A>>) => others
         for (const thread of live.values()) {
-          const { away, providerThreadOf } = thread.row
-          thread.row = { ...thread.row, ...(providerThreadOf === id && gone), away: without(away) }
+          const { away, copyOf, providerThreadOf } = thread.row
+          thread.row = {
+            ...thread.row,
+            ...(providerThreadOf === id && gone),
+            ...(copyOf?.account === id && { copyOf: null }),
+            away: without(away),
+          }
         }
         yield* SubscriptionRef.update(workspace, (w) => ({
           ...w,
@@ -1733,7 +1758,7 @@ export class Threads extends Context.Service<
             unreadFrom: null,
             away: {},
           }
-          yield* store.saveThread({ ...row, providerThreadId: null, sharedSeen: null, upTo: null })
+          yield* store.saveThread({ ...row, providerThreadId: null, sharedSeen: null, upTo: null, copyOf: null })
           if (aside) yield* store.setAside(row.id)
           const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
@@ -1788,6 +1813,7 @@ export class Threads extends Context.Service<
           const { row, transcript } = yield* open(id)
           const index = transcript.items.findIndex((item) => item.id === message)
           if (index < 0) return yield* gone
+          const cwd = yield* Effect.orElseSucceed(folderOf({ projectId: row.projectId, threadId: id }), () => null)
           const fork: ThreadRow = {
             ...row,
             id: ThreadId.make(randomUUID()),
@@ -1795,9 +1821,9 @@ export class Threads extends Context.Service<
             // As for every new thread.
             settings: { ...row.settings, speed: null, ultracode: null },
             permission: row.permission === 'full' ? 'ask' : row.permission,
-            // The agent's own conversation can't be cut. It gets the messages as if from another agent.
             providerThreadId: null,
             providerThreadOf: null,
+            copyOf: cwd === null ? null : cutAt(row, transcript.items, index, cwd),
             context: null,
             sharedSeen: null,
             upTo: null,
@@ -1812,11 +1838,11 @@ export class Threads extends Context.Service<
           yield* images.copyAll(id, fork.id)
           const items = transcript.items.slice(0, index)
           const kept = items.map((item) => item.id)
-          yield* folderOf({ projectId: row.projectId, threadId: id }).pipe(
-            Effect.flatMap((cwd) => copyCheckpoints(cwd, id, fork.id, kept)),
-            Effect.provideService(Exec, exec),
-            Effect.catchCause((cause) => Effect.logWarning('checkpoints not copied', cause)),
-          )
+          if (cwd !== null)
+            yield* copyCheckpoints(cwd, id, fork.id, kept).pipe(
+              Effect.provideService(Exec, exec),
+              Effect.catchCause((cause) => Effect.logWarning('checkpoints not copied', cause)),
+            )
           yield* store.saveThread(fork)
           yield* store.saveItems(fork.id, items.map(interruptIfRunning))
           const thread: Thread = { ...forWindow(fork), state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
@@ -1848,7 +1874,7 @@ export class Threads extends Context.Service<
             unreadFrom: null,
             away: {},
           } as const
-          yield* store.saveThread({ ...row, providerThreadId, sharedSeen: null, upTo: null })
+          yield* store.saveThread({ ...row, providerThreadId, sharedSeen: null, upTo: null, copyOf: null })
           yield* store.saveItems(row.id, items.map(interruptIfRunning))
           const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))

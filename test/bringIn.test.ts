@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Queue, Stream } from 'effect'
+import { Effect, Exit, Layer, Queue, Stream } from 'effect'
 import { bringInHandlers } from '../src/backend/bringIn/handlers.ts'
 import { shorten } from '../src/backend/bringIn/shorten.ts'
 import { listConversations as askForConversations } from '../src/backend/claude/askHistory.ts'
@@ -154,6 +154,40 @@ describe('Claude', () => {
 
       // The window can't have one of another folder.
       assert.isNull(yield* Effect.promise(() => Claude.adopt(uuid(3), [shop])))
+    }),
+  )
+
+  it.live('copies a conversation up to a message', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const said = [user('one'), claude(text('first')), user('two'), claude(text('second')), user('three')]
+      const summary = [
+        { type: 'system', subtype: 'compact_boundary', parentUuid: null, content: '', compactMetadata: {} },
+        user('A summary', { isCompactSummary: true }),
+      ]
+      write(dir, dir, 1, said)
+      write(dir, dir, 2, [...said, claude(text('third')), ...summary, claude(text('last')), user('four')])
+      yield* homeIs(dir)
+      const copy = (number: number, at: number) =>
+        Effect.promise(async () => {
+          const message = ItemId.make(uuid(number * 1000 + at))
+          const copy = await Claude.copyUpTo({ providerThreadId: uuid(number), message, reply: null }, dir)
+          if (copy === null) return null
+          const kept = readFileSync(join(dir, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'), `${copy}.jsonl`), 'utf8')
+          assert.include(kept, '"hearthside"')
+          return ['one', 'first', 'two', 'second', 'three', 'third', 'A summary', 'last', 'four'].filter((text) =>
+            kept.includes(`"${text}"`),
+          )
+        })
+      assert.deepStrictEqual(yield* copy(1, 2), ['one', 'first'])
+      assert.deepStrictEqual(yield* copy(1, 4), ['one', 'first', 'two', 'second'])
+      assert.isNull(yield* copy(1, 0))
+      assert(Exit.isFailure(yield* Effect.exit(copy(1, 9))))
+      assert.deepStrictEqual((yield* copy(2, 9))?.slice(-2), ['A summary', 'last'])
+      const count = () => readdirSync(join(dir, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'))).length
+      const had = count()
+      assert.deepStrictEqual(yield* copy(2, 2), ['one', 'first'])
+      assert.strictEqual(count(), had + 1)
     }),
   )
 

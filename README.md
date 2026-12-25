@@ -60,7 +60,7 @@ Good to know:
 
 - A project is tied to its folder. Deleting a chat or a project never deletes files; Claude and Codex keep their own copy of a conversation.
 - A chat works in the project folder or in a worktree next to it. Files listed in `.worktreeinclude` are copied to a new one.
-- Switching agent or account halfway gives the new one the earlier messages, not what commands and tools returned.
+- Switching agent or account halfway gives the new one the earlier messages and the end of what the last commands printed, not all that tools returned.
 - A second account (Settings → Providers) shares `~/.agents`, including memory, but not your `~/.claude` or `~/.codex` settings. Removing it signs it out and deletes its folder; your chats stay.
 - Pull requests need `gh`, signed in. Language servers are the project's own or the ones on your PATH.
 

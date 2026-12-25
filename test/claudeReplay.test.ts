@@ -326,6 +326,16 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('gives a message the id that a copy of the conversation is cut at', () =>
+    Effect.gen(function* () {
+      const { launcher, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      yield* session.sendTurn('hi', UNSET, [], [], false, ItemId.make('m'))
+      yield* settle
+      assert.strictEqual(sent.find(({ type }) => type === 'user')?.uuid, 'm')
+    }),
+  )
+
   it.effect('goes on past messages it can’t read, and says so once', () =>
     Effect.gen(function* () {
       const { launcher, say } = scripted()

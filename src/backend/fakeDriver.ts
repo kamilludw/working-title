@@ -77,6 +77,7 @@ const driver = (provider: Provider): ProviderDriver => ({
       ]
       return Effect.succeed({ providerThreadId: `copy of ${id}`, cwd, title, items })
     }),
+  copyUpTo: ({ message, providerThreadId }) => Effect.succeed(`${providerThreadId} before ${message}`),
   status: (home) =>
     Effect.sync(() =>
       isSignedIn(home)

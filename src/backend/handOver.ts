@@ -1,5 +1,5 @@
 import type { Item } from '../shared/domain.ts'
-import { CLEARED, itemsAfter, restoredText, wasCleared } from '../shared/transcript.ts'
+import { CLEARED, itemsAfter, joinedIn, restoredText, wasCleared } from '../shared/transcript.ts'
 import type { ThreadRow } from './Store.ts'
 
 /** Not what came once the last message that it got was done with: other messages, and files that the user put back. */
@@ -28,6 +28,31 @@ export const takeUp = (row: ThreadRow, items: ReadonlyArray<Item>): Partial<Thre
   if (own && !wasCleared(itemsAfter(items, own.upTo))) return { ...own, providerThreadOf: account, away }
   if (providerThreadId === null && !own) return null
   return { providerThreadId: null, sharedSeen: null, context: null, upTo: null, away }
+}
+
+/** What the notice about an agent that went to a worktree, or back from one, starts with. */
+export const WORKS_IN = 'Now works in '
+export const BACK_IN_PROJECT = 'Back in the project folder.'
+
+/**
+ * Where a copy of a thread up to the item `at` can go on from. Null when the agent's conversation doesn't have what was
+ * before that item, doesn't have it as a turn's first message, or was in another folder then.
+ */
+export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cwd: string): ThreadRow['copyOf'] => {
+  const { providerThreadId, providerThreadOf } = row
+  const [message, ...after] = items.slice(at)
+  if (providerThreadId === null || providerThreadOf === null) return null
+  if (message?.content._tag !== 'UserMessage' || message.content.during) return null
+  const isOther = after.some(
+    ({ content }) =>
+      joinedIn(content) !== null ||
+      (content._tag === 'Notice' && (content.text.startsWith(WORKS_IN) || content.text === BACK_IN_PROJECT)),
+  )
+  if (isOther || wasCleared(after)) return null
+  const next = after.findIndex(({ content }) => content._tag === 'UserMessage' && !content.during)
+  const turn = next === -1 ? after : after.slice(0, next)
+  const reply = turn.find(({ content }) => !['UserMessage', 'Notice', 'Check', 'FilesRestored'].includes(content._tag))
+  return { providerThreadId, account: providerThreadOf, cwd, message: message.id, reply: reply?.id ?? null }
 }
 
 /** For the first message in a copy of a chat, which has the files that the first chat went on with. */

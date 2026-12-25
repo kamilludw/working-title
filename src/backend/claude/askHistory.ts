@@ -1,14 +1,13 @@
 import { Worker } from 'node:worker_threads'
 import { Effect } from 'effect'
 import type { Conversation, ConversationId } from '../../shared/rpc/bringIn.ts'
-import { type Adopted, ProviderError } from '../Driver.ts'
+import { type Adopted, type Cut, ProviderError } from '../Driver.ts'
 import type { Env } from '../LoginEnv.ts'
 
-export interface Question {
-  readonly folders: ReadonlyArray<string>
-  /** Null lists them all. */
-  readonly id: ConversationId | null
-}
+export type Question =
+  | { readonly _tag: 'List'; readonly folders: ReadonlyArray<string> }
+  | { readonly _tag: 'Adopt'; readonly folders: ReadonlyArray<string>; readonly id: ConversationId }
+  | { readonly _tag: 'Copy'; readonly cut: Cut; readonly cwd: string }
 
 /** The build has it beside the backend, under the same name. */
 const WORKER = new URL(import.meta.url.endsWith('.ts') ? 'historyWorker.ts' : 'historyWorker.js', import.meta.url)
@@ -34,9 +33,14 @@ const askHistory = <A>(question: Question, env: Env) =>
   )
 
 export const listConversations = (folders: ReadonlyArray<string>, env: Env) =>
-  askHistory<ReadonlyArray<Conversation>>({ folders, id: null }, env)
+  askHistory<ReadonlyArray<Conversation>>({ _tag: 'List', folders }, env)
 
 export const adopt = (id: ConversationId, folders: ReadonlyArray<string>, env: Env) =>
-  Effect.flatMap(askHistory<Adopted | null>({ folders, id }, env), (adopted) =>
+  Effect.flatMap(askHistory<Adopted | null>({ _tag: 'Adopt', folders, id }, env), (adopted) =>
     adopted ? Effect.succeed(adopted) : new ProviderError({ message: 'Claude no longer has this conversation.' }),
+  )
+
+export const copyUpTo = (cut: Cut, cwd: string, env: Env) =>
+  Effect.flatMap(askHistory<string | null>({ _tag: 'Copy', cut, cwd }, env), (copy) =>
+    copy === null ? new ProviderError({ message: 'There is nothing before this message.' }) : Effect.succeed(copy),
   )

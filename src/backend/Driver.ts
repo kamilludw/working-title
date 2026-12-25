@@ -1,27 +1,27 @@
 import { Context, Effect, Schema, type Scope, type Stream } from 'effect'
-import type {
-  AccountStatus,
-  Answer,
-  Approval,
-  ApprovalId,
-  BackgroundTask,
-  Catalog,
-  ContextFill,
-  Failure,
-  Grant,
-  Item,
+import {
+  type AccountStatus,
+  type Answer,
+  type Approval,
+  type ApprovalId,
+  type BackgroundTask,
+  type Catalog,
+  type ContextFill,
+  type Failure,
+  type Grant,
+  type Item,
   ItemId,
-  ItemStatus,
-  Permission,
-  Provider,
-  QueuedId,
-  Retry,
-  Settings,
-  SignInStep,
-  Skill,
-  Timer,
-  TokenUse,
-  UsageLimit,
+  type ItemStatus,
+  type Permission,
+  type Provider,
+  type QueuedId,
+  type Retry,
+  type Settings,
+  type SignInStep,
+  type Skill,
+  type Timer,
+  type TokenUse,
+  type UsageLimit,
 } from '../shared/domain.ts'
 import type { Conversation, ConversationId } from '../shared/rpc/bringIn.ts'
 import type { AppAccess } from './appTools/access.ts'
@@ -133,6 +133,8 @@ export interface Session {
     images?: ReadonlyArray<string>,
     /** Whether the agent may only propose what to do. */
     planning?: boolean,
+    /** What a `Cut` can name the message by later. */
+    id?: ItemId,
   ) => Effect.Effect<void, ProviderError>
   /** Gives a message to the turn that runs, which goes on. Fails when the agent can't take it now, and then never gets it. */
   readonly steer: (id: QueuedId, text: string, images: ReadonlyArray<string>) => Effect.Effect<void, ProviderError>
@@ -179,6 +181,15 @@ export interface Adopted {
   readonly items: ReadonlyArray<Item>
 }
 
+/** A place in one of the app's own conversations: just before a message. */
+export const Cut = Schema.Struct({
+  providerThreadId: Schema.String,
+  message: ItemId,
+  /** The first thing that the agent did for it, if anything. */
+  reply: Schema.NullOr(ItemId),
+})
+export type Cut = typeof Cut.Type
+
 /** The one of the agents' own commands that is offered. A skill with that name comes before it. */
 export const COMPACT: Skill = { name: 'compact', description: 'Shorten this chat to free up space' }
 
@@ -202,6 +213,8 @@ export interface ProviderDriver {
     folders: ReadonlyArray<string>,
     home: Home,
   ) => Effect.Effect<Adopted, ProviderError>
+  /** Copies what came before a cut, and gives the agent's id for the copy. Another chat may be busy with the original. */
+  readonly copyUpTo: (cut: Cut, cwd: string, home: Home) => Effect.Effect<string, ProviderError>
   readonly status: (home: Home) => Effect.Effect<AccountStatus, ProviderError>
   /** Empty when the account has no plan with limits. Costs nothing, but may have to start the agent. */
   readonly usage: (home: Home) => Effect.Effect<ReadonlyArray<UsageLimit>, ProviderError>

@@ -109,6 +109,8 @@ const Goal = Struct({ goal: Struct({ status: Str }) })
 export const isActiveGoal = Schema.is(Struct({ goal: Struct({ status: Literal('active') }) }))
 
 export const itemId = (turnId: string, id: string) => ItemId.make(`${turnId}/${id}`)
+/** Undefined for an item that isn't Codex's. */
+export const turnIdOf = (id: ItemId) => /^(.+?)\//.exec(id)?.[1]
 
 const statusOf = (status: string): ItemStatus => {
   switch (status) {

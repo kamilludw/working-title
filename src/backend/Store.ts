@@ -24,7 +24,7 @@ import { hasNoRoom } from '../shared/room.ts'
 import { fold, isLong } from '../shared/search.ts'
 import { dayOf, usedSince } from '../shared/usage.ts'
 import { backUpBefore } from './backup.ts'
-import type { ProviderEvent } from './Driver.ts'
+import { Cut, type ProviderEvent } from './Driver.ts'
 
 /** What the agent was last told of the shared context, as in `Memory`. */
 const SharedSeen = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))
@@ -36,6 +36,9 @@ const Away = Schema.Struct({
   /** The last item that the agent knows. */
   upTo: ItemId,
 })
+
+/** Where a copied thread can go on from: a conversation of the thread it was copied from. */
+const CopyOf = Schema.Struct({ ...Cut.fields, account: AccountId, cwd: Schema.String })
 
 const ThreadRow = Schema.Struct({
   id: ThreadId,
@@ -61,6 +64,8 @@ const ThreadRow = Schema.Struct({
   upTo: Schema.NullOr(ItemId),
   /** The conversations of the other accounts that the thread had. */
   away: Schema.fromJsonString(Schema.Record(AccountId, Away)),
+  /** Until the first turn: before that the user may still pick another agent or folder, which can't go on from there. */
+  copyOf: Schema.NullOr(Schema.fromJsonString(CopyOf)),
 })
 export type ThreadRow = typeof ThreadRow.Type
 
@@ -353,10 +358,11 @@ const MIGRATIONS = {
     yield* sql`INSERT INTO settings (key, value) SELECT ${UNFILLED}, 'true' WHERE EXISTS (SELECT 1 FROM items)
       ON CONFLICT DO NOTHING`
   }),
-  '0033_away': Effect.gen(function* () {
+  '0033_own_conversations': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN upTo TEXT`
     yield* sql`ALTER TABLE threads ADD COLUMN away TEXT NOT NULL DEFAULT '{}'`
+    yield* sql`ALTER TABLE threads ADD COLUMN copyOf TEXT`
   }),
   '0036_unread_from': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -578,6 +584,7 @@ export class Store extends Context.Service<
           sql`UPDATE threads SET providerThreadId = NULL, providerThreadOf = ${formerly(id)}, upTo = NULL
             WHERE providerThreadOf = ${id}`.pipe(
             Effect.andThen(sql`UPDATE threads SET away = json_remove(away, ${`$."${id}"`})`),
+            Effect.andThen(sql`UPDATE threads SET copyOf = NULL WHERE copyOf ->> '$.account' = ${id}`),
             sql.withTransaction,
             Effect.asVoid,
             Effect.orDie,

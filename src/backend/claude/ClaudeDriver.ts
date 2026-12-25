@@ -13,7 +13,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk/core'
 import { Clock, Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
-import { type ApprovalId, type ContextFill, isRefusal, type Timer, UNSET } from '../../shared/domain.ts'
+import { type ApprovalId, type ContextFill, type ItemId, isRefusal, type Timer, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { within } from '../awakeTime.ts'
@@ -307,7 +307,7 @@ export const openSession = Effect.fnUntraced(function* (
       return conversation.sessionId()
     },
     events: Stream.fromQueue(events),
-    sendTurn: (text, settings, before, images = [], planning = false) =>
+    sendTurn: (text, settings, before, images = [], planning = false, id?: ItemId) =>
       Effect.gen(function* () {
         const flags = flagSettings(settings)
         if (JSON.stringify(flags) !== applied) {
@@ -337,6 +337,7 @@ export const openSession = Effect.fnUntraced(function* (
           type: 'user',
           message: messageFrom(pictures, before, text),
           parent_tool_use_id: null,
+          ...(id && { uuid: id as string as UUID }),
         })
       }),
     steer: (id, text, images) =>
@@ -509,6 +510,7 @@ export const make = (bridges: string) =>
       conversations: (folders, home) =>
         Effect.flatMap(login, (env) => History.listConversations(folders, envOf(env, home))),
       adopt: (id, folders, home) => Effect.flatMap(login, (env) => History.adopt(id, folders, envOf(env, home))),
+      copyUpTo: (cut, cwd, home) => Effect.flatMap(login, (env) => History.copyUpTo(cut, cwd, envOf(env, home))),
       signIn: (home, codes) =>
         Stream.unwrap(
           Effect.gen(function* () {

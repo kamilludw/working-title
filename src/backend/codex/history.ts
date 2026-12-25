@@ -111,8 +111,15 @@ export const readConversation = Effect.fnUntraced(function* (
 })
 const gone = new ProviderError({ message: 'Codex no longer has this conversation.' })
 
-/** Copies a conversation, which another Codex may be busy with. Gives the name of the copy. */
-export const forkConversation = (server: AppServer, params: ThreadParams, id: ConversationId) =>
+/**
+ * Copies a conversation, which another Codex may be busy with: all of it, or what came before a turn. Gives the name of
+ * the copy.
+ */
+export const forkConversation = (server: AppServer, params: ThreadParams, id: string, beforeTurnId?: string) =>
   server
-    .request('thread/fork', { ...params, threadId: id, excludeTurns: true }, Struct({ thread: Struct({ id: Str }) }))
+    .request(
+      'thread/fork',
+      { ...params, threadId: id, excludeTurns: true, ...(beforeTurnId !== undefined && { beforeTurnId }) },
+      Struct({ thread: Struct({ id: Str }) }),
+    )
     .pipe(Effect.map(({ thread }): Adopted['providerThreadId'] => thread.id))

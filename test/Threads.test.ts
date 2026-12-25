@@ -93,6 +93,8 @@ const setup = Effect.gen(function* () {
   const conversation = { id: 'provider-1', closing: null as Duration.Duration | null }
   /** Whether the agent has lost its old conversations. */
   const forgotten = { is: false }
+  /** Whether the agent can copy a conversation. */
+  const copying = { fails: false }
   const ready = yield* Deferred.make<void, ProviderError>()
   let events = yield* Queue.make<ProviderEvent, ProviderError>()
   /** Whether listing models works. */
@@ -137,6 +139,11 @@ const setup = Effect.gen(function* () {
     draft: () => Effect.succeed(''),
     conversations: () => Effect.succeed([]),
     adopt: () => new ProviderError({ message: 'none' }),
+    copyUpTo: ({ message, providerThreadId, reply }, cwd) =>
+      Effect.suspend(() => {
+        calls.push(`${name}copy ${providerThreadId} ${message} ${reply} ${cwd}`)
+        return copying.fails ? new ProviderError({ message: 'no' }) : Effect.succeed('copied')
+      }),
     usage: (home) =>
       Effect.sync(() => {
         calls.push(`${name}${folderOf(home)}usage`)
@@ -240,6 +247,7 @@ const setup = Effect.gen(function* () {
     steering,
     leftRunning,
     forgotten,
+    copying,
     ready,
     launch,
     emit: (event: ProviderEvent) => Queue.offer(events, event),
@@ -873,6 +881,7 @@ describe('Threads', () => {
         'memorySeen',
         'sharedSeen',
         'upTo',
+        'copyOf',
         'away',
         'worktree',
         'queue',
@@ -2396,7 +2405,7 @@ describe('Threads', () => {
       old.exec(
         'ALTER TABLE threads DROP COLUMN permission; ALTER TABLE threads DROP COLUMN planning; ALTER TABLE threads DROP COLUMN context',
       )
-      for (const column of ['memorySeen', 'sharedSeen', 'upTo', 'away'])
+      for (const column of ['memorySeen', 'sharedSeen', 'upTo', 'away', 'copyOf'])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
@@ -2600,10 +2609,7 @@ describe('going back', () => {
         assert.deepStrictEqual(yield* threads.previewRestore(fork.id, early.id), [{ path: 'a.txt', kind: 'delete' }])
         yield* threads.sendTurn(fork.id, 'instead')
         yield* stateIs(threads, fork.id, 'Running')
-        assert.match(
-          calls.at(-1) ?? '',
-          /^turn <earlier_conversation>.*<files>\nThe files are as they are now.*instead$/s,
-        )
+        assert.match(calls.at(-1) ?? '', /^turn <files>\nThe files are as they are now.*instead$/s)
         yield* threads.deleteThread(fork.id)
 
         // The window that asked is gone: it is finished all the same.
@@ -2851,6 +2857,146 @@ describe('Accounts', () => {
     }),
   )
 
+  /** A chat with the messages one, two and three, and what begins with `message` in a copy of it. */
+  const copied = Effect.fnUntraced(function* (message = 'two') {
+    const all = yield* setup
+    const { calls, conversation, dir, launch, ready, ...rest } = all
+    yield* Deferred.succeed(ready, undefined)
+    const app = { ...(yield* launch) }
+    const from = yield* newThread(app.threads, dir)
+    for (const text of ['one', 'two', 'three']) yield* chat(rest, app.threads, from, text)
+    const fork = Effect.fnUntraced(function* (id: ThreadId, message: string) {
+      const { items } = yield* snapshot(app.threads, id)
+      const at = items.find(({ content }) => content._tag === 'UserMessage' && content.text === message)
+      return (yield* app.threads.forkThread(id, at?.id ?? assert.fail())).id
+    })
+    const id = yield* fork(from, message)
+    conversation.id = 'copied'
+    calls.length = 0
+    return {
+      ...all,
+      app,
+      from,
+      id,
+      fork,
+      say: (text: string) => chat(rest, app.threads, id, text),
+      again: Effect.suspend(() => app.quit).pipe(
+        Effect.andThen(launch),
+        Effect.map((next) => void Object.assign(app, next)),
+      ),
+      did: () =>
+        calls.filter((call) => /copy|start|turn/.test(call)).map((call) => call.replace(/copy (\S+) \S+/, 'copy $1')),
+      texts: Effect.suspend(() => snapshot(app.threads, id)).pipe(
+        Effect.map(({ items }) => items.flatMap(({ content }) => ('text' in content ? [content.text] : []))),
+      ),
+    }
+  })
+  const AS_NOW = '<files>\nThe files are as they are now, and may have changes from after this point.\n</files>'
+
+  it.live('has the agent copy its own conversation for a chat from an earlier message', () =>
+    Effect.gen(function* () {
+      const { again, app, calls, did, dir, fork, from, id, memory, say, texts } = yield* copied()
+      const { items } = yield* snapshot(app.threads, from)
+      // Nothing is copied before there is a message, so the user may still choose another agent or folder.
+      assert.deepStrictEqual(did(), [])
+      assert.isNull((yield* threadOf(app.threads, id))?.providerThreadOf)
+      yield* again
+      memory.changed = 1
+      yield* say('instead')
+      const two = items.find(({ content }) => content._tag === 'UserMessage' && content.text === 'two')
+      assert.strictEqual(
+        calls.find((call) => call.startsWith('copy')),
+        `copy provider-1 ${two?.id} two ${realpathSync(dir)}`,
+      )
+      // What it knew of the shared files is of a later time.
+      assert.isNull(memory.seen)
+      assert.deepStrictEqual(did(), [
+        `copy provider-1 two ${realpathSync(dir)}`,
+        'start copied',
+        `turn ${AS_NOW} news 1 instead`,
+      ])
+      assert.deepStrictEqual(yield* texts, ['one', 're: one', 'instead', 're: instead'])
+      yield* say('and')
+      yield* again
+      yield* say('more')
+      assert.deepStrictEqual(did().slice(3), ['turn and', 'start copied', 'turn more'])
+      // The copy can be copied, but not from before anything was said in it.
+      const next = yield* fork(id, 'more')
+      assert.isNotNull(next)
+      yield* app.threads.sendTurn(next, 'again')
+      yield* stateIs(app.threads, next, 'Running')
+      assert.include(did(), `copy copied more ${realpathSync(dir)}`)
+    }),
+  )
+
+  it.live('hands a copied chat over where the agent’s conversation can’t be copied', () =>
+    Effect.gen(function* () {
+      const handedOver = /^(claude )?turn <earlier_conversation>\n.*User: one\n\nCodex: re: one\n.*<files>.*instead$/s
+      const refused = yield* copied()
+      refused.copying.fails = true
+      yield* refused.say('instead')
+      assert.deepStrictEqual(
+        refused
+          .did()
+          .slice(0, 2)
+          .map((call) => call.split(' ')[0]),
+        ['copy', 'start'],
+      )
+      assert.match(refused.did().at(-1) ?? '', handedOver)
+      assert.include((yield* refused.texts).join(), 'Codex takes over.')
+
+      const other = yield* copied()
+      yield* other.app.threads.configureThread(other.id, CLAUDE, UNSET)
+      yield* other.say('instead')
+      const apart = yield* copied()
+      const path = join(apart.dir, 'apart')
+      mkdirSync(path)
+      yield* apart.app.threads.moveThread(apart.id, { path, base: null })
+      yield* apart.say('instead')
+      for (const { did } of [other, apart]) {
+        assert.notInclude(did().join(), 'copy')
+        assert.match(did().at(-1) ?? '', handedOver)
+      }
+    }),
+  )
+
+  it.live('only copies what the conversation had, as the first message of a turn', () =>
+    Effect.gen(function* () {
+      const { app, did, emit, from, fork } = yield* copied()
+      const { threads } = app
+      const more = (text: string) => chat({ emit }, threads, from, text)
+      const forks: Array<ThreadId> = [yield* fork(from, 'three')]
+      const add = (message: string) => Effect.map(fork(from, message), (id) => void forks.push(id))
+      yield* emit({ _tag: 'Notice', text: 'Now works in tree.' })
+      yield* more('four')
+      // The agent was still in another folder.
+      yield* add('three')
+      yield* add('four')
+      yield* emit({ _tag: 'Notice', text: Transcript.CLEARED })
+      yield* more('five')
+      yield* add('four')
+      yield* add('five')
+      yield* threads.configureThread(from, CLAUDE, UNSET)
+      yield* more('six')
+      yield* add('five')
+      yield* add('six')
+      yield* more('seven')
+      yield* add('seven')
+      const results: Array<boolean> = []
+      for (const id of forks) {
+        const before = did().length
+        yield* threads.sendTurn(id, 'x')
+        yield* stateIs(threads, id, 'Running')
+        results.push(
+          did()
+            .slice(before)
+            .some((call) => call.includes('copy')),
+        )
+      }
+      assert.deepStrictEqual(results, [true, false, true, false, true, false, false, true])
+    }),
+  )
+
   it.live('tells an agent that comes back again what it missed when its message didn’t get through', () =>
     Effect.gen(function* () {
       const { app, crash, id, last, notices, pick, say, starts } = yield* passedOn()
@@ -3090,9 +3236,16 @@ describe('Accounts', () => {
       const { accounts, quit, threads } = yield* launch
       const { id: work } = yield* accounts.add('claude')
       const [open, unopened] = [yield* newThread(threads, dir), yield* newThread(threads, dir)]
+      const forks: Array<ThreadId> = []
       for (const id of [open, unopened]) {
         yield* threads.configureThread(id, work, UNSET)
         yield* chat(rest, threads, id, 'a')
+        if (id === unopened) continue
+        for (const text of ['b', 'c']) {
+          yield* chat(rest, threads, id, text)
+          const last = (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')
+          forks.push((yield* threads.forkThread(id, last?.id ?? assert.fail())).id)
+        }
       }
       // Also when it is cancelled: the agent may have dropped the old login by then.
       yield* threads.signIn(work).pipe(Stream.take(1), Stream.runDrain)
@@ -3100,12 +3253,20 @@ describe('Accounts', () => {
       assert.isNotNull(owner)
       assert.notStrictEqual(owner, work)
       yield* chat(rest, threads, open, 'b')
+      const [soonest = assert.fail(), later = assert.fail()] = forks
+      yield* chat(rest, threads, soonest, 'in a copy')
       yield* quit
       const next = yield* launch
+      yield* chat(rest, next.threads, later, 'in a copy')
+      assert.notInclude(calls.join(), 'copy provider')
+      assert.lengthOf(
+        calls.filter((call) => /^turn .*User: a\n.*in a copy$/s.test(call)),
+        2,
+      )
       yield* chat(rest, next.threads, unopened, 'b')
       assert.lengthOf(
         calls.filter((call) => call === `claude in ${work} start null`),
-        4,
+        6,
       )
       assert.lengthOf(
         calls.filter((call) => /^turn .*Claude: re: a.*b$/s.test(call)),

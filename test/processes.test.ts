@@ -30,6 +30,7 @@ import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
 import { afterStartingOver, asFilesAtFirst, Memory, type Seen } from '../src/backend/Memory.ts'
 import { readProjectContext } from '../src/backend/projectContext.ts'
 import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
+import { ItemId } from '../src/shared/domain.ts'
 import { ConversationId } from '../src/shared/rpc/bringIn.ts'
 import { soon } from './soon.ts'
 
@@ -730,6 +731,17 @@ esac; done`,
         yield* Effect.flip(claude.skills(cwd, null))
         yield* Effect.scoped(codex.start({ ...config, isStrange }))
         yield* codex.adopt(id, [cwd], null)
+        const cut = { providerThreadId: 'a', message: ItemId.make('m') }
+        assert.strictEqual(yield* codex.copyUpTo({ ...cut, reply: ItemId.make('turn-2/b') }, cwd, null), 'copy')
+        yield* Effect.flip(codex.copyUpTo({ ...cut, reply: null }, cwd, null))
+        const forks = logOf('codex').flatMap((line) => (line.includes('thread/fork') ? [JSON.parse(line).params] : []))
+        assert.deepStrictEqual(
+          forks.map(({ beforeTurnId, threadId }) => [threadId, beforeTurnId]),
+          [
+            [id, undefined],
+            ['a', 'turn-2'],
+          ],
+        )
         return {
           claude: logOf('claude').map((line) => /--setting-sources[= ](\S*)/.exec(line)?.[1] ?? null),
           codex: logOf('codex').flatMap((line) => /"trust_level":"(\w+)"/.exec(line)?.[1] ?? []),
@@ -740,13 +752,13 @@ esac; done`,
       })
       assert.deepStrictEqual(yield* seen(false), {
         claude: [null, null, null],
-        codex: ['trusted', 'trusted'],
+        codex: ['trusted', 'trusted', 'trusted'],
         below: [true, true],
       })
       git('config', 'branch.main.merge', 'refs/pull/7/head')
       assert.deepStrictEqual(yield* seen(true), {
         claude: ['user', 'user', 'user'],
-        codex: ['untrusted', 'untrusted'],
+        codex: ['untrusted', 'untrusted', 'untrusted'],
         below: [false, false],
       })
     }).pipe(Effect.scoped, Effect.provide(agents())),

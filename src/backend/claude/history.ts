@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
+  deleteSession,
   forkSession,
   getSessionInfo,
   getSessionMessages,
@@ -14,7 +15,7 @@ import { Schema } from 'effect'
 import { ApprovalId, type Item, ItemId } from '../../shared/domain.ts'
 import { type Conversation, ConversationId } from '../../shared/rpc/bringIn.ts'
 import { shorten } from '../bringIn/shorten.ts'
-import type { Adopted } from '../Driver.ts'
+import type { Adopted, Cut } from '../Driver.ts'
 import { makeConversation, proposalOf } from './translate.ts'
 
 /** What tells the app's copies from the conversations that the user began in a terminal. */
@@ -54,6 +55,28 @@ export const adopt = async (id: ConversationId, folders: ReadonlyArray<string>):
     return { providerThreadId: sessionId, cwd: info.cwd, title, items: shorten(items, 'Claude') }
   }
   return null
+}
+
+/** Copies what came before a message that the app sent. Null when there is nothing before it. */
+export const copyUpTo = async ({ message, providerThreadId: id }: Cut, dir: string): Promise<string | null> => {
+  const messages = await getSessionMessages(id, { dir })
+  const at = messages.findIndex(({ uuid }) => uuid === message)
+  if (at === 0) return null
+  const before = messages[at - 1]
+  if (before) return copy(id, dir, before.uuid)
+  // Of a conversation that was summarised only what came after that is told, but what came before can be copied.
+  const more = await copy(id, dir, message)
+  try {
+    const last = (await getSessionMessages(more, { dir })).at(-2)
+    return last ? await copy(more, dir, last.uuid) : null
+  } finally {
+    await deleteSession(more, { dir })
+  }
+}
+const copy = async (id: string, dir: string, upToMessageId: string) => {
+  const { sessionId } = await forkSession(id, { dir, upToMessageId })
+  await tagSession(sessionId, TAG, { dir })
+  return sessionId
 }
 
 /** What Claude Code itself puts in the user's messages, for Claude to read. */
