@@ -6,7 +6,7 @@ import { Rejected } from '../../shared/rejected.ts'
 import type { ListedWorktree, WorktreeState } from '../../shared/rpc/worktrees.ts'
 import { ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
-import { git, NO_HOOKS, tryGit } from '../git/git.ts'
+import { git, Hookless, NO_HOOKS, tryGit } from '../git/git.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
 import { gitDirOf, isFromFork, markAsFork } from './head.ts'
@@ -459,6 +459,16 @@ export const isStrange = Effect.fnUntraced(function* (folder: string) {
  */
 export const seemsStrange = (folder: string, before = true) => Effect.orElseSucceed(isStrange(folder), () => before)
 
+/** Leaves out the hooks in the project folder while they are a stranger's, whatever branch the work is about. */
+const withoutTheirHooks = <A, E, R>(work: Effect.Effect<A, E, R>, cwd: string) =>
+  Effect.flatMap(isStrange(cwd), (hookless) => Effect.provideService(work, Hookless, hookless))
+
+/** What to say of a new worktree of the user's own. One with a stranger's code never runs hooks, and says so itself. */
+const leftOut = (isFork: boolean) =>
+  Effect.map(Hookless, (hookless) =>
+    hookless && !isFork ? ['Made without git hooks, as a fork’s branch is checked out in the project folder.'] : [],
+  )
+
 /** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */
 const readStart = Effect.fnUntraced(function* (cwd: string, name: string) {
   const short = onServer(name)
@@ -520,8 +530,8 @@ export const addWorktree = Effect.fnUntraced(function* (
   if (chosen?.isThere && known !== null && !(yield* addsNothing(cwd, chosen.base, known)))
     yield* git(['config', `branch.${branch}.${PARENT}`, onServer(chosen.base)], { cwd })
   const stale = problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]
-  return { worktree: { path, base }, isFork, notices: [...stale, ...notices] }
-})
+  return { worktree: { path, base }, isFork, notices: [...stale, ...(yield* leftOut(isFork)), ...notices] }
+}, withoutTheirHooks)
 
 export interface PullRequestSource {
   readonly number: number
@@ -599,11 +609,12 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
     isNew: open === undefined,
     notices: [
       ...(stale === null ? [] : [`Could not fetch ${base}, so it may be older here. ${stale}`]),
+      ...(open ? [] : yield* leftOut(isFork)),
       ...notices,
       ...(yield* update(path, { commit, previous, safely })),
     ],
   }
-})
+}, withoutTheirHooks)
 
 /** What `inspect` found must be known to the user. With submodules git wants force, also when they are clean. */
 export const removeWorktree = (cwd: string, path: string, force: boolean) =>
@@ -613,4 +624,5 @@ export const removeWorktree = (cwd: string, path: string, force: boolean) =>
   })
 
 /** Forced, as git doesn't see that a squashed branch is merged. */
-export const deleteBranch = (cwd: string, branch: string) => git(['branch', '-D', '--', branch], { cwd })
+export const deleteBranch = (cwd: string, branch: string) =>
+  withoutTheirHooks(git(['branch', '-D', '--', branch], { cwd }), cwd)

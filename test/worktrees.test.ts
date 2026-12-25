@@ -669,6 +669,45 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('runs no hooks of a fork whose branch is in the project folder, whatever it makes or deletes', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools, write } = yield* setup
+      const ran = join(dir, 'ran')
+      const log = () => (existsSync(ran) ? readFileSync(ran, 'utf8') : '')
+      const hooks = ['post-checkout', 'reference-transaction']
+      write(shop, Object.fromEntries(hooks.map((name) => [`.hooks/${name}`, `#!/bin/sh\necho ${name} >> '${ran}'\n`])))
+      for (const name of hooks) chmodSync(join(shop, '.hooks', name), 0o755)
+      commit(shop, { 'b.txt': '' })
+      git(shop, 'push', '-q', 'origin', 'main', 'main:basket', 'main:refs/pull/7/head')
+      git(shop, 'checkout', '-qb', 'pr-8-fix')
+      git(shop, 'config', 'branch.pr-8-fix.merge', 'refs/pull/8/head')
+      git(shop, 'config', 'core.hooksPath', '.hooks')
+      const source = { number: 7, remote: 'origin', base: 'main', head: 'basket', isFork: false }
+      yield* Effect.gen(function* () {
+        const added = yield* Repo.addWorktree(shop, 'mine', Effect.void)
+        const pull = yield* Repo.checkOutPullRequest(shop, source, Effect.void)
+        const told = ['Made without git hooks, as a fork’s branch is checked out in the project folder.']
+        assert.deepStrictEqual([added.isFork, added.notices, pull.notices], [false, told, told])
+        assert.deepStrictEqual((yield* Repo.checkOutPullRequest(shop, source, Effect.void)).notices, [])
+        yield* Repo.removeWorktree(shop, added.worktree.path, false)
+        yield* Repo.deleteBranch(shop, 'mine')
+        assert.strictEqual(log(), '')
+        // A fork's own worktree has a notice that says more.
+        const theirs = yield* Repo.addWorktree(shop, 'theirs', Effect.void, { _tag: 'Branch', name: 'pr-8-fix' })
+        assert.deepStrictEqual([theirs.isFork, theirs.notices], [true, []])
+
+        git(shop, 'checkout', '-q', 'main')
+        rmSync(ran)
+        assert.deepStrictEqual((yield* Repo.addWorktree(shop, 'mine', Effect.void)).notices, [])
+        assert.include(log(), 'post-checkout')
+        yield* Repo.removeWorktree(shop, added.worktree.path, false)
+        rmSync(ran)
+        yield* Repo.deleteBranch(shop, 'mine')
+        assert.include(log(), 'reference-transaction')
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('checks out a pull request at its latest commit, once', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools, write } = yield* setup
