@@ -405,10 +405,12 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
           data: `sh -c 'echo $$ > ${root}/job; exec sleep 311'\r`,
         })
         const job = yield* until(() => existsSync(join(root, 'job')) && Number(readFileSync(join(root, 'job'), 'utf8')))
+        assert.isTrue(signalGroup(job, 0))
         yield* threads.vacate(
           path,
           Effect.gen(function* () {
-            assert.isFalse(alive(job))
+            // By its group, as what has ended still answers to its own number until macOS clears it away.
+            assert.isFalse(signalGroup(job, 0))
             assert.include((yield* Effect.orDie(Effect.flip(open(id)))).message, 'being removed')
           }),
         )
