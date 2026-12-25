@@ -108,7 +108,7 @@ const GRAVE =
 const GRAVE_PART = /^(deploy|publish|unpublish|release|push|drop|destroy|delete|prune|reset|yank)$/i
 /** What other tools call it when they install, or run whatever follows. */
 const GRAVE_COMMAND =
-  /^(pnpm (up|un|it|install-test)|yarn up|bun a|go get|uv (pip )?sync|poetry sync|composer (require|global)|mix do|(uv|dotnet) tool run)( |$)/
+  /^(pnpm (up|un|it|install-test)|yarn (up|global|workspaces (foreach|focus))|bun a|go get|uv (pip )?sync|poetry sync|composer (require|global)|mix do|(uv|dotnet) tool run)( |$)/
 /** Options with the name of a test or a package after them, not of a task. */
 const NAMED = /^(\S+ --(tests|filter|projects)|turbo -F|nx -p|mvnw? -pl)$/
 /** With these nx takes tasks anywhere. After a task of its own it takes a project. */
@@ -272,7 +272,7 @@ const startsGrave = (words: ReadonlyArray<string>) => {
 
 /** The first words of a command that say what it does, or null when saying yes to those would say yes to anything. */
 const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
-  const [second = '', third = '', ...more] = args
+  const [second = '', third = ''] = args
   const rule = (...words: ReadonlyArray<string>) =>
     words.every(isPlain) && !words.some((word) => GRAVE.test(word)) && (tool === 'git' || !words.includes('add'))
       ? words.join(' ')
@@ -285,9 +285,10 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   if (tool === 'npm' && (!NPM.has(second) || (second === 'audit' && args.includes('fix')))) return null
   if (tool === 'pnpm' && second === 'audit' && args.includes('--fix')) return null
   if (GRAVE_COMMAND.test([tool, ...args].join(' ')) || startsGrave([tool, ...args])) return null
-  if (tool === 'yarn' && second === 'workspace') {
-    const inside = ruleOf([tool, ...more])
-    return inside && rule(tool, second, third, ...inside.split(' ').slice(1))
+  if (tool === 'yarn' && /^workspaces?$/.test(second)) {
+    const where = second === 'workspace' ? 2 : 1
+    const inside = ruleOf([tool, ...args.slice(where)])
+    return inside && rule(tool, ...args.slice(0, where), ...inside.split(' ').slice(1))
   }
   const takesAnother =
     WRAPPERS.has(second) || (tool === 'docker' && DOCKER.has(second)) || (tool === 'deno' && second === 'task')

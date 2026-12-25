@@ -81,6 +81,8 @@ describe('missingRules', () => {
       ['cd /repo && npm test; npm test || echo failed', 'npm test'],
       ['npm test && git add src/a.ts', 'npm test', 'git add'],
       ['yarn workspace web test', 'yarn workspace web test'],
+      ['yarn workspaces run test', 'yarn workspaces run test'],
+      ['yarn workspaces list', 'yarn workspaces list'],
       ['docker compose up', 'docker compose up'],
       ['docker volume ls', 'docker volume ls'],
       ['gh run view 7', 'gh run view'],
@@ -259,6 +261,9 @@ describe('missingRules', () => {
       'pnpm uninstall x',
       'yarn up',
       'yarn workspace web up',
+      'yarn global add x',
+      'yarn global bin',
+      'yarn workspaces focus',
       'go get x',
       'uv sync',
       'uv pip sync x',
@@ -288,6 +293,9 @@ describe('missingRules', () => {
       ['bin/rails db:drop', 'bin/rails'],
       ['npm run-script deploy', 'npm run-script'],
       ['deno task deploy', 'deno task'],
+      ['yarn workspaces run deploy', 'yarn workspaces'],
+      ['yarn workspaces foreach -A run deploy', 'yarn workspaces'],
+      ['yarn workspaces foreach -A exec rm -rf x', 'yarn workspaces'],
     ] as const)
       expect(missing(line, rule), line).toBeNull()
   })
