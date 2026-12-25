@@ -274,6 +274,92 @@ describe('updating a branch', () => {
       )
     }))
 
+  /** `feature` goes on from `parent`, whose two commits change the same line, and has one of its own. */
+  const stack = ({ commit, git }: Effect.Success<typeof setup>) => {
+    git('checkout', '-qb', 'parent')
+    commit('Parent 1', { 'a.txt': 'one\nfirst\nthree\n' })
+    commit('Parent 2', { 'a.txt': 'one\nsecond\nthree\n' })
+    git('push', '-q', 'origin', 'parent')
+    git('checkout', '-qB', 'feature')
+    git('config', 'branch.feature.hearthside-parent', 'parent')
+    commit('Mine', { 'a.txt': 'one\nsecond\nmine\n' })
+  }
+  /** Merges the parent as GitHub's squash does. */
+  const squashParent = ({ commit, git }: Effect.Success<typeof setup>) => {
+    git('checkout', '-q', 'main')
+    git('merge', '-q', '--squash', 'parent')
+    commit('Squashed', { 'other.txt': 'more\n' })
+    git('push', '-q', 'origin', 'main')
+    git('checkout', '-q', 'feature')
+  }
+
+  test('leaves the commits of a merged parent out of a rebase', (repo) =>
+    Effect.gen(function* () {
+      const { git, read, run, text } = repo
+      stack(repo)
+      squashParent(repo)
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      assert.strictEqual((yield* read).stopped, null)
+      assert.strictEqual(git('log', '--format=%s', 'origin/main..'), 'Mine')
+      assert.strictEqual(text('a.txt'), 'one\nsecond\nmine\n')
+    }))
+
+  test('repeats them when nobody noted the parent, or when git no longer knows it', (repo) =>
+    Effect.gen(function* () {
+      const { git, read, run } = repo
+      stack(repo)
+      squashParent(repo)
+      const stops = Effect.gen(function* () {
+        yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+        assert.strictEqual((yield* read).stopped?.commit?.subject, 'Parent 1')
+        yield* run({ _tag: 'Abort' })
+      })
+      git('config', '--unset', 'branch.feature.hearthside-parent')
+      yield* stops
+      git('config', 'branch.feature.hearthside-parent', 'parent')
+      git('branch', '-qD', 'parent')
+      git('update-ref', '-d', 'refs/remotes/origin/parent')
+      yield* stops
+    }))
+
+  for (const base of ['origin/parent', 'parent'])
+    test(`follows ${base} when that was rewritten, and keeps what was only taken out of it`, (repo) =>
+      Effect.gen(function* () {
+        const { commit, git, read, run, text, write } = repo
+        stack(repo)
+        const rewrite = (change: () => void) => {
+          git('checkout', '-q', 'parent')
+          change()
+          if (base === 'origin/parent') git('push', '-qf', 'origin', 'parent')
+          git('checkout', '-q', 'feature')
+        }
+        rewrite(() => {
+          write('a.txt', 'one\nbetter\nthree\n')
+          git('commit', '-qa', '--amend', '--no-edit')
+        })
+        yield* run({ _tag: 'Update', base, how: 'rebase' })
+        assert.strictEqual((yield* read).stopped?.commit?.subject, 'Mine')
+        write('a.txt', 'one\nbetter\nmine\n')
+        yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+        yield* run({ _tag: 'Continue' })
+        assert.strictEqual(git('log', '--format=%s', 'main..'), 'Mine\nParent 2\nParent 1')
+
+        // A commit that moves from the parent to this branch: only this one has it then.
+        git('checkout', '-q', 'parent')
+        commit('Moved', { 'moved.txt': 'x\n' })
+        if (base === 'origin/parent') git('push', '-q', 'origin', 'parent')
+        git('checkout', '-q', 'feature')
+        yield* run({ _tag: 'Update', base, how: 'rebase' })
+        rewrite(() => {
+          git('reset', '-q', '--hard', 'HEAD^')
+          commit('Parent 3', { 'other.txt': 'p\n' })
+        })
+        yield* run({ _tag: 'Update', base, how: 'rebase' })
+        assert.strictEqual((yield* read).stopped, null)
+        assert.strictEqual(git('log', '--format=%s', '-3'), 'Mine\nMoved\nParent 3')
+        assert.strictEqual(text('moved.txt'), 'x\n')
+      }))
+
   /** All four bring the commit `theirs` to `feature`. */
   const BEGIN = {
     merge: [['merge', 'theirs']],

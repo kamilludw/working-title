@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { Effect, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { GitAction, Stopped } from '../../shared/rpc/git.ts'
+import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
 import { ownIndex, QUIET } from './checkpoints.ts'
 import { git, loudGit, tryGit } from './git.ts'
@@ -38,6 +39,41 @@ export const findBranch = Effect.fnUntraced(function* (root: string, base: strin
   return yield* new Rejected({ message: `There is no branch ${base} here.` })
 })
 
+/** By what the commits of a range are known again after an amend or a rebase. */
+const marksOf = (root: string, range: string) =>
+  Effect.map(
+    git(['log', '--no-merges', '--date=raw', '--format=%an <%ae> %ad %s', range, '--'], { cwd: root }),
+    (said) => said.split('\n').filter(Boolean),
+  )
+/** Whether `ref` has all that led to `point` in another form, as after a squash, an amend or a rebase. */
+const hasAnew = Effect.fnUntraced(function* (root: string, ref: string, point: string) {
+  const old = yield* marksOf(root, `${ref}..${point}`)
+  if (old.length === 0) return false
+  if (yield* addsNothing(root, point, ref)) return true
+  const anew = yield* marksOf(root, `${point}..${ref}`)
+  // Those of an agent may be from the same second and called the same.
+  const count = (all: ReadonlyArray<string>, one: string) => all.filter((it) => it === one).length
+  return old.every((one) => count(anew, one) >= count(old, one))
+})
+
+/**
+ * What a rebase onto `ref` starts after. Commits that came from the noted parent, and that `ref` has in another form,
+ * would be repeated on top of that and stop at conflicts. Git's log of the parent knows which those were.
+ */
+const startOf = Effect.fnUntraced(function* (root: string, branch: string, ref: string) {
+  const parent = (yield* tryGit(['config', '--get', `branch.${branch}.${PARENT}`], { cwd: root })).stdout.trim()
+  let start = ref
+  if (parent === '') return start
+  for (const at of [`refs/heads/${parent}`, `refs/remotes/origin/${parent}`]) {
+    // Fails when the parent is gone.
+    const point = (yield* tryGit(['merge-base', '--fork-point', at, 'HEAD'], { cwd: root })).stdout.trim()
+    if (point === '' || !(yield* hasAnew(root, ref, point))) continue
+    if (start === ref || (yield* tryGit(['merge-base', '--is-ancestor', start, point], { cwd: root })).code === 0)
+      start = point
+  }
+  return start
+})
+
 export const update = Effect.fnUntraced(function* (
   root: string,
   { base, how }: Extract<GitAction, { _tag: 'Update' }>,
@@ -50,10 +86,16 @@ export const update = Effect.fnUntraced(function* (
   // A merge that stops, or a rebase, would mix them with the changes of others.
   const changed = yield* git(['status', '--porcelain', '-uno', '--ignore-submodules=dirty'], { cwd: root })
   if (changed.trim() !== '') return yield* new Rejected({ message: 'Commit or stash your changes first.' })
+  const { branch } = status
   const { fetch, kind, ref } = yield* findBranch(root, base)
   // As git words it, which would have the whole path of the reference in it.
-  const message = `Merge ${kind} '${base}' into ${status.branch}`
-  const joined = untilConflicts(root, how === 'merge' ? ['merge', '-m', message, ref] : ['rebase', ref])
+  const message = `Merge ${kind} '${base}' into ${branch}`
+  const joined =
+    how === 'merge'
+      ? untilConflicts(root, ['merge', '-m', message, ref])
+      : Stream.unwrap(
+          Effect.map(startOf(root, branch, ref), (start) => untilConflicts(root, ['rebase', '--onto', ref, start])),
+        )
   return fetch ? Stream.concat(loudGit(fetch, { cwd: root }), joined) : joined
 })
 
