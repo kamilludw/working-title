@@ -158,12 +158,11 @@ export const WayBack = Schema.Union([
   }),
   /** A loose commit that no branch has. */
   Schema.TaggedStruct('Loose', { commit: Commit }),
-  /** `follows` is the branch it had on a server. `isFork`: whether it has a stranger's code. */
+  /** `settings` are those that git keeps for the branch, by the end of their names, such as `remote`. */
   Schema.TaggedStruct('Deleted', {
     name: Schema.String,
     commit: Commit,
-    follows: Schema.NullOr(Schema.Struct({ remote: Schema.String, ref: Schema.String })),
-    isFork: Schema.Boolean,
+    settings: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
   }),
   /** What the server had before a forced push, and has now. */
   Schema.TaggedStruct('Pushed', { branch: Schema.String, before: Commit, now: Commit }),

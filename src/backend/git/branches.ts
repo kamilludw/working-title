@@ -321,15 +321,25 @@ const renameBranch = Effect.fnUntraced(function* (root: string, name: string, to
   return null
 })
 
+/** Where it is pushed to, what it was made from, and whatever else git forgets with the branch. */
+const settingsOf = Effect.fnUntraced(function* (root: string, branch: string) {
+  const { stdout } = yield* tryGit(['config', '--local', '-z', '--get-regexp', '^branch\\.'], { cwd: root })
+  const start = `branch.${branch}.`
+  return stdout.split('\0').flatMap((entry): ReadonlyArray<readonly [string, string]> => {
+    const [name = '', ...value] = entry.split('\n')
+    const key = name.slice(start.length)
+    // Another branch can go on with a dot after the name of this one.
+    return name.startsWith(start) && !key.includes('.') ? [[key, value.join('\n')]] : []
+  })
+})
+
 const deleteBranch = Effect.fnUntraced(function* (root: string, name: string, commit: Commit) {
   if ((yield* commitAt(root, `refs/heads/${name}`)) !== commit)
     return yield* fail(`${name} has changed since. Nothing was deleted.`)
   if (name === (yield* defaultName(root))) return yield* fail(`${name} is the main branch.`)
-  const [remote, ref] = [yield* setting(root, `branch.${name}.remote`), yield* setting(root, `branch.${name}.merge`)]
-  const isFork = yield* hasForksCode(root, name)
+  const settings = yield* settingsOf(root, name)
   yield* git(['branch', '-D', '--', name], { cwd: root })
-  const follows = remote === '' || ref === '' ? null : { remote, ref }
-  return { _tag: 'Deleted', name, commit, follows, isFork } satisfies WayBack
+  return { _tag: 'Deleted', name, commit, settings } satisfies WayBack
 })
 
 /** Makes one commit, as the user, that takes back or repeats what another one did. */
@@ -414,13 +424,10 @@ const goBack = Effect.fnUntraced(function* (root: string, way: WayBack) {
     case 'Loose':
       return Stream.concat(said(loudGit(['switch', '--detach', way.commit], { cwd: root })), nothing)
     case 'Deleted': {
-      const { commit, follows, isFork, name } = way
+      const { commit, name, settings } = way
       yield* git(['branch', '--no-track', '--', name, commit], { cwd: root })
-      if (follows !== null) {
-        yield* git(['config', `branch.${name}.remote`, follows.remote], { cwd: root })
-        yield* git(['config', `branch.${name}.merge`, follows.ref], { cwd: root })
-      }
-      if (isFork) yield* noteFork(root, name)
+      for (const [key, value] of settings)
+        yield* git(['config', '--local', '--add', `branch.${name}.${key}`, value], { cwd: root })
       return nothing
     }
     case 'Pushed':
