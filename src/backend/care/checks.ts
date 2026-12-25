@@ -7,7 +7,7 @@ import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
 import { isWorking } from '../Announcements.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
-import { isStill, type SeenFiles, seeFiles } from '../git/checkpoints.ts'
+import { findRoot, isStill, type SeenFiles, seeFiles } from '../git/checkpoints.ts'
 import { unhurried } from '../git/handlers.ts'
 import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { LATE } from '../steady.ts'
@@ -81,11 +81,18 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const hasChanged = Effect.fnUntraced(function* ({ since, threadId }: Work) {
     const changes = yield* Effect.option(threads.previewRestore(threadId, since))
     if (Option.isSome(changes)) return changes.value.length > 0
-    // Outside git only the agent can tell.
+    const { projectId } = yield* threads.findThread(threadId)
+    const cwd = yield* threads.folderOf({ projectId, threadId })
+    // Of another folder, say, when the agent went to a worktree. Outside git, a check after every command is too much.
+    const isInGit = (yield* findRoot(cwd).pipe(Effect.provideService(Exec, exec))) !== null
     const items = yield* itemsOf(threadId)
     return items
       .slice(items.findIndex(({ id }) => id === since))
-      .some(({ content, status }) => content._tag === 'FileChange' && status === 'completed')
+      .some(
+        ({ content, status }) =>
+          (content._tag === 'FileChange' && status === 'completed') ||
+          (isInGit && /^(Command|Subagent)$/.test(content._tag)),
+      )
   })
 
   const giveUp = (id: ThreadId, why: string) => threads.tell(id, `Stopped fixing: ${why}.`)

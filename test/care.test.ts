@@ -473,6 +473,25 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'run in the worktree that the agent went to, also when only its commands changed something there',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, launch } = yield* setup
+        const { care, itemsOf, lastly, newThread, projectId, quit, threads } = yield* launch
+        const tree = join(folder, '.claude', 'worktrees', 'try-it')
+        git('worktree', 'add', '-qb', 'try-it', tree)
+        yield* care.SetCheckCommand({ projectId, command: 'pwd; ls' })
+        const id = yield* newThread
+        yield* threads.sendTurn(id, `enter ${tree} a.txt`)
+        yield* lastly(id, 'check completed')
+        const { content } = (yield* itemsOf(id)).at(-1) ?? {}
+        assert(content?._tag === 'Check')
+        assert.strictEqual(content.output, `${tree}\na.txt\n`)
+        yield* quit
+      }),
+    120_000,
+  )
+  it.live(
     'are news when they fail and nobody deals with it',
     () =>
       Effect.gen(function* () {
