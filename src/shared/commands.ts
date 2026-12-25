@@ -69,6 +69,8 @@ const GROUPS = {
     'save-file': { title: 'Save file', keys: '⌘S' },
     // Not ⌘W, which is the window's.
     'close-file': { title: 'Close file', keys: '⌘⌥W' },
+    'close-others': { title: 'Close the other files' },
+    'close-all': { title: 'Close all files' },
     'open-beside': { title: 'Open this file beside', keys: '⌘\\' },
     'code-back': { title: 'Back in the code', keys: '⌃-' },
     'code-forward': { title: 'Forward in the code', keys: '⌃⇧_' },

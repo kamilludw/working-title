@@ -687,6 +687,8 @@ const FILE_MENU = {
   reveal: 'Reveal in Finder',
   copyPath: 'Copy Relative Path',
   trash: 'Move to Trash',
+  closeOthers: 'Close Others',
+  closeAll: 'Close All',
 } as const
 export type FileAction = keyof typeof FILE_MENU
 /** What was clicked: `root` is the folder that holds everything, which can't be renamed or removed. */
@@ -709,6 +711,7 @@ ipcMain.handle('file-menu', (event, of: FileMenuOf, at: Point) => {
       item('reveal'),
       ...(of === 'root' ? [] : [item('copyPath')]),
       ...(of === 'root' || of === 'tab' ? [] : [line, item('rename'), item('trash')]),
+      ...(of === 'tab' ? [line, item('closeOthers'), item('closeAll')] : []),
     ]).popup({ window: parent, ...inWindow(at, parent), callback: () => setTimeout(resolve, 100, null) })
   })
 })

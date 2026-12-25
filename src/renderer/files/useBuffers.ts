@@ -88,14 +88,17 @@ export const useBuffers = (place: Place) => {
       registry.update(tabs(), (tabs) => forget(tabs, path))
       registry.set(bufferAtom(fileOf(path)), null)
     }
+    /** In this half only when the other one still has it, and its text. Says whether that was so. */
+    const closeHere = (path: string) => {
+      const now = registry.get(tabs())
+      if (!now.other?.open.includes(path)) return false
+      endComparison(sideOf(now), path)
+      registry.set(tabs(), close(now, path))
+      return true
+    }
     /** Asks what to do with unsaved text first. */
     const closeFile = async (path: string) => {
-      // The other half still has it, and its text.
-      const now = registry.get(tabs())
-      if (now.other?.open.includes(path)) {
-        endComparison(sideOf(now), path)
-        return registry.set(tabs(), close(now, path))
-      }
+      if (closeHere(path)) return
       const buffer = registry.get(bufferAtom(fileOf(path)))
       if (buffer && isUnsaved(buffer)) {
         const answer = await window.bridge.confirmCloseFile(nameOf(path))
@@ -110,6 +113,12 @@ export const useBuffers = (place: Place) => {
       read,
       save,
       close: closeFile,
+      /** All of this half, or all but one. Those with text that isn't saved stay, for the user to decide about. */
+      closeAll: (except: string | null) => {
+        for (const path of registry.get(tabs()).open)
+          if (path !== except && !closeHere(path) && !registry.get(unsavedAtom(fileOf(path)))) forgetFile(path)
+        if (except !== null) registry.update(tabs(), (tabs) => show(tabs, except))
+      },
       /** Can be undone. */
       edit: (path: string, changes: ChangeSpec) =>
         change(fileOf(path), () => ({ changes, annotations: isolateHistory.of('full') })),

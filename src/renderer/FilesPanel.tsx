@@ -176,7 +176,17 @@ const HalfView = (props: {
   const setTabs = useAtomSet(tabsAtom(folder))
   const preview = useAtomValue(previewAtom(inHalf(side, file)))
   const { run } = useFileActions(place)
-  useHalfCommands([{ id: 'close-file', run: () => void buffers.close(shown) }])
+  useHalfCommands([
+    { id: 'close-file', run: () => void buffers.close(shown) },
+    { id: 'close-others', run: () => buffers.closeAll(shown) },
+    { id: 'close-all', run: () => buffers.closeAll(null) },
+  ])
+  const openMenu = async (path: string) => {
+    const action = await window.bridge.fileMenu('tab')
+    if (action === 'closeOthers') buffers.closeAll(path)
+    else if (action === 'closeAll') buffers.closeAll(null)
+    else run(action, path)
+  }
   useViewCommands(place, shown, isSplit)
   const names = Map.groupBy(open, nameOf)
   return (
@@ -201,7 +211,7 @@ const HalfView = (props: {
               isSplit={isSplit}
               onShow={() => setTabs((tabs) => show(tabs, path))}
               onClose={() => void buffers.close(path)}
-              onMenu={async () => run(await window.bridge.fileMenu('tab'), path)}
+              onMenu={() => void openMenu(path)}
             />
           ))}
         </div>

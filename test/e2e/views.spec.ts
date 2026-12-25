@@ -74,6 +74,47 @@ test('two files side by side, each half with its tabs', async ({ hearthside }) =
   await expect(panel(hearthside).getByRole('tab')).toHaveText(['a.ts', 'b.ts'])
 })
 
+test('closes the other tabs of a half, or all, but none with unsaved text', async ({ hearthside }) => {
+  const { page } = hearthside
+  for (const name of ['a.ts', 'b.ts', 'c.ts']) hearthside.write(name, `${name}\n`)
+  await openWide(hearthside)
+  const [left, right] = [half(hearthside, 'Left'), half(hearthside, 'Right')]
+  const tabs = panel(hearthside).getByRole('tab')
+  for (const name of ['a.ts', 'b.ts', 'c.ts']) {
+    await item(hearthside, name).click()
+    await expect(panel(hearthside).locator('.cm-content')).toHaveText(name)
+  }
+  await expect(panel(hearthside).locator('.cm-content')).toBeFocused()
+  await page.keyboard.type('mine ')
+  // The right half has b.ts too, and is where the user works.
+  await choose(hearthside, 'Open Beside')
+  await item(hearthside, 'b.ts').click({ button: 'right' })
+  await expect(right.getByRole('tab')).toHaveText(['b.ts'])
+  await item(hearthside, 'README.md').click()
+  await expect(right.getByRole('tab')).toHaveText(['b.ts', 'README.md'])
+
+  await choose(hearthside, 'Close Others')
+  await left.getByRole('tab', { name: 'a.ts' }).click({ button: 'right' })
+  await expect(left.getByRole('tab')).toHaveText(['a.ts', 'c.ts'])
+  await expect(left.getByRole('tab', { selected: true })).toHaveText('a.ts')
+  await expect(right.getByRole('tab')).toHaveText(['b.ts', 'README.md'])
+
+  await choose(hearthside, 'Close All')
+  await right.getByRole('tab', { name: 'b.ts' }).click({ button: 'right' })
+  await expect(right).toHaveCount(0)
+  await expect(tabs).toHaveText(['a.ts', 'c.ts'])
+
+  await command(hearthside, 'Close all files')
+  await expect(tabs).toHaveText(['c.ts'])
+  await expect(panel(hearthside).locator('.cm-content')).toHaveText('mine c.ts')
+  expect(read(hearthside, 'c.ts')).toBe('c.ts\n')
+  await panel(hearthside).locator('.cm-content').click()
+  await page.keyboard.press('Meta+s')
+  await expect.poll(() => read(hearthside, 'c.ts')).toBe('mine c.ts\n')
+  await command(hearthside, 'Close all files')
+  await expect(tabs).toHaveCount(0)
+})
+
 test('the same file in both halves has one text and one history', async ({ hearthside }) => {
   const { page } = hearthside
   await openWide(hearthside)
