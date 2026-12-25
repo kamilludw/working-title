@@ -230,7 +230,7 @@ export const findDropped = Effect.fnUntraced(function* (root: string) {
     const now = yield* commitAt(root, 'HEAD')
     if (commit === null || now === null) return null
     const elsewhere = ['--branches', '--tags', '--remotes']
-    const dropped = yield* marksOf(root, commit, '--not', ...elsewhere)
+    const dropped = yield* marksOf(root, commit, '--not', now, ...elsewhere)
     if (dropped.length === 0) return null
     const known = yield* marksOf(root, ...(before === null ? [] : [before]), ...elsewhere, '--not', commit)
     if (dropped.every((mark) => known.includes(mark))) return null

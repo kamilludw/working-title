@@ -367,6 +367,18 @@ describe('updating a branch', () => {
       assert.strictEqual(text('other.txt'), 'mine\n')
     }))
 
+  test('offers no way back to a loose commit that it is still at', ({ commit, git, moved, tryTo }) =>
+    Effect.gen(function* () {
+      const theirs = commit('Theirs', { 'a.txt': 'theirs\n' })
+      git('switch', '-q', '--detach', 'main')
+      const loose = commit('Loose', { 'a.txt': 'mine\n' })
+      for (const step of ['merge', 'cherry-pick']) {
+        tryTo(step, theirs)
+        assert.isUndefined(yield* moved({ _tag: 'Abort' }))
+        assert.strictEqual(git('rev-parse', 'HEAD'), loose)
+      }
+    }))
+
   test('is solved with one side outside of a sparse checkout too', (repo) =>
     Effect.gen(function* () {
       const { commit, git, read, run, text, theirs } = repo
