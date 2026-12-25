@@ -1,4 +1,4 @@
-import { useAtomValue } from '@effect/atom-react'
+import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ItemId, ThreadId } from '../shared/domain.ts'
@@ -44,12 +44,19 @@ export const ChatSearch = (props: {
   /** What is searched for: it follows once the user pauses. */
   const [query, setQuery] = useState('')
   const result = useAtomValue(searchAtom(query))
+  const askAgain = useAtomRefresh(searchAtom(query))
+  const answer = AsyncResult.isSuccess(result) ? result.value : null
+  useEffect(() => {
+    if (!answer?.filling) return
+    const timer = setTimeout(askAgain, 3_000)
+    return () => clearTimeout(timer)
+  }, [answer, askAgain])
   const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(typing.current), [])
   const { projects, threads } = AsyncResult.isSuccess(workspace) ? workspace.value : { projects: [], threads: [] }
   /** Of the search before, until the next has found something, or the list would flash with every letter. */
   const last = useRef<Hits | null>(null)
-  if (AsyncResult.isSuccess(result) && isLongEnough(query)) last.current = result.value
+  if (answer && isLongEnough(query)) last.current = answer
   const list = isLongEnough(query) && !AsyncResult.isFailure(result) ? last.current : null
   const note = !isLongEnough(query)
     ? 'Type at least three letters.'
@@ -59,7 +66,9 @@ export const ChatSearch = (props: {
         ? 'Searching…'
         : list.cut
           ? 'Only the newest are listed. Add a word to narrow it.'
-          : null
+          : list.filling
+            ? 'Older chats are still being added.'
+            : null
   const found = AsyncResult.isSuccess(result) || AsyncResult.isFailure(result)
   return (
     <Palette

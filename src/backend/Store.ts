@@ -429,11 +429,14 @@ export class Store extends Context.Service<
     /**
      * The chats that have every one of the words, of which at least one needs three letters. First those with all of
      * them in one item, the newest such item first. Then, if there is room, those that have some elsewhere: in other
-     * items, their title or the name of their project. `cut` when there may be others.
+     * items, their title or the name of their project. `cut` when there may be others, `filling` while the index
+     * is still without the oldest.
      */
-    readonly search: (
-      words: ReadonlyArray<string>,
-    ) => Effect.Effect<{ readonly found: ReadonlyArray<typeof Found.Type>; readonly cut: boolean }>
+    readonly search: (words: ReadonlyArray<string>) => Effect.Effect<{
+      readonly found: ReadonlyArray<typeof Found.Type>
+      readonly cut: boolean
+      readonly filling: boolean
+    }>
     readonly settings: Effect.Effect<ReadonlyArray<typeof Setting.Type>>
     readonly saveSetting: (key: string, value: string) => Effect.Effect<void>
   }
@@ -714,13 +717,14 @@ export class Store extends Context.Service<
         ),
         search: (words) => {
           const [long, short] = [words.filter(isLong), words.filter((word) => !isLong(word))]
-          if (long.length === 0) return Effect.succeed({ found: [], cut: false })
+          if (long.length === 0) return Effect.succeed({ found: [], cut: false, filling: !isFilled })
           return Effect.gen(function* () {
             const inOne = yield* inOneItem(long, short)
             const grouped = inOne.reduce((sum, { more }) => sum + 1 + more, 0)
             const spread = inOne.length > LISTED ? [] : yield* spreadOver(long, short, inOne)
             const found = [...inOne, ...spread]
-            return { found: found.slice(0, LISTED), cut: !isFilled || found.length > LISTED || grouped === GROUPED }
+            const cut = found.length > LISTED || grouped === GROUPED
+            return { found: found.slice(0, LISTED), cut, filling: !isFilled }
           }).pipe(Effect.orDie)
         },
         settings: sql`SELECT key, value FROM settings`.pipe(Effect.flatMap(decodeSettings), Effect.orDie),

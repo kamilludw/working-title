@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { Page } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -518,6 +520,28 @@ test('what a search opened stays put when the chat gets another match before it'
   expect(await marked()).toBe(0)
   await page.keyboard.press('Meta+f')
   await expect(page.getByRole('search')).toContainText('3 of 4')
+})
+
+test('a search says that older chats are still being added, and lists them once they are', async ({ hearthside }) => {
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  // It never gets to the end.
+  db.exec(`INSERT INTO settings (key, value) VALUES ('search-unfilled', 'true');
+    CREATE TRIGGER never_filled BEFORE DELETE ON settings BEGIN SELECT RAISE(ABORT, 'not yet'); END`)
+  await hearthside.launch()
+  const { page } = hearthside
+  await expect(page.getByLabel('Message', { exact: true })).toBeVisible()
+  await page.keyboard.press('Meta+Shift+k')
+  await page.keyboard.type('ostrich')
+  const search = page.getByRole('dialog', { name: 'Search all chats' })
+  await expect(search).toContainText('Older chats are still being added.')
+  await expect(search.getByRole('option')).toHaveCount(0)
+  const json = JSON.stringify({ id: 'old', status: 'completed', content: { _tag: 'UserMessage', text: 'an ostrich' } })
+  db.prepare("INSERT INTO items (threadId, id, json) SELECT id, 'old', ? FROM threads").run(json)
+  db.close()
+  await expect(search.getByRole('option')).toHaveCount(1)
 })
 
 test('the shortcut for the next chat that waits lands on what it asks', async ({ hearthside }) => {

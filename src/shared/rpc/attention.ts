@@ -19,8 +19,11 @@ export const Hit = Schema.Struct({
   more: Schema.Number,
 })
 export type Hit = typeof Hit.Type
-/** Those with all the words in one item first, each time the newest first. `cut` when there may be others. */
-export const Hits = Schema.Struct({ hits: Schema.Array(Hit), cut: Schema.Boolean })
+/**
+ * Those with all the words in one item first, each time the newest first. `cut` when there may be others, `filling`
+ * while the oldest can't be found yet.
+ */
+export const Hits = Schema.Struct({ hits: Schema.Array(Hit), cut: Schema.Boolean, filling: Schema.Boolean })
 export type Hits = typeof Hits.Type
 
 /** Which chats need the user, keeping the list tidy, and finding things in it. */

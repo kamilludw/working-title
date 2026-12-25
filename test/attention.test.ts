@@ -910,11 +910,12 @@ describe('search', () => {
       const upgrade = Effect.gen(function* () {
         const { quit, store } = yield* launch
         // The app is open before it is done, and says that something may be missing.
-        assert.isTrue((yield* store.search(['cafe'])).cut)
+        const { cut, filling } = yield* store.search(['cafe'])
+        assert.deepStrictEqual([cut, filling], [false, true])
         yield* store.saveItems(id, [said('b', 'tea')])
         yield* store
           .search(['cafe'])
-          .pipe(Effect.repeat({ until: ({ cut }) => !cut, schedule: Schedule.spaced('50 millis') }))
+          .pipe(Effect.repeat({ until: ({ filling }) => !filling, schedule: Schedule.spaced('50 millis') }))
         assert.deepStrictEqual(yield* counts(store), [2, 2, 1, 1, 2])
         yield* quit
         const db = new DatabaseSync(file)
