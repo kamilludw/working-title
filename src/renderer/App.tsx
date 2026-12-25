@@ -21,7 +21,7 @@ import { ChatSearch } from './ChatSearch.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
 import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
-import { canMarkUnread, inOrder, isUnused, neighbour, nextAfter, nextNeeding, shownProjects } from './chats.ts'
+import { canMarkUnread, inOrder, isAsNew, neighbour, nextAfter, nextNeeding, shownProjects } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { hasMenuFocus, openMenu } from './contextMenu.ts'
 import { DayReport } from './DayReport.tsx'
@@ -177,15 +177,12 @@ export const App = () => {
   }, [known])
   // Read here, as most pages don't show them.
   const followUps = useAtomValue(followUpsAtom)
-  /** One that was never used, so that they don't pile up. A worktree or a pin is a choice, and so are a draft and a follow-up. */
+  /** One that was never used, so that they don't pile up. One with a draft or a follow-up is in use. */
   const emptyChatIn = (projectId: ProjectId) =>
     AsyncResult.getOrElse(workspace, () => ({ threads: [] })).threads.find(
       (thread) =>
         thread.projectId === projectId &&
-        isUnused(thread) &&
-        !thread.archived &&
-        !thread.pinned &&
-        thread.worktree === null &&
+        isAsNew(thread) &&
         !registry.get(makingsAtom)?.some(({ threadId }) => threadId === thread.id) &&
         !AsyncResult.getOrElse(followUps, () => []).some(({ threadId }) => threadId === thread.id) &&
         registry.get(unsentAtom(thread.id)) === null,

@@ -5,6 +5,7 @@ import {
   finishing,
   inOrder,
   inPalette,
+  isAsNew,
   neighbour,
   nextAfter,
   nextNeeding,
@@ -12,7 +13,16 @@ import {
 } from '../src/renderer/chats.ts'
 import { best, score } from '../src/renderer/fuzzy.ts'
 import { type ChangedKeys, COMMANDS, changeKeys, problemWith, shortcutsWith } from '../src/shared/commands.ts'
-import { ApprovalId, ProjectId, QueuedId, SCRATCH, type Thread, ThreadId } from '../src/shared/domain.ts'
+import {
+  ApprovalId,
+  NEW_THREAD,
+  ProjectId,
+  QueuedId,
+  SCRATCH,
+  type Thread,
+  ThreadId,
+  UNSET,
+} from '../src/shared/domain.ts'
 import { acceleratorOf, isShortcut, written } from '../src/shared/shortcuts.ts'
 
 describe('fuzzy', () => {
@@ -75,6 +85,25 @@ describe('chats', () => {
   const projects = home && work ? [home, work] : []
   const all = { closed: [], openArchives: [], filter: '' }
   const ids = (threads: ReadonlyArray<Thread>) => threads.map(({ id }) => id as string)
+
+  it('are as new until something was sent or chosen that no new one starts with', () => {
+    const unused: Partial<Thread> = {
+      ...{ title: NEW_THREAD, providerThreadOf: null, queue: [], worktree: null },
+      ...{ permission: 'edit', planning: false, settings: { ...UNSET, model: 'opus', effort: 'max' } },
+    }
+    assert.isTrue(isAsNew(chat('a', unused)))
+    const choices: ReadonlyArray<Partial<Thread>> = [
+      { title: 'hello' },
+      { pinned: true },
+      { archived: true },
+      { worktree: { path: '/x', base: null } },
+      { permission: 'full' },
+      { planning: true },
+      { settings: { ...UNSET, speed: 'fast' } },
+      { settings: { ...UNSET, ultracode: true } },
+    ]
+    for (const chosen of choices) assert.isFalse(isAsNew(chat('a', { ...unused, ...chosen })), JSON.stringify(chosen))
+  })
 
   it('puts pinned ones first and archived ones last, and keeps the order otherwise', () => {
     const threads = [chat('d'), chat('c', { archived: true }), chat('b', { pinned: true }), chat('a')]

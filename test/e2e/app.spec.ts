@@ -933,6 +933,14 @@ test('go back to an empty chat instead of making another', async () => {
   await page.keyboard.press('Meta+n')
   await expect(message).toHaveValue('')
   await expect(row('New chat')).toHaveCount(2)
+  // One that may do anything is no new chat.
+  const permissions = page.getByLabel('Permissions')
+  await permissions.selectOption('Full access')
+  await row('New chat').last().click()
+  await expect(permissions).toHaveValue('ask')
+  await page.keyboard.press('Meta+n')
+  await expect(row('New chat')).toHaveCount(3)
+  await expect(permissions).toHaveValue('ask')
 })
 
 test('open a project folder in the file manager', async () => {

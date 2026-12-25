@@ -24,6 +24,20 @@ export interface Group {
 export const isUnused = ({ providerThreadOf, queue, state, title }: Thread) =>
   title === NEW_THREAD && providerThreadOf === null && queue.length === 0 && state._tag === 'Idle'
 
+/**
+ * Whether it is still as every new chat is. A worktree or a pin is a choice, and so is what no new chat starts with:
+ * full access, planning and what costs extra.
+ */
+export const isAsNew = (thread: Thread) =>
+  isUnused(thread) &&
+  !thread.archived &&
+  !thread.pinned &&
+  thread.worktree === null &&
+  thread.permission !== 'full' &&
+  !thread.planning &&
+  thread.settings.speed === null &&
+  !thread.settings.ultracode
+
 /** Whether the user can make it unread, to come back to it. One that works or asks something shows that. */
 export const canMarkUnread = ({ archived, state, unread }: Thread) => !archived && unread === null && !isActive(state)
 
