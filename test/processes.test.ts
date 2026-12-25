@@ -360,7 +360,7 @@ describe('Memory', () => {
         utimesSync(join(memoryDir, name), at, at)
       }
       const none = yield* memory.check(dir, null)
-      assert.deepStrictEqual(none, { seen: {}, news: null })
+      assert.isNull(none.news)
       write('MEMORY.md', '- [Colour](colour.md) — teal', 1)
       write('colour.md', 'teal', 1)
       const first = yield* memory.check(dir, none.seen)
@@ -373,8 +373,30 @@ describe('Memory', () => {
       assert.notInclude(second.news, 'Current MEMORY.md')
       rmSync(join(memoryDir, 'colour.md'))
       assert.include((yield* memory.check(dir, second.seen)).news, 'Deleted: colour.md')
-      // A chat from before this was kept track of.
-      assert.include((yield* memory.check(dir, null)).news, 'New or changed: MEMORY.md')
+      // A chat that knows nothing of it, or that only knows when the index changed.
+      assert.include((yield* memory.check(dir, null)).news, 'Current MEMORY.md')
+      assert.include((yield* memory.check(dir, { 'MEMORY.md': 1000 })).news, 'Current MEMORY.md')
+    }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+  )
+
+  it.live('tells the user’s own instructions again once they changed', () =>
+    Effect.gen(function* () {
+      const memory = yield* Memory
+      yield* load(dir)
+      const write = (text: string) => writeFileSync(join(process.env.HOME ?? '', '.agents/AGENTS.md'), text)
+      write('Be brief.\n')
+      const first = yield* memory.check(dir, {})
+      assert.include(first.news, 'Be brief.')
+      write('Be brief.')
+      assert.isNull((yield* memory.check(dir, first.seen)).news)
+      write('Be kind.')
+      const second = yield* memory.check(dir, first.seen)
+      assert.match(
+        second.news ?? '',
+        /^<instructions_changed>\n[^\n]*replace[^\n]*\nBe kind\.\n<\/instructions_changed>$/,
+      )
+      write('')
+      assert.include((yield* memory.check(dir, second.seen)).news, 'removed')
     }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
   )
 })

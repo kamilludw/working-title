@@ -42,8 +42,10 @@ const ThreadRow = Schema.Struct({
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
   providerThreadOf: Schema.NullOr(AccountId),
-  /** When each file of the shared memory had last changed when the agent was last told. */
-  memorySeen: Schema.NullOr(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Number))),
+  /** What the agent was last told of the shared context, as in `Memory`. */
+  sharedSeen: Schema.NullOr(
+    Schema.fromJsonString(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))),
+  ),
 })
 export type ThreadRow = typeof ThreadRow.Type
 
@@ -291,6 +293,12 @@ const MIGRATIONS = {
   '0027_agents_follow_ups': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE follow_ups ADD COLUMN byAgent INTEGER NOT NULL DEFAULT 0`
+  }),
+  '0028_shared_seen': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // A column of its own: an older build can't read a text in `memorySeen`, and would lose every chat.
+    yield* sql`ALTER TABLE threads ADD COLUMN sharedSeen TEXT`
+    yield* sql`UPDATE threads SET sharedSeen = memorySeen`
   }),
   '0029_owed_checks': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient

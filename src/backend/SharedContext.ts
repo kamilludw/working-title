@@ -35,11 +35,19 @@ export const memoryKey = (root: string) =>
   `${basename(root).replace(/[^\w.-]+/g, '-') || 'root'}-${createHash('sha256').update(root).digest('hex').slice(0, 8)}`
 
 /** Same limits Claude applies to its own index. */
-export const clipIndex = (index: string) =>
-  Buffer.from(index.split('\n').slice(0, 200).join('\n'))
-    .subarray(0, 25_000)
-    .toString()
-    .replace(/\uFFFD$/, '')
+const MOST_LINES = 200
+const MOST_BYTES = 25_000
+export const clipIndex = (index: string) => {
+  const lines = index.trimEnd().split('\n')
+  let bytes = 0
+  const kept = lines.slice(0, MOST_LINES).filter((line) => {
+    bytes += Buffer.byteLength(line) + 1
+    return bytes <= MOST_BYTES
+  })
+  if (kept.length === lines.length) return index
+  const cut = `Cut off from line ${kept.length + 1} on. Open the file for the rest, and keep each entry to one short line.`
+  return [...kept, cut].join('\n')
+}
 
 /** For agents without a memory of their own that can be pointed at ours: explains it and includes its index. */
 export const withMemory = ({
@@ -68,6 +76,9 @@ const createIfMissing = (file: string, text: string) =>
   writeFile(file, text, { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'EEXIST') throw error
   })
+
+/** The user's own, for every agent. */
+export const readInstructions = async () => (await readOr(join(homedir(), '.agents/AGENTS.md'), '')).trim()
 
 const unreadable = (error: unknown) => new ProviderError({ message: `Could not read ~/.agents: ${String(error)}` })
 
@@ -127,7 +138,7 @@ export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {
       return {
         // The sandbox compares real paths.
         skillsDir: await realpath(join(agents, 'skills')),
-        global: await readOr(join(agents, 'AGENTS.md'), ''),
+        instructions: await readInstructions(),
         index: await readOr(join(memoryDir, 'MEMORY.md'), ''),
         mcp: await readOr(join(agents, 'mcp.json'), '{}'),
       }
@@ -139,7 +150,7 @@ export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {
     Effect.mapError(() => new ProviderError({ message: '~/.agents/mcp.json is not valid. Fix it, then try again.' })),
   )
   return {
-    instructions: files.global.trim(),
+    instructions: files.instructions,
     skillsDir: files.skillsDir,
     memoryDir,
     memoryIndex: files.index,

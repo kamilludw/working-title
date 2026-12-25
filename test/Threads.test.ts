@@ -743,6 +743,7 @@ describe('Threads', () => {
         'planning',
         'context',
         'memorySeen',
+        'sharedSeen',
         'worktree',
         'queue',
         'pinned',
@@ -1869,7 +1870,8 @@ describe('Threads', () => {
       old.exec(
         'ALTER TABLE threads DROP COLUMN permission; ALTER TABLE threads DROP COLUMN planning; ALTER TABLE threads DROP COLUMN context',
       )
-      old.exec('ALTER TABLE threads DROP COLUMN memorySeen; DROP TABLE grants; DROP TABLE schedules')
+      old.exec('ALTER TABLE threads DROP COLUMN memorySeen; ALTER TABLE threads DROP COLUMN sharedSeen')
+      old.exec('DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
       old.exec('ALTER TABLE projects DROP COLUMN setup')
       old.exec('DROP TABLE asides; DROP TABLE follow_ups')

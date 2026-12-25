@@ -229,7 +229,7 @@ export interface Finished {
 }
 
 /** A thread's row without what only the backend needs. */
-const forWindow = <Row extends Partial<ThreadRow>>({ memorySeen: _, providerThreadId: __, ...row }: Row) => row
+const forWindow = <Row extends Partial<ThreadRow>>({ sharedSeen: _, providerThreadId: __, ...row }: Row) => row
 
 export class Threads extends Context.Service<
   Threads,
@@ -1040,7 +1040,7 @@ export class Threads extends Context.Service<
           const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
           const cwd = yield* folderOf({ projectId: row.projectId, threadId: row.id })
           // Before the agent can read it: what changes in between is then told next time, rather than never.
-          const { news, seen } = yield* memory.check(cwd, row.memorySeen)
+          const { news, seen } = yield* memory.check(cwd, row.sharedSeen)
           const session = yield* connect(thread).pipe(
             Effect.catchTag('ProviderError', (error) => {
               if (!error.isLost) return Effect.fail(error)
@@ -1115,7 +1115,7 @@ export class Threads extends Context.Service<
           )
           yield* session.sendTurn(text, settings, before, files, thread.row.planning)
           if (message) yield* putItem(thread, { ...message, status: 'completed' })
-          yield* saveRow(thread, { memorySeen: seen })
+          yield* saveRow(thread, { sharedSeen: seen })
           if (thread.stopRequested) yield* session.interrupt
           // From here on Stop goes straight to the session, even if `TurnStarted` is still on its way.
           else if (stateOf(thread.row.id)._tag === 'Starting') yield* refreshRunning(thread)
@@ -1403,7 +1403,7 @@ export class Threads extends Context.Service<
             archived: false,
             unread: null,
           }
-          yield* store.saveThread({ ...row, providerThreadId: null, memorySeen: null })
+          yield* store.saveThread({ ...row, providerThreadId: null, sharedSeen: null })
           if (aside) yield* store.setAside(row.id)
           const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [], handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
@@ -1478,7 +1478,7 @@ export class Threads extends Context.Service<
             providerThreadId: null,
             providerThreadOf: null,
             context: null,
-            memorySeen: null,
+            sharedSeen: null,
             queue: [],
             planning: false,
             pinned: false,
@@ -1515,7 +1515,7 @@ export class Threads extends Context.Service<
             archived: false,
             unread: null,
           } as const
-          yield* store.saveThread({ ...row, providerThreadId, memorySeen: null })
+          yield* store.saveThread({ ...row, providerThreadId, sharedSeen: null })
           yield* store.saveItems(row.id, items.map(interruptIfRunning))
           const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [], handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
