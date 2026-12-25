@@ -1,11 +1,12 @@
 import { useAtomValue } from '@effect/atom-react'
 import { Option } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import { addDays, byTicket, lastWorkingDay, spanOf, type TicketWork, toStandUp, withoutKey } from '../shared/report.ts'
 import type { ProjectWork, Span, WorkedOn } from '../shared/rpc/report.ts'
 import { ticketUrl } from '../shared/ticket.ts'
+import { dayOf } from '../shared/usage.ts'
 import { newTokens, tokens, worth } from './amounts.ts'
 import { Backend, workspaceAtom } from './backend.ts'
 import { CopyButton } from './CopyButton.tsx'
@@ -26,6 +27,45 @@ const workedOnAtom = Atom.family((key: string) => Backend.query('ReadWorkedOn', 
 const dateOf = (day: Date) => day.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long' })
 const NO_WORK: ReadonlyArray<ProjectWork> = []
 const NOTHING_FOUND: ReadonlyArray<WorkedOn> = []
+
+/** The date, and the system's calendar to choose another. */
+const DayButton = (props: {
+  readonly day: Date
+  readonly today: Date
+  readonly name: string
+  readonly onChoose: (day: Date) => void
+}) => {
+  const field = useRef<HTMLInputElement>(null)
+  return (
+    <span className="relative">
+      <button
+        type="button"
+        title="Choose a day"
+        aria-live="polite"
+        className="min-w-24 rounded px-1 py-0.5 text-center text-xs hover:bg-line"
+        onClick={() => field.current?.showPicker()}
+      >
+        {props.name}
+      </button>
+      <input
+        ref={field}
+        type="date"
+        aria-label="Day"
+        tabIndex={-1}
+        className="pointer-events-none absolute inset-0 opacity-0"
+        max={dayOf(props.today)}
+        value={dayOf(props.day)}
+        onChange={({ target }) => {
+          const [year, month, date] = target.value.split('-').map(Number)
+          if (!year || !month || !date) return
+          // By its numbers: as a text it would be midnight in Greenwich.
+          const day = new Date(year, month - 1, date)
+          if (day <= props.today) props.onChoose(day)
+        }}
+      />
+    </span>
+  )
+}
 
 const Line = ({
   children,
@@ -95,13 +135,21 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
   const [longer, setLonger] = useState(false)
   const before = lastWorkingDay(day)
   const { from, to } = spanOf(day, longer ? before : day)
-  const local = useAtomValue(workAtom(`${from} ${to}`))
-  const gitHub = useAtomValue(workedOnAtom(`${from} ${to}`))
+  const wanted = `${from} ${to}`
+  /** Follows once the user rests on a day: each one asks git and GitHub. */
+  const [key, setKey] = useState(wanted)
+  useEffect(() => {
+    const timer = setTimeout(setKey, 200, wanted)
+    return () => clearTimeout(timer)
+  }, [wanted])
+  const isPassing = key !== wanted
+  const local = useAtomValue(workAtom(key))
+  const gitHub = useAtomValue(workedOnAtom(key))
   const workspace = useAtomValue(workspaceAtom)
   const addresses = useAtomValue(ticketAddressesAtom)
 
-  const work = Option.getOrNull(AsyncResult.value(local))
-  const workedOn = Option.getOrNull(AsyncResult.value(gitHub))
+  const work = isPassing ? null : Option.getOrNull(AsyncResult.value(local))
+  const workedOn = isPassing ? null : Option.getOrNull(AsyncResult.value(gitHub))
   const all = work?.projects ?? NO_WORK
   const found = workedOn?.found ?? NOTHING_FOUND
   const known = AsyncResult.isSuccess(workspace) ? workspace.value.projects : []
@@ -122,8 +170,8 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
   )
   const go = (days: number) => (days < 0 || !isToday) && setDay(addDays(day, days))
   useEffect(() => {
-    const onKeyDown = ({ altKey, ctrlKey, key, metaKey }: KeyboardEvent) => {
-      if (altKey || ctrlKey || metaKey) return
+    const onKeyDown = ({ altKey, ctrlKey, key, metaKey, target }: KeyboardEvent) => {
+      if (altKey || ctrlKey || metaKey || target instanceof HTMLInputElement) return
       if (key === 'ArrowLeft') go(-1)
       if (key === 'ArrowRight') go(1)
     }
@@ -134,7 +182,9 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
   const problems = [
     ...(work?.problems ?? []),
     ...(workedOn?.problems ?? []),
-    ...(AsyncResult.isFailure(local) || AsyncResult.isFailure(gitHub) ? ['Not everything could be read.'] : []),
+    ...(!isPassing && (AsyncResult.isFailure(local) || AsyncResult.isFailure(gitHub))
+      ? ['Not everything could be read.']
+      : []),
   ]
   return (
     <dialog
@@ -155,9 +205,7 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
             Since {before.toLocaleDateString('en-GB', { weekday: 'long' })}
           </button>
           <IconButton icon="arrowLeft" label="The day before" onClick={() => go(-1)} />
-          <span className="min-w-24 text-center text-xs" title={title} aria-live="polite">
-            {name}
-          </span>
+          <DayButton day={day} today={today} name={name} onChoose={setDay} />
           <IconButton icon="arrowRight" label="The day after" disabled={isToday} onClick={() => go(1)} />
           <CopyButton label="Copy" text={markdown} />
         </header>
@@ -188,9 +236,9 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
             </section>
           ))}
           {projects.length === 0 && work !== null && workedOn !== null && <p className="text-muted">Nothing.</p>}
-          {(AsyncResult.isInitial(local) || AsyncResult.isInitial(gitHub)) && (
+          {(isPassing || AsyncResult.isInitial(local) || AsyncResult.isInitial(gitHub)) && (
             <p role="status" className="text-xs text-muted">
-              {AsyncResult.isInitial(local) ? 'Looking…' : 'Asking GitHub…'}
+              {isPassing || AsyncResult.isInitial(local) ? 'Looking…' : 'Asking GitHub…'}
             </p>
           )}
           {problems.map((problem) => (

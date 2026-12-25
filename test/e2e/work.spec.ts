@@ -182,7 +182,35 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   await expect(sheet).toContainText('Yesterday')
   await expect(shop).toContainText('Look up rates')
   await expect(shop).not.toContainText('Round to whole cents')
+
+  // A quick way through many days asks only about the last.
+  const asked = () => gitHub.calls().filter(({ input }) => input.includes('merged:')).length
+  const before = asked()
+  for (let press = 0; press < 5; press++) await page.keyboard.press('ArrowLeft')
+  await expect(sheet).toContainText('Looking…')
+  await expect(shop).toHaveCount(0)
+  await expect(sheet).toContainText('Pull request')
+  expect(asked()).toBe(before + 1)
+
+  const dayOf = (at: Date) =>
+    [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((it) => `${it}`.padStart(2, '0')).join('-')
+  const field = sheet.getByLabel('Day', { exact: true })
+  await field.fill(dayOf(yesterday))
+  await expect(sheet.getByTitle('Choose a day')).toHaveText('Yesterday')
+  await expect(shop).toContainText('Look up rates')
+  await field.press('ArrowLeft')
+  await expect(sheet.getByTitle('Choose a day')).toHaveText('Yesterday')
+  await field.fill(dayOf(new Date(now.getTime() + 2 * 86_400_000)))
+  await expect(sheet.getByTitle('Choose a day')).toHaveText('Yesterday')
+  // Escape closes the calendar only.
+  await sheet.getByTitle('Choose a day').click()
+  const isOpen = () => field.evaluate((it) => it.matches(':open'))
+  await expect.poll(isOpen).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect.poll(isOpen).toBe(false)
+  await expect(sheet).toBeVisible()
   await page.keyboard.press('ArrowRight')
+  await expect(sheet.getByTitle('Choose a day')).toHaveText('Today')
   await sheet.getByRole('button', { name: 'Since' }).click()
   await expect(shop).toContainText('Look up rates')
   await expect(shop).toContainText('Round to whole cents')
