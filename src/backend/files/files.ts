@@ -22,7 +22,7 @@ import { listFiles, listFolder } from './list.ts'
 import { toChange, toRead, toWrite } from './paths.ts'
 import { findInText, findReplaceable, replaceIn } from './replace.ts'
 import { search } from './search.ts'
-import { concerns, Watcher } from './Watcher.ts'
+import { concerns, following, Watcher } from './Watcher.ts'
 
 const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code
 const isGone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes(codeOf(error) ?? '')
@@ -131,19 +131,24 @@ export const filesHandlers = Effect.gen(function* () {
   const watch = yield* Watch
   const context = yield* Effect.context<Exec | LoginEnv>()
 
-  /** `read` now, and again after a change for which `matters` holds. Only tells what is different from before. */
+  /** `read` now, and again after a change that `matters` to `path`. Only tells what is different from before. */
   const watching = <A>(
-    place: Place,
-    matters: (changed: string) => boolean,
+    { path, place }: { readonly path: string; readonly place: Place },
+    matters: (changed: string, path: string) => boolean,
     read: (root: string) => Effect.Effect<A, Rejected, Exec>,
   ) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const root = yield* threads.folderOf(place)
-        const changes = yield* watcher.changes(root)
+        const target = yield* following(root, path)
+        const changes = Stream.merge(yield* watcher.changes(root), target.changes)
+        const isAbout = (paths: ReadonlyArray<string>) => {
+          const names = target.names().map((name) => name.normalize())
+          return paths.some((changed) => names.some((name) => matters(changed.normalize(), name)))
+        }
         return Stream.succeed(null).pipe(
-          Stream.concat(Stream.filter(changes, (paths) => paths.some(matters))),
-          Stream.mapEffect(() => read(root)),
+          Stream.concat(Stream.filter(changes, isAbout)),
+          Stream.mapEffect(() => Effect.andThen(target.look, read(root))),
           Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
         )
       }),
@@ -156,8 +161,8 @@ export const filesHandlers = Effect.gen(function* () {
   return FilesRpc.of({
     WatchFolder: ({ path, place }) =>
       watching(
-        place,
-        (changed) => concerns(changed, path) || parentOf(changed) === path || changed.endsWith('.gitignore'),
+        { path, place },
+        (changed, path) => concerns(changed, path) || parentOf(changed) === path || changed.endsWith('.gitignore'),
         (root) =>
           listFolder(root, path).pipe(
             // Tools remove a folder and make it again, so keep looking. Without the place's own folder there is nothing.
@@ -167,11 +172,7 @@ export const filesHandlers = Effect.gen(function* () {
           ),
       ),
     WatchFile: ({ path, place }) =>
-      watching(
-        place,
-        (changed) => concerns(changed, path),
-        (root) => io(path, () => readContent(root, path)),
-      ),
+      watching({ path, place }, concerns, (root) => io(path, () => readContent(root, path))),
     SaveFile: ({ path, place, text, version }) =>
       inFolder(place, (root) => io(path, () => saveText(root, path, text, version))),
     CreateFile: ({ kind, path, place }) => inFolder(place, (root) => io(path, () => create(root, path, kind))),

@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Effect, Layer, Result, Stream } from 'effect'
+import { Effect, flow, Layer, Result, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { create, filesHandlers, move, readContent, saveText } from '../src/backend/files/files.ts'
@@ -335,6 +335,17 @@ describe('search in one folder', () => {
 })
 
 describe('watching', () => {
+  const provided = flow(
+    Effect.scoped,
+    Effect.provide(Watcher.layer),
+    Effect.provide(Watch.layer),
+    Effect.provide(tools),
+    Effect.provideServiceEffect(
+      Threads,
+      Effect.sync(() => ({ folderOf: () => Effect.succeed(root) }) as unknown as Threads['Service']),
+    ),
+    Effect.provideService(Desktop, { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }),
+  )
   it.live('tells what a file and a folder have become', () =>
     Effect.gen(function* () {
       write('src/a.ts', 'one')
@@ -385,13 +396,72 @@ describe('watching', () => {
         search.map(Result.match({ onSuccess: ({ matches }) => matches.length, onFailure: ({ message }) => message })),
         [0, 1, 'src is not there any more.', 0],
       )
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Watcher.layer),
-      Effect.provide(Watch.layer),
-      Effect.provide(tools),
-      Effect.provideService(Threads, { folderOf: () => Effect.succeed(root) } as unknown as Threads['Service']),
-      Effect.provideService(Desktop, { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }),
-    ),
+    }).pipe(provided),
+  )
+
+  it.live('follows links, and names that the disk writes otherwise', () =>
+    Effect.gen(function* () {
+      const outside = join(home, 'shared')
+      mkdirSync(outside)
+      writeFileSync(join(outside, 'notes.md'), 'one')
+      write('AGENTS.md', 'one')
+      write('other.md', 'other')
+      write('packages/ui/a.ts', 'one')
+      write('cafe\u0301.md', 'one')
+      symlinkSync('AGENTS.md', join(root, 'CLAUDE.md'))
+      symlinkSync('packages/ui', join(root, 'ui'))
+      symlinkSync(join(outside, 'notes.md'), join(root, 'notes.md'))
+      symlinkSync(outside, join(root, 'shared'))
+      // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
+      const { WatchFile, WatchFolder } = (yield* filesHandlers) as any
+      const watched = Effect.fnUntraced(function* (path: string, isFolder = false) {
+        const seen: Array<string> = []
+        const at = { place: { projectId: ProjectId.make('p'), threadId: null } satisfies Place, path }
+        const stream: Stream.Stream<{ text?: string } | ReadonlyArray<{ name: string }>> = (
+          isFolder ? WatchFolder : WatchFile
+        )(at)
+        yield* Effect.forkChild(
+          Stream.runForEach(stream, (it) =>
+            Effect.sync(() => seen.push('map' in it ? it.map(({ name }) => name).join(' ') : (it.text ?? 'none'))),
+          ),
+        )
+        const is = (...wanted: ReadonlyArray<string>) =>
+          Effect.sleep(20).pipe(
+            Effect.repeat({ until: () => seen.length >= wanted.length }),
+            soon,
+            Effect.ignore,
+            Effect.map(() => assert.deepStrictEqual(seen, wanted, path)),
+          )
+        yield* Effect.sleep(20).pipe(Effect.repeat({ until: () => seen.length > 0 }), soon)
+        return is
+      })
+      const link = yield* watched('CLAUDE.md')
+      const capitals = yield* watched('agents.MD')
+      const accent = yield* watched('caf\u00e9.md')
+      const inside = yield* watched('ui/a.ts')
+      const folder = yield* watched('ui', true)
+      const far = yield* watched('notes.md')
+      const farFolder = yield* watched('shared', true)
+      write('AGENTS.md', 'two')
+      write('cafe\u0301.md', 'two')
+      write('packages/ui/a.ts', 'two')
+      write('packages/ui/b.ts', '')
+      writeFileSync(join(outside, 'notes.md'), 'two')
+      writeFileSync(join(outside, 'more.md'), '')
+      yield* link('one', 'two')
+      yield* capitals('one', 'two')
+      yield* accent('one', 'two')
+      yield* inside('one', 'two')
+      yield* folder('a.ts', 'a.ts b.ts')
+      yield* far('one', 'two')
+      yield* farFolder('notes.md', 'more.md notes.md')
+
+      // Another file from now on.
+      rmSync(join(root, 'CLAUDE.md'))
+      symlinkSync('other.md', join(root, 'CLAUDE.md'))
+      yield* link('one', 'two', 'other')
+      write('other.md', 'other two')
+      yield* link('one', 'two', 'other', 'other two')
+    }).pipe(provided),
   )
 })
