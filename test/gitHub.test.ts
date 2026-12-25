@@ -512,11 +512,11 @@ describe('without GitHub', () => {
 
   it.live('knows that a gh that gets no answer can’t reach GitHub', () =>
     Effect.gen(function* () {
-      const reasonOf = (script: string) => {
+      const reasonOf = (script: string, timeout = 30_000) => {
         writeFileSync(join(gh.dir, 'gh'), `#!/bin/sh\n${script}\n`)
-        return Effect.map(Effect.flip(tryGh([], { cwd: folder, timeout: 1_000 })), ({ reason }) => reason)
+        return Effect.map(Effect.flip(tryGh([], { cwd: folder, timeout })), ({ reason }) => reason)
       }
-      assert.strictEqual(yield* reasonOf('sleep 30'), 'offline')
+      assert.strictEqual(yield* reasonOf('sleep 30', 1_000), 'offline')
       assert.strictEqual(yield* reasonOf('kill -9 $$'), 'other')
     }).pipe(run),
   )
