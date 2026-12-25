@@ -718,17 +718,16 @@ const update = Effect.fnUntraced(function* (
   path: string,
   { commit, previous, safely }: { commit: string; previous: string; safely: ReadonlyArray<string> },
 ) {
-  const head = (yield* git(['rev-parse', 'HEAD'], { cwd: path })).trim()
+  const readHead = Effect.map(git(['rev-parse', 'HEAD'], { cwd: path }), (sha) => sha.trim())
+  const head = yield* readHead
   if (head === commit) return []
   const isClean = (yield* git(['status', '--porcelain'], { cwd: path, timeout: STATUS_TIMEOUT })) === ''
   const how = head === previous ? ['reset', '--quiet', '--keep'] : ['merge', '--quiet', '--ff-only']
   // Status doesn't tell of what git ignores, and git replaces that without a word.
   const { paths } = isClean ? yield* lostTo(path, commit) : NOTHING
-  const { code } =
-    isClean && paths.length === 0
-      ? yield* tryGit([...safely, ...how, commit], { cwd: path, timeout: FOLDER_TIMEOUT })
-      : { code: 1 }
-  if (code === 0) return []
+  if (isClean && paths.length === 0) yield* tryGit([...safely, ...how, commit], { cwd: path, timeout: FOLDER_TIMEOUT })
+  // With commits of its own on top, git has nothing to do and is content.
+  if ((yield* readHead) === commit) return []
   const own = paths.length === 0 ? 'work' : nameSome(paths)
   return [`This folder has ${own} of its own, so it is not at the pull request’s latest commit, ${commit.slice(0, 7)}.`]
 })

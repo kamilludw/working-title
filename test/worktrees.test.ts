@@ -1042,6 +1042,10 @@ describe('worktrees', () => {
         const mine = git(path, 'rev-parse', 'HEAD')
         assert.include((yield* checkOut()).notices[0], 'work of its own')
         assert.strictEqual(git(path, 'rev-parse', 'HEAD'), mine)
+        // Nor when all that is new is here.
+        git(path, 'reset', '-q', '--hard', 'refs/pull/7/head')
+        commit(path, { 'a.txt': 'more\n' })
+        assert.include((yield* checkOut()).notices[0], 'work of its own')
 
         // From a fork, whose branch can have any name, and whose hooks are its own.
         git(shop, 'config', 'core.hooksPath', '.husky')
