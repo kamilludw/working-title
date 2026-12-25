@@ -1,6 +1,7 @@
 import { Effect, Option, Schema } from 'effect'
-import type { ItemId } from '../../shared/domain.ts'
+import type { BackgroundTask, ItemId } from '../../shared/domain.ts'
 import type { AppServer, Incoming } from './AppServer.ts'
+import { bare } from './command.ts'
 import { itemId } from './translate.ts'
 
 const { Array: List, Literal, String: Str, Struct, optionalKey } = Schema
@@ -21,6 +22,8 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
   /** The turn that each subagent is at. */
   const subagents = new Map<string, string>()
   const ended = new Set<ItemId>()
+  /** What Codex last said that runs in the background. */
+  let terminals: (typeof Terminals.Type)['data'] = []
 
   const list = (threadId: string) =>
     Effect.map(server.request('thread/backgroundTerminals/list', { threadId }, Terminals), ({ data }) => data)
@@ -35,8 +38,10 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
       const command = Option.getOrNull(commandIn(params))
       if (!command) return
       const { item, threadId, turnId } = command
-      if (method === 'item/completed') commands.delete(item.id)
-      else commands.set(item.id, { threadId, step: itemId(turnId, item.id), isOld: false })
+      if (method === 'item/completed') {
+        commands.delete(item.id)
+        terminals = terminals.filter((it) => it.itemId !== item.id)
+      } else commands.set(item.id, { threadId, step: itemId(turnId, item.id), isOld: false })
     } else if (subagent && (method === 'turn/started' || method === 'turn/completed')) {
       const at = Option.getOrNull(turnIn(params))
       if (!at) return
@@ -59,6 +64,7 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
           if (!(yield* terminate(threadId, processId))) return true
           const step = commands.get(id)?.step
           if (step) ended.add(step)
+          terminals = terminals.filter((it) => it.itemId !== id)
           return false
         }),
         { concurrency: 'unbounded' },
@@ -90,7 +96,13 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
   return {
     hear,
     endTurn,
-    list: list(conversation),
+    /** Asks for all that runs in the background, also what the turn waits for. */
+    look: Effect.tap(list(conversation), (all) => Effect.sync(() => (terminals = all))),
+    /** What an earlier turn left running. The step of any other command says that it runs. */
+    leftBehind: (): ReadonlyArray<BackgroundTask> =>
+      terminals
+        .filter(({ itemId: id }) => id === undefined || commands.get(id)?.isOld !== false)
+        .map(({ command, processId }) => ({ id: processId, name: bare(command) })),
     terminate: (processId: string) => terminate(conversation, processId),
     /** Whether Stop ended this command, which Codex tells as a failure. */
     wasEnded: (step: ItemId) => ended.has(step),

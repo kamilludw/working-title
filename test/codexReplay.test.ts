@@ -643,6 +643,8 @@ describe('Codex edge cases', () => {
       yield* push({ method: 'turn/started', params: { threadId: 'child', turn: { id: '9' } } })
       yield* push(item('child', 'deep', 'inProgress'))
       yield* settle
+      yield* TestClock.adjust('5 seconds')
+      yield* settle
       yield* session.interrupt
       yield* push(interrupted)
       yield* settle
@@ -1254,6 +1256,51 @@ describe('Codex edge cases', () => {
       })
       answer = new Error('unknown method')
       assert.isTrue(yield* session.isNeeded)
+    }),
+  )
+
+  it.effect('tells what was left running, not what the turn waits for', () =>
+    Effect.gen(function* () {
+      let data: ReadonlyArray<object> = []
+      const { push, server } = yield* scripted({
+        ...signedIn,
+        'thread/backgroundTerminals/list': () => ({ data }),
+      })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const told = () => events.flatMap((it) => (it._tag === 'BackgroundChanged' ? [it.tasks.map(({ id }) => id)] : []))
+      const step = (method: string, id: string) =>
+        push({
+          method,
+          params: {
+            threadId: 't',
+            turnId: '1',
+            item: { type: 'commandExecution', id, command: id, status: 'inProgress' },
+          },
+        })
+      const look = Effect.andThen(TestClock.adjust('5 seconds'), settle)
+      yield* push(started)
+      yield* step('item/started', 'dev')
+      yield* step('item/started', 'test')
+      yield* settle
+      const [dev, test, unnamed] = [
+        { itemId: 'dev', processId: 'dev', command: 'pnpm dev' },
+        { itemId: 'test', processId: 'test', command: 'pnpm test' },
+        { processId: 'unnamed', command: 'make' },
+      ]
+      data = [dev, test]
+      yield* look
+      assert.deepStrictEqual(told(), [])
+      assert.isTrue(yield* session.isNeeded)
+      yield* step('item/completed', 'test')
+      yield* push(completed)
+      yield* settle
+      assert.deepStrictEqual(told(), [['dev']])
+      yield* push(started)
+      yield* settle
+      data = [dev, unnamed]
+      yield* look
+      assert.deepStrictEqual(told(), [['dev'], ['dev', 'unnamed']])
     }),
   )
 

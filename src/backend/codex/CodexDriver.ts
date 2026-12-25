@@ -29,7 +29,6 @@ import * as SharedContext from '../SharedContext.ts'
 import { seemsStrange } from '../worktrees/repo.ts'
 import * as AppServer from './AppServer.ts'
 import { skippedInstructions } from './claudeMd.ts'
-import { bare } from './command.ts'
 import { draftParams, introFor, type ThreadParams, threadParams, translateServers, withAppTools } from './config.ts'
 import { forkConversation, listConversations, readConversation } from './history.ts'
 import { catalogOf, type Runtime } from './localModels.ts'
@@ -273,14 +272,17 @@ export const openSession = Effect.fnUntraced(function* (
     }).pipe(Effect.ignore),
   )
 
-  const background = running.list.pipe(
-    Effect.map((all) => all.map(({ command, processId }) => ({ id: processId, name: bare(command) }))),
-  )
+  let told = '[]'
+  const leftBehind = (): ProviderEvent | null => {
+    const tasks = running.leftBehind()
+    if (JSON.stringify(tasks) === told) return null
+    told = JSON.stringify(tasks)
+    return { _tag: 'BackgroundChanged', tasks }
+  }
   // Codex doesn't say when it changes. An older one doesn't know the question.
   const backgroundChanges = Stream.fromSchedule(Schedule.spaced('5 seconds')).pipe(
-    Stream.mapEffect(() => background),
-    Stream.changesWith((before, now) => JSON.stringify(before) === JSON.stringify(now)),
-    Stream.map((tasks): ProviderEvent => ({ _tag: 'BackgroundChanged', tasks })),
+    Stream.mapEffect(() => Effect.map(running.look, leftBehind)),
+    Stream.filter((event) => event !== null),
     Stream.catchTag('ProviderError', () => Stream.empty),
   )
 
@@ -342,6 +344,8 @@ export const openSession = Effect.fnUntraced(function* (
                   ? ({ _tag: 'StartedOver', readsMemory: false } as const)
                   : null,
               ),
+              // A server that the turn began is left behind from now on.
+              Effect.sync(() => (message.method === 'turn/completed' ? leftBehind() : null)),
             ]),
           ),
           Stream.flattenIterable,
@@ -406,8 +410,8 @@ export const openSession = Effect.fnUntraced(function* (
         return server.reply(waiting.requestId, waiting.ask.answer(answer))
       }),
     stopTask: (processId) => Effect.asVoid(running.terminate(processId)),
-    isNeeded: background.pipe(
-      Effect.map((tasks) => tasks.length > 0),
+    isNeeded: running.look.pipe(
+      Effect.map((all) => all.length > 0),
       Effect.orElseSucceed(() => true),
     ),
   } satisfies Session
