@@ -10,7 +10,7 @@ import { threadParams } from '../src/backend/codex/config.ts'
 import { listModels } from '../src/backend/codex/models.ts'
 import { readStatus } from '../src/backend/codex/signIn.ts'
 import { listSkills } from '../src/backend/codex/skills.ts'
-import { itemId, translateRequest } from '../src/backend/codex/translate.ts'
+import { itemId, translateNotification, translateRequest } from '../src/backend/codex/translate.ts'
 import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { missingFrom, ProviderError, type Session } from '../src/backend/Driver.ts'
@@ -122,7 +122,7 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^codex-.*-turns/.test
         assert.deepStrictEqual(summary(turns.interrupted), ['TurnStarted', 'AgentMessage running', 'TurnEnded ok'])
         const [context] = turns.declined.filter((event) => event._tag === 'ContextUsed')
         assert.deepStrictEqual(context?.context, { used: 2, size: 258_400 })
-        assert.match(summary(turns.failed).at(-1) ?? '', /^TurnEnded .*The model refused/)
+        assert.strictEqual(summary(turns.failed).at(-1), 'TurnEnded The model refused.')
       }),
     )
 
@@ -1086,6 +1086,27 @@ describe('Codex edge cases', () => {
       assert.isDefined(closing.pollUnsafe())
     }),
   )
+
+  it('tells why a turn failed in words, also when Codex passes on raw JSON', () => {
+    const reasonOf = (message: string) => {
+      const params = { threadId: 't', turn: { id: '1', status: 'failed', error: { message } } }
+      const event = translateNotification('turn/completed', params)
+      return event?._tag === 'TurnEnded' && event.failure?.reason
+    }
+    for (const raw of ['{"error":{"message":"No."}}', '{"message":"No."}', '{"detail":"No."}', ' {"detail":"No."}\n'])
+      assert.strictEqual(reasonOf(raw), 'No.')
+    for (const other of [
+      'No.',
+      '{"error":',
+      '{"code":4}',
+      '{"message":""}',
+      '{"detail":[{"a":1}]}',
+      '[1]',
+      'null',
+      '7',
+    ])
+      assert.strictEqual(reasonOf(other), other)
+  })
 
   it.effect('gets images as files, and shows its plan in one place', () =>
     Effect.gen(function* () {

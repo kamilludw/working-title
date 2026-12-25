@@ -210,6 +210,20 @@ const obstacleOf = (info: unknown): Obstacle | null => {
   return typeof name === 'string' && TEMPORARY.has(name) ? { _tag: 'Busy' } : null
 }
 
+const Sentence = Str.check(Schema.isNonEmpty())
+const Refusal = Schema.Union([
+  Struct({ error: Struct({ message: Sentence }) }),
+  Struct({ message: Sentence }),
+  Struct({ detail: Sentence }),
+])
+const refusalIn = Schema.decodeUnknownOption(Schema.fromJsonString(Refusal))
+/** Codex passes on what a service answers as it came, which is often JSON around a sentence. */
+const reasonIn = (message: string) =>
+  refusalIn(message).pipe(
+    Option.map((it) => ('error' in it ? it.error.message : 'message' in it ? it.message : it.detail)),
+    Option.getOrElse(() => message),
+  )
+
 /** What a conversation has used so far. Without a cost: Codex doesn't tell. */
 export const tokensUsed = (method: string, params: unknown, isResumed: boolean) => {
   if (method !== 'thread/tokenUsage/updated') return null
@@ -260,7 +274,7 @@ export const translateNotification = (
           return {
             _tag: 'TurnEnded',
             failure: {
-              reason: error?.message ?? 'Codex stopped without saying why. Try again.',
+              reason: error ? reasonIn(error.message) : 'Codex stopped without saying why. Try again.',
               ...(obstacle && { obstacle }),
             },
           }
