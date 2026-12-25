@@ -57,6 +57,8 @@ const row = (title: string) => sidebar().getByRole('button', { name: new RegExp(
 const newThread = async () => {
   await page.getByRole('button', { name: 'New chat in' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
+  // It takes the focus a moment later, also from what a test has just given it to.
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
 }
 
 test.beforeEach(async () => {

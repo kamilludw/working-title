@@ -71,6 +71,8 @@ export class Hearthside {
   async newThread() {
     await this.sidebar().getByRole('button', { name: 'New chat in' }).click()
     await expect(this.page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
+    // It takes the focus a moment later, also from what a test has just given it to.
+    await expect(this.page.getByLabel('Message', { exact: true })).toBeFocused()
   }
   async send(text: string) {
     await this.page.getByLabel('Message', { exact: true }).fill(text)
