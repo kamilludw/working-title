@@ -65,7 +65,7 @@ export const useBuffers = (place: Place) => {
       take(path, now.content)
     }
 
-    /** Whether everything is on disk now. */
+    /** Whether the text as it is now got to the disk. */
     const save = async (path: string) => {
       const file = fileOf(path)
       const buffer = registry.get(bufferAtom(file))
@@ -123,8 +123,9 @@ export const useBuffers = (place: Place) => {
       if (buffer && isUnsaved(buffer)) {
         const answer = await window.bridge.confirmCloseFile(nameOf(path))
         if (answer === 'cancel') return
-        // Whatever is in the way is told there.
-        if (answer === 'save' && !(await save(path))) return registry.update(tabs(), (tabs) => show(tabs, path))
+        // Whatever is in the way is told there. What was typed meanwhile is in the way too.
+        if (answer === 'save' && (!(await save(path)) || registry.get(unsavedAtom(fileOf(path)))))
+          return registry.update(tabs(), (tabs) => show(tabs, path))
       }
       forgetFile(path)
     }

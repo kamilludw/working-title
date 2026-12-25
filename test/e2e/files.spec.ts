@@ -187,6 +187,24 @@ test('unsaved text survives other chats, panels and a restart, and closing asks'
   expect(read(hearthside, 'README.md')).toBe('Draft # Shop\n')
 })
 
+test('what is typed while a closing file is saved keeps it open', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('notes.txt', 'one\n')
+  await openWide(hearthside)
+  await item(hearthside, 'notes.txt').click()
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.type('my ')
+  await hearthside.answer(0)
+  await hearthside.beforeAnswers(async () => {
+    await page.keyboard.press('Meta+Alt+w')
+    await hearthside.asked()
+    await page.keyboard.type('own ')
+  })
+  await expect.poll(() => read(hearthside, 'notes.txt')).toBe('my one\n')
+  await expect(tab(hearthside, 'notes.txt, not saved')).toBeVisible()
+  await expect(editor(hearthside)).toHaveText('my own one')
+})
+
 test('create, rename, copy the path of and trash files from the menu', async ({ hearthside }) => {
   const { app, page } = hearthside
   hearthside.write('src/app.ts', 'x\n')
