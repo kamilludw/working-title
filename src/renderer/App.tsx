@@ -130,7 +130,11 @@ export const App = () => {
   useEffect(() => window.bridge.onOpenThread(openThread), [])
   /** The one beside the opened thread, when they are compared. */
   const rival = openedThread && compared === openedThread.id ? twin : null
-  useLooking(settings === null ? (openedThread?.id ?? null) : null, settings === null ? (rival?.id ?? null) : null)
+  useLooking(
+    settings === null ? `${opened} ${compared === opened}` : 'settings',
+    settings === null ? (openedThread?.id ?? null) : null,
+    settings === null ? (rival?.id ?? null) : null,
+  )
 
   const archiveThread = (threadId: ThreadId, on: boolean) => {
     if (on && threadId === opened) {

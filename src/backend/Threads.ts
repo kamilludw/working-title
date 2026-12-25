@@ -164,6 +164,8 @@ const quitDuring = (approvals: ReadonlyArray<Approval>) => {
 const WORKING = 'working'
 /** The same for threads whose worktree is being made. */
 const PREPARING = 'preparing'
+/** The setting with what `setUnread` did. */
+const SET_UNREAD = 'setUnread'
 
 /** Everything known about a thread that has been opened since launch. */
 interface Live {
@@ -373,6 +375,9 @@ export class Threads extends Context.Service<
       let lookedAt: ReadonlyArray<ThreadId> = []
       /** What `setUnread` gave threads as `unread`, since the user last went to another one. */
       const setByUser = new Map<ThreadId, number>()
+      const saveSetByUser = Effect.suspend(() =>
+        Effect.ignoreCause(store.saveSetting(SET_UNREAD, JSON.stringify([...setByUser])), { log: 'Error' }),
+      )
       const isSetUnread = ({ id, unread }: Pick<Thread, 'id' | 'unread'>) =>
         unread !== null && setByUser.get(id) === unread
       /** Threads whose worktree is still being made. `path` is null until there is a folder. */
@@ -438,6 +443,8 @@ export class Threads extends Context.Service<
 
       const settings = yield* store.settings
       const settingOf = (name: string) => JSON.parse(settings.find(({ key }) => key === name)?.value ?? '[]')
+      const marked: ReadonlyArray<readonly [ThreadId, number]> = settingOf(SET_UNREAD)
+      for (const [id, unread] of marked) setByUser.set(id, unread)
       const working: ReadonlyArray<string> = settingOf(WORKING)
       const crashed = (yield* store.threads).filter(({ id }) => working.includes(id))
       for (const row of crashed)
@@ -1534,7 +1541,10 @@ export class Threads extends Context.Service<
 
         look: Effect.fn('Threads.look')(function* (ids, moved) {
           lookedAt = ids
-          if (moved) setByUser.clear()
+          if (moved && setByUser.size > 0) {
+            setByUser.clear()
+            yield* saveSetByUser
+          }
           for (const { id, unread } of SubscriptionRef.getUnsafe(workspace).threads) {
             if (unread === null || !ids.includes(id) || isSetUnread({ id, unread })) continue
             const thread = yield* open(id)
@@ -1551,6 +1561,7 @@ export class Threads extends Context.Service<
           yield* choose(thread, { unread })
           setByUser.set(id, unread)
           yield* patchThread(id, { unread })
+          yield* saveSetByUser
         }),
         isSetUnread,
 

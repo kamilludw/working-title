@@ -269,6 +269,25 @@ test('go to the chat that has waited longest', async ({ hearthside }) => {
   await expect(hearthside.sidebar()).not.toContainText('Unread')
 })
 
+test('keep the open chat marked as unread over a restart', async ({ hearthside }) => {
+  await hearthside.send('one')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  await hearthside.page.keyboard.press('Meta+k')
+  await hearthside.page.keyboard.type('as unread')
+  await hearthside.page.keyboard.press('Enter')
+  await expect(row(hearthside, 'one')).toContainText('Unread')
+  await hearthside.restart()
+  const { page } = hearthside
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  // Long enough for the window to have told what it shows.
+  await page.waitForTimeout(1_000)
+  await expect(row(hearthside, 'one')).toContainText('Unread')
+  await page.keyboard.press('Meta+Shift+d')
+  await page.keyboard.press('Enter')
+  await expect(heading(page, 'one')).toBeVisible()
+  await expect(row(hearthside, 'one')).not.toContainText('Unread')
+})
+
 test('mark a chat as unread, to come back to it', async ({ hearthside }) => {
   const { page } = hearthside
   for (const title of ['one', 'two']) {

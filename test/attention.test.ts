@@ -182,6 +182,25 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('leaves the chat they marked as unread so when the app starts with it open', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const first = yield* launch
+      const id = yield* first.newThread
+      yield* first.threads.look([id], true)
+      yield* first.threads.setUnread(id)
+      yield* first.quit
+      const next = yield* launch
+      yield* next.threads.look([id], false)
+      assert.isNumber((yield* next.threadOf(id))?.unread)
+      yield* next.threads.look([], true)
+      yield* next.quit
+      const last = yield* launch
+      yield* last.threads.look([id], false)
+      assert.isNull((yield* last.threadOf(id))?.unread)
+    }),
+  )
+
   it.live('is nothing while two chats are compared', () =>
     Effect.gen(function* () {
       const first = yield* (yield* setup).launch
