@@ -43,6 +43,14 @@ describe('formulas in a reply', () => {
       text('$$x$$ is the sum.', '', '```math', '$$y$$', '```'),
     )
   })
+  it('stay in their list or quote when their lines do not', () => {
+    const list = html(markFormulas(text('1. Sum:', '   \\[', 'x = 1', '', '   \\]', '', 'Then **text**.', '', '- a')))
+    expect(list).toContain('\\[\nx = 1\n\n\\]\n</code></pre>\n</li>')
+    expect(list).toContain('<p>Then <strong>text</strong>.</p>')
+    expect(markFormulas(text('> - \\[', '> x', '> > 0', 'y', '>   \\]'))).toBe(
+      text('> - ```math', '>   \\[', '>   x', '>   > 0', '>   y', '>   \\]', '>   ```'),
+    )
+  })
   it('show what is written of them until they end', () => {
     const [block, ...others] = blocksOf(markFormulas(text('\\[', 'L', '', '=')))
     expect(block).toBe(text('```', '\\[', 'L', '', '='))

@@ -42,7 +42,12 @@ export const markFormulas = (text: string): string => {
       // One that is still being written. With more in its line it can be something else.
       if (isWhole || (end === lines.length && first.trim() === '')) {
         const next = prefix.replace(/[^>\t]/g, ' ')
-        marked.push(`${prefix}\`\`\`${isWhole ? 'math' : ''}`, next + rest, ...lines.slice(at + 1, end + 1))
+        const marks = new RegExp(`^(?:[ \\t]*>){0,${next.split('>').length - 1}}[ \\t]*`)
+        // A line further to the left would end the list, and the code with it.
+        const inside = lines
+          .slice(at + 1, end + 1)
+          .map((line) => (line.startsWith(next) ? line : next + line.replace(marks, '')))
+        marked.push(`${prefix}\`\`\`${isWhole ? 'math' : ''}`, next + rest, ...inside)
         if (isWhole) marked.push(`${next}\`\`\``)
         at = end
         continue
