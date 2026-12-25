@@ -3,7 +3,8 @@ import { DatabaseSync } from 'node:sqlite'
 /** Takes a database back to migration 24, as commit 6217ac8 left it, and changes it further. */
 export const asBefore = (file: string, change: (db: DatabaseSync) => void) => {
   const db = new DatabaseSync(file)
-  db.exec(`DROP TABLE follow_ups; ALTER TABLE threads DROP COLUMN sharedSeen; ALTER TABLE care DROP COLUMN owedSince;
+  db.exec(`DROP TABLE follow_ups; ALTER TABLE threads DROP COLUMN sharedSeen;
+    ALTER TABLE threads DROP COLUMN unreadFrom; ALTER TABLE care DROP COLUMN owedSince;
     DELETE FROM settings WHERE key = 'halted'; DELETE FROM effect_sql_migrations WHERE migration_id > 24`)
   change(db)
   db.close()

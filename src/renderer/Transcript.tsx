@@ -41,8 +41,8 @@ const readingIn = (scroller: Element, log: Element): Reading | null => {
 
 /** Less than there is between rows, so that nothing of the one before it shows. */
 const ABOVE = 12
-const startOfReply = (items: ReadonlyArray<Item>): Reading | null => {
-  const reply = replyAtEnd(items)
+const startOfReply = (items: ReadonlyArray<Item>, from: ItemId | null): Reading | null => {
+  const reply = replyAtEnd(items, from)
   return reply && { key: reply.id, offset: ABOVE, mayFit: true }
 }
 
@@ -128,8 +128,8 @@ export const Transcript = ({
   readonly threadId: ThreadId
   readonly items: ReadonlyArray<Item>
   readonly working: boolean
-  /** Only counts at first. `before` is where the user left it. */
-  readonly opensAt: 'before' | 'reply' | 'end'
+  /** Only counts at first. `before` is where the user left it, a message the one whose reply to begin with. */
+  readonly opensAt: 'before' | 'end' | { readonly replyTo: ItemId | null }
   readonly controls: Ref<TranscriptControls>
   /** The user is done with finding. */
   readonly onFound: () => void
@@ -142,7 +142,7 @@ export const Transcript = ({
 
   const [reading] = useState(() => {
     if (opensAt === 'end') return null
-    return opensAt === 'reply' ? startOfReply(items) : (readings.get(threadId) ?? null)
+    return opensAt === 'before' ? (readings.get(threadId) ?? null) : startOfReply(items, opensAt.replyTo)
   })
   // Its row may have joined the one before it.
   const rowOfReading = useMemo(

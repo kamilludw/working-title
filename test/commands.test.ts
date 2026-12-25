@@ -75,6 +75,7 @@ describe('chats', () => {
       pinned: false,
       archived: false,
       unread: null,
+      unreadFrom: null,
       state: { _tag: 'Idle' },
       background: [],
       timer: null,

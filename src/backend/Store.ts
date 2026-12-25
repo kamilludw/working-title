@@ -41,6 +41,7 @@ const ThreadRow = Schema.Struct({
   pinned: Schema.BooleanFromBit,
   archived: Schema.BooleanFromBit,
   unread: Schema.NullOr(Schema.Number),
+  unreadFrom: Schema.NullOr(ItemId),
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
   providerThreadOf: Schema.NullOr(AccountId),
@@ -339,6 +340,10 @@ const MIGRATIONS = {
     // Filled once the app is open: with many items that takes a while.
     yield* sql`INSERT INTO settings (key, value) SELECT ${UNFILLED}, 'true' WHERE EXISTS (SELECT 1 FROM items)
       ON CONFLICT DO NOTHING`
+  }),
+  '0036_unread_from': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN unreadFrom TEXT`
   }),
 }
 

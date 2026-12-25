@@ -807,6 +807,23 @@ test('open an unread chat at the start of its last reply', async ({ hearthside }
   await expect(jump).toBeHidden()
 })
 
+test('open a chat whose queue has run at the first reply that you missed', async ({ hearthside }) => {
+  await hearthside.send('hold')
+  await expect(button(hearthside, 'Stop')).toBeVisible()
+  for (const name of ['One', 'Two']) await hearthside.send(`${name} begins.\n\n${'More.\n\n'.repeat(100)}`)
+  await expect(queue(hearthside)).toHaveCount(2)
+  await hearthside.newThread()
+  hearthside.goOn()
+  const chat = hearthside.sidebar().getByRole('button', { name: 'Claude hold' })
+  await expect(chat).toContainText('Unread')
+  await chat.click()
+  const log = hearthside.transcript()
+  await expect(log.getByText('Done at last.')).toBeInViewport()
+  await expect(log.getByText('Echo: Two begins.')).not.toBeInViewport()
+  await button(hearthside, 'Jump to latest').click()
+  await expect(log.getByText('Done at last.')).not.toBeInViewport()
+})
+
 test('open an unread chat at what is new, not where you were reading', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()

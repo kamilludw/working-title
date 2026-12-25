@@ -63,6 +63,9 @@ export const apply = (state: Transcript, event: ThreadEvent): Transcript => {
   }
 }
 
+/** Not a message that went into a running turn. */
+export const beginsTurn = ({ content }: Item) => content._tag === 'UserMessage' && !content.during
+
 /** The check of what the newest message led to. Null while there is none. */
 export const checkIn = (items: ReadonlyArray<Item>) => {
   const last = items.findLast(({ content }) => content._tag === 'UserMessage' || content._tag === 'Check')

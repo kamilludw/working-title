@@ -877,6 +877,7 @@ describe('Threads', () => {
         'pinned',
         'archived',
         'unread',
+        'unreadFrom',
       ])
         old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE accounts; DROP TABLE grants; DROP TABLE schedules; ALTER TABLE projects DROP COLUMN setup')
@@ -1852,6 +1853,54 @@ describe('Threads', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('knows the message whose reply was the first that you missed, also after a restart', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      const from = Effect.fnUntraced(function* (threads: Service) {
+        const { unreadFrom } = yield* threads.findThread(id)
+        const item = (yield* snapshot(threads, id)).items.find((it) => it.id === unreadFrom)
+        return item?.content._tag === 'UserMessage' ? item.content.text : unreadFrom
+      })
+      const next = (text: string) =>
+        Effect.andThen(
+          emit({ _tag: 'TurnEnded', failure: null }),
+          snapshotIs(first.threads, id, ({ items }) =>
+            items.some(({ content }) => content._tag === 'UserMessage' && content.text === text),
+          ),
+        )
+      const { look, queueMessage, sendTurn } = first.threads
+      yield* sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      for (const text of ['b', 'c', 'd']) yield* queueMessage(id, { text, images: [] }, 'afterTurn')
+      yield* next('b')
+      assert.strictEqual(yield* from(first.threads), 'a')
+      // Looked at in between.
+      yield* look([id], true)
+      assert.isNull(yield* from(first.threads))
+      yield* next('c')
+      assert.isNull(yield* from(first.threads))
+      yield* look([], true)
+      yield* next('d')
+      assert.strictEqual(yield* from(first.threads), 'c')
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(first.threads, id, 'Idle')
+      assert.strictEqual(yield* from(first.threads), 'c')
+      yield* first.quit
+
+      const again = yield* launch
+      assert.strictEqual(yield* from(again.threads), 'c')
+      yield* again.threads.look([id], true)
+      yield* again.threads.look([], true)
+      yield* again.threads.setUnread(id)
+      assert.isNotNull((yield* again.threads.findThread(id)).unread)
+      assert.isNull(yield* from(again.threads))
+      yield* again.quit
+    }),
+  )
+
   it.live('deletes a thread whose agent is still stopping because it was archived', () =>
     Effect.gen(function* () {
       const { conversation, dir, emit, launch, ready } = yield* setup
@@ -2323,7 +2372,8 @@ describe('Threads', () => {
       withoutUsage(old)
       withoutCare(old)
       withoutStart(old)
-      for (const column of ['pinned', 'archived', 'unread']) old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
+      for (const column of ['pinned', 'archived', 'unread', 'unreadFrom'])
+        old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       withoutSearch(old)
       old.exec('DELETE FROM effect_sql_migrations WHERE migration_id > 3')
       old.close()

@@ -1030,6 +1030,7 @@ describe('search', () => {
         CREATE VIRTUAL TABLE item_search USING fts5(text, content='', contentless_delete=1, tokenize='trigram');
         INSERT INTO item_search (rowid, text) SELECT seq, text FROM item_texts;
         DELETE FROM effect_sql_migrations WHERE migration_id = 32`)
+      const newest = old.prepare('SELECT max(migration_id) AS id FROM effect_sql_migrations').get()?.id
       old.close()
       const upgrade = Effect.gen(function* () {
         const { quit, store } = yield* launch
@@ -1049,7 +1050,7 @@ describe('search', () => {
       yield* upgrade
       // Back to the copy from before.
       for (const suffix of ['-wal', '-shm']) rmSync(`${file}${suffix}`, { force: true })
-      copyFileSync(`${file}.31`, file)
+      copyFileSync(`${file}.${newest}`, file)
       yield* upgrade
     }),
   )

@@ -1,4 +1,5 @@
-import type { Item } from '../shared/domain.ts'
+import type { Item, ItemId } from '../shared/domain.ts'
+import { beginsTurn } from '../shared/transcript.ts'
 
 /** What the transcript shows as one thing: an item, or several commands and tools in a row. */
 export interface Row {
@@ -35,10 +36,16 @@ export const ownMessage = (rows: ReadonlyArray<Row>, at: number, step: 1 | -1) =
   return row?.items[0].id ?? null
 }
 
-/** The agent's last words, when nothing that matters came after them. */
-export const replyAtEnd = (items: ReadonlyArray<Item>) => {
+const isReply = (item: Item) =>
+  !isSilent(item) && (item.content._tag === 'AgentMessage' || item.content._tag === 'Proposal')
+/** The agent's last words, when nothing that matters came after them. With `from` those of that message's turn. */
+export const replyAtEnd = (items: ReadonlyArray<Item>, from: ItemId | null = null) => {
   const last = items.findLast((item) => !isSilent(item) && (item.content._tag !== 'Check' || item.status === 'failed'))
-  return last?.content._tag === 'AgentMessage' || last?.content._tag === 'Proposal' ? last : null
+  if (!last || !isReply(last)) return null
+  const start = items.findIndex(({ id }) => id === from)
+  if (start < 0) return last
+  const next = items.findIndex((item, index) => index > start && beginsTurn(item))
+  return items.slice(start, next < 0 ? items.length : next).findLast(isReply) ?? last
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`

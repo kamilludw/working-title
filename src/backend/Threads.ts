@@ -956,6 +956,12 @@ export class Threads extends Context.Service<
         const wasHalted = halted.has(id)
         if (stopped || failure !== null) yield* setHalted(id, true)
         thread.endedAt = yield* Clock.currentTimeMillis
+        // Whoever stops a message right after sending it knows.
+        const isNews = !(stopped && Date.now() - startedAt < 5_000) && isMissed(thread)
+        if (isNews && thread.row.unreadFrom === null) {
+          const asked = thread.transcript.items.findLast(Transcript.beginsTurn)
+          yield* update(thread, { unreadFrom: asked?.id ?? null })
+        }
         const [next] = thread.row.queue
         if (next && (steering > 0 || (failure === null && !stopped && !thread.held))) {
           // Never idle in between: nothing else may start a turn, and nobody has to be told that this one is done.
@@ -964,8 +970,6 @@ export class Threads extends Context.Service<
         }
         thread.workingSince = null
         yield* noteWorking
-        // Whoever stops a message right after sending it knows.
-        const isNews = !(stopped && Date.now() - startedAt < 5_000) && isMissed(thread)
         const unread = isNews ? Date.now() : thread.row.unread
         if (isNews) yield* saveRow(thread, { unread })
         const isDone = failure === null && !stopped && !(wokenAt !== null && halted.has(id))
@@ -1071,9 +1075,7 @@ export class Threads extends Context.Service<
             yield* saveProviderThread(thread)
             // Something the agent left running can wake it.
             if (thread.workingSince === null) {
-              const message = thread.transcript.items.findLast(
-                ({ content }) => content._tag === 'UserMessage' && !content.during,
-              )
+              const message = thread.transcript.items.findLast(Transcript.beginsTurn)
               thread.workingSince = message?.id ?? null
               // Stop can come just after the turn before it had ended.
               thread.stopped = false
@@ -1680,6 +1682,7 @@ export class Threads extends Context.Service<
             pinned: false,
             archived: false,
             unread: null,
+            unreadFrom: null,
           }
           yield* store.saveThread({ ...row, providerThreadId: null, sharedSeen: null })
           if (aside) yield* store.setAside(row.id)
@@ -1753,6 +1756,7 @@ export class Threads extends Context.Service<
             pinned: false,
             archived: false,
             unread: null,
+            unreadFrom: null,
           }
           yield* images.copyAll(id, fork.id)
           yield* store.saveThread(fork)
@@ -1783,6 +1787,7 @@ export class Threads extends Context.Service<
             pinned: false,
             archived: false,
             unread: null,
+            unreadFrom: null,
           } as const
           yield* store.saveThread({ ...row, providerThreadId, sharedSeen: null })
           yield* store.saveItems(row.id, items.map(interruptIfRunning))
@@ -1865,7 +1870,7 @@ export class Threads extends Context.Service<
 
         archive: Effect.fn('Threads.archive')(function* (id, on) {
           const thread = yield* open(id)
-          const patch = { archived: on !== false, unread: null }
+          const patch = { archived: on !== false, unread: null, unreadFrom: null }
           if (on === false) return yield* update(thread, patch, choose)
           if (on === 'leaving') undoable.add(id)
           else undoable.delete(id)
@@ -1894,12 +1899,13 @@ export class Threads extends Context.Service<
             setByUser.clear()
             yield* saveSetByUser
           }
-          for (const { id, unread } of SubscriptionRef.getUnsafe(workspace).threads) {
-            if (unread === null || !ids.includes(id) || isSetUnread({ id, unread })) continue
+          const seen = { unread: null, unreadFrom: null }
+          for (const { id, unread, unreadFrom } of SubscriptionRef.getUnsafe(workspace).threads) {
+            if ((unread ?? unreadFrom) === null || !ids.includes(id) || isSetUnread({ id, unread })) continue
             const thread = yield* open(id)
-            yield* patchThread(id, { unread: null })
+            yield* patchThread(id, seen)
             // It has been read, also when that can't be saved.
-            yield* Effect.ignoreCause(saveRow(thread, { unread: null }), { log: 'Error' })
+            yield* Effect.ignoreCause(saveRow(thread, seen), { log: 'Error' })
           }
         }),
         isLookedAt: (id) => lookedAt.includes(id),

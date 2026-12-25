@@ -245,7 +245,7 @@ export const ThreadView = ({
   }, [saved, unsaved])
   const [renaming, setRenaming] = useState(false)
   // Looking at it takes that away.
-  const [unread] = useState(saved.unread !== null)
+  const [{ unread, unreadFrom }] = useState(saved)
   const setDraft = useAtomSet(draftsAtom)
   const setOpened = useAtomSet(openedAtom)
   const setSent = useAtomSet(sentAtom)
@@ -387,8 +387,8 @@ export const ThreadView = ({
   }
 
   /** What is new goes before where the user was. Only a reply is read from its start. */
-  const isNews = unread || askedAt(thread.state) !== null
-  const opensAt = !isNews ? 'before' : thread.state._tag === 'Idle' ? 'reply' : 'end'
+  const isNews = unread !== null || askedAt(thread.state) !== null
+  const opensAt = !isNews ? 'before' : thread.state._tag === 'Idle' ? { replyTo: unreadFrom } : 'end'
   const last = transcript?.items.findLast(({ content }) => ['UserMessage', 'Proposal'].includes(content._tag))?.content
   const proposal = thread.planning && last?._tag === 'Proposal' ? last.text : null
   const build = async () => {

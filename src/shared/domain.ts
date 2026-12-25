@@ -290,6 +290,8 @@ export const Thread = Schema.Struct({
   archived: Schema.Boolean,
   /** When it finished, in milliseconds, if the user hasn't looked since. */
   unread: Schema.NullOr(Schema.Number),
+  /** The message whose turn was the first to end since the user looked. Others can follow it from the queue. */
+  unreadFrom: Schema.NullOr(ItemId),
   state: ThreadState,
   /** It ends with the agent. */
   background: Schema.Array(BackgroundTask),

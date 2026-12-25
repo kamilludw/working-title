@@ -79,6 +79,16 @@ it('opens an unread chat at its last reply, unless something came after it', () 
   for (const last of [asked, check('failed'), item('told', { _tag: 'Notice', text: 'x' })])
     expect(replyAtEnd([asked, said, last])).toBeNull()
   expect(replyAtEnd([])).toBeNull()
+
+  // Of the first message whose reply was missed. One sent into its turn is no turn of its own.
+  const during = item('during', { _tag: 'UserMessage', text: 'x', during: true })
+  const reply = (id: string) => item(id, { _tag: 'AgentMessage', text: 'x' })
+  const next = item('next', { _tag: 'UserMessage', text: 'x' })
+  const all = [asked, reply('1'), during, reply('2'), next, reply('3')]
+  expect(replyAtEnd(all, asked.id)?.id).toBe('2')
+  expect(replyAtEnd(all, next.id)?.id).toBe('3')
+  expect(replyAtEnd([asked, next, reply('3')], asked.id)?.id).toBe('3')
+  expect(replyAtEnd([...all, check('failed')], asked.id)).toBeNull()
 })
 
 it('has no atoms in a family of families: nothing would hold the inner one, and they would start anew at any time', () => {
