@@ -285,6 +285,39 @@ describe('Schedules', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('leave alone what the user’s next new chat starts with', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [schedules, threads] = [yield* Schedules, yield* Threads]
+        const { id: projectId } = yield* threads.addProject(dir)
+        yield* threads.createThread(projectId)
+        const id = ScheduleId.make('s')
+        const when = { _tag: 'Once', at: '2026-12-23T10:00' } as const
+        const account = AccountId.make('codex')
+        const schedule = {
+          id,
+          projectId,
+          name: 'Look',
+          message: 'look',
+          account,
+          permission: 'edit',
+          on: true,
+          when,
+        } as const
+        yield* schedules.save(schedule)
+        const { permission: given } = yield* threads.findThread(yield* schedules.run(id))
+        assert.strictEqual(given, 'edit')
+        const next = yield* threads.createThread(projectId)
+        assert.deepStrictEqual([next.account, next.permission], ['claude', 'ask'])
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('say in the chat why it could not start, unless the user is there to be told', () =>
     Effect.gen(function* () {
       const dir = yield* Effect.acquireRelease(

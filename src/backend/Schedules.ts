@@ -63,7 +63,7 @@ export class Schedules extends Context.Service<
 
       /** Nobody watches a chat that starts by itself, so that one stays to say why it couldn't. */
       const start = Effect.fnUntraced(function* (schedule: Schedule, byItself: boolean) {
-        const { account, id } = yield* threads.createThread(schedule.projectId)
+        const { account, id } = yield* threads.createThread(schedule.projectId, { aside: true })
         yield* Effect.gen(function* () {
           yield* threads.renameThread(id, `${schedule.name} · ${day(yield* Clock.currentTimeMillis)}`)
           // Otherwise it has copied the model of the newest chat, as every new one does.

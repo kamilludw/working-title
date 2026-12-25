@@ -377,7 +377,7 @@ export class Store extends Context.Service<
     readonly projects: Effect.Effect<ReadonlyArray<Project>>
     readonly setAllowed: (id: ProjectId, allowed: ReadonlyArray<string>) => Effect.Effect<void>
     readonly threads: Effect.Effect<ReadonlyArray<ThreadRow>>
-    /** The threads that only ask another agent something, for Ask both or a review. */
+    /** The threads that ask another agent something, for Ask both or a review, and those of schedules. */
     readonly asides: Effect.Effect<ReadonlyArray<ThreadId>>
     readonly setAside: (id: ThreadId) => Effect.Effect<void>
     readonly items: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Item>>

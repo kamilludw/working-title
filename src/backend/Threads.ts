@@ -1408,7 +1408,7 @@ export class Threads extends Context.Service<
         createThread: Effect.fn('Threads.createThread')(function* (projectId, { aside = false, worktree = null } = {}) {
           yield* findProject(projectId)
           const known = new Set((yield* accounts.all).map((account) => account.id))
-          // The agent that was only asked something says nothing about what the user works with.
+          // An agent that was only asked something, or a schedule, says nothing about what the user works with.
           const asides = yield* store.asides
           const usable = SubscriptionRef.getUnsafe(workspace).threads.filter(
             ({ account, id }) => known.has(account) && !asides.includes(id),
