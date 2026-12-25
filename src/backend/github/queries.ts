@@ -47,8 +47,8 @@ export const BY_NUMBER = `query($owner: String!, $name: String!, $number: Int!) 
 ${PULL_REQUEST}`
 
 /** Another fork can have a branch of the same name, so this asks for a few. */
-export const BY_BRANCH = `query($owner: String!, $name: String!, $branch: String!) {
-  repository(owner: $owner, name: $name) { ${REPO}
+export const BY_BRANCH = `query($owner: String!, $name: String!, $branch: String!, $base: String!) {
+  repository(owner: $owner, name: $name) { ${REPO} base: ref(qualifiedName: $base) { name }
     pullRequests(headRefName: $branch, first: 5, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { ...All } }
   }
 }
@@ -250,7 +250,14 @@ const RawRepo = Struct({
 export type RawRepo = typeof RawRepo.Type
 
 export const ByNumber = Struct({ repository: Struct({ ...RawRepo.fields, pullRequest: NullOr(RawPullRequest) }) })
-export const ByBranch = Struct({ repository: Struct({ ...RawRepo.fields, pullRequests: nodes(RawPullRequest) }) })
+export const ByBranch = Struct({
+  repository: Struct({
+    ...RawRepo.fields,
+    /** Null once it is gone there. */
+    base: NullOr(Struct({ name: Text })),
+    pullRequests: nodes(RawPullRequest),
+  }),
+})
 export const NewestCommit = Struct({
   repository: Struct({ pullRequest: Struct({ id: Text, headRefOid: Text }) }),
 })

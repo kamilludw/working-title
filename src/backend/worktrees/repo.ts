@@ -7,7 +7,7 @@ import type { ListedWorktree, WorktreeState } from '../../shared/rpc/worktrees.t
 import { ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
 import { git, NO_HOOKS, tryGit } from '../git/git.ts'
-import { gitDirOf, markAsFork } from './head.ts'
+import { gitDirOf, isFromFork, markAsFork } from './head.ts'
 
 const FETCH_TIMEOUT = 20_000
 const GH_TIMEOUT = 15_000
@@ -369,28 +369,56 @@ const checkOut = Effect.fnUntraced(function* (
   }
 })
 
+/** Where a new branch starts. `isFork`: whether the code there is, or may be, a stranger's. */
+export type StartAt =
+  | { readonly _tag: 'Commit'; readonly commit: string; readonly isFork: boolean }
+  /** Named as in `listBranches`. */
+  | { readonly _tag: 'Branch'; readonly name: string }
+
+const onServer = (name: string) => name.replace(/^origin\//, '')
+
+/** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */
+const readStart = Effect.fnUntraced(function* (cwd: string, name: string) {
+  const short = onServer(name)
+  const remote = `origin/${short}`
+  const [isHere, isThere] = yield* Effect.all([exists(cwd, `${LOCAL}${short}`), exists(cwd, `${REMOTE}${remote}`)])
+  const range = [`${LOCAL}${short}`, `^${REMOTE}${remote}`]
+  if (isThere && !(isHere && (yield* git(['rev-list', '--max-count=1', ...range, '--'], { cwd })) !== ''))
+    return { base: remote, isThere, isFork: false }
+  // Of another server.
+  if (!isHere && !(yield* exists(cwd, `${REMOTE}${name}`)))
+    return yield* new Rejected({ message: `There is no branch ${name} here.` })
+  if (!isHere) return { base: name, isThere, isFork: false }
+  const folder = yield* openIn(cwd, short)
+  const isMarked = folder !== undefined && (yield* Effect.promise(() => isFromFork(folder.path)))
+  return { base: short, isThere, isFork: isMarked || (yield* followsPull(cwd, short)) }
+})
+
 /**
- * Makes a folder next to the main one with `branch` in it. A new branch starts at the commit of `from`, or else at
- * the default one, as it is on the remote now. `isFork`: whether its code is, or may be, a stranger's.
+ * Makes a folder next to the main one with `branch` in it. A new branch starts at `from`, or else at the default one, as
+ * it is on the remote now.
  */
 export const addWorktree = Effect.fnUntraced(function* (
   cwd: string,
   branch: string,
   onAdd: Effect.Effect<void>,
-  from: { readonly commit: string; readonly isFork: boolean } | null = null,
+  from: StartAt | null = null,
 ) {
   const isLocal = yield* exists(cwd, `${LOCAL}${branch}`)
-  const isFork = from?.isFork || (isLocal && (yield* followsPull(cwd, branch)))
   const known = yield* defaultBranch(cwd)
-  const wanted = known?.startsWith('origin/') ? [known.slice('origin/'.length), branch] : [branch]
+  const start = from?._tag === 'Branch' ? from.name : known?.startsWith('origin/') ? known : null
+  const wanted = start === null ? [branch] : [onServer(start), branch]
   // One after the other: two at once can get in each other's way.
   const failed =
     isLocal || !(yield* hasOrigin(cwd)) ? [] : yield* Effect.forEach(wanted, (name) => fetchBranch(cwd, name))
   const problem = failed.find((reason) => reason !== null)
-  const base = known ?? (yield* defaultBranch(cwd))
+  const isRemote = yield* exists(cwd, `${REMOTE}origin/${branch}`)
+  const chosen = from?._tag === 'Branch' && !isLocal && !isRemote ? yield* readStart(cwd, from.name) : null
+  const base = chosen?.base ?? known ?? (yield* defaultBranch(cwd))
+  const isFork =
+    chosen?.isFork || (from?._tag === 'Commit' && from.isFork) || (isLocal && (yield* followsPull(cwd, branch)))
 
   yield* onAdd
-  const isRemote = yield* exists(cwd, `${REMOTE}origin/${branch}`)
   const { notices, path } = yield* checkOut(
     cwd,
     branch,
@@ -398,10 +426,12 @@ export const addWorktree = Effect.fnUntraced(function* (
       ? null
       : isRemote
         ? { options: ['--track'], start: `origin/${branch}` }
-        : { options: ['--no-track'], start: from?.commit ?? base ?? 'HEAD' },
+        : { options: ['--no-track'], start: from?._tag === 'Commit' ? from.commit : (base ?? 'HEAD') },
     hooksOff(isFork),
   )
   if (isFork) yield* Effect.promise(() => markAsFork(path))
+  // What a pull request goes into, also for gh. It has to be there.
+  if (chosen?.isThere) yield* git(['config', `branch.${branch}.gh-merge-base`, onServer(chosen.base)], { cwd })
   const stale = problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]
   return { worktree: { path, base }, isFork, notices: [...stale, ...notices] }
 })

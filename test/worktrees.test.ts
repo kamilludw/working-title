@@ -18,6 +18,7 @@ import { Effect, Layer, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
+import { readChanges } from '../src/backend/git/changes.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { isFromFork, markAsFork, readHead } from '../src/backend/worktrees/head.ts'
 import { copyIncluded, reaches } from '../src/backend/worktrees/include.ts'
@@ -144,6 +145,60 @@ describe('worktrees', () => {
           notices: [],
           worktree: { path: join(dir, 'shop-y'), base: 'main' },
         })
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('starts at a chosen branch, and compares with that until it is merged', () =>
+    Effect.gen(function* () {
+      const { add, commit, dir, git, shop, tools } = yield* setup
+      const colleague = join(dir, 'colleague')
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      git(colleague, 'switch', '-qc', 'parent')
+      commit(colleague, { 'b.txt': 'b\n' })
+      git(colleague, 'push', '-q', 'origin', 'parent')
+      git(shop, 'fetch', '-q')
+      commit(colleague, { 'b.txt': 'b\nc\n' })
+      git(colleague, 'push', '-q', 'origin', 'parent')
+      yield* Effect.gen(function* () {
+        const from = (branch: string, base: string) =>
+          Repo.addWorktree(shop, branch, Effect.void, { _tag: 'Branch', name: base })
+        const mergeBase = (branch: string) =>
+          git(shop, 'config', '--default=', '--get', `branch.${branch}.gh-merge-base`)
+        const nameOfBase = (path: string) =>
+          Effect.map(readChanges(path, 'origin/parent', 'branch'), (it) => it._tag === 'Repository' && it.base?.from)
+
+        const { notices, worktree } = yield* from('child', 'origin/parent')
+        assert.deepStrictEqual([worktree.base, notices], ['origin/parent', []])
+        assert.strictEqual(git(worktree.path, 'rev-parse', 'HEAD'), git(colleague, 'rev-parse', 'HEAD'))
+        assert.strictEqual(mergeBase('child'), 'parent')
+        // Not what only exists here: GitHub doesn't know it.
+        git(shop, 'branch', 'local', 'main')
+        const local = yield* from('child-2', 'local')
+        assert.deepStrictEqual([local.worktree.base, mergeBase('child-2')], ['local', ''])
+        // Commits that aren't pushed count.
+        const parent = yield* add('parent')
+        commit(parent, { 'mine.txt': '' })
+        const ahead = yield* from('child-3', 'parent')
+        assert.strictEqual(git(ahead.worktree.path, 'rev-parse', 'HEAD'), git(parent, 'rev-parse', 'HEAD'))
+        assert.deepStrictEqual([ahead.worktree.base, mergeBase('child-3')], ['parent', 'parent'])
+        // One that exists starts where it is.
+        const existing = yield* from('local', 'origin/parent')
+        assert.deepStrictEqual([existing.worktree.base, mergeBase('local')], ['origin/main', ''])
+        assert.include((yield* Effect.flip(from('child-4', 'nowhere'))).message, 'no branch nowhere')
+
+        commit(worktree.path, { 'd.txt': '' })
+        assert.strictEqual(yield* nameOfBase(worktree.path), 'origin/parent')
+        git(colleague, 'switch', '-q', 'main')
+        git(colleague, 'merge', '-q', '--squash', 'parent')
+        git(colleague, 'commit', '-qm', 'Squashed')
+        commit(colleague, { 'e.txt': '' })
+        git(colleague, 'push', '-q', 'origin', 'main')
+        git(shop, 'fetch', '-q')
+        assert.strictEqual(yield* nameOfBase(worktree.path), 'origin/main')
+        // A pull request into a branch that main has too is still one into that.
+        git(shop, 'config', '--unset', 'branch.child.gh-merge-base')
+        assert.strictEqual(yield* nameOfBase(worktree.path), 'origin/parent')
       }).pipe(Effect.provide(tools))
     }),
   )
@@ -567,11 +622,20 @@ describe('worktrees', () => {
         assert.deepStrictEqual(yield* Effect.all([fork.worktree.path, path, shop].map(isMarked)), [true, false, false])
 
         // Its code is still a stranger's in a second folder.
-        const start = { commit: theirs, isFork: true }
+        const start = { _tag: 'Commit', commit: theirs, isFork: true } as const
         const { worktree } = yield* Repo.addWorktree(shop, 'copy', Effect.void, start)
         assert.isTrue(existsSync(join(worktree.path, '.husky/post-checkout')))
         assert.isFalse(existsSync(join(dir, 'ran')))
         assert.isTrue(yield* isMarked(worktree.path))
+        // Nor is it the user's in a branch that starts at one of theirs, also when that was made here.
+        for (const name of ['copy', 'pr-8-main']) {
+          const { isFork, worktree } = yield* Repo.addWorktree(shop, `on-${name}`, Effect.void, {
+            _tag: 'Branch',
+            name,
+          })
+          assert.deepStrictEqual([isFork, yield* isMarked(worktree.path)], [true, true])
+        }
+        assert.isFalse(existsSync(join(dir, 'ran')))
         git(shop, 'worktree', 'remove', worktree.path)
         git(shop, 'worktree', 'add', '-q', '--detach', worktree.path)
         assert.isFalse(yield* isMarked(worktree.path))

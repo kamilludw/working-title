@@ -3,17 +3,22 @@ import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { isActive, type Project, type ProjectId, SCRATCH, type Thread } from '../shared/domain.ts'
+import type { Branch } from '../shared/rpc/branches.ts'
 import { type Head, mayHang } from '../shared/rpc/worktrees.ts'
+import { age } from './ages.ts'
 import { onMenuKey } from './BranchMenu.tsx'
 import type { Call } from './backend.ts'
+import { branchesAtom } from './branches.ts'
 import { errorAtom, useCall } from './call.ts'
 import { best } from './fuzzy.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
-import { openedAtom, openedProjectAtom } from './ui.ts'
+import { openedAtom, openedProjectAtom, placeOf } from './ui.ts'
 import { branchOf, headAtom, makingAtom, nameOf, worktreesAtom } from './worktrees.ts'
 
 type CallIt = (request: Call) => Promise<boolean>
 
+/** Nobody scrolls through more branches. */
+const MAX_SHOWN = 100
 /** From here on, a list needs a search box. */
 const MANY = 8
 const FIELD = 'w-full rounded border border-line bg-bg px-2 py-1 text-text'
@@ -52,32 +57,115 @@ const Item = (props: {
   </button>
 )
 
-const NewWorktree = (props: { readonly initial: string; readonly onCreate: (branch: string) => Promise<boolean> }) => {
+const shortOf = (branch: string) => branch.replace(/^origin\//, '')
+
+const PickBranch = (props: { readonly branches: ReadonlyArray<Branch>; readonly onPick: (branch: Branch) => void }) => {
+  const [query, setQuery] = useState('')
+  const search = useRef<HTMLInputElement>(null)
+  useEffect(() => search.current?.focus(), [])
+  const found = best(props.branches, query, ({ name }) => name, MAX_SHOWN)
+  return (
+    <>
+      <input
+        ref={search}
+        type="search"
+        data-item
+        aria-label="Search branches"
+        placeholder="Search"
+        spellCheck={false}
+        value={query}
+        className={`mb-1 ${FIELD}`}
+        onChange={({ target }) => setQuery(target.value)}
+        onKeyDown={(event) => {
+          const [first] = found
+          if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing || query === '' || !first) return
+          // Or it would also press what gets the focus next.
+          event.preventDefault()
+          props.onPick(first)
+        }}
+      />
+      <div className="max-h-72 overflow-y-auto">
+        {found.map((branch) => (
+          <Item
+            key={branch.name}
+            icon={branch.isRemote ? 'globe' : 'branch'}
+            name={branch.name}
+            detail={age(branch.at)}
+            onPick={() => props.onPick(branch)}
+          />
+        ))}
+      </div>
+    </>
+  )
+}
+
+type OnCreate = (branch: string, base: string | null) => Promise<boolean>
+
+const NewWorktree = (props: {
+  readonly projectId: ProjectId
+  readonly initial: string
+  readonly onCreate: OnCreate
+}) => {
   const input = useRef<HTMLInputElement>(null)
+  const result = useAtomValue(branchesAtom(placeOf(props.projectId, null)))
+  const [name, setName] = useState(props.initial)
+  /** Null for the default one. */
+  const [base, setBase] = useState<string | null>(null)
+  const [picking, setPicking] = useState(false)
   const [busy, setBusy] = useState(false)
-  useEffect(() => input.current?.focus(), [])
+  useEffect(() => {
+    if (!picking) input.current?.focus()
+  }, [picking])
+  const branches = AsyncResult.isSuccess(result) ? result.value : []
+  const from = base ?? branches.find(({ isDefault }) => isDefault)?.name
+  // It has a start already.
+  const isNew = !branches.some((branch) => shortOf(branch.name) === shortOf(name.trim()))
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    const branch = input.current?.value ?? ''
-    if (busy || branch.trim() === '') return
+    if (busy || name.trim() === '') return
     setBusy(true)
-    await props.onCreate(branch)
+    await props.onCreate(name, isNew ? base : null)
     setBusy(false)
   }
-  return (
-    <form className="flex items-center gap-1 p-1" onSubmit={submit}>
-      <input
-        ref={input}
-        data-item
-        aria-label="Branch"
-        placeholder="New or existing branch"
-        spellCheck={false}
-        defaultValue={props.initial}
-        className={FIELD}
+  if (picking)
+    return (
+      <PickBranch
+        branches={branches}
+        onPick={(branch) => {
+          setBase(branch.isDefault ? null : branch.name)
+          setPicking(false)
+        }}
       />
-      <button type="submit" disabled={busy} className="rounded bg-accent px-2 py-1 text-bg disabled:opacity-40">
-        Create
-      </button>
+    )
+  return (
+    <form className="space-y-1 p-1" onSubmit={submit}>
+      <div className="flex items-center gap-1">
+        <input
+          ref={input}
+          data-item
+          aria-label="Branch"
+          placeholder="New or existing branch"
+          spellCheck={false}
+          value={name}
+          className={FIELD}
+          onChange={({ target }) => setName(target.value)}
+        />
+        <button type="submit" disabled={busy} className="rounded bg-accent px-2 py-1 text-bg disabled:opacity-40">
+          Create
+        </button>
+      </div>
+      {from !== undefined && isNew && (
+        <button
+          type="button"
+          data-item
+          title="Where the new branch starts"
+          className="flex max-w-full items-center gap-1 rounded px-1 text-muted hover:text-text"
+          onClick={() => setPicking(true)}
+        >
+          <span className="truncate">From {shortOf(from)}</span>
+          <Icon name="chevron" className="rotate-90" />
+        </button>
+      )}
     </form>
   )
 }
@@ -86,7 +174,7 @@ const Choices = (props: {
   readonly thread: Thread
   readonly project: Project
   readonly onMove: (path: string | null) => void
-  readonly onCreate: (branch: string) => Promise<boolean>
+  readonly onCreate: OnCreate
 }) => {
   const { project, thread } = props
   const result = useAtomValue(worktreesAtom(project.id))
@@ -148,7 +236,7 @@ const Choices = (props: {
         {AsyncResult.isInitial(result) && <p className="px-2 py-1 text-muted">Loading…</p>}
       </div>
       {naming ? (
-        <NewWorktree initial={query} onCreate={props.onCreate} />
+        <NewWorktree projectId={project.id} initial={query} onCreate={props.onCreate} />
       ) : (
         <Item icon="plus" name="New worktree…" onPick={() => setNaming(true)} />
       )}
@@ -216,8 +304,9 @@ export const WherePicker = ({
         close()
         void onChange((client) => client('MoveThread', { threadId: thread.id, path }))
       }}
-      onCreate={async (branch) => {
-        const started = await onChange((client) => client('CreateWorktree', { threadId: thread.id, branch }))
+      onCreate={async (branch, base) => {
+        const wanted = { threadId: thread.id, branch, ...(base !== null && { base }) }
+        const started = await onChange((client) => client('CreateWorktree', wanted))
         if (started) close()
         return started
       }}

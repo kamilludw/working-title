@@ -93,6 +93,8 @@ export interface GitHubState {
   readonly template?: string | null
   readonly permission?: string
   readonly pullRequests: ReadonlyArray<ReturnType<typeof rawPullRequest>>
+  /** Those that a branch can start from. */
+  readonly branches?: ReadonlyArray<string>
   readonly moreChecks?: ReturnType<typeof checksOf>
   readonly login?: string
   readonly workedOn?: Record<'opened' | 'merged' | 'reviewed', ReadonlyArray<unknown>>
@@ -238,7 +240,9 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
     if (query.includes('node(id:')) return say({ data: { node: { commits: state.moreChecks } } })
     const found = state.pullRequests.filter((one: { headRefName: string }) => one.headRefName === variables.branch)
     const asked = state.pullRequests.find((one: { number: number }) => one.number === variables.number) ?? null
-    const answer = query.includes('pullRequests(') ? { pullRequests: { nodes: found } } : { pullRequest: asked }
+    const branch = variables.base?.replace('refs/heads/', '')
+    const base = state.branches?.includes(branch) ? { name: branch } : null
+    const answer = query.includes('pullRequests(') ? { base, pullRequests: { nodes: found } } : { pullRequest: asked }
     return say({ data: { repository: { ...repository, ...answer } } })
   }
   save()

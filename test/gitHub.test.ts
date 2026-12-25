@@ -169,6 +169,13 @@ describe('a new pull request', () => {
             pushed: false,
           },
         })
+        // Where the branch started, until that is gone.
+        git('config', 'branch.basket.gh-merge-base', 'parent')
+        const baseOf = Effect.map(gitHub.read(folder, null), (it) => it._tag === 'None' && it.proposal.base)
+        gh.set({ branches: ['parent'] })
+        assert.strictEqual(yield* baseOf, 'parent')
+        gh.set({ branches: [] })
+        assert.strictEqual(yield* baseOf, 'main')
         const wanted = { branch: 'basket', base: 'main', title: '--web', body: 'Why not?', draft: true }
         yield* gitHub.create(folder, wanted)
         assert.strictEqual(git('rev-parse', 'origin/basket'), git('rev-parse', 'HEAD'))

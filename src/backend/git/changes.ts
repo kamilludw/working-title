@@ -11,7 +11,7 @@ import {
   type Comparison,
   type Distance,
 } from '../../shared/rpc/git.ts'
-import { countUnpushed } from '../worktrees/repo.ts'
+import { addsNothing, countUnpushed } from '../worktrees/repo.ts'
 import { findCheckpoint, indexSince } from './checkpoints.ts'
 import { git, tryGit } from './git.ts'
 import { readStopped } from './stopped.ts'
@@ -98,19 +98,33 @@ const DEFAULTS = ['remotes/origin/HEAD', 'remotes/origin/main', 'remotes/origin/
 const nameOfRef = (ref: string) =>
   /^[0-9a-f]{40,}$/.test(ref) ? ref.slice(0, 7) : ref.replace(/^refs\/(heads|remotes)\//, '')
 
-/** What the branch is meant for: `wanted`, or else the repo's main branch. Null when there is no such thing. */
+/** Whether the user made the branch of this folder to go on from `base`, as `addWorktree` notes it. */
+const isStartOfBranch = Effect.fnUntraced(function* (root: string, base: string) {
+  const { stdout: head } = yield* tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: root })
+  const branch = head.trim().replace(/^refs\/heads\//, '')
+  if (branch === '') return false
+  const { stdout } = yield* tryGit(['config', '--get', `branch.${branch}.gh-merge-base`], { cwd: root })
+  return stdout.trim() === base.replace(/^origin\//, '')
+})
+
+/** What the branch is meant for: `wanted`, or else, or once that has all of it, the repo's main branch. Null when there is no such thing. */
 export const findBaseRef = Effect.fnUntraced(function* (root: string, wanted: string | null) {
   const resolves = (name: string) =>
     tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`], { cwd: root })
   const known = wanted !== null && (yield* resolves(wanted)).code === 0
-  const refs = known
-    ? []
-    : (yield* git(['for-each-ref', '--format=%(refname) %(symref)', ...DEFAULTS.map((name) => `refs/${name}`)], {
-        cwd: root,
-      })).split('\n')
+  const isChosen = known && (yield* isStartOfBranch(root, wanted))
+  const refs =
+    known && !isChosen
+      ? []
+      : (yield* git(['for-each-ref', '--format=%(refname) %(symref)', ...DEFAULTS.map((name) => `refs/${name}`)], {
+          cwd: root,
+        })).split('\n')
   const found = DEFAULTS.map((name) => refs.find((ref) => ref.startsWith(`refs/${name} `))).find(Boolean)
   const [name, target] = found?.split(' ') ?? []
-  const ref = known ? wanted : target || name
+  const main = target || name
+  // Git keeps the branch of a server that was merged and deleted there.
+  const isOver = isChosen && main !== undefined && (yield* addsNothing(root, wanted, main))
+  const ref = known && !isOver ? wanted : main
   return ref ? { ref, name: nameOfRef(ref) } : null
 })
 

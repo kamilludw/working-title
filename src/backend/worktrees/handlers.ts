@@ -254,15 +254,18 @@ export const worktreeHandlers = Effect.gen(function* () {
     MeasureWorktree: ({ projectId, path }) =>
       find(projectId, path).pipe(Effect.andThen(measuring.withPermit(Repo.measure(path).pipe(run)))),
 
-    CreateWorktree: Effect.fnUntraced(function* ({ threadId, branch: input, from }) {
+    CreateWorktree: Effect.fnUntraced(function* ({ threadId, base, branch: input, from }) {
       const project = yield* projectOf(threadId)
       const branch = yield* Repo.branchFrom(project.path, input).pipe(run)
       if (!from) yield* Repo.requireStart(project.path).pipe(run)
       const folder = from ? yield* threads.folderOf({ projectId: project.id, threadId: from }) : null
-      const start =
+      const start: Repo.StartAt | null =
         folder === null
-          ? null
+          ? base === undefined
+            ? null
+            : { _tag: 'Branch', name: base }
           : {
+              _tag: 'Commit',
               commit: (yield* git(['rev-parse', 'HEAD'], { cwd: folder }).pipe(run)).trim(),
               isFork: yield* Effect.promise(() => isFromFork(folder)),
             }

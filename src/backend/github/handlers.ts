@@ -96,7 +96,9 @@ export const makeGitHub = () => {
     }
     if (branch === null) return { _tag: 'NoBranch', branch: null }
 
-    const answer = yield* graphql(Q.ByBranch)(repo, Q.BY_BRANCH, { owner, name, branch: branch.name }, { cwd })
+    const wanted = config.get(`branch.${branch.name}.gh-merge-base`)
+    const asks = { owner, name, branch: branch.name, base: `refs/heads/${wanted ?? branch.name}` }
+    const answer = yield* graphql(Q.ByBranch)(repo, Q.BY_BRANCH, asks, { cwd })
     const { repository } = answer
     const own = repository.pullRequests.nodes.filter((raw) => raw !== null && isFrom(branch, raw))
     // The branch can have had others before.
@@ -112,7 +114,7 @@ export const makeGitHub = () => {
     const proposal = yield* propose(
       branch,
       {
-        base: config.get(`branch.${branch.name}.gh-merge-base`) ?? main,
+        base: wanted !== undefined && repository.base !== null ? wanted : main,
         baseRepo,
         config,
         template: repository.pullRequestTemplates?.[0]?.body ?? null,

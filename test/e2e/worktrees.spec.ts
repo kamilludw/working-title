@@ -32,6 +32,33 @@ const answer = (hearthside: Hearthside, response: number, checkboxChecked: boole
   )
 const asked = (hearthside: Hearthside) =>
   hearthside.app.evaluate(() => (globalThis as unknown as { asked: Electron.MessageBoxOptions }).asked)
+
+test('choose what a new worktree starts from', async ({ hearthside }) => {
+  const { page, project } = hearthside
+  const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: project, encoding: 'utf8' }).trim()
+  git('switch', '-qc', 'parent')
+  commit(project, 'parent.txt')
+  git('switch', '-q', 'main')
+  await page.getByRole('navigation').getByText('New chat', { exact: true }).click()
+  await where(hearthside).click()
+  await menu(hearthside).getByRole('button', { name: 'New worktree…' }).click()
+  const branch = page.getByLabel('Branch', { exact: true })
+  const from = menu(hearthside).getByRole('button', { name: /^From / })
+  await expect(from).toHaveText('From main')
+  await branch.fill('parent')
+  await expect(from).toHaveCount(0)
+  await branch.fill('child')
+  await from.click()
+  await page.getByLabel('Search branches').fill('par')
+  await page.keyboard.press('Enter')
+  await expect(from).toHaveText('From parent')
+  await expect(branch).toBeFocused()
+  await expect(branch).toHaveValue('child')
+  await page.keyboard.press('Enter')
+  await expect(where(hearthside)).toHaveText('child')
+  expect(git('rev-parse', 'child')).toBe(git('rev-parse', 'parent'))
+})
+
 test('make a worktree for a chat, and send the message when it is ready', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('.gitignore', '.env\n')

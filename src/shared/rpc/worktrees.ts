@@ -104,10 +104,16 @@ export const WorktreesRpc = RpcGroup.make(
   Rpc.make('MeasureWorktree', { payload: ofWorktree, success: Schema.Number, error: Rejected }),
   /**
    * For a thread without a conversation. Goes on in the background; `WatchFolders` tells how far it is. A new branch
-   * starts at the last commit of the folder that the thread `from` works in, or else at the default branch.
+   * starts at the last commit of the folder that the thread `from` works in, at the branch `base`, named as in
+   * `ListBranches`, or else at the default branch.
    */
   Rpc.make('CreateWorktree', {
-    payload: { threadId: ThreadId, branch: Schema.String, from: Schema.optionalKey(ThreadId) },
+    payload: {
+      threadId: ThreadId,
+      branch: Schema.String,
+      from: Schema.optionalKey(ThreadId),
+      base: Schema.optionalKey(Schema.String),
+    },
     error: Rejected,
   }),
   /** Ends the checkout or the setup of the worktree that is being made. If there is a folder the thread gets it, but what is queued waits. */
