@@ -10,10 +10,14 @@ const Account = Schema.Struct({
 })
 const readAccount = (server: AppServer) => server.request('account/read', { refreshToken: false }, Account)
 
+const isPlan = Schema.is(Schema.Struct({ type: Schema.Literal('chatgpt') }))
+
+/** Gives whether a ChatGPT plan pays for it. */
 export const requireSignIn = Effect.fnUntraced(function* (server: AppServer) {
   const { account, requiresOpenaiAuth } = yield* readAccount(server)
   if (account === null && requiresOpenaiAuth)
     return yield* new ProviderError({ message: 'Codex is not signed in. Sign in under Settings.', isSignedOut: true })
+  return requiresOpenaiAuth && isPlan(account)
 })
 
 export const readStatus = Effect.fnUntraced(function* (server: AppServer) {

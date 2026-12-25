@@ -137,6 +137,7 @@ export const introFor = (
 /** What a session has to know about its own parameters. */
 export interface ThreadParams {
   readonly cwd: string
+  readonly ephemeral?: boolean
   readonly config: { readonly mcp_servers: Readonly<Record<string, unknown>>; readonly [key: string]: unknown }
 }
 export const threadParams = (

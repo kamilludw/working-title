@@ -5,7 +5,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Fiber, Logger, Option, Queue, Schema, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
-import { openSession, withThoughts, writeDraft } from '../src/backend/codex/CodexDriver.ts'
+import { openSession, writeDraft } from '../src/backend/codex/CodexDriver.ts'
 import { threadParams } from '../src/backend/codex/config.ts'
 import { listModels } from '../src/backend/codex/models.ts'
 import { readStatus } from '../src/backend/codex/signIn.ts'
@@ -722,28 +722,27 @@ describe('Codex edge cases', () => {
 
   it.effect('asks for what the model thinks, unless the user chose or it may be refused', () =>
     Effect.gen(function* () {
-      const summaryWith = Effect.fnUntraced(function* (
-        config: unknown,
-        type: string,
-        params = PARAMS,
-        requiresOpenaiAuth = true,
-      ) {
-        const answers = { 'config/read': config, 'account/read': { account: { type }, requiresOpenaiAuth } }
-        const { server } = yield* scripted(answers)
-        const { config: asked } = yield* withThoughts(server, params)
+      const plan = { account: { type: 'chatgpt' }, requiresOpenaiAuth: true }
+      const summaryWith = Effect.fnUntraced(function* (own: unknown, account: object = plan, rest: object = {}) {
+        const { requests, server } = yield* scripted({ ...signedIn, 'config/read': own, 'account/read': account })
+        const params = { ...PARAMS, ...rest }
+        yield* openSession(server, params, null, [])
+        const asked = requests('thread/start')[0]?.params?.config as Json
         assert.deepInclude(asked, params.config)
-        return 'model_reasoning_summary' in asked ? asked.model_reasoning_summary : null
+        return asked.model_reasoning_summary
       })
       const unset = { config: { model_reasoning_summary: null } }
-      assert.strictEqual(yield* summaryWith(unset, 'chatgpt'), 'auto')
-      assert.strictEqual(yield* summaryWith({ config: {} }, 'chatgpt'), 'auto')
-      assert.isNull(yield* summaryWith({ config: { model_reasoning_summary: 'none' } }, 'chatgpt'))
-      assert.isNull(yield* summaryWith(new Error('unknown method'), 'chatgpt'))
-      assert.isNull(yield* summaryWith(unset, 'apiKey'))
+      assert.strictEqual(yield* summaryWith(unset), 'auto')
+      assert.strictEqual(yield* summaryWith({ config: {} }), 'auto')
+      assert.isUndefined(yield* summaryWith({ config: { model_reasoning_summary: 'none' } }))
+      assert.isUndefined(yield* summaryWith(new Error('unknown method')))
+      assert.isUndefined(yield* summaryWith(unset, { ...plan, account: { type: 'apiKey' } }))
       // Another service, set in the user's own config.
-      assert.isNull(yield* summaryWith(unset, 'chatgpt', PARAMS, false))
-      const local = { ...PARAMS, config: { ...PARAMS.config, model_provider: 'local' } }
-      assert.isNull(yield* summaryWith(unset, 'chatgpt', local))
+      assert.isUndefined(yield* summaryWith(unset, { ...plan, requiresOpenaiAuth: false }))
+      // A draft, and a local model.
+      assert.isUndefined(yield* summaryWith(unset, plan, { ephemeral: true }))
+      const config = { ...PARAMS.config, model_provider: 'local' }
+      assert.isUndefined(yield* summaryWith(unset, plan, { config }))
     }),
   )
 

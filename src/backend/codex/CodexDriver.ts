@@ -65,6 +65,18 @@ const Configured = Schema.Struct({
   }),
 })
 
+const Summarised = Schema.Struct({
+  config: Schema.Struct({ model_reasoning_summary: Schema.optionalKey(Schema.Unknown) }),
+})
+/** Codex only tells what its model thinks when asked to. What the user's own config says about it wins. */
+const withThoughts = (server: AppServer.AppServer, { config, cwd }: ThreadParams) =>
+  server.request('config/read', { cwd, includeLayers: false }, Summarised).pipe(
+    Effect.map(({ config: { model_reasoning_summary: own = null } }) =>
+      own === null ? { ...config, model_reasoning_summary: 'auto' } : config,
+    ),
+    Effect.orElseSucceed(() => config),
+  )
+
 /** A message that `turn/steer` gave the turn, which Codex says once its model gets it. */
 const Steered = Schema.Struct({
   item: Schema.Struct({ type: Schema.Literal('userMessage'), clientId: Schema.String }),
@@ -96,7 +108,9 @@ export const openSession = Effect.fnUntraced(function* (
   intro: ReadonlyArray<string> = [],
 ) {
   const scope = yield* Effect.scope
-  if (!('model_provider' in params.config)) yield* requireSignIn(server)
+  const hasPlan = 'model_provider' in params.config ? false : yield* requireSignIn(server)
+  // Without a plan, OpenAI or another service may refuse the whole turn for it.
+  const config = hasPlan && !params.ephemeral ? yield* withThoughts(server, params) : params.config
 
   const startThread = (config: ThreadParams['config']) =>
     resume === null
@@ -120,7 +134,7 @@ export const openSession = Effect.fnUntraced(function* (
       const { [name]: _, ...mcp_servers } = config.mcp_servers
       return openThread({ ...config, mcp_servers })
     })
-  const { model, reasoningEffort = null, thread } = yield* openThread(params.config)
+  const { model, reasoningEffort = null, thread } = yield* openThread(config)
 
   const incoming = yield* server.subscribe(thread.id)
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly requestId: number | string }>()
@@ -385,30 +399,6 @@ export const openSession = Effect.fnUntraced(function* (
   } satisfies Session
 })
 
-const Summarised = Schema.Struct({
-  config: Schema.Struct({ model_reasoning_summary: Schema.optionalKey(Schema.Unknown) }),
-})
-const isUnset = Schema.is(Schema.Struct({ model_reasoning_summary: Schema.optionalKey(Schema.Null) }))
-const hasPlan = Schema.is(
-  Schema.Struct({
-    requiresOpenaiAuth: Schema.Literal(true),
-    account: Schema.Struct({ type: Schema.Literal('chatgpt') }),
-  }),
-)
-/**
- * Codex only tells what its model thinks when asked to. Not asked without a ChatGPT plan: for a key OpenAI may refuse
- * the whole turn, and so may another service.
- */
-export const withThoughts = Effect.fnUntraced(
-  function* <Params extends ThreadParams>(server: AppServer.AppServer, params: Params) {
-    if ('model_provider' in params.config) return params
-    if (!hasPlan(yield* server.request('account/read', { refreshToken: false }, Schema.Unknown))) return params
-    const { config } = yield* server.request('config/read', { cwd: params.cwd, includeLayers: false }, Summarised)
-    return isUnset(config) ? { ...params, config: { ...params.config, model_reasoning_summary: 'auto' } } : params
-  },
-  (asked, _, params) => Effect.orElseSucceed(asked, () => params),
-)
-
 /** Asks once, in a thread that Codex forgets. */
 export const writeDraft = Effect.fnUntraced(function* (
   server: AppServer.AppServer,
@@ -532,7 +522,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
           ...mcp.env,
           ...(tools && pastProxies(env)),
         })
-        const params = yield* withThoughts(server, threadParams(cwd, context, mcp, permission, grants, runtime, isFork))
+        const params = threadParams(cwd, context, mcp, permission, grants, runtime, isFork)
         const intro = introFor(context.memoryDir, permission, grants, tools)
         return yield* openSession(server, params, resume, [...mcp.notices, ...notices], intro)
       },
