@@ -41,7 +41,7 @@ import {
   ThreadId,
   type Workspace,
 } from '../src/shared/domain.ts'
-import { type Answer, fullTitle, type ToMain } from '../src/shared/host.ts'
+import { type Answer, fullTitle, PAGE_GONE, type ToMain } from '../src/shared/host.ts'
 import { momentOf } from '../src/shared/obstacleText.ts'
 import { DEFAULT_PREFERENCES } from '../src/shared/preferences.ts'
 import { soon } from './soon.ts'
@@ -97,6 +97,9 @@ const setup = Effect.gen(function* () {
       busy: () => said.findLast(({ _tag }) => _tag === 'BusyChats'),
       answer: (answer: Answer) => {
         for (const listener of listeners) listener({ data: answer })
+      },
+      pageGone: () => {
+        for (const listener of listeners) listener({ data: PAGE_GONE })
       },
       until,
       threadOf,
@@ -380,6 +383,20 @@ describe('what the user hears about', () => {
       yield* threads.sendTurn(missed, 'approve that')
       yield* until(() => news().length > 2)
       assert.deepInclude(news()[2], { _tag: 'Notify', threadId: missed })
+    }),
+  )
+
+  it.live('is everything once the page is gone, which can’t say that nobody sees it', () =>
+    Effect.gen(function* () {
+      const { news, newThread, pageGone, threads, until } = yield* (yield* setup).launch
+      const [open, other] = [yield* newThread, yield* newThread]
+      yield* threads.look([open], true, true)
+      pageGone()
+      yield* threads.sendTurn(open, 'approve this')
+      yield* until(() => news().length > 0)
+      assert.deepInclude(news()[0], { _tag: 'Notify', threadId: open })
+      yield* threads.sendTurn(other, 'hello')
+      yield* until(() => news().length > 1)
     }),
   )
 

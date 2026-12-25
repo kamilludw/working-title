@@ -203,6 +203,18 @@ test('hear of no question that the overview shows', async ({ hearthside }) => {
   await expect.poll(async () => (await notifications(hearthside)).length).toBe(3)
 })
 
+test('hear of a question when the page has crashed', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await hearthside.send('delegate')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await hearthside.send('approve this')
+  await page.keyboard.press('Meta+Shift+d')
+  await expect(page.getByRole('main').getByRole('region', { name: 'Working' })).toBeVisible()
+  expect(await notifications(hearthside)).toEqual([])
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer())
+  await expect.poll(async () => (await notifications(hearthside)).length).toBe(1)
+})
+
 test('choose what to hear about', async ({ hearthside }) => {
   const switches = () => hearthside.page.getByRole('switch')
   const open = async () => {

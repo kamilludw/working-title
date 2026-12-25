@@ -10,7 +10,7 @@ import {
   type ThreadId,
   type Workspace,
 } from '../shared/domain.ts'
-import { type Answer, type BusyChat, fullTitle, type ToMain } from '../shared/host.ts'
+import { type Answer, type BusyChat, fullTitle, PAGE_GONE, type ToMain } from '../shared/host.ts'
 import { limitOf } from '../shared/limits.ts'
 import { limitText, progressOf } from '../shared/obstacleText.ts'
 import { checkIn, type Transcript } from '../shared/transcript.ts'
@@ -271,6 +271,7 @@ export const layer = (main: MainPort) =>
       const run = Effect.runForkWith(yield* Effect.context())
       const onMessage = ({ data }: { readonly data: unknown }) => {
         const answer = data as Answer | string
+        if (answer === PAGE_GONE) return void run(Effect.ignore(threads.look([], false)))
         if (typeof answer === 'string' || answer._tag !== 'Answer') return
         // The question may have been answered in the window meanwhile.
         run(Effect.ignore(threads.respond(answer.threadId, answer.approvalId, answer.decision)))

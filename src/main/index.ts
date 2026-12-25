@@ -30,7 +30,7 @@ import { VERSION } from '../shared/build.ts'
 import { type Shortcuts, shortcutsWith } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
-import { DISK_FULL, type ToMain } from '../shared/host.ts'
+import { DISK_FULL, PAGE_GONE, type ToMain } from '../shared/host.ts'
 import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
@@ -361,6 +361,7 @@ const openWindow = () => {
     opened.once('leave-full-screen', () => hideWindow(opened))
     opened.setFullScreen(false)
   })
+  opened.webContents.on('render-process-gone', () => backend?.postMessage(PAGE_GONE))
   const tellFullScreen = () => opened.webContents.send('full-screen', opened.isFullScreen())
   opened.on('enter-full-screen', tellFullScreen)
   opened.on('leave-full-screen', tellFullScreen)

@@ -34,6 +34,9 @@ export type ToMain =
   /** The chat's last notification is no longer true, or the user has seen the chat. */
   | { readonly _tag: 'Withdraw'; readonly threadId: ThreadId }
 
+/** What the backend hears when the page crashed, which can't say itself that nobody sees it any more. */
+export const PAGE_GONE = 'page-gone'
+
 /** The answer that the user gave in a notification. */
 export interface Answer {
   readonly _tag: 'Answer'
