@@ -1,5 +1,8 @@
-import { Context, Deferred, Effect, Layer, Option, Stream } from 'effect'
+import { stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { Cache, Context, Deferred, Effect, Layer, Option, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
+import { isFromFork } from './worktrees/head.ts'
 
 export type Env = Readonly<Record<string, string>>
 
@@ -31,6 +34,43 @@ export const ShellAnswer = Context.Reference<Effect.Effect<'awaited' | 'given' |
 )
 
 /**
+ * What the user's shell has in a folder on top of `LoginEnv`, such as the Node that its `.nvmrc` names. For commands of
+ * the project. Agents and git do without.
+ */
+export const FolderEnv = Context.Reference<(folder: string) => Effect.Effect<Env>>('hearthside/backend/FolderEnv', {
+  defaultValue: () => () => Effect.succeed({}),
+})
+
+const ENVRC = '.envrc'
+const VERSIONS = ['.nvmrc', '.node-version', '.tool-versions', 'mise.toml', '.mise.toml', ENVRC]
+/** The files that choose versions or variables for a folder, up to the top of its repo, and when they changed. */
+const chosenIn = async (folder: string, home: string | undefined) => {
+  const found: Array<{ readonly name: string; readonly stamp: string }> = []
+  const changedAt = (path: string) =>
+    stat(path).then(
+      ({ mtimeMs }) => mtimeMs,
+      () => null,
+    )
+  for (let at = folder; at !== home && at !== dirname(at); at = dirname(at)) {
+    for (const name of VERSIONS) {
+      const time = await changedAt(join(at, name))
+      if (time !== null) found.push({ name, stamp: `${join(at, name)} ${time}` })
+    }
+    if ((await changedAt(join(at, '.git'))) === null) continue
+    // A stranger's must choose nothing by itself.
+    return (await isFromFork(at)) ? [] : found
+  }
+  return found
+}
+/** `direnv export json`: null is for a variable that has to go. */
+const parseExport = (json: string): Env =>
+  json.trim() === ''
+    ? {}
+    : Object.fromEntries(
+        Object.entries(JSON.parse(json)).filter((e): e is [string, string] => typeof e[1] === 'string'),
+      )
+
+/**
  * The environment of the user's login shell. Apps opened from Finder don't inherit it, notably `PATH`. It can take
  * seconds to get, so whoever needs it waits, and nobody else. Not for ever: on a busy Mac it may come later than `wait`,
  * and is then for whoever asks after that. A shell that fails, or takes longer than `limit`, is asked again when
@@ -46,31 +86,50 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
           Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined),
         )
         const script = `printf ${MARK}; /usr/bin/env -0; printf ${MARK}`
-        const output = spawner
-          .spawn(
-            ChildProcess.make(own.SHELL ?? '/bin/zsh', ['-ilc', script], {
-              env: own,
-              stdin: 'ignore',
-              stderr: 'ignore',
-              forceKillAfter: '1 second',
-            }),
-          )
-          .pipe(
-            Effect.flatMap((handle) =>
-              handle.stdout.pipe(
-                Stream.decodeText(),
-                Stream.scan(
-                  () => '',
-                  (text, chunk) => text + chunk,
+        /** What a program prints, until `isEnough`. */
+        const outputOf = (
+          file: string,
+          args: ReadonlyArray<string>,
+          options: { readonly env: Env; readonly cwd?: string },
+          isEnough: (text: string) => boolean = () => false,
+        ) =>
+          spawner
+            .spawn(
+              ChildProcess.make(file, args, {
+                ...options,
+                stdin: 'ignore',
+                stderr: 'ignore',
+                forceKillAfter: '1 second',
+              }),
+            )
+            .pipe(
+              Effect.flatMap((handle) =>
+                handle.stdout.pipe(
+                  Stream.decodeText(),
+                  Stream.scan(
+                    () => '',
+                    (text, chunk) => text + chunk,
+                  ),
+                  Stream.takeUntil(isEnough),
+                  Stream.runLast,
                 ),
-                // Not until the output ends: a background job in a startup file can hold it open.
-                Stream.takeUntil((text) => text.split(MARK).length > 2),
-                Stream.runLast,
               ),
+              Effect.map(Option.getOrElse(() => '')),
+              Effect.scoped,
+            )
+        const askShell = (cwd?: string) =>
+          outputOf(
+            own.SHELL ?? '/bin/zsh',
+            ['-ilc', script],
+            { env: own, ...(cwd !== undefined && { cwd }) },
+            // Not until the output ends: a background job in a startup file can hold it open.
+            (text) => text.split(MARK).length > 2,
+          ).pipe(
+            Effect.map(parseEnv),
+            Effect.filterOrFail(
+              (env) => env !== null,
+              () => 'it told no environment',
             ),
-            Effect.map(Option.getOrElse(() => '')),
-            Effect.scoped,
-            Effect.timeout(limit),
           )
         let told: Env | null = null
         let isAsking = false
@@ -78,12 +137,8 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
         let askedAt = Number.NEGATIVE_INFINITY
         /** Nobody waits for more than the first answer, or every use of git would with a shell that hangs. */
         const waited = yield* Deferred.make<void>()
-        const read = output.pipe(
-          Effect.map(parseEnv),
-          Effect.filterOrFail(
-            (env) => env !== null,
-            () => 'it told no environment',
-          ),
+        const read = askShell().pipe(
+          Effect.timeout(limit),
           Effect.tap((env) => Effect.sync(() => (told = { ...own, ...env }))),
           Effect.catch((error) => {
             hasFailed = true
@@ -108,7 +163,43 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
           Effect.andThen(Deferred.await(waited)),
           Effect.andThen(Effect.sync((): Env => told ?? own)),
         )
+
+        /** By folder and what is chosen there. Not for ever: the user may install the version that is missing. */
+        const shells = yield* Cache.make({
+          capacity: 100,
+          timeToLive: '10 minutes',
+          lookup: (key: string) =>
+            askShell(key.split('\0')[0]).pipe(
+              Effect.timeout(wait),
+              Effect.catch((error) =>
+                Effect.as(Effect.logWarning('could not read the environment of a folder', error), null),
+              ),
+            ),
+        })
+        /** Whose `.envrc` takes too long to wait for each time. */
+        const slow = new Set<string>()
+        const folderEnv = Effect.fnUntraced(function* (folder: string) {
+          const chosen = yield* Effect.promise(() => chosenIn(folder, own.HOME))
+          if (chosen.length === 0) return {}
+          const key = [folder, ...chosen.map(({ stamp }) => stamp)].join('\0')
+          const env = yield* Cache.get(shells, key)
+          if (env === null) return {}
+          if (slow.has(key) || !chosen.some(({ name }) => name === ENVRC)) return env
+          // Shells only do this before a prompt. It runs no file that the user hasn't allowed.
+          const more = yield* outputOf('direnv', ['export', 'json'], { env: { ...own, ...env }, cwd: folder }).pipe(
+            Effect.flatMap((json) => Effect.try(() => parseExport(json))),
+            Effect.timeout(wait / 2),
+            Effect.catchTag('TimeoutError', () => {
+              slow.add(key)
+              return Effect.as(Effect.logWarning('direnv took too long'), {})
+            }),
+            // Most have no direnv.
+            Effect.orElseSucceed(() => ({})),
+          )
+          return { ...env, ...more }
+        })
         return Context.make(LoginEnv, login).pipe(
+          Context.add(FolderEnv, folderEnv),
           Context.add(
             ShellAnswer,
             Effect.sync(() => (told ? 'given' : hasFailed ? 'failed' : 'awaited')),

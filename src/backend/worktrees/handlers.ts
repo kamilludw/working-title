@@ -12,7 +12,7 @@ import {
 import { Exec } from '../Exec.ts'
 import { git } from '../git/git.ts'
 import { makeGitHub } from '../github/handlers.ts'
-import { LoginEnv } from '../LoginEnv.ts'
+import { FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { repoRoot } from '../SharedContext.ts'
 import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
@@ -43,6 +43,7 @@ export const worktreeHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const store = yield* Store
   const login = yield* LoginEnv
+  const folderEnv = yield* FolderEnv
   const exec = yield* Exec
   const ports = yield* Ports
   const scope = yield* Effect.scope
@@ -122,7 +123,7 @@ export const worktreeHandlers = Effect.gen(function* () {
     // The user's own command line, so it needs their shell.
     const { code, stderr, stdout } = yield* run(env.SHELL ?? '/bin/zsh', ['-c', command], {
       cwd,
-      env: yield* ports.envOf(projectId, cwd),
+      env: { ...(yield* folderEnv(cwd)), ...(yield* ports.envOf(projectId, cwd)) },
       timeout: SETUP_TIMEOUT,
     })
     return code === 0

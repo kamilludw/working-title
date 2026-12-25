@@ -1,4 +1,13 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
@@ -8,7 +17,7 @@ import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as ClaudeDriver from '../src/backend/claude/ClaudeDriver.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import type { ProviderError } from '../src/backend/Driver.ts'
-import { LoginEnv, ShellAnswer } from '../src/backend/LoginEnv.ts'
+import { FolderEnv, LoginEnv, ShellAnswer } from '../src/backend/LoginEnv.ts'
 import { soon } from './soon.ts'
 
 let dir: string
@@ -85,6 +94,99 @@ describe('LoginEnv', () => {
         assert.strictEqual(runs(), 2)
       }).pipe(Effect.provide(layer(3_000)))
     }),
+  )
+})
+
+describe('the environment of a folder', () => {
+  let shop: string
+  const write = (path: string, text = '') => {
+    const file = join(shop, path)
+    mkdirSync(join(file, '..'), { recursive: true })
+    writeFileSync(file, text)
+  }
+  const { PATH } = process.env
+  beforeEach(() => {
+    dir = realpathSync(dir)
+    shop = join(dir, 'shop')
+    write('.git/HEAD')
+    process.env.PATH = `${dir}:${PATH}`
+    // Like one with a hook that looks for .nvmrc when it starts.
+    process.env.SHELL = script(
+      'shell',
+      `echo "$PWD" >> "$0.runs"; export NODE="$(cat .nvmrc 2>/dev/null)"; [ "$NODE" = slow ] && sleep 60; exec /bin/sh -c "$2"`,
+    )
+  })
+  afterEach(() => {
+    process.env.PATH = PATH
+  })
+  // One that is stopped early may not have begun.
+  const runsIn = (folder: string) =>
+    (existsSync(join(dir, 'shell.runs')) ? readFileSync(join(dir, 'shell.runs'), 'utf8') : '')
+      .split('\n')
+      .filter((line) => line === folder).length
+  const envOf = (folder: string) => Effect.flatMap(FolderEnv, (folderEnv) => folderEnv(folder))
+  const layer = (wait: number) =>
+    Layer.fresh(LoginEnv.layerWith({ wait, limit: 60_000 })).pipe(Layer.provide(NodeServices.layer))
+
+  it.live('is what the shell tells there, asked once per version', () =>
+    Effect.gen(function* () {
+      yield* yield* LoginEnv
+      const web = join(shop, 'web')
+      write('web/a.txt')
+      // Not of the home folder, which counts everywhere.
+      writeFileSync(join(dir, '.tool-versions'), '')
+      assert.deepStrictEqual(yield* envOf(web), {})
+      assert.strictEqual(runsIn(web), 0)
+
+      write('web/.nvmrc', '20')
+      const [one, two] = yield* Effect.all([envOf(web), envOf(web)], { concurrency: 2 })
+      assert.deepStrictEqual([one.NODE, two.NODE, (yield* envOf(web)).NODE], ['20', '20', '20'])
+      assert.strictEqual(runsIn(web), 1)
+      write('web/.nvmrc', '22.1')
+      assert.strictEqual((yield* envOf(web)).NODE, '22.1')
+      write('.node-version')
+      yield* envOf(web)
+      assert.strictEqual(runsIn(web), 3)
+
+      // A stranger's.
+      write('.git/hearthside-fork')
+      assert.deepStrictEqual(yield* envOf(web), {})
+    }).pipe(Effect.provide(layer(20_000))),
+  )
+
+  it.live('has what direnv allows, as it is now', () =>
+    Effect.gen(function* () {
+      write('.envrc')
+      assert.isUndefined((yield* envOf(shop)).KEY)
+      // It says nothing on its output for a file that isn't allowed.
+      script('direnv', `[ -e "${dir}/allowed" ] || exit 1; echo '{"KEY":"'$(cat "${dir}/allowed")'","GONE":null}'`)
+      assert.strictEqual((yield* envOf(shop)).NODE, '')
+      assert.isUndefined((yield* envOf(shop)).KEY)
+      for (const value of ['one', 'two']) {
+        writeFileSync(join(dir, 'allowed'), value)
+        assert.strictEqual((yield* envOf(shop)).KEY, value)
+      }
+      assert.strictEqual(runsIn(shop), 1)
+    }).pipe(Effect.provide(layer(20_000))),
+  )
+
+  it.live('is not waited for long, and only once', () =>
+    Effect.gen(function* () {
+      write('.nvmrc', 'slow')
+      const start = performance.now()
+      for (let i = 0; i < 5; i++) assert.deepStrictEqual(yield* envOf(shop), {})
+      assert.isBelow(performance.now() - start, 15_000)
+      assert.isAtMost(runsIn(shop), 1)
+    }).pipe(Effect.provide(layer(1_000))),
+  )
+
+  it.live('does not wait for a slow .envrc again', () =>
+    Effect.gen(function* () {
+      write('.envrc')
+      script('direnv', `echo x >> "$0.runs"; sleep 60`)
+      for (let i = 0; i < 3; i++) assert.strictEqual((yield* envOf(shop)).NODE, '')
+      assert.strictEqual(readFileSync(join(dir, 'direnv.runs'), 'utf8'), 'x\n')
+    }).pipe(Effect.provide(layer(20_000))),
   )
 })
 

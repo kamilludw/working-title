@@ -14,7 +14,7 @@ import { Exec } from '../src/backend/Exec.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { type RawPullRequest, toPullRequest } from '../src/backend/github/queries.ts'
 import { Images } from '../src/backend/Images.ts'
-import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -358,6 +358,7 @@ const setup = Effect.gen(function* () {
               Effect.succeed({ ...process.env, PATH: gitHub.path, SHELL: '/bin/sh' } as unknown as Env),
             ),
           ),
+          Layer.provideMerge(Layer.succeed(FolderEnv, (cwd) => Effect.succeed({ PORT: '1', NODE_FOR: cwd }))),
           Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
         ),
       ),
@@ -406,7 +407,7 @@ const waitFor = (file: string) => `until [ -e '${file}' ]; do sleep 0.1; done`
 
 describe('checks after a turn', () => {
   it.live(
-    'know the port of their worktree',
+    'know the port and the environment of their worktree',
     () =>
       Effect.gen(function* () {
         const { folder, git, launch } = yield* setup
@@ -414,14 +415,14 @@ describe('checks after a turn', () => {
         const path = `${folder}-it7`
         git('worktree', 'add', '-qb', 'IT-7', path)
         yield* ports.setOn(projectId, true)
-        yield* care.SetCheckCommand({ projectId, command: 'echo "$PORT"; exit 1' })
+        yield* care.SetCheckCommand({ projectId, command: 'echo "$PORT $NODE_FOR"; exit 1' })
         const id = yield* newThread
         yield* threads.moveThread(id, { path, base: 'basket' })
         yield* threads.sendTurn(id, 'write a.txt')
         yield* lastly(id, 'check failed')
         const { content } = (yield* itemsOf(id)).at(-1) ?? {}
         assert(content?._tag === 'Check')
-        assert.strictEqual(content.output.trim(), `${yield* ports.portOf(projectId, path)}`)
+        assert.strictEqual(content.output.trim(), `${yield* ports.portOf(projectId, path)} ${path}`)
         yield* quit
       }),
     120_000,

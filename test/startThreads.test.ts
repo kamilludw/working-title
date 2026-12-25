@@ -17,7 +17,7 @@ import { Accounts } from '../src/backend/Accounts.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
-import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { startHandlers } from '../src/backend/start/handlers.ts'
@@ -57,6 +57,7 @@ const setup = Effect.gen(function* () {
       Layer.provideMerge(Images.layer(join(dir, 'images'))),
       Layer.provideMerge(Exec.layer),
       Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))),
+      Layer.provideMerge(Layer.succeed(FolderEnv, (cwd) => Effect.succeed({ NODE_FOR: cwd }))),
       Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,
     ),
@@ -170,7 +171,7 @@ describe('worktrees', () => {
       const { dir, shop, threads, until, worktrees } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       const [begun, ready] = [join(dir, 'begun'), join(dir, 'ready')]
-      const command = `touch '${begun}'; while [ ! -e '${ready}' ]; do sleep 0.05; done`
+      const command = `[ "$NODE_FOR" = "$PWD" ] && touch '${begun}'; while [ ! -e '${ready}' ]; do sleep 0.05; done`
       yield* worktrees.SetSetup({ projectId, command })
       const { id } = yield* threads.createThread(projectId)
       yield* worktrees.CreateWorktree({ threadId: id, branch: 'two' })

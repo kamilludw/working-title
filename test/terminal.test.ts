@@ -20,7 +20,7 @@ import { signalGroup } from '../src/backend/AgentProcesses.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
-import { LoginEnv } from '../src/backend/LoginEnv.ts'
+import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -223,7 +223,11 @@ const projectId = ProjectId.make('shop')
 const PLACE: Place = { projectId, threadId: ThreadId.make('chat') }
 
 /** The terminals of a project with one chat. `screen` is everything a subscriber got. */
-const setup = Effect.fnUntraced(function* (files: Readonly<Record<string, string>> = {}, port: number | null = null) {
+const setup = Effect.fnUntraced(function* (
+  files: Readonly<Record<string, string>> = {},
+  port: number | null = null,
+  folderEnv: (folder: string) => Env = () => ({}),
+) {
   const root = yield* inFolder({ 'src/app.ts': '', ...files })
   const workspace = yield* SubscriptionRef.make({
     projects: [{ id: projectId, name: 'shop', path: root }],
@@ -244,6 +248,7 @@ const setup = Effect.fnUntraced(function* (files: Readonly<Record<string, string
   const api = yield* terminalHandlers.pipe(
     Scope.provide(scope),
     Effect.provide(Exec.layer.pipe(Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))))),
+    Effect.provideService(FolderEnv, (folder) => Effect.succeed(folderEnv(folder))),
     Effect.provideService(Threads, threads as unknown as Threads['Service']),
     Effect.provide(
       Layer.mock(Ports, {
@@ -671,6 +676,24 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
       assert.notStrictEqual(pids[0], pids[1])
       owner.kill('SIGKILL')
       yield* until(() => !pids.some(alive))
+    }),
+  )
+})
+
+describe('the environment of a folder', () => {
+  live('is that of its commands, but the port of the worktree counts', () =>
+    Effect.gen(function* () {
+      const files = {
+        'package.json': '{}',
+        'web/package.json': '{"scripts":{"dev":"x"}}',
+        'web/tools/npm': '#!/bin/sh\necho "[$NODE $PORT $ELECTRON_X]"\n',
+      }
+      const { open, root, watch } = yield* setup(files, 41_230, (folder) => ({
+        ...{ PATH: `${folder}/tools:/usr/bin:/bin`, NODE: '20', PORT: '3000', ELECTRON_X: 'x' },
+      }))
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      const { seen } = yield* watch(yield* open({ kind: 'script', name: 'dev', folder: 'web' }))
+      yield* until(() => seen.text.includes('[20 41230 ]'))
     }),
   )
 })

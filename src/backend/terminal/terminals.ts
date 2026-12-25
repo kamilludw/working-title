@@ -16,7 +16,7 @@ import {
 } from '../../shared/rpc/terminal.ts'
 import { Exec } from '../Exec.ts'
 import { listFiles } from '../files/list.ts'
-import { type Env, LoginEnv } from '../LoginEnv.ts'
+import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
@@ -109,7 +109,9 @@ export const terminalHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const exec = yield* Exec
   const ports = yield* Ports
-  const login = Effect.map(yield* LoginEnv, terminalEnv)
+  const ownLogin = yield* LoginEnv
+  const folderEnv = yield* FolderEnv
+  const login = Effect.map(ownLogin, terminalEnv)
   const shell = Effect.map(login, ({ SHELL = '/bin/zsh' }) => SHELL)
   const open = new Map<TerminalId, Open>()
   const list = yield* SubscriptionRef.make<ReadonlyArray<Terminal>>([])
@@ -211,9 +213,9 @@ export const terminalHandlers = Effect.gen(function* () {
     of: Pick<Terminal, 'place' | 'command'>,
     line: { readonly file: string; readonly args: Array<string>; readonly cwd: string; readonly env?: Env },
     size: { readonly cols: number; readonly rows: number },
+    env: Env,
   ) {
     const { args, cwd, file } = line
-    const env = yield* login
     // Commands may start in a folder of the place's.
     const root = yield* threads.folderOf(of.place)
     const own = yield* ports.envOf(of.place.projectId, root)
@@ -274,7 +276,12 @@ export const terminalHandlers = Effect.gen(function* () {
   })
 
   const openShell = Effect.fnUntraced(function* (place: Place, root: string, size: Size) {
-    const terminal = yield* start({ place, command: null }, { file: yield* shell, args: ['-l'], cwd: root }, size)
+    const terminal = yield* start(
+      { place, command: null },
+      { file: yield* shell, args: ['-l'], cwd: root },
+      size,
+      yield* login,
+    )
     yield* SubscriptionRef.update(list, (all) => [...all, terminal])
     return terminal.id
   })
@@ -292,12 +299,13 @@ export const terminalHandlers = Effect.gen(function* () {
       if (command.kind !== 'test' && !(yield* hasCommand(root, command)))
         return yield* new Rejected({ message: `${command.name} is no longer in this project.` })
       const line = yield* command.kind === 'test' ? testLine(root, command) : commandLine(root, command)
-      if (!(yield* isInstalled(line.file, (yield* login).PATH ?? '')))
+      const env = terminalEnv({ ...(yield* ownLogin), ...(yield* folderEnv(line.cwd)) })
+      if (!(yield* isInstalled(line.file, env.PATH ?? '')))
         return yield* new Rejected({ message: `${basename(line.file)} is not installed.` })
       // Tests are asked for again because the code is new. Two runs at once could want the same port or files.
       const old = isRunning ? open.get(earlier.id) : undefined
       if (old) yield* endTerminal(old.process.pid)
-      const terminal = yield* start({ place, command }, line, size)
+      const terminal = yield* start({ place, command }, line, size, env)
       yield* SubscriptionRef.update(list, (all) =>
         // In the tab of the earlier run, if that is still there.
         all.some(({ id }) => id === earlier?.id)

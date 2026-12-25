@@ -5,7 +5,7 @@ import { failureAsText } from '../../shared/failure.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
 import { readBranch, readRemotes } from '../github/branch.ts'
-import { type Env, LoginEnv } from '../LoginEnv.ts'
+import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { LATE } from '../steady.ts'
 import { type Finished, Threads } from '../Threads.ts'
 import { isFromFork } from '../worktrees/head.ts'
@@ -26,6 +26,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const threads = yield* Threads
   const exec = yield* Exec
   const login = yield* LoginEnv
+  const folderEnv = yield* FolderEnv
   const ports = yield* Ports
   const running = yield* FiberMap.make<ThreadId>()
   /** Null once there is nothing left to check. */
@@ -123,7 +124,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       const env = yield* login
       return yield* exec.run(env.SHELL ?? '/bin/zsh', ['-c', command], {
         cwd,
-        env: extra,
+        env: { ...(yield* folderEnv(cwd)), ...extra },
         timeout: (MINUTES + 1) * 60_000,
         onOutput: (text) => {
           said = `${said}${text}`.slice(-MAX_OUTPUT)
