@@ -694,7 +694,7 @@ const askInput = decode(
       Struct({
         question: Str,
         multiSelect: optionalKey(Schema.Boolean),
-        options: Schema.Array(Struct({ label: Str, description: optionalKey(Str) })),
+        options: Schema.Array(Struct({ label: Str, description: optionalKey(Str), preview: optionalKey(Str) })),
       }),
     ),
   }),
@@ -829,7 +829,7 @@ export const translateAsk = (
       id: ApprovalId.make(options.toolUseID),
       questions: asked.questions.map(({ multiSelect: many = false, options, question }) => {
         // Claude finds an answer by the text of its question.
-        const choices = options.map(({ description = '', label }) => ({ label, description }))
+        const choices = options.map(({ description = '', ...option }) => ({ ...option, description }))
         return { id: question, text: question, options: choices, many, open: true, secret: false }
       }),
     },

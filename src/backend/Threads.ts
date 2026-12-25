@@ -156,7 +156,15 @@ const gist = (detail: string) => {
 
 const asLegible = (approval: Approval): Approval => {
   const by = approval.by && { by: legible(approval.by) }
-  if (approval._tag === 'Questions') return { ...approval, ...by }
+  if (approval._tag === 'Questions') {
+    const questions = approval.questions.map((question) => ({
+      ...question,
+      options: question.options.map(({ preview, ...option }) =>
+        preview === undefined ? option : { ...option, preview: legible(preview) },
+      ),
+    }))
+    return { ...approval, ...by, questions }
+  }
   const { changes, detail, reason, title } = approval
   return {
     ...approval,

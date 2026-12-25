@@ -584,6 +584,25 @@ describe('Claude requests', () => {
     })
     expect(answer('decline')).toMatchObject({ behavior: 'deny' })
   })
+  it('passes on what an option would look like, and answers as without it', () => {
+    const options = [{ label: 'A', description: 'a', preview: '+--+' }, { label: 'B' }]
+    const input = { questions: [{ question: 'Which?', options }] }
+    const ask = translateAsk('AskUserQuestion', input, { toolUseID: 't' }, '/r')
+    expect(ask?.approval).toMatchObject({
+      questions: [
+        {
+          options: [
+            { label: 'A', description: 'a', preview: '+--+' },
+            { label: 'B', description: '' },
+          ],
+        },
+      ],
+    })
+    expect(ask?.answer({ 'Which?': ['A'] })).toEqual({
+      behavior: 'allow',
+      updatedInput: { ...input, answers: { 'Which?': 'A' } },
+    })
+  })
   it('shows a question without descriptions', () => {
     const input = { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B', description: 'b' }] }] }
     expect(translateAsk('AskUserQuestion', input, { toolUseID: 't' }, '/r')?.approval).toMatchObject({

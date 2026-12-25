@@ -1,6 +1,6 @@
 import { useAtom } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { type Answer, type Approval, askedBy, type Question, type ThreadId } from '../shared/domain.ts'
 import { once } from './once.ts'
 
@@ -19,6 +19,13 @@ const NOTHING: Choice = { labels: [], own: '', isOwn: false }
 const choicesAtom = Atom.family((_: string) => Atom.make<Readonly<Record<string, Choice>>>({}).pipe(Atom.keepAlive))
 
 const answersOf = ({ isOwn, labels, own }: Choice) => [...labels, ...(isOwn && own.trim() !== '' ? [own.trim()] : [])]
+
+const LONGEST_PREVIEW = 10_000
+/** Without the fence around it, if all of it is one block of code. */
+const sketchIn = (preview: string) => {
+  const [, inside = preview] = /^\s*```[^\n]*\n((?:(?!```)[\s\S])*)\n\s*```\s*$/.exec(preview) ?? []
+  return inside.length > LONGEST_PREVIEW ? `${inside.slice(0, LONGEST_PREVIEW)}…` : inside
+}
 
 const ROW = 'flex items-start gap-2 rounded px-2 py-1 hover:bg-panel has-checked:bg-panel'
 
@@ -42,22 +49,30 @@ const QuestionField = (props: {
   const setOwn = (isOwn: boolean, own = choice.own) =>
     props.onChange({ labels: isOwn && !many ? [] : choice.labels, own, isOwn })
   return (
-    <fieldset className="space-y-1">
+    <fieldset className="min-w-0 space-y-1">
       <legend className="pb-1 font-semibold">{text}</legend>
-      {options.map(({ description, label }) => (
-        <label key={label} className={ROW}>
-          <input
-            type={type}
-            name={name}
-            className="mt-1 accent-accent"
-            checked={choice.labels.includes(label)}
-            onChange={({ target }) => toggle(label, target.checked)}
-          />
-          <span>
-            {label}
-            {description && <span className="block text-xs text-muted">{description}</span>}
-          </span>
-        </label>
+      {options.map(({ description, label, preview }) => (
+        <Fragment key={label}>
+          <label className={ROW}>
+            <input
+              type={type}
+              name={name}
+              className="mt-1 accent-accent"
+              checked={choice.labels.includes(label)}
+              onChange={({ target }) => toggle(label, target.checked)}
+            />
+            <span>
+              {label}
+              {description && <span className="block text-xs text-muted">{description}</span>}
+            </span>
+          </label>
+          {/* Not wrapped, or a sketch would fall apart. */}
+          {preview && (
+            <pre className="mx-2 max-h-80 overflow-auto rounded border border-line p-2 font-mono text-xs">
+              {sketchIn(preview)}
+            </pre>
+          )}
+        </Fragment>
       ))}
       {question.open && (
         <div className={ROW}>

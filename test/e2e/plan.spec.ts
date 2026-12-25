@@ -34,6 +34,22 @@ test('answer what the agent asks, also after a look elsewhere, or skip it', asyn
   await expect(main.locator('dl').last()).toContainText('Skipped')
 })
 
+test('see what each option would look like', async ({ hearthside }) => {
+  await hearthside.send('ask with previews')
+  const card = hearthside.page.getByRole('form', { name: 'Questions' })
+  const [beside, below] = [card.locator('pre').first(), card.locator('pre').last()]
+  await expect(beside).toHaveText(/^\+-+\+\n\| list \| page \|/)
+  await expect(below).toContainText('| page')
+  await expect(below).toContainText('\\u{202e}')
+  // A wide one scrolls by itself, and a long one doesn't push the buttons away.
+  expect(await beside.evaluate((box) => box.scrollWidth > box.clientWidth)).toBe(true)
+  expect(await below.evaluate((box) => box.scrollHeight > box.clientHeight && box.clientHeight < 400)).toBe(true)
+  expect(await card.evaluate((it) => it.scrollWidth <= it.clientWidth)).toBe(true)
+  await card.getByRole('radio', { name: 'Beside', exact: true }).check()
+  await card.getByRole('button', { name: 'Answer' }).click()
+  await expect(hearthside.page.getByRole('main')).toContainText('You said {"layout":["Beside"]}')
+})
+
 test('plan first, change the plan, then build it here or in a new chat', async ({ hearthside }) => {
   const { page } = hearthside
   const message = page.getByLabel('Message', { exact: true })

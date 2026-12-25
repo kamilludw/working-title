@@ -345,7 +345,14 @@ export const errandLine = (by: Errand, status: ItemStatus) =>
 export const Question = Schema.Struct({
   id: Schema.String,
   text: Schema.String,
-  options: Schema.Array(Schema.Struct({ label: Schema.String, description: Schema.String })),
+  options: Schema.Array(
+    Schema.Struct({
+      label: Schema.String,
+      description: Schema.String,
+      /** What it would look like, such as a sketch in characters. */
+      preview: Schema.optionalKey(Schema.String),
+    }),
+  ),
   /** Whether more than one option can be chosen. */
   many: Schema.Boolean,
   /** Whether the user can also say something else. */
