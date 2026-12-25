@@ -1,8 +1,9 @@
 import { Effect, Option, Stream } from 'effect'
-import type { AtomRegistry } from 'effect/reactivity'
+import { AsyncResult, type AtomRegistry } from 'effect/reactivity'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
+import { isAhead } from '../shared/limits.ts'
 import type { ListedWorktree, WorktreeState } from '../shared/rpc/worktrees.ts'
-import type { Backend } from './backend.ts'
+import { type Backend, workspaceAtom } from './backend.ts'
 import { bufferAtom, unsavedIn } from './files/state.ts'
 import { nameOf } from './worktrees.ts'
 
@@ -31,6 +32,9 @@ export const removeWorktrees = Effect.fnUntraced(function* (
 ) {
   const open = Option.getOrElse(yield* Stream.runHead(client('WatchTerminals', undefined)), () => [])
   const waiting = Option.getOrElse(yield* Stream.runHead(client('WatchFollowUps', undefined)), () => [])
+  const workspace = registry.get(workspaceAtom)
+  const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
+  const waking = threads.filter(({ timer }) => isAhead(timer, Date.now()))
   const answer = yield* Effect.promise(() =>
     window.bridge.confirmRemoveWorktrees(
       unwanted.map(({ chats, state, worktree: { branch, path } }) => ({
@@ -40,6 +44,7 @@ export const removeWorktrees = Effect.fnUntraced(function* (
         unsaved: unsavedIn(registry, path).length,
         chats: chats.length,
         followUps: waiting.filter(({ threadId }) => chats.includes(threadId)).length,
+        timers: waking.filter(({ id }) => chats.includes(id)).length,
         terminals: open.filter(({ root }) => root === path).length,
       })),
       finishing,

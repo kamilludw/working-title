@@ -7,6 +7,7 @@ import {
   type Obstacle,
   type Thread,
   type ThreadState,
+  type Timer,
   type UsageLimit,
 } from './domain.ts'
 import { isCleared, toHandOver } from './transcript.ts'
@@ -46,6 +47,9 @@ export const LATE = 12 * 3_600_000 + 2 * 60_000
 
 /** Whether a message waits for the end of a limit. Long after that it only goes when the user sends it. */
 export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at }) => at !== undefined)
+
+/** Whether an agent is still to wake itself, by the timer it told of last. */
+export const isAhead = (timer: Timer | null, now: number) => timer !== null && (timer.at ?? Number.MAX_VALUE) > now
 
 /** What waits in the queue until the user sends it. */
 export const waitingIn = ({ archived, queue, state }: Pick<Thread, 'archived' | 'queue' | 'state'>) =>

@@ -69,7 +69,7 @@ import {
   type Worktree,
 } from '../shared/domain.ts'
 import { SET_BY_AGENT } from '../shared/followUp.ts'
-import { continuesAt, GO_ON, limitReached, obstacleIn, stateAtStart, unsentIn } from '../shared/limits.ts'
+import { continuesAt, GO_ON, isAhead, limitReached, obstacleIn, stateAtStart, unsentIn } from '../shared/limits.ts'
 import { askingIn, seenIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
@@ -172,8 +172,7 @@ const leftIn = ({ background, provider, state, timer }: Thread, now: number) => 
   const names = background.map(({ name }) => firstLine(name)).join(', ')
   const running = names && `what was still running: ${names}`
   // Claude only tells what is set when a turn isn't stopped, so this may be one that is over.
-  const isSet = timer !== null && (timer.at ?? Number.MAX_VALUE) > now
-  if (!isSet) return running ? { what: running, isWaiting: false } : null
+  if (!isAhead(timer, now)) return running ? { what: running, isWaiting: false } : null
   const set = `the timer that ${PROVIDER_NAMES[provider]} had set`
   // Nobody can tell a server from what the agent waits for, but with a timer it had meant to go on.
   const isWaiting = state._tag !== 'Failed' && !isActive(state)

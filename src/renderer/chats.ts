@@ -10,6 +10,7 @@ import {
   type ThreadId,
 } from '../shared/domain.ts'
 import type { FollowUp } from '../shared/followUp.ts'
+import { isAhead } from '../shared/limits.ts'
 import { fromHome, nameOf, parentOf } from './files/tabs.ts'
 
 /** A project as the sidebar shows it. */
@@ -68,8 +69,8 @@ export const finishing = (
   threads: ReadonlyArray<Thread>,
   followUps: ReadonlyArray<FollowUp> | null,
 ): Finishing | null => {
-  const { archived, id, queue, state, worktree } = thread
-  if (archived || isActive(state) || queue.length > 0) return null
+  const { archived, id, queue, state, timer, worktree } = thread
+  if (archived || isActive(state) || queue.length > 0 || isAhead(timer, Date.now())) return null
   if (!followUps || followUps.some(({ threadId }) => threadId === id)) return null
   if (worktree === null) return { _tag: 'Archive', shared: false }
   const isShared = sharing(threads, id).some(({ archived }) => !archived)

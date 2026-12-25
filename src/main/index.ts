@@ -420,10 +420,12 @@ ipcMain.handle(
   async (event, worktrees: ReadonlyArray<RemovedWorktree>, finishing: string | null) => {
     const [first] = worktrees
     if (!isOurs(event) || !window || !first) return null
-    const sum = (of: 'files' | 'unsaved' | 'commits' | 'repositories' | 'chats' | 'followUps' | 'terminals') =>
-      worktrees.reduce((all, worktree) => all + worktree[of], 0)
+    const sum = (
+      of: 'files' | 'unsaved' | 'commits' | 'repositories' | 'chats' | 'followUps' | 'timers' | 'terminals',
+    ) => worktrees.reduce((all, worktree) => all + worktree[of], 0)
     const [files, commits, chats, followUps] = [sum('files'), sum('commits'), sum('chats'), sum('followUps')]
-    const [repositories, terminals, unsaved] = [sum('repositories'), sum('terminals'), sum('unsaved')]
+    const [repositories, terminals, timers] = [sum('repositories'), sum('terminals'), sum('timers')]
+    const unsaved = sum('unsaved')
     const lost = [
       ...(files > 0 ? [count(files, 'changed file')] : []),
       ...(unsaved > 0 ? [`${count(unsaved, 'file')} with unsaved text`] : []),
@@ -454,6 +456,7 @@ ipcMain.handle(
                 : `${count(chats, 'archived chat')} worked there too and will need another folder.`,
             ]),
         ...(followUps === 0 ? [] : [`${count(followUps, 'follow-up')} can’t be sent until then.`]),
+        ...(timers === 0 ? [] : [`${count(timers, 'timer')} that an agent has set will end.`]),
         ...(terminals === 0 ? [] : [`${count(terminals, 'terminal')} there will be closed.`]),
         `Ignored files, such as node_modules, go too.${finishing === null ? ' Branches stay unless you tick them.' : merged.length === 0 ? ' The branch stays.' : ''}`,
       ].join('\n\n'),

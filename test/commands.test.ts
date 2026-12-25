@@ -217,6 +217,10 @@ describe('chats', () => {
       const later = [{ threadId: own.id, text: 'Did it pass?', at: 1 }]
       assert.isNull(finishing(own, [own], later))
       assert.isNotNull(finishing(home, [home, own], later))
+      // Nor will they wake themselves.
+      const wakes = (when: number | null) => finishing(chat('wakes', { ...at('/w'), timer: { at: when } }), [], [])
+      assert.deepStrictEqual([wakes(Date.now() + 60_000), wakes(null)], [null, null])
+      assert.isNotNull(wakes(Date.now() - 60_000))
       // Not known yet.
       assert.isNull(finishing(own, [own], null))
     })

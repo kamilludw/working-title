@@ -46,6 +46,8 @@ export interface RemovedWorktree {
   readonly repositories: number
   readonly chats: number
   readonly followUps: number
+  /** Chats whose agent has yet to wake itself. */
+  readonly timers: number
   readonly terminals: number
 }
 
