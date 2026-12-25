@@ -657,7 +657,7 @@ export const PullRequestView = (props: {
         )}
         <ReviewBox pullRequest={pullRequest} busy={busy} isNew={isNewDraft} act={act} />
         {state === 'merged' && props.isOwn && thread && <FinishChat className={BUTTON} thread={thread} />}
-        {isOpen && askAgent && place.threadId !== null && <LookAfter number={number} threadId={place.threadId} />}
+        {isOpen && askAgent && thread && <LookAfter number={number} thread={thread} />}
       </div>
       <Checks
         checks={pullRequest.checks}

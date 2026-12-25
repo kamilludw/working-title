@@ -1,7 +1,7 @@
 import { useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import type { ProjectId, Thread, ThreadId } from '../shared/domain.ts'
+import type { ProjectId, Thread } from '../shared/domain.ts'
 import type { Care } from '../shared/rpc/care.ts'
 import { Backend } from './backend.ts'
 import { useCall } from './call.ts'
@@ -30,8 +30,12 @@ export const CheckCommand = ({ projectId }: { readonly projectId: ProjectId }) =
   )
 }
 
+/** No rule of a project allows a push for good, so only one permission does without the question. */
+const aboutPushes = ({ permission }: Thread) => (permission === 'full' ? '' : '. Each push waits for your yes')
+
 /** What goes to a thread's agent by itself. Whatever is on can be seen, and switched off, wherever the panels are. */
-export const CareSwitches = ({ thread: { id: threadId, projectId } }: { readonly thread: Thread }) => {
+export const CareSwitches = ({ thread }: { readonly thread: Thread }) => {
+  const { id: threadId, projectId } = thread
   const { commands, threads } = useAtomValue(careAtom)
   const { fixing, pullRequest } = threads[threadId] ?? { fixing: false, pullRequest: null }
   const command = commands[projectId]
@@ -50,7 +54,7 @@ export const CareSwitches = ({ thread: { id: threadId, projectId } }: { readonly
       {pullRequest !== null && (
         <Switch
           label={`Look after #${pullRequest}`}
-          title="Sends the agent what is new on the pull request, and asks it to commit and push"
+          title={`Sends the agent what is new on the pull request, and asks it to commit and push${aboutPushes(thread)}`}
           checked
           disabled={false}
           onChange={() => void call((client) => client('LookAfter', { threadId, pullRequest: null }))}
@@ -61,7 +65,8 @@ export const CareSwitches = ({ thread: { id: threadId, projectId } }: { readonly
 }
 
 /** Lets the agent of a thread look after the pull request of its branch. */
-export const LookAfter = ({ number, threadId }: { readonly number: number; readonly threadId: ThreadId }) => {
+export const LookAfter = ({ number, thread }: { readonly number: number; readonly thread: Thread }) => {
+  const { id: threadId } = thread
   const { threads } = useAtomValue(careAtom)
   const call = useCall()
   const isOn = threads[threadId]?.pullRequest === number
@@ -73,7 +78,10 @@ export const LookAfter = ({ number, threadId }: { readonly number: number; reado
         disabled={false}
         onChange={(on) => void call((client) => client('LookAfter', { threadId, pullRequest: on ? number : null }))}
       />
-      <span>The agent gets failed checks, review comments and conflicts, and is asked to commit and push.</span>
+      <span>
+        The agent gets failed checks, review comments and conflicts, and is asked to commit and push
+        {aboutPushes(thread)}.
+      </span>
     </div>
   )
 }
