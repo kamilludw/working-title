@@ -529,6 +529,37 @@ describe('what stopped halfway', () => {
       assert.strictEqual((yield* readChanges(root, null, 'uncommitted'))._tag, 'Repository')
       assert.strictEqual((yield* read).stopped, null)
     }))
+
+  test('is seen and finished in a rebase in a submodule and in another worktree', ({ commit, folder, git, root }) =>
+    Effect.gen(function* () {
+      commit('Mine', { 'a.txt': 'mine\n' })
+      git('checkout', '-q', 'main')
+      commit('Theirs', { 'a.txt': 'theirs\n' })
+      git('worktree', 'add', '-q', join(folder, 'tree'), 'feature')
+      const outer = join(folder, 'outer')
+      execFileSync('git', ['init', '-q', outer])
+      const add = ['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', root, 'part']
+      execFileSync('git', add, { cwd: outer })
+      const part = join(outer, 'part')
+      execFileSync('git', ['checkout', '-q', 'feature'], { cwd: part })
+      for (const [at, onto] of [
+        [join(folder, 'tree'), 'main'],
+        [part, 'origin/main'],
+      ] as const) {
+        const own = ['-c', 'user.name=T', '-c', 'user.email=t@e']
+        try {
+          execFileSync('git', [...own, 'rebase', onto], { cwd: at, stdio: 'ignore' })
+        } catch {}
+        const stopped = Effect.map(readChanges(at, null, 'uncommitted'), (changes) =>
+          changes._tag === 'Repository' ? changes.stopped : null,
+        )
+        assert.deepInclude(yield* stopped, { kind: 'rebase', incoming: 'feature', step: { at: 1, of: 1 } })
+        writeFileSync(join(at, 'a.txt'), 'both\n')
+        yield* Stream.runDrain(runAction(at, { _tag: 'Stage', paths: ['a.txt'] }))
+        yield* Stream.runDrain(runAction(at, { _tag: 'Continue' }))
+        assert.isNull(yield* stopped)
+      }
+    }))
 })
 
 describe('the way back', () => {

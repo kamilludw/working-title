@@ -8,7 +8,7 @@ import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
 import { ownIndex, QUIET } from './checkpoints.ts'
 import { git, loudGit, tryGit } from './git.ts'
-import { readNote, readStopped } from './stopped.ts'
+import { gitDirAt, readNote, readStopped } from './stopped.ts'
 
 const COMMANDS = { merge: 'merge', rebase: 'rebase', cherryPick: 'cherry-pick', revert: 'revert' } as const
 
@@ -127,7 +127,7 @@ const commitSolved = Effect.fnUntraced(function* (root: string, kind: keyof type
   const picked = yield* tryGit(['log', '-1', '--format=%B', PICKED[kind], '--'], { cwd: root })
   const message = picked.stdout.trim()
   if (picked.code !== 0 || !/^#/m.test(message)) return null
-  const gitDir = (yield* git(['rev-parse', '--absolute-git-dir'], { cwd: root })).trim()
+  const gitDir = yield* gitDirAt(root)
   const proposed = (yield* readNote(gitDir, 'MERGE_MSG'))?.replace(/\n+# Conflicts:(\n#\t.*)+$/, '')
   if (proposed !== message) return null
   // As git does it: a rebase runs no hooks for what was committed before.

@@ -1,8 +1,14 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect } from 'effect'
+import { Rejected } from '../../shared/rejected.ts'
 import type { Stopped } from '../../shared/rpc/git.ts'
-import { git, tryGit } from './git.ts'
+import { gitDirOf } from '../worktrees/head.ts'
+import { tryGit } from './git.ts'
+
+/** Read from files, as asking git would cost a process each time the changes are read. `root` is the top folder. */
+export const gitDirAt = (root: string) =>
+  Effect.tryPromise({ try: () => gitDirOf(root), catch: () => new Rejected({ message: 'Could not read .git.' }) })
 
 /** What git notes down while it is at something. Null when it isn't there. */
 export const readNote = (gitDir: string, name: string) =>
@@ -44,7 +50,7 @@ export const readBefore = Effect.fnUntraced(function* (
   here: { readonly branch: string | null; readonly commit: string | null },
 ) {
   if (kind === 'merge' || kind === 'apply') return here
-  const gitDir = (yield* git(['rev-parse', '--absolute-git-dir'], { cwd: root })).trim()
+  const gitDir = yield* gitDirAt(root)
   const note = (name: string) => readNote(gitDir, name)
   // Only there when it is about several commits.
   if (kind !== 'rebase') return { ...here, commit: (yield* note('sequencer/head')) ?? here.commit }
@@ -65,7 +71,7 @@ export const readStopped = Effect.fnUntraced(function* (
     readonly conflicted: ReadonlyArray<string>
   },
 ) {
-  const gitDir = (yield* git(['rev-parse', '--absolute-git-dir'], { cwd: root })).trim()
+  const gitDir = yield* gitDirAt(root)
   const note = (name: string) => readNote(gitDir, name)
   const here = status.branch ?? (status.commit === null ? 'HEAD' : short(status.commit))
 
