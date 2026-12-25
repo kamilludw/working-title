@@ -193,6 +193,7 @@ const obstacleOf = (
     const isPlan = /(hit|reached) your .*limit|usage limit reached/i.test(reason)
     return isPlan ? { _tag: 'Limit', limit: null, resetsAt: null } : { _tag: 'Busy' }
   }
+  if (error === 'authentication_failed') return { _tag: 'SignedOut' }
   return error === 'overloaded' || error === 'server_error' || (status ?? 0) >= 500 ? { _tag: 'Busy' } : null
 }
 

@@ -37,6 +37,6 @@ export const withSignIn = Effect.fnUntraced(function* (
   home: Home,
   status: AccountStatus,
 ) {
-  if (status._tag === 'SignedIn' || home !== null) return status
+  if (home !== null) return status
   return { ...status, command: yield* commandFor(cli, login) }
 })

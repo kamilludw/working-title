@@ -501,7 +501,7 @@ export class Store extends Context.Service<
               )
               ORDER BY seq DESC LIMIT 1
             ) AS json FROM threads
-          ) AS last WHERE json ->> '$.content.obstacle._tag' IN ('Limit', 'Busy', 'CutOff')`.pipe(
+          ) AS last WHERE json ->> '$.content.obstacle._tag' IN ('Limit', 'Busy', 'SignedOut', 'CutOff')`.pipe(
           Effect.flatMap(
             Effect.forEach(({ id, json, message }) =>
               Effect.map(

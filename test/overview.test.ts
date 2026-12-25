@@ -199,7 +199,10 @@ describe('the overview', () => {
   })
   it('says why a chat got no further, and in red only when something went wrong', () => {
     const lineFor = (state: ThreadState, now = 0, over: Partial<Activity> = {}) =>
-      lineOf({ thread: chat('t', state), activity: { ...activity('t', over)[1] }, since: null }, now)
+      lineOf(
+        { thread: chat('t', state, { provider: 'claude' }), activity: { ...activity('t', over)[1] }, since: null },
+        now,
+      )
     const resetsAt = Date.now()
     const limit = { _tag: 'Limit', limit: { period: '5 hours', model: null }, resetsAt } as const
     const limited: ThreadState = { _tag: 'Failed', reason: 'You’ve hit your session limit.', obstacle: limit }
@@ -212,6 +215,8 @@ describe('the overview', () => {
     })
     const busy: ThreadState = { _tag: 'Failed', reason: 'API Error: 529 Overloaded.', obstacle: { _tag: 'Busy' } }
     assert.deepStrictEqual(lineFor(busy, 0, { line: 'API Error: 529', failed: true }), { line: BUSY, failed: false })
+    const expired: ThreadState = { _tag: 'Failed', reason: '401', obstacle: { _tag: 'SignedOut' } }
+    assert.deepStrictEqual(lineFor(expired), { line: 'Claude’s sign-in no longer works.', failed: false })
     const broken: ThreadState = { _tag: 'Failed', reason: 'No network' }
     assert.deepStrictEqual(lineFor(broken), { line: 'No network', failed: true })
     assert.deepStrictEqual(lineFor(broken, 0, { line: 'Check failed', failed: true }).line, 'Check failed')

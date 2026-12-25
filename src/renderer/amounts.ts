@@ -1,4 +1,11 @@
-import type { Obstacle, ThreadState, TokenUse, UsageLimit } from '../shared/domain.ts'
+import {
+  type Obstacle,
+  PROVIDER_NAMES,
+  type Provider,
+  type ThreadState,
+  type TokenUse,
+  type UsageLimit,
+} from '../shared/domain.ts'
 
 const DAY = 24 * 3_600_000
 const compact = new Intl.NumberFormat(undefined, { notation: 'compact' })
@@ -49,6 +56,7 @@ export const limitName = ({ model, period }: Pick<UsageLimit, 'model' | 'period'
   model === null ? period : `${period} · ${model}`
 
 export const BUSY = 'A temporary problem with the agent’s service, or the way to it.'
+export const signedOutText = (provider: Provider) => `${PROVIDER_NAMES[provider]}’s sign-in no longer works.`
 export const limitText = (
   { limit, resetsAt }: Pick<Extract<Obstacle, { _tag: 'Limit' }>, 'limit' | 'resetsAt'>,
   isOver: boolean,

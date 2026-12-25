@@ -1,9 +1,11 @@
-import { useAtomValue } from '@effect/atom-react'
+import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type Account, accountLabel, type Obstacle, type Settings, type Thread, UNSET } from '../shared/domain.ts'
 import { continuesAt, limitReached } from '../shared/limits.ts'
-import { BUSY, limitText, momentOf } from './amounts.ts'
+import { BUSY, limitText, momentOf, signedOutText } from './amounts.ts'
 import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
+import { OwnSignIn } from './Settings.tsx'
+import { settingsAtom } from './ui.ts'
 import { useIsOver } from './useIsOver.ts'
 
 const BUTTON = 'rounded border border-line px-3 py-1 hover:bg-panel'
@@ -49,10 +51,17 @@ export const GoOnButton = (props: {
     </button>
   )
   if (obstacle._tag === 'CutOff') return button(obstacle.unsent ? 'Try again' : 'Go on', onGoOn)
+  if (obstacle._tag === 'SignedOut') return button('Go on', onGoOn)
   if (obstacle._tag === 'Busy') return button('Try again', onGoOn)
   if (at === null) return null
   if (isOver) return button('Continue', onGoOn)
   return isTimed(thread) ? null : button(`Continue at ${momentOf(at)}`, onWait)
+}
+
+const OwnSignInAgain = ({ id }: Pick<Account, 'id'>) => {
+  const status = useAtomValue(statusAtom(id))
+  const command = AsyncResult.isSuccess(status) ? status.value.command : null
+  return command ? <OwnSignIn command={command} /> : null
 }
 
 /** Why the last turn stopped, and the ways to go on. */
@@ -66,6 +75,7 @@ export const ObstacleCard = (props: {
 }) => {
   const { accounts, obstacle, thread } = props
   const workspace = useAtomValue(workspaceAtom)
+  const setSettings = useAtomSet(settingsAtom)
   const resetsAt = obstacle._tag === 'Limit' ? obstacle.resetsAt : null
   const isOver = useIsOver(resetsAt === null ? null : continuesAt(resetsAt))
   const goOn = <GoOnButton obstacle={obstacle} thread={thread} onGoOn={props.onGoOn} onWait={props.onWait} />
@@ -89,10 +99,18 @@ export const ObstacleCard = (props: {
     .filter(({ id, provider }) => id !== thread.account && provider !== 'local')
     // The same agent first.
     .toSorted((a, b) => Number(b.provider === thread.provider) - Number(a.provider === thread.provider))
+  const isSignedOut = obstacle._tag === 'SignedOut'
+  const signIn = isSignedOut ? accounts.find(({ id }) => id === thread.account)?.kind : null
   return (
-    <section aria-label="Plan limit" className="space-y-2">
-      <p className="text-muted">{limitText(obstacle, isOver)}</p>
+    <section aria-label={isSignedOut ? 'Signed out' : 'Plan limit'} className="space-y-2">
+      <p className="text-muted">{isSignedOut ? signedOutText(thread.provider) : limitText(obstacle, isOver)}</p>
+      {signIn === 'own' && <OwnSignInAgain id={thread.account} />}
       <div className="flex flex-wrap gap-2">
+        {signIn === 'added' && (
+          <button type="button" className={BUTTON} onClick={() => setSettings(thread.provider)}>
+            Sign in
+          </button>
+        )}
         {/* The queue has a button of its own. */}
         {!(isOver && isTimed(thread)) && goOn}
         {others.map((account) => (

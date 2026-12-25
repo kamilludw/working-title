@@ -119,6 +119,13 @@ describe('what Claude says about a failed turn', () => {
       assert.deepEqual(end(rest), { _tag: 'TurnEnded', failure })
     assert.deepEqual(end({ subtype: 'success', result: { text: 'new' } }), { _tag: 'TurnEnded', failure })
   })
+  it('says that the login no longer works, but not for what a new one doesn’t cure', () => {
+    assert.deepEqual(obstacle(...failed('authentication_failed', 'x', { api_error_status: 401 })), {
+      _tag: 'SignedOut',
+    })
+    for (const other of ['oauth_org_not_allowed', 'billing_error', 'account_on_hold'])
+      assert.isUndefined(obstacle(...failed(other, 'x', { api_error_status: 403 })))
+  })
   it('leaves other errors alone, also after a busy turn', () => {
     assert.isUndefined(obstacle(...failed('overloaded'), ...failed('invalid_request')))
   })
@@ -213,6 +220,7 @@ describe('what Codex says about a failed turn', () => {
     assert.deepEqual(obstacle('usageLimitExceeded'), { _tag: 'Limit', limit: null, resetsAt: null })
     assert.deepEqual(obstacle('serverOverloaded'), { _tag: 'Busy' })
     assert.deepEqual(obstacle({ responseStreamDisconnected: { httpStatusCode: 502 } }), { _tag: 'Busy' })
+    assert.deepEqual(obstacle('unauthorized'), { _tag: 'SignedOut' })
     for (const other of ['badRequest', { somethingNew: {} }, null, undefined]) assert.isUndefined(obstacle(other))
   })
   it('counts what came from the cache once', () => {
@@ -440,17 +448,20 @@ describe('going on after a limit', () => {
     }),
   )
 
-  it.effect('is no different for a chat that a busy service stopped', () =>
+  it.effect.each([
+    ['a busy service', 'busy', 'Busy'],
+    ['a login that no longer works', 'expired', 'SignedOut'],
+  ] as const)('is no different for a chat that %s stopped', ([, text, _tag]) =>
     Effect.gen(function* () {
       const dir = yield* temporary
       const id = yield* Effect.gen(function* () {
-        const id = yield* start(dir, 'busy')
+        const id = yield* start(dir, text)
         yield* until(id, 'Failed')
         return id
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
       yield* Effect.gen(function* () {
         const { state } = (yield* threadOf(id)) ?? {}
-        assert.deepStrictEqual(state?._tag === 'Failed' ? state.obstacle : state, { _tag: 'Busy' })
+        assert.deepStrictEqual(state?._tag === 'Failed' ? state.obstacle : state, { _tag })
         yield* (yield* Threads).sendTurn(id, GO_ON.text)
         yield* until(id, 'Idle')
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)

@@ -207,6 +207,7 @@ const obstacleOf = (info: unknown): Obstacle | null => {
   const name = typeof info === 'object' && info !== null ? Object.keys(info)[0] : info
   // Codex says when it resets in the text only.
   if (name === 'usageLimitExceeded') return { _tag: 'Limit', limit: null, resetsAt: null }
+  if (name === 'unauthorized') return { _tag: 'SignedOut' }
   return typeof name === 'string' && TEMPORARY.has(name) ? { _tag: 'Busy' } : null
 }
 

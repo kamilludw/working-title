@@ -446,7 +446,11 @@ esac`,
       const home = join(dir, 'work')
       mkdirSync(home)
       const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
-      assert.deepStrictEqual(yield* claude.status(null), { _tag: 'SignedIn', as: 'me@home · max' })
+      assert.deepStrictEqual(yield* claude.status(null), {
+        _tag: 'SignedIn',
+        as: 'me@home · max',
+        command: 'claude auth login',
+      })
       assert.deepStrictEqual(yield* claude.status(home), { _tag: 'SignedOut', command: null })
       const codes = yield* Queue.make<string>()
       const steps = yield* claude.signIn(home, Stream.fromQueue(codes)).pipe(

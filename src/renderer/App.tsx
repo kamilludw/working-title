@@ -34,7 +34,7 @@ import { Overview } from './overview/Overview.tsx'
 import { ProjectView } from './ProjectView.tsx'
 import { PullRequestInbox } from './PullRequestInbox.tsx'
 import { Panel } from './panels.tsx'
-import { Settings, type SettingsSection, SettingsSidebar } from './Settings.tsx'
+import { Settings, SettingsSidebar } from './Settings.tsx'
 import { Shortcuts } from './Shortcuts.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { StartTickets } from './StartTickets.tsx'
@@ -55,6 +55,7 @@ import {
   placeAtom,
   placeOf,
   revealAtom,
+  settingsAtom,
   sidebarAtom,
   targetAtom,
   terminalAtom,
@@ -71,8 +72,7 @@ export const App = () => {
   const call = useCall()
   const registry = useContext(RegistryContext)
   const [opened, setOpened] = useAtom(openedAtom)
-  /** Shown instead of the threads, unless null. */
-  const [settings, setSettings] = useState<SettingsSection | null>(null)
+  const [settings, setSettings] = useAtom(settingsAtom)
   const [palette, setPalette] = useState(false)
   const [searching, setSearching] = useState(false)
   const [ticketing, setTicketing] = useState(false)

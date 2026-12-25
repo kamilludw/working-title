@@ -40,8 +40,11 @@ export const accountLabel = ({ id, name, provider }: Account, accounts: Readonly
 export const AccountStatus = Schema.Union([
   /** `command`: what signs the user's own login in, in a terminal. Null for an added account, which the app can sign in. */
   Schema.TaggedStruct('SignedOut', { command: Schema.NullOr(Schema.String) }),
-  /** `as`: whatever the agent tells about the login, for the user to recognise it. */
-  Schema.TaggedStruct('SignedIn', { as: Schema.NullOr(Schema.String) }),
+  /**
+   * `as`: whatever the agent tells about the login, for the user to recognise it. That doesn't say that its service
+   * still takes it, so `command` comes with this too, but only for the user's own login.
+   */
+  Schema.TaggedStruct('SignedIn', { as: Schema.NullOr(Schema.String), command: Schema.optionalKey(Schema.String) }),
 ])
 export type AccountStatus = typeof AccountStatus.Type
 
@@ -106,6 +109,8 @@ export const Obstacle = Schema.Union([
   }),
   /** The agent's service has too much to do, or a fault of its own. */
   Schema.TaggedStruct('Busy', {}),
+  /** The agent's service no longer takes the login. */
+  Schema.TaggedStruct('SignedOut', {}),
   /** The app was quit, or crashed, while the agent worked or waited for the user. */
   Schema.TaggedStruct('CutOff', {
     /** Only in the state of a thread: the message that it was about never reached the agent. */

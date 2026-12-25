@@ -2,6 +2,7 @@ import { AsyncResult, Atom } from 'effect/reactivity'
 import type { ImageId, ItemId, Message, Place, ProjectId, ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
 import { arrange } from './chats.ts'
+import type { SettingsSection } from './Settings.tsx'
 import { saved } from './saved.ts'
 
 export { saved }
@@ -11,6 +12,8 @@ export type PanelId = (typeof PANEL_IDS)[number]
 
 /** The thread or project that fills the window. It may have been deleted. */
 export const openedAtom = saved<ThreadId | ProjectId | null>('opened', null)
+/** Shown instead of that, unless null. */
+export const settingsAtom = Atom.make<SettingsSection | null>(null)
 /** What is next to it. */
 export const panelAtom = saved<PanelId | null>('panel', null, (id) => id === null || PANEL_IDS.includes(id))
 /** Whether the panel hides the thread. */
