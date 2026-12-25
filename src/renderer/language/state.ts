@@ -14,6 +14,11 @@ export const foundAtom = Atom.family((_folder: string) =>
   } | null>(null).pipe(Atom.keepAlive),
 )
 
+/** New names of files and folders that only move once the servers have said what has to change. By folder and old path. */
+export const movingAtom = Atom.family((_folder: string) =>
+  Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(Atom.keepAlive),
+)
+
 const shownNoteAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 let fading: ReturnType<typeof setTimeout> | undefined
 /** A word about the last action, for a moment. */

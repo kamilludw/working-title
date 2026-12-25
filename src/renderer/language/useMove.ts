@@ -7,6 +7,7 @@ import { useCall } from '../call.ts'
 import { expandedAtom, folderAtom } from '../files/state.ts'
 import { movedPath, nameOf } from '../files/tabs.ts'
 import type { Buffers } from '../files/useBuffers.ts'
+import { movingAtom } from './state.ts'
 import { useApply } from './useApply.ts'
 
 /** Moves a file or folder, and changes the imports that lead there. Says whether it moved. */
@@ -22,15 +23,23 @@ export const useMove = (place: Place, buffers: Buffers) => {
       registry.update(expandedAtom(folder), (expanded) => expanded.map((other) => movedPath(other, from, to)))
       return true
     }
+    const setMoving = (name: string | null) =>
+      registry.update(movingAtom(folder), (moving) => {
+        const others = [...moving].filter(([other]) => other !== path)
+        return new Map(name === null ? others : [...others, [path, name]])
+      })
     const asked = openTexts()
     const found: Array<{ readonly edits: Edits; readonly complete: boolean }> = []
+    setMoving(nameOf(to))
     say('Looking…')
     // It moves without them too: that only leaves the user where they were before.
     await call((client) =>
       Effect.tap(client('EditsForMove', { place, path, to }), (answer) => Effect.sync(() => found.push(answer))),
     )
     say(null)
-    if (!(await move(path, to))) return false
+    const hasMoved = await move(path, to)
+    setMoving(null)
+    if (!hasMoved) return false
     const texts = new Map(
       [...asked].map(([file, doc]) => [movedPath(file, `${folder}/${path}`, `${folder}/${to}`), doc]),
     )

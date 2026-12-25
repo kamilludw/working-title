@@ -1,4 +1,4 @@
-import { readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { installLanguageServer } from '../languageServer.ts'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -299,6 +299,34 @@ test('a file that gets another name takes its imports along, and back', async ({
   await expect(panel.getByRole('tree')).toBeFocused()
   await expect(editor.locator('.cm-line')).toHaveText(['from ./price', 'unsaved'])
   expect(onDisk('shop.ts')).toBe('from ./price\n')
+})
+
+test('a file shows its new name while its imports are looked for', async ({ hearthside }) => {
+  const { bar, open, page, panel } = await setUp(hearthside)
+  for (const path of ['cart.ts', 'late.ts', 'shop.ts']) {
+    hearthside.write(path, 'from ./price\n')
+    utimesSync(join(hearthside.project, path), 1, 1)
+  }
+  await open('cart.ts')
+  await expect(bar).toHaveText('TypeScript')
+  const hold = join(hearthside.project, '..', 'typescript-language-server.log.hold')
+  writeFileSync(hold, '')
+  const tree = panel.getByRole('tree')
+  await tree.focus()
+  await page.keyboard.type('price')
+  await page.keyboard.press('F2')
+  await panel.getByLabel('New name').fill('cost.ts')
+  await page.keyboard.press('Enter')
+  // It has its new name at once, and no other until that is done.
+  await expect(tree.getByRole('treeitem', { name: 'cost.ts' })).toHaveAttribute('aria-busy', 'true')
+  await expect(tree).toBeFocused()
+  await page.keyboard.press('F2')
+  await expect(panel.getByLabel('New name')).toBeHidden()
+
+  rmSync(hold)
+  await expect(panel.getByRole('region', { name: 'Found' }).getByRole('status')).toHaveText(
+    'Renamed to cost.ts: 3 in 3 files',
+  )
 })
 
 test('says below the title that a list may be incomplete', async ({ hearthside }) => {

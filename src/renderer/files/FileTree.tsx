@@ -5,11 +5,12 @@ import type { Place } from '../../shared/domain.ts'
 import type { FileKind, SearchFolder } from '../../shared/rpc/files.ts'
 import { messageOf, useCall } from '../call.ts'
 import { Icon } from '../Icon.tsx'
+import { movingAtom } from '../language/state.ts'
 import { useMove } from '../language/useMove.ts'
 import { openFile } from '../openFile.ts'
 import { RenameInput } from '../RenameInput.tsx'
 import { expandedAtom, folderAtom, type Row, searchFolderAtom, searchWantedAtom, treeAtom } from './state.ts'
-import { foldersAbove, isIn, movedPath, parentOf, within } from './tabs.ts'
+import { foldersAbove, isIn, parentOf, within } from './tabs.ts'
 import type { Buffers } from './useBuffers.ts'
 import { useFileActions } from './useFileActions.ts'
 
@@ -43,8 +44,10 @@ export const FileTree = (props: {
   const { run } = useFileActions(place)
   const move = useMove(place, buffers)
   const result = useAtomValue(treeAtom(place))
-  const [expanded, setExpanded] = useAtom(expandedAtom(useAtomValue(folderAtom(place))))
-  const setSearched = useAtomSet(searchFolderAtom(useAtomValue(folderAtom(place))))
+  const folder = useAtomValue(folderAtom(place))
+  const [expanded, setExpanded] = useAtom(expandedAtom(folder))
+  const moving = useAtomValue(movingAtom(folder))
+  const setSearched = useAtomSet(searchFolderAtom(folder))
   const setSearchWanted = useAtomSet(searchWantedAtom)
   const [marked, setMarked] = useState(shown)
   const [naming, setNaming] = useState<Naming | null>(null)
@@ -83,6 +86,11 @@ export const FileTree = (props: {
   const startNew = (kind: FileKind, folder: string) => {
     if (folder !== '') setExpanded([...new Set([...expanded, ...foldersAbove(`${folder}/x`)])])
     setNaming({ _tag: 'New', kind, folder })
+  }
+  const startRename = (path: string) => {
+    // The path would be another one by the time that this is done.
+    const isMoving = [...moving.keys()].some((other) => isIn(path, other) || isIn(other, path))
+    if (!isMoving) setNaming({ _tag: 'Rename', path })
   }
   const trash = async (path: string) => {
     if (!(await call((client) => client('TrashFile', { place, path })))) return
@@ -128,7 +136,7 @@ export const FileTree = (props: {
       case 'newFolder':
         return startNew('folder', folder)
       case 'rename':
-        return setNaming({ _tag: 'Rename', path })
+        return startRename(path)
       case 'trash':
         return trash(path)
       default:
@@ -151,7 +159,7 @@ export const FileTree = (props: {
     else if (key === 'ArrowUp') go(at - 1)
     else if (key === 'Home') go(0)
     else if (key === 'End') go(rows.length)
-    else if (key === 'F2' && row) setNaming({ _tag: 'Rename', path: row.path })
+    else if (key === 'F2' && row) startRename(row.path)
     else if ((key === 'Enter' || key === ' ') && row) activate(row)
     else if (key === 'ArrowRight' && row?.kind === 'folder') {
       if (row.expanded) go(at + 1)
@@ -215,6 +223,7 @@ export const FileTree = (props: {
               aria-level={level}
               aria-selected={path === shown}
               aria-expanded={kind === 'folder' ? expanded : undefined}
+              aria-busy={moving.has(path)}
               title={path}
               className={`${ROW} cursor-default hover:bg-panel aria-selected:bg-line ${
                 index === at ? 'group-focus:outline-2 group-focus:-outline-offset-2 group-focus:outline-accent' : ''
@@ -231,7 +240,11 @@ export const FileTree = (props: {
               {naming?._tag === 'Rename' && naming.path === path ? (
                 field(name)
               ) : (
-                <span className={`truncate ${ignored ? 'text-muted' : ''}`}>{name}</span>
+                <span
+                  className={`truncate ${ignored ? 'text-muted' : ''} ${moving.has(path) ? 'motion-safe:animate-pulse' : ''}`}
+                >
+                  {moving.get(path) ?? name}
+                </span>
               )}
             </div>
             {naming?._tag === 'New' && naming.folder === path && newRow(level + 1)}
