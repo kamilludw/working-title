@@ -11,7 +11,7 @@ import {
   type SDKUserMessage,
   type SessionCronSummary,
 } from '@anthropic-ai/claude-agent-sdk/core'
-import { Context, Effect, Queue, Stream } from 'effect'
+import { Clock, Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, type ContextFill, isRefusal, type Timer, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
@@ -58,10 +58,18 @@ const TIMERS = /^(CronCreate|ScheduleWakeup)\b/
 const setsTimer = (event: ProviderEvent) =>
   event._tag === 'ItemUpdated' && event.item.content._tag === 'Tool' && TIMERS.test(event.item.content.name)
 
-/** The soonest. `next_fire_at` is missing from the SDK's types, and an older Claude may not say it. */
-const soonestOf = (crons: ReadonlyArray<SessionCronSummary & { readonly next_fire_at?: unknown }>): Timer | null => {
+/** `next_fire_at` is missing from the SDK's types, and an older Claude may not say it. */
+type Cron = SessionCronSummary & { readonly next_fire_at?: unknown }
+const soonestOf = (crons: ReadonlyArray<Cron>): Timer | null => {
   const known = crons.flatMap(({ next_fire_at: at }) => (typeof at === 'number' ? [at] : []))
   return crons.length === 0 ? null : { at: known.length === 0 ? null : Math.min(...known) }
+}
+/** The same some time after Claude told them. Of a recurring one that has passed only Claude knows the next time. */
+const soonestAfter = (crons: ReadonlyArray<Cron>, now: number): Timer | null => {
+  const isPast = ({ next_fire_at: at }: Cron) => typeof at === 'number' && at <= now
+  return crons.some((cron) => cron.recurring && isPast(cron))
+    ? { at: null }
+    : soonestOf(crons.filter((cron) => !isPast(cron)))
 }
 
 /** In the SDK, but missing from its types. */
@@ -114,7 +122,12 @@ export const openSession = Effect.fnUntraced(function* (
 
   /** Turned on by the call that sets one. What Claude says at the end of a turn is the truth. */
   let hasTimer = false
+  let crons: ReadonlyArray<Cron> = []
   let timer: Timer | null = null
+  const tellTimer = (next: Timer | null) => {
+    if (next?.at !== timer?.at) emit([{ _tag: 'TimerChanged', timer: next }])
+    timer = next
+  }
   /** Where its shell is, which stays in the folder of an earlier `cd`. By call, as only the hook before it tells. */
   const folders = new Map<string, string>()
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly resolve: (result: PermissionResult) => void }>()
@@ -154,10 +167,9 @@ export const openSession = Effect.fnUntraced(function* (
               async (told) => {
                 // An older Claude doesn't say.
                 if (!('session_crons' in told && told.session_crons)) return {}
-                const next = soonestOf(told.session_crons)
-                hasTimer = next !== null
-                if (next?.at !== timer?.at) emit([{ _tag: 'TimerChanged', timer: next }])
-                timer = next
+                crons = told.session_crons
+                hasTimer = crons.length > 0
+                tellTimer(soonestOf(crons))
                 return {}
               },
             ],
@@ -270,6 +282,8 @@ export const openSession = Effect.fnUntraced(function* (
         if (received.some((event) => event._tag === 'TurnEnded')) {
           sent = stopWanted = false
           folders.clear()
+          // Claude tells nothing at the end of a turn that was stopped or failed.
+          tellTimer(soonestAfter(crons, yield* Clock.currentTimeMillis))
         }
         // Again: Claude accepts an interrupt before this message, but then runs the turn anyway.
         else if (stopWanted && message.type === 'system' && message.subtype === 'init')

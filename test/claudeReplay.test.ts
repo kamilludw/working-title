@@ -532,6 +532,44 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('knows that a recurring timer goes on after a turn at whose end Claude tells nothing', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      const [, callback_id] = /"Stop":\[\{"hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+      const state = (state: string) => ({ type: 'system', subtype: 'session_state_changed', state })
+      const tell = (session_crons: ReadonlyArray<object>) => {
+        const input = { hook_event_name: 'Stop', stop_hook_active: false, session_crons }
+        const request = { subtype: 'hook_callback', callback_id, input }
+        say({ type: 'control_request', request_id: `${sent.length}`, request })
+        return settle
+      }
+      const endUntold = Effect.suspend(() => {
+        events.length = 0
+        say(state('running'), state('idle'))
+        return Effect.as(settle, events)
+      })
+      const timers = () => events.flatMap((event) => (event._tag === 'TimerChanged' ? [event.timer] : []))
+      const once = { id: '1', recurring: false, next_fire_at: 5 }
+      const often = { id: '2', recurring: true, next_fire_at: 10 }
+
+      yield* tell([once, often])
+      yield* endUntold
+      assert.deepStrictEqual(timers(), [])
+      yield* TestClock.adjust('5 millis')
+      yield* endUntold
+      assert.deepStrictEqual(timers(), [{ at: 10 }])
+      yield* TestClock.adjust('5 millis')
+      yield* endUntold
+      assert.deepStrictEqual(timers(), [{ at: null }])
+      yield* endUntold
+      assert.deepStrictEqual(timers(), [])
+      yield* tell([{ ...often, next_fire_at: 20 }])
+      assert.deepStrictEqual(timers(), [{ at: 20 }])
+    }),
+  )
+
   it.effect('is needed while it has a timer, which it tells after each turn', () =>
     Effect.gen(function* () {
       const { launcher, say, sent } = scripted()
