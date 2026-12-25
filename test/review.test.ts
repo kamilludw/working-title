@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { addToDraft, findQuote, type ReviewComment, toMessage } from '../src/renderer/review.ts'
+import {
+  addToDraft,
+  findQuote,
+  forPullRequest,
+  type ReviewComment,
+  toLineComment,
+  toMessage,
+} from '../src/renderer/review.ts'
 import { askedFor, askToReviewChanges } from '../src/shared/asks.ts'
 import { type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
 import { GO_ON } from '../src/shared/limits.ts'
@@ -54,6 +61,19 @@ describe('review comments', () => {
       '(was lines 4-5, changed since)',
     )
     expect(toMessage([comment({ changed: false, line: 4 })], '')).toContain('- src/a.ts:4\n')
+  })
+  it('go with a review of the pull request only when they are about the whole branch', () => {
+    const onBranch = comment({ madeOn: 'SinceBase', text: ' Why?\n' })
+    const others = [
+      comment({ madeOn: 'Unstaged' }),
+      comment({}),
+      comment({ madeOn: 'SinceBase', commit: 'abcdef1234' }),
+      comment({ madeOn: 'SinceBase', text: ' ' }),
+    ]
+    expect(forPullRequest([onBranch, ...others])).toEqual([onBranch])
+    expect(toLineComment(onBranch)).toEqual({
+      ...{ path: 'src/a.ts', line: 1, quote: 'a', text: 'Why?', removed: false, file: null },
+    })
   })
   it('have paths from the folder the agent works in', () => {
     const pathFrom = (prefix: string, path: string) => /- (.*):1/.exec(toMessage([comment({ path })], prefix))?.[1]

@@ -22,6 +22,7 @@ import {
 } from './branch.ts'
 import { endOfFailure } from './failedLog.ts'
 import { gh, graphql, problemOf, type Repo, repoArg, tryGh } from './gh.ts'
+import { readPullRequestDiff, threadFor } from './lineComments.ts'
 import * as Q from './queries.ts'
 
 const RepoAddress = Schema.fromJsonString(Schema.Struct({ url: Schema.String }))
@@ -208,16 +209,26 @@ export const makeGitHub = () => {
       case 'Resolve':
         return yield* graphql(Q.Resolved)(repo, Q.RESOLVE, { thread: action.reviewThread }, { cwd })
       case 'Review': {
-        const { body, headSha: commit, verdict } = action
-        if (verdict !== 'approve' && body.trim() === '')
+        const { body, comments, headSha: commit, verdict } = action
+        if (verdict !== 'approve' && body.trim() === '' && comments.length === 0)
           return yield* new Rejected({ message: 'Say what you think first.' })
+        // Before the question for the newest commit, or it could be the diff of a newer one than that.
+        const diff = comments.length === 0 ? '' : yield* pr('diff', '--color=never')
         const { name, owner } = repo
         const { repository } = yield* graphql(Q.NewestCommit)(repo, Q.NEWEST_COMMIT, { owner, name, number }, { cwd })
         const { headRefOid, id } = repository.pullRequest
         // GitHub takes a review of an older commit too.
         if (headRefOid !== commit)
           return yield* new Rejected({ message: 'There are newer commits than you saw. Nothing was sent.' })
-        const review = { id, commit, event: Q.EVENT[verdict], body }
+        const shown = readPullRequestDiff(diff)
+        const threads = yield* Effect.forEach(comments, (comment) => {
+          const thread = threadFor(shown, comment)
+          if (thread) return Effect.succeed(thread)
+          const where = `${comment.path}:${comment.line}`
+          const why = `${where} isn’t in the pull request’s diff as you saw it. Nothing was sent.`
+          return Effect.fail(new Rejected({ message: why }))
+        })
+        const review = { id, commit, event: Q.EVENT[verdict], body, threads }
         return yield* graphql(Q.Reviewed)(repo, Q.REVIEW_COMMIT, review, { cwd })
       }
       case 'AskAgain': {

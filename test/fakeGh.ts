@@ -96,6 +96,8 @@ export interface GitHubState {
   readonly template?: string | null
   readonly permission?: string
   readonly pullRequests: ReadonlyArray<ReturnType<typeof rawPullRequest>>
+  /** For `gh pr diff`. */
+  readonly diff?: string
   /** Those that a branch can start from. */
   readonly branches?: ReadonlyArray<string>
   readonly moreChecks?: ReturnType<typeof checksOf>
@@ -142,6 +144,7 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
     save()
     return say(`${state.url}/pull/13\n`)
   }
+  if (command === 'pr diff') return say(state.diff ?? '')
   if (command === 'pr ready') pullRequest.isDraft = args.includes('--undo')
   else if (command === 'pr merge') {
     if (args.includes('--disable-auto')) pullRequest.autoMergeRequest = null
@@ -288,7 +291,8 @@ export class FakeGh {
     return this.calls().filter(({ args, input }) =>
       args.includes('graphql')
         ? input.includes('mutation')
-        : args.includes('--method=POST') || (!['repo', 'api'].includes(args[0] ?? '') && args[1] !== 'view'),
+        : args.includes('--method=POST') ||
+          (!['repo', 'api'].includes(args[0] ?? '') && !['view', 'diff'].includes(args[1] ?? '')),
     )
   }
 }

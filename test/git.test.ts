@@ -29,6 +29,7 @@ import { Threads } from '../src/backend/Threads.ts'
 import { type Errand, type Item, ItemId, type Place, ProjectId, ThreadId } from '../src/shared/domain.ts'
 import { notInIt } from '../src/shared/pullRequest.ts'
 import { type ChangedFile, Commit, type Comparison, type GitAction, type Repository } from '../src/shared/rpc/git.ts'
+import { textDiff } from './textDiff.ts'
 
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
@@ -372,11 +373,7 @@ describe('changes', () => {
       // Looking changes nothing.
       assert.strictEqual(git('status', '--porcelain'), status)
       const { comparison } = groups[0] ?? assert.fail()
-      assert.deepStrictEqual(yield* diff(comparison, 'draft.txt'), {
-        _tag: 'Text',
-        before: 'one\n',
-        after: 'one\ntwo\n',
-      })
+      assert.deepStrictEqual(yield* diff(comparison, 'draft.txt'), textDiff('one\n', 'one\ntwo\n'))
 
       const unknown = yield* since(ItemId.make('m2'))
       assert.deepStrictEqual([unknown.groups, unknown.turnKept], [[], false])
@@ -443,19 +440,19 @@ describe('diffs', () => {
       write('a.txt', 'staged\n')
       git('add', '.')
       write('a.txt', 'file\n')
-      assert.deepStrictEqual(yield* diff(STAGED, 'a.txt'), { _tag: 'Text', before: 'one\ntwo\n', after: 'staged\n' })
-      assert.deepStrictEqual(yield* diff(UNSTAGED, 'a.txt'), { _tag: 'Text', before: 'staged\n', after: 'file\n' })
+      assert.deepStrictEqual(yield* diff(STAGED, 'a.txt'), textDiff('one\ntwo\n', 'staged\n'))
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'a.txt'), textDiff('staged\n', 'file\n'))
       renameSync(join(root, 'long.txt'), join(root, '-odd [name]*.txt'))
       git('add', '-A')
       const renamed = yield* diff(STAGED, '-odd [name]*.txt', 'long.txt')
       assert(renamed?._tag === 'Text')
       assert.strictEqual(renamed.before, renamed.after)
       rmSync(join(root, 'gone.txt'))
-      assert.deepStrictEqual(yield* diff(UNSTAGED, 'gone.txt'), { _tag: 'Text', before: 'x\n', after: null })
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'gone.txt'), textDiff('x\n', null))
       write('new.txt', '')
-      assert.deepStrictEqual(yield* diff(UNSTAGED, 'new.txt'), { _tag: 'Text', before: null, after: '' })
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'new.txt'), textDiff(null, ''))
       symlinkSync('/etc/passwd', join(root, 'link'))
-      assert.deepStrictEqual(yield* diff(UNSTAGED, 'link'), { _tag: 'Text', before: null, after: '/etc/passwd' })
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'link'), textDiff(null, '/etc/passwd'))
     }))
 
   test('are only read again when something changed', ({ diff, write }) =>
@@ -465,7 +462,7 @@ describe('diffs', () => {
       assert.isNotNull(yield* read)
       assert.isNull(yield* read)
       write('a.txt', 'other\n')
-      assert.deepStrictEqual(yield* read, { _tag: 'Text', before: 'one\ntwo\n', after: 'other\n' })
+      assert.deepStrictEqual(yield* read, textDiff('one\ntwo\n', 'other\n'))
     }))
 
   test('leave out what is no text or too long', ({ diff, write }) =>

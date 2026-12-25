@@ -145,8 +145,10 @@ export interface Steps {
 
 export interface Review {
   readonly comments: ReadonlyArray<ReviewComment>
+  /** Git's name for the file as it is now. */
+  readonly file: string | null
   readonly add: (comment: Pick<ReviewComment, 'line' | 'quote' | 'removed'>) => void
-  readonly change: (id: string, change: Partial<Pick<ReviewComment, 'changed' | 'line' | 'text'>>) => void
+  readonly change: (id: string, change: Partial<Pick<ReviewComment, 'changed' | 'file' | 'line' | 'text'>>) => void
   readonly remove: (id: string) => void
 }
 
@@ -432,10 +434,11 @@ const LoadedDiff = ({
     for (const { comment, found, isChanged } of placed ?? []) {
       if (comment.removed) continue
       const line = found ?? comment.line
-      if (line !== comment.line || isChanged !== (comment.changed ?? false))
-        review?.change(comment.id, { line, changed: isChanged })
+      const file = (found === null ? comment.file : review?.file) ?? null
+      if (line !== comment.line || isChanged !== (comment.changed ?? false) || file !== (comment.file ?? null))
+        review?.change(comment.id, { line, changed: isChanged, file })
     }
-  }, [isFile, places])
+  }, [isFile, places, review?.file])
 
   return (
     <div ref={parent}>

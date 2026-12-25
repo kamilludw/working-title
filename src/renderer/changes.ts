@@ -159,7 +159,10 @@ export const joiningAtom = Atom.family((place: Place) =>
 export const NO_COMMENTS: ReadonlyArray<ReviewComment> = []
 /** The comments that the agent hasn't got yet. */
 export const reviewAtom = Atom.family((threadId: ThreadId) => saved(`review-${threadId}`, NO_COMMENTS))
+const noneAtom = Atom.make(NO_COMMENTS)
+/** The same where there may be no chat to comment to. */
+export const commentsAtom = (threadId: ThreadId | null) => (threadId === null ? noneAtom : reviewAtom(threadId))
 /** As text, so that it stays the same while one of them is typed. */
 export const commentCountsAtom = Atom.family((threadId: ThreadId | null) =>
-  Atom.make((get) => JSON.stringify(countComments(threadId === null ? NO_COMMENTS : get(reviewAtom(threadId))))),
+  Atom.make((get) => JSON.stringify(countComments(get(commentsAtom(threadId))))),
 )

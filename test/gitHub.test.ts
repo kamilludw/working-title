@@ -9,6 +9,7 @@ import { describe as describeCommits, repoIn, titleFrom } from '../src/backend/g
 import { endOfFailure } from '../src/backend/github/failedLog.ts'
 import { problemOf, tryGh } from '../src/backend/github/gh.ts'
 import { makeGitHub } from '../src/backend/github/handlers.ts'
+import { readPullRequestDiff } from '../src/backend/github/lineComments.ts'
 import { type RawCheck, toChecks } from '../src/backend/github/queries.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import type { PullRequestAction } from '../src/shared/pullRequest.ts'
@@ -468,7 +469,7 @@ describe('the pull request of a branch', () => {
         const headSha = 'a'.repeat(40)
         gh.set({ pullRequests: [rawPullRequest()] })
         const review = (changes: Partial<Extract<PullRequestAction, { _tag: 'Review' }>>) =>
-          gitHub.change(folder, 12, { _tag: 'Review', verdict: 'approve', body: '', headSha, ...changes })
+          gitHub.change(folder, 12, { _tag: 'Review', verdict: 'approve', body: '', headSha, comments: [], ...changes })
         assert.include((yield* Effect.flip(review({ headSha: 'b'.repeat(40) }))).message, 'newer commits')
         for (const verdict of ['requestChanges', 'comment'] as const)
           assert.include((yield* Effect.flip(review({ verdict, body: ' \n' }))).message, 'Say what')
@@ -479,14 +480,105 @@ describe('the pull request of a branch', () => {
         assert.deepStrictEqual(
           gh.changes().map(({ input }) => JSON.parse(input).variables),
           [
-            { id: 'PR_1', commit: headSha, event: 'APPROVE', body: '' },
-            { id: 'PR_1', commit: headSha, event: 'REQUEST_CHANGES', body: 'Loses "one".' },
-            { id: 'PR_1', commit: headSha, event: 'COMMENT', body: 'Nice.' },
+            { id: 'PR_1', commit: headSha, event: 'APPROVE', body: '', threads: [] },
+            { id: 'PR_1', commit: headSha, event: 'REQUEST_CHANGES', body: 'Loses "one".', threads: [] },
+            { id: 'PR_1', commit: headSha, event: 'COMMENT', body: 'Nice.', threads: [] },
           ],
         )
       }),
     ),
   )
+
+  describe('comments on lines', () => {
+    const headSha = 'a'.repeat(40)
+    const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, at) => `line ${from + at}`)
+    /** What the pull request does to `né w.ts`: lines 20 and 21 become three others. */
+    const setUp = () => {
+      commit('né w.ts', `${lines(1, 40).join('\n')}\n`)
+      git('switch', '-qc', 'basket')
+      commit('né w.ts', `${[...lines(1, 19), 'one', '-- two', 'three', ...lines(22, 40)].join('\n')}\n`)
+      gh.set({ pullRequests: [rawPullRequest()], diff: `${git('diff', 'main...basket')}\n` })
+      const [before, after] = [git('rev-parse', 'main:né w.ts'), git('rev-parse', 'basket:né w.ts')]
+      const added = { path: 'né w.ts', line: 21, quote: '-- two\nthree', removed: false, file: after, text: 'Why?' }
+      const removed = { path: 'né w.ts', line: 20, quote: 'line 20', removed: true, file: before, text: 'Keep it.' }
+      return { added, removed }
+    }
+    type Comments = Extract<PullRequestAction, { _tag: 'Review' }>['comments']
+    const review = (comments: Comments, changes: { readonly headSha?: string } = {}) =>
+      makeGitHub().change(folder, 12, { _tag: 'Review', verdict: 'comment', body: '', headSha, comments, ...changes })
+
+    it.live('go with a review, all in one request', () =>
+      run(
+        Effect.gen(function* () {
+          const { added, removed } = setUp()
+          yield* review([added, removed, { ...added, line: 25, quote: 'line 24' }])
+          const place = { path: 'né w.ts', side: 'RIGHT' }
+          assert.deepStrictEqual(
+            gh.changes().map(({ input }) => JSON.parse(input).variables),
+            [
+              {
+                ...{ id: 'PR_1', commit: headSha, event: 'COMMENT', body: '' },
+                threads: [
+                  { ...place, line: 22, startLine: 21, startSide: 'RIGHT', body: 'Why?' },
+                  { path: 'né w.ts', side: 'LEFT', line: 20, body: 'Keep it.' },
+                  { ...place, line: 25, body: 'Why?' },
+                ],
+              },
+            ],
+          )
+        }),
+      ),
+    )
+
+    it.live('are not sent when only one of them could be at another line than you saw', () =>
+      run(
+        Effect.gen(function* () {
+          const { added, removed } = setUp()
+          const refused = Effect.fnUntraced(function* (comment: Comments[number]) {
+            const { message } = yield* Effect.flip(review([added, comment]))
+            assert.include(message, `${comment.path}:${comment.line} isn’t in the pull request’s diff as you saw it`)
+          })
+          // Of the file as it was when the comment was made, even if the line there says the same.
+          yield* refused({ ...added, file: removed.file })
+          yield* refused({ ...removed, file: added.file })
+          yield* refused({ ...added, file: null })
+          yield* refused({ ...added, line: 20 })
+          yield* refused({ ...added, removed: true, file: removed.file })
+          // Too far from what changed.
+          yield* refused({ ...added, line: 1, quote: 'line 1' })
+          yield* refused({ ...added, line: 25, quote: 'line 24\nline 25\nline 26' })
+          yield* refused({ ...added, path: 'README.md' })
+          assert.include((yield* Effect.flip(review([added], { headSha: 'b'.repeat(40) }))).message, 'newer commits')
+          assert.deepStrictEqual(gh.changes(), [])
+        }),
+      ),
+    )
+
+    it('are looked for in files that are new, gone, renamed or have odd names', () => {
+      const ids = 'index 1111111..2222222 100644'
+      const files = readPullRequestDiff(
+        [
+          ...['diff --git a/new.ts b/new.ts', 'new file mode 100644', ids, '--- /dev/null', '+++ b/new.ts'],
+          ...['@@ -0,0 +1 @@', '+one', '\\ No newline at end of file'],
+          ...['diff --git a/gone.ts b/gone.ts', 'deleted file mode 100644', ids, '--- a/gone.ts', '+++ /dev/null'],
+          ...['@@ -1,2 +0,0 @@', '--- a/x', '-two\r'],
+          ...['diff --git a/a b/a', 'old mode 100644', 'new mode 100755'],
+          ...['diff --git a/old.ts b/b c.ts', 'similarity index 90%', 'rename from old.ts', 'rename to b c.ts', ids],
+          ...['--- a/old.ts', '+++ b/b c.ts\t', '@@ -1 +1 @@ const x', '-one', '+two'],
+          ...['diff --git "a/n\\303\\251\\"" "b/n\\303\\251\\""', ids, '--- "a/n\\303\\251\\""'],
+          ...['+++ "b/n\\303\\251\\""', '@@ -5,2 +5 @@', ' five', '-six', ''],
+        ].join('\n'),
+      )
+      const both = (path: string) => files.get(path)?.map(({ LEFT, RIGHT }) => [LEFT.lines, RIGHT.lines])
+      assert.deepStrictEqual([...files.keys()], ['new.ts', 'gone.ts', 'b c.ts', 'né"'])
+      assert.deepStrictEqual(both('new.ts'), [[[], ['one']]])
+      assert.deepStrictEqual(both('gone.ts'), [[['-- a/x', 'two'], []]])
+      assert.deepStrictEqual(both('b c.ts'), [[['one'], ['two']]])
+      assert.deepStrictEqual(both('né"'), [[['five', 'six'], ['five']]])
+      const [hunk] = files.get('né"') ?? []
+      assert.deepStrictEqual([hunk?.LEFT.first, hunk?.LEFT.file, hunk?.RIGHT.file], [5, '1111111', '2222222'])
+    })
+  })
 
   it.live('says where to get a pull request, also from a fork', () =>
     run(

@@ -291,6 +291,62 @@ test('give a review, of the commit that was seen', async ({ gitHub, hearthside }
   expect(gitHub.changes()).toHaveLength(1)
 })
 
+test('comments on lines go with a review, once you say so', async ({ gitHub, hearthside }) => {
+  const { page } = hearthside
+  const diff = () => gitHub.set({ diff: `${hearthside.git('diff', 'main...basket')}\n` })
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  diff()
+  await hearthside.panel('Changes')
+  const changes = page.getByRole('complementary', { name: 'Changes' })
+  await changes.getByRole('button', { name: 'Whole branch' }).click()
+  await changes.getByRole('button', { name: 'basket.ts', exact: false }).first().click()
+  const line = changes.locator('.cm-lineNumbers .cm-gutterElement').filter({ hasText: /^1$/ })
+  await line.click()
+  await changes.getByLabel('Comment', { exact: true }).fill('Nothing in it?\nReally?')
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByRole('button', { name: 'Review…' }).click()
+  const list = panel.getByRole('list', { name: 'Comments on lines' })
+  const request = panel.getByRole('button', { name: 'Request changes' })
+  await expect(list).toBeHidden()
+  await expect(request).toBeDisabled()
+  await panel.getByLabel('With your comment on lines').check()
+  await expect(list).toContainText('basket.ts:1Nothing in it?\nReally?')
+
+  // The branch there has another file than this one.
+  hearthside.write('basket.ts', 'export {}\nmore\n')
+  hearthside.write('README.md', '# Market\n')
+  hearthside.git('-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-qam', 'More')
+  diff()
+  await request.click()
+  await expect(page.getByRole('alert')).toContainText('basket.ts:1 isn’t in the pull request’s diff as you saw it.')
+  await expect(list).toBeVisible()
+  expect(gitHub.changes()).toEqual([])
+
+  // Seen again in the list of changes, it is about the file as it is now.
+  await hearthside.panel('Changes')
+  await expect(changes.locator('.cm-line').filter({ hasText: 'more' })).toBeVisible()
+  await expect(changes.getByLabel('Comment', { exact: true })).toHaveValue('Nothing in it?\nReally?')
+  await changes.getByRole('button', { name: 'README.md', exact: false }).first().click()
+  await changes.getByRole('button', { name: 'Comment on the removed lines' }).click()
+  await page.keyboard.type('Keep it.')
+  await hearthside.panel('Pull request')
+  // What goes along has to be chosen in sight each time.
+  await expect(list).toBeHidden()
+  await panel.getByLabel('With your 2 comments on lines').check()
+  await request.click()
+  await expect(panel.getByText('me wants changes')).toBeVisible()
+  const [sent, ...others] = gitHub.changes().map(({ input }) => JSON.parse(input).variables)
+  expect(others).toEqual([])
+  expect(sent.threads).toEqual([
+    { path: 'basket.ts', side: 'RIGHT', line: 1, body: 'Nothing in it?\nReally?' },
+    { path: 'README.md', side: 'LEFT', line: 1, body: 'Keep it.' },
+  ])
+  await hearthside.panel('Changes')
+  await expect(changes.getByLabel('Comment', { exact: true })).toHaveCount(0)
+  await expect(changes.getByRole('button', { name: 'Send to chat' })).toHaveCount(0)
+})
+
 test('a review that is being sent stays so while the panel is closed', async ({ gitHub, hearthside }) => {
   gitHub.set({ pullRequests: [rawPullRequest()] })
   await hearthside.panel('Pull request')

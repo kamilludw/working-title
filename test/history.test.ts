@@ -17,6 +17,7 @@ import { placeBlame } from '../src/renderer/files/blame.ts'
 import { Commit, type GitAction } from '../src/shared/rpc/git.ts'
 import type { CommitDetails, LoggedCommit } from '../src/shared/rpc/history.ts'
 import { addCommits } from './commits.ts'
+import { textDiff } from './textDiff.ts'
 
 const Tools = Layer.mergeAll(
   Exec.layer.pipe(Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed(process.env as Env)))),
@@ -168,16 +169,11 @@ describe('commits', () => {
 
       const diffOf = (of: CommitDetails, path: string, from: string | null) =>
         makeDiffReader(root, { comparison: of.groups[0]?.comparison as never, path, from, submodule: false })
-      assert.deepStrictEqual(yield* diffOf(details, 'b.ts', 'a.ts'), {
-        _tag: 'Text',
-        before: 'one\ntwo\nthree\n',
-        after: 'one\ntwo\nthree\nfour\n',
-      })
-      assert.deepStrictEqual(yield* diffOf(old, 'a.ts', null), {
-        _tag: 'Text',
-        before: null,
-        after: 'one\ntwo\nthree\n',
-      })
+      assert.deepStrictEqual(
+        yield* diffOf(details, 'b.ts', 'a.ts'),
+        textDiff('one\ntwo\nthree\n', 'one\ntwo\nthree\nfour\n'),
+      )
+      assert.deepStrictEqual(yield* diffOf(old, 'a.ts', null), textDiff(null, 'one\ntwo\nthree\n'))
     }))
 
   it('have a page on GitHub, whatever the address of the remote', () => {

@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type KeyboardEvent, type ReactNode, useState } from 'react'
 import { askToAddress, askToFix } from '../shared/asks.ts'
-import type { Place } from '../shared/domain.ts'
+import type { Place, ThreadId } from '../shared/domain.ts'
 import {
   type Check,
   type Comment,
@@ -16,7 +16,7 @@ import {
 } from '../shared/pullRequest.ts'
 import { LookAfter } from './Care.tsx'
 import { useCall } from './call.ts'
-import { scopeAtom, useChangesAtom } from './changes.ts'
+import { commentsAtom, scopeAtom, useChangesAtom } from './changes.ts'
 import { Diff } from './Diff.tsx'
 import { FinishChat } from './FinishChat.tsx'
 import { FileLink } from './files/FileLink.tsx'
@@ -25,6 +25,7 @@ import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
 import { replyAtom, reviewAtom, sendingAtom } from './pullRequestAtoms.ts'
 import { ago, duration, textOfHtml } from './pullRequests.ts'
+import { forPullRequest, toLineComment, whereIn } from './review.ts'
 import { useReviewInNewChat } from './reviewInNewChat.ts'
 import { TicketLink } from './TicketLink.tsx'
 import { openedThreadAtom, panelAtom } from './ui.ts'
@@ -306,25 +307,36 @@ const ReviewBox = (props: {
   readonly busy: boolean
   /** Whether the user has just asked for it. One from before must not take the focus. */
   readonly isNew: boolean
+  /** The chat that works on its branch, with comments on lines that can go along. Null when there is none. */
+  readonly threadId: ThreadId | null
   readonly act: (action: PullRequestAction) => Promise<boolean>
 }) => {
-  const { act, isNew, pullRequest } = props
+  const { act, isNew, pullRequest, threadId } = props
   const { headSha, isMine, state, url } = pullRequest
   const [sending, setSending] = useAtom(sendingAtom(url))
   const busy = props.busy || sending
   const [draft, setDraft] = useAtom(reviewAtom(url))
+  const [all, setAll] = useAtom(commentsAtom(threadId))
+  /** Never by itself: they may be for the agent only. */
+  const [withComments, setWithComments] = useState(false)
   if (draft === null) return null
+  const comments = isMine ? [] : forPullRequest(all)
+  const chosen = withComments ? comments : []
   const isOpen = state === 'open' || state === 'draft'
-  const isEmpty = draft.body.trim() === ''
+  const hasNoText = draft.body.trim() === ''
+  const isEmpty = hasNoText && chosen.length === 0
   const isOld = draft.headSha !== headSha
   const send = async (verdict: Extract<PullRequestAction, { _tag: 'Review' }>['verdict']) => {
     setSending(true)
-    const done = await act({ _tag: 'Review', verdict, ...draft })
+    const done = await act({ _tag: 'Review', verdict, ...draft, comments: chosen.map(toLineComment) })
     setSending(false)
-    if (done) setDraft(null)
+    if (!done) return
+    setDraft(null)
+    // Not one that was changed meanwhile: that isn't what was sent.
+    setAll((now) => now.filter(({ id, text }) => !chosen.some((it) => it.id === id && it.text === text)))
   }
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing || event.key !== 'Escape' || !isEmpty) return
+    if (event.nativeEvent.isComposing || event.key !== 'Escape' || !hasNoText) return
     event.preventDefault()
     setDraft(null)
   }
@@ -347,6 +359,28 @@ const ReviewBox = (props: {
         onChange={({ target }) => setDraft({ ...draft, body: target.value })}
         onKeyDown={onKeyDown}
       />
+      {comments.length > 0 && (
+        <label className="flex items-center gap-1.5 text-xs text-muted">
+          <input
+            type="checkbox"
+            className="accent-accent"
+            checked={withComments}
+            disabled={busy}
+            onChange={({ target }) => setWithComments(target.checked)}
+          />
+          With {comments.length === 1 ? 'your comment' : `your ${comments.length} comments`} on lines
+        </label>
+      )}
+      {chosen.length > 0 && (
+        <ul aria-label="Comments on lines" className="space-y-2 pl-5 text-xs">
+          {chosen.map((comment) => (
+            <li key={comment.id}>
+              <span className="block text-muted wrap-anywhere">{`${comment.path}${whereIn(comment, comment.line)}`}</span>
+              <span className="whitespace-pre-wrap wrap-anywhere">{comment.text.trim()}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="flex flex-wrap gap-2">
         {!isMine && isOpen && (
           <>
@@ -655,7 +689,13 @@ export const PullRequestView = (props: {
             )}
           </div>
         )}
-        <ReviewBox pullRequest={pullRequest} busy={busy} isNew={isNewDraft} act={act} />
+        <ReviewBox
+          pullRequest={pullRequest}
+          busy={busy}
+          isNew={isNewDraft}
+          threadId={pullRequest.isHere ? place.threadId : null}
+          act={act}
+        />
         {state === 'merged' && props.isOwn && thread && <FinishChat className={BUTTON} thread={thread} />}
         {isOpen && askAgent && thread && <LookAfter number={number} thread={thread} />}
       </div>

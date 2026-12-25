@@ -142,6 +142,21 @@ export const PullRequestAnswer = Schema.Union([
 ])
 export type PullRequestAnswer = typeof PullRequestAnswer.Type
 
+/** What the user says about lines of a changed file. */
+export const LineComment = Schema.Struct({
+  /** Relative to the top folder of the repo. */
+  path: Schema.String,
+  /** Whether it is about lines that the pull request removes: the rest is of the file as it was before, then. */
+  removed: Schema.Boolean,
+  /** The first line, counted from 1. */
+  line: Schema.Int,
+  quote: Schema.String,
+  /** Git's name for the whole file that has them there. Null when that isn't known. */
+  file: Schema.NullOr(Schema.String),
+  text: Schema.String,
+})
+export type LineComment = typeof LineComment.Type
+
 export const PullRequestAction = Schema.Union([
   Schema.TaggedStruct('SetDraft', { draft: Schema.Boolean }),
   /** `headSha`: what the user saw. With newer commits it isn't merged. `auto`: once GitHub allows it. */
@@ -149,11 +164,15 @@ export const PullRequestAction = Schema.Union([
   Schema.TaggedStruct('CancelAutoMerge', {}),
   Schema.TaggedStruct('Reply', { reviewThread: Schema.String, body: Schema.String }),
   Schema.TaggedStruct('Resolve', { reviewThread: Schema.String }),
-  /** Of the commit `headSha`, which the user saw. With newer ones nothing is sent. Only an approval can go without words. */
+  /**
+   * Of the commit `headSha`, which the user saw. With newer ones nothing is sent, nor when one of the `comments` could
+   * end up at other lines. Only an approval can go without words.
+   */
   Schema.TaggedStruct('Review', {
     verdict: Schema.Literals(['approve', 'requestChanges', 'comment']),
     body: Schema.String,
     headSha: Schema.String,
+    comments: Schema.Array(LineComment),
   }),
   /** Requests another review of somebody who gave one. */
   Schema.TaggedStruct('AskAgain', { reviewer: Schema.String }),

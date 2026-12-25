@@ -1,6 +1,6 @@
 import { RegistryContext, useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Option } from 'effect'
-import { AsyncResult, Atom } from 'effect/reactivity'
+import { AsyncResult } from 'effect/reactivity'
 import {
   createContext,
   memo,
@@ -40,6 +40,7 @@ import {
   askedFileAtom,
   type ChangesScope,
   commentCountsAtom,
+  commentsAtom,
   diffAtom,
   diffKey,
   enteringAtom,
@@ -135,14 +136,19 @@ const without = (comments: ReadonlyArray<ReviewComment>, id: string) => {
   return others.length === 0 ? NO_COMMENTS : others
 }
 
-const useReview = (threadId: ThreadId | null, path: string, comparison: Comparison): Review | null => {
+const useReview = (
+  threadId: ThreadId | null,
+  path: string,
+  comparison: Comparison,
+  ids: Extract<Diff, { _tag: 'Text' }>['ids'] | null,
+): Review | null => {
   // Null for the files as they are.
   const commit = comparison._tag === 'InCommit' ? comparison.commit : null
-  const atom = useMemo(() => (threadId === null ? Atom.make(NO_COMMENTS) : reviewAtom(threadId)), [threadId])
-  const [all, setAll] = useAtom(atom as Atom.Writable<ReadonlyArray<ReviewComment>>)
+  const [all, setAll] = useAtom(commentsAtom(threadId))
   if (threadId === null) return null
   return {
     comments: all.filter((it) => it.path === path && (it.commit ?? null) === commit),
+    file: ids?.after ?? null,
     // From what is there by then: several may change before the next render.
     add: (comment) =>
       setAll((now) => [
@@ -152,6 +158,7 @@ const useReview = (threadId: ThreadId | null, path: string, comparison: Comparis
           path,
           ...(commit !== null && { commit }),
           madeOn: comparison._tag,
+          file: (comment.removed ? ids?.before : ids?.after) ?? null,
           id: crypto.randomUUID(),
           text: '',
         },
@@ -238,8 +245,9 @@ const FileDiff = ({
   const atom = diffAtom(diffKey(place, useAtomValue(folderAtom(place)), { comparison, from, path, submodule }))
   const result = useAtomValue(atom)
   useFresh(place, useAtomRefresh(atom))
-  const review = useReview(place.threadId, path, comparison)
-  const { actions, ref } = usePartActions(place, comparison, file, AsyncResult.isSuccess(result) ? result.value : null)
+  const diff = AsyncResult.isSuccess(result) ? result.value : null
+  const review = useReview(place.threadId, path, comparison, diff?._tag === 'Text' ? diff.ids : null)
+  const { actions, ref } = usePartActions(place, comparison, file, diff)
   const key = openKey(comparison, path)
   const leave = useContext(Stepping)
   const [wanted, setWanted] = useAtom(enteringAtom(place))

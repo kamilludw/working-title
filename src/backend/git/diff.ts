@@ -113,6 +113,12 @@ const pictureOf = (path: string, content: Buffer | null = null): Picture | null 
   return { url: `data:${type};base64,${content.toString('base64')}`, size: content.length }
 }
 
+const sha1 = (...parts: ReadonlyArray<string | Buffer>) =>
+  parts.reduce((hash, part) => hash.update(part), createHash('sha1')).digest('hex')
+
+/** As git names it, so that a file is still the same once it is staged. */
+const blobId = (content: Buffer) => sha1(`blob ${content.length}\0`, content)
+
 const toDiff = Effect.fnUntraced(function* ({ after, before }: Read, { from, path }: DiffOf) {
   if (Math.max(before?.size ?? 0, after?.size ?? 0) > MAX_FILE_SIZE) return { _tag: 'TooLarge' } satisfies Diff
   const [old, now] = yield* Effect.forEach([before, after], (side) => side?.read ?? Effect.succeed(null), {
@@ -122,7 +128,8 @@ const toDiff = Effect.fnUntraced(function* ({ after, before }: Read, { from, pat
   // Every side that is there has to be one.
   if ((was || is) && !old === !was && !now === !is) return { _tag: 'Image', before: was, after: is } satisfies Diff
   if ((old && isBinary(old)) || (now && isBinary(now))) return { _tag: 'Binary' } satisfies Diff
-  return { _tag: 'Text', before: old?.toString() ?? null, after: now?.toString() ?? null } satisfies Diff
+  const ids = { before: old ? blobId(old) : null, after: now ? blobId(now) : null }
+  return { _tag: 'Text', before: old?.toString() ?? null, after: now?.toString() ?? null, ids } satisfies Diff
 })
 
 export const readDiff = (root: string, of: DiffOf) => Effect.flatMap(readBoth(root, of), (sides) => toDiff(sides, of))
@@ -150,9 +157,6 @@ export const makeDiffReader = (root: string, of: DiffOf) => {
   })
 }
 
-const sha1 = (...parts: ReadonlyArray<string | Buffer>) =>
-  parts.reduce((hash, part) => hash.update(part), createHash('sha1')).digest('hex')
-
 /**
  * Reads what stands for each of some diffs: the same for the same two sides, whatever they are a comparison of. Null
  * when a side can't be read.
@@ -165,8 +169,7 @@ export const makeVersionsReader = (root: string, diffs: ReadonlyArray<DiffOf>) =
     const last = known.get(path)
     if (last?.version === version) return last.id
     const content = yield* read
-    // As git names it, so that a file is still the same once it is staged.
-    const id = sha1(`blob ${content.length}\0`, content)
+    const id = blobId(content)
     known.set(path, { version, id })
     return id
   })

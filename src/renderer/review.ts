@@ -1,4 +1,5 @@
 import { seenFrom } from '../shared/paths.ts'
+import type { LineComment } from '../shared/pullRequest.ts'
 import type { Comparison } from '../shared/rpc/git.ts'
 
 /** What the user says about lines of a changed file. */
@@ -14,6 +15,8 @@ export interface ReviewComment {
   readonly removed?: true
   /** The first line, counted from 1. */
   readonly line: number
+  /** Git's name for the whole file that has `quote` at `line`. Comments of an older version of the app have none. */
+  readonly file?: string | null
   /** Those lines as they were. */
   readonly quote: string
   /** Whether the file no longer had those lines when it was last shown: then `line` is where they were. */
@@ -41,6 +44,15 @@ export const cutQuote = (quote: string) => {
   const lines = quote.split('\n')
   return lines.length > MAX_QUOTE ? [...lines.slice(0, MAX_QUOTE - 1), '…'] : lines
 }
+
+/** Those that can go with a review of the branch's pull request: what was said where all of it is shown. */
+export const forPullRequest = (comments: ReadonlyArray<ReviewComment>) =>
+  comments.filter((it) => isWritten(it) && it.madeOn === 'SinceBase' && it.commit === undefined)
+export const toLineComment = ({ file, line, path, quote, removed, text }: ReviewComment): LineComment => ({
+  ...{ line, path, quote, text: text.trim() },
+  file: file ?? null,
+  removed: removed === true,
+})
 
 /** What comes after the path of a file to say where in it. */
 export const whereIn = ({ changed, removed }: ReviewComment, first: number, last = first) => {

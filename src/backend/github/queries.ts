@@ -116,8 +116,8 @@ export const RESOLVE = `mutation($thread: ID!) {
 export const NEWEST_COMMIT = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { id headRefOid } }
 }`
-export const REVIEW_COMMIT = `mutation($id: ID!, $commit: GitObjectID!, $event: PullRequestReviewEvent!, $body: String!) {
-  addPullRequestReview(input: { pullRequestId: $id, commitOID: $commit, event: $event, body: $body }) {
+export const REVIEW_COMMIT = `mutation($id: ID!, $commit: GitObjectID!, $event: PullRequestReviewEvent!, $body: String!, $threads: [DraftPullRequestReviewThread]) {
+  addPullRequestReview(input: { pullRequestId: $id, commitOID: $commit, event: $event, body: $body, threads: $threads }) {
     pullRequestReview { id }
   }
 }`

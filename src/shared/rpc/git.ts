@@ -102,7 +102,12 @@ export const Picture = Schema.Struct({ url: Schema.String, size: Schema.Number }
 export type Picture = typeof Picture.Type
 export const Diff = Schema.Union([
   /** A side is null when the file wasn't there. */
-  Schema.TaggedStruct('Text', { before: Schema.NullOr(Schema.String), after: Schema.NullOr(Schema.String) }),
+  Schema.TaggedStruct('Text', {
+    before: Schema.NullOr(Schema.String),
+    after: Schema.NullOr(Schema.String),
+    /** Git's names for the two. */
+    ids: Schema.Struct({ before: Schema.NullOr(Schema.String), after: Schema.NullOr(Schema.String) }),
+  }),
   Schema.TaggedStruct('Image', { before: Schema.NullOr(Picture), after: Schema.NullOr(Picture) }),
   Schema.TaggedStruct('Binary', {}),
   Schema.TaggedStruct('TooLarge', {}),
