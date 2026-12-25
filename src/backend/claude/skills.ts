@@ -79,7 +79,8 @@ interface ClaudeFolders {
 
 /** The other way round, by the name that Claude has for them. */
 export const askedOnlyInCodex = async ({ bridge, claudeHome, cwd, home }: ClaudeFolders) => {
-  const folders = [...foldersUpwards(cwd).map((dir) => join(dir, '.claude')), claudeHome]
+  // Of two with one name, Claude takes the user's own, then the nearest.
+  const folders = [claudeHome, ...foldersUpwards(cwd).map((dir) => join(dir, '.claude'))]
   const own = await skillsIn(folders.map((dir) => join(dir, 'skills')))
   const isOwn = new Set(own.map(({ name }) => name))
   const shared = (await findSkills(cwd, home)).map((skill) => ({
@@ -89,7 +90,6 @@ export const askedOnlyInCodex = async ({ bridge, claudeHome, cwd, home }: Claude
   const found: Array<string> = []
   const seen = new Set<string>()
   for (const { called, folder, name } of [...own.map((skill) => ({ ...skill, called: skill.name })), ...shared]) {
-    // Of two with one name, the nearest counts.
     if (seen.has(called)) continue
     seen.add(called)
     if ((await readSkill(join(folder, name))).onlyWhenAsked.codex) found.push(called)

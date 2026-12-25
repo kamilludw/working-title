@@ -720,6 +720,13 @@ describe('skills for Claude', () => {
     skill('home/.agents/skills/spaced', forClaude('Deploy app'))
     skill('home/.agents/skills/accent', forClaude('déployer'))
     skill('repo/.agents/skills/no name. Push', forClaude('Push to main'))
+    // Claude itself takes the user's own first, then the nearest.
+    skill('home/.claude/skills/users')
+    mark('home/.claude/skills/users')
+    skill('repo/.claude/skills/users')
+    skill('home/.claude/skills/projects')
+    skill('repo/.claude/skills/projects')
+    mark('repo/.claude/skills/projects')
     skill('home/.agents/skills/plain', '---\ndisable-model-invocation: false\n---\ndisable-model-invocation: true\n')
     const [cwd, home] = [join(dir, 'repo'), join(dir, 'home')]
     const { named, unnamed } = await askedOnlyInClaude(cwd, home, true)
@@ -732,7 +739,7 @@ describe('skills for Claude', () => {
     ])
     expect(unnamed).toEqual(['no name. Push'])
     const folders = { bridge: join(dir, 'key-1'), cwd, home, claudeHome: join(home, '.claude') }
-    expect((await askedOnlyInCodex(folders)).sort()).toEqual(['both', 'cod', 'key-1:clash'])
+    expect((await askedOnlyInCodex(folders)).sort()).toEqual(['both', 'cod', 'key-1:clash', 'users'])
   })
 
   it('links the skills of the project and the user, nearest first, and drops stale links', async () => {
