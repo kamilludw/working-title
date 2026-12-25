@@ -60,12 +60,12 @@ const edit = (line: number, from: number, to: number, text: string): Edit => ({
   range: { start: at(line, from), end: at(line, to) },
   text,
 })
-const until = async <A>(look: () => A | null | undefined | false): Promise<A> => {
+const until = async <A>(look: () => A | null | undefined | false, seen = () => ''): Promise<A> => {
   for (const end = Date.now() + 15_000; Date.now() < end; await sleep(20)) {
     const found = look()
     if (found) return found
   }
-  return assert.fail('it never came')
+  return assert.fail(`${look} never came. ${seen()}`)
 }
 
 describe('edits', () => {
@@ -415,7 +415,12 @@ describe('language servers', () => {
       problems: () =>
         seen.now?.problems.flatMap(({ items, version }) => items.map((item) => `${version} ${item.message}`)),
       until: (look: (state: DocumentState) => boolean) =>
-        Effect.promise(() => until(() => seen.now && look(seen.now) && seen.now)),
+        Effect.promise(() =>
+          until(
+            () => seen.now && look(seen.now) && seen.now,
+            () => `${look} is not so for ${JSON.stringify(seen.now)}`,
+          ),
+        ),
     }
   })
   const isReady = ({ servers }: DocumentState) =>
