@@ -151,7 +151,7 @@ flowchart LR
 
 ### Canonical layout
 - `~/.agents/AGENTS.md`: user-global instructions.
-- `~/.agents/skills/<name>/SKILL.md`: user skills; Codex reads natively (works outside the app). Frontmatter: `name` + `description` (required by Codex); Claude-only keys and `$ARGUMENTS` do nothing in Codex, so lint them in the UI.
+- `~/.agents/skills/<name>/SKILL.md`: user skills; Codex reads natively (works outside the app). Frontmatter: `name` + `description` (required by Codex); Other Claude-only keys and `$ARGUMENTS` do nothing in Codex.
 - `~/.agents/memory/<repo-key>/`: `MEMORY.md` index + typed topic files (Claude auto-memory format). `<repo-key>` from git common dir, so all thread worktrees share it. Read from git's files, never asked from git: a slow answer would lead to another folder. After a project moved, the old folder is a link to the new one (ADR 116).
 - `~/.agents/mcp.json`: `{ mcpServers: { <name>: { command, args, env } | { url, headers } } }` (Claude shape); stdio + streamable HTTP only (Codex has no SSE); secrets as env var names, never values; translated for Codex.
 - `<appData>/bridge/<repo-key>/.claude/skills/<name>` → per-skill symlinks (never the whole dir: [#109687](https://github.com/anthropics/claude-code/issues/109687)).
@@ -189,6 +189,7 @@ flowchart LR
 - Additive, not overriding: Claude still loads `~/.claude/CLAUDE.md` and repo CLAUDE.md; Codex still loads `~/.codex/AGENTS.md`. Native user files stay per tool.
 - Dir with both AGENTS.md and CLAUDE.md: Claude reads both, Codex only AGENTS.md → we add the CLAUDE.md to its `developerInstructions`, unless it only imports or repeats the other (`src/backend/codex/claudeMd.ts`).
 - Skills: Claude ≥2.1.309 runs a bridged skill that clashes with a native one as `<repo-key>:<name>` (bridge folder name); Codex lists both. A notice names skipped ones.
+- “Only when asked” (`askedOnlyInClaude`, `askedOnlyInCodex`): each agent has a mark that the other ignores. Codex's becomes `skillOverrides: user-invocable-only` in Claude's settings, by the name of the folder (`<repo-key>:<name>` for one that clashes); tried with 2.1.354. Claude's becomes a line in Codex's `developerInstructions`, as Codex can only switch a skill off, `/name` too.
 - MCP same name: Codex merges `thread/start.config` into user/project config field by field and fails when command and URL mix, so that server is dropped from ours with a notice; Claude: SDK `mcpServers` wins for `reconnectMcpServer`/`toggleMcpServer` name resolution (≥2.1.257); load-time precedence unverified.
 - Edits to `~/.agents/AGENTS.md`: both agents keep the text their conversation began with, so the next message of an open thread brings the new one, as with the memory, but as an instruction. Again after a compaction or `/clear`, when Claude too goes back to the text of its process.
 - `/` menu: Claude `supportedCommands()` without its `builtin` ones, Codex `skills/list`. Claude runs `/name` itself, after `reloadSkills()`; for Codex it becomes a `skill` input item and `$name`.

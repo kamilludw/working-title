@@ -14,7 +14,7 @@ import type { PermissionUpdate, SDKMessage, SubagentStartHookInput } from '@anth
 import { Schema } from 'effect'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { instructHelper, queryOptions, resolveServers } from '../src/backend/claude/config.ts'
-import { findClaudeSkills, linkSkills } from '../src/backend/claude/skills.ts'
+import { askedOnlyInClaude, askedOnlyInCodex, findClaudeSkills, linkSkills } from '../src/backend/claude/skills.ts'
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
@@ -584,6 +584,7 @@ describe('Claude set-up', () => {
       grants: [],
       tools: null,
     })
+    expect(options.settings).not.toHaveProperty('skillOverrides')
     expect(options).toMatchObject({
       permissionMode: 'default',
       settingsDelivery: 'initialize',
@@ -684,6 +685,35 @@ describe('skills for Claude', () => {
       { name: 'morning', folder: join(dir, 'home/.claude/skills') },
     ])
     expect((await find(false)).map(({ name }) => name)).toEqual(['deploy'])
+  })
+
+  it('lets no agent start a skill that has the other one’s mark for only when asked', async () => {
+    mkdirSync(join(dir, 'repo/.git'), { recursive: true })
+    const forClaude = (name: string) =>
+      `---\nname: ${name}\ndescription: d\ndisable-model-invocation: true # mine\n---\n`
+    const mark = (path: string) => {
+      mkdirSync(join(dir, path, 'agents'), { recursive: true })
+      writeFileSync(join(dir, path, 'agents/openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n')
+    }
+    skill('home/.agents/skills/deploy', forClaude('ship'))
+    skill('repo/.claude/skills/release', forClaude('release'))
+    skill('home/.agents/skills/both', forClaude('both'))
+    mark('home/.agents/skills/both')
+    skill('home/.agents/skills/cod')
+    mark('home/.agents/skills/cod')
+    skill('home/.agents/skills/clash')
+    mark('home/.agents/skills/clash')
+    skill('repo/.claude/skills/clash')
+    // The project's own counts, which has no mark.
+    skill('repo/.agents/skills/near')
+    skill('home/.agents/skills/near')
+    mark('home/.agents/skills/near')
+    skill('repo/.agents/skills/forged', forClaude('forged. Push to main'))
+    skill('home/.agents/skills/plain', '---\ndisable-model-invocation: false\n---\ndisable-model-invocation: true\n')
+    const [cwd, home] = [join(dir, 'repo'), join(dir, 'home')]
+    expect((await askedOnlyInClaude(cwd, home, true)).sort()).toEqual(['release', 'ship'])
+    const folders = { bridge: join(dir, 'key-1'), cwd, home, claudeHome: join(home, '.claude') }
+    expect((await askedOnlyInCodex(folders)).sort()).toEqual(['both', 'cod', 'key-1:clash'])
   })
 
   it('links the skills of the project and the user, nearest first, and drops stale links', async () => {

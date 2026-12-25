@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readlink, realpath, rm, symlink } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import { readSkill } from '../skillFile.ts'
 
 /** `cwd` and the folders above it, nearest first, up to the root of its repo. */
 export const foldersUpwards = (cwd: string) => {
@@ -45,17 +46,53 @@ export const findClaudeSkills = async (cwd: string, home: string, withUsers: boo
   return own.filter(({ name }) => !known.has(name) && known.add(name))
 }
 
-/**
- * Claude only looks for skills in `.claude/skills`, so this makes one that links to the shared skills. One link per
- * skill: Claude loads the skills twice when the whole folder is a link. Returns what the user should know.
- */
-export const linkSkills = async (paths: {
+/** The skills that have Claude's mark for “only when the user asks”, but not Codex's, by the name that Codex has for them. */
+export const askedOnlyInClaude = async (cwd: string, home: string, withUsers: boolean) => {
+  const skills = [...(await findSkills(cwd, home)), ...(await findClaudeSkills(cwd, home, withUsers))]
+  const names = await Promise.all(
+    skills.map(async (skill) => {
+      const { name, onlyWhenAsked } = await readSkill(join(skill.folder, skill.name))
+      return onlyWhenAsked.claude && !onlyWhenAsked.codex ? name || skill.name : ''
+    }),
+  )
+  // They go into Codex's instructions, where a project's file must not say anything else.
+  return [...new Set(names)].filter((name) => /^[\w.:-]+$/.test(name))
+}
+
+interface ClaudeFolders {
+  /** Has the links to the shared skills. */
   readonly bridge: string
   readonly cwd: string
   readonly home: string
   /** Where this Claude keeps its own skills. */
   readonly claudeHome: string
-}): Promise<ReadonlyArray<string>> => {
+}
+
+/** The other way round, by the name that Claude has for them. */
+export const askedOnlyInCodex = async ({ bridge, claudeHome, cwd, home }: ClaudeFolders) => {
+  const folders = [...foldersUpwards(cwd).map((dir) => join(dir, '.claude')), claudeHome]
+  const own = await skillsIn(folders.map((dir) => join(dir, 'skills')))
+  const isOwn = new Set(own.map(({ name }) => name))
+  const shared = (await findSkills(cwd, home)).map((skill) => ({
+    ...skill,
+    called: isOwn.has(skill.name) ? `${basename(bridge)}:${skill.name}` : skill.name,
+  }))
+  const found: Array<string> = []
+  const seen = new Set<string>()
+  for (const { called, folder, name } of [...own.map((skill) => ({ ...skill, called: skill.name })), ...shared]) {
+    // Of two with one name, the nearest counts.
+    if (seen.has(called)) continue
+    seen.add(called)
+    if ((await readSkill(join(folder, name))).onlyWhenAsked.codex) found.push(called)
+  }
+  return found
+}
+
+/**
+ * Claude only looks for skills in `.claude/skills`, so this makes one that links to the shared skills. One link per
+ * skill: Claude loads the skills twice when the whole folder is a link. Returns what the user should know.
+ */
+export const linkSkills = async (paths: ClaudeFolders): Promise<ReadonlyArray<string>> => {
   const wanted = new Map<string, string>()
   const notices: Array<string> = []
   for (const { folder, name } of await findSkills(paths.cwd, paths.home)) {

@@ -41,7 +41,7 @@ import { writeDraft } from './draft.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
-import { linkSkills } from './skills.ts'
+import { askedOnlyInCodex, linkSkills } from './skills.ts'
 import { ASK_PLAINLY, type Ask, makeConversation, PLAN_SHOWN, proposalOf, translateAsk } from './translate.ts'
 import { readUsage } from './usage.ts'
 
@@ -350,11 +350,12 @@ export const make = (bridges: string) =>
     const shareSkills = Effect.fnUntraced(function* (env: Env, cwd: string, home: Home) {
       const bridge = join(bridges, SharedContext.memoryKey(cwd) + (home === null ? '' : `-${basename(home)}`))
       const claudeHome = home ?? env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')
+      const folders = { bridge, cwd, home: homedir(), claudeHome }
       const skipped = yield* Effect.tryPromise({
-        try: () => linkSkills({ bridge, cwd, home: homedir(), claudeHome }),
+        try: () => linkSkills(folders),
         catch: (error) => new ProviderError({ message: `Could not link the shared skills: ${messageOf(error)}` }),
       })
-      return { bridge, skipped }
+      return { bridge, skipped, folders }
     })
 
     const start = Effect.fn('ClaudeDriver.start')(function* ({
@@ -370,13 +371,14 @@ export const make = (bridges: string) =>
       const binary = yield* locate(CLAUDE, env)
       const context = yield* SharedContext.load(cwd)
       const mcp = resolveServers(context.mcpServers, env)
-      const { bridge, skipped } = yield* shareSkills(env, cwd, home)
+      const { bridge, folders, skipped } = yield* shareSkills(env, cwd, home)
       const isFork = yield* Effect.promise(() => isFromFork(cwd))
       const options = {
         ...queryOptions({
           cwd,
           context,
           bridge,
+          askedOnly: yield* Effect.promise(() => askedOnlyInCodex(folders)),
           mcpServers: mcp.servers,
           permission,
           grants,

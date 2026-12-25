@@ -5,7 +5,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId, QueuedId } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
-import { findClaudeSkills } from '../claude/skills.ts'
+import { askedOnlyInClaude, findClaudeSkills } from '../claude/skills.ts'
 import {
   type DraftRequest,
   type Home,
@@ -401,16 +401,20 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
   /** Of a process that is not for a project. */
   const accountKey = (home: Home) => JSON.stringify([home ?? homedir(), home, []])
 
-  const load = Effect.fnUntraced(function* (cwd: string) {
+  const load = Effect.fnUntraced(function* (cwd: string, home: Home) {
     const shared = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
     const isFork = yield* Effect.promise(() => isFromFork(cwd))
     const skipped = isFork ? '' : yield* Effect.promise(() => skippedInstructions(cwd))
-    const context = { ...shared, instructions: [shared.instructions, skipped].filter(Boolean).join('\n\n') }
+    const askedOnly = yield* Effect.promise(() => askedOnlyInClaude(cwd, homedir(), home === null))
+    // Codex has no setting for this that keeps `/name` working.
+    const restraint = askedOnly.length > 0 && `Use these skills only when the user names them: ${askedOnly.join(', ')}.`
+    const instructions = [shared.instructions, restraint, skipped].filter(Boolean).join('\n\n')
+    const context = { ...shared, instructions }
     return { context, isFork, mcp: translateServers(context.mcpServers, yield* login) }
   })
 
   const projectServer = Effect.fnUntraced(function* (cwd: string, home: Home) {
-    const { mcp } = yield* load(cwd)
+    const { mcp } = yield* load(cwd, home)
     return yield* RcMap.get(servers, JSON.stringify([cwd, home, [...new Set(mcp.needs)].sort()]))
   })
 
@@ -436,7 +440,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
       function* ({ cwd, env: extra, grants, home, permission, resume, tools }) {
         const env = yield* login
         const runtime = findRuntime && (yield* findRuntime)
-        const { context, isFork, mcp: servers } = yield* load(cwd)
+        const { context, isFork, mcp: servers } = yield* load(cwd, home)
         const mcp = withAppTools(servers, tools)
         // Its own process. In a shared one the conversation stays loaded when the session closes, and then its subagents
         // and what was allowed "for this session" survive a change to a stricter permission.
@@ -466,7 +470,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     }, Effect.scoped),
     adopt: Effect.fn('CodexDriver.adopt')(function* (id, folders, home) {
       const kept = yield* readConversation(yield* RcMap.get(servers, accountKey(home)), id, folders)
-      const { context, isFork } = yield* load(kept.cwd)
+      const { context, isFork } = yield* load(kept.cwd, home)
       // The copy gets the instructions now. MCP servers can wait for the session, which knows what to do when they clash.
       const params = threadParams(kept.cwd, context, translateServers({}, {}), 'ask', [], null, isFork)
       const copy = yield* forkConversation(yield* startServer(kept.cwd, home, []), params, id)

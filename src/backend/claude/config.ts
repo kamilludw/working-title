@@ -62,6 +62,8 @@ export const queryOptions = (input: {
   readonly context: SharedContext
   /** Folder whose `.claude/skills` links to the shared skills. */
   readonly bridge: string
+  /** Skills that Claude may only use when the user names them, and doesn't know that of. */
+  readonly askedOnly?: ReadonlyArray<string>
   readonly mcpServers: Record<string, McpServerConfig>
   readonly permission: Permission
   readonly grants: ReadonlyArray<Grant>
@@ -90,6 +92,9 @@ export const queryOptions = (input: {
     settingsDelivery: 'initialize',
     settings: {
       autoMemoryDirectory: input.context.memoryDir,
+      ...(input.askedOnly?.length && {
+        skillOverrides: Object.fromEntries(input.askedOnly.map((name) => [name, 'user-invocable-only' as const])),
+      }),
       pluginConfigs: { 'cc-plugin-agents-md@builtin': { options: { instructionFiles: 'claude-md-and-agents-md' } } },
       // Claude checks both the link and what it points to. A second slash marks an absolute path.
       permissions: {
