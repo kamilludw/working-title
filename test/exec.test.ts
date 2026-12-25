@@ -27,6 +27,8 @@ describe('Exec', () => {
       assert.include((yield* Effect.flip(sh('sleep 9', { timeout: 200 }))).message, 'took too long')
       assert.isBelow(Date.now() - started, 3_000)
       assert.include((yield* Effect.flip(sh('kill -9 $$'))).message, 'SIGKILL')
+      const { message } = yield* Effect.flip(sh('head -c 70000000 /dev/zero; sleep 9'))
+      assert.strictEqual(message, 'sh said too much, and was stopped.')
     }).pipe(Effect.provide(Tools)),
   )
 

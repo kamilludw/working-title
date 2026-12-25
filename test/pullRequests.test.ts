@@ -35,9 +35,12 @@ describe('asking GitHub again', () => {
     assert.strictEqual(goodFor(found({ mergeability: 'checking' })), 10_000)
     assert.deepStrictEqual(
       [1, 2, 9].map((failures) => backOff(failures, null) / 60_000),
-      [2, 4, 60],
+      [2, 4, 5],
     )
-    assert.strictEqual(backOff(1, 'limited') / 60_000, 15)
+    assert.deepStrictEqual(
+      [1, 9].map((failures) => backOff(failures, 'limited') / 60_000),
+      [15, 60],
+    )
     assert.deepStrictEqual(
       [1, 9].map((failures) => backOff(failures, 'offline') / 60_000),
       [2, 2],

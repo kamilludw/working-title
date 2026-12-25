@@ -60,7 +60,10 @@ export const tryGh = Effect.fnUntraced(function* (args: ReadonlyArray<string>, o
       // The folder exists: git ran in it just before.
       message.includes('could not be started')
         ? new GitHubError({ reason: 'noGh', message: 'Install gh, GitHub’s command line tool, first.', link: null })
-        : new GitHubError({ reason: 'other', message, link: null }),
+        : message.includes('took too long')
+          ? // What a network that swallows everything looks like.
+            new GitHubError({ reason: 'offline', message: 'GitHub took too long to answer.', link: null })
+          : new GitHubError({ reason: 'other', message, link: null }),
     ),
   )
 })

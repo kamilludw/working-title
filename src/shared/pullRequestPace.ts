@@ -16,5 +16,6 @@ export const goodFor = (answer: PullRequestAnswer | null) => {
 export const backOff = (failures: number, reason: GitHubError['reason'] | null) => {
   // Nothing reaches GitHub then, so there is nothing to spare it, and the network may be back any moment.
   if (reason === 'offline') return 2 * MINUTE
-  return Math.min((reason === 'limited' ? 15 : 2) * MINUTE * 2 ** (failures - 1), 60 * MINUTE)
+  const [first, longest] = reason === 'limited' ? [15, 60] : [2, 5]
+  return Math.min(first * 2 ** (failures - 1), longest) * MINUTE
 }

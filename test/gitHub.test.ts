@@ -7,7 +7,7 @@ import { Effect, Layer } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
 import { describe as describeCommits, repoIn, titleFrom } from '../src/backend/github/branch.ts'
 import { endOfFailure } from '../src/backend/github/failedLog.ts'
-import { problemOf } from '../src/backend/github/gh.ts'
+import { problemOf, tryGh } from '../src/backend/github/gh.ts'
 import { makeGitHub } from '../src/backend/github/handlers.ts'
 import { type RawCheck, toChecks } from '../src/backend/github/queries.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -508,6 +508,17 @@ describe('without GitHub', () => {
         assert.strictEqual(yield* reason(folder), 'noRepo')
       }),
     ),
+  )
+
+  it.live('knows that a gh that gets no answer can’t reach GitHub', () =>
+    Effect.gen(function* () {
+      const reasonOf = (script: string) => {
+        writeFileSync(join(gh.dir, 'gh'), `#!/bin/sh\n${script}\n`)
+        return Effect.map(Effect.flip(tryGh([], { cwd: folder, timeout: 1_000 })), ({ reason }) => reason)
+      }
+      assert.strictEqual(yield* reasonOf('sleep 30'), 'offline')
+      assert.strictEqual(yield* reasonOf('kill -9 $$'), 'other')
+    }).pipe(run),
   )
 
   it.live('says when gh is missing', () =>

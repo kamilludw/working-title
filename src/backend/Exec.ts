@@ -57,9 +57,9 @@ export class Exec extends Context.Service<
             // Without pipes when the system is out of them, which is an error below.
             const child: ChildProcess = spawn(program, args, { cwd, env: { ...env, ...extra }, detached: true })
             const output = { stdout: '', stderr: '' }
-            let stopped = false
-            const stop = async () => {
-              stopped = true
+            let stopped: string | null = null
+            const stop = async (why: string) => {
+              stopped = why
               // A daemon it left behind may hold on to these.
               child.stdout?.destroy()
               child.stderr?.destroy()
@@ -74,13 +74,13 @@ export class Exec extends Context.Service<
               signalGroup(pid, 'SIGKILL')
               await isGoneWithin(1_000)
             }
-            const cancel = afterAwake(timeout, stop)
+            const cancel = afterAwake(timeout, () => stop('took too long'))
             const fail = (why: string) => {
               cancel()
               resume(new Rejected({ message: `${command} ${why}` }))
             }
             const end = (code: number | null, signal: NodeJS.Signals | null) => {
-              if (stopped) return fail('took too long or said too much, and was stopped.')
+              if (stopped) return fail(`${stopped}, and was stopped.`)
               if (code === null) return fail(`was ended by ${signal}.`)
               cancel()
               resume(Effect.succeed({ code, ...output }))
@@ -89,7 +89,7 @@ export class Exec extends Context.Service<
               child[name]?.setEncoding('utf8').on('data', (text: string) => {
                 output[name] += text
                 onOutput?.(text)
-                if (output[name].length > MAX_OUTPUT && !stopped) stop()
+                if (output[name].length > MAX_OUTPUT && !stopped) stop('said too much')
               })
             child.on('error', (error: NodeJS.ErrnoException) =>
               fail(
@@ -125,7 +125,7 @@ export class Exec extends Context.Service<
             child.stdin?.end(input ?? '')
             return Effect.promise(() => {
               cancel()
-              return stop()
+              return stop('was not wanted any more')
             })
           })
         }),
