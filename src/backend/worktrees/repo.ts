@@ -400,7 +400,14 @@ const notedBase = Effect.fnUntraced(function* (cwd: string, branch: string | nul
 
 /** What a branch is meant for: the one it started from, as `addWorktree` or gh notes it, or else the default one. */
 export const baseOf = Effect.fnUntraced(function* (cwd: string, branch: string | null) {
-  return (yield* notedBase(cwd, branch)) ?? (yield* defaultBranch(cwd))
+  const noted = yield* notedBase(cwd, branch)
+  if (noted === null) return yield* defaultBranch(cwd)
+  const here = onServer(noted)
+  const [own, parent] = [`${LOCAL}${branch}`, `${LOCAL}${here}`]
+  if (!(yield* exists(cwd, own)) || !(yield* exists(cwd, parent))) return noted
+  // Commits of the parent that aren't pushed can have come along, and aren't the branch's own.
+  const [toHere, toServer] = yield* Effect.all([distance(cwd, parent, own), distance(cwd, `${REMOTE}${noted}`, own)])
+  return toHere.ahead < toServer.ahead ? here : noted
 })
 
 /** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */

@@ -182,6 +182,8 @@ describe('worktrees', () => {
         const ahead = yield* from('child-3', 'parent')
         assert.strictEqual(git(ahead.worktree.path, 'rev-parse', 'HEAD'), git(parent, 'rev-parse', 'HEAD'))
         assert.deepStrictEqual([ahead.worktree.base, mergeBase('child-3')], ['parent', 'parent'])
+        commit(ahead.worktree.path, { 'own.txt': '' })
+        assert.strictEqual(yield* Repo.baseOf(shop, 'child-3'), 'parent')
         // One that exists starts where it is.
         const existing = yield* from('local', 'origin/parent')
         assert.deepStrictEqual([existing.worktree.base, mergeBase('local')], ['origin/main', ''])
