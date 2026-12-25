@@ -178,6 +178,16 @@ test('go on with a ticket where it was begun, or on a new branch', async ({ hear
   await expect(where).toHaveText('ORCH-7-till')
 })
 
+test('say when a ticket is in the project folder itself', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('checkout', '-qb', 'ORCH-5')
+  await expect(box(hearthside)).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await dialog(hearthside).getByLabel('Tickets').fill('ORCH-5')
+  const lines = dialog(hearthside).getByRole('list', { name: 'Branches' }).getByRole('listitem')
+  await expect(lines).toHaveText(['ORCH-5· project folder'])
+})
+
 test('choose what the agents of tickets may do, and full access each time', async ({ hearthside }) => {
   const { page } = hearthside
   const permission = dialog(hearthside).getByLabel('Permissions')

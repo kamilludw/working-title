@@ -61,6 +61,8 @@ const ticketsIn = (text: string) =>
 /** The branch that a line gets: the one that its ticket has, or `own`, a new one. */
 const TicketBranch = (props: {
   readonly place: TicketPlace | null
+  /** The project's folder. */
+  readonly main: string
   readonly own: string
   readonly isApart: boolean
   /** One that works there. */
@@ -69,8 +71,9 @@ const TicketBranch = (props: {
   readonly onApart: () => void
   readonly onOpen: (id: ThreadId) => void
 }) => {
-  const { chat, isApart, own, place } = props
+  const { chat, isApart, main, own, place } = props
   if (!place) return <span className="truncate">{own}</span>
+  const kind = place.path === null ? 'branch' : place.path === main ? 'project folder' : 'worktree'
   return (
     <>
       {isApart || !chat ? (
@@ -86,7 +89,7 @@ const TicketBranch = (props: {
           {place.branch}
         </button>
       )}
-      {!isApart && <span className="shrink-0">· {place.path === null ? 'branch' : 'worktree'}</span>}
+      {!isApart && <span className="shrink-0">· {kind}</span>}
       {place.branch !== own && (
         <button
           type="button"
@@ -277,6 +280,7 @@ export const StartTickets = (props: {
                 <li key={line} className="flex gap-2">
                   <TicketBranch
                     place={place}
+                    main={project.path}
                     own={`${branchOf(ticket)}${ticket.issue !== null && ticket.words === '' ? '-…' : ''}`}
                     isApart={apart.has(line)}
                     chat={threads.find(
