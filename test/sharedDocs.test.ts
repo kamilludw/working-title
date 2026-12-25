@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -193,7 +194,7 @@ describe('shared docs', () => {
       write(`${oldName}/milk.md`, 'milk')
       git('-C', 'store', 'worktree', 'repair', tree)
       assert.strictEqual(yield* findMemory(tree), memory)
-      assert.deepStrictEqual(readdirSync(memory).sort(), ['milk.md', 'tea.md'])
+      assert.deepStrictEqual(readdirSync(memory).sort(), ['kept.txt', 'milk.md', 'tea.md'])
       const [kept = ''] = readdirSync(join(dir, '.agents/memory')).filter((name) => name.endsWith('.old'))
       assert.strictEqual(read(`.agents/memory/${kept}/tea.md`), 'tea')
       assert.strictEqual(read(`.agents/memory/${kept}/kept.txt`), 'not a note')
@@ -204,7 +205,7 @@ describe('shared docs', () => {
       renameSync(store, shop)
       yield* moveMemory(store, shop)
       assert.strictEqual(yield* findMemory(shop), memory)
-      assert.deepStrictEqual(readdirSync(memory), ['milk.md'])
+      assert.deepStrictEqual(readdirSync(memory).sort(), ['kept.txt', 'milk.md'])
       // Somebody threw it away.
       rmSync(memory, { recursive: true })
       assert.strictEqual(yield* findMemory(shop), memory)
@@ -221,6 +222,56 @@ describe('shared docs', () => {
       const memory = yield* findMemory(third)
       rmSync(memory, { recursive: true })
       assert.strictEqual(yield* findMemory(first), memory)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('come along whatever they are and wherever they lie, the newer one of each', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const [shop, store] = ['shop', 'store'].map((name) => `.agents/memory/${memoryKey(join(dir, name))}`)
+      const old = (path: string, text: string) => {
+        write(path, text)
+        utimesSync(join(dir, path), 1_000, 1_000)
+      }
+      old(`${shop}/topics/deploy.md`, 'old')
+      old(`${shop}/MEMORY.md`, '- [Deploy](topics/deploy.md)\n- [Ports](topics/ports.md)\n')
+      old(`${shop}/topics/ports.md`, 'ports')
+      write(`${shop}/prices.bin`, '')
+      writeFileSync(join(dir, `${shop}/prices.bin`), Buffer.from([0xff, 0, 0xfe]))
+      write(`${shop}/clash/a.md`, 'a')
+      write(`${shop}/clash2`, 'a')
+      write(`${shop}/tea.md.1000.old`, 'older')
+      write(`${shop}/.tea.md.half`, 'being written')
+      write('dot/style.md', 'style')
+      for (const [name, to] of [
+        ['style.md', '../../../dot/style.md'],
+        ['dot', '../../../dot'],
+        ['gone.md', 'nowhere.md'],
+      ] as const)
+        symlinkSync(to, join(dir, `${shop}/${name}`))
+      write(`${store}/topics/deploy.md`, 'new')
+      write(`${store}/MEMORY.md`, '- [Deploy](topics/deploy.md) — better\n')
+      write(`${store}/clash`, 'b')
+      write(`${store}/clash2/b.md`, 'b')
+      yield* moveMemory(join(dir, 'shop'), join(dir, 'store'))
+      const files = () => (readdirSync(join(dir, store ?? ''), { recursive: true }) as Array<string>).sort()
+      const all = files()
+      assert.deepStrictEqual(all, [
+        ...['MEMORY.md', 'clash', 'clash2', 'clash2/b.md', 'dot', 'dot/style.md', 'gone.md', 'prices.bin', 'style.md'],
+        ...['topics', 'topics/deploy.md', 'topics/ports.md'],
+      ])
+      assert.strictEqual(read(`${store}/topics/deploy.md`), 'new')
+      assert.strictEqual(
+        read(`${store}/MEMORY.md`),
+        '- [Deploy](topics/deploy.md) — better\n- [Ports](topics/ports.md)\n',
+      )
+      assert.deepStrictEqual([...readFileSync(join(dir, `${store}/prices.bin`))], [0xff, 0, 0xfe])
+      assert.strictEqual(readlinkSync(join(dir, `${store}/style.md`)), '../../../dot/style.md')
+      assert.strictEqual(read(`${store}/style.md`), 'style')
+      // Back again: nothing is lost, and nothing kept twice.
+      yield* moveMemory(join(dir, 'store'), join(dir, 'shop'))
+      assert.strictEqual(yield* findMemory(join(dir, 'shop')), join(dir, store ?? ''))
+      assert.deepStrictEqual(files(), all)
     }).pipe(Effect.scoped),
   )
 

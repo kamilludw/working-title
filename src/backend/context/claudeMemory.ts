@@ -1,7 +1,19 @@
 import { constants } from 'node:fs'
-import { copyFile, readdir, readFile, realpath, rename, stat, symlink, utimes } from 'node:fs/promises'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rename,
+  stat,
+  symlink,
+  utimes,
+} from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { findMemory, memoryDirOf, repoRoot } from '../SharedContext.ts'
@@ -50,31 +62,52 @@ export const bringNotes = (from: string, to: string) =>
     await addLines(to, await readIndex(from), names)
   }).pipe(saving.withPermit)
 
+/** By their paths. Not what an older file was kept as, nor what is hidden, such as a file that is being written. */
+const filesIn = async (dir: string) =>
+  ((await readdir(dir, { withFileTypes: true, recursive: true }).catch(missing)) ?? [])
+    .filter((entry) => !entry.isDirectory() && !entry.name.endsWith('.old'))
+    .map(({ name, parentPath }) => relative(dir, join(parentPath, name)))
+    .filter((path) => !/(^|\/)\./.test(path))
+
 const readDated = async (path: string) => {
-  const text = await readFile(path, 'utf8').catch(missing)
-  return text === null || text.trim() === '' ? null : { text, at: (await stat(path)).mtime }
+  const info = await stat(path).catch(missing)
+  if (!info?.isFile()) return null
+  const text = await readFile(path).catch(missing)
+  return text === null || text.toString().trim() === '' ? null : { text, at: info.mtime }
 }
 /** Copies a file unless the one that is there is newer. An older one is kept under a name that isn't a note's. */
 const bringNewer = async (from: string, to: string) => {
+  const link = (await lstat(to).catch(missing)) === null ? await readlink(from).catch(() => null) : null
+  if (link !== null) {
+    await mkdir(dirname(to), { recursive: true })
+    return await symlink(link, to)
+  }
+  // Has no room for a file, which stays in the old folder.
+  if ((await stat(to).catch(missing))?.isDirectory()) return
   const [theirs, ours] = await Promise.all([readDated(from), readDated(to)])
-  if (theirs === null || theirs.text === ours?.text || (ours && ours.at >= theirs.at)) return
+  if (theirs === null || ours?.text.equals(theirs.text) || (ours && ours.at >= theirs.at)) return
   if (ours) await copyFile(to, `${to}.${ours.at.getTime()}.old`)
   await replaceFile(to, theirs.text)
   // Or else a copy would seem newer than a note that was changed since.
   await utimes(to, theirs.at, theirs.at)
 }
 
+/** The other way round: a file where this one has a folder. */
+const unlessInTheWay = (error: NodeJS.ErrnoException) => {
+  if (error.code !== 'ENOTDIR' && error.code !== 'EEXIST') throw error
+}
+
 /** Joins two memories of one project: it may have been at `to` before. */
 const joinMemory = async (from: string, to: string) => {
   const indexes = await Promise.all([from, to].map(readIndex))
-  for (const name of [INDEX, ...(await notesIn(from))]) await bringNewer(join(from, name), join(to, name))
+  for (const name of await filesIn(from)) await bringNewer(join(from, name), join(to, name)).catch(unlessInTheWay)
   // Both may have notes that the newer index doesn't know.
   for (const index of indexes) {
     const known = await readIndex(to)
     await addLines(
       to,
       index,
-      (await notesIn(to)).filter((name) => !known.includes(`](${name})`)),
+      (await filesIn(to)).filter((name) => !known.includes(`](${name})`)),
     )
   }
 }

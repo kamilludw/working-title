@@ -21,7 +21,7 @@ export const attempt = <A>(what: string, run: () => Promise<A>) =>
   })
 
 /** Whole or not at all: an agent may read it at any moment. A link stays a link. */
-export const replaceFile = async (path: string, text: string) => {
+export const replaceFile = async (path: string, text: string | Uint8Array) => {
   await mkdir(dirname(path), { recursive: true })
   const target = await realpath(path).catch(() => path)
   const next = join(dirname(target), `.${basename(target)}.${randomUUID()}`)
