@@ -199,10 +199,10 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-turns/.tes
   })
 }
 
-for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-steer/.test(name)))
+for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-steer\.jsonl$/.test(name)))
   it.live(`${file}: a message in the middle of a command, which goes on`, () =>
     Effect.gen(function* () {
-      const events = yield* steerScenario(yield* openSession(OPTIONS, replay(file).launcher, null, []))
+      const events = yield* steerScenario(yield* openSession(OPTIONS, replay(file).launcher, null, []), 'run long')
       assert.deepStrictEqual(summary(events), [
         'TurnStarted',
         'Command running',
@@ -212,6 +212,18 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-steer/.tes
         ...said('Reply to run long'),
         'TurnEnded ok',
       ])
+    }).pipe(Effect.scoped, soon),
+  )
+
+for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-steer-subagent/.test(name)))
+  it.live(`${file}: a message in the middle of a subagent, which goes on and reports`, () =>
+    Effect.gen(function* () {
+      const session = yield* openSession(OPTIONS, replay(file).launcher, null, [])
+      const events = yield* steerScenario(session, 'delegate and wait')
+      const subagent = summary(events).filter((line) => line.startsWith('Subagent') && line !== 'Subagent running')
+      assert.deepStrictEqual(subagent, ['Subagent completed Reply to subagent wait'])
+      assert.include(summary(events), `Steered ${STEERED}`)
+      assert.strictEqual(summary(events).at(-1), 'TurnEnded ok')
     }).pipe(Effect.scoped, soon),
   )
 

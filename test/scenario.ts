@@ -60,10 +60,10 @@ export const claudeScenario = Effect.fnUntraced(function* (session: Session) {
 
 export const STEERED = QueuedId.make('22222222-2222-4222-8222-222222222222')
 
-/** Gives Claude a message while it runs a command that takes long. */
-export const steerScenario = Effect.fnUntraced(function* (session: Session) {
+/** Gives Claude a message while a command takes long, its own or a subagent's. */
+export const steerScenario = Effect.fnUntraced(function* (session: Session, text: 'run long' | 'delegate and wait') {
   // Gives the command time to start.
   const steer = Effect.delay(Effect.orDie(session.steer(STEERED, 'also this', [])), '3 seconds')
   const respond: Session['respond'] = (id, answer) => Effect.andThen(session.respond(id, answer), steer)
-  return yield* runTurn({ ...session, respond }, 'run long', 'accept')
+  return yield* runTurn({ ...session, respond }, text, 'accept')
 })

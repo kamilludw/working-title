@@ -58,6 +58,7 @@ const textBlock = decode(Struct({ type: Schema.Literal('text'), text: Str }))
 const leftRunning = decode(Struct({ stdout: Str, backgroundTaskId: Str }))
 const agentInput = decode(Struct({ description: Str, prompt: Str }))
 const agentResult = decode(Struct({ content: Schema.Array(Schema.Unknown) }))
+const launched = decode(Struct({ status: Schema.Literal('async_launched') }))
 const imageBlock = decode(
   Struct({ type: Schema.Literal('image'), source: Struct({ type: Schema.Literal('base64'), data: Str }) }),
 )
@@ -394,6 +395,11 @@ export const makeConversation = (
       const tool = part.type === 'tool_result' ? tools.get(part.tool_use_id) : undefined
       // For background work this only says that it was started.
       if (part.type !== 'tool_result' || !tool || reporting.has(part.tool_use_id)) return []
+      // Also a subagent that Claude waited for, until a message moved it to the background.
+      if (launched(message.tool_use_result)) {
+        reporting.add(part.tool_use_id)
+        return []
+      }
       const call = quiet.get(part.tool_use_id)
       if (call?.name === FIND_TOOL && !part.is_error) return []
       if (call && !part.is_error && plan.read(call.name, call.input, message.tool_use_result)) {

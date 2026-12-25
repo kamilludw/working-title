@@ -56,6 +56,20 @@ const SCRIPTS: Record<string, ReadonlyArray<ReadonlyArray<Block>>> = {
     [use('agent', 'Agent', { description: 'Helper', prompt: 'subagent work', subagent_type: 'general-purpose' })],
   ],
   'subagent work': [[run('run-3')]],
+  'delegate and wait': [
+    [
+      use('waited', 'Agent', {
+        description: 'Helper',
+        prompt: 'subagent wait',
+        subagent_type: 'general-purpose',
+        run_in_background: false,
+      }),
+    ],
+  ],
+  'subagent wait': [
+    [use('nap', 'Bash', { command: 'sleep 6; touch late', description: 'Wait' })],
+    [use('look', 'Read', { file_path: join(cwd, 'late') })],
+  ],
 }
 
 interface Message {
@@ -201,8 +215,11 @@ const record = Effect.fnUntraced(function* <A>(
 const program = Effect.gen(function* () {
   const { events, id } = yield* record('turns', null, claudeScenario)
   const resumed = yield* record('resume', id, (session) => runTurn(session, 'more', 'decline'))
-  const steered = yield* record('steer', null, steerScenario)
-  console.log(JSON.stringify({ ...events, resumed: resumed.events, steered: steered.events }, null, 1))
+  const steered = yield* record('steer', null, (session) => steerScenario(session, 'run long'))
+  const joined = yield* record('steer-subagent', null, (session) => steerScenario(session, 'delegate and wait'))
+  console.log(
+    JSON.stringify({ ...events, resumed: resumed.events, steered: steered.events, joined: joined.events }, null, 1),
+  )
 })
 await Effect.runPromise(
   program.pipe(
