@@ -77,7 +77,7 @@ export const AgentPicker = ({
   const account = accounts.find(({ id }) => id === thread.account)
   const results = useAtomValue(catalogsAtom(projectId))
   const result = results.get(thread.account)
-  const now = result && AsyncResult.isSuccess(result) ? resolve(result.value, settings) : null
+  const now = result && AsyncResult.isSuccess(result) ? resolve(result.value, settings, provider) : null
   const shown = now?.shown ?? settings
   const id = shown.model
   // From the first change on, everything shown is what is asked for.
@@ -100,7 +100,10 @@ export const AgentPicker = ({
   const pick = (next: Account, model: Model) => {
     const catalog = results.get(next.id)
     if (!catalog || !AsyncResult.isSuccess(catalog)) return
-    onChange(next, withModel(next.id === thread.account ? shown : resolve(catalog.value, UNSET).shown, model))
+    onChange(
+      next,
+      withModel(next.id === thread.account ? shown : resolve(catalog.value, UNSET, next.provider).shown, model),
+    )
   }
 
   const { efforts = [], speeds = [], ultracode = false } = now?.model ?? {}

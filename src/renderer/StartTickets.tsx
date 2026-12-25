@@ -97,7 +97,8 @@ export const StartTickets = (props: {
   const settings = chosen?.settings ?? { ...(latest?.settings ?? UNSET), speed: null, ultracode: null }
   const permission = allowed ?? (latest && latest.permission !== 'full' ? latest.permission : 'ask')
   const catalog = account && catalogs.get(account.id)
-  const now = catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, settings) : null
+  const now =
+    account && catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, settings, account.provider) : null
 
   const tickets = ticketsIn(lines)
   const branchOf = (ticket: Ticket) => (inGit ? branchFor(pattern, ticket) : '')

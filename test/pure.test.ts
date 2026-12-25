@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { bare } from '../src/backend/codex/command.ts'
 import { introFor, threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
 import { withoutDirectives } from '../src/backend/codex/directives.ts'
+import { turnSettings } from '../src/backend/codex/models.ts'
 import { translateNotification } from '../src/backend/codex/translate.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { legible } from '../src/backend/legible.ts'
@@ -370,7 +371,7 @@ describe('settings', () => {
   const none = { ...base, id: 'none', efforts: [], defaultEffort: null, speeds: [], ultracode: false }
   const catalog: Catalog = { models: [model, none], defaults: { ...UNSET, model: 'big', effort: 'max' } }
   const shown = (settings: Partial<Settings>, defaults: Partial<Settings> = {}) =>
-    resolve({ ...catalog, defaults: { ...catalog.defaults, ...defaults } }, { ...UNSET, ...settings }).shown
+    resolve({ ...catalog, defaults: { ...catalog.defaults, ...defaults } }, { ...UNSET, ...settings }, 'claude').shown
 
   it('show what the agent will use when the user chose nothing', () => {
     expect(shown({})).toEqual({ model: 'big', effort: 'max', speed: 'standard', ultracode: false })
@@ -392,7 +393,7 @@ describe('settings', () => {
   })
   it('tell what the chat chose and the agent no longer offers', () => {
     const gone = (settings: Partial<Settings>, models = catalog.models, defaults = catalog.defaults) =>
-      resolve({ models, defaults }, { ...UNSET, ...settings }).gone
+      resolve({ models, defaults }, { ...UNSET, ...settings }, 'claude').gone
     expect(gone({ model: 'big', effort: 'max' })).toEqual({ model: false, effort: false })
     expect(gone({ model: 'big', effort: 'xhigh' })).toEqual({ model: false, effort: true })
     expect(gone({ model: 'retired', effort: 'max' })).toEqual({ model: true, effort: false })
@@ -405,6 +406,16 @@ describe('settings', () => {
   it('leave Ultracode out for a model without it, whatever the agent is set to', () => {
     expect(shown({ model: 'none' }, { ultracode: true })).toMatchObject({ ultracode: false })
     expect(shown({ model: 'unknown' }, { ultracode: true })).toMatchObject({ ultracode: true })
+  })
+  it('show Ultracode from the user’s own config only while Codex isn’t sent an effort, which wins from it', () => {
+    const own = { ...catalog, defaults: { ...UNSET, model: 'big', effort: 'low', ultracode: true } }
+    const carried = { ...UNSET, model: 'big', effort: 'max' }
+    expect(turnSettings(carried)).toEqual({ model: 'big', effort: 'max' })
+    expect(resolve(own, carried, 'codex').shown).toMatchObject({ effort: 'max', ultracode: false })
+    expect(resolve(own, { ...carried, effort: null }, 'codex').shown.ultracode).toBe(true)
+    expect(resolve(own, { ...carried, ultracode: true }, 'codex').shown.ultracode).toBe(true)
+    // Claude has both beside each other.
+    expect(resolve(own, carried, 'claude').shown).toMatchObject({ effort: 'max', ultracode: true })
   })
   it('survive a change of model as far as the new one allows', () => {
     const all = { model: 'big', effort: 'max', speed: 'fast', ultracode: true }

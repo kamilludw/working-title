@@ -101,7 +101,10 @@ export const NearLimit = ({ thread }: { readonly thread: Thread }) => {
   const usage = useAtomValue(usageAtom(thread.account))
   const catalog = useAtomValue(catalogsAtom(thread.projectId)).get(thread.account)
   if (!AsyncResult.isSuccess(usage)) return null
-  const model = catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, thread.settings).model : undefined
+  const model =
+    catalog && AsyncResult.isSuccess(catalog)
+      ? resolve(catalog.value, thread.settings, thread.provider).model
+      : undefined
   const near = limitNear(usage.value, model?.name ?? null, Date.now())
   if (!near) return null
   const left = Math.max(0, Math.round(100 - near.percent))

@@ -73,7 +73,8 @@ const Side = (props: {
   const section = useRef<HTMLElement>(null)
   useAnswering(threadId, transcript !== null, section)
   const agent = PROVIDER_NAMES[provider]
-  const model = catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, thread.settings).model?.name : null
+  const model =
+    catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, thread.settings, provider).model?.name : null
   const items = transcript?.items ?? []
   const last = items.findLastIndex(({ content }) => content._tag === 'AgentMessage' || content._tag === 'Proposal')
   const said = items[last]?.content

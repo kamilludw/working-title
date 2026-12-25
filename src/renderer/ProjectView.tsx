@@ -68,11 +68,11 @@ export const ProjectView = (props: {
   }, [isGone])
 
   /** The model a new thread would get when the user has never picked one. */
-  const modelOf = (id: Account['id']) => {
+  const modelOf = ({ id, provider }: Account) => {
     const result = catalogs.get(id)
     if (!result || AsyncResult.isInitial(result)) return 'Loading…'
     if (AsyncResult.isFailure(result)) return Cause.prettyErrors(result.cause)[0]?.message ?? 'Not available'
-    const { model, shown } = resolve(result.value, UNSET)
+    const { model, shown } = resolve(result.value, UNSET, provider)
     return model?.name ?? shown.model ?? ''
   }
   const isRepo = head?._tag === 'Branch' || head?._tag === 'Detached'
@@ -135,7 +135,7 @@ export const ProjectView = (props: {
                         <ProviderIcon provider={account.provider} />
                       </span>
                       <span className="shrink-0">{accountLabel(account, accounts)}</span>
-                      <span className="min-w-0 flex-1 truncate text-muted">{modelOf(account.id)}</span>
+                      <span className="min-w-0 flex-1 truncate text-muted">{modelOf(account)}</span>
                       <span className="shrink-0 text-muted">
                         {count(threads.filter((thread) => thread.account === account.id).length, 'chat')}
                       </span>
