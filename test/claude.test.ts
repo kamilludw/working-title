@@ -592,6 +592,7 @@ describe('Claude set-up', () => {
       systemPrompt: { preset: 'claude_code', append: 'Be brief.' },
       settings: {
         autoMemoryDirectory: '/m',
+        showThinkingSummaries: true,
         permissions: { allow: ['Read(//home/.agents/skills/**)', 'Read(//b/**)'] },
       },
     })

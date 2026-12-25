@@ -104,6 +104,8 @@ export const queryOptions = (input: {
     settingsDelivery: 'initialize',
     settings: {
       autoMemoryDirectory: input.context.memoryDir,
+      // Otherwise Claude's thinking arrives as empty blocks.
+      showThinkingSummaries: true,
       ...(input.askedOnly?.length && {
         skillOverrides: Object.fromEntries(input.askedOnly.map((name) => [name, 'user-invocable-only' as const])),
       }),
