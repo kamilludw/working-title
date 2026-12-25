@@ -12,7 +12,7 @@ const INDEX = 'MEMORY.md'
 const INSTRUCTIONS = '~/.agents/AGENTS.md'
 /** The project's own: the hash of each file by its path from the chat's folder, as JSON. No memory has such a name. */
 const PROJECT = 'project instructions'
-/** The same as it was when the conversation began. */
+/** The same as it was when the agent's process started. */
 const PROJECT_AT_FIRST = 'project instructions at first'
 
 /**
@@ -32,6 +32,12 @@ export const afterStartingOver = (seen: Seen | null, readsFiles: boolean): Seen 
     [INSTRUCTIONS]: FIRST_ONES,
   }
 }
+
+/** For a new process of the agent: it reads the files as they are `now`, also when it goes on with a conversation. */
+export const asFilesAtFirst = (seen: Seen, now: Seen): Seen => ({
+  ...seen,
+  ...(now[PROJECT] !== undefined && { [PROJECT_AT_FIRST]: now[PROJECT] }),
+})
 
 const linesOf = (text: string) => text.split('\n').filter((line) => line.trim() !== '')
 

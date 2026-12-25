@@ -81,7 +81,7 @@ import { findRoot, forgetCheckpoints, previewRestore, restoreCheckpoint, saveChe
 import { missedBefore } from './handOver.ts'
 import { Images } from './Images.ts'
 import { legible } from './legible.ts'
-import { afterStartingOver, Memory } from './Memory.ts'
+import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
 import { answeredItem, askedIn, refusedItem } from './questions.ts'
 import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
@@ -1221,12 +1221,13 @@ export class Threads extends Context.Service<
           const cwd = yield* folderOf({ projectId: row.projectId, threadId: row.id })
           const isStrange = yield* Effect.provideService(seemsStrange(cwd, thread.session?.isStrange), Exec, exec)
           // Before the agent can read it: what changes in between is then told next time, rather than never.
-          const { news, seen } = yield* memory.check(
+          const { news, seen: now } = yield* memory.check(
             cwd,
             isNew ? null : row.sharedSeen,
             thread.transcript.items[0]?.at ?? null,
             isStrange,
           )
+          const former = thread.session?.api
           const session = yield* connect(thread, isStrange).pipe(
             Effect.catchTag('ProviderError', (error) => {
               if (!error.isLost) return Effect.fail(error)
@@ -1237,6 +1238,12 @@ export class Threads extends Context.Service<
               )
             }),
           )
+          const isFresh = session !== former
+          const seen = isFresh ? asFilesAtFirst(now, now) : now
+          // At once, as the agent may start over during this very turn.
+          if (isFresh && row.sharedSeen !== null)
+            yield* saveRow(thread, { sharedSeen: asFilesAtFirst(row.sharedSeen, now) })
+          const seenBefore = thread.row.sharedSeen
           // Stopped for another message, it still goes: the agent has to know what came before that one.
           const isCalledOff = () => thread.stopRequested && thread.steering === 0
           if (isCalledOff()) return yield* endTurn(thread, null)
@@ -1305,7 +1312,7 @@ export class Threads extends Context.Service<
           yield* session.sendTurn(text, settings, before, files, thread.row.planning)
           if (message) yield* putItem(thread, { ...message, status: 'completed' })
           // The agent may have started over meanwhile, and forgotten what came before this.
-          if (thread.row.sharedSeen === row.sharedSeen) yield* saveRow(thread, { sharedSeen: seen })
+          if (thread.row.sharedSeen === seenBefore) yield* saveRow(thread, { sharedSeen: seen })
           if (thread.stopRequested) yield* session.interrupt
           // From here on Stop goes straight to the session, even if `TurnStarted` is still on its way.
           else if (stateOf(thread.row.id)._tag === 'Starting') yield* refreshRunning(thread)

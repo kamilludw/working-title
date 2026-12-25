@@ -23,7 +23,7 @@ import { Drivers, type ProviderDriver, ProviderError, type ProviderEvent } from 
 import { Exec } from '../src/backend/Exec.ts'
 import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Memory } from '../src/backend/Memory.ts'
+import { Memory, type Seen } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { scratchHandlers } from '../src/backend/scratch.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -78,7 +78,13 @@ const setup = Effect.gen(function* () {
   /** The same for what each message was checked against. */
   const checked: Array<boolean> = []
   /** When the only file of the shared memory last changed. */
-  const memory = { changed: 0, began: null as number | null, stuck: false, moved: [] as Array<ReadonlyArray<string>> }
+  const memory = {
+    changed: 0,
+    began: null as number | null,
+    seen: null as Seen | null,
+    stuck: false,
+    moved: [] as Array<ReadonlyArray<string>>,
+  }
   /** What the provider calls the conversation, and how long it takes to close. */
   /** Whether the agent takes messages while it works. */
   const steering = { works: false }
@@ -188,8 +194,14 @@ const setup = Effect.gen(function* () {
                 Effect.sync(() => {
                   checked.push(isStrange)
                   memory.began = began
+                  memory.seen = seen
                   const news = seen?.a === memory.changed ? null : `news ${memory.changed}`
-                  return { seen: { a: memory.changed }, news }
+                  const first = seen?.['project instructions at first'] ?? `${memory.changed}`
+                  const project = {
+                    'project instructions': `${memory.changed}`,
+                    'project instructions at first': first,
+                  }
+                  return { seen: { a: memory.changed, ...project }, news }
                 }),
               move: (...paths) =>
                 Effect.suspend(() => {
@@ -1274,6 +1286,26 @@ describe('Threads', () => {
         calls.filter((call) => call.startsWith('turn')),
         ['turn a', 'turn news 0 b', 'turn c'],
       )
+    }),
+  )
+
+  it.live('takes the project’s files as they were when the agent’s process started for what it goes back to', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, memory, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* chat({ emit, ...rest }, first.threads, id, 'a')
+      yield* first.quit
+      memory.changed = 1
+      const { threads } = yield* launch
+      yield* chat({ emit, ...rest }, threads, id, 'b')
+      memory.changed = 2
+      yield* chat({ emit, ...rest }, threads, id, 'c')
+      yield* emit({ _tag: 'StartedOver', readsMemory: false })
+      yield* emit({ _tag: 'Notice', text: 'shorter' })
+      yield* chat({ emit, ...rest }, threads, id, 'd')
+      assert.strictEqual(memory.seen?.['project instructions'], '1')
     }),
   )
 

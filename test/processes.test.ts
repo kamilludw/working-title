@@ -27,7 +27,7 @@ import { Drivers } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
-import { afterStartingOver, Memory, type Seen } from '../src/backend/Memory.ts'
+import { afterStartingOver, asFilesAtFirst, Memory, type Seen } from '../src/backend/Memory.ts'
 import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
 import { ConversationId } from '../src/shared/rpc/bringIn.ts'
 import { soon } from './soon.ts'
@@ -486,6 +486,14 @@ describe('Memory', () => {
       assert.notInclude((yield* check(afterStartingOver(third.seen, true))).news ?? '', 'project')
       write('AGENTS.md', 'one')
       assert.notInclude((yield* check(afterStartingOver((yield* check(third.seen)).seen, false))).news ?? '', 'project')
+
+      // A new process of Codex reads them anew, and that is what it goes back to.
+      write('AGENTS.md', 'three')
+      const resumed = yield* check(began)
+      write('AGENTS.md', 'one')
+      const back = yield* check(asFilesAtFirst(resumed.seen, resumed.seen))
+      assert.include(back.news, 'AGENTS.md')
+      assert.include((yield* check(afterStartingOver(back.seen, false))).news, `- ${app}/AGENTS.md\n</project`)
 
       // Nor does the folder count: a project may move.
       renameSync(app, join(dir, 'moved'))
