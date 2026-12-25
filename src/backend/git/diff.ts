@@ -73,6 +73,7 @@ const copiesFor = (
   }
 }
 
+/** One effect for each diff, as one file that can't be reached says nothing about the others. */
 const readSides = Effect.fnUntraced(function* (root: string, diffs: ReadonlyArray<DiffOf>) {
   /** Which of git's copies to compare. The first one that exists counts. */
   const copies = diffs.map(({ comparison, from, path }) => copiesFor(comparison, from ?? path, path))
@@ -93,14 +94,14 @@ const readSides = Effect.fnUntraced(function* (root: string, diffs: ReadonlyArra
         }
       })
       .find((side) => side !== null) ?? null
-  return yield* Effect.forEach(diffs, ({ comparison, path }, index) => {
+  return diffs.map(({ comparison, path }, index) => {
     const [old, now] = copies[index] ?? [[], []]
     const after = endsInFiles(comparison) ? fileSide(root, path) : Effect.succeed(copyOf(now))
     return Effect.map(after, (after): Read => ({ before: copyOf(old), after }))
   })
 })
 const readBoth = (root: string, of: DiffOf) =>
-  Effect.map(readSides(root, [of]), ([sides]) => sides ?? { before: null, after: null })
+  Effect.flatMap(readSides(root, [of]), ([sides]) => sides ?? Effect.succeed({ before: null, after: null }))
 
 const toDiff = Effect.fnUntraced(function* ({ after, before }: Read) {
   if (Math.max(before?.size ?? 0, after?.size ?? 0) > MAX_FILE_SIZE) return { _tag: 'TooLarge' } satisfies Diff
@@ -139,7 +140,10 @@ export const makeDiffReader = (root: string, of: DiffOf) => {
 const sha1 = (...parts: ReadonlyArray<string | Buffer>) =>
   parts.reduce((hash, part) => hash.update(part), createHash('sha1')).digest('hex')
 
-/** Reads what stands for each of some diffs: the same for the same two sides, whatever they are a comparison of. */
+/**
+ * Reads what stands for each of some diffs: the same for the same two sides, whatever they are a comparison of. Null
+ * when a side can't be read.
+ */
 export const makeVersionsReader = (root: string, diffs: ReadonlyArray<DiffOf>) => {
   /** Files are only read when something was written to them. */
   const known = new Map<string, { readonly version: string; readonly id: string }>()
@@ -155,11 +159,15 @@ export const makeVersionsReader = (root: string, diffs: ReadonlyArray<DiffOf>) =
   })
   return Effect.gen(function* () {
     const all = yield* readSides(root, diffs)
-    return yield* Effect.forEach(diffs, (diff, index) => {
-      const { after = null, before = null } = all[index] ?? {}
-      return Effect.map(after === null ? Effect.succeed('') : idOf(diff, after), (now) =>
-        sha1(`${before?.version ?? ''} ${now}`).slice(0, 16),
-      )
-    })
+    return yield* Effect.forEach(diffs, (diff, index) =>
+      (all[index] ?? Effect.succeed({ before: null, after: null })).pipe(
+        Effect.flatMap(({ after, before }) =>
+          Effect.map(after === null ? Effect.succeed('') : idOf(diff, after), (now) =>
+            sha1(`${before?.version ?? ''} ${now}`).slice(0, 16),
+          ),
+        ),
+        Effect.catchTag('Rejected', () => Effect.succeed(null)),
+      ),
+    )
   })
 }

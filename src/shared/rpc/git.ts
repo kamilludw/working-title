@@ -199,10 +199,10 @@ export const GitRpc = RpcGroup.make(
     error: Rejected,
     stream: true,
   }),
-  /** One text for each diff, which stays the same for as long as the diff does. Emits again whenever one changes. */
+  /** One text for each diff, the same for as long as the diff is, or null when it can't be read. Emits when one changes. */
   Rpc.make('WatchVersions', {
     payload: { place: Place, diffs: Schema.Array(DiffOf) },
-    success: Schema.Array(Schema.String),
+    success: Schema.Array(Schema.NullOr(Schema.String)),
     error: Rejected,
     stream: true,
   }),

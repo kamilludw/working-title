@@ -61,7 +61,14 @@ const versionsAtom = Atom.family((key: string) => {
               Effect.succeed(client('WatchVersions', { place: placeOf(projectId, threadId), diffs })),
             ),
           ),
-        ).pipe(Stream.map((versions) => Object.fromEntries(versions.map((version, index) => [keys[index], version])))),
+        ).pipe(
+          Stream.map(
+            (versions): Readonly<Record<string, string>> =>
+              Object.fromEntries(
+                versions.flatMap((version, index) => (version === null ? [] : [[keys[index], version]])),
+              ),
+          ),
+        ),
   )
 })
 

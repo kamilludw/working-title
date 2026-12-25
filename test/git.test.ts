@@ -579,6 +579,13 @@ describe('git actions', () => {
       assert.deepStrictEqual(staged, first)
       git('commit', '-qm', 'Second')
       assert.deepStrictEqual(yield* since, first)
+      // One that can't be read says nothing about the others.
+      write('locked.txt', 'x\n')
+      chmodSync(join(root, 'locked.txt'), 0o000)
+      write('a.txt', 'two\n')
+      const [open, locked] = yield* makeVersionsReader(root, [of(base, 'a.txt'), of(base, 'locked.txt')])
+      assert.strictEqual(open, changed)
+      assert.isNull(locked)
     }))
 
   test('stop a hook with all that it started', ({ root, run, write }) =>
