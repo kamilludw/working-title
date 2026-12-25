@@ -324,6 +324,30 @@ test('find files by name, by text and from what the agent says', async ({ hearth
   await expect(panel(hearthside).locator('.cm-searchMatch').first()).toHaveText('price19')
 })
 
+test('results of a search stay right while files change, and are selected', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('cart.ts', 'one\ntwo\nlet cost = 1\ncost + cost\n')
+  await openWide(hearthside)
+  await page.keyboard.press('Meta+Shift+f')
+  await page.keyboard.type('cost')
+  const results = panel(hearthside).getByRole('region', { name: 'cart.ts' }).getByRole('button')
+  await expect(results).toHaveText(['3let cost = 1', '4cost + cost'])
+  await results.first().click()
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.type('price')
+  await expect(editor(hearthside)).toContainText('let price = 1')
+  await page.keyboard.press('Meta+z')
+  await page.keyboard.press('Meta+ArrowUp')
+  await page.keyboard.type('new\nnew\n')
+  // Not saved yet, so the list can't know.
+  await results.last().click()
+  await expect(panel(hearthside).locator('.cm-activeLine')).toHaveText('cost + cost')
+  await page.keyboard.press('Meta+s')
+  await expect(results).toHaveText(['5let cost = 1', '6cost + cost'])
+  hearthside.write('other.ts', 'cost\n')
+  await expect(panel(hearthside).getByRole('status')).toHaveText('3 in 2 files')
+})
+
 test('find and replace in the editor, with the switches of the search in files', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('src/cats.ts', 'cat Cat concat\ncat\n')

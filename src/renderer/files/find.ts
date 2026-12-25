@@ -1,10 +1,34 @@
+import type { Text } from '@codemirror/state'
 import { score } from '../fuzzy.ts'
+import type { Shown } from '../openFile.ts'
 import { nameOf } from './tabs.ts'
 
 /** `path:12` is line 12 of `path`. A column or the end of a range after it is left out, and so is a `:` without a line yet. */
 export const parseLocation = (text: string): { readonly path: string; readonly line: number | undefined } => {
   const [, path = text, line] = /^(.*?):(\d+)?(?:[:-]\d+)?:?$/.exec(text.trim()) ?? []
   return { path: path.trim(), line: line === undefined ? undefined : Number(line) }
+}
+
+/**
+ * Where the first match of a line in a list is now: in the line nearest to where it was that is the same, or else has it in
+ * it, as a long one is cut.
+ */
+export const partShown = (doc: Text, line: number, { ranges, text }: Shown) => {
+  const [from, to] = ranges[0] ?? [0, 0]
+  const lead = text.startsWith('…') ? 1 : 0
+  const wanted = text.slice(lead)
+  const isWhole = (line: string, at: number) => line.slice(0, at).trim() === '' && at + wanted.length === line.length
+  for (const isIt of [isWhole, () => true])
+    for (let far = 0; far < Math.max(line, doc.lines); far++)
+      for (const number of [line - far, line + far]) {
+        if (number < 1 || number > doc.lines) continue
+        const now = doc.line(number)
+        const at = now.text.indexOf(wanted)
+        if (at < 0 || !isIt(now.text, at)) continue
+        const start = now.from + at - lead
+        return { from: start + from, to: start + to }
+      }
+  return null
 }
 
 /**

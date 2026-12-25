@@ -8,7 +8,7 @@ import { useAppCommands } from '../commands.ts'
 import { Icon } from '../Icon.tsx'
 import { foundAtom } from '../language/state.ts'
 import { useSymbols } from '../language/useSymbols.tsx'
-import { openFile, setOpener } from '../openFile.ts'
+import { openFile, type Shown, setOpener } from '../openFile.ts'
 import { Palette } from '../Palette.tsx'
 import { openedAtom, panelAtom, terminalTallAtom } from '../ui.ts'
 import { makeFinder, parseLocation } from './find.ts'
@@ -92,7 +92,7 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
   const [quick, setQuick] = useAtom(quickOpenAtom)
   const [choosing, setChoosing] = useAtom(choosingAtom)
   const setPanel = useAtomSet(panelAtom)
-  const [showing] = useState(() => (place: Place, path: string, line?: number, column?: number) => {
+  const [showing] = useState(() => (place: Place, path: string, line?: number, at?: number | Shown) => {
     const folder = registry.get(folderAtom(place))
     const relative = relativeTo(folder, path)
     if (relative === null) return registry.set(errorAtom, `${path} is outside this chat’s folder.`)
@@ -107,7 +107,8 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
       registry.set(previewAtom(shown), false)
       registry.set(comparedAtom(shown), null)
     }
-    registry.set(goToAtom, { file, line, column })
+    const isColumn = typeof at === 'number'
+    registry.set(goToAtom, { file, line, column: isColumn ? at : undefined, shown: isColumn ? undefined : at })
     registry.set(panelAtom, 'files')
     // It would hide the file.
     registry.set(terminalTallAtom, false)

@@ -1,6 +1,6 @@
 import { undo } from '@codemirror/commands'
 import { SearchQuery } from '@codemirror/search'
-import { EditorState, type TransactionSpec } from '@codemirror/state'
+import { EditorState, Text, type TransactionSpec } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
 import { indentationOf } from '../src/renderer/editor.ts'
 import { countOf } from '../src/renderer/editorFind.ts'
@@ -14,7 +14,7 @@ import {
   saved,
   takeTheirs,
 } from '../src/renderer/files/buffer.ts'
-import { makeFinder, parseLocation } from '../src/renderer/files/find.ts'
+import { makeFinder, parseLocation, partShown } from '../src/renderer/files/find.ts'
 import { candidates, fileIn, relativeTo, shorten } from '../src/renderer/files/links.ts'
 import {
   allOpen,
@@ -29,6 +29,7 @@ import {
   switchHalf,
   type Tabs,
 } from '../src/renderer/files/tabs.ts'
+import { matchIn } from '../src/shared/edits.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
 
 const v = (text: string) => FileVersion.make(text)
@@ -91,6 +92,32 @@ describe('unsaved text', () => {
 
   it('keeps odd line endings', () => {
     assert.strictEqual(bufferOf('a', { text: 'a\r\nb\nc\rd', version: v('1') }).doc.toString(), 'a\r\nb\nc\rd')
+  })
+})
+
+describe('a result of a search', () => {
+  /** What is selected, with its line, after a click on a result that was once in that line. */
+  const found = (text: string, line: number, shown: Parameters<typeof partShown>[2]) => {
+    const doc = Text.of(text.split('\n'))
+    const part = partShown(doc, line, shown)
+    return part && `${doc.lineAt(part.from).number} ${doc.sliceString(part.from, part.to)}`
+  }
+  const cost = matchIn('a', 2, '  sum(cost)', [[6, 10]])
+
+  it('is found where it is now', () => {
+    assert.strictEqual(found('a\n  sum(cost)\nb', 2, cost), '2 cost')
+    assert.strictEqual(found('new\nnew\na\n\tsum(cost)\nb', 2, cost), '4 cost')
+    assert.strictEqual(found('sum(cost)', 9, cost), '1 cost')
+    // The nearest, but before all one that is the same.
+    assert.strictEqual(found('sum(cost)\nx\nsum(cost) + 1\nx\nx\nsum(cost)', 4, cost), '6 cost')
+    assert.strictEqual(found('a\nb\nsum(cost) + 1', 2, cost), '3 cost')
+    assert.isNull(found('a\nb', 2, cost))
+  })
+
+  it('can be far into a long line', () => {
+    const long = `  ${'x'.repeat(1_000)}cost${'y'.repeat(1_000)}`
+    const shown = matchIn('a', 1, long, [[1_002, 1_006]])
+    assert.strictEqual(found(`\n${long}`, 1, shown), '2 cost')
   })
 })
 

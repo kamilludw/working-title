@@ -24,6 +24,7 @@ import { parseMatch, search } from '../src/backend/files/search.ts'
 import { Watcher } from '../src/backend/files/Watcher.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
+import { Watch } from '../src/backend/Watch.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
 import { soon } from './soon.ts'
 
@@ -308,17 +309,25 @@ describe('watching', () => {
         return seen
       })
       // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
-      const { WatchFile, WatchFolder } = handlers as any
+      const { WatchFile, WatchFolder, WatchSearch } = handlers as any
       const file = yield* collect(WatchFile(at('src/a.ts')) as Stream.Stream<{ _tag: string; text?: string }>)
       const folder = yield* collect(WatchFolder(at('src')) as Stream.Stream<ReadonlyArray<{ name: string }>>)
-      const seen = (files: number, folders: number) =>
-        Effect.sleep(20).pipe(Effect.repeat({ until: () => file.length >= files && folder.length >= folders }), soon)
+      const search = yield* collect(
+        WatchSearch({ ...at(''), query: 'two', options: plain }) as Stream.Stream<{ matches: ReadonlyArray<object> }>,
+      )
+      const seen = (files: number, folders: number, searches = 1) =>
+        Effect.sleep(20).pipe(
+          Effect.repeat({
+            until: () => file.length >= files && folder.length >= folders && search.length >= searches,
+          }),
+          soon,
+        )
       yield* seen(1, 1)
       write('src/a.ts', 'two')
       write('other/b.ts', '')
-      yield* seen(2, 1)
+      yield* seen(2, 1, 2)
       rmSync(join(root, 'src'), { recursive: true })
-      yield* seen(3, 2)
+      yield* seen(3, 2, 3)
       // As a build does.
       write('src/new.ts', '')
       yield* seen(3, 3)
@@ -330,9 +339,14 @@ describe('watching', () => {
         folder.map((entries) => entries.map(({ name }) => name)),
         [['a.ts'], [], ['new.ts']],
       )
+      assert.deepStrictEqual(
+        search.map(({ matches }) => matches.length),
+        [0, 1, 0],
+      )
     }).pipe(
       Effect.scoped,
       Effect.provide(Watcher.layer),
+      Effect.provide(Watch.layer),
       Effect.provide(tools),
       Effect.provideService(Threads, { folderOf: () => Effect.succeed(root) } as unknown as Threads['Service']),
       Effect.provideService(Desktop, { trash: () => Effect.void, reveal: () => Effect.void, open: () => Effect.void }),

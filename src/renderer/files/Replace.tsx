@@ -6,7 +6,7 @@ import { replacementFor } from '../../shared/replace.ts'
 import type { Replaceable } from '../../shared/rpc/files.ts'
 import { messageOf } from '../call.ts'
 import { Icon, IconButton } from '../Icon.tsx'
-import { openFile } from '../openFile.ts'
+import { openFile, type Shown } from '../openFile.ts'
 import {
   type Outcome,
   outcomeAtom,
@@ -25,6 +25,11 @@ const inFiles = (count: number, files: number, capped = false) =>
 
 /** Longer ones are cut: this is only to see what will happen. */
 const shortened = (text: string) => (text.length > 200 ? `${text.slice(0, 200)}…` : text)
+
+const shownIn = ({ after, before, old }: Replaceable): Shown => ({
+  text: before + old + after,
+  ranges: [[before.length, before.length + old.length]],
+})
 
 /** By what is around each match, so that it stays the same when an unsaved text changes elsewhere. */
 const keysOf = ({ matches, path }: PlannedFile) => {
@@ -187,7 +192,7 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
                       replacement={replacementFor(match, replacement, regex)}
                       included={!leftOut.has(key)}
                       onInclude={(included) => include([key], included)}
-                      onOpen={() => openFile(place, path, match.line)}
+                      onOpen={() => openFile(place, path, match.line, shownIn(match))}
                     />
                   )
                 })}

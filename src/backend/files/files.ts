@@ -13,8 +13,10 @@ import {
 } from '../../shared/rpc/files.ts'
 import { Desktop } from '../Desktop.ts'
 import type { Exec } from '../Exec.ts'
+import { unhurried } from '../git/handlers.ts'
 import type { LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
+import { Watch } from '../Watch.ts'
 import { contentOf, encode, tooLarge, versionOf } from './content.ts'
 import { listFiles, listFolder } from './list.ts'
 import { toChange, toRead, toWrite } from './paths.ts'
@@ -126,6 +128,7 @@ export const filesHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const desktop = yield* Desktop
   const watcher = yield* Watcher
+  const watch = yield* Watch
   const context = yield* Effect.context<Exec | LoginEnv>()
 
   /** `read` now, and again after a change for which `matters` holds. Only tells what is different from before. */
@@ -200,8 +203,15 @@ export const filesHandlers = Effect.gen(function* () {
         Effect.map((files) => files.join('\0')),
         Effect.provideContext(context),
       ),
-    SearchFiles: ({ options, place, query }) =>
-      inFolder(place, (root) => search(root, query, options)).pipe(Effect.provideContext(context)),
+    WatchSearch: ({ options, place, query }) =>
+      inFolder(place, (root) => {
+        const read = unhurried(search(root, query, options))
+        return Effect.succeed(Stream.mapEffect(watch.changes(root), () => read))
+      }).pipe(
+        Stream.unwrap,
+        Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+        Stream.provideContext(context),
+      ),
     FindReplaceable: ({ options, place, query }) =>
       inFolder(place, (root) => findReplaceable(root, query, options)).pipe(Effect.provideContext(context)),
     FindInText: ({ options, query, text }) => findInText(text, query, options),

@@ -11,6 +11,7 @@ import { Watcher } from '../src/backend/files/Watcher.ts'
 import { readVersion } from '../src/backend/git/versions.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
+import { Watch } from '../src/backend/Watch.ts'
 import { headingsIn } from '../src/renderer/files/headings.ts'
 import { arrange, isNumeric, nextOrder, readTable } from '../src/renderer/files/table.ts'
 import { ProjectId } from '../src/shared/domain.ts'
@@ -123,6 +124,7 @@ it.live('opens only documents in other apps, wherever a link leads', () =>
       for (const path of ['run.command', 'link.pdf', '../a.pdf', 'gone.pdf'])
         assert.isTrue(Exit.isFailure(yield* open(path)), path)
     }).pipe(
+      Effect.provide(Watch.layer),
       Effect.provideService(Watcher, { changes: () => Effect.succeed(Stream.empty) } as unknown as Watcher['Service']),
       Effect.provideService(Threads, { folderOf: () => Effect.succeed(root) } as unknown as Threads['Service']),
       Effect.provideService(Desktop, {

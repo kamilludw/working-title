@@ -6,7 +6,9 @@ import type { FileKind, SearchOptions } from '../../shared/rpc/files.ts'
 import type { VersionOf } from '../../shared/rpc/versions.ts'
 import { askForFocus } from '../areas.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
+import type { Shown } from '../openFile.ts'
 import { saved } from '../ui.ts'
+import { whileVisible } from '../visible.ts'
 import { baseOf, type Disk, isUnsaved, restored } from './buffer.ts'
 import { NO_TABS, nameOf, type Side, type Tabs, within } from './tabs.ts'
 
@@ -129,6 +131,8 @@ interface GoTo {
   readonly file: string
   readonly line: number | undefined
   readonly column: number | undefined
+  /** The line as it was in a list, to find it where it is now. */
+  readonly shown?: Shown | undefined
 }
 /** Where to go in a file, once that is shown. */
 export const goToAtom = Atom.writable<(GoTo & { readonly mayFocus: () => boolean }) | null, GoTo | null>(
@@ -177,15 +181,13 @@ export const queryAtom = Atom.make('').pipe(Atom.keepAlive)
 export const optionsAtom = saved<SearchOptions>('search-options', { matchCase: false, wholeWord: false, regex: false })
 /** Set to move the focus to the search box, which may have to be shown first. */
 export const searchWantedAtom = Atom.make(false).pipe(Atom.keepAlive)
-/** Searches again when the user changes something, and stops the search before it. */
+/** Searches again when the user or a file changes something, and stops the search before it. */
 export const searchAtom = Atom.family((place: Place) =>
   Backend.runtime.atom((get) => {
     get(folderAtom(place))
     const payload = { place, query: get(queryAtom), options: get(optionsAtom) }
-    return Effect.delay(
-      Backend.use((client) => client('SearchFiles', payload)),
-      '150 millis',
-    )
+    const search = Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchSearch', payload))))
+    return Stream.unwrap(Effect.delay(Effect.succeed(whileVisible(search)), '150 millis'))
   }),
 )
 

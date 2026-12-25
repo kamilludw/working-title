@@ -38,6 +38,7 @@ import { stepChange, toggleChange, withCommitted } from './changeMarks.ts'
 import { EditBar } from './EditBar.tsx'
 import { begin, editHere, end, type Here } from './editHere.ts'
 import { LinkBase } from './FileLink.tsx'
+import { partShown } from './find.ts'
 import { ActiveHalf, useHalfCommands } from './half.ts'
 import { headingsIn, isMarkdown } from './headings.ts'
 import {
@@ -132,7 +133,11 @@ const CodeEditor = (props: {
     if (goTo.line !== undefined) {
       const { from, to } = view.state.doc.line(Math.max(1, Math.min(goTo.line, view.state.doc.lines)))
       const at = Math.min(from + (goTo.column ?? 1) - 1, to)
-      view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
+      const part = (goTo.shown && partShown(view.state.doc, goTo.line, goTo.shown)) ?? { from: at, to: at }
+      view.dispatch({
+        selection: { anchor: part.from, head: part.to },
+        effects: EditorView.scrollIntoView(part.from, { y: 'center' }),
+      })
     }
     if (goTo.mayFocus()) view.focus()
   }, [file, isActive, own, goTo, setGoTo])

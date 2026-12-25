@@ -103,6 +103,16 @@ export const countOf = (matches: ReadonlyArray<SearchMatch>, capped = false) => 
   return `${matches.length.toLocaleString('en')}${capped ? '+' : ''} in ${files} ${files === 1 ? 'file' : 'files'}`
 }
 
+/** By their text, so that the one with the focus stays the same when lines are added above it. */
+const numbered = (matches: ReadonlyArray<SearchMatch>) => {
+  const seen = new Map<string, number>()
+  return matches.map((match) => {
+    const nth = seen.get(match.text) ?? 0
+    seen.set(match.text, nth + 1)
+    return { match, key: `${nth} ${match.text}` }
+  })
+}
+
 /** Lines of files, by file. A click opens one. */
 export const MatchList = ({
   matches,
@@ -119,13 +129,13 @@ export const MatchList = ({
           <span className="truncate font-semibold">{nameOf(path)}</span>
           <span className="min-w-8 shrink-[99] truncate text-muted">{parentOf(path)}</span>
         </h3>
-        {matches.map((match) => (
+        {numbered(matches).map(({ key, match }) => (
           <button
-            key={match.line}
+            key={key}
             type="button"
             data-result
             className="flex h-6 w-full items-center gap-2 px-3 text-left font-mono hover:bg-panel focus-visible:bg-line focus-visible:outline-none"
-            onClick={() => openFile(place, path, match.line)}
+            onClick={() => openFile(place, path, match.line, match)}
           >
             <span className="w-8 shrink-0 text-right text-muted">{match.line}</span>
             <span className="truncate whitespace-pre">
@@ -150,7 +160,7 @@ export const SearchResults = ({ place }: { readonly place: Place }) => {
   const found = AsyncResult.isSuccess(result) ? result.value : null
   const matches = found?.matches ?? []
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto pb-2 text-xs" aria-busy={result.waiting}>
+    <div className="min-h-0 flex-1 overflow-y-auto pb-2 text-xs">
       <p role="status" className="px-3 py-1 text-muted">
         {found === null ? 'Searching…' : matches.length === 0 ? 'Nothing found.' : countOf(matches, found.capped)}
       </p>
