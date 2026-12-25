@@ -8,6 +8,7 @@ import {
   Clock,
   Context,
   Deferred,
+  type Duration,
   Effect,
   Exit,
   Fiber,
@@ -324,6 +325,11 @@ const forWindow = <Row extends Partial<ThreadRow>>({
   }),
 })
 
+/** How long a message may wait for the copy of the files. Only tests have more of it, as they run on a busy Mac. */
+export const UndoPatience = Context.Reference<Duration.Input>('hearthside/backend/UndoPatience', {
+  defaultValue: () => '10 seconds',
+})
+
 export class Threads extends Context.Service<
   Threads,
   {
@@ -512,6 +518,7 @@ export class Threads extends Context.Service<
       const accounts = yield* Accounts
       const memory = yield* Memory
       const exec = yield* Exec
+      const undoPatience = yield* UndoPatience
       const images = yield* Images
       const ports = yield* Ports
       const tools = yield* AppTools
@@ -1433,7 +1440,7 @@ export class Threads extends Context.Service<
         saveCheckpoint(cwd, thread.row.id, message).pipe(
           Effect.provideService(Exec, exec),
           Effect.timeoutOrElse({
-            duration: '10 seconds',
+            duration: undoPatience,
             orElse: () => new Rejected({ message: 'saving the files took too long' }),
           }),
           Effect.catchCause((cause) => {

@@ -17,7 +17,7 @@ import { type RawPullRequest, toPullRequest } from '../src/backend/github/querie
 import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
-import { Threads } from '../src/backend/Threads.ts'
+import { Threads, UndoPatience } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
 import { Ports } from '../src/backend/worktrees/Ports.ts'
@@ -376,6 +376,8 @@ const setup = Effect.gen(function* () {
         Announcements.layer(main).pipe(
           Layer.provide(FollowUps.layer),
           Layer.provideMerge(Threads.layer),
+          // Without the copy only what the agent says tells what changed, and the pretend one doesn't say what it writes.
+          Layer.provide(Layer.succeed(UndoPatience, '1 day')),
           Layer.provideMerge(Preferences.layer),
           Layer.provide(pretending(dir)),
           Layer.provideMerge(Exec.layer),
