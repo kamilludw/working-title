@@ -1060,7 +1060,8 @@ const RepositoryView = ({
   const [picked, setPicked] = useAtom(shownCommitAtom(place))
   const shown = picked && scope === (picked.isStash ? 'uncommitted' : 'history') ? picked : null
   const isSquashing = useAtomValue(squashingAtom(place)) !== null && scope === 'history' && !shown && !stopped
-  const [only] = groups
+  /** The files that are listed. The first of two groups when some are staged. */
+  const reviewed = scope !== 'history' && !shown && conflicts.length === 0 ? groups[0] : undefined
   const wanted = useAtomValue(shownConflictAtom(place))
   const conflict =
     scope === 'uncommitted' && stopped && wanted !== null && conflicts.includes(wanted)
@@ -1091,6 +1092,9 @@ const RepositoryView = ({
         <BranchMenu place={place} repository={repository} />
         {upstream && <DistanceText distance={upstream} />}
         <div className="ml-auto flex shrink-0">
+          {reviewed && scope !== 'turn' && (
+            <SecondOpinion place={place} base={scope === 'branch' ? (base?.from ?? null) : null} />
+          )}
           {sync.map(({ action, disabled, icon, title }) => (
             <IconButton
               key={title}
@@ -1127,12 +1131,9 @@ const RepositoryView = ({
           </>
         )}
         {scope === 'history' && !shown && <SquashButton place={place} repository={repository} />}
-        {only && scope !== 'history' && !shown && conflicts.length === 0 && (
+        {reviewed && groups.length === 1 && (
           <span className="ml-auto flex items-center gap-2">
-            {groups.length === 1 && <Summary place={place} group={only} />}
-            {scope !== 'turn' && (
-              <SecondOpinion place={place} base={scope === 'branch' ? (base?.from ?? null) : null} />
-            )}
+            <Summary place={place} group={reviewed} />
           </span>
         )}
       </div>

@@ -628,3 +628,19 @@ test('a comment is as wide below the buttons of a change as elsewhere', async ({
   const widths = () => comments.evaluateAll((all) => new Set(all.map((it) => it.getBoundingClientRect().width)).size)
   await expect.poll(widths).toBe(1)
 })
+
+test('the review button takes no row of its own', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 760))
+  prepare(hearthside)
+  hearthside.git('add', 'src/cart.ts')
+  // A long name makes the sidebar wide, and the panel narrow.
+  const title = 'Prices of the basket with every discount code'
+  await hearthside.send(`/rename ${title}`)
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(panel.getByRole('button', { name: 'Review with Codex' })).toBeVisible()
+  const bar = panel.getByRole('toolbar', { name: 'Show' }).locator('..')
+  expect((await bar.boundingBox())?.height).toBeLessThan(40)
+})
