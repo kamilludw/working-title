@@ -84,7 +84,7 @@ const Id = { terminalId: TerminalId }
 export const TerminalRpc = RpcGroup.make(
   /** Those of every place, oldest first. */
   Rpc.make('WatchTerminals', { success: Schema.Array(Terminal), stream: true }),
-  /** A shell, or a command. One that is running already is not started again. */
+  /** A shell, or a command. One that is running already is not started again, except tests. */
   Rpc.make('OpenTerminal', {
     payload: { place: Place, command: Schema.NullOr(Command), ...Size },
     success: TerminalId,

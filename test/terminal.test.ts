@@ -551,6 +551,36 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
     }),
   )
 
+  live('start tests that still run again, once the old ones are gone', () =>
+    Effect.gen(function* () {
+      const { api, list, open, root } = yield* setup({
+        'package.json': '{"devDependencies":{"vitest":"5"}}',
+        'a.test.ts': '',
+        // Says so when another one is still there.
+        'node_modules/.bin/vitest':
+          '#!/bin/sh\ntrap "" HUP\nkill -0 $(cat pid) 2>/dev/null && echo both >> log\necho $$ > pid\nwhile :; do sleep 0.1; done\n',
+      })
+      const run = (path: string) =>
+        api.OpenTerminal({ place: PLACE, command: { kind: 'test', path, tests: { _tag: 'All', names: [] } }, ...SIZE })
+      const pid = () => existsSync(join(root, 'pid')) && Number(readFileSync(join(root, 'pid'), 'utf8'))
+      const first = yield* run('a.test.ts')
+      const shell = yield* open()
+      const before = yield* until(pid)
+      const second = yield* run('a.test.ts')
+      assert.notStrictEqual(second, first)
+      yield* until(() => pid() !== before && pid())
+      assert.isFalse(existsSync(join(root, 'log')))
+      yield* until(() => list()[0]?.id === second)
+      assert.deepStrictEqual(
+        list().map(({ id }) => id),
+        [second, shell],
+      )
+      rmSync(join(root, 'a.test.ts'))
+      assert.include((yield* Effect.flip(run('a.test.ts'))).message, 'not there any more')
+      assert.deepStrictEqual(list()[0]?.state, { _tag: 'Running' })
+    }),
+  )
+
   live('find the files that output means, but none outside', () =>
     Effect.gen(function* () {
       const { api, open, root, type } = yield* setup({ 'apps/web/src/page.tsx': '' })

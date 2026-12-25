@@ -272,12 +272,16 @@ export const terminalHandlers = Effect.gen(function* () {
         (command.kind === 'test'
           ? here.find((one) => one.command?.kind === 'test' && one.state._tag !== 'Running')
           : undefined)
-      if (earlier?.state._tag === 'Running') return earlier.id
+      const isRunning = earlier?.state._tag === 'Running'
+      if (isRunning && command.kind !== 'test') return earlier.id
       if (command.kind !== 'test' && !(yield* hasCommand(root, command)))
         return yield* new Rejected({ message: `${command.name} is no longer in this project.` })
       const line = yield* command.kind === 'test' ? testLine(root, command) : commandLine(root, command)
       if (!(yield* isInstalled(line.file, (yield* login).PATH ?? '')))
         return yield* new Rejected({ message: `${basename(line.file)} is not installed.` })
+      // Tests are asked for again because the code is new. Two runs at once could want the same port or files.
+      const old = isRunning ? open.get(earlier.id) : undefined
+      if (old) yield* endTerminal(old.process.pid)
       const terminal = yield* start({ place, command }, line, size)
       yield* SubscriptionRef.update(list, (all) =>
         // In the tab of the earlier run, if that is still there.
