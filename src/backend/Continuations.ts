@@ -1,10 +1,7 @@
 import { Clock, Effect, Layer, Option, Schedule as Repeat, Stream } from 'effect'
 import { isActive, type QueuedId } from '../shared/domain.ts'
-import { makeSteady } from './steady.ts'
+import { LATE, makeSteady } from './steady.ts'
 import { Threads } from './Threads.ts'
-
-/** Later than this, the user has moved on, and an agent that starts by itself would be a surprise. */
-const LATE = 12 * 3_600_000
 
 /** Sends the messages that wait for a moment rather than for a turn, for as long as the app runs. */
 export const Continuations = Layer.effectDiscard(

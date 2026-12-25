@@ -15,16 +15,13 @@ import { SqlClient } from 'effect/sql'
 import { isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp, SET_BY_AGENT } from '../shared/followUp.ts'
 import { Rejected } from '../shared/rejected.ts'
-import { makeSteady } from './steady.ts'
+import { LATE, makeSteady } from './steady.ts'
 import { Threads } from './Threads.ts'
 
 /** `byAgent`: the text is an agent's, which the user agreed to. */
 const Row = Schema.Struct({ ...FollowUp.fields, byAgent: Schema.BooleanFromBit })
 const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
 const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-
-/** Later than this its moment has passed, and an agent that starts by itself would be a surprise. */
-const LATE = 12 * 3_600_000
 
 /** A form has no seconds. */
 const isSameMinute = (a: number, b: number) => Math.floor(a / 60_000) === Math.floor(b / 60_000)

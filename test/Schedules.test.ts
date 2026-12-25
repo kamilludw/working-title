@@ -223,6 +223,28 @@ describe('Schedules', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('don’t count the wait after a sleep as being late', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      yield* TestClock.setTime(at('2026-12-23T20:00'))
+      const mac = yield* sleepingMac
+      yield* Effect.gen(function* () {
+        const { id: projectId } = yield* (yield* Threads).addProject(dir)
+        const when = { _tag: 'Once', at: '2026-12-23T21:00' } as const
+        const account = AccountId.make('codex')
+        const look = { projectId, name: 'Look', message: 'look', account, permission: 'ask', on: true } as const
+        yield* (yield* Schedules).save({ id: null, ...look, when })
+        // Until half a minute before it is 12 hours late.
+        yield* mac.sleep(13 * 3_600_000 - 30_000)
+        yield* TestClock.adjust('2 minutes')
+        yield* untilCount(1)
+      }).pipe(Effect.provide(layerOn(dir).pipe(Layer.provide(mac.layer))), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('go by the time zone the Mac is in, but once a day', () =>
     Effect.gen(function* () {
       const dir = yield* Effect.acquireRelease(

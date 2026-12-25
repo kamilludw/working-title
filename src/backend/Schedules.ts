@@ -17,7 +17,7 @@ import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import { nextRun, Schedule, ScheduleId, When } from '../shared/schedule.ts'
 import { dayOf } from '../shared/usage.ts'
-import { makeSteady } from './steady.ts'
+import { LATE, makeSteady } from './steady.ts'
 import { Threads } from './Threads.ts'
 import { refreshTimeZone } from './timeZone.ts'
 
@@ -30,9 +30,6 @@ const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
 const encode = Schema.encodeEffect(Row)
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-
-/** One that was missed for longer, say over a holiday, is skipped: its moment has passed. */
-const LATE = 12 * 3_600_000
 
 export type NewSchedule = Omit<Schedule, 'id' | 'since'> & { readonly id: ScheduleId | null }
 

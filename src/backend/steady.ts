@@ -3,6 +3,12 @@ const GAP = 45_000
 const AWAKE = 60_000
 
 /**
+ * Later than 12 hours its moment has passed, and an agent that starts by itself would be a surprise. The two minutes
+ * are for the wait after a sleep, which mustn't be what makes it late.
+ */
+export const LATE = 12 * 3_600_000 + 2 * 60_000
+
+/**
  * Tells at each look whether the Mac is there to stay. It wakes for seconds in the night, which is too short for an
  * agent: what starts then is cut off, and its moment is spent. The start of the app counts as steady.
  */

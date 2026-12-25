@@ -276,6 +276,31 @@ describe('FollowUps', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('don’t count the wait after a sleep as being late, nor does “Continue at …”', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const now = Date.now()
+      yield* TestClock.setTime(now)
+      const mac = yield* sleepingMac
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id, projectId } = yield* chat(dir)
+        const { id: limited } = yield* threads.createThread(projectId)
+        yield* threads.sendTurn(limited, 'limit 3600')
+        yield* until(limited, 'Failed')
+        yield* threads.continueAfterLimit(limited)
+        const [next] = (yield* threads.findThread(limited)).queue
+        if (next?.at === undefined) return assert.fail('nothing goes on')
+        yield* followUps.save({ threadId: id, text: 'and now?', at: next.at })
+        // Until half a minute before they are 12 hours late.
+        yield* mac.sleep(next.at - now + 12 * 3_600_000 - 30_000)
+        yield* pass('2 minutes')
+        assert.deepStrictEqual(yield* said(id), ['and now?'])
+        assert.lengthOf((yield* threads.findThread(limited)).queue, 0)
+      }).pipe(Effect.provide(layerOn(dir).pipe(Layer.provide(mac.layer))), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('leave alone what the agent has running, which another permission would stop', () =>
     Effect.gen(function* () {
       const dir = yield* folder
