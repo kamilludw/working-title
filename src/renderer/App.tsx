@@ -216,6 +216,7 @@ export const App = () => {
     if (settings !== null || openedProject) (document.activeElement as HTMLElement | null)?.blur()
     show(null)
   }
+  useEffect(() => window.bridge.onOpenOverview(showOverview), [settings, openedProject])
   const go = (direction: 'back' | 'forward') => {
     if (settings !== null) return direction === 'back' && setSettings(null)
     const { projects, threads } = AsyncResult.getOrElse(workspace, () => ({ projects: [], threads: [] }))

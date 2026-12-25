@@ -52,6 +52,8 @@ export interface RemovedWorktree {
 const bridge = {
   /** `open` runs when the user picks Settings in a menu. Returns what stops that. */
   onOpenSettings: listenTo<[]>('open-settings'),
+  /** The same for all chats, in the menu bar. */
+  onOpenOverview: listenTo<[]>('open-overview'),
   /** The same for a chat, in a notification or the menu bar. */
   onOpenThread: listenTo<[ThreadId]>('open-thread'),
   /** The same for a folder, dropped on the app or opened with it. */

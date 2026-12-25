@@ -428,3 +428,17 @@ test('the shortcut for the next chat that waits lands on what it asks', async ({
   await page.keyboard.press('Meta+Shift+a')
   await expect(questions).toBeFocused()
 })
+
+test('the menu bar says how many more chats there are, and leads to them', async ({ hearthside }) => {
+  for (let count = 1; count <= 10; count++) {
+    if (count > 1) await hearthside.newThread()
+    await hearthside.send(`approve ${count}`)
+    await expect(heading(hearthside.page, `approve ${count}`)).toBeVisible()
+    await expect.poll(() => badge(hearthside)).toBe(String(count))
+    if (count === 8) expect((await trayMenu(hearthside)).slice(8, 11)).toEqual(['approve 8', '-', 'Open'])
+  }
+  expect((await trayMenu(hearthside)).slice(8, 12)).toEqual(['approve 8', '2 more…', '-', 'Open'])
+  await hearthside.page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await trayMenu(hearthside, '2 more…')
+  await expect(heading(hearthside.page, 'Overview')).toBeVisible()
+})

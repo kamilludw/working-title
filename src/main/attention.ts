@@ -12,6 +12,7 @@ const DECISIONS = [
 /** Shows outside the window which chats work and which need the user. */
 export const makeAttention = (app: {
   readonly openThread: (id: ThreadId) => void
+  readonly showAll: () => void
   readonly answer: (answer: Answer) => void
   /** How many chats wait for an answer. */
   readonly onWaiting: (count: number) => void
@@ -82,7 +83,9 @@ export const makeAttention = (app: {
         ]
       }
       const groups = [...group('Needs you', true), ...group('Working', false)]
-      return groups.length === 0 ? [] : [...groups, { type: 'separator' }]
+      if (groups.length === 0) return []
+      const more = chats.length - listed.length
+      return [...groups, ...(more > 0 ? [{ label: `${more} more…`, click: app.showAll }] : []), { type: 'separator' }]
     },
   }
 }

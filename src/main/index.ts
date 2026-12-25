@@ -187,7 +187,10 @@ const showWindow = () => {
   })
 }
 
-const showPage = (channel: 'open-folder' | 'open-settings' | 'open-thread', ...args: ReadonlyArray<string>) => {
+const showPage = (
+  channel: 'open-folder' | 'open-overview' | 'open-settings' | 'open-thread',
+  ...args: ReadonlyArray<string>
+) => {
   showWindow()
   const page = window?.webContents
   // A page that has yet to load would miss it.
@@ -214,6 +217,7 @@ const awake = makeAwake({
 })
 const attention = makeAttention({
   openThread: (id: ThreadId) => showPage('open-thread', id),
+  showAll: () => showPage('open-overview'),
   answer: (answer) => backend?.postMessage(answer),
   onWaiting: (count) => {
     waiting = count
