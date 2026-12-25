@@ -455,6 +455,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                       title: 'Run this command?',
                       detail: line,
                       reason: 'Needs network access',
+                      says: 'Claude: Runs the tests',
                       ...by,
                       options: ['accept', 'acceptForSession', 'decline'],
                     },

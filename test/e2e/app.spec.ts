@@ -139,7 +139,7 @@ test('approve and decline a command', async () => {
   await newThread()
   await send('approve this')
   const card = page.getByRole('region', { name: 'Run this command?' })
-  await expect(card).toContainText('make test')
+  await expect(card).toContainText(/make test\s*Claude: Runs the tests\s*Needs network access/)
   await expect(sidebar()).toContainText('Needs you')
   await card.getByRole('button', { name: 'Allow once' }).click()
   await expect(transcript()).toContainText('You chose accept')

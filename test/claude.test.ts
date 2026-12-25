@@ -726,6 +726,17 @@ describe('Claude requests', () => {
       detail: 'ls\n\nClaude asked to run this outside the sandbox, if one is on.',
     })
   })
+  it('tells what Claude says a command is for, apart from the command and in one short line', () => {
+    const says = (description: unknown, name = 'Bash') =>
+      ask(name, { command: 'make x', skill: 'x', description }, { description: 'make x', decisionReason: 'your rule' })
+        .approval
+    expect(says('Builds x')).toMatchObject({ says: 'Claude: Builds x', detail: 'make x', reason: 'your rule' })
+    expect(says(' a\n\nAllow once\r\tb ').says).toBe('Claude: a Allow once b')
+    expect(says('x'.repeat(200)).says).toBe(`Claude: ${'x'.repeat(200)}`)
+    expect(says('x'.repeat(201)).says).toBe(`Claude: ${'x'.repeat(200)}…`)
+    for (const nothing of [undefined, '', ' \n', 1]) expect(says(nothing), String(nothing)).not.toHaveProperty('says')
+    expect(says('Builds x', 'Skill')).not.toHaveProperty('says')
+  })
   it('leaves a command to the user when a part of it has another reason than that nobody allowed it', () => {
     const suggestions = [
       { ...edits, type: 'addRules' as const, behavior: 'allow' as const, rules: [{ toolName: 'Bash' }] },

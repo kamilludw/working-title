@@ -489,6 +489,8 @@ export const Approval = Schema.Union([
     /** What it would change in files. */
     changes: Schema.optionalKey(Schema.Array(FileChange)),
     reason: Schema.NullOr(Schema.String),
+    /** What the agent itself says that it is for, which may be wrong. */
+    says: Schema.optionalKey(Schema.String),
     options: Schema.Array(Decision),
     /** The step that waits for it, when the transcript has that. */
     item: Schema.optionalKey(ItemId),
