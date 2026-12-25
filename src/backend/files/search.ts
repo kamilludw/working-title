@@ -1,15 +1,12 @@
 import { spawn } from 'node:child_process'
 import { Effect } from 'effect'
+import { matchIn } from '../../shared/edits.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { MAX_MATCHES } from '../../shared/replace.ts'
 import type { SearchMatch, SearchOptions, SearchResult } from '../../shared/rpc/files.ts'
 import { tryGit } from '../git/git.ts'
 import { LoginEnv } from '../LoginEnv.ts'
 import { realGit } from '../realGit.ts'
-
-const MAX_TEXT = 300
-/** How much of a long line is shown before its first match. */
-const LEAD = 40
 
 const START = '\x1b[31m'
 const END = '\x1b[m'
@@ -30,18 +27,7 @@ export const parseMatch = (output: string): SearchMatch | null => {
     if (index > 0 && rest !== undefined) ranges.push([text.length, text.length + match.length])
     text += match + (rest ?? '')
   }
-  const indent = text.length - text.trimStart().length
-  const first = ranges[0]?.[0] ?? 0
-  const from = first - indent > MAX_TEXT / 2 ? first - LEAD : Math.min(indent, first)
-  const lead = from > indent ? '…' : ''
-  const shown = lead + text.slice(from, from + MAX_TEXT)
-  const shift = (at: number) => Math.min(at - from + lead.length, shown.length)
-  return {
-    path,
-    line: Number(line),
-    text: shown,
-    ranges: ranges.map(([a, b]) => [shift(a), shift(b)] as const).filter(([a, b]) => a < b),
-  }
+  return matchIn(path, Number(line), text, ranges)
 }
 
 export const search = Effect.fn('files.search')(function* (cwd: string, query: string, options: SearchOptions) {
