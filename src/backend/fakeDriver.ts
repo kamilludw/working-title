@@ -116,7 +116,8 @@ const driver = (provider: Provider): ProviderDriver => ({
         ])
       : new ProviderError({ message: `${PROVIDER_NAMES[provider]} is not signed in. Sign in under Settings.` }),
   draft: ({ instructions, settings, text }) => {
-    if (instructions.startsWith('You name')) return Effect.succeed(/name it (.+)/.exec(text)?.[1] ?? '')
+    if (instructions.startsWith('You get the first message'))
+      return Effect.succeed(/name it (.+)/.exec(text)?.[1] ?? '')
     if (text.includes('crash')) return new ProviderError({ message: 'The fake agent crashed.' })
     if (text.includes('wait')) return Effect.never
     if (instructions.startsWith('You change a few lines'))
