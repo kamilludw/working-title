@@ -5,8 +5,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -386,6 +388,18 @@ describe('branches', () => {
       const way = { _tag: 'Tip', branch: 'main', from: base, to: theirs, files: true } as const
       assert.match(yield* refusal(goBack(way)), /overwrite notes\/mine/)
       assert.strictEqual(text('notes/mine'), 'mine\n')
+    }))
+
+  test('are not switched when a link is in place of a folder that changed there', ({ commit, git, root, run, tip }) =>
+    Effect.gen(function* () {
+      mkdirSync(join(root, 'docs'))
+      commit('Docs', { 'docs/a': 'a\n' })
+      git('branch', 'feature', tip())
+      commit('More docs', { 'docs/a': 'b\n' })
+      rmSync(join(root, 'docs'), { recursive: true })
+      symlinkSync('elsewhere', join(root, 'docs'))
+      assert.deepStrictEqual(yield* run(to('feature')), { _tag: 'Blocked', paths: ['docs'], ignored: false })
+      assert.strictEqual(readlinkSync(join(root, 'docs')), 'elsewhere')
     }))
 
   test('are not switched when a staged file has the name of a folder there, unless it is stashed', ({

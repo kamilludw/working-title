@@ -1,9 +1,8 @@
-import { join } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import { changedUnseen } from './checkpoints.ts'
+import { changedUnseen, isReplaced } from './checkpoints.ts'
 import { commitAt, git, tryGit } from './git.ts'
-import { look, standingAt } from './standing.ts'
+import { standingAt } from './standing.ts'
 
 /** What there is before the first commit. */
 export const emptyTree = (root: string) =>
@@ -93,14 +92,12 @@ const findLost = Effect.fnUntraced(function* (root: string, written: ReadonlyArr
 /** What going from the last commit to `to` would replace, of all files or of those that git ignores. */
 export const lostTo = Effect.fnUntraced(function* (root: string, to: string) {
   const here = yield* treeHere(root)
-  const differing = (filter: 'A' | 'D') =>
+  const differing = (filter: 'A' | 'a') =>
     Effect.map(git(['diff-tree', '-r', `--diff-filter=${filter}`, ...RAW, here, to], { cwd: root }), readRaw)
-  const gone = yield* differing('D')
-  // Git deletes a folder that is in place of a file, too.
-  const isFolder = yield* Effect.promise(() =>
-    Promise.all(gone.map(async ({ path }) => (await look(join(root, path)))?.isDirectory() === true)),
-  )
-  return yield* findLost(root, [...(yield* differing('A')), ...gone.filter((_, index) => isFolder[index])])
+  const known = yield* differing('a')
+  // Git also deletes a folder in place of a file that goes, and a link in place of a folder with changes.
+  const areReplaced = yield* Effect.promise(() => Promise.all(known.map(({ path }) => isReplaced(root, path))))
+  return yield* findLost(root, [...(yield* differing('A')), ...known.filter((_, index) => areReplaced[index])])
 })
 
 const MAX_NAMED = 3
