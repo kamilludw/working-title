@@ -34,9 +34,9 @@ const firstOf = async <A>(folders: ReadonlyArray<string>, find: (folder: string)
   }
   return null
 }
-const firstWith = (root: string, folders: ReadonlyArray<string>, names: ReadonlyArray<string>) =>
+const firstWith = (root: string, folders: ReadonlyArray<string>, names: ReadonlyArray<string>, is = exists) =>
   firstOf(folders, async (folder) => {
-    for (const name of names) if (await exists(join(root, folder, name))) return { folder, name }
+    for (const name of names) if (await is(join(root, folder, name))) return { folder, name }
     return null
   })
 
@@ -126,6 +126,11 @@ const packageIn = async (root: string, folder: string): Promise<Package | null> 
   }
 }
 
+const configsOf = (tool: string) =>
+  ['ts', 'js', 'mts', 'mjs', 'cjs', 'cts', 'json'].map((ending) => `${tool}.config.${ending}`)
+/** Whether a configuration of Vite is one of Vitest too. Most are for the build only. */
+const isForTests = async (path: string) => /\btest\s*:/.test((await textOf(path)) ?? '')
+
 const refuse = (message: string) => new Rejected({ message })
 
 const scriptLine = async (root: string, { path, tests }: TestRun): Promise<Line> => {
@@ -141,11 +146,8 @@ const scriptLine = async (root: string, { path, tests }: TestRun): Promise<Line>
   if (runner === null) throw refuse('No test runner found: Vitest, Jest, Playwright or node:test.')
 
   // Where its configuration is: a repo with many packages may only have the runner at the top.
-  const config = await firstWith(
-    root,
-    folders,
-    ['ts', 'js', 'mts', 'mjs', 'cjs', 'cts', 'json'].map((ending) => `${runner}.config.${ending}`),
-  )
+  const own = await firstWith(root, folders, configsOf(runner))
+  const config = own ?? (runner === 'vitest' ? await firstWith(root, folders, configsOf('vite'), isForTests) : null)
   const home =
     packages.find(({ folder, runners }) => folder === config?.folder || runners.includes(runner)) ?? packages[0]
   const cwd = join(root, config && !home ? config.folder : (home?.folder ?? ''))

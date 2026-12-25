@@ -256,6 +256,18 @@ describe('what runs a test', () => {
         'run',
         '~/packages/web/src/b.test.ts',
       ])
+      // One for the build only says nothing about tests.
+      write('apps/shop/package.json', '{}')
+      write('apps/shop/vite.config.ts', 'export default { build: {} }')
+      write('apps/shop/a.test.ts', `import { it } from 'vitest'`)
+      write('package.json', JSON.stringify({ devDependencies: { jest: '1', vitest: '1' } }))
+      const start = Effect.map(line(file('apps/shop/a.test.ts')), ([cwd]) => cwd)
+      assert.strictEqual(yield* start, '~')
+      write('apps/shop/vite.config.ts', `export default defineConfig({ test: { environment: 'jsdom' } })`)
+      assert.strictEqual(yield* start, '~/apps/shop')
+      // Vitest prefers its own, which may list the packages.
+      write('vitest.config.ts')
+      assert.strictEqual(yield* start, '~')
       write('packages/web/node_modules/.bin/playwright')
       write('packages/web/e2e/fixture.ts', `import { test } from '@playwright/test'`)
       write('packages/web/e2e/c.spec.ts', `import { test } from './fixture.ts'`)
