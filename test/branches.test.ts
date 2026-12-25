@@ -204,6 +204,12 @@ describe('branches', () => {
       yield* run(make('mine', { _tag: 'Here' }))
       assert.isFalse(yield* hasForksCode(root, 'mine'))
 
+      git('fetch', '-q', '.', 'pr-8-fix')
+      git('checkout', '-q', 'FETCH_HEAD')
+      yield* run(make('of-their-commit', { _tag: 'Here' }))
+      assert.isTrue(yield* hasForksCode(root, 'of-their-commit'))
+      yield* run(to('main'))
+
       // One that has a stranger's code already may get more of it.
       yield* Effect.promise(() => markAsFork(own))
       yield* there(to('pr-8-fix'))

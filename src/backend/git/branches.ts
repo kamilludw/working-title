@@ -299,9 +299,8 @@ const newBranch = Effect.fnUntraced(function* (
   const noted = (made: Events, isFork: boolean): Events =>
     isFork ? Stream.tap(made, (event) => (event._tag === 'Done' ? noteFork(root, branch) : Effect.void)) : made
   if (start._tag !== 'Base') {
-    const here = yield* readBranch(root)
     // It is here already, so there is nothing to refuse.
-    const isFork = here !== null && (yield* hasForksCode(root, here))
+    const isFork = yield* isStrange(root)
     const from = start._tag === 'At' ? [start.commit] : []
     return noted(yield* switchTo(root, [...args, ...from], branch, stash, isFork), isFork)
   }

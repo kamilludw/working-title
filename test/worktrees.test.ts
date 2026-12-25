@@ -156,6 +156,52 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('tells a fork’s commit that is checked out without a branch, until a server’s branch has it', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      const remote = join(dir, 'remote.git')
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      const theirs = join(dir, 'colleague')
+      git(theirs, 'switch', '-qc', 'patch')
+      commit(theirs, { 'a.txt': 'theirs\n' })
+      git(theirs, 'push', '-q', 'origin', 'HEAD:refs/pull/7/head')
+      yield* Effect.gen(function* () {
+        const isStrange = Repo.isStrange(shop)
+        // A commit of one's own, and one that the server's branch has.
+        git(shop, 'checkout', '-q', '--detach')
+        commit(shop, { 'b.txt': 'mine\n' })
+        assert.isFalse(yield* isStrange)
+        git(shop, 'fetch', '-q', 'origin', 'main')
+        git(shop, 'checkout', '-q', 'FETCH_HEAD')
+        commit(shop, { 'b.txt': 'mine too\n' })
+        assert.isFalse(yield* isStrange)
+
+        git(shop, 'fetch', '-q', 'origin', 'refs/pull/7/head')
+        git(shop, 'checkout', '-q', 'FETCH_HEAD')
+        assert.isTrue(yield* isStrange)
+        commit(shop, { 'b.txt': 'on top\n' })
+        assert.isTrue(yield* isStrange)
+        git(shop, 'commit', '-q', '--amend', '-m', 'Other words')
+        assert.isTrue(yield* isStrange)
+        git(shop, 'switch', '-q', 'main')
+        assert.isFalse(yield* isStrange)
+        // Git's log then only has its number.
+        git(shop, 'checkout', '-q', '@{-1}~1')
+        assert.isTrue(yield* isStrange)
+        git(shop, 'switch', '-qc', 'mine')
+        git(shop, 'switch', '-q', 'main')
+        git(shop, 'checkout', '-q', '--detach')
+        assert.isFalse(yield* isStrange)
+        git(shop, 'reset', '-q', '--hard', 'mine')
+        assert.isTrue(yield* isStrange)
+
+        git(remote, 'update-ref', 'refs/heads/main', 'refs/pull/7/head')
+        git(shop, 'fetch', '-q', 'origin')
+        assert.isFalse(yield* isStrange)
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('takes a folder for a stranger’s when git can’t say, unless it was known before', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools } = yield* setup

@@ -446,11 +446,37 @@ const branchIn = Effect.fnUntraced(function* (folder: string) {
   return (yield* note('rebase-merge')) ?? (yield* note('rebase-apply'))
 })
 
-/** Whether the code in a folder is a stranger's: by its mark, or by the branch there. The main checkout never has the mark. */
+/**
+ * Whether the commit that is checked out without a branch goes back to one that was fetched by itself, as with
+ * `git checkout FETCH_HEAD`, and that no server's branch has. Git's log of the folder tells.
+ */
+const isFetched = Effect.fnUntraced(function* (cwd: string) {
+  const { stdout } = yield* tryGit(['log', '--walk-reflogs', '--format=%H %gs', 'HEAD', '--'], { cwd })
+  // The newest first.
+  const moves = stdout.split('\n').filter(Boolean)
+  const fetched = moves.filter((move) => / to FETCH_HEAD\b/.test(move))
+  if (fetched.length === 0) return false
+  const last = moves.findIndex((move) => /^\w+ checkout: /.test(move))
+  // Also what was here before an amend or a rebase.
+  const here = last < 0 ? moves : moves.slice(0, last + 1)
+  const loose = (some: ReadonlyArray<string>) =>
+    Effect.map(
+      git(['rev-list', ...some.map((move) => move.slice(0, move.indexOf(' '))), '--not', '--remotes', '--'], { cwd }),
+      (list) => list.split('\n').filter(Boolean),
+    )
+  const theirs = new Set(yield* loose(fetched))
+  return theirs.size > 0 && (yield* loose(here)).some((commit) => theirs.has(commit))
+})
+
+/**
+ * Whether the code in a folder is a stranger's: by its mark, or by the branch or commit there. The main checkout never
+ * has the mark.
+ */
 export const isStrange = Effect.fnUntraced(function* (folder: string) {
   if (yield* Effect.promise(() => isFromFork(folder))) return true
   const branch = yield* branchIn(folder)
-  return branch?.startsWith(LOCAL) === true && (yield* hasForksCode(folder, branch.slice(LOCAL.length)))
+  if (!branch?.startsWith(LOCAL)) return yield* isFetched(folder)
+  return yield* hasForksCode(folder, branch.slice(LOCAL.length))
 })
 
 /**
