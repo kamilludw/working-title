@@ -306,6 +306,19 @@ describe('changes', () => {
       assert.strictEqual((yield* read('branch', '--all')).base?.from, 'main')
     }))
 
+  test('stages those of many files that are still there', ({ git, run, write, refusal }) =>
+    Effect.gen(function* () {
+      write('a.txt', 'changed\n')
+      write('new.txt', 'new\n')
+      // One that the agent made and removed again since the list was read, and one that came since.
+      write('came.txt', 'came\n')
+      yield* run({ _tag: 'Stage', paths: ['a.txt', 'made.tmp', 'new.txt'] })
+      assert.strictEqual(git('diff', '--cached', '--name-only'), 'a.txt\nnew.txt')
+      // Never all, as git does when it gets no names.
+      assert.include(yield* refusal({ _tag: 'Stage', paths: ['made.tmp', 'made2.tmp'] }), 'made.tmp')
+      assert.strictEqual(git('diff', '--cached', '--name-only'), 'a.txt\nnew.txt')
+    }))
+
   test('have a file that was moved without git as one', ({ diff, git, read, root, run, write }) =>
     Effect.gen(function* () {
       git('checkout', '-qb', 'feature')

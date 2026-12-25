@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { countComments, countIn, editable, listWith, nextFile, nextTo, spotIn } from '../src/renderer/changedFiles.ts'
+import {
+  countComments,
+  countIn,
+  editable,
+  listWith,
+  matching,
+  needsFilter,
+  nextFile,
+  nextTo,
+  pathsOf,
+  spotIn,
+} from '../src/renderer/changedFiles.ts'
 import { type ChangedFile, Commit, type Comparison } from '../src/shared/rpc/git.ts'
 
 const file = (path: string, value: Partial<ChangedFile> = {}): ChangedFile => ({
@@ -20,6 +31,34 @@ describe('a changed file in the editor', () => {
     expect(editable(unstaged, file('a.ts', { status: 'deleted' }), '')).toBeNull()
     expect(editable(unstaged, file('lib', { submodule: true }), '')).toBeNull()
     expect(editable({ _tag: 'InCommit', commit, parent: null }, file('a.ts'), '')).toBeNull()
+  })
+})
+
+describe('a filter on the changed files', () => {
+  const many = Array.from({ length: 15 }, (_, n) => file(`many/${n}.ts`))
+  const moved = file('src/cart.ts', { from: 'old/basket.ts', status: 'renamed' })
+  it('is for more than 15, in all groups together', () => {
+    expect(needsFilter([group(unstaged, ...many)])).toBe(false)
+    expect(needsFilter([group(staged, moved), group(unstaged, ...many)])).toBe(true)
+    expect(needsFilter([{ ...group(unstaged), unlisted: 16 }])).toBe(true)
+  })
+  it('finds any part of a path, also of where a file was, and keeps how many there are', () => {
+    const groups = [group(staged, moved), group(unstaged, ...many)]
+    const found = (filter: string) =>
+      matching(groups, filter).map(({ files, total }) => [files.map(({ path }) => path), total])
+    expect(found(' MANY/1.')).toEqual([
+      [[], 1],
+      [['many/1.ts'], 15],
+    ])
+    expect(found('Basket')[0]).toEqual([['src/cart.ts'], 1])
+    expect(matching(groups, ' ')).toBe(groups)
+  })
+  it('does nothing with few files', () => {
+    const groups = [group(staged, moved)]
+    expect(matching(groups, 'zzz')).toBe(groups)
+  })
+  it('stages both names of a file that was moved', () => {
+    expect(pathsOf([moved, file('a.ts')])).toEqual(['old/basket.ts', 'src/cart.ts', 'a.ts'])
   })
 })
 

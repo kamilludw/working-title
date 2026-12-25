@@ -688,6 +688,10 @@ describe('staging a conflict', () => {
       write('other.txt', 'both\n>>>>>>> main\n')
       assert.include(yield* refusal({ _tag: 'Stage', paths: ['other.txt'] }), 'other.txt')
 
+      // These have no marks, and may have become conflicts after the user saw them among many.
+      const among = yield* refusal({ _tag: 'Stage', paths: ['picture.bin', 'gone.txt'] })
+      assert.strictEqual(among, 'Solve and stage the conflicts first: gone.txt, picture.bin')
+
       yield* run({ _tag: 'Stage', paths: ['a.txt'] })
       yield* run({ _tag: 'Stage', paths: ['picture.bin'] })
       rmSync(join(folder, 'shop/gone.txt'))
@@ -696,7 +700,7 @@ describe('staging a conflict', () => {
       write('other.txt', 'Both\n=======\n')
       // Where there is no conflict, a text may have such lines.
       write('about marks.txt', text('other.txt').concat('<<<<<<< here\n'))
-      yield* run({ _tag: 'Stage', paths: ['large.txt', 'other.txt', 'about marks.txt'] })
+      for (const path of ['large.txt', 'other.txt', 'about marks.txt']) yield* run({ _tag: 'Stage', paths: [path] })
       assert.deepStrictEqual((yield* read).conflicts, [])
       yield* run({ _tag: 'Continue' })
       assert.strictEqual((yield* read).stopped, null)

@@ -78,6 +78,11 @@ export const spotsAtom = Atom.family((_: Place) =>
   Atom.make<Readonly<Partial<Record<ChangesScope, Spot | null>>>>({}).pipe(Atom.keepAlive),
 )
 
+/** What is typed above the lists to find files. */
+export const filtersAtom = Atom.family((_: Place) =>
+  Atom.make<Readonly<Partial<Record<ChangesScope, string>>>>({}).pipe(Atom.keepAlive),
+)
+
 /** The `openKey` of a file that the list goes to as soon as it is there. */
 export const askedFileAtom = Atom.family((_: Place) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
 

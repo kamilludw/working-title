@@ -34,7 +34,20 @@ import { usePassed } from './Care.tsx'
 import { CommitActions } from './CommitActions.tsx'
 import { ConflictView } from './ConflictView.tsx'
 import { messageOf } from './call.ts'
-import { countIn, editable, listWith, nextFile, openKey, type Spot, spotIn } from './changedFiles.ts'
+import {
+  countIn,
+  editable,
+  hasKey,
+  type ListedGroup,
+  listWith,
+  matching,
+  needsFilter,
+  nextFile,
+  openKey,
+  pathsOf,
+  type Spot,
+  spotIn,
+} from './changedFiles.ts'
 import {
   amendAtom,
   askedFileAtom,
@@ -44,6 +57,7 @@ import {
   diffAtom,
   diffKey,
   enteringAtom,
+  filtersAtom,
   messageAtom,
   NO_COMMENTS,
   openFilesAtom,
@@ -459,40 +473,39 @@ const Rows = ({
   ))
 }
 
-/** How much a group is, and what stages or unstages all of it. */
-const Summary = ({ place, group }: { readonly place: Place; readonly group: Group }) => {
+/** How much a group is, and what stages or unstages all that is listed of it. */
+const Summary = ({ place, group }: { readonly place: Place; readonly group: ListedGroup }) => {
   const git = useGit(place)
   const { busy } = useSlowAction(place)
-  const { comparison, files, unlisted } = group
+  const { comparison, files, total, unlisted } = group
   const added = files.reduce((sum, { lines }) => sum + (lines?.added ?? 0), 0)
   const removed = files.reduce((sum, { lines }) => sum + (lines?.removed ?? 0), 0)
+  const listed = files.length.toLocaleString('en')
+  const which = total === undefined ? 'all' : listed
   return (
     <>
-      <span className="shrink-0 text-xs text-muted">{count(files.length + unlisted, 'file')}</span>
+      <span className="shrink-0 text-xs text-muted">
+        {total === undefined ? count(files.length + unlisted, 'file') : `${listed} of ${count(total, 'file')}`}
+      </span>
       <Lines added={added} removed={removed} />
       {comparison._tag === 'Unstaged' && (
         <IconButton
           data-keep
           icon="plus"
-          label="Stage all"
-          title="Stage all"
-          disabled={busy}
-          onClick={() => void git({ _tag: 'Stage', paths: null })}
+          label={`Stage ${which}`}
+          title={`Stage ${which}`}
+          disabled={busy || files.length === 0}
+          onClick={() => void git({ _tag: 'Stage', paths: total === undefined ? null : pathsOf(files) })}
         />
       )}
       {comparison._tag === 'Staged' && (
         <IconButton
           data-keep
           icon="minus"
-          label="Unstage all"
-          title="Unstage all"
-          disabled={busy}
-          onClick={() =>
-            void git({
-              _tag: 'Unstage',
-              paths: files.flatMap(({ from, path }) => (from === null ? [path] : [from, path])),
-            })
-          }
+          label={`Unstage ${which}`}
+          title={`Unstage ${which}`}
+          disabled={busy || files.length === 0}
+          onClick={() => void git({ _tag: 'Unstage', paths: pathsOf(files) })}
         />
       )}
     </>
@@ -514,7 +527,7 @@ const Files = ({
   name = GROUP_NAMES[group.comparison._tag],
 }: {
   readonly place: Place
-  readonly group: Group
+  readonly group: ListedGroup
   readonly prefix: string
   readonly heading: boolean
   readonly name?: string
@@ -524,7 +537,7 @@ const Files = ({
   const commentCounts = useAtomValue(commentCountsAtom(place.threadId))
   const counts = useMemo(() => JSON.parse(commentCounts), [commentCounts])
   const { busy } = useSlowAction(place)
-  const { comparison, files, unlisted } = group
+  const { comparison, files, total, unlisted } = group
   const parts = Array.from({ length: Math.ceil(files.length / ROWS_AT_ONCE) }, (_, part) =>
     files.slice(part * ROWS_AT_ONCE, (part + 1) * ROWS_AT_ONCE),
   )
@@ -552,7 +565,12 @@ const Files = ({
           />
         ))}
       </ul>
-      {unlisted > 0 && <Note>And {count(unlisted, 'more file')}</Note>}
+      {unlisted > 0 && (
+        <Note>
+          And {count(unlisted, 'more file')}
+          {total !== undefined && ', not filtered'}
+        </Note>
+      )}
     </section>
   )
 }
@@ -814,6 +832,7 @@ const WaitingComments = ({
   const setConflict = useAtomSet(shownConflictAtom(place))
   const setScope = useAtomSet(scopeAtom)
   const setAsked = useAtomSet(askedFileAtom(place))
+  const [filters, setFilters] = useAtom(filtersAtom(place))
   const placeOfComment = ({ commit, madeOn, path }: ReviewComment) => {
     if (commit === undefined) return listWith(path, lists, madeOn)
     const isStash = stashes.some((stash) => stash.commit === commit)
@@ -850,6 +869,9 @@ const WaitingComments = ({
                   setConflict(null)
                   setScope(at.scope)
                   setAsked(at.key)
+                  const groups = lists.find(({ scope }) => scope === at.scope)?.groups ?? []
+                  if (!hasKey(matching(groups, filters[at.scope] ?? ''), at.key))
+                    setFilters({ ...filters, [at.scope]: '' })
                 }}
               >
                 {about}
@@ -967,19 +989,34 @@ const NotPushed = ({ place, repository }: { readonly place: Place; readonly repo
   )
 }
 
+const FileFilter = ({ value, onChange }: { readonly value: string; readonly onChange: (value: string) => void }) => (
+  <div className="shrink-0 border-b border-line px-3 py-1.5">
+    <input
+      data-row
+      aria-label="Filter files"
+      placeholder="Filter files"
+      className="w-full rounded border border-line bg-bg px-2 py-0.5"
+      value={value}
+      onChange={({ target }) => onChange(target.value)}
+      onKeyDown={({ key, nativeEvent }) => key === 'Escape' && !nativeEvent.isComposing && onChange('')}
+    />
+  </div>
+)
+
 const ChangeList = ({
   place,
   repository,
+  groups,
   scope,
 }: {
   readonly place: Place
   readonly repository: Repository
+  readonly groups: ReadonlyArray<ListedGroup>
   readonly scope: ChangesScope
 }) => {
   const { base, stopped, unpushed } = repository
   const canPush = scope === 'uncommitted' && !stopped && !!unpushed
   const conflicts = scope === 'uncommitted' ? repository.conflicts : []
-  const groups = listed(repository, scope)
   return (
     <>
       <ConflictList place={place} paths={conflicts} />
@@ -992,6 +1029,9 @@ const ChangeList = ({
           heading={groups.length > 1 || conflicts.length > 0}
         />
       ))}
+      {groups.length > 0 && groups.every(({ files }) => files.length === 0) && (
+        <p className="p-5 text-center text-muted">No file matches.</p>
+      )}
       {groups.length + conflicts.length === 0 &&
         (canPush ? (
           <NotPushed place={place} repository={repository} />
@@ -1200,8 +1240,18 @@ const RepositoryView = ({
   const [picked, setPicked] = useAtom(shownCommitAtom(place))
   const shown = picked && scope === (picked.isStash ? 'uncommitted' : 'history') ? picked : null
   const isSquashing = useAtomValue(squashingAtom(place)) !== null && scope === 'history' && !shown && !stopped
+  const [filters, setFilters] = useAtom(filtersAtom(place))
+  const filter = filters[scope] ?? ''
+  const setFilter = (value: string) => setFilters((now) => ({ ...now, [scope]: value }))
+  const all = listed(repository, scope)
+  const isFilterable = scope !== 'history' && needsFilter(all)
+  // Unseen, it would hide files once there are many again.
+  useEffect(() => {
+    if (!isFilterable && filter !== '') setFilter('')
+  }, [isFilterable, filter])
+  const found = matching(all, filter)
   /** The files that are listed. The first of two groups when some are staged. */
-  const reviewed = scope !== 'history' && !shown && conflicts.length === 0 ? groups[0] : undefined
+  const reviewed = scope !== 'history' && !shown && conflicts.length === 0 ? found[0] : undefined
   const wanted = useAtomValue(shownConflictAtom(place))
   const conflict =
     scope === 'uncommitted' && stopped && wanted !== null && conflicts.includes(wanted)
@@ -1303,17 +1353,18 @@ const RepositoryView = ({
         )}
         {shown && !conflict && <CommitFiles key={shown.commit} place={place} shown={shown} repository={repository} />}
         {isSquashing && <Squash place={place} repository={repository} />}
+        {isFilterable && !shown && !conflict && <FileFilter value={filter} onChange={setFilter} />}
         <Scroller
           key={scope}
           place={place}
           scope={scope}
-          groups={listed(repository, scope)}
+          groups={found}
           hidden={shown !== null || conflict !== null || isSquashing}
         >
           {scope === 'history' ? (
             <CommitList place={place} repository={repository} />
           ) : (
-            <ChangeList place={place} repository={repository} scope={scope} />
+            <ChangeList place={place} repository={repository} groups={found} scope={scope} />
           )}
         </Scroller>
       </Boundary>

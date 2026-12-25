@@ -14,6 +14,27 @@ export const editable = (comparison: Comparison, { path, status, submodule }: Ch
   return isThere && !local.startsWith('../') ? local : null
 }
 
+/** With how many files it had before the filter, if there is one. */
+export type ListedGroup = ChangedGroup & { readonly total?: number }
+
+export const needsFilter = (groups: ReadonlyArray<ChangedGroup>) =>
+  groups.reduce((sum, { files, unlisted }) => sum + files.length + unlisted, 0) > 15
+/** The groups with only the files that `filter` finds. */
+export const matching = (groups: ReadonlyArray<ChangedGroup>, filter: string): ReadonlyArray<ListedGroup> => {
+  const wanted = filter.trim().toLowerCase()
+  if (wanted === '' || !needsFilter(groups)) return groups
+  const isWanted = (path: string | null) => path?.toLowerCase().includes(wanted) ?? false
+  return groups.map((group) => ({
+    ...group,
+    files: group.files.filter(({ from, path }) => isWanted(path) || isWanted(from)),
+    total: group.files.length + group.unlisted,
+  }))
+}
+
+/** What git has to be told to stage or unstage them. */
+export const pathsOf = (files: ReadonlyArray<ChangedFile>) =>
+  files.flatMap(({ from, path }) => (from === null ? [path] : [from, path]))
+
 /** What is at the top of a list of files: which one, and how much of it is above the edge. */
 export interface Spot {
   /** Its `openKey`. */
@@ -21,10 +42,14 @@ export interface Spot {
   readonly offset: number
 }
 
+const keysOf = (groups: ReadonlyArray<ChangedGroup>) =>
+  groups.flatMap(({ comparison, files }) => files.map(({ path }) => openKey(comparison, path)))
+export const hasKey = (groups: ReadonlyArray<ChangedGroup>, key: string) => keysOf(groups).includes(key)
+
 /** The spot in a list that may have changed since: when the file is gone, at the next one. Null for the top. */
 export const spotIn = (groups: ReadonlyArray<ChangedGroup>, spot: Spot | null): Spot | null => {
   if (spot === null) return null
-  const keys = groups.flatMap(({ comparison, files }) => files.map(({ path }) => openKey(comparison, path)))
+  const keys = keysOf(groups)
   if (keys.includes(spot.key)) return spot
   const group = spot.key.slice(0, spot.key.indexOf(' ') + 1)
   const next = keys.find((key) => key.startsWith(group) && key > spot.key)

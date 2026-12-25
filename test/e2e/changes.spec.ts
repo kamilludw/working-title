@@ -907,3 +907,102 @@ test('the review button takes no row of its own', async ({ hearthside }) => {
   const bar = panel.getByRole('toolbar', { name: 'Show' }).locator('..')
   expect((await bar.boundingBox())?.height).toBeLessThan(40)
 })
+
+test('find files among many, and stage only those', async ({ hearthside }) => {
+  const { page } = hearthside
+  const FEW = 12
+  hearthside.write('api/kept.ts', 'one\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Kept')
+  hearthside.write('api/kept.ts', 'two\n')
+  hearthside.write('api/new.ts', 'new\n')
+  for (let n = 1; n <= FEW; n++) hearthside.write(`web/${n}.ts`, `${n}\n`)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  const filter = panel.getByLabel('Filter files')
+  const rows = panel.locator('[data-file]')
+  await expect(rows).toHaveCount(FEW + 2)
+  await expect(filter).toBeHidden()
+  for (const name of ['x', 'y', 'z']) hearthside.write(`web/${name}.ts`, 'more\n')
+  await expect(panel).toContainText('17 files')
+
+  await filter.fill('API/')
+  await expect(rows).toHaveCount(2)
+  await expect(panel).toContainText('2 of 17 files')
+  await expect(panel.getByRole('button', { name: 'Commit all 17' })).toBeVisible()
+  // One that comes meanwhile.
+  hearthside.write('api/later.ts', 'later\n')
+  await expect(rows).toHaveCount(3)
+  // Only through those.
+  const at = panel.locator('.cm-content:focus .cm-activeLine')
+  await file(page, 'kept.ts').focus()
+  for (const text of ['two', 'later', 'new', 'new']) {
+    await page.keyboard.press('Alt+F5')
+    await expect(at).toHaveText(text)
+  }
+
+  await panel.getByRole('button', { name: 'Stage 3', exact: true }).click()
+  await expect(panel.getByRole('region', { name: 'Staged', exact: true }).locator('[data-file]')).toHaveCount(3)
+  await expect(panel.getByRole('region', { name: 'Not staged' })).toContainText('0 of 15 files')
+  expect(hearthside.git('diff', '--cached', '--name-only').split('\n')).toEqual([
+    ...['api/kept.ts', 'api/later.ts', 'api/new.ts'],
+  ])
+  await panel.getByRole('button', { name: 'Unstage 3', exact: true }).click()
+  await expect.poll(() => hearthside.git('diff', '--cached', '--name-only')).toBe('')
+
+  await filter.fill('nowhere')
+  await expect(panel.getByText('No file matches.')).toBeVisible()
+  await expect(panel.getByText('No changes')).toBeHidden()
+  // It belongs to its list, and is still there after another.
+  await panel.getByRole('button', { name: 'History' }).click()
+  await expect(filter).toBeHidden()
+  await panel.getByRole('button', { name: 'Uncommitted' }).click()
+  await expect(filter).toHaveValue('nowhere')
+  await filter.press('Escape')
+  await expect(rows).toHaveCount(18)
+
+  // Gone with the many, it hides nothing.
+  await filter.fill('api')
+  await expect(rows).toHaveCount(3)
+  for (let n = 1; n <= FEW; n++) rmSync(join(hearthside.project, `web/${n}.ts`))
+  await expect(filter).toBeHidden()
+  await expect(rows).toHaveCount(6)
+})
+
+test('a conflict and a comment stay in reach of a filter', async ({ hearthside }) => {
+  const { page } = hearthside
+  const commit = (text: string) => {
+    hearthside.write('both.ts', text)
+    hearthside.git('add', '.')
+    hearthside.git('commit', '-qm', text.trim())
+  }
+  commit('first\n')
+  hearthside.git('checkout', '-qb', 'other')
+  commit('theirs\n')
+  hearthside.git('checkout', '-q', 'main')
+  commit('mine\n')
+  for (let n = 1; n <= 20; n++) hearthside.write(`many/f${n}.ts`, `${n}\n`)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'f7.ts').click()
+  await panel.locator('.cm-lineNumbers .cm-gutterElement').filter({ hasText: /^1$/ }).click()
+  await panel.getByLabel('Comment', { exact: true }).fill('Why?')
+  const filter = panel.getByLabel('Filter files')
+  await filter.fill('12')
+  await expect(panel.locator('[data-file]')).toHaveCount(1)
+  await panel.getByRole('button', { name: '1 comment', exact: true }).click()
+  await panel
+    .getByRole('list', { name: 'Comments' })
+    .getByRole('button', { name: /f7\.ts/ })
+    .first()
+    .click()
+  await expect(filter).toHaveValue('')
+  await expect(panel.getByLabel('Comment', { exact: true })).toBeInViewport()
+
+  await filter.fill('12')
+  try {
+    hearthside.git('merge', 'other')
+  } catch {}
+  await expect(panel.getByText('both.ts').first()).toBeVisible()
+  await expect(panel.locator('[data-file]')).toHaveCount(1)
+})

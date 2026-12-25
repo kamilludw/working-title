@@ -12,17 +12,34 @@ import { readBefore, readStopped } from './stopped.ts'
 
 const quiet = <E, R>(effect: Effect.Effect<unknown, E, R>) => Stream.drain(Stream.fromEffect(effect))
 
+const refuseConflicts = (paths: ReadonlyArray<string>) =>
+  paths.length === 0
+    ? Effect.void
+    : new Rejected({ message: `Solve and stage the conflicts first: ${paths.join(', ')}` })
+
 /** What stages everything. Refuses while there are conflicts: staging a file is what tells git that its one is solved. */
 const stagingAll = Effect.fnUntraced(function* (root: string) {
   const { conflicted, untracked } = yield* readStatus(root)
-  if (conflicted.length > 0)
-    return yield* new Rejected({ message: `Solve and stage the conflicts first: ${conflicted.join(', ')}` })
+  yield* refuseConflicts(conflicted)
   return Effect.gen(function* () {
     // With a path, git refuses while it has no files yet.
     yield* git(['add', '-u'], { cwd: root, timeout: 5 * 60_000 })
     // Not `git add -A`, which also takes repos inside this one, such as other worktrees.
     if (untracked.length > 0) yield* onPaths(root, ['add', '--sparse'], untracked)
   })
+})
+
+const stage = Effect.fnUntraced(function* (root: string, paths: ReadonlyArray<string>) {
+  yield* refuseMarks(root, paths)
+  const add = (paths: ReadonlyArray<string>) => onPaths(root, ['add', '-A', '--sparse'], paths)
+  if (paths.length === 1) return yield* add(paths)
+  // The list may be old. A conflict is only solved by itself, and for one file that is gone git would stage none.
+  const { conflicted, untracked } = yield* readStatus(root)
+  yield* refuseConflicts(conflicted.filter((path) => paths.includes(path)))
+  const known = new Set([...untracked, ...(yield* git(['ls-files', '-z'], { cwd: root })).split('\0')])
+  const there = paths.filter((path) => known.has(path))
+  // Without any name git would stage everything. With these it says what is wrong.
+  yield* add(there.length === 0 ? paths : there)
 })
 
 /** Writes a file as it is staged. Unlike `git restore`, it only takes files, and without `--force` it replaces nothing. */
@@ -117,11 +134,7 @@ type Emits<A> = Stream.Stream<A, Rejected, Desktop | Effect.Services<ReturnType<
 const run = (root: string, action: Exclude<GitAction, { _tag: 'Update' }>): Emits<string> => {
   switch (action._tag) {
     case 'Stage':
-      return quiet(
-        action.paths === null
-          ? Effect.flatten(stagingAll(root))
-          : Effect.andThen(refuseMarks(root, action.paths), onPaths(root, ['add', '-A', '--sparse'], action.paths)),
-      )
+      return quiet(action.paths === null ? Effect.flatten(stagingAll(root)) : stage(root, action.paths))
     case 'Unstage':
       return quiet(onPaths(root, ['reset', '-q'], action.paths))
     case 'Restore':
