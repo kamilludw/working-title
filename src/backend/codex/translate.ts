@@ -130,8 +130,37 @@ const contentOf = (item: CodexItem): ItemContent => {
   }
 }
 
-const when = <A>(schema: Schema.Decoder<A>, params: unknown, use: (value: A) => ProviderEvent | null) =>
-  Schema.decodeUnknownOption(schema)(params).pipe(Option.map(use), Option.getOrNull)
+const read = <A, B>(
+  schema: Schema.Decoder<A>,
+  params: unknown,
+  use: (value: A) => ProviderEvent | null,
+  otherwise: () => B,
+) => Schema.decodeUnknownOption(schema)(params).pipe(Option.map(use), Option.getOrElse(otherwise))
+
+/** Something that the app shows or counts, but in a shape that it doesn't know. */
+export interface Unreadable {
+  readonly _tag: 'Unreadable'
+  /** Its names in the protocol, without what it says. */
+  readonly what: string
+  /** Whether the chat now lacks something. */
+  readonly isMissed: boolean
+}
+const KNOWN_ITEMS = new Set<string>(CodexItem.members.map(({ fields }) => fields.type.literal))
+/** The app shows these in another way, or on purpose not at all. */
+const SKIPPED_ITEMS = new Set(['userMessage', 'hookPrompt', 'sleep', 'subAgentActivity', 'collabAgentToolCall'])
+const MISSED = /([Dd]elta|^turn\/plan\/updated)$/
+const AnyItem = Struct({ item: Struct({ type: Str }) })
+const unreadable = (method: string, params: unknown): Unreadable | null => {
+  const type = Schema.decodeUnknownOption(AnyItem)(params).pipe(
+    Option.map(({ item }) => item.type),
+    Option.getOrNull,
+  )
+  if (type === null) return { _tag: 'Unreadable', what: method, isMissed: MISSED.test(method) }
+  if (SKIPPED_ITEMS.has(type)) return null
+  // One that only began is told again when it is done.
+  const isMissed = method === 'item/completed' && KNOWN_ITEMS.has(type)
+  return { _tag: 'Unreadable', what: `${method} ${type}`, isMissed }
+}
 
 /** Errors of OpenAI's service, or on the way to it, that say nothing about the request. */
 const TEMPORARY = new Set([
@@ -152,7 +181,7 @@ const obstacleOf = (info: unknown): Obstacle | null => {
 }
 
 /** What a conversation has used so far. Without a cost: Codex doesn't tell. */
-export const tokensUsed = (method: string, params: unknown, isResumed: boolean): ProviderEvent | null => {
+export const tokensUsed = (method: string, params: unknown, isResumed: boolean) => {
   if (method !== 'thread/tokenUsage/updated') return null
   const useOf = (it: typeof Breakdown.Type): TokenUse => ({
     // Codex counts what came from the cache as input too.
@@ -161,13 +190,18 @@ export const tokensUsed = (method: string, params: unknown, isResumed: boolean):
     output: it.outputTokens,
     cost: null,
   })
-  return when(TokensUsed, params, ({ threadId, tokenUsage: { last, total } }) => ({
-    _tag: 'TokensUsed',
-    conversation: threadId,
-    total: useOf(total),
-    // Not the total: a subagent can start with a copy of the conversation.
-    first: isResumed ? null : useOf(last),
-  }))
+  return read(
+    TokensUsed,
+    params,
+    ({ threadId, tokenUsage: { last, total } }) => ({
+      _tag: 'TokensUsed',
+      conversation: threadId,
+      total: useOf(total),
+      // Not the total: a subagent can start with a copy of the conversation.
+      first: isResumed ? null : useOf(last),
+    }),
+    () => unreadable(method, params),
+  )
 }
 
 export const MCP_STATUS = 'mcpServer/startupStatus/updated'
@@ -179,13 +213,17 @@ export const translateNotification = (
   method: string,
   params: unknown,
   ourServers: ReadonlyArray<string> = [],
-): ProviderEvent | null => {
+): ProviderEvent | Unreadable | null => {
+  const when = <A>(schema: Schema.Decoder<A>, use: (value: A) => ProviderEvent | null) =>
+    read(schema, params, use, () => unreadable(method, params))
   switch (method) {
     case 'turn/started':
       return { _tag: 'TurnStarted' }
     case 'turn/completed':
-      return (
-        when(TurnCompleted, params, ({ turn: { error, status } }) => {
+      return read(
+        TurnCompleted,
+        params,
+        ({ turn: { error, status } }) => {
           if (status !== 'failed') return { _tag: 'TurnEnded', failure: null }
           const obstacle = obstacleOf(error?.codexErrorInfo)
           return {
@@ -195,12 +233,13 @@ export const translateNotification = (
               ...(obstacle && { obstacle }),
             },
           }
-          // Skipped, it would leave the chat working for ever.
-        }) ?? { _tag: 'TurnEnded', failure: { reason: 'The turn ended, but Hearthside could not read how.' } }
+        },
+        // Skipped, it would leave the chat working for ever.
+        () => ({ _tag: 'TurnEnded', failure: { reason: 'The turn ended, but Hearthside could not read how.' } }),
       )
     case 'item/started':
     case 'item/completed':
-      return when(ItemEvent, params, ({ item, turnId }) => {
+      return when(ItemEvent, ({ item, turnId }) => {
         const isStarted = method === 'item/started'
         // It says that it is done, and the user may still stop it.
         if (isStarted && item.type === 'contextCompaction') return null
@@ -219,13 +258,13 @@ export const translateNotification = (
     case 'item/plan/delta':
     case 'item/reasoning/summaryTextDelta':
     case 'item/commandExecution/outputDelta':
-      return when(Delta, params, (d) => ({ _tag: 'ItemDelta', itemId: itemId(d.turnId, d.itemId), text: d.delta }))
+      return when(Delta, (d) => ({ _tag: 'ItemDelta', itemId: itemId(d.turnId, d.itemId), text: d.delta }))
     case 'item/reasoning/summaryPartAdded':
-      return when(SummaryPart, params, (part) =>
+      return when(SummaryPart, (part) =>
         part.summaryIndex === 0 ? null : { _tag: 'ItemDelta', itemId: itemId(part.turnId, part.itemId), text: '\n\n' },
       )
     case 'turn/plan/updated':
-      return when(PlanUpdated, params, ({ plan, turnId }) => ({
+      return when(PlanUpdated, ({ plan, turnId }) => ({
         _tag: 'ItemUpdated',
         item: {
           id: itemId(turnId, 'plan'),
@@ -240,27 +279,32 @@ export const translateNotification = (
         },
       }))
     case 'serverRequest/resolved':
-      return when(Resolved, params, ({ requestId }) => ({
+      return when(Resolved, ({ requestId }) => ({
         _tag: 'ApprovalResolved',
         id: ApprovalId.make(String(requestId)),
       }))
     case 'thread/tokenUsage/updated':
-      return when(TokenUsage, params, ({ tokenUsage: { last, modelContextWindow: size } }) =>
+      return when(TokenUsage, ({ tokenUsage: { last, modelContextWindow: size } }) =>
         // `last` is the newest request, which had the whole conversation in it.
         size ? { _tag: 'ContextUsed', context: { used: last.totalTokens, size } } : null,
       )
     case 'error':
-      return when(Retrying, params, ({ error: { codexErrorInfo, message } }) => {
-        if (JSON.stringify(codexErrorInfo ?? null).includes('"httpStatusCode":null'))
-          return { _tag: 'Retrying', retry: { _tag: 'Offline' } }
-        // Only the text has the numbers. The first try is over before anybody has read it.
-        const [, attempt, of] = /(\d+)\/(\d+)$/.exec(message) ?? []
-        return Number(attempt) > 1
-          ? { _tag: 'Retrying', retry: { _tag: 'Busy', attempt: Number(attempt), of: Number(of) } }
-          : null
-      })
+      return read(
+        Retrying,
+        params,
+        ({ error: { codexErrorInfo, message } }) => {
+          if (JSON.stringify(codexErrorInfo ?? null).includes('"httpStatusCode":null'))
+            return { _tag: 'Retrying', retry: { _tag: 'Offline' } }
+          // Only the text has the numbers. The first try is over before anybody has read it.
+          const [, attempt, of] = /(\d+)\/(\d+)$/.exec(message) ?? []
+          return Number(attempt) > 1
+            ? { _tag: 'Retrying', retry: { _tag: 'Busy', attempt: Number(attempt), of: Number(of) } }
+            : null
+        },
+        () => null,
+      )
     case MCP_STATUS:
-      return when(McpStatus, params, ({ error, name, status }) => {
+      return when(McpStatus, ({ error, name, status }) => {
         if (status !== 'failed') return null
         if (ourServers.includes(name) && error?.includes(SIGNED_OUT))
           return { _tag: 'Notice', text: signInNotice(name) }

@@ -96,6 +96,10 @@ export type ProviderEvent =
   | { readonly _tag: 'Retrying'; readonly retry: Retry | null }
   | { readonly _tag: 'Notice'; readonly text: string }
 
+/** For what an agent says in a way that the app doesn't know yet. Agents update themselves, often before the app does. */
+export const missingFrom = (name: string) =>
+  `Some of what ${name} said is missing here: this version of Hearthside can’t read it.`
+
 export interface Session {
   /** The provider's own id for the conversation, needed to resume it later. Read it when a turn starts: it can change. */
   readonly providerThreadId: string

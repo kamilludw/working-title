@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Fiber, Option, Queue, Schema, Scope, Stream } from 'effect'
+import { Effect, Exit, Fiber, Logger, Option, Queue, Schema, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
 import { openSession, writeDraft } from '../src/backend/codex/CodexDriver.ts'
@@ -10,7 +10,8 @@ import { listModels } from '../src/backend/codex/models.ts'
 import { itemId, translateRequest } from '../src/backend/codex/translate.ts'
 import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
-import { ProviderError, type Session } from '../src/backend/Driver.ts'
+import { missingFrom, ProviderError, type Session } from '../src/backend/Driver.ts'
+import { makeLogger } from '../src/backend/log.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
 import { ApprovalId, ItemId, UNSET } from '../src/shared/domain.ts'
 import { SUMMARISED } from '../src/shared/transcript.ts'
@@ -27,9 +28,11 @@ const PARAMS = threadParams(
 const FIXTURES = join(import.meta.dirname, 'fixtures')
 
 /** Plays the Codex side of a recording, checking that the client sends the same messages in the same order. */
-const replay = (file: string) =>
+const replay = (file: string, alter: (log: string) => string = (log) => log) =>
   Effect.gen(function* () {
-    const log = readFileSync(join(FIXTURES, file), 'utf8').trimEnd().split('\n')
+    const log = alter(readFileSync(join(FIXTURES, file), 'utf8'))
+      .trimEnd()
+      .split('\n')
     const incoming = yield* Queue.make<string, ProviderError>()
     let next = 0
     const play = Effect.suspend(() => {
@@ -114,6 +117,41 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^codex-.*-turns/.test
         const [context] = turns.declined.filter((event) => event._tag === 'ContextUsed')
         assert.deepStrictEqual(context?.context, { used: 2, size: 258_400 })
         assert.match(summary(turns.failed).at(-1) ?? '', /^TurnEnded .*The model refused/)
+      }),
+    )
+
+    it.effect('says once when some of it can’t be read, and logs what', () =>
+      Effect.gen(function* () {
+        const logged: Array<string> = []
+        const logger = Logger.layer([makeLogger((text) => logged.push(text))])
+        for (const [alter, what] of [
+          [(log: string) => log, []],
+          [
+            (log: string) => log.replace(/"aggregatedOutput":"[^"]*"/g, '"aggregatedOutput":["secret"]'),
+            ['item/completed commandExecution'],
+          ],
+          [
+            (log: string) => log.replace(/("type":"agentMessage".*?)"text":/g, '$1"content":'),
+            ['item/started agentMessage', 'item/completed agentMessage'],
+          ],
+          [
+            (log: string) => log.replaceAll('"kind":{"type":"add"}', '"kind":{"type":"moved"}'),
+            ['item/started fileChange', 'item/completed fileChange'],
+          ],
+        ] as const) {
+          logged.length = 0
+          const server = yield* AppServer.make(yield* replay(file, alter))
+          const turns = yield* scenario(yield* openSession(server, PARAMS, null, [])).pipe(Effect.provide(logger))
+          const notices = Object.values(turns)
+            .flat()
+            .filter(({ _tag }) => _tag === 'Notice')
+          assert.deepStrictEqual(notices, what.length === 0 ? [] : [{ _tag: 'Notice', text: missingFrom('Codex') }])
+          const version = /codex-(.*)-turns/.exec(file)?.[1]
+          assert.sameMembers(
+            logged,
+            what.map((it) => `Warn Codex ${version} said something that can’t be read: ${it}`),
+          )
+        }
       }),
     )
 
@@ -397,6 +435,40 @@ describe('Codex edge cases', () => {
         ])
       }),
     )
+
+  it.effect('says nothing in the chat about what nobody misses there', () => {
+    const logged: Array<string> = []
+    return Effect.gen(function* () {
+      const { push, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const say = (method: string, rest: object) => push({ method, params: { threadId: 't', turnId: '1', ...rest } })
+      const item = (type: string) => say('item/completed', { item: { type, id: 'x' } })
+      for (const type of ['fromTheFuture', 'fromTheFuture', 'userMessage', 'subAgentActivity', 'sleep'])
+        yield* item(type)
+      yield* say('thread/tokenUsage/updated', { tokenUsage: {} })
+      yield* say('some/new/thing', {})
+      // It comes again when it is done.
+      yield* say('item/started', { item: { type: 'webSearch' } })
+      yield* say('error', { error: { message: 'x' }, willRetry: false })
+      yield* settle
+      assert.deepStrictEqual(events, [])
+      yield* say('turn/plan/updated', { plan: 'x' })
+      yield* say('item/agentMessage/delta', {})
+      yield* settle
+      assert.deepStrictEqual(events, [{ _tag: 'Notice', text: missingFrom('Codex') }])
+      assert.deepStrictEqual(
+        logged.map((line) => line.replace(/.*: /, '')),
+        [
+          'item/completed fromTheFuture',
+          'thread/tokenUsage/updated',
+          'item/started webSearch',
+          'turn/plan/updated',
+          'item/agentMessage/delta',
+        ],
+      )
+    }).pipe(Effect.provide(Logger.layer([makeLogger((text) => logged.push(text))])))
+  })
 
   it.effect('holds a Stop back until Codex can take it', () =>
     Effect.gen(function* () {

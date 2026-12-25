@@ -18,6 +18,7 @@ import { within } from '../awakeTime.ts'
 import {
   type DraftRequest,
   type Home,
+  missingFrom,
   orNotRead,
   type ProviderDriver,
   ProviderError,
@@ -49,8 +50,6 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 const TIMERS = /^(CronCreate|ScheduleWakeup)\b/
 const setsTimer = (event: ProviderEvent) =>
   event._tag === 'ItemUpdated' && event.item.content._tag === 'Tool' && TIMERS.test(event.item.content.name)
-
-const UNREADABLE = 'Some of what Claude said is missing here: this version of Hearthside can’t read it.'
 
 /** Opens one conversation, which has a Claude process of its own. */
 export const openSession = Effect.fnUntraced(function* (
@@ -172,7 +171,7 @@ export const openSession = Effect.fnUntraced(function* (
   const receive = (message: SDKMessage) =>
     Effect.try({ try: () => conversation.receive(message).map(withParts), catch: (error) => error }).pipe(
       Effect.catch((error) => {
-        const gap = isGapTold ? [] : [{ _tag: 'Notice', text: UNREADABLE } as const]
+        const gap = isGapTold ? [] : [{ _tag: 'Notice', text: missingFrom(CLAUDE.name) } as const]
         isGapTold = true
         return Effect.as(Effect.logWarning('skipped a message from Claude', error), gap)
       }),

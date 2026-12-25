@@ -4,6 +4,7 @@ import { AgentProcesses } from '../AgentProcesses.ts'
 import { within } from '../awakeTime.ts'
 import { ProviderError } from '../Driver.ts'
 import type { Env } from '../LoginEnv.ts'
+import { parseVersion } from '../locate.ts'
 
 const RequestId = Schema.Union([Schema.Number, Schema.String])
 type RequestId = typeof RequestId.Type
@@ -43,6 +44,7 @@ export interface Transport {
 }
 
 export interface AppServer extends Pick<Transport, 'kill'> {
+  readonly version: string | null
   readonly request: <A>(method: string, params: unknown, result: Schema.Decoder<A>) => Effect.Effect<A, ProviderError>
   readonly reply: (id: RequestId, reply: Reply) => Effect.Effect<void>
   /** Everything Codex sends about one thread and its subagents, from this call on, until the scope closes. */
@@ -116,7 +118,7 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
     Effect.forkScoped,
   )
 
-  const server: AppServer = {
+  const server: Omit<AppServer, 'version'> = {
     reply,
     kill: transport.kill,
     request: (method, params, result) =>
@@ -186,13 +188,14 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
     Effect.forkScoped,
   )
 
-  yield* server.request(
+  const about = yield* server.request(
     'initialize',
     { clientInfo: { name: 'hearthside', title: null, version: '0.0.0' }, capabilities: { experimentalApi: true } },
     Schema.Unknown,
   )
   yield* send({ method: 'initialized' })
-  return server
+  // Its `userAgent` starts with our name and then its version.
+  return { ...server, version: parseVersion(JSON.stringify(about) ?? '') } satisfies AppServer
 })
 
 const KILL = { killSignal: 'SIGTERM', forceKillAfter: '3 seconds' } as const

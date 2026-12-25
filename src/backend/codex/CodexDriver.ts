@@ -9,6 +9,7 @@ import { findClaudeSkills } from '../claude/skills.ts'
 import {
   type DraftRequest,
   type Home,
+  missingFrom,
   orNotRead,
   type ProviderDriver,
   ProviderError,
@@ -39,6 +40,7 @@ import {
   tokensUsed,
   translateNotification,
   translateRequest,
+  type Unreadable,
 } from './translate.ts'
 import { readUsage } from './usage.ts'
 
@@ -142,10 +144,25 @@ export const openSession = Effect.fnUntraced(function* (
     } satisfies ProviderEvent
   })
 
+  /** Of each kind that can't be read once in the log, and only the first that the chat lacks also there. */
+  const unread = new Set<string>()
+  let isGapTold = false
+  const readable = Effect.fnUntraced(function* (event: ProviderEvent | Unreadable | null, isMain: boolean) {
+    if (event?._tag !== 'Unreadable') return event
+    const { isMissed, what } = event
+    if (!unread.has(what))
+      yield* Effect.logWarning(`Codex ${server.version ?? ''} said something that can’t be read: ${what}`)
+    unread.add(what)
+    if (!isMissed || !isMain || isGapTold) return null
+    isGapTold = true
+    return { _tag: 'Notice', text: missingFrom(CODEX.name) } satisfies ProviderEvent
+  })
+
   const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {
     if (message._tag === 'Request') return yield* onRequest(message)
     const isSignedOut = message.method === MCP_STATUS && JSON.stringify(message.params).includes(SIGNED_OUT)
-    const event = translateNotification(message.method, message.params, isSignedOut ? yield* ourServers : [])
+    const told = translateNotification(message.method, message.params, isSignedOut ? yield* ourServers : [])
+    const event = yield* readable(told, !message.subagent)
     if (event?._tag === 'ItemUpdated' && event.item.content._tag === 'FileChange')
       changes.set(event.item.id, event.item.content.changes)
     if (event?._tag === 'ApprovalResolved') asks.delete(event.id)
@@ -202,11 +219,11 @@ export const openSession = Effect.fnUntraced(function* (
       Stream.concat(
         incoming.pipe(
           Stream.mapEffect((message) =>
-            Effect.map(translate(message), (event) => [
+            Effect.all([
               message._tag === 'Notification'
-                ? tokensUsed(message.method, message.params, resume !== null && !message.subagent)
-                : null,
-              event,
+                ? readable(tokensUsed(message.method, message.params, resume !== null && !message.subagent), false)
+                : Effect.succeed(null),
+              translate(message),
             ]),
           ),
           Stream.flattenIterable,
