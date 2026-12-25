@@ -22,7 +22,7 @@ import { IconButton } from './Icon.tsx'
 import { languages } from './languages.ts'
 import { changeButton, changeButtons, makePartControls, type PartActions } from './partControls.ts'
 import { removedIn, roomAt } from './parts.ts'
-import { findQuote, isWritten, type ReviewComment } from './review.ts'
+import { cutQuote, findQuote, isWritten, type ReviewComment } from './review.ts'
 import { enterIn, goToChange, type Step, stepIn } from './steps.ts'
 
 const toText = (content: string) => Text.of(content.split(/\r\n?|\n/))
@@ -146,35 +146,46 @@ export interface Steps {
 export interface Review {
   readonly comments: ReadonlyArray<ReviewComment>
   readonly add: (comment: Pick<ReviewComment, 'line' | 'quote' | 'removed'>) => void
-  readonly change: (id: string, change: Partial<Pick<ReviewComment, 'line' | 'text'>>) => void
+  readonly change: (id: string, change: Partial<Pick<ReviewComment, 'changed' | 'line' | 'text'>>) => void
   readonly remove: (id: string) => void
 }
 
 const CommentBox = ({
   comment,
+  isChanged,
   review,
   onDone,
 }: {
   readonly comment: ReviewComment
+  /** Whether its lines are no longer there, so that it says which they were. */
+  readonly isChanged: boolean
   readonly review: Review
   readonly onDone: () => void
 }) => (
-  <div className="flex items-start gap-1 border-y border-line bg-panel py-1 pr-1 pl-2 font-sans">
-    <textarea
-      aria-label="Comment"
-      placeholder="Comment for the agent"
-      className="field-sizing-content min-h-7 min-w-0 flex-1 resize-none rounded border border-line bg-bg px-2 py-1 text-xs"
-      value={comment.text}
-      onChange={(event) => review.change(comment.id, { text: event.target.value })}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return
-        if (event.key !== 'Escape' && !isFinishKey(event)) return
-        event.preventDefault()
-        onDone()
-      }}
-      onBlur={() => !isWritten(comment) && review.remove(comment.id)}
-    />
-    <IconButton icon="trash" label="Delete comment" onClick={() => review.remove(comment.id)} />
+  <div className="border-y border-line bg-panel py-1 pr-1 pl-2 font-sans">
+    {isChanged && (
+      <div className="pb-1 text-xs text-muted">
+        These lines have changed since:
+        <pre className="overflow-x-auto font-mono">{cutQuote(comment.quote).join('\n')}</pre>
+      </div>
+    )}
+    <div className="flex items-start gap-1">
+      <textarea
+        aria-label="Comment"
+        placeholder="Comment for the agent"
+        className="field-sizing-content min-h-7 min-w-0 flex-1 resize-none rounded border border-line bg-bg px-2 py-1 text-xs"
+        value={comment.text}
+        onChange={(event) => review.change(comment.id, { text: event.target.value })}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key !== 'Escape' && !isFinishKey(event)) return
+          event.preventDefault()
+          onDone()
+        }}
+        onBlur={() => !isWritten(comment) && review.remove(comment.id)}
+      />
+      <IconButton icon="trash" label="Delete comment" onClick={() => review.remove(comment.id)} />
+    </div>
   </div>
 )
 
@@ -353,12 +364,15 @@ const LoadedDiff = ({
     elements.current.set(comment.id, element)
     const isOld = isBoth && comment.removed === true
     const found = findQuote(isOld ? oldLines : lines, comment)
+    const isChanged = isFile && !comment.removed && found === null
     return {
       comment,
       element,
       found,
+      isChanged,
       isOld: isOld && found !== null,
-      line: found ?? Math.min(comment.line, text.lines),
+      // Above the first one when no line is what it is about.
+      line: isChanged ? 0 : (found ?? Math.min(comment.line, text.lines)),
     }
   })
 
@@ -386,11 +400,13 @@ const LoadedDiff = ({
     if (!view || !placed) return
     const rooms = placed.map(({ comment, element, isOld, line }): Room => {
       if (isOld) return { ...roomAt(view.state, line), element }
+      if (line === 0) return { at: 0, side: -1, element }
       // Under the last of its lines.
       const last = Math.min(line + comment.quote.split('\n').length - 1, view.state.doc.lines)
       return { at: view.state.doc.line(last).to, side: 1, element }
     })
-    for (const { at } of rooms) reveal(view, at)
+    // What is above the first line shows also when that is folded.
+    for (const { at, side } of rooms) if (side >= 0 || at > 0) reveal(view, at)
     view.dispatch({ effects: setBelow.of(rooms) })
     const sizes = new ResizeObserver(() => view.requestMeasure())
     for (const { element } of placed) sizes.observe(element)
@@ -400,19 +416,23 @@ const LoadedDiff = ({
     // What is gone moves with the changes and not with its lines.
   }, [view, places, before, after])
 
-  // The agent may have moved the lines since.
+  // The agent may have moved the lines since, or changed them.
   useEffect(() => {
     if (!isFile) return
-    for (const { comment, found } of placed ?? [])
-      if (found !== null && !comment.removed && found !== comment.line) review?.change(comment.id, { line: found })
+    for (const { comment, found, isChanged } of placed ?? []) {
+      if (comment.removed) continue
+      const line = found ?? comment.line
+      if (line !== comment.line || isChanged !== (comment.changed ?? false))
+        review?.change(comment.id, { line, changed: isChanged })
+    }
   }, [isFile, places])
 
   return (
     <div ref={parent}>
       {review &&
-        placed?.map(({ comment, element }) =>
+        placed?.map(({ comment, element, isChanged }) =>
           createPortal(
-            <CommentBox comment={comment} review={review} onDone={() => view?.focus()} />,
+            <CommentBox comment={comment} isChanged={isChanged} review={review} onDone={() => view?.focus()} />,
             element,
             comment.id,
           ),

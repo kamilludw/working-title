@@ -16,6 +16,8 @@ export interface ReviewComment {
   readonly line: number
   /** Those lines as they were. */
   readonly quote: string
+  /** Whether the file no longer had those lines when it was last shown: then `line` is where they were. */
+  readonly changed?: boolean
   /** Empty until something is typed. */
   readonly text: string
 }
@@ -35,6 +37,17 @@ export const findQuote = (lines: ReadonlyArray<string>, { line, quote }: Pick<Re
 
 /** Longer quotes are cut: the agent has the file. */
 const MAX_QUOTE = 6
+export const cutQuote = (quote: string) => {
+  const lines = quote.split('\n')
+  return lines.length > MAX_QUOTE ? [...lines.slice(0, MAX_QUOTE - 1), '…'] : lines
+}
+
+/** What comes after the path of a file to say where in it. */
+export const whereIn = ({ changed, removed }: ReviewComment, first: number, last = first) => {
+  const range = first === last ? `${first}` : `${first}-${last}`
+  if (changed) return ` (was line${first === last ? '' : 's'} ${range}, changed since)`
+  return `:${range}${removed ? ' (removed)' : ''}`
+}
 
 /** The message for an agent that works in the folder `prefix`. */
 export const toMessage = (comments: ReadonlyArray<ReviewComment>, prefix: string) =>
@@ -43,13 +56,12 @@ export const toMessage = (comments: ReadonlyArray<ReviewComment>, prefix: string
     ...comments
       .filter(isWritten)
       .toSorted((a, b) => (a.path === b.path ? a.line - b.line : a.path < b.path ? -1 : 1))
-      .map(({ commit, line, path, quote, removed, text }) => {
-        const quoted = quote.split('\n')
-        const shown = quoted.length > MAX_QUOTE ? [...quoted.slice(0, MAX_QUOTE - 1), '…'] : quoted
-        const range = quoted.length > 1 ? `${line}-${line + quoted.length - 1}` : line
-        const body = [...shown.map((it) => `> ${it}`), ...text.trim().split('\n')]
-        const where = `${removed ? ' (removed)' : ''}${commit === undefined ? '' : ` (in ${commit.slice(0, 7)})`}`
-        return [`- ${seenFrom(prefix, path)}:${range}${where}`, ...body.map((it) => `  ${it}`)].join('\n')
+      .map((comment) => {
+        const { commit, line, path, quote, text } = comment
+        const body = [...cutQuote(quote).map((it) => `> ${it}`), ...text.trim().split('\n')]
+        const where = whereIn(comment, line, line + quote.split('\n').length - 1)
+        const what = commit === undefined ? '' : ` (in ${commit.slice(0, 7)})`
+        return [`- ${seenFrom(prefix, path)}${where}${what}`, ...body.map((it) => `  ${it}`)].join('\n')
       }),
   ].join('\n')
 

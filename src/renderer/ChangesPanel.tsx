@@ -61,7 +61,7 @@ import { CommitList, CommitView, Stashes } from './History.tsx'
 import { commitAtom, type ShownCommit, shownCommitAtom, stashesAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { openFile } from './openFile.ts'
-import { isWritten, type ReviewComment, toMessage } from './review.ts'
+import { isWritten, type ReviewComment, toMessage, whereIn } from './review.ts'
 import { Squash, SquashButton } from './Squash.tsx'
 import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
 import { useSecondOpinion } from './secondOpinion.ts'
@@ -758,10 +758,10 @@ const WaitingComments = ({
   return (
     <ul aria-label="Comments" className="max-h-40 overflow-y-auto pb-1">
       {comments.map((comment) => {
-        const { id, path, removed, text } = comment
-        const line = `${comment.line}${removed ? ' (removed)' : ''}`
+        const { id, line, path, text } = comment
+        const where = whereIn(comment, line)
         const at = placeOfComment(comment)
-        const name = `${nameOf(path)}:${line}`
+        const name = `${nameOf(path)}${where}`
         const about = (
           <>
             <span className="max-w-1/2 shrink-0 truncate">{name}</span>
@@ -769,7 +769,7 @@ const WaitingComments = ({
           </>
         )
         const look = {
-          title: `${path}:${line}\n${text.trim()}`,
+          title: `${path}${where}\n${text.trim()}`,
           className: 'flex h-full min-w-0 flex-1 items-center gap-2',
         }
         return (

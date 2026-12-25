@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -75,6 +75,31 @@ test('review the changes, comment on them and hand that to the chat', async ({ h
       '  Start empty',
     ].join('\n'),
   )
+})
+
+test('a comment whose lines were changed says so', async ({ hearthside }) => {
+  const { page } = hearthside
+  prepare(hearthside)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'cart.ts').click()
+  const diff = panel.getByLabel('Diff of src/cart.ts')
+  const cart = readFileSync(join(hearthside.project, 'src/cart.ts'), 'utf8')
+  await panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: /^30$/ }).click()
+  await page.keyboard.type('Add them up')
+
+  hearthside.write('src/cart.ts', cart.replace('export const total', 'export const sum'))
+  await expect(diff).toContainText('These lines have changed since:export const total')
+  await expect(diff).toContainText('26 unchanged lines')
+  // Above the first line, not at one that it isn't about.
+  const [box, first] = [diff.getByText('These lines have changed since'), diff.getByText('26 unchanged lines')]
+  expect((await box.boundingBox())?.y).toBeLessThan((await first.boundingBox())?.y ?? 0)
+  await panel.getByRole('button', { name: '1 comment' }).last().click()
+  await expect(panel.getByRole('list', { name: 'Comments' })).toContainText('cart.ts (was line 30, changed since)')
+
+  hearthside.write('src/cart.ts', `// Prices\n${cart}`)
+  await expect(diff).not.toContainText('These lines have changed since')
+  await expect(panel.getByRole('list', { name: 'Comments' })).toContainText('cart.ts:31')
 })
 
 test('a file that was read is muted until its changes are others', async ({ hearthside }) => {
