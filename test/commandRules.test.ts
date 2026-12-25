@@ -194,6 +194,13 @@ describe('isFinal', () => {
       ...['gh *', 'gh pr *', 'gh pr merge *', 'gh pr create *', 'gh api *', 'gh release delete *'],
       ...['npm publish *', 'npm install *', 'npm run deploy *', 'npm run db:reset *', 'yarn workspace web deploy *'],
       ...['terraform apply *', 'kubectl delete *', 'aws s3 rm *', 'docker system prune *', './scripts/deploy.sh *'],
+      // Most are what Claude 2.1.358 suggests for an ordinary command: they cover any script, program or package.
+      ...['npm run *', 'pnpm run *', 'yarn run *', 'bun run *', 'deno task *', 'uv run *', 'poetry run *', 'go run *'],
+      ...['bundle exec *', 'npm exec *', 'pnpm dlx *', 'yarn workspace *', 'turbo run *', 'nx run *', 'ssh host *'],
+      ...['docker compose *', 'docker volume *', 'docker run *', 'aws s3 *', 'gcloud compute *', 'supabase db *'],
+      ...['npx prisma *', 'cargo sqlx *', 'dotnet ef *', 'php artisan *', 'npm *', 'npx *', 'make *', 'python3 *'],
+      ...['npm add *', 'pnpm add *', 'yarn add *', 'cargo add *', 'uv add *', 'npm ci *', 'pip install *'],
+      ...['go get *', 'uv sync *', 'pnpm up *', 'yarn global *', 'npm it *'],
     ])
       expect(isFinal(pattern), pattern).toBe(true)
   })
@@ -209,17 +216,25 @@ describe('isFinal', () => {
         'npm test *',
         'npm run build *',
       ],
+      ...['curl *', 'curl -sS *', 'ls *', 'mkdir q *', 'touch *', 'cp *', 'npx vitest *', 'pnpm exec tsc *'],
       ...[
-        'curl *',
-        'curl -sS *',
-        'ls *',
-        'mkdir q *',
-        'touch *',
-        'cp *',
-        'python3 *',
-        'npx vitest *',
-        'pnpm exec tsc *',
+        'npm run build',
+        'npm ls *',
+        'pnpm build *',
+        'yarn workspace web build *',
+        'docker compose up *',
+        'uv run pytest *',
       ],
+      ...[
+        'go test *',
+        'cargo build *',
+        'make test *',
+        'just build *',
+        'gradle build *',
+        './gradlew test *',
+        'mix test *',
+      ],
+      ...['composer test *', 'swift build *', './manage.py test *', 'kubectl get *', 'terraform plan *', 'brew list *'],
     ])
       expect(isFinal(pattern), pattern).toBe(false)
   })

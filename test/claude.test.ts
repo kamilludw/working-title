@@ -544,13 +544,13 @@ describe('Claude requests', () => {
     type: 'addRules',
     behavior: 'allow',
     destination: 'localSettings',
-    rules: [{ toolName: 'Bash', ruleContent: 'npm *' }],
+    rules: [{ toolName: 'Bash', ruleContent: 'npm test *' }],
   }
   const edits = { type: 'setMode', mode: 'acceptEdits', destination: 'session' } as const
 
   it('never saves "for this session" to a file, says what it covers, and grants no more than the rule', () => {
     const { answer, approval } = ask('Bash', { command: 'npm test' }, { suggestions: [rule, edits] })
-    expect(approval.detail).toBe('npm test\n\n“Allow for this session” covers: Bash(npm *)')
+    expect(approval.detail).toBe('npm test\n\n“Allow for this session” covers: Bash(npm test *)')
     expect(answer('acceptForSession')).toEqual({
       behavior: 'allow',
       updatedPermissions: [{ ...rule, destination: 'session' }],
@@ -575,6 +575,7 @@ describe('Claude requests', () => {
     const options = (content: string) =>
       ask('Bash', { command: 'x' }, { suggestions: [bash(content)] }).approval.options
     expect(options('git push *')).toEqual(['accept', 'decline'])
+    expect(options('npm run *')).toEqual(['accept', 'decline'])
     expect(options('rm -rf dist')).toEqual(['accept', 'acceptForSession', 'decline'])
   })
   it('passes on what the user answered, and that they skipped', () => {

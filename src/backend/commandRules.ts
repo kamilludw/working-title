@@ -610,6 +610,14 @@ export const missingRules = (
 /** Whether a rule from before still counts: one that would not be offered any more never does. */
 export const isStillRule = (rule: string, folder: string) => missingRules(rule, [], folder)?.join() === rule
 
+/** Groups of commands of tools that aren't known here. */
+const GROUP = /^(php artisan|(aws|az|gcloud|supabase) \S+)$/
+/** A program that has tasks of its own, or may have them, without one. */
+const isTaskless = ([tool = '', second = '', ...more]: ReadonlyArray<string>) => {
+  const line = `${tool} ${second} `
+  return more.length === 0 && !ONE_WORD.has(second) && (RUNS_PROGRAM.test(line) || HAS_TASKS.test(line))
+}
+
 /**
  * Whether a pattern of Claude's for commands covers more than one that can't be taken back, reaches others or installs.
  * Only what is before its first star is known. A pattern without one is a single command.
@@ -622,5 +630,8 @@ export const isFinal = (pattern: string) => {
   if (tool === '') return true
   if (tool === 'git') return !GIT.has(second)
   if (tool === 'gh') return !GH.has(third)
+  // Claude often names only what starts it, as in `npm run *`.
+  if (TWO_WORDS.has(tool)) return ruleOf(words) === null || isTaskless(words)
+  if (RUNS_ANYTHING.has(tool) || GROUP.test(words.join(' '))) return true
   return words.some((word) => !WRAPPERS.has(word) && (GRAVE.test(word) || isGraveTask(word)))
 }
