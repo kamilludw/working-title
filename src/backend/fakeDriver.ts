@@ -362,6 +362,7 @@ const driver = (provider: Provider): ProviderDriver => ({
         steer: (id, text) =>
           Effect.gen(function* () {
             if (!isWaiting) return yield* new ProviderError({ message: 'Not now.' })
+            if (text.startsWith('unread')) return
             isWaiting = false
             yield* emit({ _tag: 'Steered', id })
             yield* finish(`Echo: ${text}`)

@@ -87,6 +87,23 @@ test('send at once with ⌘Enter, and bring back the last message with ⌘↑', 
   await expect(queue(hearthside)).toHaveCount(0)
 })
 
+test('a message that the agent has but did not read can only be changed after Stop', async ({ hearthside }) => {
+  const message = box(hearthside)
+  await hearthside.send('wait for it')
+  await expect(hearthside.page.getByText('Working…')).toBeVisible()
+  await message.fill('unread')
+  await message.press('Meta+Enter')
+  await expect(queue(hearthside)).toHaveText(['unreadRead after this step'])
+  await hearthside.send('later')
+  await expect(queue(hearthside).nth(1).getByRole('button')).toHaveCount(2)
+  await queue(hearthside).nth(1).getByRole('button', { name: 'Delete' }).click()
+  await message.press('Meta+ArrowUp')
+  await expect(message).toHaveValue('wait for it')
+  await button(hearthside, 'Stop').click()
+  await queue(hearthside).getByRole('button', { name: 'Delete' }).click()
+  await expect(queue(hearthside)).toHaveCount(0)
+})
+
 test('decline and say why, with what is in the message box', async ({ hearthside }) => {
   const why = button(hearthside, 'Decline and say why')
   const message = box(hearthside)

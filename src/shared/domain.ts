@@ -253,6 +253,8 @@ export const Thread = Schema.Struct({
   worktree: Schema.NullOr(Worktree),
   /** In the order they are sent. While the thread is idle they wait for the user. */
   queue: Schema.Array(QueuedMessage),
+  /** Those in the queue that the agent has but didn't read yet, so they can't be changed. */
+  handed: Schema.Array(QueuedId),
   title: Schema.String,
   /** Kept above the others of its project. */
   pinned: Schema.Boolean,

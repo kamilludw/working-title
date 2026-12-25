@@ -2873,9 +2873,13 @@ describe('Messages', () => {
       yield* threads.queueMessage(id, say('c'), 'now')
       // Until it is read, it is still queued, but can't be taken back.
       yield* queueIs('b', 'c', 'later')
-      assert.include(yield* messageOf(threads.unqueueMessage(id, yield* idOf('b'))), 'sent already')
+      const [b, c] = [yield* idOf('b'), yield* idOf('c')]
+      const handed = Effect.map(threadOf(threads, id), (thread) => thread?.handed)
+      assert.deepStrictEqual(yield* handed, [b, c])
+      assert.include(yield* messageOf(threads.unqueueMessage(id, b)), 'sent already')
       yield* read('b')
       yield* queueIs('c', 'later')
+      assert.deepStrictEqual(yield* handed, [c])
       yield* read('c')
       yield* queueIs('later')
       assert.strictEqual((yield* threadOf(threads, id))?.state._tag, 'Running')
@@ -2921,6 +2925,8 @@ describe('Messages', () => {
       yield* emit(ended)
       yield* stateIs(threads, id, 'Idle')
       yield* queueIs('c', 'later')
+      // The user can change it again.
+      assert.deepStrictEqual((yield* threadOf(threads, id))?.handed, [])
       yield* threads.sendQueued(id)
       yield* turnIs(calls, 'c')
       yield* emit({ _tag: 'TurnStarted' })
@@ -2951,6 +2957,7 @@ describe('Messages', () => {
       steering.works = false
       yield* threads.queueMessage(id, say('e'), 'now')
       yield* queueIs('e', 'c', 'd', 'later')
+      assert.deepStrictEqual((yield* threadOf(threads, id))?.handed, [])
       assert.deepStrictEqual(turnsIn(calls).slice(3), ['turn b', 'interrupt'])
     }),
   )

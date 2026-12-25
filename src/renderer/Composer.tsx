@@ -75,7 +75,7 @@ export const Composer = (props: {
   readonly children: ReactNode
 }) => {
   const { active, call, input, onAskBoth, thread } = props
-  const { background, id: threadId, projectId, provider, queue } = thread
+  const { background, handed, id: threadId, projectId, provider, queue } = thread
   const preparing = useAtomValue(makingAtom(threadId))
   const making = preparing !== null
   const project = useAtomValue(openedProjectAtom)
@@ -216,7 +216,7 @@ export const Composer = (props: {
     if (await call((client) => client('UnqueueMessage', { threadId, id: message.id }))) edit(message)
   }
   const editLatest = () => {
-    const queued = queue.at(-1)
+    const queued = queue.findLast(({ id }) => !handed.includes(id))
     if (queued) return void takeBack(queued)
     const { content } = props.latest ?? {}
     if (content?._tag === 'UserMessage') edit({ text: content.text, images: content.images ?? [] })
@@ -286,6 +286,7 @@ export const Composer = (props: {
       {queue.length > 0 && (
         <QueuedMessages
           queue={queue}
+          handed={handed}
           waiting={!active && !making}
           onEdit={takeBack}
           onDelete={({ id }) => void call((client) => client('UnqueueMessage', { threadId, id }))}

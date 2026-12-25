@@ -487,7 +487,7 @@ export class Threads extends Context.Service<
         threads: (yield* store.threads).map((row) => {
           // Of all that can go wrong only this has yet to go on, perhaps the next day.
           const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent))
-          return { ...forWindow(row), state, background: [] }
+          return { ...forWindow(row), state, background: [], handed: [] }
         }),
       })
 
@@ -565,6 +565,7 @@ export class Threads extends Context.Service<
           threads: w.threads.map((thread) => (thread.id === id ? { ...thread, ...patch } : thread)),
         }))
       const setState = (id: ThreadId, state: ThreadState) => patchThread(id, { state })
+      const tellHanded = ({ handed, row }: Live) => Effect.suspend(() => patchThread(row.id, { handed: [...handed] }))
       /** Moves an idle thread to `Starting`; false when it is already busy. */
       const claim = (id: ThreadId) =>
         SubscriptionRef.modify(workspace, (w) => {
@@ -731,7 +732,7 @@ export class Threads extends Context.Service<
         // Saved with whatever can be saved next.
         if (isMissed(thread)) thread.row = { ...thread.row, unread: Date.now() }
         const { queue, unread } = thread.row
-        yield* patchThread(id, { queue, unread, state: { _tag: 'Failed', reason } })
+        yield* patchThread(id, { queue, handed: [], unread, state: { _tag: 'Failed', reason } })
         yield* Effect.ignoreCause(noteWorking)
         return reason
       })
@@ -768,6 +769,7 @@ export class Threads extends Context.Service<
         thread.stopped = false
         // What it didn't read, it never gets.
         thread.handed.clear()
+        yield* tellHanded(thread)
         if (stopped) yield* setHalted(id, true)
         thread.endedAt = yield* Clock.currentTimeMillis
         const [next] = thread.row.queue
@@ -882,7 +884,7 @@ export class Threads extends Context.Service<
               Effect.andThen(
                 addItem(thread, content),
                 Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== event.id) })),
-              ),
+              ).pipe(Effect.andThen(tellHanded(thread))),
             )
           }
           case 'Retrying':
@@ -1208,11 +1210,14 @@ export class Threads extends Context.Service<
       const steer = Effect.fnUntraced(function* (thread: Live, session: Session, message: QueuedMessage) {
         const { id, text } = message
         thread.handed.add(id)
+        yield* tellHanded(thread)
         const files = message.images.map((image) => images.pathOf(thread.row.id, image))
         yield* session.steer(id, text, files).pipe(
           Effect.catch(() =>
             // Unless the turn has ended since.
-            Effect.suspend(() => (thread.handed.delete(id) ? makeRoom(thread) : Effect.void)),
+            Effect.suspend(() =>
+              thread.handed.delete(id) ? Effect.andThen(tellHanded(thread), makeRoom(thread)) : Effect.void,
+            ),
           ),
         )
       })
@@ -1387,7 +1392,7 @@ export class Threads extends Context.Service<
           }
           yield* store.saveThread({ ...row, providerThreadId: null, memorySeen: null })
           if (aside) yield* store.setAside(row.id)
-          const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [] }
+          const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [], handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -1470,7 +1475,7 @@ export class Threads extends Context.Service<
           yield* images.copyAll(id, fork.id)
           yield* store.saveThread(fork)
           yield* store.saveItems(fork.id, transcript.items.slice(0, index).map(interruptIfRunning))
-          const thread: Thread = { ...forWindow(fork), state: { _tag: 'Idle' }, background: [] }
+          const thread: Thread = { ...forWindow(fork), state: { _tag: 'Idle' }, background: [], handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -1499,7 +1504,7 @@ export class Threads extends Context.Service<
           } as const
           yield* store.saveThread({ ...row, providerThreadId, memorySeen: null })
           yield* store.saveItems(row.id, items.map(interruptIfRunning))
-          const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [] }
+          const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [], handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),

@@ -1,10 +1,11 @@
-import type { QueuedMessage } from '../shared/domain.ts'
+import type { QueuedId, QueuedMessage } from '../shared/domain.ts'
 import { momentOf } from './amounts.ts'
 import { Icon, IconButton } from './Icon.tsx'
 
 /** What goes to the agent next. Waits for the user when the agent isn't working. */
 export const QueuedMessages = (props: {
   readonly queue: ReadonlyArray<QueuedMessage>
+  readonly handed: ReadonlyArray<QueuedId>
   readonly waiting: boolean
   readonly onEdit: (message: QueuedMessage) => void
   readonly onDelete: (message: QueuedMessage) => void
@@ -44,8 +45,19 @@ export const QueuedMessages = (props: {
             Send<span className="sr-only"> queued</span>
           </button>
         )}
-        <IconButton icon="pencil" label="Edit queued" onClick={() => props.onEdit(message)} />
-        <IconButton icon="trash" label="Delete queued" onClick={() => props.onDelete(message)} />
+        {props.handed.includes(message.id) ? (
+          <span
+            className="shrink-0 px-2 py-1 text-muted"
+            title="The agent has this message, and reads it once the step it is at is done. Stop to change it"
+          >
+            Read after this step
+          </span>
+        ) : (
+          <>
+            <IconButton icon="pencil" label="Edit queued" onClick={() => props.onEdit(message)} />
+            <IconButton icon="trash" label="Delete queued" onClick={() => props.onDelete(message)} />
+          </>
+        )}
       </li>
     ))}
   </ul>
