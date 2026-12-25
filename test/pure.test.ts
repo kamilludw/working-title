@@ -709,9 +709,12 @@ describe('handing a thread over', () => {
     expect(handOver([task, { ...command, status: 'declined' }, next])).toContain(
       'User: task\n\nAgent ran (declined): rm x',
     )
+    // One that was still owed runs after it.
+    const check: ItemContent = { _tag: 'Check', command: 'npm test', output: 'old' }
     for (const by of ['claude', 'codex'] as const) {
       const notice: ItemContent = { _tag: 'Notice', text: clearedBy(by) }
       expect(handOver(items(user('old'), agent('old'), notice, user('b')))).toBeUndefined()
+      expect(handOver(items(user('old'), agent('old'), notice, check, user('b')))).toBeUndefined()
       expect(handOver(items(user('old'), agent('old'), notice, user('a'), agent('new'), user('b')))).not.toContain(
         'old',
       )

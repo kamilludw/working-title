@@ -151,12 +151,13 @@ export const SUMMARISED = {
 export const itemsAfter = (items: ReadonlyArray<Item>, last: ItemId | null) =>
   items.slice(items.findIndex(({ id }) => id === last) + 1)
 
+/** What is in a chat without any agent having done something. */
+const NOT_BY_AGENT: ReadonlyArray<ItemContent['_tag']> = ['UserMessage', 'Notice', 'FilesRestored', 'Check']
+
 /** What an agent that joins a thread has to be told about. Empty when no agent has done anything yet. */
 export const toHandOver = (items: ReadonlyArray<Item>) => {
   const earlier = items.slice(items.findLastIndex(isCleared) + 1)
-  return earlier.every(({ content }) => ['UserMessage', 'Notice', 'FilesRestored'].includes(content._tag))
-    ? []
-    : earlier
+  return earlier.every(({ content }) => NOT_BY_AGENT.includes(content._tag)) ? [] : earlier
 }
 
 export const restoredText = ({ changes, to }: Extract<ItemContent, { _tag: 'FilesRestored' }>) =>
@@ -275,9 +276,7 @@ export const imagesToHandOver = (items: ReadonlyArray<Item>, { from }: Joined) =
 /** Who did it, for an agent that would otherwise take its own work for another's. */
 const openingFor = (earlier: ReadonlyArray<Item>, { from, since, to }: Joined) => {
   const agents = agentsOf(earlier, from)
-  const did = earlier.filter(
-    ({ content }) => !['UserMessage', 'Notice', 'FilesRestored', 'Check'].includes(content._tag),
-  )
+  const did = earlier.filter(({ content }) => !NOT_BY_AGENT.includes(content._tag))
   const all = new Set(did.map(({ id }) => agents.get(id) ?? null))
   const others = [...all].flatMap((agent) => (agent === null || agent === to ? [] : [PROVIDER_NAMES[agent]]))
   if (since !== null)
