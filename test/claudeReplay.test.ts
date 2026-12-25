@@ -1045,6 +1045,34 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('says what an MCP server asked in vain, and doesn’t tell it that the user said no', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      const ask = (request_id: string, message: string) => {
+        const request = { subtype: 'elicitation', mcp_server_name: 'paint', message, mode: 'form' }
+        say({ type: 'control_request', request_id, request })
+      }
+      say(running)
+      yield* settle
+      ask('a', 'Which\nsize?')
+      yield* settle
+      ask('b', 'x'.repeat(300))
+      yield* settle
+      const told = (asked: string) => `paint asked “${asked}”. Hearthside can’t show that, so it got no answer.`
+      assert.deepStrictEqual(events, [
+        { _tag: 'TurnStarted' },
+        { _tag: 'Notice', text: told('Which size?') },
+        { _tag: 'Notice', text: told(`${'x'.repeat(200)}…`) },
+      ])
+      assert.lengthOf(
+        sent.filter((line) => JSON.stringify(line).includes('"action":"cancel"')),
+        2,
+      )
+    }),
+  )
+
   it.effect('says in which folder a command would run, as far as Claude told', () =>
     Effect.gen(function* () {
       const { launcher, say, sent } = scripted()

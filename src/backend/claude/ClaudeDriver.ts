@@ -182,6 +182,14 @@ export const openSession = Effect.fnUntraced(function* (
           },
         ],
       },
+      onElicitation: async ({ message, serverName }) => {
+        const asked = message.replace(/\s+/g, ' ').trim()
+        const short = asked.length > 200 ? `${asked.slice(0, 200).toWellFormed()}…` : asked
+        const text = `${serverName} asked “${short}”. Hearthside can’t show that, so it got no answer.`
+        emit([{ _tag: 'Notice', text }])
+        // Not `decline`, which tells the server that the user said no.
+        return { action: 'cancel' }
+      },
       canUseTool: async (name, toolInput, details) => {
         const proposal = proposalOf(name, toolInput, details.toolUseID)
         if (proposal) {
