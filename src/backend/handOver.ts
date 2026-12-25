@@ -37,15 +37,18 @@ export const BACK_IN_PROJECT = 'Back in the project folder.'
 /**
  * Where a copy of a thread up to the item `at` can go on from. Null when the agent's conversation doesn't have what was
  * before that item, doesn't have it as a turn's first message, or was in another folder then. An agent that took over
- * was told what was before together with its first message, so nothing can be cut off there: every such change leaves a
- * notice after that message.
+ * was told what was before together with the first message that it got, so nothing can be cut off there: every such change
+ * leaves a notice after that message, or after one before it that failed.
  */
 export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cwd: string): ThreadRow['copyOf'] => {
   const { providerThreadId, providerThreadOf } = row
   const [message, ...after] = items.slice(at)
   if (providerThreadId === null || providerThreadOf === null) return null
   if (message?.content._tag !== 'UserMessage' || message.content.during) return null
-  const isOther = after.some(
+  const before = items.slice(0, at)
+  const got = before.findLastIndex(({ content, status }) => content._tag === 'UserMessage' && status === 'completed')
+  const failed = before.findIndex(({ content }, index) => index > got && content._tag === 'UserMessage')
+  const isOther = [...(failed < 0 ? [] : before.slice(failed)), ...after].some(
     ({ content }) =>
       joinedIn(content) !== null ||
       (content._tag === 'Notice' && (content.text.startsWith(WORKS_IN) || content.text === BACK_IN_PROJECT)),

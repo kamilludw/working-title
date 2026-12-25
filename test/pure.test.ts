@@ -12,12 +12,13 @@ import {
 import { withoutDirectives } from '../src/backend/codex/directives.ts'
 import { turnSettings } from '../src/backend/codex/models.ts'
 import { translateNotification } from '../src/backend/codex/translate.ts'
-import { missedBefore } from '../src/backend/handOver.ts'
+import { cutAt, missedBefore } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { legible } from '../src/backend/legible.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
 import { newsOf } from '../src/backend/Memory.ts'
 import { clipIndex, memoryKey, withMemory } from '../src/backend/SharedContext.ts'
+import type { ThreadRow } from '../src/backend/Store.ts'
 import { withoutGaps } from '../src/renderer/blankRuns.ts'
 import { stillWaiting } from '../src/renderer/chosen.ts'
 import { families } from '../src/renderer/families.ts'
@@ -140,6 +141,28 @@ describe('what the user is asked to allow', () => {
   it('stays as it is otherwise', () => {
     for (const text of ['a\n\tb', 'a\r\nb', 'naïve “x” — 你好', '👩🏽‍💻 ❤️ 👨‍👩‍👧', '1️⃣ #️⃣ 🏴󠁧󠁢󠁥󠁮󠁧󠁿'])
       expect(legible(text)).toBe(text)
+  })
+})
+
+describe('what a copy of a chat can go on from', () => {
+  const row = { providerThreadId: 'own', providerThreadOf: 'claude' } as ThreadRow
+  const joined = { from: 'codex', to: 'claude', since: null } as const
+  const itemsOf = (...sent: ReadonlyArray<readonly [Item['status'], isBack?: boolean]>): ReadonlyArray<Item> =>
+    sent.flatMap(([status, isBack], at): ReadonlyArray<Item> => {
+      const message: Item = { id: ItemId.make(String(at)), status, content: { _tag: 'UserMessage', text: `${at}` } }
+      const notice = { _tag: 'Notice', text: 'Claude goes on.', joined } as const
+      return isBack ? [message, { id: ItemId.make(`${at}n`), status: 'completed', content: notice }] : [message]
+    })
+  const isCopied = (items: ReadonlyArray<Item>, message: string) =>
+    cutAt(
+      row,
+      items,
+      items.findIndex(({ id }) => id === message),
+      '/',
+    ) !== null
+  it('is no conversation that was told what came before only with that message', () => {
+    const items = itemsOf(['completed'], ['failed', true], ['failed'], ['completed'], ['completed'])
+    expect(['0', '1', '2', '3', '4'].map((id) => isCopied(items, id))).toEqual([false, false, false, false, true])
   })
 })
 
