@@ -22,7 +22,7 @@ import { create, filesHandlers, move, readContent, saveText } from '../src/backe
 import { listFiles, listFolder } from '../src/backend/files/list.ts'
 import { isInside, toChange, toRead } from '../src/backend/files/paths.ts'
 import { parseMatch, search } from '../src/backend/files/search.ts'
-import { Watcher } from '../src/backend/files/Watcher.ts'
+import { following, Watcher } from '../src/backend/files/Watcher.ts'
 import { recase } from '../src/backend/git/recase.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -559,5 +559,26 @@ describe('watching', () => {
       write('other.md', 'other two')
       yield* link('one', 'two', 'other', 'other two')
     }).pipe(provided),
+  )
+
+  it.live('leaves no watcher outside behind when it ends while it looks', () =>
+    Effect.gen(function* () {
+      mkdirSync(join(home, 'shared'))
+      symlinkSync(join(home, 'shared'), join(root, 'shared'))
+      const watchers = () => process.getActiveResourcesInfo().filter((name) => name === 'FSEventWrap').length
+      // Those of earlier tests go a moment later.
+      yield* Effect.sleep(20).pipe(Effect.repeat({ until: () => watchers() === 0 }), soon)
+      const look = (time: number) =>
+        Effect.gen(function* () {
+          const { look } = yield* following(root, 'shared')
+          yield* Effect.forkScoped(look, { startImmediately: true })
+          yield* Effect.sleep(time)
+          return watchers()
+        }).pipe(Effect.scoped)
+      assert.strictEqual(yield* look(500), 1)
+      yield* look(0)
+      yield* Effect.sleep(500)
+      assert.strictEqual(watchers(), 0)
+    }),
   )
 })

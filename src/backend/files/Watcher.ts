@@ -33,11 +33,13 @@ export const following = Effect.fnUntraced(function* (root: string, path: string
     names: () => [path, real],
     /** In folders outside `root`. */
     changes: Stream.fromQueue(changes),
-    look: Effect.promise(async () => {
+    look: Effect.promise(async (signal) => {
       try {
         const [from, to] = [await realpath(root), await realpath(join(root, path))]
         real = relative(from, to)
         const isFolder = (await stat(to)).isDirectory()
+        // Nobody would close it any more.
+        if (signal.aborted) return
         watchOuter(isInside(from, to) ? null : isFolder ? to : dirname(to), from)
       } catch {
         // It is gone for now, and may come back where it was.
