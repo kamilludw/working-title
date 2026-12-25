@@ -151,6 +151,14 @@ export const addsNothing = Effect.fnUntraced(function* (cwd: string, commit: str
   return merged.stdout.trim() === (yield* git(['rev-parse', `${base}^{tree}`], { cwd })).trim()
 })
 
+/** The same, but not when it only changes nothing because the branch took its own work back: then `base` never had that. */
+export const isIn = Effect.fnUntraced(function* (cwd: string, commit: string, base: string) {
+  if (!(yield* addsNothing(cwd, commit, base))) return false
+  // With `base` merged into it there is no telling, and most often that has the work.
+  if ((yield* git(['rev-list', '--merges', '--max-count=1', commit, `^${base}`], { cwd })) !== '') return true
+  return (yield* tryGit(['diff', '--quiet', '--no-ext-diff', `${base}...${commit}`, '--'], { cwd })).code === 1
+})
+
 export interface PushedBranch {
   readonly branch: string
   readonly commit: string
@@ -204,7 +212,7 @@ const isMerged = Effect.fnUntraced(function* (
 ) {
   if (branch === null || base === branch || base === `origin/${branch}`) return false
   if (ahead === 0) return yield* hasOwnCommits(cwd, branch)
-  if (yield* addsNothing(cwd, commit, base)) return true
+  if (yield* isIn(cwd, commit, base)) return true
   return base.startsWith('origin/') && (yield* onGitHub({ branch, commit, base: base.slice('origin/'.length) }))
 })
 

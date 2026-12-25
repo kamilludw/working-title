@@ -18,6 +18,7 @@ import { Effect, Layer, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
+import { inspectBranch } from '../src/backend/git/branches.ts'
 import { readChanges } from '../src/backend/git/changes.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { isFromFork, markAsFork, readHead } from '../src/backend/worktrees/head.ts'
@@ -503,6 +504,28 @@ describe('worktrees', () => {
         assert.isTrue((yield* stateOf(github)).merged)
         commit(github, { 'a.txt': 'more\n' })
         assert.isFalse((yield* stateOf(github)).merged)
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('does not count work as merged that the branch took back itself', () =>
+    Effect.gen(function* () {
+      const { add, commit, git, shop, stateOf, tools } = yield* setup
+      yield* Effect.gen(function* () {
+        const reverted = yield* add('reverted')
+        commit(reverted, { 'r.txt': '1' })
+        git(reverted, 'revert', '--no-edit', 'HEAD')
+        assert.isFalse((yield* stateOf(reverted)).merged)
+        assert.strictEqual((yield* inspectBranch(shop, 'reverted')).unmerged, 2)
+
+        // This one has main's own copy of its work.
+        const updated = yield* add('updated')
+        commit(updated, { 'u.txt': '1' })
+        git(shop, 'merge', '-q', '--squash', 'updated')
+        git(shop, 'commit', '-qm', 'Squashed')
+        git(shop, 'push', '-q', 'origin', 'main')
+        git(updated, 'merge', '-q', '--no-edit', 'origin/main')
+        assert.isTrue((yield* stateOf(updated)).merged)
       }).pipe(Effect.provide(tools))
     }),
   )

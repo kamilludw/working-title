@@ -5,15 +5,7 @@ import type { Branch, BranchAction, BranchEvent, Replaced } from '../../shared/r
 import { Commit, type WayBack } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
 import { gitDirOf, isFromFork, sharedGitDir } from '../worktrees/head.ts'
-import {
-  addsNothing,
-  branchFrom,
-  defaultBranch,
-  forgetFork,
-  hasForksCode,
-  isStrange,
-  noteFork,
-} from '../worktrees/repo.ts'
+import { branchFrom, defaultBranch, forgetFork, hasForksCode, isIn, isStrange, noteFork } from '../worktrees/repo.ts'
 import { dropStash } from './actions.ts'
 import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
@@ -116,7 +108,7 @@ export const inspectBranch = Effect.fnUntraced(function* (root: string, name: st
   if (commit === null) return yield* fail(`There is no branch ${name} any more.`)
   const base = yield* defaultBranch(root)
   const ahead = yield* count(root, commit, `^${base ?? 'HEAD'}`)
-  if (ahead === 0 || (base !== null && (yield* addsNothing(root, commit, base)))) return { unmerged: 0, alone: 0 }
+  if (ahead === 0 || (base !== null && (yield* isIn(root, commit, base)))) return { unmerged: 0, alone: 0 }
   const others = [`--exclude=${name}`, '--branches', '--tags', ...PUSHED]
   return { unmerged: ahead, alone: yield* count(root, commit, '--not', ...others) }
 })
