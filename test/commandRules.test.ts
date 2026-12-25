@@ -407,6 +407,9 @@ describe('missingRules', () => {
     for (const [line, rule] of [
       ['git add s* docs/*.md', 'git add'],
       ['git show HEAD^', 'git show'],
+      ['git diff HEAD~1 -- src/a.ts', 'git diff'],
+      ['git log main~3..HEAD~', 'git log'],
+      ['git show HEAD~2^:src/a.ts', 'git show'],
       ["git log main '^x'", 'git log'],
       ['npx eslint s*', 'npx eslint'],
       ['pytest test_*', 'pytest'],

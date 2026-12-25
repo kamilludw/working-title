@@ -187,7 +187,7 @@ const isScript = (word: string) => word.includes('/') && !isAbsolute(word)
  */
 const isWild = (written: string, word: string) =>
   /^(''|"")*[=^]/.test(written) || (isPattern(written) && /^([-@*?[]|\w+=)|(^|\/)\.{1,2}[*?[]/.test(word))
-const isPattern = (written: string) => /[*?[^]/.test(written.replace(/'[^']*'|"[^"]*"/g, ''))
+const isPattern = (written: string) => /[*?[^~]/.test(written.replace(/'[^']*'|"[^"]*"/g, ''))
 
 /** Whether a pattern could stand for a file called `deploy` or `x:main`, where that is one more thing to do. */
 const mayNameTask = (words: ReadonlyArray<string>, written: string) => {
@@ -218,8 +218,9 @@ const readsMessage = (words: ReadonlyArray<string>) => /^git commit (.* )?(-F -|
 /** The commands in a line, or null when it has anything that isn't plain: then nobody can tell what it does. */
 export const partsOf = (line: string): ReadonlyArray<Part> | null => {
   const parts: Array<{ words: Array<string>; piped: boolean }> = [{ words: [], piped: false }]
+  // A `~` only counts as in `HEAD~1`: before a word it is somebody's home.
   const token =
-    /(?:(2>&1|2>\/dev\/null)(?=[\s|;]|$)|(&&|\|\||[|;]|\n[ \t\n]*)|((?:'[^']*'|"[^"$`\\!]*"|[^\s'"$`\\!(){}<>#~;&|])+))[ \t]*/y
+    /(?:(2>&1|2>\/dev\/null)(?=[\s|;]|$)|(&&|\|\||[|;]|\n[ \t\n]*)|((?:'[^']*'|"[^"$`\\!]*"|[^\s'"$`\\!(){}<>#~;&|]|(?<=[\w^~])~(?=\d*([\s.:^~;&|]|$)))+))[ \t]*/y
   // Spaces after a last line stay: with them it isn't the end of a message.
   const text = line.replace(/^[ \t\n]+|\n[ \t\n]*$/g, '')
   // Any other space is part of a word for a shell, and so of the name of what runs.
