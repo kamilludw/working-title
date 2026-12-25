@@ -10,6 +10,7 @@ import type {
 } from '../../shared/pullRequest.ts'
 import type { Span } from '../../shared/rpc/report.ts'
 import { ticketIn } from '../../shared/ticket.ts'
+import type { Tip } from './branch.ts'
 
 const CONTEXTS = `totalCount pageInfo { hasNextPage endCursor } nodes {
   __typename
@@ -121,6 +122,11 @@ fragment Brief on PullRequest {
   }
 }
 
+export const COMMITS = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    commits(last: 100) { nodes { commit { oid authoredDate message } } }
+  } }
+}`
 export const REPLY = `mutation($thread: ID!, $body: String!) {
   addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } }
 }`
@@ -292,6 +298,13 @@ export const ByBranch = Struct({
 export const Newest = Struct({
   repository: Struct({ pullRequest: Struct({ id: Text, baseRefName: Text, headRefOid: Text }) }),
 })
+export const CommitsOf = Struct({
+  repository: Struct({
+    pullRequest: Struct({
+      commits: nodes(Struct({ commit: Struct({ oid: Text, authoredDate: Text, message: Text }) })),
+    }),
+  }),
+})
 export const NewestComments = Struct({
   node: Struct({ comments: nodes(Struct({ id: Text, body: Text, viewerDidAuthor: Schema.optional(Flag) })) }),
 })
@@ -336,6 +349,12 @@ const present = <A>(list: { readonly nodes: ReadonlyArray<A | null> } | null) =>
 const plain = (text: string) => text.replaceAll('\r\n', '\n').trim()
 /** Whether GitHub made one text of the other. */
 export const isSame = (a: string, b: string) => plain(a) === plain(b)
+/** Whether a pull request has a commit, or what GitHub made of it with “Update with rebase”. */
+export const hasCommit = ({ repository }: typeof CommitsOf.Type, tip: Tip) =>
+  present(repository.pullRequest.commits).some(
+    ({ commit: { authoredDate, message, oid } }) =>
+      oid === tip.oid || (Date.parse(authoredDate) === tip.authoredAt && isSame(message, tip.message)),
+  )
 /** What came after `lastComment`, or all when that is no longer among the newest. */
 export const commentsAfter = (lastComment: string | null, { node }: typeof NewestComments.Type) => {
   const comments = present(node.comments)

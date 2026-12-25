@@ -32,6 +32,8 @@ export const rawPullRequest = (changes: Record<string, unknown> = {}) => ({
   commits: checksOf([]),
   ...changes,
 })
+/** What GitHub says of one of its commits. As `history`, a pull request has them; else GitHub can't tell. */
+export const commitOf = (oid: string, message: string, authoredDate: string) => ({ oid, message, authoredDate })
 
 export const checksOf = (contexts: ReadonlyArray<unknown>, endCursor: string | null = null) => ({
   nodes: [
@@ -273,6 +275,13 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
     if (query.includes('on PullRequestReviewThread')) {
       const { nodes } = thread.comments
       return say({ data: { node: { comments: { nodes: nodes.slice(-30) } } } })
+    }
+    if (query.includes('authoredDate')) {
+      const one = state.pullRequests.find(({ number }: { number: number }) => number === variables.number)
+      const pullRequest = one.history
+        ? { commits: { nodes: one.history.map((commit: unknown) => ({ commit })) } }
+        : null
+      return say({ data: { repository: { pullRequest } } })
     }
     if (query.includes('$before'))
       return say({

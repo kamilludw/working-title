@@ -81,10 +81,23 @@ const isPushed = Effect.fnUntraced(function* ({ name, remote }: Branch, cwd: str
   return here !== null && here === there
 })
 
-/** Whether the branch has commits that `sha` lacks, also when it was rebased since. */
+/** The last commit of a branch, with what stays the same when it is rebased. */
+export interface Tip {
+  readonly oid: string
+  readonly authoredAt: number
+  readonly message: string
+}
+export const tipOf = Effect.fnUntraced(function* ({ name }: Branch, cwd: string) {
+  const text = yield* git(['log', '-1', '--format=%H%x00%at%x00%B', `refs/heads/${name}`, '--'], { cwd })
+  const [oid = '', authored, message = ''] = text.split('\0')
+  return { oid, authoredAt: Number(authored) * 1000, message } satisfies Tip
+})
+
+/** Whether the branch has commits that `sha` lacks, also when it was rebased since. Null when `sha` isn't here. */
 export const wentOnAfter = Effect.fnUntraced(function* (sha: string, { name }: Branch, cwd: string) {
   const [there, here] = yield* Effect.all([commitAt(cwd, sha), commitAt(cwd, `refs/heads/${name}`)])
-  if (there === null || here === null) return false
+  if (here === null) return false
+  if (there === null) return null
   const { code } = yield* tryGit(['merge-base', '--is-ancestor', here, there], { cwd })
   return code === 1
 })

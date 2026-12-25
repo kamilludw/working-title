@@ -12,9 +12,10 @@ import { makeGitHub } from '../src/backend/github/handlers.ts'
 import { readPullRequestDiff } from '../src/backend/github/lineComments.ts'
 import { type RawCheck, toChecks } from '../src/backend/github/queries.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { ProjectId } from '../src/shared/domain.ts'
 import type { PullRequestAction } from '../src/shared/pullRequest.ts'
 import { Rejected } from '../src/shared/rejected.ts'
-import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
+import { checkRun, checksOf, commitOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
 
 let dir: string
 let folder: string
@@ -307,6 +308,56 @@ describe('the pull request of a branch', () => {
         assert.strictEqual((yield* gitHub.read(folder, null))._tag, 'Found')
         commit('basket.ts', 'Fix the basket')
         assert.strictEqual((yield* gitHub.read(folder, null))._tag, 'None')
+      }),
+    ),
+  )
+
+  it.live('makes place for a new one when the branch went on after its last commit was made on GitHub', () =>
+    run(
+      Effect.gen(function* () {
+        const projectId = ProjectId.make('p')
+        // A new one each time, as it remembers what it asked.
+        const found = Effect.gen(function* () {
+          const gitHub = makeGitHub()
+          const answer = yield* gitHub.read(folder, null)
+          const { found } = yield* gitHub.ofBranches([{ projectId, cwd: folder, branch: 'basket' }])
+          assert.strictEqual(found.length === 1, answer._tag === 'Found')
+          return found.length === 1
+        })
+        const commitHere = (oid = git('rev-parse', 'HEAD')) =>
+          commitOf(oid, git('log', '-1', '--format=%B'), git('log', '-1', '--format=%aI'))
+        const merged = (history?: ReadonlyArray<unknown>) =>
+          gh.set({ pullRequests: [rawPullRequest({ state: 'MERGED', headRefOid: 'b'.repeat(40), history })] })
+        git('checkout', '-qb', 'basket')
+        commit('basket.ts', 'Add a basket')
+        const update = commitOf('b'.repeat(40), 'Merge main into basket', '2026-12-23T15:00:00Z')
+        const updated = [commitHere(), update]
+        const rebased = [commitHere('b'.repeat(40))]
+        // A stranger's old one with the same name.
+        merged([update])
+        assert.isFalse(yield* found)
+        for (const history of [updated, rebased]) {
+          merged(history)
+          assert.isTrue(yield* found)
+        }
+        commit('basket.ts', 'Fix the basket')
+        for (const history of [updated, rebased]) {
+          merged(history)
+          assert.isFalse(yield* found)
+        }
+        // GitHub can't tell.
+        merged()
+        assert.isTrue(yield* found)
+
+        merged(updated)
+        const gitHub = makeGitHub()
+        yield* gitHub.read(folder, null)
+        yield* gitHub.read(folder, null)
+        const asked = gh
+          .calls()
+          .slice(-4)
+          .filter(({ input }) => input.includes('authoredDate'))
+        assert.lengthOf(asked, 1)
       }),
     ),
   )

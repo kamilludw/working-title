@@ -18,6 +18,7 @@ import {
   readBranch,
   readRemotes,
   remotesIn,
+  tipOf,
   wentOnAfter,
 } from './branch.ts'
 import { endOfFailure } from './failedLog.ts'
@@ -112,6 +113,29 @@ export const makeGitHub = () => {
     (branch.pullRequest === number ||
       (headRefName === branch.name && headRepository?.nameWithOwner.toLowerCase() === branch.repo))
 
+  /** Whether a branch went on after its pull request was over, by the last commits of the two: that never changes. */
+  const answers = new Map<string, boolean>()
+  const wentOn = Effect.fnUntraced(function* (
+    repo: Repo,
+    { headRefOid, number }: Pick<Q.RawPullRequest, 'headRefOid' | 'number'>,
+    branch: Branch,
+    cwd: string,
+  ) {
+    const known = yield* wentOnAfter(headRefOid, branch, cwd)
+    if (known !== null) return known
+    // Its last commit was made on GitHub, say by “Update branch”.
+    const tip = yield* tipOf(branch, cwd)
+    const key = `${headRefOid} ${tip.oid}`
+    const before = answers.get(key)
+    if (before !== undefined) return before
+    const { name, owner } = repo
+    return yield* graphql(Q.CommitsOf)(repo, Q.COMMITS, { owner, name, number }, { cwd }).pipe(
+      Effect.map((commits) => !Q.hasCommit(commits, tip)),
+      Effect.tap((answer) => Effect.sync(() => answers.set(key, answer))),
+      Effect.orElseSucceed(() => false),
+    )
+  })
+
   const readAnswer = Effect.fnUntraced(function* (
     cwd: string,
     asked: number | null,
@@ -145,7 +169,7 @@ export const makeGitHub = () => {
       const { checks, raw } = yield* readRest(repo, first, cwd)
       return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, here !== null) } as const
     })
-    if (raw && (raw.state === 'OPEN' || !(yield* wentOnAfter(raw.headRefOid, branch, cwd)))) return yield* found(raw)
+    if (raw && (raw.state === 'OPEN' || !(yield* wentOn(repo, raw, branch, cwd)))) return yield* found(raw)
     const main = repository.defaultBranchRef?.name
     if (main === undefined || (main === branch.name && branch.repo === baseRepo))
       return { _tag: 'NoBranch', branch: branch.name }
@@ -392,7 +416,7 @@ export const makeGitHub = () => {
               Effect.fnUntraced(function* ({ branch, cwd, projectId }) {
                 const own = briefs.filter((raw) => isFrom(branch, raw))
                 const raw = own.find(({ state }) => state === 'OPEN') ?? own[0]
-                if (!raw || (raw.state !== 'OPEN' && (yield* wentOnAfter(raw.headRefOid, branch, cwd)))) return []
+                if (!raw || (raw.state !== 'OPEN' && (yield* wentOn(repo, raw, branch, cwd)))) return []
                 return [{ projectId, branch: branch.name, ...Q.toBrief(raw) }]
               }),
               { concurrency: 4 },
