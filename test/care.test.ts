@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from 'effect'
@@ -32,6 +33,7 @@ import {
 import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
 import type { Care } from '../src/shared/rpc/care.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
+import { asBefore } from './oldDatabase.ts'
 import { sleepingMac } from './sleeping.ts'
 
 let items = 0
@@ -1112,6 +1114,50 @@ describe('a chat that looks after its pull request', () => {
         yield* next.care.LookAfter({ threadId: id, pullRequest: 12 })
         assert.deepStrictEqual(yield* next.lastly(id, 'pullRequest'), [...news, 'user', 'pullRequest'])
         yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'hears nothing by itself after an update from a version that never noted what was stopped',
+    () =>
+      Effect.gen(function* () {
+        const { folder, gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [rawPullRequest({})] })
+        const file = join(folder, '..', 'data.db')
+        const halted = () => {
+          const db = new DatabaseSync(file)
+          const value = db.prepare("SELECT value FROM settings WHERE key = 'halted'").get()?.value
+          db.close()
+          return value
+        }
+        const first = yield* launch
+        const [on, off] = [yield* first.newThread, yield* first.newThread]
+        yield* first.threads.sendTurn(on, 'wait')
+        yield* first.until(first.threads.findThread(on), ({ state }) => state._tag === 'Running')
+        yield* first.threads.interrupt(on)
+        yield* first.idle(on)
+        yield* first.care.LookAfter({ threadId: off, pullRequest: 12 })
+        yield* first.care.LookAfter({ threadId: off, pullRequest: null })
+        yield* first.care.LookAfter({ threadId: on, pullRequest: 12 })
+        yield* first.quit
+        asBefore(file, () => {})
+
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const next = yield* launch
+        assert.strictEqual(halted(), JSON.stringify([on]))
+        const news = ['user', 'Pull request #12 has news. The agent gets it once you go on.']
+        assert.deepStrictEqual(yield* next.lastly(on, 'has news'), news)
+        yield* next.threads.sendTurn(on, 'hello')
+        yield* next.idle(on)
+        yield* next.care.LookAfter({ threadId: on, pullRequest: 12 })
+        yield* next.lastly(on, 'pullRequest')
+        yield* next.quit
+
+        // A build that kept it knows better.
+        asBefore(file, (db) => db.exec("INSERT INTO settings VALUES ('halted', '[]')"))
+        yield* (yield* launch).quit
+        assert.strictEqual(halted(), '[]')
       }),
     120_000,
   )

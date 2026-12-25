@@ -305,6 +305,13 @@ const MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE care ADD COLUMN owedSince TEXT`
   }),
+  '0030_halted': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    // Older builds didn't note which threads were stopped, so none that is looked after may push until its user goes on.
+    yield* sql`INSERT INTO settings (key, value)
+      SELECT 'halted', json_group_array(threadId) FROM care WHERE pullRequest ->> '$.since' IS NOT NULL
+      ON CONFLICT DO NOTHING`
+  }),
 }
 
 /**
