@@ -22,6 +22,10 @@ const RUNS_ANYTHING = new Set([
     ' ',
   ),
 ])
+/** They start what follows, be it a program or, for some, a script of the project. */
+const RUNNERS = new Set('npm pnpm yarn bun npx bunx pnpx uvx uv poetry bundle composer'.split(' '))
+/** With these it is a program for sure, not a script that may have the same name. */
+const RUNS_PROGRAM = /^((npx|bunx|pnpx|uvx) |(npm|pnpm|yarn|bun|bundle|composer) (exec|x|dlx) |(uv|poetry) run )/
 /** What npm does that neither installs nor publishes. It also takes shortened and misspelt names for those. */
 const NPM = new Set(
   'run run-script test t tst start stop restart exec x ls list la ll outdated view info show why explain query audit fund doctor ping root prefix pack cache help search'.split(
@@ -103,7 +107,7 @@ const GRAVE =
 const GRAVE_PART = /^(deploy|publish|unpublish|release|push|drop|destroy|delete|prune|reset|yank)$/i
 /** What other tools call it when they install, or run whatever follows. */
 const GRAVE_COMMAND =
-  /^(pnpm (up|un|it|install-test)|yarn up|bun a|go get|uv (pip )?sync|poetry sync|composer (require|global)|mix do)( |$)/
+  /^(pnpm (up|un|it|install-test)|yarn up|bun a|go get|uv (pip )?sync|poetry sync|composer (require|global)|mix do|(uv|dotnet) tool run)( |$)/
 /** Options with the name of a test or a package after them, not of a task. */
 const NAMED = /^--(tests|filter|projects)$/
 
@@ -239,6 +243,20 @@ const leaves = (arg: string, folder: string) =>
 /** Those that reach further have tables of their own. */
 const REACH = new Set(['git', 'gh'])
 
+/** What a runner starts, with its arguments. */
+const startedBy = ([tool = '', ...args]: ReadonlyArray<string>) => {
+  if (!RUNNERS.has(tool)) return []
+  return WRAPPERS.has(args[0] ?? '') ? args.slice(1) : args
+}
+/** Whether what a runner starts would be asked if it stood there by itself. Of a program nobody knows, names tell. */
+const startsGrave = (words: ReadonlyArray<string>) => {
+  const [started = '', ...args] = startedBy(words)
+  const program = programOf(started)
+  if (TASKS.has(program)) return isRisky(started, args)
+  if (TWO_WORDS.has(program)) return args.length > 0 && ruleOf([program, ...args]) === null
+  return RUNS_PROGRAM.test(words.join(' ')) && !ONE_WORD.has(program) && args.some((arg) => GRAVE_PART.test(arg))
+}
+
 /** The first words of a command that say what it does, or null when saying yes to those would say yes to anything. */
 const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   const [second = '', third = '', ...more] = args
@@ -253,7 +271,7 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   if (tool === 'docker' && [second, third].some((word) => word === 'run' || word === 'exec')) return null
   if (tool === 'npm' && (!NPM.has(second) || (second === 'audit' && args.includes('fix')))) return null
   if (tool === 'pnpm' && second === 'audit' && args.includes('--fix')) return null
-  if (GRAVE_COMMAND.test([tool, ...args].join(' '))) return null
+  if (GRAVE_COMMAND.test([tool, ...args].join(' ')) || startsGrave([tool, ...args])) return null
   if (tool === 'yarn' && second === 'workspace') {
     const inside = ruleOf([tool, ...more])
     return inside && rule(tool, second, third, ...inside.split(' ').slice(1))
@@ -281,7 +299,8 @@ export const missingRules = (
   const parts = partsOf(line)
   if (parts === null || (at !== null && !isInside(folder, at))) return null
   // Its config can run programs, and a folder that came with a commit can have one.
-  if (at === null && parts.some(({ words: [tool] }) => tool === 'git')) return null
+  const runs = parts.flatMap(({ words }) => [words, startedBy(words)])
+  if (at === null && runs.some(([tool = '']) => programOf(tool) === 'git')) return null
   const cds = parts.filter(({ words: [tool] }) => tool === 'cd').slice(1)
   // Where that goes depends on the one before.
   if (cds.some(({ words: [, to = ''] }) => !isAbsolute(to))) return null
@@ -290,7 +309,11 @@ export const missingRules = (
     at !== folder || parts.some(({ words: [tool, to = ''] }) => tool === 'cd' && resolve(folder, to) !== folder)
   if (
     moves &&
-    parts.some(({ words: [tool = '', second = ''] }) => isScript(tool) || (INTERPRETERS.has(tool) && isScript(second)))
+    // `@org/tool` is a package.
+    runs.some(
+      ([tool = '', second = '']) =>
+        (isScript(tool) && !tool.startsWith('@')) || (INTERPRETERS.has(tool) && isScript(second)),
+    )
   )
     return null
   // Made anew, so that a rule from before some check was added doesn't get around it.

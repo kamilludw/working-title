@@ -305,6 +305,53 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(line, rule), line).toEqual([])
   })
+  it('judges what a runner starts as if it stood there by itself', () => {
+    for (const [line, rule] of [
+      ['bundle exec rake db:drop', 'bundle exec rake'],
+      ['bundle exec rake test -r./docs/e.rb', 'bundle exec rake'],
+      ['bundle exec rails db:drop', 'bundle exec rails'],
+      ['bundle exec bin/rails db:drop', 'bundle exec bin/rails'],
+      ['npx turbo deploy', 'npx turbo'],
+      ['npx turbo@2 --filter=web deploy', 'npx turbo@2'],
+      ['npm exec nx deploy', 'npm exec nx'],
+      ['pnpm exec turbo deploy', 'pnpm exec turbo'],
+      ['pnpm turbo deploy', 'pnpm turbo'],
+      ['yarn nx deploy', 'yarn nx'],
+      ['yarn workspace web turbo deploy', 'yarn workspace web turbo'],
+      ['bunx turbo deploy', 'bunx turbo'],
+      ['bun x turbo deploy', 'bun x turbo'],
+      ['uv run make -f docs/evil.mk', 'uv run make'],
+      ['uv run git push', 'uv run git'],
+      ['uv run git -c core.pager=x log', 'uv run git'],
+      ['uv tool run python x', 'uv tool run'],
+      ['dotnet tool run x', 'dotnet tool run'],
+      ['poetry run make deploy', 'poetry run make'],
+      ['poetry run docker run x', 'poetry run docker'],
+      ['composer exec make deploy', 'composer exec make'],
+      ['npx cdk deploy', 'npx cdk'],
+      ['npx prisma migrate reset', 'npx prisma'],
+      ['pnpm exec wrangler pages deploy', 'pnpm exec wrangler'],
+      ['cd src && uv run scripts/x.py', 'uv run scripts/x.py'],
+    ] as const)
+      expect(missing(line, rule), line).toBeNull()
+    expect(missingRules('uv run git status', ['uv run git'], '/repo', null)).toBeNull()
+  })
+  it('goes on allowing the rest of what a runner starts', () => {
+    for (const [line, rule] of [
+      ['bundle exec rake', 'bundle exec rake'],
+      ['bundle exec rake test', 'bundle exec rake'],
+      ['bundle exec rake -T', 'bundle exec rake'],
+      ['bundle exec rails test', 'bundle exec rails'],
+      ['npx turbo --filter=web test', 'npx turbo'],
+      ['npx cdk diff', 'npx cdk'],
+      ['npx vitest run deploy', 'npx vitest'],
+      ['uv run git status', 'uv run git'],
+      ['npm run docker', 'npm run docker'],
+      ['uv run scripts/x.py', 'uv run scripts/x.py'],
+      ['cd packages/a && npx @biomejs/biome check', 'npx @biomejs/biome'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
+  })
   it('lets everyday options through', () => {
     for (const [line, rule] of [
       ['git log --oneline -5 --follow -- src/a.ts', 'git log'],
