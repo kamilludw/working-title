@@ -370,11 +370,16 @@ describe('what the user hears about', () => {
       yield* threads.sendTurn(done, 'hello')
       yield* until(() => news().length > 0)
       assert.deepInclude(news()[0], { _tag: 'Notify', threadId: done })
+      // Below the first, it may be out of sight.
+      const second = yield* newThread
+      yield* threads.sendTurn(second, 'approve this too')
+      yield* until(() => news().length > 1)
+      assert.deepInclude(news()[1], { _tag: 'Notify', threadId: second })
       // Scrolled away from it, or gone to another app.
       yield* threads.look([], false, false)
       yield* threads.sendTurn(missed, 'approve that')
-      yield* until(() => news().length > 1)
-      assert.deepInclude(news()[1], { _tag: 'Notify', threadId: missed })
+      yield* until(() => news().length > 2)
+      assert.deepInclude(news()[2], { _tag: 'Notify', threadId: missed })
     }),
   )
 

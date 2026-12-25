@@ -25,7 +25,7 @@ export const AttentionRpc = RpcGroup.make(
   /**
    * The chats in front of the user: two when they are compared, none when the window doesn't have the focus. `moved`:
    * they went to another chat or page, rather than to another app or back. `overview`: they have the top of the overview
-   * in front of them, where every question appears.
+   * in front of them, where a question appears that is the only one.
    */
   Rpc.make('Look', {
     payload: { threadIds: Schema.Array(ThreadId), overview: Schema.Boolean, moved: Schema.Boolean },

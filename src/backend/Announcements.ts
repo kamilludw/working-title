@@ -193,7 +193,10 @@ export const layer = (main: MainPort) =>
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
         if (threads.isLookedAt(thread.id)) return
         if (thread.state._tag === 'AwaitingApproval' || needsModel(thread)) {
-          if (!needsYou || threads.seesQuestions()) return
+          if (!needsYou) return
+          // Below others it may be out of sight.
+          const isOnly = busyChats(all).filter(({ needsYou }) => needsYou).length === 1
+          if (isOnly && threads.seesQuestions()) return
         } else {
           // An earlier turn, once it goes on after a question.
           if (!finished || isActive(thread.state)) return
