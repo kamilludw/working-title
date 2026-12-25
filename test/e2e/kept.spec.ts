@@ -59,9 +59,19 @@ test('answers that were not sent yet are still there after a reload, until nothi
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   await expect(ui).toBeHidden()
   await expect.poll(kept).toHaveLength(0)
-  // A password is never written down.
-  await hearthside.send('ask for a password')
-  await page.getByLabel('Which password?').fill('hunter2')
+  // A password is never written down, and is forgotten too: questions have the same ids again in each session.
+  const password = page.getByLabel('Which password?')
+  const askInNewSession = async (crashes: number) => {
+    await hearthside.send('crash')
+    await expect(page.getByRole('main').getByText('The fake agent crashed.')).toHaveCount(crashes)
+    await hearthside.send('ask for a password')
+    await expect(password).toHaveValue('')
+  }
+  await askInNewSession(1)
+  await password.fill('hunter2')
   expect(await kept()).toHaveLength(0)
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(password).toBeHidden()
+  await askInNewSession(2)
   await page.getByRole('button', { name: 'Skip' }).click()
 })

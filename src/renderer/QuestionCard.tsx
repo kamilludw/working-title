@@ -23,9 +23,12 @@ const secretsAtom = Atom.family((_: ThreadId) => Atom.make(NONE).pipe(Atom.keepA
 /** For when nothing is asked any more: an agent that stops takes its questions along. */
 export const useForgetChoices = (threadId: ThreadId, asksNothing: boolean) => {
   const setChoices = useAtomSet(choicesAtom(threadId))
+  const setSecrets = useAtomSet(secretsAtom(threadId))
   useEffect(() => {
-    if (asksNothing) setChoices(NONE)
-  }, [asksNothing, setChoices])
+    if (!asksNothing) return
+    setChoices(NONE)
+    setSecrets(NONE)
+  }, [asksNothing, setChoices, setSecrets])
 }
 
 const answersOf = ({ isOwn, labels, own }: Choice) => [...labels, ...(isOwn && own.trim() !== '' ? [own.trim()] : [])]
