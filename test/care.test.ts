@@ -1005,6 +1005,8 @@ describe('checks after a turn', () => {
           const id = yield* app.newThread
           yield* app.threads.sendTurn(id, 'wait')
           yield* tagIs(app, id, 'Running')
+          // Until its agent has begun, a quit leaves nothing for it to go on with, and the check runs by itself.
+          yield* app.until(app.threads.findThread(id), ({ providerThreadOf }) => providerThreadOf !== null)
           return id
         })
         const stopped = yield* waiting(first)
