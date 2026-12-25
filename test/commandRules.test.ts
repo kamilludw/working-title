@@ -588,6 +588,16 @@ describe('missingRules', () => {
         expect(missing(`${start} ${task}`, start), `${start} ${task}`).toBeNull()
     }
   })
+  it('allows a script with the name of a tool when it is given nothing', () => {
+    for (const script of ['scripts/bundle', 'scripts/docker', './scripts/swift']) {
+      expect(missing(script), script).toEqual([script])
+      expect(isStillRule(script, '/repo'), script).toBe(true)
+    }
+    expect(missing('scripts/docker run x', 'scripts/docker')).toBeNull()
+    // Those install.
+    for (const line of ['bin/bundle', './vendor/bin/composer', 'node_modules/.bin/yarn'])
+      expect(missing(line, line), line).toBeNull()
+  })
   it('names the task of artisan, however it is started', () => {
     for (const tool of ['./artisan', 'php artisan', 'php ./artisan', './vendor/bin/sail artisan']) {
       expect(missing(`${tool} test --filter=a`), tool).toEqual([`${tool} test`])

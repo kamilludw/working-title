@@ -136,6 +136,8 @@ const COMPOSER =
   'require update upgrade install reinstall remove uninstall global config create-project self-update selfupdate'.split(
     ' ',
   )
+/** The real ones, which install when they are given nothing. */
+const INSTALLS_BARE = /(^|\/)\.?bin\/(bundle|composer|yarn)$/
 /** Options with the name of a test or a package after them, not of a task. */
 const NAMED = /^(\S+ --(tests|filter|projects)|turbo -F|nx -p|mvnw? -pl)$/
 /** With these nx takes tasks anywhere. After a task of its own it takes a project. */
@@ -380,6 +382,7 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
     if (runsAnything(tool) || isGrave(basename(tool))) return null
     if (TASKS.has(program) || program === 'rails' || ONE_WORD.has(program)) return rule(tool)
     if (!TWO_WORDS.has(program)) return ruleWithTask([tool], args)
+    if (args.length === 0) return INSTALLS_BARE.test(tool) ? null : rule(tool)
     const inside = ruleOf([program, ...args])
     return inside && rule(tool, ...inside.split(' ').slice(1))
   }
