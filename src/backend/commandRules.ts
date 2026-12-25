@@ -238,6 +238,8 @@ export const partsOf = (line: string): ReadonlyArray<Part> | null => {
       const meant = word.replace(/'([^']*)'|"([^"]*)"/g, (_, single, double) => single ?? double)
       const isPath = words[0] === 'git' && endOfOptions(words) !== -1
       if (!isPath && (isWild(word, meant) || mayNameTask(words, word))) return null
+      // It would show the names of files outside the folder. Paths of other tools are looked at later.
+      if (words[0] === 'echo' && isPattern(word) && /^\/|\.\./.test(meant)) return null
       words.push(meant)
     }
   }

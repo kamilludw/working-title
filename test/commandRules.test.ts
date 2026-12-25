@@ -482,6 +482,11 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(line, rule), line).toEqual([])
   })
+  it('asks when echo would show the names of files outside the project', () => {
+    for (const line of ['echo /Users/*', 'npm test; echo ../*', 'echo src/../../*'])
+      expect(missing(line, 'npm test'), line).toBeNull()
+    for (const line of ['echo src/*', 'echo "/x/*"', 'echo done. /x']) expect(missing(line), line).toEqual([])
+  })
   it('asks for options that run something else, write anywhere or lose something', () => {
     for (const [line, rule] of [
       ["git grep -O'touch /tmp/x;' foo", 'git grep'],
