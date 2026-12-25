@@ -901,6 +901,15 @@ const ChangeList = ({
 /** How long nothing moves before all diffs seem to be read. */
 const SETTLING = 3_000
 
+/** The files that are drawn in a list, with how far each begins above its top. */
+const spotsOf = (list: HTMLElement): ReadonlyArray<Spot> => {
+  const { top } = list.getBoundingClientRect()
+  return [...list.querySelectorAll<HTMLElement>('[data-file]')].map((row) => ({
+    key: row.dataset.file ?? '',
+    offset: top - row.getBoundingClientRect().top,
+  }))
+}
+
 /** What has files in it. It goes to one that is asked for. */
 const Scroller = ({
   place,
@@ -935,6 +944,24 @@ const Scroller = ({
   }
   const latestGroups = useRef(groups)
   latestGroups.current = groups
+  /** Where the files are before this is drawn, from the one at the top on. */
+  const seen = useRef<ReadonlyArray<Spot>>([])
+  const drawn = scroller.current && scroller.current.scrollTop > 0 ? spotsOf(scroller.current) : []
+  seen.current = drawn.slice(
+    Math.max(
+      0,
+      drawn.findLastIndex(({ offset }) => offset >= 0),
+    ),
+  )
+  // An agent that writes files above must not move what the user reads. Not every such change is one that Chromium
+  // makes up for by itself.
+  useLayoutEffect(() => {
+    const list = scroller.current
+    if (!list || going.current || seen.current.length === 0) return
+    const now = new Map(spotsOf(list).map(({ key, offset }) => [key, offset]))
+    const kept = seen.current.find(({ key }) => now.has(key))
+    if (kept) list.scrollTop += kept.offset - (now.get(kept.key) ?? kept.offset)
+  })
   const [leave] = useState(() => (key: string, step: Step) => enter(nextFile(latestGroups.current, key, step), step))
   const go = useRef(() => {})
   const stop = () => {

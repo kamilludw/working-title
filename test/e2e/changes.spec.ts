@@ -237,10 +237,14 @@ test('stays quick and in place with thousands of files', async ({ hearthside }) 
   await expect(panel).toContainText('5,000 files')
   const scroller = panel.locator('[data-scroller]')
   await scroller.evaluate((element) => element.scrollTo({ top: 70_000 }))
-  await expect(panel.getByRole('button', { name: 'file2505.ts' }).first()).toBeVisible()
+  const row = panel.getByRole('button', { name: 'file2505.ts' }).first()
+  await expect(row).toBeVisible()
+  const place = async () => ((await row.boundingBox())?.y ?? 0) - ((await scroller.boundingBox())?.y ?? 0)
+  const before = await place()
+  // It comes above the others.
   hearthside.write('README.md', '# Changed\n')
   await expect(panel).toContainText('5,001 files')
-  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(70_000)
+  await expect.poll(place).toBe(before)
 })
 
 test('go from a diff to the same line in the editor, and come back to the same place', async ({ hearthside }) => {
