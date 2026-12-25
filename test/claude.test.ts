@@ -273,7 +273,8 @@ describe('Claude items', () => {
     expect(output(failed(20_012), 'Error', { is_error: true })).toBe(
       `${failed(20_012)}\nClaude cut this output off here.`,
     )
-    expect(output(failed(5_000), 'Error', { is_error: true })).toBe(failed(5_000))
+    // With a higher BASH_MAX_OUTPUT_LENGTH, more of the middle can be missing while the end is there.
+    for (const cut of [5_000, 44_914]) expect(output(failed(cut), 'Error', { is_error: true })).toBe(failed(cut))
   })
   it('tells a stopped tool from a failed one, and leaves out what Claude tells itself', () => {
     const [, stopped] = items(

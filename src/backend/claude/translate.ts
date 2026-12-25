@@ -129,9 +129,14 @@ const contentOf = (name: string, raw: unknown): ItemContent => {
 }
 
 export const CUT = 'Claude cut this output off here.'
-/** Of a command that failed, Claude keeps 30,000 characters and then leaves out all but the first and last 5,000. */
-const lacksEnd = (output: string) =>
-  Number(/\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n/.exec(output)?.[1]) >= 20_000
+/**
+ * Of a command that failed, Claude keeps 30,000 characters, adds a line or two of its own, and then leaves out all but
+ * the first and last 5,000. More is missing only if the user raised the limit, and then the end can be there.
+ */
+const lacksEnd = (output: string) => {
+  const missing = Number(/\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n/.exec(output)?.[1])
+  return missing >= 20_000 && missing < 21_000
+}
 
 const withResult = (content: ItemContent, output: string, value: unknown, end: string | null = null): ItemContent => {
   switch (content._tag) {
