@@ -109,8 +109,10 @@ const GRAVE_PART = /^(deploy|publish|unpublish|release|push|drop|destroy|delete|
 /** What other tools call it when they install, or run whatever follows. */
 const GRAVE_COMMAND =
   /^(pnpm (up|un|it|install-test)|yarn (up|global|workspaces (foreach|focus))|bun a|go get|uv (pip )?sync|poetry sync|mix (do|\w+\.(get|update|install))|(uv|dotnet) tool run)( |$)/
-/** What Rails does with any code or query. */
-const RAILS_ANYTHING = /^(runner|r|console|c|dbconsole|db)$/
+/** What Rails does with any code, template or query. */
+const RAILS_ANYTHING = /^(runner|r|console|c|dbconsole|db|new|plugin)$/
+/** Its own commands whose options look like those of rake, which gets nearly all the rest. */
+const RAILS_OWN = /^(test(:\w+)?|t|routes|server|s|generate|g|notes)$/
 /** What Composer calls it. It takes any start of these too. */
 const COMPOSER =
   'require update upgrade install reinstall remove uninstall global config create-project self-update selfupdate'.split(
@@ -229,7 +231,8 @@ const isRisky = (tool: string, args: ReadonlyArray<string>) => {
   if (name === 'rails' && RAILS_ANYTHING.test(args.find((arg) => !arg.startsWith('-')) ?? '')) return true
   // Its other arguments are files and names.
   if (name === 'rails' && args.some((arg) => /^\w+:\w/.test(arg) && isGrave(arg))) return true
-  return options.some((arg) => RISKY.get(name)?.test(arg))
+  const risky = RISKY.get(name === 'rails' && !RAILS_OWN.test(args[0] ?? '') ? 'rake' : name)
+  return options.some((arg) => risky?.test(arg))
 }
 
 /** An option as the tables have it, as tools differ in how much of its spelling they mind. */

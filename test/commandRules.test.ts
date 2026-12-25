@@ -339,10 +339,17 @@ describe('missingRules', () => {
       expect(missing(line, rule), line).toEqual([])
   })
   it('has none for a tool that runs whatever code it is given', () => {
-    for (const command of ["runner 'User.delete_all'", 'r x.rb', 'console', 'c', 'dbconsole', 'db'])
+    for (const command of [
+      ...["runner 'User.delete_all'", 'r x.rb', 'console', 'c', 'dbconsole', 'db', 'new x -m tmp/a.rb', 'plugin new x'],
+      // Rails hands these to rake.
+      ...['app:template LOCATION=https://example.com/a.rb', "-e 'puts 1'", "db:migrate -e 'puts 1'", '-f tmp/a.rake'],
+    ])
       for (const tool of ['rails', 'bin/rails', 'bundle exec rails', 'bundle exec bin/rails'])
         expect(missing(`${tool} ${command}`, tool), `${tool} ${command}`).toBeNull()
-    for (const line of ['bin/rails test test/runner_test.rb', 'bin/rails routes -c users'])
+    for (const line of [
+      ...['bin/rails test test/runner_test.rb', 'bin/rails test -f', 'bin/rails test:system -e test'],
+      ...['bin/rails routes -c users', 'bin/rails routes -g users', 'bin/rails db:migrate --trace', 'bin/rails -T'],
+    ])
       expect(missing(line, 'bin/rails'), line).toEqual([])
   })
   it('judges what a runner starts as if it stood there by itself', () => {
