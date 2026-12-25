@@ -10,6 +10,7 @@ import {
 import { type Diagnostic, forEachDiagnostic, lintGutter, setDiagnostics } from '@codemirror/lint'
 import { EditorState, type Extension, Prec, StateEffect, StateField, type Text } from '@codemirror/state'
 import { EditorView, hoverTooltip, keymap, showTooltip, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+import { isPackage } from '../../shared/paths.ts'
 import type { Completion, Severity, Signature } from '../../shared/rpc/language.ts'
 import { isRepeated } from '../files/twins.ts'
 import { offsetIn, openDocuments, positionIn } from './documents.ts'
@@ -240,9 +241,6 @@ const look = EditorView.theme({
   '.cm-dialog label': { fontSize: '12px' },
   '.cm-tooltip.cm-completionInfo': { padding: '0', maxWidth: '24rem', whiteSpace: 'normal' },
 })
-
-/** Installed, not the project's own. */
-export const isPackage = (file: string) => file.includes('/node_modules/')
 
 /** What language servers add to the editor of a file while it is on screen. */
 export const languageHelp = (

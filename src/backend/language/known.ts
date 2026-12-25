@@ -131,9 +131,10 @@ export interface FoundServer extends Candidate {
 
 /** Where a project's own tools can be for a file, nearest first. */
 export const toolFolders = (root: string, path: string) => {
+  const bins = ['node_modules/.bin', ...(languageOf(path) === 'python' ? ['.venv/bin', 'venv/bin'] : [])]
   const folders: Array<string> = []
   for (let at = dirname(join(root, path)); at.length >= root.length; at = dirname(at)) {
-    folders.push(join(at, 'node_modules', '.bin'))
+    folders.push(...bins.map((bin) => join(at, bin)))
     if (at === root) break
   }
   return folders

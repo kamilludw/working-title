@@ -32,6 +32,7 @@ import { Threads } from '../src/backend/Threads.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
 import { applyChanges, changedLines, linesWith, toChanges } from '../src/shared/edits.ts'
+import { isPackage } from '../src/shared/paths.ts'
 import { inverseOf } from '../src/shared/replace.ts'
 import type { DocumentState, Edit } from '../src/shared/rpc/language.ts'
 import { installLanguageServer } from './languageServer.ts'
@@ -270,7 +271,35 @@ describe('finding servers', () => {
       '/code/shop/web/node_modules/.bin',
       '/code/shop/node_modules/.bin',
     ])
+    assert.deepStrictEqual(toolFolders('/code/shop', 'api/a.py'), [
+      '/code/shop/api/node_modules/.bin',
+      '/code/shop/api/.venv/bin',
+      '/code/shop/api/venv/bin',
+      '/code/shop/node_modules/.bin',
+      '/code/shop/.venv/bin',
+      '/code/shop/venv/bin',
+    ])
   })
+  it.effect('of a virtual environment only for Python, before the user’s own', () =>
+    Effect.gen(function* () {
+      const path = [join(home, 'bin'), '/usr/bin', '/bin'].join(delimiter)
+      script(join(home, 'bin/ruff'), '')
+      script(join(root, '.venv/bin/ruff'), '')
+      script(join(root, '.venv/bin/pyright-langserver'), '')
+      script(join(root, '.venv/bin/biome'), '')
+      assert.deepStrictEqual(yield* names('api/a.py', path), [
+        '~/shop/.venv/bin/pyright-langserver',
+        '~/shop/.venv/bin/ruff',
+      ])
+      assert.deepStrictEqual(yield* names('api/a.ts', path), [])
+    }),
+  )
+})
+
+it('installed packages are told from the project’s code', () => {
+  for (const path of ['node_modules/a/i.js', '/w/web/node_modules/a/i.js', '.venv/lib/python3.13/site-packages/x.py'])
+    assert.isTrue(isPackage(path), path)
+  for (const path of ['src/a.ts', 'site-packages.md', 'src/node_modules.ts']) assert.isFalse(isPackage(path), path)
 })
 
 describe('uses of a name', () => {

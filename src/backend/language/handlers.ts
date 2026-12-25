@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 import { Effect, Fiber, FiberSet, Queue, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import { applyChanges, changedLines, linesWith, partsAt, toChanges } from '../../shared/edits.ts'
+import { isPackage } from '../../shared/paths.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { SearchMatch } from '../../shared/rpc/files.ts'
 import type {
@@ -76,7 +77,6 @@ type At = { readonly place: Place; readonly path: string }
 type Where = At & { readonly position: Position }
 
 const uriIn = (root: string, file: string) => protocol.uriOf(join(root, file))
-const isPackage = (path: string) => path.split(sep).includes('node_modules')
 /** Not data, which can hold secrets: a text can be written so that a server names any file. */
 const isCode = (path: string) => ![null, 'json', 'jsonc', 'terraform-vars'].includes(languageOf(path))
 const overlaps = (a: Range, b: Range) => {
