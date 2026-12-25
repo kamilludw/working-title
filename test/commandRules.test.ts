@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isStillRule, mayFillFile, missingRules, partsOf } from '../src/backend/commandRules.ts'
+import { isFinal, isStillRule, mayFillFile, missingRules, partsOf } from '../src/backend/commandRules.ts'
 
 const missing = (line: string, ...allowed: ReadonlyArray<string>) => {
   const rules = missingRules(line, allowed, '/repo')
@@ -104,6 +104,46 @@ describe('mayFillFile', () => {
       ...[`grep "=>" src`, `grep '->' a | wc -l`, `git log --format='<%an>'`],
     ])
       expect(mayFillFile(line), line).toBe(false)
+  })
+})
+
+describe('isFinal', () => {
+  it('keeps a pattern that covers what can’t be taken back or reaches others from holding for a session', () => {
+    for (const pattern of [
+      ...['git push *', 'git push:*', 'git push*', 'git push origin *', 'git push origin feat/*', 'git -C a push *'],
+      ...['git *', 'git:*', '*', 'git reset *', 'git clean *', 'git checkout *', 'git branch *', 'git stash *'],
+      ...['rm *', 'rm:*', 'rm -rf *', 'rm -f a*', 'rm * b', 'sudo rm *', 'xargs rm *', 'env A=1 git push *'],
+      ...['gh *', 'gh pr *', 'gh pr merge *', 'gh pr create *', 'gh api *', 'gh release delete *'],
+      ...['npm publish *', 'npm install *', 'npm run deploy *', 'npm run db:reset *', 'yarn workspace web deploy *'],
+      ...['terraform apply *', 'kubectl delete *', 'aws s3 rm *', 'docker system prune *', './scripts/deploy.sh *'],
+    ])
+      expect(isFinal(pattern), pattern).toBe(true)
+  })
+  it('leaves one exact command, and patterns for the rest', () => {
+    for (const pattern of [
+      ...['rm -rf dist', 'git push origin main', 'npm publish', 'rm \\*'],
+      ...[
+        'git commit *',
+        'git add *',
+        'git status:*',
+        'gh pr view *',
+        'gh run list *',
+        'npm test *',
+        'npm run build *',
+      ],
+      ...[
+        'curl *',
+        'curl -sS *',
+        'ls *',
+        'mkdir q *',
+        'touch *',
+        'cp *',
+        'python3 *',
+        'npx vitest *',
+        'pnpm exec tsc *',
+      ],
+    ])
+      expect(isFinal(pattern), pattern).toBe(false)
   })
 })
 

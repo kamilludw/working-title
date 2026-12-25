@@ -593,3 +593,18 @@ export const missingRules = (
 
 /** Whether a rule from before still counts: one that would not be offered any more never does. */
 export const isStillRule = (rule: string, folder: string) => missingRules(rule, [], folder)?.join() === rule
+
+/**
+ * Whether a pattern of Claude's for commands covers more than one that can't be taken back, reaches others or installs.
+ * Only what is before its first star is known. A pattern without one is a single command.
+ */
+export const isFinal = (pattern: string) => {
+  const [, start] = /^([\s\S]*?)[ :]?(?<!\\)\*/.exec(pattern) ?? []
+  if (start === undefined) return false
+  const words = start.split(/\s+/)
+  const [tool = '', second = '', third = ''] = words
+  if (tool === '') return true
+  if (tool === 'git') return !GIT.has(second)
+  if (tool === 'gh') return !GH.has(third)
+  return words.some((word) => !WRAPPERS.has(word) && (GRAVE.test(word) || isGraveTask(word)))
+}

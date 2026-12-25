@@ -28,6 +28,7 @@ import {
   type TokenUse,
 } from '../../shared/domain.ts'
 import { CLEARED, STARTED, SUMMARISED } from '../../shared/transcript.ts'
+import { isFinal } from '../commandRules.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { isInside } from '../files/paths.ts'
 import { signInNotice } from '../SharedContext.ts'
@@ -669,7 +670,12 @@ type AskOptions = Pick<
  */
 const sessionGrant = (cwd: string, content: ItemContent, options: AskOptions) => {
   if (options.suppressAlwaysAllowRule) return null
-  const rules = (options.suggestions ?? []).filter((update) => update.type === 'addRules')
+  const rules = (options.suggestions ?? []).flatMap((update) => {
+    if (update.type !== 'addRules') return []
+    // A yes to a commit and its push would otherwise hold for every later push, `--force` too.
+    const kept = update.rules.filter((rule) => rule.toolName !== 'Bash' || !isFinal(rule.ruleContent ?? '*'))
+    return kept.length > 0 ? [{ ...update, rules: kept }] : []
+  })
   if (rules.length > 0) {
     const names = rules.flatMap((update) =>
       update.rules.map((r) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : toolLabel(r.toolName))),

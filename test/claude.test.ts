@@ -558,6 +558,25 @@ describe('Claude requests', () => {
     expect(answer('accept')).toEqual({ behavior: 'allow' })
     expect(answer('decline')).toMatchObject({ behavior: 'deny' })
   })
+  it('grants a commit for the session, but not the push that came with it', () => {
+    const bash = (...contents: ReadonlyArray<string>): PermissionUpdate => ({
+      ...rule,
+      rules: contents.map((ruleContent) => ({ toolName: 'Bash', ruleContent })),
+    })
+    const push = 'git commit -m x && git push'
+    for (const suggestions of [[bash('git commit *', 'git push *')], [bash('git commit *'), bash('git push *')]]) {
+      const { answer, approval } = ask('Bash', { command: push }, { suggestions })
+      expect(approval.detail).toBe(`${push}\n\n“Allow for this session” covers: Bash(git commit *)`)
+      expect(answer('acceptForSession')).toEqual({
+        behavior: 'allow',
+        updatedPermissions: [{ ...bash('git commit *'), destination: 'session' }],
+      })
+    }
+    const options = (content: string) =>
+      ask('Bash', { command: 'x' }, { suggestions: [bash(content)] }).approval.options
+    expect(options('git push *')).toEqual(['accept', 'decline'])
+    expect(options('rm -rf dist')).toEqual(['accept', 'acceptForSession', 'decline'])
+  })
   it('passes on what the user answered, and that they skipped', () => {
     const options = ['Blue', 'Red'].map((label) => ({ label, description: '' }))
     const input = {
