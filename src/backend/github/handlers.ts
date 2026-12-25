@@ -225,7 +225,7 @@ export const makeGitHub = () => {
           const thread = threadFor(shown, comment)
           if (thread) return Effect.succeed(thread)
           const where = `${comment.path}:${comment.line}`
-          const why = `${where} isn’t in the pull request’s diff as you saw it. Nothing was sent.`
+          const why = `${where} isn’t in the pull request’s diff as you saw it. Nothing was sent. If it still counts, write it anew.`
           return Effect.fail(new Rejected({ message: why }))
         })
         const review = { id, commit, event: Q.EVENT[verdict], body, threads }

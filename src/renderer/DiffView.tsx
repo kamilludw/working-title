@@ -22,7 +22,7 @@ import { IconButton } from './Icon.tsx'
 import { languages } from './languages.ts'
 import { changeButton, changeButtons, makePartControls, type PartActions } from './partControls.ts'
 import { removedIn, roomAt } from './parts.ts'
-import { cutQuote, findQuote, isWritten, type ReviewComment } from './review.ts'
+import { cutQuote, findQuote, follow, isWritten, type ReviewComment } from './review.ts'
 import { enterIn, goToChange, type Step, stepIn } from './steps.ts'
 
 const toText = (content: string) => Text.of(content.split(/\r\n?|\n/))
@@ -147,8 +147,13 @@ export interface Review {
   readonly comments: ReadonlyArray<ReviewComment>
   /** Git's name for the file as it is now. */
   readonly file: string | null
+  /** And for the one where the branch began, when that is what it is compared with. */
+  readonly base: string | null
   readonly add: (comment: Pick<ReviewComment, 'line' | 'quote' | 'removed'>) => void
-  readonly change: (id: string, change: Partial<Pick<ReviewComment, 'changed' | 'file' | 'line' | 'text'>>) => void
+  readonly change: (
+    id: string,
+    change: Partial<Pick<ReviewComment, 'changed' | 'file' | 'isOnly' | 'line' | 'text'>>,
+  ) => void
   readonly remove: (id: string) => void
 }
 
@@ -430,15 +435,22 @@ const LoadedDiff = ({
 
   // The agent may have moved the lines since, or changed them.
   useEffect(() => {
-    if (!isFile) return
-    for (const { comment, found, isChanged } of placed ?? []) {
-      if (comment.removed) continue
-      const line = found ?? comment.line
-      const file = (found === null ? comment.file : review?.file) ?? null
-      if (line !== comment.line || isChanged !== (comment.changed ?? false) || file !== (comment.file ?? null))
-        review?.change(comment.id, { line, changed: isChanged, file })
+    if (!isFile || !review) return
+    for (const { comment } of placed ?? []) {
+      // Where else lines are gone from, they have other numbers.
+      if (comment.removed && (review.base === null || comment.madeOn !== 'SinceBase')) continue
+      const now = comment.removed
+        ? follow(comment, isBoth ? oldLines : lines, review.base)
+        : follow(comment, lines, review.file)
+      if (
+        now.line !== comment.line ||
+        now.changed !== (comment.changed ?? false) ||
+        now.file !== (comment.file ?? null) ||
+        now.isOnly !== (comment.isOnly ?? false)
+      )
+        review.change(comment.id, now)
     }
-  }, [isFile, places, review?.file])
+  }, [isFile, places, review?.file, review?.base])
 
   return (
     <div ref={parent}>

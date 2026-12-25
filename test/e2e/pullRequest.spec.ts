@@ -25,6 +25,12 @@ const test = base.extend<{ gitHub: FakeGh }>({
 })
 const panelOf = ({ page }: Hearthside) => page.getByRole('complementary', { name: 'Pull request' })
 const message = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
+/** Commits a file of these lines to the branch that is checked out. */
+const commitLines = (hearthside: Hearthside, path: string, lines: ReadonlyArray<string>) => {
+  hearthside.write(path, `${lines.join('\n')}\n`)
+  hearthside.git('add', '.')
+  hearthside.git('-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-qm', path)
+}
 
 const BUSY: Partial<GitHubState> = {
   failedLog:
@@ -350,6 +356,69 @@ test('comments on lines go with a review, once you say so', async ({ gitHub, hea
   await hearthside.panel('Changes')
   await expect(changes.getByLabel('Comment', { exact: true })).toHaveCount(0)
   await expect(changes.getByRole('button', { name: 'Send to chat' })).toHaveCount(0)
+})
+
+test('a comment on removed lines follows them when the branch gets newer ones of main', async ({
+  gitHub,
+  hearthside,
+}) => {
+  const { page } = hearthside
+  const far = Array.from({ length: 9 }, (_, n) => `// ${n}`)
+  hearthside.git('checkout', '-q', 'main')
+  commitLines(hearthside, 'old.ts', [...far, 'gone', 'kept'])
+  hearthside.git('push', '-q', 'origin', 'main')
+  hearthside.git('checkout', '-q', 'basket')
+  hearthside.git('rebase', '-q', 'main')
+  commitLines(hearthside, 'old.ts', [...far, 'kept'])
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  await hearthside.panel('Changes')
+  const changes = page.getByRole('complementary', { name: 'Changes' })
+  await changes.getByRole('button', { name: 'Whole branch' }).click()
+  await changes.getByRole('button', { name: 'old.ts', exact: false }).first().click()
+  await changes.getByRole('button', { name: 'Comment on the removed lines' }).click()
+  await page.keyboard.type('Keep it.')
+
+  // Main moves on, and the branch with it.
+  hearthside.git('checkout', '-q', 'main')
+  commitLines(hearthside, 'old.ts', ['// first', ...far, 'gone', 'kept'])
+  hearthside.git('push', '-q', 'origin', 'main')
+  hearthside.git('checkout', '-q', 'basket')
+  hearthside.git('-c', 'user.name=T', '-c', 'user.email=t@e', 'merge', '-q', '--no-edit', 'main')
+  gitHub.set({ diff: `${hearthside.git('diff', 'main...basket')}\n` })
+  await expect(changes.getByLabel('Diff of old.ts')).toContainText('7 unchanged lines')
+  await expect(changes.getByLabel('Comment', { exact: true })).toHaveValue('Keep it.')
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByRole('button', { name: 'Review…' }).click()
+  await panel.getByLabel('With your comment on lines').check()
+  await expect(panel.getByRole('list', { name: 'Comments on lines' })).toContainText('old.ts:11 (removed)Keep it.')
+  await panel.getByRole('button', { name: 'Comment', exact: true }).click()
+  await expect.poll(() => gitHub.changes().length).toBe(1)
+  expect(JSON.parse(gitHub.changes()[0]?.input ?? '').variables.threads).toEqual([
+    { path: 'old.ts', side: 'LEFT', line: 11, body: 'Keep it.' },
+  ])
+})
+
+test('a comment never goes along with other lines that say the same', async ({ gitHub, hearthside }) => {
+  const { page } = hearthside
+  commitLines(hearthside, 'new.ts', ['a() {', '  return null', '}', 'b() {', '  return null', '}'])
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  await hearthside.panel('Changes')
+  const changes = page.getByRole('complementary', { name: 'Changes' })
+  await changes.getByRole('button', { name: 'Whole branch' }).click()
+  await changes.getByRole('button', { name: 'new.ts', exact: false }).first().click()
+  await changes.locator('.cm-lineNumbers .cm-gutterElement').filter({ hasText: /^2$/ }).last().click()
+  await changes.getByLabel('Comment', { exact: true }).fill('Should throw.')
+  commitLines(hearthside, 'new.ts', ['a() {', '  throw 1', '}', 'b() {', '  return null', '}'])
+  gitHub.set({ diff: `${hearthside.git('diff', 'main...basket')}\n` })
+  await expect(changes.locator('.cm-line').filter({ hasText: 'throw 1' })).toBeVisible()
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByRole('button', { name: 'Review…' }).click()
+  await panel.getByLabel('With your comment on lines').check()
+  await panel.getByRole('button', { name: 'Comment', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('new.ts:5 isn’t in the pull request’s diff as you saw it.')
+  expect(gitHub.changes()).toEqual([])
 })
 
 test('a review that is being sent stays so while the panel is closed', async ({ gitHub, hearthside }) => {

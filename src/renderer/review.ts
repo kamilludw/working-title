@@ -15,8 +15,13 @@ export interface ReviewComment {
   readonly removed?: true
   /** The first line, counted from 1. */
   readonly line: number
-  /** Git's name for the whole file that has `quote` at `line`. Comments of an older version of the app have none. */
+  /**
+   * Git's name for the whole file that has `quote` at `line`. None once that can be another place than the user meant,
+   * and in comments of an older version of the app.
+   */
   readonly file?: string | null
+  /** Whether that file has `quote` only once. */
+  readonly isOnly?: boolean
   /** Those lines as they were. */
   readonly quote: string
   /** Whether the file no longer had those lines when it was last shown: then `line` is where they were. */
@@ -27,15 +32,27 @@ export interface ReviewComment {
 
 export const isWritten = ({ text }: ReviewComment) => text.trim() !== ''
 
-/** Where the quoted lines are now, null when they are gone. Of several, the ones nearest to where they were. */
-export const findQuote = (lines: ReadonlyArray<string>, { line, quote }: Pick<ReviewComment, 'line' | 'quote'>) => {
+const placesOf = (lines: ReadonlyArray<string>, quote: string) => {
   const wanted = quote.split('\n')
-  let best: number | null = null
-  for (let at = 0; at + wanted.length <= lines.length; at++) {
-    if (!wanted.every((text, index) => lines[at + index] === text)) continue
-    if (best === null || Math.abs(at + 1 - line) < Math.abs(best - line)) best = at + 1
-  }
-  return best
+  return lines.flatMap((_, at) => (wanted.every((text, index) => lines[at + index] === text) ? [at + 1] : []))
+}
+/** Where the quoted lines are now, null when they are gone. Of several, the ones nearest to where they were. */
+export const findQuote = (lines: ReadonlyArray<string>, { line, quote }: Pick<ReviewComment, 'line' | 'quote'>) =>
+  placesOf(lines, quote).reduce<number | null>(
+    (best, at) => (best === null || Math.abs(at - line) < Math.abs(best - line) ? at : best),
+    null,
+  )
+
+/** Where a comment is once its file is `lines`, which git calls `file`: null when the file is gone. */
+export const follow = (comment: ReviewComment, lines: ReadonlyArray<string>, file: string | null) => {
+  const found = findQuote(lines, comment)
+  const known = { file: comment.file ?? null, isOnly: comment.isOnly ?? false }
+  const changed = found === null && !comment.removed
+  if (found === null || file === null) return { line: comment.line, ...known, changed }
+  const isOnly = placesOf(lines, comment.quote).length === 1
+  if (file === known.file) return { line: found, file, isOnly, changed }
+  const isSame = known.isOnly && isOnly
+  return { line: found, file: isSame ? file : null, isOnly: isSame, changed }
 }
 
 /** Longer quotes are cut: the agent has the file. */

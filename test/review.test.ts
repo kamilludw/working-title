@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   addToDraft,
   findQuote,
+  follow,
   forPullRequest,
   type ReviewComment,
   toLineComment,
@@ -87,6 +88,28 @@ describe('review comments', () => {
     expect(findQuote(lines, { line: 5, quote: 'x' })).toBe(4)
     expect(findQuote(lines, { line: 1, quote: 'x' })).toBe(1)
     expect(findQuote(lines, { line: 1, quote: 'gone' })).toBeNull()
+  })
+  describe('know the file that their line is in', () => {
+    const made = follow(comment({ line: 2, file: 'one' }), ['a() {', 'a', '}'], 'one')
+    const twice = follow(comment({ line: 2, file: 'one' }), ['a() {', 'a', '}', 'b() {', 'a', '}'], 'one')
+    const then = (known: typeof made, lines: ReadonlyArray<string>, file: string | null = 'two') =>
+      follow(comment(known), lines, file)
+    it('also a newer one, if the lines can be no others', () => {
+      expect(made).toEqual({ line: 2, file: 'one', isOnly: true, changed: false })
+      expect(then(made, ['x', 'a() {', 'a', '}'])).toEqual({ line: 3, file: 'two', isOnly: true, changed: false })
+    })
+    it('but not when there were or are others that say the same', () => {
+      expect(then(twice, ['b() {', 'a', '}'])).toEqual({ line: 2, file: null, isOnly: false, changed: false })
+      expect(then(made, ['a', 'a'])).toMatchObject({ file: null })
+      // Nor from then on.
+      expect(follow(comment(then(made, ['a', 'a'])), ['a'], 'three')).toMatchObject({ file: null })
+    })
+    it('and keep the one they were in while they are gone', () => {
+      const gone = then(made, ['b'])
+      expect(gone).toEqual({ line: 2, file: 'one', isOnly: true, changed: true })
+      expect(then(gone, ['a'], 'three')).toEqual({ line: 1, file: 'three', isOnly: true, changed: false })
+      expect(then(made, ['a'], null)).toEqual({ line: 2, file: 'one', isOnly: true, changed: false })
+    })
   })
   it('go after what is in the message box already', () => {
     expect(addToDraft(' \n', 'x')).toBe('x\n\n')

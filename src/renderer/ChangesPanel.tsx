@@ -163,6 +163,7 @@ const useReview = (
   return {
     comments: all.filter((it) => it.path === path && (it.commit ?? null) === commit),
     file: ids?.after ?? null,
+    base: comparison._tag === 'SinceBase' ? (ids?.before ?? null) : null,
     // From what is there by then: several may change before the next render.
     add: (comment) =>
       setAll((now) => [
