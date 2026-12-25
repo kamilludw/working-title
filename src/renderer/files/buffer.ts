@@ -18,6 +18,7 @@ import { editorSetup, folding, indentationOf, indentWith } from '../editor.ts'
 import { blameSlot } from './blame.ts'
 import { changeMarks } from './changeMarks.ts'
 import { merge } from './merge.ts'
+import { besideUndoable, undoableParts } from './undoable.ts'
 
 export interface OnDisk {
   readonly text: string
@@ -88,6 +89,7 @@ const create = (name: string, text: string, base: Base) =>
       blameSlot.of([]),
       editorSetup,
       changeMarks,
+      undoableParts,
       folding,
       wrapSlot.of([]),
       indentWith(indentationOf(text, name)),
@@ -127,7 +129,8 @@ export const renamed = (buffer: EditorState, name: string) =>
   buffer.update({ effects: [nameSlot.reconfigure(forName(name)), languageSlot.reconfigure([])] }).state
 
 /** Only what is different, so that the rest of the text stays as it is, with what was typed there to undo. */
-const differences = (doc: Text, text: string): ChangeSpec => {
+const differences = (state: EditorState, text: string): ChangeSpec => {
+  const { doc } = state
   const old = doc.toString()
   const shortest = Math.min(old.length, text.length)
   let start = 0
@@ -137,7 +140,8 @@ const differences = (doc: Text, text: string): ChangeSpec => {
   const [gone, insert] = [old.slice(start, old.length - end), textOf(text.slice(start, text.length - end))]
   const one = { from: start, to: old.length - end, insert }
   // By whole lines: a new one that begins like the next would else be put into the middle of that.
-  return gone.includes('\n') || insert.lines > 1 ? (merge(doc, doc, textOf(text)) ?? one) : one
+  const lines = gone.includes('\n') || insert.lines > 1 ? merge(doc, doc, textOf(text)) : null
+  return lines ? besideUndoable(state, lines) : one
 }
 
 /** A change by somebody else. Each cursor stays in its line, also one at the start of a line that gets new ones above. */
@@ -153,8 +157,7 @@ export const asideOf = ({ doc, selection }: EditorState, changes: ChangeSet): Tr
   return kept.eq(selection.map(changes)) ? { changes } : { changes, selection: kept }
 }
 /** What makes `text` of the one in an editor. */
-export const changeTo = (state: EditorState, text: string) =>
-  asideOf(state, state.changes(differences(state.doc, text)))
+export const changeTo = (state: EditorState, text: string) => asideOf(state, state.changes(differences(state, text)))
 
 const settle = (disk: Disk) => {
   const known = disk.text === null ? { text: null, style: NO_STYLE } : { text: textOf(disk.text), style: disk.style }
@@ -184,7 +187,7 @@ export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null =>
     if (!changes) return { effects: asking }
     if (changes.length === 0) return { effects: settled }
     return {
-      ...asideOf(buffer, buffer.changes(changes)),
+      ...asideOf(buffer, buffer.changes(besideUndoable(buffer, changes))),
       effects: [asking, rebase.of({ version: disk.version, text, style: disk.style })],
       annotations: isolateHistory.of('full'),
     }

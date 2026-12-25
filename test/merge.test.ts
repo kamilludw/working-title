@@ -292,6 +292,41 @@ describe('saved text and changes on disk in several places', () => {
     assert.strictEqual(run(undo, now).doc.toString(), '- Buy milk\n- Pay rent\n')
   })
 
+  it('leave whole what ⌘Z leaves, wherever the user’s new line was begun', () => {
+    // After ↵ at the end of a line, or with ↵ at the end of the new one.
+    for (const [from, insert] of [
+      [1, '\nmine'],
+      [2, 'mine\n'],
+    ] as const) {
+      const start = bufferOf('a.txt', disk('a\nb\nc', '1'))
+      const typed = start.update({ changes: { from, insert }, userEvent: 'input.type' }).state
+      const mine = apply(typed, saved(typed, typed, v('2')))
+      for (const [theirs, left] of [
+        ['a\nnew\nmine\nb\nc', 'a\nnew\nb\nc'],
+        ['a\nmine\nnew\nb\nc', 'a\nnew\nb\nc'],
+        ['a\nnew\nmine\nnew too\nb\nc', 'a\nnew\nnew too\nb\nc'],
+        ['A\nmine\nb', 'A\nb'],
+      ] as const) {
+        const now = apply(mine, meet(mine, disk(theirs, '3')))
+        assert.strictEqual(now.doc.toString(), theirs)
+        assert.strictEqual(run(undo, now).doc.toString(), left, JSON.stringify([insert, theirs]))
+      }
+    }
+    for (const [from, insert] of [
+      [1, '\nmine\nmine too'],
+      [2, 'mine\nmine too\n'],
+    ] as const) {
+      const start = bufferOf('a.txt', disk('a\nb\nc', '1'))
+      const typed = start.update({ changes: { from, insert }, userEvent: 'input.type' }).state
+      const mine = apply(typed, saved(typed, typed, v('2')))
+      for (const theirs of ['a\nnew\nmine\nmine too\nb\nc', 'a\nmine\nnew\nmine too\nb\nc']) {
+        const now = apply(mine, meet(mine, disk(theirs, '3')))
+        assert.strictEqual(now.doc.toString(), theirs)
+        assert.strictEqual(run(undo, now).doc.toString(), 'a\nnew\nb\nc', JSON.stringify([insert, theirs]))
+      }
+    }
+  })
+
   it('leave a cursor in its line, wherever in that it is', () => {
     const start = bufferOf('a.ts', disk('load()\nrun()\n\nend', '1'))
     const inLine = (anchor: number, text: string, unsaved: boolean) => {
