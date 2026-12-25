@@ -329,6 +329,41 @@ test('a file shows its new name while its imports are looked for', async ({ hear
   )
 })
 
+test('a file is moved without the imports in files that changed meanwhile', async ({ hearthside }) => {
+  const { bar, editor, onDisk, open, page, panel } = await setUp(hearthside)
+  for (const path of ['cart.ts', 'late.ts', 'shop.ts']) {
+    hearthside.write(path, 'from ./price\n')
+    utimesSync(join(hearthside.project, path), 1, 1)
+  }
+  await open('cart.ts')
+  await expect(bar).toHaveText('TypeScript')
+  const hold = join(hearthside.project, '..', 'typescript-language-server.log.hold')
+  writeFileSync(hold, '')
+  const tree = panel.getByRole('tree')
+  await tree.focus()
+  await page.keyboard.type('price')
+  await page.keyboard.press('F2')
+  await panel.getByLabel('New name').fill('cost.ts')
+  await page.keyboard.press('Enter')
+  await expect(tree.getByRole('treeitem', { name: 'cost.ts' })).toBeVisible()
+  await editor.click()
+  await page.keyboard.press('Meta+ArrowDown')
+  await page.keyboard.type('unsaved')
+  hearthside.write('late.ts', 'late from ./price\n')
+  rmSync(hold)
+  const found = panel.getByRole('region', { name: 'Found' })
+  await expect(found.getByRole('status')).toHaveText('Renamed to cost.ts: 1 in 1 file')
+  await expect(found.getByRole('alert')).toHaveText('Left as they were: cart.ts and 1 more')
+  expect(onDisk('shop.ts')).toBe('from ./cost\n')
+  expect(onDisk('late.ts')).toBe('late from ./price\n')
+  await expect(editor.locator('.cm-line')).toHaveText(['from ./price', 'unsaved'])
+
+  await found.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(tree.getByRole('treeitem', { name: 'price.ts' })).toBeVisible()
+  await expect(tree.getByRole('treeitem', { name: 'cost.ts' })).toBeHidden()
+  expect(onDisk('shop.ts')).toBe('from ./price\n')
+})
+
 test('says below the title that a list may be incomplete', async ({ hearthside }) => {
   const { bar, goTo, open, page, panel } = await setUp(hearthside)
   hearthside.write('tsconfig.json', '{}')

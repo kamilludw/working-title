@@ -97,25 +97,29 @@ const textAt = async (root: string, file: string) => {
   return content._tag === 'Text' ? content : null
 }
 
-/** Writes all files, or none when one can't be changed as it should. */
-export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, askedAt: number) => {
-  const planned = await Promise.all(
-    files.map(async ({ edits, path }) => {
-      const { mtimeMs } = await stat(await toWrite(root, path))
-      const content = await textAt(root, path)
-      const changes = content && toChanges(content.text, edits)
-      if (!content || !changes || mtimeMs > askedAt - NEWS_DELAY)
-        throw new Rejected({ message: `${path} has just changed, so nothing was done. Try again.` })
-      return { path, content, text: applyChanges(content.text, changes), changes }
-    }),
-  )
-  const applied: Array<Applied> = []
-  for (const { changes, content, path, text } of planned) {
+/** Writes all files, or none when one can't be changed as it should. With `skips`, all but those. */
+export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, askedAt: number, skips = false) => {
+  const plan = async ({ edits, path }: FileEdits) => {
+    const { mtimeMs } = await stat(await toWrite(root, path))
+    const content = await textAt(root, path)
+    const changes = content && toChanges(content.text, edits)
+    if (!content || !changes || mtimeMs > askedAt - NEWS_DELAY)
+      throw new Rejected({ message: `${path} has just changed, so nothing was done. Try again.` })
+    return { path, content, text: applyChanges(content.text, changes), changes }
+  }
+  const write = async ({ changes, content, path, text }: Awaited<ReturnType<typeof plan>>): Promise<Applied> => {
     const result = await saveText(root, path, text, content.version)
     if (result._tag !== 'Saved') throw new Rejected({ message: `${path} has just changed, so it was left as it is.` })
     const olds = changes.map(({ from, to }) => content.text.slice(from, to))
-    applied.push({ path, version: result.version, changes, olds, lines: changedLines(path, text, changes) })
+    return { path, version: result.version, changes, olds, lines: changedLines(path, text, changes) }
   }
+  const skip = (error: unknown) => {
+    if (!skips) throw error
+    return []
+  }
+  const planned = await Promise.all(files.map((file) => plan(file).then((one) => [one], skip)))
+  const applied: Array<Applied> = []
+  for (const one of planned.flat()) applied.push(...(await write(one).then((done) => [done], skip)))
   return applied
 }
 
@@ -683,12 +687,14 @@ export const languageHandlers = Effect.gen(function* () {
     ApplyEdits: Effect.fnUntraced(function* ({
       edits,
       place,
+      skips,
     }: {
       readonly place: Place
+      readonly skips: boolean
       readonly edits: { readonly files: ReadonlyArray<FileEdits>; readonly askedAt: number }
     }) {
       const root = yield* rootOf(place)
-      return yield* tryTo(() => applyEdits(root, edits.files, edits.askedAt))
+      return yield* tryTo(() => applyEdits(root, edits.files, edits.askedAt, skips))
     }),
   }
 })

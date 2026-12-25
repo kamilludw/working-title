@@ -186,9 +186,9 @@ export const LanguageRpc = RpcGroup.make(
     success: Schema.Array(Schema.Struct({ title: Schema.String, edits: Edits })),
     error: Rejected,
   }),
-  /** Changes files on disk: all, or none when one of them isn't as it was. */
+  /** Changes files on disk: all, or none when one of them isn't as it was. With `skips`, all that are. */
   Rpc.make('ApplyEdits', {
-    payload: { place: Place, edits: Edits },
+    payload: { place: Place, edits: Edits, skips: Schema.Boolean },
     success: Schema.Array(Applied),
     error: Rejected,
   }),

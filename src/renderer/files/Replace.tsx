@@ -205,7 +205,7 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
   )
 }
 
-const Refused = ({ refused }: Pick<Outcome, 'refused'>) => {
+export const Refused = ({ refused }: Pick<Outcome, 'refused'>) => {
   const [first, ...others] = refused
   if (!first) return null
   return (

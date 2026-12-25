@@ -1,5 +1,5 @@
 import { Atom } from 'effect/reactivity'
-import type { SearchMatch } from '../../shared/rpc/files.ts'
+import type { ReplaceResult, SearchMatch } from '../../shared/rpc/files.ts'
 
 /** What an action found or changed, listed instead of the file tree while `query` is what is searched for. By folder. */
 export const foundAtom = Atom.family((_folder: string) =>
@@ -8,6 +8,8 @@ export const foundAtom = Atom.family((_folder: string) =>
     readonly matches: ReadonlyArray<SearchMatch>
     /** Whether nothing can be missing. */
     readonly complete: boolean
+    /** Files that should have changed too, and why they didn't. */
+    readonly refused: ReplaceResult['refused']
     readonly query: string
     /** Takes back what is listed. */
     readonly undo?: () => void

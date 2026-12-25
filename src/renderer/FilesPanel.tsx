@@ -10,7 +10,7 @@ import { FileTree } from './files/FileTree.tsx'
 import { FileView } from './files/FileView.tsx'
 import { ActiveHalf, useHalfCommands } from './files/half.ts'
 import { isMarkdown } from './files/headings.ts'
-import { Replace, ReplaceOutcome } from './files/Replace.tsx'
+import { Refused, Replace, ReplaceOutcome } from './files/Replace.tsx'
 import { replacingAtom } from './files/replacing.ts'
 import {
   browsingAtom,
@@ -305,11 +305,14 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
                 {/* Where the keyboard is after a rename in the tree: Enter goes back there. */}
                 <IconButton data-start icon="close" label="Close the list" onClick={() => setFound(null)} />
               </div>
-              {!found.complete && (
-                <p role="alert" className="px-3 text-warn">
-                  May be incomplete
-                </p>
-              )}
+              <div className="px-3">
+                {!found.complete && (
+                  <p role="alert" className="text-warn">
+                    May be incomplete
+                  </p>
+                )}
+                <Refused refused={found.refused} />
+              </div>
               <MatchList place={place} matches={found.matches} />
             </section>
           ) : query === '' ? (

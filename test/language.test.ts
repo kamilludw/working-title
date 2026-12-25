@@ -7,6 +7,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -338,6 +339,14 @@ describe('changing files', () => {
     assert.match(await refused(applyEdits(root, files('b.ts'), Date.now() - 1_000)), /just changed/)
     assert.match(await refused(applyEdits(root, files('../b.ts'), later)), /outside/)
     assert.strictEqual(read('a.ts'), 'one\r\none\r\n')
+    // Unless the others are to be changed without it.
+    utimesSync(join(root, 'a.ts'), 1, 1)
+    const some = await applyEdits(root, [...files('gone.ts'), ...files('b.ts').slice(1)], Date.now() - 1_000, true)
+    assert.deepStrictEqual(
+      some.map(({ path }) => path),
+      ['a.ts'],
+    )
+    write('a.ts', 'one\r\none\r\n')
     const applied = await applyEdits(root, files('b.ts'), later)
     assert.strictEqual(read('a.ts'), 'one\r\ntwo\r\nand\r\n')
     assert.strictEqual(read('b.ts'), 'two\n')

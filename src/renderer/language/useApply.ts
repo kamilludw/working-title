@@ -6,7 +6,7 @@ import type { Place } from '../../shared/domain.ts'
 import { applyChanges, changedLines, toChanges } from '../../shared/edits.ts'
 import type { SearchMatch } from '../../shared/rpc/files.ts'
 import type { Applied, Edits } from '../../shared/rpc/language.ts'
-import { errorAtom, useCall } from '../call.ts'
+import { useCall } from '../call.ts'
 import { baseOf } from '../files/buffer.ts'
 import { countOf } from '../files/FileSearch.tsx'
 import { backFrom, type Step, useReplace } from '../files/replacing.ts'
@@ -25,11 +25,18 @@ export const useApply = (place: Place, buffers: Buffers) => {
   return useMemo(() => {
     const folder = registry.get(folderAtom(place))
     const say = (note: string | null) => registry.set(noteAtom, note)
-    const list = (title: string, matches: ReadonlyArray<SearchMatch>, complete: boolean, undo?: () => void) => {
+    const list = (
+      title: string,
+      matches: ReadonlyArray<SearchMatch>,
+      complete: boolean,
+      left: ReadonlyArray<string> = [],
+      undo?: () => void,
+    ) => {
       registry.set(foundAtom(folder), {
         title: `${title}: ${countOf(matches)}`,
         matches,
         complete,
+        refused: left.map((path) => ({ path, why: `${path} changed meanwhile.` })),
         query: registry.get(queryAtom),
         ...(undo && { undo }),
       })
@@ -45,8 +52,11 @@ export const useApply = (place: Place, buffers: Buffers) => {
       title: string,
       asked: ReturnType<typeof openTexts>,
       complete = true,
-      /** What else Undo has to take back, after the edits. */
-      alsoUndo?: () => void,
+      /**
+       * Takes back what was done before this, once the edits are undone. As it is too late to do nothing then, files
+       * that changed meanwhile are only left out.
+       */
+      takeBack?: () => void,
     ) => {
       const plans = files.map(({ edits, path }) => {
         const file = `${folder}/${path}`
@@ -65,16 +75,19 @@ export const useApply = (place: Place, buffers: Buffers) => {
           wasSaved: !registry.get(unsavedAtom(file)),
         }
       })
-      const other = plans.find(({ changes }) => changes === null)
-      if (other) return say(`${other.path} has changed, so nothing was done. Try again.`)
-      const [here, onDisk] = [plans.filter(({ isOpen }) => isOpen), plans.filter(({ isOpen }) => !isOpen)]
+      const left = plans.flatMap(({ changes, path }) => (changes === null ? [path] : []))
+      if (left.length > 0 && !takeBack) return say(`${left[0]} has changed, so nothing was done. Try again.`)
+      const able = plans.filter(({ changes }) => changes !== null)
+      const [here, onDisk] = [able.filter(({ isOpen }) => isOpen), able.filter(({ isOpen }) => !isOpen)]
       let written: ReadonlyArray<Applied> = []
       if (onDisk.length > 0) {
         const edits = { askedAt, files: onDisk.map(({ edits, path }) => ({ edits, path })) }
+        const payload = { place, edits, skips: takeBack !== undefined }
         const done = await call((client) =>
-          Effect.tap(client('ApplyEdits', { place, edits }), (applied) => Effect.sync(() => (written = applied))),
+          Effect.tap(client('ApplyEdits', payload), (applied) => Effect.sync(() => (written = applied))),
         )
         if (!done) return
+        left.push(...onDisk.map(({ path }) => path).filter((path) => !written.some((one) => one.path === path)))
       }
       const lines = written.flatMap(({ lines }) => lines)
       const undo = written.map((step): Step => backFrom(step, { _tag: 'Disk', version: step.version }))
@@ -82,7 +95,7 @@ export const useApply = (place: Place, buffers: Buffers) => {
       for (const { changes, doc, file, path, wasSaved } of here) {
         if (!changes || !doc) continue
         if (registry.get(bufferAtom(file))?.doc !== doc) {
-          registry.set(errorAtom, `${path} changed meanwhile, so it was left as it is.`)
+          left.push(path)
           continue
         }
         const step = { path, changes, olds: changes.map(({ from, to }) => doc.sliceString(from, to)) }
@@ -100,12 +113,13 @@ export const useApply = (place: Place, buffers: Buffers) => {
       }
       await Promise.all(saving)
       // What isn't on screen has no ⌘Z, and a note is gone too soon to say that something may be missing.
-      const isListed = files.length > 1 || onDisk.length > 0 || !complete
+      const isListed = files.length > 1 || onDisk.length > 0 || left.length > 0 || !complete
       say(isListed ? null : title)
       if (isListed)
-        list(title, lines, complete, () => {
+        list(title, lines, complete, left, async () => {
           registry.set(foundAtom(folder), null)
-          void latest.current(undo, 'undid').then(alsoUndo)
+          if (undo.length > 0) await latest.current(undo, 'undid')
+          takeBack?.()
         })
     }
     return { apply, list, openTexts, say }
