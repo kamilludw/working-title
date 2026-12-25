@@ -17,12 +17,14 @@ import { turnOf } from './turns.ts'
 const LONGEST_REST = 5_000
 /** Rests twice as long as the last time took. An agent can change files all the time, and a big repo is slow to read. */
 export const unhurried = <A, E, R>(read: Effect.Effect<A, E, R>) => {
+  // Not the time of day, which may be set back.
   let next = 0
   return Effect.gen(function* () {
-    yield* Effect.sleep(Math.max(0, next - Date.now()))
-    const started = Date.now()
+    yield* Effect.sleep(Math.max(0, next - performance.now()))
+    const started = performance.now()
     const result = yield* read
-    next = Date.now() + Math.min(2 * (Date.now() - started), LONGEST_REST)
+    const ended = performance.now()
+    next = ended + Math.min(2 * (ended - started), LONGEST_REST)
     return result
   })
 }
