@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { foldersUpwards } from '../claude/skills.ts'
@@ -12,6 +12,11 @@ export const textOf = (path: string) =>
   readFile(path, 'utf8')
     .then((text) => text.trim())
     .catch(() => '')
+const isFile = (path: string) =>
+  stat(path).then(
+    (info) => info.isFile(),
+    () => false,
+  )
 /** Without the line that many use to give Claude the other file. */
 const own = (claudeMd: string) => claudeMd.replace(/^@(?:\.\.?\/)*AGENTS\.md\s*$/gim, '').trim()
 
@@ -40,8 +45,9 @@ export const instructionFiles = async (cwd: string) => {
 }
 
 /**
- * The project's instructions that Codex leaves out: it reads one file per folder, AGENTS.md or else CLAUDE.md. They go
- * where the user's own are, so each is marked as a file of the project, and can't end that mark itself.
+ * The project's instructions that Codex leaves out: it reads one file per folder, AGENTS.override.md, AGENTS.md or else
+ * CLAUDE.md, also when that one is empty. They go where the user's own are, so each is marked as a file of the project,
+ * and can't end that mark itself.
  */
 export const skippedInstructions = async (cwd: string) => {
   const parts: Array<string> = []
@@ -49,7 +55,8 @@ export const skippedInstructions = async (cwd: string) => {
   // Codex reads from the root down, and so does whoever wrote them.
   for (const dir of foldersUpwards(cwd).toReversed()) {
     const [agents, claude] = await Promise.all(['AGENTS.md', 'CLAUDE.md'].map((name) => textOf(join(dir, name))))
-    const known = new Set(['', agents, ...(agents ? [] : [claude])])
+    const readsClaudes = !(await isFile(join(dir, 'AGENTS.override.md'))) && !(await isFile(join(dir, 'AGENTS.md')))
+    const known = new Set(['', agents, ...(readsClaudes ? [claude] : [])])
     for (const path of [join(dir, 'CLAUDE.md'), ...(await onlyClaudes(dir))]) {
       const text = own(await textOf(path))
       if (known.has(text)) continue

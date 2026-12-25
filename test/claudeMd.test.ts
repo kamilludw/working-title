@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -36,6 +36,31 @@ describe('skippedInstructions', () => {
     expect(await skippedInstructions(root)).toBe('')
     rmSync(join(root, 'CLAUDE.md'))
     symlinkSync('AGENTS.md', join(root, 'CLAUDE.md'))
+    expect(await skippedInstructions(root)).toBe('')
+  })
+  // As seen with Codex 0.171.0-alpha.13.
+  it('has a CLAUDE.md that Codex passes over for a file without a word', async () => {
+    const added = expect.stringMatching(/CLAUDE\.md">\nUse tabs\.\n<\/project_file>$/)
+    write('CLAUDE.md', 'Use tabs.')
+    for (const name of ['AGENTS.md', 'AGENTS.override.md']) {
+      for (const text of ['', ' \n', 'shared']) {
+        write(name, text)
+        expect(await skippedInstructions(root)).toEqual(added)
+      }
+      chmodSync(join(root, name), 0)
+      expect(await skippedInstructions(root)).toEqual(added)
+      rmSync(join(root, name))
+    }
+    write('AGENTS.md', '')
+    write('CLAUDE.md', '@AGENTS.md\n')
+    expect(await skippedInstructions(root)).toBe('')
+  })
+  it('leaves a CLAUDE.md to Codex when what is called AGENTS.md is no file', async () => {
+    write('CLAUDE.md', 'Use tabs.')
+    symlinkSync('gone', join(root, 'AGENTS.md'))
+    expect(await skippedInstructions(root)).toBe('')
+    rmSync(join(root, 'AGENTS.md'))
+    mkdirSync(join(root, 'AGENTS.md'))
     expect(await skippedInstructions(root)).toBe('')
   })
   it('keeps what is added to the import', async () => {
