@@ -72,3 +72,24 @@ test('in full screen, where macOS hides the window’s buttons, nothing leaves r
   await fill(false)
   await expect(header).toHaveCSS('padding-left', '84px')
 })
+
+test('settings stay in place when a page of them gets a scroll bar', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  for (const width of [1100, 640]) {
+    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 760), width)
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+    const inside = async (section: string) => {
+      await page.getByRole('button', { name: section, exact: true }).click()
+      const scroller = page.getByRole('region', { name: section, exact: true }).locator('header + div')
+      return scroller.evaluate((element) => {
+        const { left, width } = (element.firstElementChild as HTMLElement).getBoundingClientRect()
+        return { left, width, scrolls: element.scrollHeight > element.clientHeight }
+      })
+    }
+    const [short, long] = [await inside('Notifications'), await inside('Shortcuts')]
+    expect([short.scrolls, long.scrolls]).toEqual([false, true])
+    expect(long.left).toBe(short.left)
+    expect(long.width).toBe(short.width)
+  }
+})

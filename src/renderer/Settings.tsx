@@ -432,12 +432,13 @@ export const Settings = (props: {
   const { section } = props
   const name = [...PROVIDERS, ...OTHERS].find((other) => other.section === section)?.name
   return (
-    <section aria-label={name} className="flex min-h-0 flex-1 flex-col">
+    <section aria-label={name} className="@container flex min-h-0 flex-1 flex-col">
       <header className="drag flex h-11 shrink-0 items-center border-b border-line px-5">
         <h1 className="font-semibold">{name}</h1>
       </header>
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl px-5 py-4">
+      <div className="flex-1 overflow-y-auto [--bars:calc(100cqw-100%)] [scrollbar-gutter:stable_both-edges]">
+        {/* The room for a scroll bar comes off the edges, as in a chat. */}
+        <div className="mx-auto max-w-[calc(48rem-var(--bars))] px-[calc((2.5rem-var(--bars))/2)] py-4">
           {section === 'general' ? (
             <GeneralSettings />
           ) : section === 'health' ? (
