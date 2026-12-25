@@ -58,3 +58,15 @@ export const groupsOf = (
     return chats.length === 0 ? [] : [{ name, chats }]
   })
 }
+
+export interface Visit {
+  /** The user went to a row, so the page didn't mark it by itself. */
+  readonly chosen: boolean
+  readonly leftAt: number
+}
+/** Where the page starts: at the first question since the last visit, else where the user was. Null for the top. */
+export const startOf = (groups: ReadonlyArray<Group>, marked: ThreadId | null, { chosen, leftAt }: Visit) => {
+  const waiting = groups.find(({ name }) => name === 'Needs you')?.chats ?? []
+  const news = waiting.find(({ since }) => since !== null && since > leftAt)
+  return news?.thread.id ?? (chosen ? marked : null)
+}

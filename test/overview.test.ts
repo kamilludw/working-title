@@ -16,7 +16,7 @@ import { overviewHandlers } from '../src/backend/overview/handlers.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { BUSY, limitText, momentOf } from '../src/renderer/amounts.ts'
-import { groupsOf, lineOf } from '../src/renderer/overview/groups.ts'
+import { groupsOf, lineOf, startOf } from '../src/renderer/overview/groups.ts'
 import {
   AccountId,
   ApprovalId,
@@ -184,6 +184,18 @@ describe('the overview', () => {
         ['Earlier', ['at its limit, moved 3', 'old 2', 'older 1', 'new null']],
       ],
     )
+  })
+  it('starts at a question since the last visit, else where the user went, else at the top', () => {
+    const groups = groupsOf(
+      [chat('old question', waiting(3)), chat('question', waiting(7)), chat('later', waiting(9)), chat('idle', idle)],
+      new Map(),
+      new Set(),
+    )
+    const idleOne = ThreadId.make('idle')
+    assert.strictEqual(startOf(groups, idleOne, { chosen: true, leftAt: 5 }), 'question')
+    assert.strictEqual(startOf(groups, idleOne, { chosen: true, leftAt: 9 }), 'idle')
+    assert.isNull(startOf(groups, idleOne, { chosen: false, leftAt: 9 }))
+    assert.isNull(startOf([], null, { chosen: false, leftAt: 0 }))
   })
   it('says why a chat got no further, and in red only when something went wrong', () => {
     const lineFor = (state: ThreadState, now = 0, over: Partial<Activity> = {}) =>

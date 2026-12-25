@@ -34,8 +34,16 @@ import { TicketLink } from '../TicketLink.tsx'
 import { placeOf, unsentAtom } from '../ui.ts'
 import { useFresh } from '../useFresh.ts'
 import { headAtom, makingAtom } from '../worktrees.ts'
-import { type Group, lineOf } from './groups.ts'
-import { branchesAtom, branchPullRequestsAtom, diffTotalsAtom, folderOf, markedAtom, overviewAtom } from './state.ts'
+import { type Group, lineOf, startOf } from './groups.ts'
+import {
+  branchesAtom,
+  branchPullRequestsAtom,
+  diffTotalsAtom,
+  folderOf,
+  markedAtom,
+  overviewAtom,
+  visitAtom,
+} from './state.ts'
 
 /** The time, every half a minute. */
 const useNow = () => {
@@ -365,7 +373,15 @@ export const Overview = (props: {
   useEffect(() => {
     awaited.current = 'any'
   }, [])
+  const hasStarted = useRef(false)
+  useEffect(() => () => registry.update(visitAtom, (visit) => ({ ...visit, leftAt: Date.now() })), [])
   useLayoutEffect(() => {
+    if (groups && !hasStarted.current) {
+      hasStarted.current = true
+      const start = startOf(groups, marked, registry.get(visitAtom))
+      // Then this runs again.
+      if (start !== marked) return setMarked(start)
+    }
     const { activeElement, body } = document
     // The user has already moved on, say to the sidebar. What goes there later isn't for this page.
     if (activeElement?.closest('[data-area]') && !page.current?.contains(activeElement)) awaited.current = null
@@ -395,6 +411,8 @@ export const Overview = (props: {
   const run = async (id: ThreadId, action: Action): Promise<void> => {
     const thread = chats.find((chat) => chat.thread.id === id)?.thread
     if (!thread) return
+    // The page itself only goes to the one that is marked.
+    if (action !== 'mark' || id !== current) registry.update(visitAtom, (visit) => ({ ...visit, chosen: true }))
     switch (action) {
       case 'mark':
         awaited.current = id

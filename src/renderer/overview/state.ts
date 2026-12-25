@@ -6,7 +6,7 @@ import { Backend, workspaceAtom } from '../backend.ts'
 import { folderAtom } from '../files/state.ts'
 import { placeOf } from '../ui.ts'
 import { headAtom, makingsAtom } from '../worktrees.ts'
-import { groupsOf } from './groups.ts'
+import { groupsOf, type Visit } from './groups.ts'
 
 const activitiesAtom = Backend.runtime.atom(
   Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchActivity', undefined)))).pipe(
@@ -34,6 +34,8 @@ export const overviewAtom = Atom.make((get) => {
 })
 /** Where the keys work. */
 export const markedAtom = Atom.make<ThreadId | null>(null).pipe(Atom.keepAlive)
+/** How the user left the page. */
+export const visitAtom = Atom.make<Visit>({ chosen: false, leftAt: 0 }).pipe(Atom.keepAlive)
 
 /** The folder of a chat. Chats in the same folder have the same place, so that it is only asked about once. */
 export const folderOf = ({ id, projectId, worktree }: Thread) => placeOf(projectId, worktree === null ? null : id)

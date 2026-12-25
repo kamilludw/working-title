@@ -488,3 +488,40 @@ test('a stopped chat keeps its title beside all that its row can have', async ({
     expect((await text.boundingBox())?.width, `in a window of ${width}`).toBeGreaterThan(90)
   }
 })
+
+test('it starts at a question that is new, else where you were', async ({ hearthside }) => {
+  const { page: window } = hearthside
+  for (const title of ['one', 'two', 'three']) {
+    if (title !== 'one') await hearthside.newThread()
+    await hearthside.send(title)
+    await expect(hearthside.transcript()).toContainText(`Echo: ${title}`)
+  }
+  await show(hearthside)
+  await expect(open(hearthside, 'three')).toBeFocused()
+  const ask = async (title: string) => {
+    await window.keyboard.press('Meta+n')
+    await hearthside.send(title)
+    await expect(hearthside.sidebar().getByRole('button', { name: `Claude ${title}` })).toContainText('Needs you')
+  }
+  // The page had the focus on “three” by itself.
+  await open(hearthside, 'one').click()
+  await ask('ask four')
+  await show(hearthside)
+  await expect(open(hearthside, 'ask four')).toBeFocused()
+  await expect(group(hearthside, 'Needs you')).toBeInViewport()
+
+  // Seen, but not answered.
+  await window.keyboard.press('End')
+  await expect(open(hearthside, 'one')).toBeFocused()
+  await window.keyboard.press('Enter')
+  await expect(heading(hearthside, 'one')).toBeVisible()
+  await show(hearthside)
+  await expect(open(hearthside, 'one')).toBeFocused()
+
+  await ask('approve five')
+  // Also where it doesn't fit below the other one.
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 420))
+  await show(hearthside)
+  await expect(open(hearthside, 'approve five')).toBeFocused()
+  await expect(chat(hearthside, 'approve five').getByRole('button', { name: 'Decline' })).toBeInViewport()
+})
