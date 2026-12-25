@@ -32,6 +32,7 @@ import {
 import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
 import type { Care } from '../src/shared/rpc/care.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
+import { sleepingMac } from './sleeping.ts'
 
 let items = 0
 const item = (content: ItemContent, status: ItemStatus = 'completed', at = 100): Item => ({
@@ -882,6 +883,38 @@ describe('a chat that looks after its pull request', () => {
         yield* last.care.LookAfter({ threadId: id, pullRequest: 12 })
         yield* last.lastly(id, 'pullRequest')
         yield* last.quit
+      }),
+    120_000,
+  )
+
+  it.effect(
+    'hears nothing in the seconds that a sleeping Mac wakes, but once it is there to stay',
+    () =>
+      Effect.gen(function* () {
+        const mac = yield* sleepingMac
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [rawPullRequest({})] })
+        const looked = Effect.sync(() => gitHub.calls().length)
+        yield* Effect.gen(function* () {
+          const { care, lastly, newThread, quit, story, until } = yield* launch
+          const id = yield* newThread
+          yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+          yield* until(looked, (calls) => calls > 0)
+          // Until it waits for its next look.
+          yield* Effect.promise(() => setTimeout(1_000))
+          gitHub.set({ pullRequests: [broken('a')] })
+          const before = yield* looked
+          yield* TestClock.adjust('115 seconds')
+          assert.strictEqual(yield* looked, before)
+          yield* mac.sleep(3_600_000)
+          yield* TestClock.adjust('5 seconds')
+          yield* Effect.promise(() => setTimeout(1_000))
+          assert.strictEqual(yield* looked, before)
+          assert.deepStrictEqual(yield* story(id), [])
+          yield* TestClock.adjust('70 seconds')
+          yield* lastly(id, 'pullRequest')
+          yield* quit
+        }).pipe(Effect.provide(mac.layer))
       }),
     120_000,
   )

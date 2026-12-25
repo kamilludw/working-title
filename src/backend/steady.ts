@@ -1,3 +1,5 @@
+import { Clock, Effect, Schedule } from 'effect'
+
 /** Everything here looks at least every 20 seconds, so after a longer gap the Mac has slept. */
 const GAP = 45_000
 const AWAKE = 60_000
@@ -22,3 +24,10 @@ export const makeSteady = () => {
     return now - since >= AWAKE
   }
 }
+
+/** The same as an effect, for what looks less often itself. */
+export const watchSteady = Effect.gen(function* () {
+  const look = Effect.map(Clock.currentTimeMillis, makeSteady())
+  yield* Effect.forkScoped(Effect.repeat(look, Schedule.spaced('20 seconds')))
+  return look
+})

@@ -6,6 +6,7 @@ import { backOff, goodFor } from '../../shared/pullRequestPace.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { Exec } from '../Exec.ts'
 import { makeGitHub } from '../github/handlers.ts'
+import { watchSteady } from '../steady.ts'
 import { Threads } from '../Threads.ts'
 import type { CareStore, LookedAfter } from './CareStore.ts'
 import type { Checks } from './checks.ts'
@@ -21,11 +22,13 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
   const run = Effect.provideService(Exec, exec)
   const gitHub = makeGitHub()
   const watching = yield* FiberMap.make<ThreadId>()
+  const isSteady = yield* watchSteady
 
   const isFree = Effect.fnUntraced(function* (id: ThreadId) {
     const { archived, queue, state } = yield* threads.findThread(id)
     // Queued messages wait for the user, and would go with the next one.
-    return !isActive(state) && !archived && queue.length === 0 && !checks.isChecking(id)
+    const isIdle = !isActive(state) && !archived && queue.length === 0 && !checks.isChecking(id)
+    return isIdle && (yield* isSteady)
   })
   /** Its last turn was stopped or got no further. What it left half done mustn't be pushed. */
   const waitsForUser = Effect.fnUntraced(function* (id: ThreadId) {
