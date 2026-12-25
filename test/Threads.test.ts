@@ -1787,6 +1787,71 @@ describe('Threads', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('tells how a command of Codex ended that went on after its turn, but not one that you stopped', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const step = (name: string, status: Item['status']) => {
+        const content = { _tag: 'Command', command: `${name}\n# more`, output: '' } as const
+        return emit({ _tag: 'ItemUpdated', item: { id: ItemId.make(name), status, content } })
+      }
+      const begin = Effect.andThen(threads.sendTurn(id, 'a'), stateIs(threads, id, 'Running'))
+      const end = Effect.suspend(() =>
+        Effect.andThen(emit({ _tag: 'TurnEnded', failure: null }), stateIs(threads, id, 'Idle')),
+      )
+      const names = ['good', 'bad', 'stopped', 'seen', 'during']
+      const run = Effect.gen(function* () {
+        yield* begin
+        yield* step('waited for', 'running')
+        yield* step('waited for', 'failed')
+        for (const name of names) yield* step(name, 'running')
+        yield* end
+      })
+      const isUnread = Effect.map(threads.findThread(id), ({ unread }) => unread !== null)
+      const isTold = (text: string) =>
+        snapshotIs(threads, id, ({ items }) =>
+          items.some(({ content }) => content._tag === 'Notice' && content.text === text && content.news === true),
+        )
+      const read = Effect.andThen(threads.look([id], true), threads.look([], true))
+      yield* run
+      yield* read
+      assert.isFalse(yield* isUnread)
+      yield* step('good', 'completed')
+      yield* isTold('Done: good')
+      yield* Effect.repeat(Effect.sleep('5 millis'), { until: () => isUnread }).pipe(soon)
+      yield* read
+      yield* step('stopped', 'interrupted')
+      yield* step('bad', 'failed')
+      yield* isTold('Failed: bad')
+      yield* Effect.repeat(Effect.sleep('5 millis'), { until: () => isUnread }).pipe(soon)
+      yield* threads.look([id], true)
+      yield* step('seen', 'completed')
+      yield* isTold('Done: seen')
+      assert.isFalse(yield* isUnread)
+      yield* threads.look([], true)
+      yield* begin
+      yield* step('during', 'failed')
+      yield* isTold('Failed: during')
+      assert.isFalse(yield* isUnread)
+      yield* end
+      const notices = (yield* snapshot(threads, id)).items.flatMap(({ content }) =>
+        content._tag === 'Notice' ? [content.text] : [],
+      )
+      assert.deepStrictEqual(notices, ['Done: good', 'Failed: bad', 'Done: seen', 'Failed: during'])
+
+      // Claude hears of it and goes on by itself.
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* run
+      yield* step('good', 'failed')
+      yield* step('bad', 'failed')
+      yield* snapshotIs(threads, id, ({ items }) => items.findLast((it) => it.id === 'bad')?.status === 'failed')
+      const texts = JSON.stringify((yield* snapshot(threads, id)).items)
+      assert.strictEqual(texts.split('"Failed: ').length, 3)
+    }).pipe(Effect.scoped),
+  )
+
   it.live('deletes a thread whose agent is still stopping because it was archived', () =>
     Effect.gen(function* () {
       const { conversation, dir, emit, launch, ready } = yield* setup

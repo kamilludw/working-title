@@ -403,7 +403,7 @@ export const openSession = Effect.fnUntraced(function* (
       }
       return end
     }
-    if (event?._tag === 'ItemUpdated' && event.item.status === 'failed' && running.wasEnded(event.item.id))
+    if (event?._tag === 'ItemUpdated' && event.item.status !== 'running' && running.wasEnded(event.item.id))
       return { ...event, item: { ...event.item, status: 'interrupted' as const } }
     return event
   })
@@ -588,7 +588,7 @@ export const openSession = Effect.fnUntraced(function* (
         asks.delete(id)
         return server.reply(waiting.requestId, waiting.ask.answer(answer))
       }),
-    stopTask: (processId) => Effect.asVoid(running.terminate(processId)),
+    stopTask: (processId) => running.terminate(processId),
     isNeeded: running.look.pipe(
       Effect.map((all) => all.length > 0),
       Effect.orElseSucceed(() => true),

@@ -1114,11 +1114,20 @@ export class Threads extends Context.Service<
             return yield* event.retry === null
               ? refreshRunning(thread)
               : setState(thread.row.id, { _tag: 'Running', retry: event.retry, ...asksOf(thread) })
-          case 'ItemUpdated':
+          case 'ItemUpdated': {
             yield* goesOn(thread)
+            const before = thread.transcript.items.findLast(({ id }) => id === event.item.id)
             yield* putItem(thread, event.seen ? yield* withImages(thread, event.item, event.seen) : event.item)
             if (event.item.content._tag === 'AgentMessage' && event.item.content.asks) yield* refreshRunning(thread)
-            return
+            // It went on after its turn, which `finishTurn` calls completed. Claude hears of the end, and wakes for it.
+            const { content, status } = event.item
+            const wasLeft = before?.status === 'completed' && thread.row.provider !== 'claude'
+            if (content._tag !== 'Command' || !wasLeft || (status !== 'completed' && status !== 'failed')) return
+            const text = `${status === 'failed' ? 'Failed' : 'Done'}: ${firstLine(content.command)}`
+            yield* addItem(thread, { _tag: 'Notice', text, news: true })
+            // The end of a turn says so itself.
+            return yield* isActive(stateOf(thread.row.id)) ? Effect.void : Effect.ignore(markUnread(thread.row.id))
+          }
           case 'CommandEnded': {
             const item = thread.transcript.items.findLast(({ id }) => id === event.itemId)
             // One that still runs is about to get its result, which says more.

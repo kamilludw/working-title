@@ -139,8 +139,17 @@ export const makeRunning = (
       terminals
         .filter(({ itemId: id }) => id === undefined || commands.get(id)?.isOld !== false)
         .map(({ command, processId }) => ({ id: processId, name: bare(command) })),
-    terminate: (processId: string) => terminate(conversation, processId),
-    /** Whether Stop ended this command, which Codex tells as a failure. */
+    /** For the user. */
+    terminate: Effect.fnUntraced(function* (processId: string) {
+      const id = terminals.find((it) => it.processId === processId)?.itemId
+      const step = id === undefined ? undefined : commands.get(id)?.step
+      // Before Codex answers, as it can tell of the end first.
+      if (step) ended.add(step)
+      const forget = Effect.sync(() => step && ended.delete(step))
+      const isEnded = yield* Effect.tapError(terminate(conversation, processId), () => forget)
+      if (!isEnded) yield* forget
+    }),
+    /** Whether the user ended this command, which Codex mostly tells as a failure. */
     wasEnded: (step: ItemId) => ended.has(step),
   }
 }

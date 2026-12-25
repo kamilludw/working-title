@@ -1361,6 +1361,7 @@ describe('Codex edge cases', () => {
       const { push, server } = yield* scripted({
         ...signedIn,
         'thread/backgroundTerminals/list': () => ({ data }),
+        'thread/backgroundTerminals/terminate': { terminated: true },
       })
       const session = yield* openSession(server, PARAMS, null, [])
       const { events } = yield* listen(session)
@@ -1397,6 +1398,12 @@ describe('Codex edge cases', () => {
       data = [dev, unnamed]
       yield* look
       assert.deepStrictEqual(told(), [['dev'], ['dev', 'unnamed']])
+      // Codex tells the end of what the user stopped as a failure.
+      yield* session.stopTask('dev')
+      const item = { type: 'commandExecution', id: 'dev', command: 'dev', status: 'failed' }
+      yield* push({ method: 'item/completed', params: { threadId: 't', turnId: '1', item } })
+      yield* settle
+      assert.deepStrictEqual(summary(events.slice(-1)), ['Command interrupted'])
     }),
   )
 
