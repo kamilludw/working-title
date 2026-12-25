@@ -608,7 +608,7 @@ describe('missingRules', () => {
     expect(missing('pnpm test', 'pnpm --filter web test')).toEqual(['pnpm test'])
   })
   it('asks when more packages come after pnpm’s own test', () => {
-    for (const test of ['pnpm test', 'pnpm t'])
+    for (const test of ['pnpm test', 'pnpm t', 'pnpm tst'])
       for (const more of [
         ...['--filter api', '--filter=api', '-F api', '-filter api', '--filter-prod api', 'src/a.test.ts --filter api'],
         ...['-r', '-sr', '--recursive', '--recurs', '-w', '--workspace-root'],
