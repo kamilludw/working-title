@@ -28,5 +28,9 @@ describe('what a command printed', () => {
       content: { _tag: 'Command', command: 'x', output },
     } as const
     expect(finderFor('sun').lookIn([item]).count).toBe(1)
+    const sent = { ...item, content: { _tag: 'UserMessage', text: output, by: 'check' } } as const
+    const agent = { _tag: 'Subagent', name: '', prompt: '', steps: [output], result: '' } as const
+    expect(finderFor('sun').lookIn([sent]).count).toBe(1)
+    expect(finderFor('sun').lookIn([{ ...item, content: agent }]).count).toBe(1)
   })
 })

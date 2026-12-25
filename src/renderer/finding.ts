@@ -20,7 +20,7 @@ const textOf = ({ content }: Item): string => {
     case 'Plan':
       return content.steps.map(({ text }) => text).join('\n')
     case 'Subagent':
-      return [content.name, content.prompt, ...content.steps, drawnText(content.result)].join('\n')
+      return [content.name, content.prompt, printed(content.steps.join('\n')), drawnText(content.result)].join('\n')
     case 'Answers':
       return content.answers.map(({ answer, question }) => `${question}\n${answer ?? ''}`).join('\n')
     case 'FilesRestored':
@@ -31,7 +31,7 @@ const textOf = ({ content }: Item): string => {
         ? partsOf(content.text)
             .map((part) => (part._tag === 'Text' ? part.text : part.code))
             .join('\n')
-        : content.text
+        : printed(content.text)
     case 'AgentMessage':
     case 'Proposal':
     case 'Reasoning':
