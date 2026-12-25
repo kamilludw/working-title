@@ -1956,6 +1956,35 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('tells the end of a stopped turn before the next that its goal had begun by then', () =>
+    Effect.gen(function* () {
+      const turn = (threadId: string, id: string, status?: string) => ({
+        method: status === undefined ? 'turn/started' : 'turn/completed',
+        params: { threadId, turn: { id, status } },
+      })
+      const codex = yield* scripted({
+        ...signedIn,
+        'thread/read': { thread: { parentThreadId: 't' } },
+        'thread/goal/clear': SILENCE,
+      })
+      const session = yield* openSession(codex.server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const say = (...messages: ReadonlyArray<object>) => Effect.andThen(Effect.forEach(messages, codex.push), settle)
+      yield* session.sendTurn('hi', UNSET, [])
+      const goal = { threadId: 't', goal: { objective: 'x', status: 'active' } }
+      yield* say(started, turn('child', '9'), { method: 'thread/goal/updated', params: goal }, completed)
+      yield* session.interrupt
+      yield* say(turn('child', '9', 'completed'))
+      assert.notInclude(summary(events), 'TurnEnded ok')
+      const [clear] = codex.requests('thread/goal/clear')
+      yield* say(turn('t', '2'), { id: clear?.id, result: {} })
+      assert.deepStrictEqual(
+        summary(events).filter((it) => it.startsWith('Turn')),
+        ['TurnStarted', 'TurnEnded ok', 'TurnStarted'],
+      )
+    }),
+  )
+
   it.effect('gives a message that a turn of its goal did not read to the next', () =>
     Effect.gen(function* () {
       const goal = {

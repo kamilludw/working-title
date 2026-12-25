@@ -495,6 +495,8 @@ export const openSession = Effect.fnUntraced(function* (
         incoming.pipe(
           Stream.mapEffect((message) =>
             Effect.all([
+              // First, as an end that was held back comes before the turn that this may start.
+              Queue.clear(own),
               message._tag === 'Notification'
                 ? readable(tokensUsed(message.method, message.params, resume !== null && !message.subagent), false)
                 : Effect.succeed(null),
@@ -511,6 +513,7 @@ export const openSession = Effect.fnUntraced(function* (
               message.method === 'turn/completed' && message.subagent ? due : Effect.succeed(null),
             ]),
           ),
+          Stream.map((events) => events.flat()),
           Stream.flattenIterable,
           Stream.filter((event) => event !== null),
           Stream.merge(backgroundChanges, { haltStrategy: 'left' }),
