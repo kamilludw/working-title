@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Locator } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -216,6 +218,35 @@ test('an answer that the agent has yet to read answers only what you saw', async
   await isSecondOnly()
   await card.getByRole('checkbox', { name: 'API' }).check()
   await expect(button('Answer')).toBeEnabled()
+})
+
+test('take back an answer that waits for the next turn, and give another one', async ({ hearthside }) => {
+  const { page } = hearthside
+  const card = page.getByRole('form', { name: 'Questions' })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const slow = join(hearthside.home, 'slow')
+  // Keeps the turn from beginning while its files are saved.
+  hearthside.git('config', 'filter.slow.clean', `while [ -e '${slow}' ]; do sleep 0.1; done; cat`)
+  hearthside.write('.gitattributes', '*.slow filter=slow\n')
+  await hearthside.newThread()
+  await hearthside.send('ask aside twice')
+  await expect(button('Allow once')).toBeVisible()
+  await hearthside.send('later')
+  await button('Allow once').click()
+  await expect(card.getByText('Which parts first?')).toBeVisible()
+  await button('Stop').click()
+  writeFileSync(slow, '')
+  hearthside.write('a.slow', 'a')
+  await button('Send queued').click()
+  await expect(button('Stop')).toBeVisible()
+  await card.getByRole('button', { name: 'Skip' }).click()
+  await button('Delete queued').click()
+  await expect(card.getByRole('button', { name: 'Skip' })).toBeEnabled()
+  rmSync(slow)
+  await expect(hearthside.transcript()).toContainText('Echo: later')
+  await card.getByRole('button', { name: 'Skip' }).click()
+  await expect(hearthside.transcript()).toContainText('Echo: Decide that yourself.')
+  await expect(card).toHaveCount(0)
 })
 
 test('a step that you open at the end of a chat stays under the pointer', async ({ hearthside }) => {

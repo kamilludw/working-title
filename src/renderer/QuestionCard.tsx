@@ -122,7 +122,8 @@ export const QuestionCard = (props: {
   const answer = async (answer: Answer) => {
     setBusy(true)
     if (await props.onAnswer(answer)) setChoices({})
-    else setBusy(false)
+    // Also then, as an answer that waits in the queue can be taken back.
+    setBusy(false)
   }
   return (
     <form
