@@ -1,7 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { type KeyboardEvent, useState } from 'react'
+import { type KeyboardEvent, useEffect, useState } from 'react'
 import {
   type Account,
   AccountId,
@@ -16,9 +16,10 @@ import {
 } from '../shared/domain.ts'
 import { KNOWN, namesIn } from '../shared/placeholders.ts'
 import type { Template } from '../shared/rpc/start.ts'
-import { BRANCH_PATTERN, branchFor, type Ticket, ticketFrom } from '../shared/ticket.ts'
+import type { TicketPlace } from '../shared/rpc/worktrees.ts'
+import { BRANCH_PATTERN, branchFor, type Ticket, ticketFrom, ticketIn } from '../shared/ticket.ts'
 import { PermissionSelect } from './AgentPicker.tsx'
-import { catalogsAtom } from './backend.ts'
+import { type Call, catalogsAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { isFinishKey } from './finishKey.ts'
 import { ModelMenu } from './ModelMenu.tsx'
@@ -44,6 +45,9 @@ const problemsAtom = Atom.make(NO_PROBLEMS).pipe(Atom.keepAlive)
 /** The one used last. */
 const templateAtom = saved<Template['id'] | null>('ticket-template', null)
 
+/** Where work on a ticket has begun, by project and key. Null for nowhere. */
+type Places = ReadonlyMap<string, TicketPlace | null>
+
 const ticketsIn = (text: string) =>
   [
     ...new Set(
@@ -53,6 +57,50 @@ const ticketsIn = (text: string) =>
         .filter(Boolean),
     ),
   ].map((line) => ({ line, ticket: ticketFrom(line) }))
+
+/** The branch that a line gets: the one that its ticket has, or `own`, a new one. */
+const TicketBranch = (props: {
+  readonly place: TicketPlace | null
+  readonly own: string
+  readonly isApart: boolean
+  /** One that works there. */
+  readonly chat: Thread | undefined
+  readonly disabled: boolean
+  readonly onApart: () => void
+  readonly onOpen: (id: ThreadId) => void
+}) => {
+  const { chat, isApart, own, place } = props
+  if (!place) return <span className="truncate">{own}</span>
+  return (
+    <>
+      {isApart || !chat ? (
+        <span className="truncate">{isApart ? own : place.branch}</span>
+      ) : (
+        <button
+          type="button"
+          disabled={props.disabled}
+          className="truncate rounded text-accent hover:underline"
+          title={`Open “${chat.title}”, which works there`}
+          onClick={() => props.onOpen(chat.id)}
+        >
+          {place.branch}
+        </button>
+      )}
+      {!isApart && <span className="shrink-0">· {place.path === null ? 'branch' : 'worktree'}</span>}
+      {place.branch !== own && (
+        <button
+          type="button"
+          disabled={props.disabled}
+          aria-pressed={isApart}
+          className="shrink-0 rounded hover:text-text aria-pressed:text-text"
+          onClick={props.onApart}
+        >
+          New branch
+        </button>
+      )}
+    </>
+  )
+}
 
 /** Makes a chat for each ticket, with a worktree and a first message of its own. */
 export const StartTickets = (props: {
@@ -78,6 +126,9 @@ export const StartTickets = (props: {
   const [templateId, setTemplateId] = useAtom(templateAtom)
   const [busy, setBusy] = useAtom(busyAtom)
   const [problems, setProblems] = useAtom(problemsAtom)
+  const [places, setPlaces] = useState<Places>(new Map())
+  /** The lines that get a branch of their own all the same. */
+  const [apart, setApart] = useState<ReadonlySet<string>>(new Set())
 
   const project = projects.find(({ id }) => id === projectId) ?? props.project
   const inGit = useAtomValue(headAtom(project.path))?._tag !== 'NoRepo'
@@ -105,6 +156,32 @@ export const StartTickets = (props: {
   const tickets = ticketsIn(lines)
   const branchOf = (ticket: Ticket) => (inGit ? branchFor(pattern, ticket) : '')
 
+  /** Of an issue it is only a number, which other branches have too. */
+  const keyOf = ({ issue, key }: Ticket) => (inGit && issue === null && key !== null ? ticketIn(key) : null)
+  const unknown = [...new Set(tickets.flatMap(({ ticket }) => keyOf(ticket) ?? []))].filter(
+    (key) => !places.has(`${project.id} ${key}`),
+  )
+  const lookUp = (client: Parameters<Call>[0], keys: ReadonlyArray<string>) =>
+    client('FindTickets', { projectId: project.id, keys }).pipe(
+      Effect.map((found) => {
+        const all = keys.map((key) => [`${project.id} ${key}`, found.find((it) => it.key === key) ?? null] as const)
+        setPlaces((before) => new Map([...before, ...all]))
+        return new Map([...places, ...all])
+      }),
+    )
+  const asking = unknown.join(' ')
+  useEffect(() => {
+    if (asking === '' || busy) return
+    const timer = setTimeout(() => void call((client) => lookUp(client, asking.split(' '))), 200)
+    return () => clearTimeout(timer)
+  }, [project.id, asking, busy])
+  /** Two chats of one ticket would share the place, so only the first line gets it. */
+  const placeOf = (known: Places, ticket: Ticket) => {
+    const key = keyOf(ticket)
+    const isFirst = tickets.find((other) => keyOf(other.ticket) === key)?.ticket === ticket
+    return key !== null && isFirst ? (known.get(`${project.id} ${key}`) ?? null) : null
+  }
+
   const start = async (send: boolean) => {
     if (busy || !account || tickets.length === 0 || (send && hasBlanks)) return
     setBusy(true)
@@ -122,10 +199,13 @@ export const StartTickets = (props: {
             url === null ? Effect.succeed(null) : client('ReadIssue', { projectId: project.id, url }),
           { concurrency: 4 },
         )
+        // Whoever types fast hasn't seen them yet.
+        const known = unknown.length === 0 ? places : yield* lookUp(client, unknown)
         for (const [index, { line, ticket: written }] of tickets.entries()) {
           const issue = issues[index] ?? null
           const ticket = { ...written, words: written.words || (issue?.title ?? '') }
-          const branch = branchOf(ticket)
+          const place = apart.has(line) ? null : placeOf(known, written)
+          const branch = place?.branch ?? branchOf(ticket)
           const text = messageFor(ticket, issue, template, { branch, clipboard, selection: lastSelection() })
           yield* client('StartThread', {
             projectId: project.id,
@@ -133,6 +213,7 @@ export const StartTickets = (props: {
             ...{ settings, permission, planning },
             title: titleFor(ticket),
             branch,
+            ...(place && place.path !== null && { path: place.path }),
             text: send ? text : null,
           }).pipe(
             Effect.match({
@@ -147,6 +228,7 @@ export const StartTickets = (props: {
       }),
     )
     setBusy(false)
+    setPlaces(new Map())
     // Only what is left to do.
     const left = tickets.slice(made.length + failed.length)
     setLines([...failed, ...left].map(({ line }) => line).join('\n'))
@@ -189,12 +271,26 @@ export const StartTickets = (props: {
         />
         {inGit && tickets.length > 0 && (
           <ul aria-label="Branches" className="max-h-24 overflow-y-auto font-mono text-xs text-muted">
-            {tickets.map(({ line, ticket }) => (
-              <li key={line} className="truncate">
-                {branchOf(ticket)}
-                {ticket.issue !== null && ticket.words === '' && '-…'}
-              </li>
-            ))}
+            {tickets.map(({ line, ticket }) => {
+              const place = placeOf(places, ticket)
+              return (
+                <li key={line} className="flex gap-2">
+                  <TicketBranch
+                    place={place}
+                    own={`${branchOf(ticket)}${ticket.issue !== null && ticket.words === '' ? '-…' : ''}`}
+                    isApart={apart.has(line)}
+                    chat={threads.find(
+                      ({ archived, worktree }) => !archived && worktree !== null && worktree.path === place?.path,
+                    )}
+                    disabled={busy}
+                    onApart={() => setApart(apart.symmetricDifference(new Set([line])))}
+                    onOpen={(id) => {
+                      if (close()) props.onOpen(id)
+                    }}
+                  />
+                </li>
+              )
+            })}
           </ul>
         )}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">

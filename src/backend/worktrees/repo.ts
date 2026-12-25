@@ -3,13 +3,13 @@ import { realpath, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import type { ListedWorktree, WorktreeState } from '../../shared/rpc/worktrees.ts'
-import { ticketIn } from '../../shared/ticket.ts'
+import { branchIn, type ListedWorktree, type TicketPlace, type WorktreeState } from '../../shared/rpc/worktrees.ts'
+import { hasTicket, ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
 import { git, Hookless, NO_HOOKS, tryGit } from '../git/git.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
-import { gitDirOf, isFromFork, markAsFork } from './head.ts'
+import { gitDirOf, isFromFork, markAsFork, readHead } from './head.ts'
 
 const FETCH_TIMEOUT = 20_000
 const GH_TIMEOUT = 15_000
@@ -272,6 +272,43 @@ export const inspect = Effect.fnUntraced(function* (
       (yield* isMerged(cwd, worktree, noted, (yield* distance(cwd, noted, commit)).ahead, onGitHub)))
   const unpushed = merged ? 0 : yield* countUnpushed(cwd, commit)
   return { loss, ahead, behind, merged, unpushed, committedAt } satisfies WorktreeState
+})
+
+/** Asks nothing of GitHub. When git can't tell whether a branch is done, it counts as one to go on with. */
+export const findTickets = Effect.fnUntraced(function* (
+  cwd: string,
+  worktrees: ReadonlyArray<ListedWorktree>,
+  keys: ReadonlyArray<string>,
+) {
+  const open = yield* Effect.forEach(worktrees, (worktree) =>
+    // While it is rebased, git doesn't list the branch.
+    Effect.promise(async () => ({ worktree, branch: worktree.branch ?? branchIn(await readHead(worktree.path)) })),
+  )
+  const taken = new Set(open.map(({ branch }) => branch))
+  const refs = yield* git(['for-each-ref', '--sort=-committerdate', '--format=%(objectname) %(refname)', LOCAL], {
+    cwd,
+  })
+  const others = refs.split('\n').flatMap((line) => {
+    const [commit = '', ref = ''] = line.split(' ')
+    const branch = ref.slice(LOCAL.length)
+    if (branch === '' || taken.has(branch)) return []
+    const worktree: ListedWorktree = { path: cwd, branch, commit, usedAt: null, gone: true, fixed: null }
+    return [{ worktree, branch }]
+  })
+  const base = yield* defaultBranch(cwd)
+  const isDone = (worktree: ListedWorktree) =>
+    inspect(cwd, worktree, base, () => Effect.succeed(false)).pipe(
+      Effect.map(({ loss, merged }) => merged && loss.files + loss.repositories === 0),
+      Effect.orElseSucceed(() => false),
+    )
+  const found: Array<TicketPlace> = []
+  for (const key of keys)
+    for (const { branch, worktree } of [...open.filter(({ worktree }) => !worktree.gone), ...others]) {
+      if (branch === null || !hasTicket(branch, key) || (yield* isDone(worktree))) continue
+      found.push({ key, branch, path: worktree.gone ? null : worktree.path })
+      break
+    }
+  return found
 })
 
 export const measure = Effect.fnUntraced(function* (path: string) {

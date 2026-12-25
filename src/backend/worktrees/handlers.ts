@@ -252,6 +252,15 @@ export const worktreeHandlers = Effect.gen(function* () {
         }),
       ),
 
+    FindTickets: Effect.fnUntraced(function* ({ keys, projectId }) {
+      const { cwd, worktrees } = yield* list(projectId)
+      if (worktrees.length === 0) return []
+      // Nobody can work in one that is still being made.
+      const unfinished = new Set(SubscriptionRef.getUnsafe(making).map(({ branch }) => branch))
+      const ready = worktrees.filter(({ branch }) => branch === null || !unfinished.has(branch))
+      return yield* Repo.findTickets(cwd, ready, keys).pipe(run)
+    }),
+
     MeasureWorktree: ({ projectId, path }) =>
       find(projectId, path).pipe(Effect.andThen(measuring.withPermit(Repo.measure(path).pipe(run)))),
 

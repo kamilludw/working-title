@@ -9,9 +9,16 @@ import { Threads } from '../src/backend/Threads.ts'
 import { ticketHandlers } from '../src/backend/tickets.ts'
 import { linkTickets } from '../src/renderer/linkTickets.ts'
 import { ProjectId } from '../src/shared/domain.ts'
-import { splitAtTickets, ticketAddressFrom, ticketUrl } from '../src/shared/ticket.ts'
+import { hasTicket, splitAtTickets, ticketAddressFrom, ticketUrl } from '../src/shared/ticket.ts'
 
 const ADDRESS = 'https://example.atlassian.net/browse/{{TICKET}}'
+
+it('knows the branches of a ticket by its whole key', () => {
+  for (const branch of ['ORCH-42', 'feature.orch-42.retry', 'kim/ORCH-42_retry-2', 'v2-ORCH-42'])
+    assert.isTrue(hasTicket(branch, 'ORCH-42'), branch)
+  for (const branch of ['ORCH-424', 'TORCH-42', 'orch-4-2', 'main'])
+    assert.isFalse(hasTicket(branch, 'ORCH-42'), branch)
+})
 
 describe('the address of tickets', () => {
   it('is taken as typed, or from the address of one ticket', () => {

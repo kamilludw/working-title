@@ -6,6 +6,10 @@ const KEY = /(?<![A-Za-z0-9])(?!(?:AES|CVE|GPT|HTTP|ISO|PEP|RFC|SHA|TLS|UTF)-)[A
 /** The key of the ticket that a branch is for, as in `feature.ADPLAT-1234.fix-x`. */
 export const ticketIn = (branch: string) => KEY.exec(branch)?.[0] ?? null
 
+/** Whether a branch is for the ticket `key`. Patterns can have it in small letters. */
+export const hasTicket = (branch: string, key: string) =>
+  branch.toUpperCase().match(new RegExp(KEY, 'g'))?.includes(key.toUpperCase()) ?? false
+
 /** A text in pieces: every second one is a ticket's key. */
 export const splitAtTickets = (text: string) => text.split(new RegExp(`(${KEY.source})`))
 

@@ -60,7 +60,7 @@ const setup = Effect.gen(function* () {
   return yield* Effect.gen(function* () {
     const threads = yield* Threads
     const worktrees = yield* worktreeHandlers
-    const start = yield* startHandlers(worktrees.CreateWorktree)
+    const start = yield* startHandlers(worktrees.CreateWorktree, worktrees.MoveThread)
     const all = threads.workspace.pipe(
       Stream.runHead,
       Effect.map((workspace) => Option.getOrThrow(workspace).threads),
@@ -293,6 +293,56 @@ describe('worktrees', () => {
 })
 
 describe('chats for tickets', () => {
+  it.live('go on where work on the ticket has begun', () =>
+    Effect.gen(function* () {
+      const { answered, dir, git, shop, start, threads, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const commit = (folder: string, name: string) => {
+        writeFileSync(join(folder, name), name)
+        git(folder, 'add', '.')
+        git(folder, 'commit', '-qm', name)
+      }
+      const find = (...keys: ReadonlyArray<string>) => worktrees.FindTickets({ projectId, keys })
+      const inFolder = join(dir, 'retry')
+      git(shop, 'worktree', 'add', '-qb', 'feature/orch-42-retry', inFolder)
+      commit(inFolder, 'retry')
+      git(shop, 'branch', 'ORCH-42-older')
+      git(shop, 'branch', 'ORCH-7-till')
+      git(shop, 'checkout', '-qb', 'ORCH-9-done')
+      commit(shop, 'done')
+      git(shop, 'checkout', '-q', 'main')
+      git(shop, 'merge', '-q', '--squash', 'ORCH-9-done')
+      git(shop, 'commit', '-qm', 'Done')
+      const retry = { key: 'ORCH-42', branch: 'feature/orch-42-retry', path: inFolder }
+      const till = { key: 'ORCH-7', branch: 'ORCH-7-till', path: null }
+      assert.deepStrictEqual(yield* find('ORCH-42', 'ORCH-4', 'ORCH-424', 'ORCH-9', 'ORCH-7'), [retry, till])
+
+      const work = { projectId, accountId: CODEX, settings: UNSET, ...ASKING, title: 'Go on', text: 'go' }
+      yield* worktrees.SetSetup({ projectId, command: 'touch set-up' })
+      const id = yield* start.StartThread({ ...work, ...retry })
+      assert.strictEqual((yield* answered(id)).worktree?.path, inFolder)
+      assert.isFalse(existsSync(join(inFolder, 'set-up')))
+      const other = yield* start.StartThread({ ...work, branch: till.branch })
+      assert.strictEqual(branchOf(git, yield* answered(other)), 'ORCH-7-till')
+
+      // Also while it is rebased, and in the project's own folder.
+      writeFileSync(join(shop, 'retry'), 'other')
+      git(shop, 'add', '.')
+      git(shop, 'commit', '-qm', 'Other')
+      assert.throws(() => git(inFolder, 'rebase', 'main'))
+      assert.deepStrictEqual(yield* find('ORCH-42'), [retry])
+      git(inFolder, 'rebase', '--abort')
+      git(shop, 'checkout', '-qb', 'ORCH-5')
+      assert.deepStrictEqual(yield* find('ORCH-5'), [{ key: 'ORCH-5', branch: 'ORCH-5', path: shop }])
+      assert.isNull((yield* answered(yield* start.StartThread({ ...work, branch: 'ORCH-5', path: shop }))).worktree)
+
+      rmSync(inFolder, { recursive: true })
+      const { message } = yield* Effect.flip(start.StartThread({ ...work, ...retry }))
+      assert.include(message, 'is not there any more')
+      assert.deepStrictEqual(yield* find('ORCH-42'), [{ key: 'ORCH-42', branch: 'ORCH-42-older', path: null }])
+    }).pipe(Effect.scoped),
+  )
+
   it.live('get a worktree and wait for it with their message', () =>
     Effect.gen(function* () {
       const { all, answered, git, plain, said, shop, start, threads, until } = yield* setup

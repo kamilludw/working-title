@@ -91,6 +91,15 @@ export const WorktreePorts = Schema.Struct({
 })
 export type WorktreePorts = typeof WorktreePorts.Type
 
+/** Where work on a ticket has begun. */
+export const TicketPlace = Schema.Struct({
+  key: Schema.String,
+  branch: Schema.String,
+  /** The folder that has the branch, which may be the project's own. Null when it is open nowhere. */
+  path: Schema.NullOr(Schema.String),
+})
+export type TicketPlace = typeof TicketPlace.Type
+
 const ofWorktree = { projectId: ProjectId, path: Schema.String }
 
 /** Folders with their own checkout of a project's repo, and which of them a thread works in. */
@@ -108,6 +117,12 @@ export const WorktreesRpc = RpcGroup.make(
     success: Schema.Struct({ path: Schema.String, state: Schema.NullOr(WorktreeState) }),
     error: Rejected,
     stream: true,
+  }),
+  /** For each ticket that has a branch here with work to go on with, the place used last. */
+  Rpc.make('FindTickets', {
+    payload: { projectId: ProjectId, keys: Schema.Array(Schema.String) },
+    success: Schema.Array(TicketPlace),
+    error: Rejected,
   }),
   /** The bytes it takes on the disk. */
   Rpc.make('MeasureWorktree', { payload: ofWorktree, success: Schema.Number, error: Rejected }),

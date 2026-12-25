@@ -45,7 +45,10 @@ export const StartRpc = RpcGroup.make(
     success: Schema.NullOr(Issue),
     error: Rejected,
   }),
-  /** A new thread, with a worktree for `branch` when the project is a repo. Sends `text`, if any, once that is there. */
+  /**
+   * A new thread, in the folder `path` of the project's repo, or else with a worktree for `branch` if it has one. Sends `text`, if any,
+   * once that is there.
+   */
   Rpc.make('StartThread', {
     payload: {
       projectId: ProjectId,
@@ -55,6 +58,7 @@ export const StartRpc = RpcGroup.make(
       planning: Schema.Boolean,
       title: Schema.String,
       branch: Schema.String,
+      path: Schema.optionalKey(Schema.String),
       text: Schema.NullOr(Schema.String),
     },
     success: ThreadId,

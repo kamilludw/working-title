@@ -180,7 +180,7 @@ const handlers = BackendRpc.toLayer(
       ...worktrees,
       ...(yield* draftHandlers),
       ...(yield* bringInHandlers),
-      ...(yield* startHandlers(worktrees.CreateWorktree)),
+      ...(yield* startHandlers(worktrees.CreateWorktree, worktrees.MoveThread)),
       ...(yield* scratchHandlers(join(dataDir, 'scratch'))),
       ...(yield* healthHandlers(dataDir, terminals.WatchTerminals())),
     }

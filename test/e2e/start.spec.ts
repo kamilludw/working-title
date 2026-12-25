@@ -125,18 +125,57 @@ test('start from tickets, each in a worktree of its own', async ({ hearthside })
   await page.getByRole('group', { name: 'Codex' }).getByRole('menuitem').first().click()
   await page.keyboard.press('Enter')
   await expect(dialog(hearthside).getByRole('button', { name: 'Model: GPT-6-Sol' })).toBeVisible()
-  await tickets.fill('ADPLAT-7 Add a till\nadplat-8')
+  await tickets.fill('add a till\nadplat-8')
   await expect(dialog(hearthside).getByRole('button', { name: 'Start 2' })).toBeDisabled()
-  hearthside.git('worktree', 'add', '-q', '-b', 'feature.adplat-7.add-a-till', '../elsewhere')
+  hearthside.git('worktree', 'add', '-q', '-b', 'feature.add-a-till', '../elsewhere')
   await dialog(hearthside).getByRole('button', { name: 'Make 2 chats' }).click()
   // What failed stays, to try again.
   await expect(dialog(hearthside).getByRole('alert')).toContainText('already open in elsewhere')
-  await expect(tickets).toHaveValue('ADPLAT-7 Add a till')
+  await expect(tickets).toHaveValue('add a till')
   await page.keyboard.press('Escape')
   await hearthside.sidebar().getByText('ADPLAT-8', { exact: true }).first().click()
   await expect(box(hearthside)).toHaveValue('Plan ADPLAT-8 on feature.adplat-8. Mind {{what}}.')
   await expect(page.getByRole('button', { name: 'Model: GPT-6-Sol' })).toBeVisible()
   await expect(hearthside.transcript()).not.toContainText('Echo')
+})
+
+test('go on with a ticket where it was begun, or on a new branch', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('branch', 'ORCH-7-till')
+  hearthside.git('worktree', 'add', '-q', '-b', 'ORCH-42-retry', '../retry')
+  const tickets = dialog(hearthside).getByLabel('Tickets')
+  const lines = dialog(hearthside).getByRole('list', { name: 'Branches' }).getByRole('listitem')
+  const show = () => page.keyboard.press('ControlOrMeta+Shift+N')
+  await expect(box(hearthside)).toBeVisible()
+  await show()
+  await tickets.fill('orch-42\nORCH-7 Add a till\nORCH-42 Twice\nORCH-4')
+  await expect(lines).toHaveText([
+    'ORCH-42-retry· worktreeNew branch',
+    'ORCH-7-till· branchNew branch',
+    'ORCH-42-twice',
+    'ORCH-4',
+  ])
+  await lines.nth(1).getByRole('button', { name: 'New branch' }).click()
+  await expect(lines.nth(1)).toHaveText('ORCH-7-add-a-tillNew branch')
+  // Sent before it is known where the ticket is.
+  await tickets.fill('ORCH-42')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(dialog(hearthside)).toBeHidden()
+  await expect(hearthside.transcript()).toContainText('Echo: Work on ORCH-42')
+  const where = page.getByRole('button', { name: /^Works in/ })
+  await expect(where).toHaveText('ORCH-42-retry')
+
+  await hearthside.sidebar().getByText('New chat', { exact: true }).first().click()
+  await show()
+  await tickets.fill('ORCH-42')
+  await lines.getByRole('button', { name: 'ORCH-42-retry' }).click()
+  await expect(dialog(hearthside)).toBeHidden()
+  await expect(hearthside.transcript()).toContainText('Echo: Work on ORCH-42')
+  await show()
+  await tickets.fill('ORCH-7')
+  await expect(lines).toContainText('· branch')
+  await dialog(hearthside).getByRole('button', { name: 'Start', exact: true }).click()
+  await expect(where).toHaveText('ORCH-7-till')
 })
 
 test('choose what the agents of tickets may do, and full access each time', async ({ hearthside }) => {

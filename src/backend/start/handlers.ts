@@ -35,8 +35,13 @@ type CreateWorktree = (request: {
   readonly from?: ThreadId
 }) => Effect.Effect<void, Rejected>
 
+type MoveThread = (request: {
+  readonly threadId: ThreadId
+  readonly path: string | null
+}) => Effect.Effect<void, Rejected>
+
 /** Templates, chats for tickets, and pairs of chats with the same message. */
-export const startHandlers = Effect.fnUntraced(function* (createWorktree: CreateWorktree) {
+export const startHandlers = Effect.fnUntraced(function* (createWorktree: CreateWorktree, moveThread: MoveThread) {
   const sql = yield* SqlClient.SqlClient
   const threads = yield* Threads
   const images = yield* Images
@@ -175,7 +180,7 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
       return yield* readIssue(path, url).pipe(Effect.provideService(Exec, exec))
     }),
 
-    StartThread: ({ projectId, accountId, settings, permission, planning, title, branch, text }) =>
+    StartThread: ({ projectId, accountId, settings, permission, planning, title, branch, path: place, text }) =>
       Effect.gen(function* () {
         const { path } = yield* threads.findProject(projectId)
         const { id } = yield* threads.createThread(projectId)
@@ -184,7 +189,8 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
           yield* threads.setPermission(id, permission)
           yield* threads.setPlanning(id, planning)
           yield* threads.renameThread(id, title)
-          if (yield* isRepo(path)) yield* createWorktree({ threadId: id, branch })
+          if (place !== undefined) yield* moveThread({ threadId: id, path: place === path ? null : place })
+          else if (yield* isRepo(path)) yield* createWorktree({ threadId: id, branch })
           if (text !== null) yield* threads.queueMessage(id, { text, images: [] }, 'afterTurn')
         }).pipe(Effect.onError(() => Effect.ignore(threads.deleteThread(id))))
         return id
