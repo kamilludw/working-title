@@ -46,7 +46,7 @@ import {
   type Worktree,
 } from '../src/shared/domain.ts'
 import { SET_BY_AGENT } from '../src/shared/followUp.ts'
-import { unsentIn } from '../src/shared/limits.ts'
+import { GO_ON, stoppedBy, unsentIn } from '../src/shared/limits.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 import { soon } from './soon.ts'
@@ -2333,6 +2333,38 @@ describe('Accounts', () => {
       yield* chat(rest, next.threads, own, 'c')
       yield* Effect.flip(Stream.runDrain(next.threads.signIn(CODEX)))
       assert.strictEqual((yield* threadOf(next.threads, own))?.providerThreadOf, CODEX)
+    }),
+  )
+
+  it.live('still offers to go on after the new sign-in that a chat stopped for, until it has another account', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { accounts, quit, threads } = yield* launch
+      const { id: work } = yield* accounts.add('claude')
+      const id = yield* newThread(threads, dir)
+      yield* threads.configureThread(id, work, UNSET)
+      yield* threads.sendTurn(id, 'a')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnEnded', failure: { reason: '401', obstacle: { _tag: 'SignedOut' } } })
+      yield* stateIs(threads, id, 'Failed')
+      const stopped = Effect.fnUntraced(function* (service: Service) {
+        const thread = yield* threadOf(service, id)
+        return thread ? stoppedBy(thread) : 'gone'
+      })
+      yield* threads.signIn(work).pipe(Stream.take(1), Stream.runDrain)
+      assert.deepStrictEqual(yield* stopped(threads), { _tag: 'SignedOut' })
+      yield* quit
+      const next = yield* launch
+      assert.deepStrictEqual(yield* stopped(next.threads), { _tag: 'SignedOut' })
+      yield* next.threads.configureThread(id, CODEX, UNSET)
+      assert.isNull(yield* stopped(next.threads))
+      yield* next.threads.configureThread(id, work, UNSET)
+      yield* next.threads.sendTurn(id, GO_ON.text)
+      // It may be somebody else's login, so the refused message goes along.
+      yield* snapshotIs(next.threads, id, ({ items }) => items.at(-1)?.status === 'completed')
+      assert.match(calls.findLast((call) => call.startsWith('turn')) ?? '', /never reached you:\n\nUser: a\n.*Go on/s)
     }),
   )
 

@@ -5,10 +5,10 @@ import {
   Account,
   AccountId,
   ContextUse,
+  formerly,
   Grant,
   Item,
   ItemId,
-  NOBODY,
   Permission,
   Project,
   ProjectId,
@@ -432,7 +432,7 @@ export class Store extends Context.Service<
         renameAccount: (id, name) =>
           sql`UPDATE accounts SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         disown: (id) =>
-          sql`UPDATE threads SET providerThreadId = NULL, providerThreadOf = ${NOBODY}
+          sql`UPDATE threads SET providerThreadId = NULL, providerThreadOf = ${formerly(id)}
             WHERE providerThreadOf = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         deleteAccount: (id) => sql`DELETE FROM accounts WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         grants: sql`SELECT name FROM grants`.pipe(

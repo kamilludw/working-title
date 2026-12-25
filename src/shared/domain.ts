@@ -10,8 +10,8 @@ export const ApprovalId = Schema.String.pipe(Schema.brand('ApprovalId'))
 export type ApprovalId = typeof ApprovalId.Type
 export const AccountId = Schema.String.pipe(Schema.brand('AccountId'))
 export type AccountId = typeof AccountId.Type
-/** Has the conversations of a login that is no longer there. */
-export const NOBODY = AccountId.make('nobody')
+/** Has the conversations that an account can't open any more, say after another sign-in. */
+export const formerly = (id: AccountId) => AccountId.make(`formerly ${id}`)
 
 export const Provider = Schema.Literals(['codex', 'claude', 'local'])
 /** `local` is Codex too, but with a model that runs on this computer. */

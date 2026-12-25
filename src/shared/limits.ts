@@ -1,4 +1,13 @@
-import type { Errand, Item, Message, Obstacle, Thread, ThreadState, UsageLimit } from './domain.ts'
+import {
+  type Errand,
+  formerly,
+  type Item,
+  type Message,
+  type Obstacle,
+  type Thread,
+  type ThreadState,
+  type UsageLimit,
+} from './domain.ts'
 import { CLEARED, toHandOver } from './transcript.ts'
 
 /** Of the account's limits, the one that keeps it from working. */
@@ -59,7 +68,9 @@ export const isInTheWay = ({ account, providerThreadOf }: Owner, obstacle: Obsta
   obstacle._tag === 'CutOff'
     ? // A fork only has it in what it copied.
       obstacle.unsent === true || providerThreadOf !== null
-    : providerThreadOf === account
+    : providerThreadOf === account ||
+      // A new sign-in is how to go on after this one, not the end of it.
+      (obstacle._tag === 'SignedOut' && providerThreadOf === formerly(account))
 
 /** What a thread can go on after. */
 export const stoppedBy = (thread: Owner & Pick<Thread, 'state'>): Obstacle | null => {

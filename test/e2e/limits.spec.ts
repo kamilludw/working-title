@@ -155,9 +155,14 @@ test('sign an added account in again from its chat', async ({ hearthside }) => {
   await expect(card.getByRole('button')).toHaveText(['Sign in', 'Go on', 'Continue with Claude · Personal', /Codex/])
   await expect(card).not.toContainText('in a terminal')
   await card.getByRole('button', { name: 'Sign in' }).click()
-  await expect(anthropic.getByRole('button', { name: 'Sign in again' })).toBeVisible()
+  await anthropic.getByRole('button', { name: 'Sign in again' }).click()
+  await page.getByLabel('Code', { exact: true }).fill('ok')
+  await page.getByLabel('Code', { exact: true }).press('Enter')
+  await expect(anthropic).toContainText('me@work.example')
   await sections.getByRole('button', { name: 'Back' }).click()
-  await expect(card.getByRole('button', { name: 'Go on' })).toBeVisible()
+  await card.getByRole('button', { name: 'Go on' }).click()
+  await expect(hearthside.transcript()).toContainText('Echo: Go on where you stopped.')
+  await expect(card).toBeHidden()
 })
 
 test('go on after the app was quit while the agent waited for an answer', async ({ hearthside }) => {

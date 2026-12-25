@@ -30,6 +30,7 @@ import {
   type Catalog,
   type Errand,
   type Failure,
+  formerly,
   type Grant,
   type ImageId,
   type Item,
@@ -41,7 +42,6 @@ import {
   type Message,
   NEW_REVIEW,
   NEW_THREAD,
-  NOBODY,
   type Obstacle,
   type PathChange,
   type Permission,
@@ -1079,7 +1079,7 @@ export class Threads extends Context.Service<
               if (!error.isLost) return Effect.fail(error)
               // A new one, which is told what was said.
               return Effect.andThen(
-                update(thread, { providerThreadOf: NOBODY, providerThreadId: null }),
+                update(thread, { providerThreadOf: formerly(row.account), providerThreadId: null }),
                 connect(thread),
               )
             }),
@@ -1340,12 +1340,12 @@ export class Threads extends Context.Service<
 
       const disown = Effect.fnUntraced(function* (id: AccountId) {
         yield* store.disown(id)
-        const gone = { providerThreadId: null, providerThreadOf: NOBODY }
+        const gone = { providerThreadId: null, providerThreadOf: formerly(id) }
         for (const thread of live.values())
           if (thread.row.providerThreadOf === id) thread.row = { ...thread.row, ...gone }
         yield* SubscriptionRef.update(workspace, (w) => ({
           ...w,
-          threads: w.threads.map((t) => (t.providerThreadOf === id ? { ...t, providerThreadOf: NOBODY } : t)),
+          threads: w.threads.map((t) => (t.providerThreadOf === id ? { ...t, providerThreadOf: formerly(id) } : t)),
         }))
       }, opening.withPermit)
 
