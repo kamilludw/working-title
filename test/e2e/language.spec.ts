@@ -298,6 +298,20 @@ test('a file that gets another name takes its imports along, and back', async ({
   expect(onDisk('shop.ts')).toBe('from ./price\n')
 })
 
+test('says below the title that a list may be incomplete', async ({ hearthside }) => {
+  const { bar, goTo, open, page, panel } = await setUp(hearthside)
+  hearthside.write('tsconfig.json', '{}')
+  hearthside.write('web/tsconfig.json', '{}')
+  hearthside.write('sale.ts', 'export { price as cost }\n')
+  await open('price.ts')
+  await expect(bar).toHaveText('TypeScript')
+  await goTo(1, 5)
+  await page.keyboard.press('Shift+F12')
+  const found = panel.getByRole('region', { name: 'Found' })
+  await expect(found.getByRole('status')).toHaveText('price: 4 in 3 files')
+  await expect(found.getByRole('alert')).toHaveText('May be incomplete')
+})
+
 test('a new name in files that are saved, but not in packages', async ({ hearthside }) => {
   const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
   hearthside.write('node_modules/shop/index.ts', 'def shop  \n')

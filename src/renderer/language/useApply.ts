@@ -15,8 +15,6 @@ import type { Buffers } from '../files/useBuffers.ts'
 import { openDocuments } from './documents.ts'
 import { foundAtom, noteAtom } from './state.ts'
 
-const INCOMPLETE = ', may be incomplete'
-
 /** Does what language servers propose, and lists it. */
 export const useApply = (place: Place, buffers: Buffers) => {
   const registry = useContext(RegistryContext)
@@ -29,8 +27,9 @@ export const useApply = (place: Place, buffers: Buffers) => {
     const say = (note: string | null) => registry.set(noteAtom, note)
     const list = (title: string, matches: ReadonlyArray<SearchMatch>, complete: boolean, undo?: () => void) => {
       registry.set(foundAtom(folder), {
-        title: `${title}: ${countOf(matches)}${complete ? '' : INCOMPLETE}`,
+        title: `${title}: ${countOf(matches)}`,
         matches,
+        complete,
         query: registry.get(queryAtom),
         ...(undo && { undo }),
       })
@@ -100,9 +99,9 @@ export const useApply = (place: Place, buffers: Buffers) => {
         else finish(false)
       }
       await Promise.all(saving)
-      // What isn't on screen has no ⌘Z.
-      const isListed = files.length > 1 || onDisk.length > 0
-      say(isListed ? null : `${title}${complete ? '' : INCOMPLETE}`)
+      // What isn't on screen has no ⌘Z, and a note is gone too soon to say that something may be missing.
+      const isListed = files.length > 1 || onDisk.length > 0 || !complete
+      say(isListed ? null : title)
       if (isListed)
         list(title, lines, complete, () => {
           registry.set(foundAtom(folder), null)

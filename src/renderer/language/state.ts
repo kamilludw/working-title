@@ -6,6 +6,8 @@ export const foundAtom = Atom.family((_folder: string) =>
   Atom.make<{
     readonly title: string
     readonly matches: ReadonlyArray<SearchMatch>
+    /** Whether nothing can be missing. */
+    readonly complete: boolean
     readonly query: string
     /** Takes back what is listed. */
     readonly undo?: () => void

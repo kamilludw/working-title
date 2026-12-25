@@ -304,6 +304,11 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
                 )}
                 <IconButton icon="close" label="Close the list" onClick={() => setFound(null)} />
               </div>
+              {!found.complete && (
+                <p role="alert" className="px-3 text-warn">
+                  May be incomplete
+                </p>
+              )}
               <MatchList place={place} matches={found.matches} />
             </section>
           ) : query === '' ? (
