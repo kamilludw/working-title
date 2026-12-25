@@ -417,7 +417,7 @@ export const ThreadView = ({
         )}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
           <p role="status" className="text-muted">
-            {thread.state._tag === 'Starting' ? `Starting ${agent}…` : progressOf(agent, thread.state)}
+            {thread.state._tag === 'Starting' ? `Starting ${agent}…` : progressOf(thread.provider, thread.state)}
           </p>
         )}
       </Transcript>

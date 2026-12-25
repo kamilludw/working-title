@@ -215,6 +215,10 @@ describe('the overview', () => {
     })
     const busy: ThreadState = { _tag: 'Failed', reason: 'API Error: 529 Overloaded.', obstacle: { _tag: 'Busy' } }
     assert.deepStrictEqual(lineFor(busy, 0, { line: 'API Error: 529', failed: true }), { line: BUSY, failed: false })
+    const retrying: ThreadState = { _tag: 'Running', retry: { _tag: 'Offline' } }
+    assert.strictEqual(lineFor(retrying).line, 'No connection, trying again')
+    const local = { thread: chat('t', retrying, { provider: 'local' }), activity: undefined, since: null }
+    assert.match(lineOf(local, 0).line, /^The local model doesn’t answer\. Start Ollama or LM Studio again/)
     const offline: ThreadState = { ...busy, obstacle: { _tag: 'Offline' } }
     assert.deepStrictEqual(lineFor(offline), { line: OFFLINE, failed: false })
     const expired: ThreadState = { _tag: 'Failed', reason: '401', obstacle: { _tag: 'SignedOut' } }

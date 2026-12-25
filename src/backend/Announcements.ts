@@ -49,9 +49,16 @@ export const busyChats = (threads: ReadonlyArray<Thread>): ReadonlyArray<BusyCha
   ]
 }
 
-/** Whether any gets on by itself. One that waits for the user or for its plan may do so for days. */
+/**
+ * Whether any gets on by itself. One that waits for the user or for its plan may do so for days, and so may one whose
+ * local model is gone: only the user starts that again.
+ */
 export const isWorking = (threads: ReadonlyArray<Thread>) =>
-  threads.some(({ state }) => state._tag === 'Starting' || (state._tag === 'Running' && state.retry?._tag !== 'Limit'))
+  threads.some(({ provider, state }) => {
+    const waitsFor = state._tag === 'Running' ? state.retry?._tag : undefined
+    if (waitsFor === 'Limit' || (waitsFor === 'Offline' && provider === 'local')) return false
+    return state._tag === 'Starting' || state._tag === 'Running'
+  })
 
 export const notification = (thread: Thread, { approvals, items }: Transcript, sound: boolean): ToMain => {
   const about = { _tag: 'Notify', threadId: thread.id, title: thread.title, sound } as const

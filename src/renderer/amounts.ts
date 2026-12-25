@@ -39,13 +39,15 @@ export const localTime = (at: number) =>
   new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 
 /** What an agent that has a turn is up to. */
-export const progressOf = (agent: string, state: ThreadState) => {
+export const progressOf = (provider: Provider, state: ThreadState) => {
   const retry = state._tag === 'Running' ? state.retry : undefined
   switch (retry?._tag) {
     case 'Busy':
-      return `${agent} is busy, trying again (${retry.attempt} of ${retry.of})`
+      return `${PROVIDER_NAMES[provider]} is busy, trying again (${retry.attempt} of ${retry.of})`
     case 'Offline':
-      return 'No connection, trying again'
+      return provider === 'local'
+        ? 'The local model doesn’t answer. Start Ollama or LM Studio again, or press Stop.'
+        : 'No connection, trying again'
     case 'Limit':
       return `Limit reached, goes on at ${momentOf(retry.resetsAt)}`
     default:

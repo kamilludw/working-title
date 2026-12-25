@@ -609,6 +609,9 @@ it('counts a chat as working unless it waits for the user or for the plan', () =
     running({ _tag: 'Limit', resetsAt: 1 }),
   ]
   assert.isFalse(isWorking(...quiet))
+  const offline = running({ _tag: 'Offline' })
+  assert.isTrue(isWorking(offline))
+  assert.isFalse(Announcements.isWorking([{ state: offline, provider: 'local' } as Thread]))
   const busy = running({ _tag: 'Busy', attempt: 1, of: 9 })
   for (const state of [{ _tag: 'Starting' }, { _tag: 'Running' }, busy] as const)
     assert.isTrue(isWorking(...quiet, state))

@@ -1,4 +1,4 @@
-import { PROVIDER_NAMES, type Thread, type ThreadId } from '../../shared/domain.ts'
+import type { Thread, ThreadId } from '../../shared/domain.ts'
 import { continuesAt, stoppedBy } from '../../shared/limits.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 import { BUSY, limitText, OFFLINE, progressOf, signedOutText } from '../amounts.ts'
@@ -17,7 +17,7 @@ export interface Group {
 /** What a chat's row says, and whether something went wrong. Why it got no further says more than its last step. */
 export const lineOf = ({ activity, thread: { provider, state } }: Chat, now: number) => {
   const { failed = false, line = '' } = activity ?? {}
-  if (state._tag === 'Running' && state.retry) return { line: progressOf(PROVIDER_NAMES[provider], state), failed }
+  if (state._tag === 'Running' && state.retry) return { line: progressOf(provider, state), failed }
   if (state._tag !== 'Failed' || state.obstacle?._tag === 'CutOff') return { line, failed }
   const { obstacle, reason } = state
   if (obstacle?._tag === 'Busy') return { line: BUSY, failed: false }

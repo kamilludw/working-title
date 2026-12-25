@@ -84,7 +84,7 @@ const Side = (props: {
   const status = making
     ? `${making.step}…`
     : state._tag === 'Starting' || state._tag === 'Running'
-      ? progressOf(agent, state)
+      ? progressOf(provider, state)
       : null
   return (
     <section
