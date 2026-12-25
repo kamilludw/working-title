@@ -62,16 +62,17 @@ const hasAnew = Effect.fnUntraced(function* (root: string, ref: string, point: s
  */
 const startOf = Effect.fnUntraced(function* (root: string, branch: string, ref: string) {
   const parent = (yield* tryGit(['config', '--get', `branch.${branch}.${PARENT}`], { cwd: root })).stdout.trim()
-  let start = ref
-  if (parent === '') return start
+  if (parent === '') return ref
+  const known = [ref]
   for (const at of [`refs/heads/${parent}`, `refs/remotes/origin/${parent}`]) {
     // Fails when the parent is gone.
     const point = (yield* tryGit(['merge-base', '--fork-point', at, 'HEAD'], { cwd: root })).stdout.trim()
-    if (point === '' || !(yield* hasAnew(root, ref, point))) continue
-    if (start === ref || (yield* tryGit(['merge-base', '--is-ancestor', start, point], { cwd: root })).code === 0)
-      start = point
+    if (point !== '' && (yield* hasAnew(root, ref, point))) known.push(point)
   }
-  return start
+  if (known.length === 1) return ref
+  // Git takes only one commit, and what the branch has merged from `ref` must stay out as well.
+  const parents = [...new Set(known)].flatMap((commit) => ['-p', commit])
+  return (yield* git(['commit-tree', `${ref}^{tree}`, ...parents, '-m', 'Known'], { cwd: root })).trim()
 })
 
 export const update = Effect.fnUntraced(function* (

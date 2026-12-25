@@ -309,6 +309,25 @@ describe('updating a branch', () => {
       assert.strictEqual(text('a.txt'), 'one\nsecond\nmine\n')
     }))
 
+  test('never repeats what the branch merged from the base before', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, read, root, run } = repo
+      stack(repo)
+      git('checkout', '-q', 'main')
+      commit('Add flag', { 'flag.txt': 'x\n' })
+      commit('Set', { 'gone.txt': '1\n' })
+      git('checkout', '-q', 'feature')
+      git('merge', '-q', '--no-edit', 'main')
+      git('checkout', '-q', 'main')
+      git('revert', '--no-edit', 'HEAD^')
+      commit('Set again', { 'gone.txt': '2\n' })
+      squashParent(repo)
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      assert.strictEqual((yield* read).stopped, null)
+      assert.strictEqual(git('log', '--format=%s', 'origin/main..'), 'Mine')
+      assert.isFalse(existsSync(join(root, 'flag.txt')))
+    }))
+
   test('repeats them when nobody noted the parent, or when git no longer knows it', (repo) =>
     Effect.gen(function* () {
       const { git, read, run } = repo
