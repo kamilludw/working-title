@@ -216,13 +216,17 @@ export const foldersOf = (line: string, at: string) => [
 
 /** Options of `git fetch` and `git pull` that are sure not to take the next word as their value. */
 const FLAG = /^(-[apqtv]+|--(all|rebase|ff|ff-only|prune|tags|quiet|verbose|autostash|no-[\w-]+|[\w-]+=.*))$/
+/** What a server keeps the code of pull requests under, also of those from forks. */
+const PULL_REQUEST = /^(refs\/)?(pull|merge-requests)\/\d+\//
 /** Whether git gets code from anywhere but `origin`: any other word may be a folder that came with a commit. */
 const isForeign = ([command = '', ...args]: ReadonlyArray<string>) => {
   if (!/^(fetch|pull)$/.test(command)) return false
   const from = args.findIndex((arg) => !arg.startsWith('-'))
   if (from === -1) return false
   return (
-    args[from] !== 'origin' || !args.slice(0, from).every((arg) => FLAG.test(arg)) || args.some((arg) => /:/.test(arg))
+    args[from] !== 'origin' ||
+    !args.slice(0, from).every((arg) => FLAG.test(arg)) ||
+    args.some((arg) => /:/.test(arg) || PULL_REQUEST.test(arg))
   )
 }
 
