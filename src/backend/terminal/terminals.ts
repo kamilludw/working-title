@@ -3,7 +3,7 @@ import { statSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, relative, resolve, sep } from 'node:path'
-import { Cause, Deferred, Effect, FiberSet, Latch, Semaphore, Stream, SubscriptionRef } from 'effect'
+import { Cache, Cause, Deferred, Effect, FiberSet, Latch, Semaphore, Stream, SubscriptionRef } from 'effect'
 import * as pty from 'node-pty'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -15,6 +15,7 @@ import {
   TerminalId,
 } from '../../shared/rpc/terminal.ts'
 import { Exec } from '../Exec.ts'
+import { listFiles } from '../files/list.ts'
 import { type Env, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
 import { Ports } from '../worktrees/Ports.ts'
@@ -96,6 +97,13 @@ const locate = async (path: string, root: string, folder: string) => {
   return null
 }
 
+/** The only file that ends with `path`: Go and the tools of a package name files from a folder that they don't tell. */
+const onlyOne = (path: string, files: ReadonlyArray<string>) => {
+  const ending = `/${path.replace(/^\.\//, '')}`
+  const [found, another] = files.filter((file) => file.endsWith(ending))
+  return another === undefined ? found : undefined
+}
+
 /** Handles `TerminalRpc`. Every terminal ends with the scope, or with the thread, project or worktree that it belongs to. */
 export const terminalHandlers = Effect.gen(function* () {
   const threads = yield* Threads
@@ -106,6 +114,13 @@ export const terminalHandlers = Effect.gen(function* () {
   const open = new Map<TerminalId, Open>()
   const list = yield* SubscriptionRef.make<ReadonlyArray<Terminal>>([])
   const run = yield* FiberSet.makeRuntime()
+
+  /** For a moment: links are looked for in every line that the mouse passes. */
+  const filesIn = yield* Cache.make({
+    capacity: 4,
+    timeToLive: '10 seconds',
+    lookup: (root: string) => Effect.provideService(listFiles(root), Exec, exec),
+  })
 
   const patch = (id: TerminalId, change: Partial<Pick<Terminal, 'name' | 'state'>>) =>
     SubscriptionRef.update(list, (all) => all.map((one) => (one.id === id ? { ...one, ...change } : one)))
@@ -371,7 +386,14 @@ export const terminalHandlers = Effect.gen(function* () {
       if (!terminal) return paths.map(() => null)
       const root = yield* threads.folderOf(terminal.place)
       if (terminal.command === null) yield* updateFolder(terminal)
-      return yield* Effect.promise(() => Promise.all(paths.map((path) => locate(path, root, terminal.folder))))
+      const located = yield* Effect.promise(() => Promise.all(paths.map((path) => locate(path, root, terminal.folder))))
+      if (!located.includes(null)) return located
+      const files = yield* Cache.get(filesIn, root).pipe(Effect.orElseSucceed(() => []))
+      return yield* Effect.forEach(located, (file, index) => {
+        const found = file === null ? onlyOne(paths[index] ?? '', files) : undefined
+        // A link may lead outside.
+        return found === undefined ? Effect.succeed(file) : Effect.promise(() => locate(found, root, root))
+      })
     }),
 
     ListCommands: Effect.fnUntraced(

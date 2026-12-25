@@ -607,6 +607,34 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
     }),
   )
 
+  live('find the one file in a deeper folder that output means', () =>
+    Effect.gen(function* () {
+      const { api, open } = yield* setup({
+        'go/shop/cart_test.go': '',
+        'go/shop/user_test.go': '',
+        'go/user_test.go': '',
+        'apps/web/src/page.tsx': '',
+      })
+      const terminalId = yield* open()
+      const paths = [
+        'cart_test.go',
+        './src/page.tsx',
+        'user_test.go',
+        'art_test.go',
+        '../cart_test.go',
+        '/cart_test.go',
+      ]
+      assert.deepStrictEqual(yield* api.LocateFiles({ terminalId, paths }), [
+        'go/shop/cart_test.go',
+        'apps/web/src/page.tsx',
+        null,
+        null,
+        null,
+        null,
+      ])
+    }),
+  )
+
   live('close when the user leaves the shell, but not when it could not start', () =>
     Effect.gen(function* () {
       const { list, open, type, watch } = yield* setup()
@@ -676,6 +704,18 @@ describe('text of a terminal', () => {
       ['/tmp/a.ts', 3, 'file:///tmp/a.ts:3:1'],
       ['README.md', 7, 'README.md:7'],
       ['~/x/y', undefined, '~/x/y'],
+    ])
+    assert.deepStrictEqual(
+      found('app/(shop)/page.tsx:12:5 (app/(shop)/(new)/a.ts) f ((shop)/b.ts:3:1) g(src/c.ts:4)'),
+      [
+        ['app/(shop)/page.tsx', 12, 'app/(shop)/page.tsx:12:5'],
+        ['app/(shop)/(new)/a.ts', undefined, 'app/(shop)/(new)/a.ts'],
+        ['(shop)/b.ts', 3, '(shop)/b.ts:3:1'],
+        ['src/c.ts', 4, 'src/c.ts:4'],
+      ],
+    )
+    assert.deepStrictEqual(found('  File "my shop/a.py", line 12, in x; File "b.py"'), [
+      ['my shop/a.py', 12, 'File "my shop/a.py", line 12'],
     ])
     assert.deepStrictEqual(found('see https://example.com/a/b.ts:3 and plain words'), [])
   })
