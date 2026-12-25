@@ -1128,7 +1128,8 @@ describe('a chat that looks after its pull request', () => {
           const { care, lastly, newThread, quit, story, until } = yield* launch
           const id = yield* newThread
           yield* care.LookAfter({ threadId: id, pullRequest: 12 })
-          yield* until(looked, (calls) => calls > 0)
+          // It asks which repo it is, and then for the pull request.
+          yield* until(looked, (calls) => calls > 1)
           // Until it waits for its next look.
           yield* Effect.promise(() => setTimeout(1_000))
           gitHub.set({ pullRequests: [broken('a')] })
