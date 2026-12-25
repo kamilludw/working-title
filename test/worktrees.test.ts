@@ -23,6 +23,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { isFromFork, markAsFork, readHead } from '../src/backend/worktrees/head.ts'
 import { copyIncluded, reaches } from '../src/backend/worktrees/include.ts'
 import * as Repo from '../src/backend/worktrees/repo.ts'
+import { branchIn } from '../src/shared/rpc/worktrees.ts'
 import { ticketIn } from '../src/shared/ticket.ts'
 
 /** A clone called `shop` of a remote with one commit on `main`, and a folder for fake tools. */
@@ -801,6 +802,41 @@ describe('worktrees', () => {
       ])
       git(path, 'checkout', '-q', '--detach')
       assert.deepStrictEqual((yield* heads())[0], { _tag: 'Detached', commit: git(shop, 'rev-parse', 'main') })
+    }),
+  )
+
+  it.live('knows the branch that a stopped rebase is about', () =>
+    Effect.gen(function* () {
+      const { add, commit, dir, git, shop, tools, write } = yield* setup
+      const path = yield* add('ORCH-1-prices').pipe(Effect.provide(tools))
+      for (const folder of [path, shop]) commit(folder, { 'a.txt': `${folder}\n` })
+      const stopped = (folder: string, ...args: ReadonlyArray<string>) => assert.throws(() => git(folder, ...args))
+      const read = (folder: string) => Effect.promise(() => readHead(folder))
+      const onMain = { _tag: 'Detached' as const, commit: git(shop, 'rev-parse', 'main'), rebasing: 'ORCH-1-prices' }
+      for (const how of ['--merge', '--apply']) {
+        stopped(path, 'rebase', how, 'main')
+        assert.deepStrictEqual(yield* read(path), onMain, how)
+        assert.strictEqual(branchIn(yield* read(path)), 'ORCH-1-prices')
+        git(path, 'rebase', '--abort')
+        assert.deepStrictEqual(yield* read(path), { _tag: 'Branch', name: 'ORCH-1-prices' })
+      }
+      // In the project's own folder too.
+      git(path, 'checkout', '-q', '--detach')
+      git(shop, 'checkout', '-q', 'ORCH-1-prices')
+      stopped(shop, 'rebase', 'main')
+      assert.deepStrictEqual(yield* read(shop), onMain)
+      write(shop, { 'a.txt': 'solved\n' })
+      git(shop, 'add', '.')
+      git(shop, '-c', 'core.editor=true', 'rebase', '--continue')
+      assert.deepStrictEqual(yield* read(shop), { _tag: 'Branch', name: 'ORCH-1-prices' })
+      // Neither is about a branch.
+      stopped(path, 'rebase', 'main')
+      assert.isNull(branchIn(yield* read(path)))
+      git(path, 'rebase', '--abort')
+      const patch = join(dir, 'a.patch')
+      writeFileSync(patch, git(shop, 'format-patch', '-1', '--stdout', 'main'))
+      stopped(path, 'am', patch)
+      assert.isNull(branchIn(yield* read(path)))
     }),
   )
 

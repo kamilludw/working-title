@@ -139,6 +139,8 @@ export const PullRequestAnswer = Schema.Union([
   Schema.TaggedStruct('None', { proposal: Proposal }),
   /** The branch can't have one: it is the repo's main branch, or there is none (null). */
   Schema.TaggedStruct('NoBranch', { branch: Schema.NullOr(Schema.String) }),
+  /** It has none, and can't get one before the rebase is over. */
+  Schema.TaggedStruct('Rebasing', { branch: Schema.String }),
 ])
 export type PullRequestAnswer = typeof PullRequestAnswer.Type
 

@@ -2,6 +2,7 @@ import { Effect, Option, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { Place, Thread, ThreadId } from '../../shared/domain.ts'
 import type { Activity, BranchPullRequests } from '../../shared/rpc/overview.ts'
+import { branchIn } from '../../shared/rpc/worktrees.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
 import { folderAtom } from '../files/state.ts'
 import { placeOf } from '../ui.ts'
@@ -57,9 +58,9 @@ const placesAtom = Atom.make((get) => {
   const byBranch = new Map<string, Place>()
   for (const { thread } of get(overviewAtom)?.flatMap(({ chats }) => chats) ?? []) {
     const place = folderOf(thread)
-    const head = get(headAtom(get(folderAtom(place))))
-    const branch = head?._tag === 'Branch' && `${thread.projectId} ${head.name}`
-    if (branch && !byBranch.has(branch)) byBranch.set(branch, place)
+    const branch = branchIn(get(headAtom(get(folderAtom(place)))))
+    const key = `${thread.projectId} ${branch}`
+    if (branch !== null && !byBranch.has(key)) byBranch.set(key, place)
   }
   return byBranch
 })

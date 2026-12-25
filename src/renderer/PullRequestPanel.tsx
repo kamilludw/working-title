@@ -124,6 +124,9 @@ export const PullRequestPanel = ({ place }: { readonly place: Place }) => {
           onCreated={refresh}
         />
       )}
+      {answer?._tag === 'Rebasing' && (
+        <p className="px-5 py-3 text-muted">Finish the rebase of {answer.branch} first.</p>
+      )}
       {answer?._tag === 'NoBranch' && (
         <p className="px-5 py-3 text-muted">
           {answer.branch === null

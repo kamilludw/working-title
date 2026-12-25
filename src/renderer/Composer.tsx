@@ -21,6 +21,7 @@ import {
 } from '../shared/domain.ts'
 import { wakesText } from '../shared/obstacleText.ts'
 import { fill, namesIn, nextBlank, type Range } from '../shared/placeholders.ts'
+import { branchIn } from '../shared/rpc/worktrees.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import { isAct } from './areas.ts'
 import type { Call } from './backend.ts'
@@ -139,7 +140,7 @@ export const Composer = (props: {
   /** Puts it in the box, with what the app knows filled in and the first thing it doesn't selected. */
   const putTemplate = async (template: string) => {
     const clipboard = namesIn(template).includes('clipboard') ? await window.bridge.readClipboard() : ''
-    const branch = preparing?.branch ?? (head?._tag === 'Branch' ? head.name : null)
+    const branch = preparing?.branch ?? branchIn(head)
     const values = {
       branch,
       ticket: branch && ticketIn(branch),

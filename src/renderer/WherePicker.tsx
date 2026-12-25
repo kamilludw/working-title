@@ -4,7 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { isActive, type Project, type ProjectId, SCRATCH, type Thread } from '../shared/domain.ts'
 import type { Branch } from '../shared/rpc/branches.ts'
-import { type Head, mayHang } from '../shared/rpc/worktrees.ts'
+import { branchIn, type Head, mayHang } from '../shared/rpc/worktrees.ts'
 import { age } from './ages.ts'
 import { MenuSearch, onMenuKey } from './BranchMenu.tsx'
 import type { Call } from './backend.ts'
@@ -28,7 +28,7 @@ const labelOf = (head: Head | null) => {
     case 'Branch':
       return head.name
     case 'Detached':
-      return head.commit.slice(0, 7)
+      return head.rebasing ?? head.commit.slice(0, 7)
     case 'Gone':
       return 'gone'
     default:
@@ -263,7 +263,7 @@ export const WherePicker = ({
 
   const { worktree } = thread
   // A worktree is named after its branch, and there is little room.
-  const isNamed = worktree !== null && head?._tag === 'Branch'
+  const isNamed = worktree !== null && branchIn(head) !== null
   const free = thread.providerThreadOf === null
   const close = () => menu.current?.hidePopover()
   const folder = worktree ? nameOf(worktree.path) : 'Project folder'
@@ -314,7 +314,7 @@ export const WherePicker = ({
         popoverTarget={id}
         aria-haspopup="dialog"
         aria-label={`Works in: ${folder}, ${labelOf(head)}`}
-        title={`${labelOf(head)}\n${path}`}
+        title={`${head?._tag === 'Detached' && head.rebasing ? 'Rebasing ' : ''}${labelOf(head)}\n${path}`}
         disabled={free && isActive(thread.state)}
         // Lines break by the basis, so a long name gives way before the choices next to it do.
         className={`flex min-w-0 ${isNamed ? 'max-w-max grow basis-24' : ''} items-center gap-2 rounded py-1 enabled:hover:text-text ${head?._tag === 'Gone' ? 'text-warn' : ''}`}

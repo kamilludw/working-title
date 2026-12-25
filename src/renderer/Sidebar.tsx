@@ -15,6 +15,7 @@ import {
 import { waitingIn } from '../shared/limits.ts'
 import type { ItemAction } from '../shared/menu.ts'
 import { momentOf } from '../shared/obstacleText.ts'
+import { branchIn } from '../shared/rpc/worktrees.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import { canMarkUnread, needsFilter } from './chats.ts'
 import { keysOf } from './commands.ts'
@@ -130,7 +131,7 @@ const useRename = (
 const Title = ({ thread: { title, unread, worktree } }: { readonly thread: Thread }) => {
   const weight = unread === null ? '' : 'font-semibold'
   const head = useAtomValue(headAtom(worktree?.path ?? null))
-  const branch = head?._tag === 'Branch' ? head.name : null
+  const branch = branchIn(head)
   return (
     <span className="relative min-w-0 flex-1" title={branch ?? undefined}>
       <span data-text={title} className={`steady block truncate ${weight}`}>

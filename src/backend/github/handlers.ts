@@ -8,7 +8,7 @@ import type { Span } from '../../shared/rpc/report.ts'
 import type { Exec } from '../Exec.ts'
 import { git, Hookless } from '../git/git.ts'
 import { Threads } from '../Threads.ts'
-import { isStrange } from '../worktrees/repo.ts'
+import { isStrange, readCodeOf } from '../worktrees/repo.ts'
 import {
   type Branch,
   branchNamed,
@@ -86,7 +86,11 @@ export const makeGitHub = () => {
     const config = yield* readRemotes(cwd)
     const repo = yield* repoOf(cwd, config)
     const baseRepo = fullName(repo)
-    const branch = yield* readBranch(cwd, config, baseRepo)
+    /** What is checked out. While it is rebased its pull request can be read, but its files aren't here. */
+    const here = yield* readBranch(cwd, config, baseRepo)
+    const code = here === null ? yield* readCodeOf(cwd) : null
+    const rebasing = /^refs\/heads\/(.+)/.exec(code ?? '')?.[1]
+    const branch = rebasing === undefined ? here : branchNamed(rebasing, config, baseRepo)
     const { name, owner } = repo
     const number = asked ?? branch?.pullRequest ?? null
     if (number !== null) {
@@ -94,7 +98,7 @@ export const makeGitHub = () => {
       const raw = repository.pullRequest
       if (!raw) return yield* new Rejected({ message: `There is no pull request #${number}.` })
       const checks = yield* allChecks(repo, raw, cwd)
-      return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, isFrom(branch, raw)) }
+      return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, isFrom(here, raw)) }
     }
     if (branch === null) return { _tag: 'NoBranch', branch: null }
 
@@ -107,12 +111,13 @@ export const makeGitHub = () => {
     const raw = own.find((one) => one?.state === 'OPEN') ?? own[0]
     const found = Effect.fnUntraced(function* (raw: Q.RawPullRequest) {
       const checks = yield* allChecks(repo, raw, cwd)
-      return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, true) } as const
+      return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, here !== null) } as const
     })
     if (raw && (raw.state === 'OPEN' || !(yield* wentOnAfter(raw.headRefOid, branch, cwd)))) return yield* found(raw)
     const main = repository.defaultBranchRef?.name
     if (main === undefined || (main === branch.name && branch.repo === baseRepo))
       return { _tag: 'NoBranch', branch: branch.name }
+    if (here === null) return { _tag: 'Rebasing', branch: branch.name }
     const proposal = yield* propose(
       branch,
       {

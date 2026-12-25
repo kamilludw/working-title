@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const PRICES = ['export const milk = 1', 'export const bread = 2', '', '', '', 'export const eggs = 3', '']
@@ -130,6 +130,26 @@ test('a rebase from elsewhere is seen, handed to the agent and taken back', asyn
   expect(hearthside.git('rev-parse', 'HEAD')).toBe(before)
   await expect(panel).toContainText('1 behind origin/main')
   await expect(panel.getByRole('radio', { name: 'Rebase' })).toBeChecked()
+})
+
+test('a chat keeps its branch and ticket while a rebase waits', async ({ hearthside }) => {
+  const { page } = hearthside
+  disagree(hearthside)
+  hearthside.git('worktree', 'add', '-q', '-b', 'ORCH-42-cents', '../shop-orch42', 'basket')
+  const where = page.getByRole('button', { name: /^Works in/ })
+  await where.click()
+  await page.getByRole('dialog', { name: 'Where to work' }).getByRole('button', { name: 'ORCH-42-cents' }).click()
+  await hearthside.send('hello')
+  const row = hearthside.sidebar().getByRole('listitem').filter({ hasText: 'hello' })
+  await expect(row).toContainText('ORCH-42')
+  const folder = join(dirname(hearthside.project), 'shop-orch42')
+  expect(() => execFileSync('git', ['rebase', 'origin/main'], { cwd: folder, stdio: 'pipe' })).toThrow()
+  await expect(where).toHaveAttribute('title', /^Rebasing ORCH-42-cents\n/)
+  await expect(where).toHaveText('ORCH-42-cents')
+  await expect(row).toContainText('ORCH-42')
+  await page.keyboard.press('ControlOrMeta+K')
+  await page.keyboard.type('cents 42')
+  await expect(page.getByRole('option', { name: 'hello' })).toBeVisible()
 })
 
 test('what the user wrote stays when it can’t be saved, also after a restart', async ({ hearthside }) => {

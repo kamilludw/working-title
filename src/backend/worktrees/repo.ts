@@ -489,7 +489,7 @@ export const hasForksCode = Effect.fnUntraced(function* (cwd: string, branch: st
 })
 
 /** The branch whose code a folder has, as a full reference. While a rebase is stopped, git only notes which that is. */
-const branchIn = Effect.fnUntraced(function* (folder: string) {
+export const readCodeOf = Effect.fnUntraced(function* (folder: string) {
   // Not `readHead`: a project can be a folder inside the repo.
   const head = yield* tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: folder })
   if (head.code === 0) return head.stdout.trim()
@@ -537,7 +537,7 @@ const isFetched = Effect.fnUntraced(function* (cwd: string) {
  */
 export const isStrange = Effect.fnUntraced(function* (folder: string) {
   if (yield* Effect.promise(() => isFromFork(folder))) return true
-  const branch = yield* branchIn(folder)
+  const branch = yield* readCodeOf(folder)
   if (!branch?.startsWith(LOCAL)) return yield* isFetched(folder)
   return yield* hasForksCode(folder, branch.slice(LOCAL.length))
 })

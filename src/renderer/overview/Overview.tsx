@@ -26,7 +26,7 @@ import {
 import { continuesAt, GO_ON, isTimed, stoppedBy } from '../../shared/limits.ts'
 import { momentOf } from '../../shared/obstacleText.ts'
 import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
-import { lastBranch } from '../../shared/rpc/worktrees.ts'
+import { branchIn, lastBranch } from '../../shared/rpc/worktrees.ts'
 import { age, dateOf } from '../ages.ts'
 import { type Call, followUpsAtom } from '../backend.ts'
 import { useCall } from '../call.ts'
@@ -189,7 +189,7 @@ const Row = memo(
     const [ref, onScreen] = useOnScreen()
     const head = useAtomValue(headAtom(useAtomValue(folderAtom(place))))
     const making = useAtomValue(makingAtom(id))
-    const branch = making?.branch ?? (head?._tag === 'Branch' ? head.name : null)
+    const branch = making?.branch ?? branchIn(head)
     const pullRequest = props.pullRequests.find((it) => it.branch === branch && it.projectId === place.projectId)
     const unsent = useAtomValue(unsentAtom(id))
     const isQuiet = props.state === 'Idle' && !props.unread && !props.failed
@@ -198,7 +198,7 @@ const Row = memo(
     // One stop for Tab per page, not three for each chat.
     const tabIndex = props.marked ? 0 : -1
     const where = branch === null ? props.project : `${props.project} · ${branch}`
-    const finishing = pullRequest?.state === 'merged' && !making ? props.finishing : null
+    const finishing = pullRequest?.state === 'merged' && !making && head?._tag === 'Branch' ? props.finishing : null
     useAppCommands(
       props.marked && finishing !== null && !props.isFinishing
         ? [{ id: 'finish', title: `Finish “${title}”`, run: () => act(id, 'finish') }]

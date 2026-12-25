@@ -4,6 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { type ItemId, type ItemStatus, isActive, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
 import { progressOf } from '../shared/obstacleText.ts'
+import { branchIn } from '../shared/rpc/worktrees.ts'
 import { checkIn } from '../shared/transcript.ts'
 import { catalogsAtom, transcriptAtom } from './backend.ts'
 import { useCall } from './call.ts'
@@ -98,9 +99,7 @@ const Side = (props: {
       <div className="flex items-center gap-2 border-b border-line px-5 py-2">
         <ProviderIcon provider={provider} />
         <h2 className="shrink-0 font-semibold">{model ?? agent}</h2>
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">
-          {head?._tag === 'Branch' && head.name}
-        </span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{branchIn(head)}</span>
         <IconButton icon="expand" label={`Open the chat with ${agent}`} onClick={props.onOpen} />
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">

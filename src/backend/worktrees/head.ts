@@ -79,10 +79,13 @@ export const readHead = async (folder: string): Promise<Head> => {
     () => false,
   )
   if (!isThere) return { _tag: 'Gone' }
-  const head = await gitDirOf(folder)
-    .then((dir) => readFile(join(dir, 'HEAD'), 'utf8'))
-    .catch(() => '')
+  const dir = await gitDirOf(folder).catch(() => null)
+  const read = (name: string) => (dir === null ? '' : readFile(join(dir, name), 'utf8').catch(() => ''))
+  const head = await read('HEAD')
   const name = /^ref: refs\/heads\/(.+)/.exec(head)?.[1]
   if (name !== undefined) return { _tag: 'Branch', name }
-  return /^[0-9a-f]{40,}/.test(head) ? { _tag: 'Detached', commit: head.trim() } : { _tag: 'NoRepo' }
+  if (!/^[0-9a-f]{40,}/.test(head)) return { _tag: 'NoRepo' }
+  const note = (await read('rebase-merge/head-name')) || (await read('rebase-apply/head-name'))
+  const rebasing = /^refs\/heads\/(.+)/.exec(note)?.[1]
+  return { _tag: 'Detached', commit: head.trim(), ...(rebasing !== undefined && { rebasing }) }
 }

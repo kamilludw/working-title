@@ -7,18 +7,22 @@ import { Rejected } from '../rejected.ts'
 /** What a folder has checked out. */
 export const Head = Schema.Union([
   Schema.TaggedStruct('Branch', { name: Schema.String }),
-  Schema.TaggedStruct('Detached', { commit: Schema.String }),
+  /** `rebasing`: the branch that a rebase, which has stopped, is about. */
+  Schema.TaggedStruct('Detached', { commit: Schema.String, rebasing: Schema.optionalKey(Schema.String) }),
   /** Not the top folder of a git checkout. */
   Schema.TaggedStruct('NoRepo', {}),
   /** There is no such folder. */
   Schema.TaggedStruct('Gone', {}),
 ])
 export type Head = typeof Head.Type
-/** The branch in the folder of a chat, or once that is gone the one that its worktree had, as far as it was `kept`. */
-export const lastBranch = (head: Head | null, kept: string | undefined) => {
+/** The branch that the work in a folder is on, also while that is rebased. To act on it, it has to be checked out. */
+export const branchIn = (head: Head | null) => {
   if (head?._tag === 'Branch') return head.name
-  return head?._tag === 'Gone' ? (kept ?? null) : null
+  return head?._tag === 'Detached' ? (head.rebasing ?? null) : null
 }
+/** The branch in the folder of a chat, or once that is gone the one that its worktree had, as far as it was `kept`. */
+export const lastBranch = (head: Head | null, kept: string | undefined) =>
+  head?._tag === 'Gone' ? (kept ?? null) : branchIn(head)
 
 /** A worktree that is being made for a thread. */
 export const Making = Schema.Struct({

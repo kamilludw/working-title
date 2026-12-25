@@ -1,6 +1,7 @@
 import { Effect, Semaphore, Stream } from 'effect'
 import type { Place, Thread, ThreadId } from '../../shared/domain.ts'
 import { type Activity, OverviewRpc } from '../../shared/rpc/overview.ts'
+import { branchIn } from '../../shared/rpc/worktrees.ts'
 import { Exec } from '../Exec.ts'
 import { readChanges } from '../git/changes.ts'
 import { makeGitHub } from '../github/handlers.ts'
@@ -70,8 +71,8 @@ export const overviewHandlers = Effect.gen(function* () {
             function* (place: Place) {
               const { path } = yield* threads.findProject(place.projectId)
               const folder = yield* threads.folderOf(place)
-              const head = yield* Effect.promise(() => readHead(folder))
-              return head._tag === 'Branch' ? [{ projectId: place.projectId, cwd: path, branch: head.name }] : []
+              const branch = branchIn(yield* Effect.promise(() => readHead(folder)))
+              return branch === null ? [] : [{ projectId: place.projectId, cwd: path, branch }]
               // There is nothing to show for a chat or folder that is gone.
             },
             Effect.orElseSucceed(() => []),

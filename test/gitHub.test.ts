@@ -254,6 +254,32 @@ describe('the pull request of a branch', () => {
     ),
   )
 
+  it.live('is found while its branch is rebased, but nothing is made or looked after then', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        git('checkout', '-qb', 'basket')
+        commit('basket.ts', 'Add a basket')
+        git('checkout', '-q', 'main')
+        commit('basket.ts', 'Another basket')
+        git('checkout', '-q', 'basket')
+        assert.throws(() => git('rebase', 'main'))
+        assert.deepStrictEqual(yield* gitHub.read(folder, null), { _tag: 'Rebasing', branch: 'basket' })
+        const wanted = { branch: 'basket', base: 'main', title: 'Basket', body: '', draft: false }
+        assert.include((yield* Effect.flip(gitHub.create(folder, wanted))).message, 'Nothing was created')
+        gh.set({ pullRequests: [rawPullRequest()] })
+        // By its number is how those that are looked after are read.
+        for (const number of [null, rawPullRequest().number]) {
+          const found = yield* gitHub.read(folder, number)
+          assert.isFalse(found._tag === 'Found' ? found.pullRequest.isHere : null)
+        }
+        git('rebase', '--abort')
+        const found = yield* gitHub.read(folder, null)
+        assert.isTrue(found._tag === 'Found' && found.pullRequest.isHere)
+      }),
+    ),
+  )
+
   it.live('makes place for a new one when the branch went on after it was merged', () =>
     run(
       Effect.gen(function* () {
