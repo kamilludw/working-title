@@ -286,6 +286,27 @@ describe('changes', () => {
       assert.strictEqual((yield* read('branch', '--all')).base?.from, 'main')
     }))
 
+  test('have a file that was moved without git as one', ({ diff, git, read, root, run, write }) =>
+    Effect.gen(function* () {
+      git('checkout', '-qb', 'feature')
+      renameSync(join(root, 'long.txt'), join(root, 'moved [1].txt'))
+      write('moved [1].txt', '1\n2\n3\n4\nfive\n6\n7\n8\n')
+      rmSync(join(root, 'gone.txt'))
+      write('new.txt', 'nothing like it\n')
+      const index = readFileSync(join(root, '.git/index'))
+      const files = ['deleted gone.txt +0 -1', 'renamed long.txt → moved [1].txt +1 -1', 'untracked new.txt +1 -0']
+      assert.deepStrictEqual(listed(yield* read()), { Unstaged: files })
+      assert.deepStrictEqual(listed(yield* read('branch', 'main')), { SinceBase: files })
+      assert.isTrue(readFileSync(join(root, '.git/index')).equals(index))
+      assert.deepInclude(yield* diff(UNSTAGED, 'moved [1].txt', 'long.txt'), { before: '1\n2\n3\n4\n5\n6\n7\n8\n' })
+
+      yield* run({ _tag: 'Stage', paths: ['long.txt', 'moved [1].txt'] })
+      assert.deepStrictEqual(listed(yield* read()), {
+        Staged: ['renamed long.txt → moved [1].txt +1 -1'],
+        Unstaged: ['deleted gone.txt +0 -1', 'untracked new.txt +1 -0'],
+      })
+    }))
+
   test('since a message leave out what was there before it, and have commits and new files', ({
     diff,
     git,

@@ -12,7 +12,7 @@ import {
   type Distance,
 } from '../../shared/rpc/git.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
-import { findCheckpoint, indexSince } from './checkpoints.ts'
+import { findCheckpoint, indexSince, indexWith } from './checkpoints.ts'
 import { git, tryGit } from './git.ts'
 import { readStopped } from './stopped.ts'
 
@@ -20,7 +20,7 @@ const SUBMODULE = '160000'
 const STATUSES: Record<string, ChangedFile['status']> = { A: 'added', D: 'deleted', R: 'renamed', U: 'conflicted' }
 /** More than this in one group helps nobody, and slows down the window. */
 const MAX_FILES = 10_000
-/** Git doesn't count the lines of untracked files. We do, when they are few and small. */
+/** What git doesn't tell of untracked files, such as their lines, we find out when they are few. */
 const MAX_COUNTED = 300
 export const MAX_FILE_SIZE = 1024 * 1024
 
@@ -184,6 +184,17 @@ const readGroup = Effect.fnUntraced(function* (root: string, comparison: Compari
   const options = ['--raw', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']
   return parseDiff(yield* git(['diff', ...options, ...comparing(comparison), '--'], { cwd: root, env }))
 })
+/** The files that were moved without git, which then takes the old one for deleted, and doesn't know the new one. */
+const readMoved = Effect.fnUntraced(function* (
+  root: string,
+  comparison: Comparison,
+  deleted: ReadonlySet<string>,
+  untracked: ReadonlySet<string>,
+) {
+  if (deleted.size === 0 || untracked.size === 0 || untracked.size > MAX_COUNTED) return []
+  const files = yield* readGroup(root, comparison, yield* indexWith(root, [...untracked]))
+  return files.filter(({ from, path }) => from !== null && deleted.has(from) && untracked.has(path))
+}, Effect.scoped)
 const cut = (files: ReadonlyArray<ChangedFile>) => ({
   files: files.slice(0, MAX_FILES),
   unlisted: Math.max(0, files.length - MAX_FILES),
@@ -276,9 +287,16 @@ const readOnce = Effect.fnUntraced(function* (
     const added = comparison._tag === 'Staged' ? [] : untracked
     // Git says that a file which it no longer follows was deleted, even when it is still there.
     const present = new Set(added)
+    const known = tracked.filter(({ path }) => !present.has(path))
+    const deleted = new Set(known.flatMap(({ path, status }) => (status === 'deleted' ? [path] : [])))
+    const moved = yield* readMoved(root, comparison, deleted, present)
+    const inMoved = new Set(moved.flatMap(({ from, path }) => [from, path]))
     const files = [
-      ...tracked.filter(({ path }) => !present.has(path)),
-      ...added.map((path): ChangedFile => ({ path, from: null, status: 'untracked', submodule: false, lines: null })),
+      ...known.filter(({ path }) => !inMoved.has(path)),
+      ...moved,
+      ...added
+        .filter((path) => !inMoved.has(path))
+        .map((path): ChangedFile => ({ path, from: null, status: 'untracked', submodule: false, lines: null })),
     ].sort((a, b) => (a.path < b.path ? -1 : 1))
     const listed = files.slice(0, MAX_FILES)
     const counted =
