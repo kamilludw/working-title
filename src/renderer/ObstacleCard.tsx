@@ -22,7 +22,10 @@ const SwitchButton = (props: { readonly account: Account; readonly label: string
   )
 }
 
-/** Goes on in the same chat, now or once its limit is over. Nothing while it waits for that, or nobody knows when. */
+/** Whether a message waits for the end of a limit. Long after that it only goes when the user sends it. */
+export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at }) => at !== undefined)
+
+/** Goes on in the same chat, now or once its limit is over. Nothing while it waits for that, or if nobody knows when. */
 export const GoOnButton = (props: {
   readonly obstacle: Obstacle
   readonly thread: Pick<Thread, 'queue'>
@@ -40,8 +43,9 @@ export const GoOnButton = (props: {
   )
   if (obstacle._tag === 'CutOff') return button(obstacle.unsent ? 'Try again' : 'Go on', onGoOn)
   if (obstacle._tag === 'Busy') return button('Try again', onGoOn)
-  if (at === null || props.thread.queue.some(({ at }) => at !== undefined)) return null
-  return isOver ? button('Continue', onGoOn) : button(`Continue at ${momentOf(at)}`, onWait)
+  if (at === null) return null
+  if (isOver) return button('Continue', onGoOn)
+  return isTimed(props.thread) ? null : button(`Continue at ${momentOf(at)}`, onWait)
 }
 
 /** Why the last turn stopped, and the ways to go on. */
@@ -82,7 +86,8 @@ export const ObstacleCard = (props: {
     <section aria-label="Plan limit" className="space-y-2">
       <p className="text-muted">{limitText(obstacle, isOver)}</p>
       <div className="flex flex-wrap gap-2">
-        {goOn}
+        {/* The queue has a button of its own. */}
+        {!(isOver && isTimed(thread)) && goOn}
         {others.map((account) => (
           <SwitchButton
             key={account.id}

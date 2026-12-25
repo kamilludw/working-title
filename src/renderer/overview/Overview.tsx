@@ -24,7 +24,7 @@ import { aboutFinishing, useFinishChat } from '../FinishChat.tsx'
 import { PlaceContext, ShortPaths } from '../files/FileLink.tsx'
 import { folderAtom } from '../files/state.ts'
 import { Icon, IconButton } from '../Icon.tsx'
-import { GoOnButton } from '../ObstacleCard.tsx'
+import { GoOnButton, isTimed } from '../ObstacleCard.tsx'
 import { ProviderIcon } from '../ProviderIcon.tsx'
 import { CHECKS, REVIEWS } from '../PullRequestInbox.tsx'
 import { chosenPullRequestAtom } from '../pullRequestAtoms.ts'
@@ -308,7 +308,9 @@ const GoOn = (props: { readonly thread: Thread; readonly obstacle: Obstacle; rea
           void ask((client) =>
             isUnsent
               ? client('SendAgain', { threadId })
-              : client('SendTurn', { threadId, message: GO_ON, when: 'afterTurn' }),
+              : isTimed(thread)
+                ? client('SendQueued', { threadId })
+                : client('SendTurn', { threadId, message: GO_ON, when: 'afterTurn' }),
           )
         }
         onWait={() => void ask((client) => client('ContinueAfterLimit', { threadId }))}

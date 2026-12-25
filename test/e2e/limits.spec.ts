@@ -162,6 +162,34 @@ test('go on with another agent after a quit', async ({ hearthside }) => {
   await expect(hearthside.transcript()).toContainText(/Echo: .*Go on where you stopped\./s)
 })
 
+test('go on from the overview when the app was closed at the end of a limit', async ({ hearthside }) => {
+  await hearthside.send('limit 3600')
+  await card(hearthside.page)
+    .getByRole('button', { name: /^Continue at/ })
+    .click()
+  await expect(queue(hearthside.page)).toBeVisible()
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  const longAgo = Date.now() - 13 * 3_600_000
+  db.prepare("UPDATE threads SET queue = json_set(queue, '$[0].at', ?)").run(longAgo)
+  db.prepare(
+    "UPDATE items SET json = json_set(json, '$.content.obstacle.resetsAt', ?) WHERE json ->> '$.content.obstacle._tag' = 'Limit'",
+  ).run(longAgo)
+  db.close()
+  await hearthside.launch()
+  const { page } = hearthside
+  await expect(queue(page)).toBeVisible()
+  // The queue has a button of its own.
+  await expect(card(page).getByRole('button', { name: 'Continue', exact: true })).toBeHidden()
+  await page.keyboard.press('Meta+Shift+d')
+  const stopped = page.getByRole('main').getByRole('region', { name: 'Stopped' })
+  await stopped.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(stopped).toBeHidden()
+  await page.keyboard.press('Enter')
+  await expect(hearthside.transcript()).toContainText('echo: Go on where you stopped.', { ignoreCase: true })
+  await expect(queue(page)).toBeHidden()
+})
+
 test('go on after a quit also when the project was moved meanwhile', async ({ hearthside }) => {
   await hearthside.send('ask')
   await expect(hearthside.transcript()).toContainText('Which database?')
