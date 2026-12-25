@@ -24,6 +24,7 @@ import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { progressOf } from './amounts.ts'
 import { type Call, transcriptAtom } from './backend.ts'
+import { withoutGaps } from './blankRuns.ts'
 import { CareSwitches } from './Care.tsx'
 import { Composer, renameCommand } from './Composer.tsx'
 import { type Chosen, stillWaiting } from './chosen.ts'
@@ -32,6 +33,7 @@ import { FollowUpLine } from './FollowUp.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
 import { AskedContext } from './ItemView.tsx'
+import { MoreBelow } from './MoreBelow.tsx'
 import { ObstacleCard } from './ObstacleCard.tsx'
 import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -122,18 +124,26 @@ const ApprovalCard = (props: {
     >
       <h3 className="font-semibold">{approval.title}</h3>
       {(detail || changes.length > 0) && (
-        <div className="max-h-96 space-y-2 overflow-auto text-xs wrap-anywhere">
+        <MoreBelow>
           {names && (
             <pre className="font-mono whitespace-pre-wrap">
               <ShortPaths>{names}</ShortPaths>
             </pre>
           )}
           {/* As it is: a shorter path in a command is another command. */}
-          {detail && <pre className="font-mono whitespace-pre-wrap">{detail}</pre>}
+          {detail && (
+            <pre className="font-mono whitespace-pre-wrap">
+              {withoutGaps(detail).map((part, at) => (
+                <span key={at} className={`block ${typeof part === 'number' ? 'text-muted' : ''}`}>
+                  {typeof part === 'number' ? `${part} blank lines` : part}
+                </span>
+              ))}
+            </pre>
+          )}
           {changes.map((change, at) => (
             <FileDiff key={at} change={change} className="" />
           ))}
-        </div>
+        </MoreBelow>
       )}
       {approval.reason && <p className="text-muted">{approval.reason}</p>}
       <div className="flex flex-wrap gap-2">

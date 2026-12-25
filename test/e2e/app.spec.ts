@@ -145,6 +145,30 @@ test('a card shows a command as it will run, with the whole path of the folder',
   }
 })
 
+test('a card says when a command goes on out of sight', async () => {
+  await pickFolder(dir, true)
+  await newThread()
+  const card = page.getByRole('region', { name: 'Run this command?' })
+  const more = card.getByRole('button', { name: 'More below' })
+  await send(`approve run ls${'\n'.repeat(40)}rm -rf work`)
+  await expect(card.getByText('rm -rf work')).toBeInViewport()
+  await expect(card.getByText('39 blank lines')).toBeInViewport()
+  await expect(more).toBeHidden()
+  await card.getByRole('button', { name: 'Decline' }).click()
+  await expect(card).toBeHidden()
+
+  await send(`approve run ${'ls\n'.repeat(60)}rm -rf work`)
+  await more.click()
+  await expect(more).toBeHidden()
+  expect(
+    await card.locator('pre').evaluate(({ parentElement }) => {
+      const box = parentElement?.parentElement
+      return box && box.scrollTop > 0 && box.scrollHeight - box.scrollTop - box.clientHeight
+    }),
+  ).toBeLessThanOrEqual(2)
+  await expect(card.getByRole('button', { name: 'Allow once' })).toBeEnabled()
+})
+
 test('always allow a command in a project, until it is taken back', async () => {
   await pickFolder(dir, true)
   await newThread()

@@ -9,6 +9,7 @@ import { legible } from '../src/backend/legible.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
 import { newsOf } from '../src/backend/Memory.ts'
 import { clipIndex, memoryKey, withMemory } from '../src/backend/SharedContext.ts'
+import { withoutGaps } from '../src/renderer/blankRuns.ts'
 import { stillWaiting } from '../src/renderer/chosen.ts'
 import { families } from '../src/renderer/families.ts'
 import { markedIn, matching } from '../src/renderer/matching.ts'
@@ -39,6 +40,18 @@ describe('a choice that is shown before it is saved', () => {
     expect(stillWaiting({ permission: 'full' }, before, { ...before, permission: 'edit' })).toBeNull()
     expect(stillWaiting({ permission: 'full' }, before, { ...before, planning: true })).toEqual({ permission: 'full' })
   })
+})
+
+it('counts blank lines that would push the rest of a command out of sight', () => {
+  for (const [text, ...parts] of [
+    ['npm test', 'npm test'],
+    ['a\n\n\nb\n', 'a\n\n\nb\n'],
+    ['a\n\n\n\nb\nc', 'a', 3, 'b\nc'],
+    ['\n\n\na', 3, 'a'],
+    ['a\n \n\t\n  \n', 'a', 4],
+    ['a\n\nb\n\n\n\n\nc', 'a\n\nb', 4, 'c'],
+  ] as const)
+    expect(withoutGaps(text), JSON.stringify(text)).toEqual(parts)
 })
 
 it('opens an unread chat at its last reply, unless something came after it', () => {
