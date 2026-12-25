@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Effect, Layer, Result } from 'effect'
+import { TestClock } from 'effect/testing'
 import { Exec } from '../src/backend/Exec.ts'
 import { describe as describeCommits, repoIn, titleFrom } from '../src/backend/github/branch.ts'
 import { endOfFailure } from '../src/backend/github/failedLog.ts'
@@ -366,6 +367,42 @@ describe('the pull request of a branch', () => {
           .slice(-4)
           .filter(({ input }) => input.includes('authoredDate'))
         assert.lengthOf(asked, 1)
+      }),
+    ),
+  )
+
+  it.effect('is found again within an hour after its repo got another name', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        git('checkout', '-qb', 'basket')
+        commit('basket.ts', 'Add a basket')
+        gh.set({ pullRequests: [rawPullRequest()] })
+        const tag = Effect.map(gitHub.read(folder, null), ({ _tag }) => _tag)
+        const asked = () => gh.calls().filter(({ args }) => args[0] === 'repo').length
+        assert.strictEqual(yield* tag, 'Found')
+        gh.set({
+          url: 'https://github.com/acme/store',
+          pullRequests: [rawPullRequest({ headRepository: { nameWithOwner: 'acme/store' } })],
+        })
+        yield* TestClock.adjust('59 minutes')
+        yield* tag
+        assert.strictEqual(asked(), 1)
+        yield* TestClock.adjust('2 minutes')
+        // The name that is known does until GitHub gives another.
+        gh.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+        assert.strictEqual((yield* Effect.flip(tag)).message, 'GitHub can’t be reached.')
+        assert.deepStrictEqual(
+          gh
+            .calls()
+            .slice(-2)
+            .map(({ args }) => args[0]),
+          ['repo', 'api'],
+        )
+        gh.set({ fail: null })
+        assert.strictEqual(yield* tag, 'Found')
+        yield* tag
+        assert.strictEqual(asked(), 3)
       }),
     ),
   )

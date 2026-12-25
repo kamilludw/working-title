@@ -1,4 +1,4 @@
-import { Effect, Schema } from 'effect'
+import { Clock, Effect, Schema } from 'effect'
 import type { Place, ProjectId } from '../../shared/domain.ts'
 import { seenFrom } from '../../shared/paths.ts'
 import {
@@ -33,6 +33,8 @@ import * as Q from './queries.ts'
 
 const RepoAddress = Schema.fromJsonString(Schema.Struct({ url: Schema.String }))
 
+/** In milliseconds. */
+const NAME_IS_GOOD_FOR = 60 * 60_000
 /** Enough for a thousand checks, or comments on code. */
 const MAX_PAGES = 10
 /** GitHub refuses questions that are too big. */
@@ -42,8 +44,8 @@ const MAX_BRANCHES = 100
 const fullName = ({ name, owner }: Repo) => `${owner}/${name}`.toLowerCase()
 
 export const makeGitHub = () => {
-  /** gh needs to ask GitHub which repo a folder belongs to. Until its remotes change, once is enough. */
-  const repos = new Map<string, Repo>()
+  /** gh needs to ask GitHub which repo a folder belongs to. It can get another name there while its remotes stay. */
+  const repos = new Map<string, { readonly repo: Repo; readonly until: number }>()
 
   const repoOf = Effect.fnUntraced(function* (cwd: string, config: RemoteConfig) {
     const remotes = [...config].filter(([key]) => key.startsWith('remote.'))
@@ -51,16 +53,20 @@ export const makeGitHub = () => {
       return yield* new GitHubError({ reason: 'noRepo', message: 'This folder has no GitHub remote.', link: null })
     const key = JSON.stringify(remotes)
     const known = repos.get(key)
-    if (known) return known
-    const { url } = yield* gh(['repo', 'view', '--json=url'], { cwd }).pipe(
+    const now = yield* Clock.currentTimeMillis
+    if (known && now < known.until) return known.repo
+    const asked = gh(['repo', 'view', '--json=url'], { cwd }).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(RepoAddress)),
       Effect.catchTag('SchemaError', () => problemOf({ code: 1, stderr: 'gh didn’t say which repository this is.' })),
+      Effect.map(({ url }): Repo => {
+        const { host, pathname } = new URL(url)
+        const [, owner = '', name = ''] = pathname.split('/')
+        const repo = { host, owner, name }
+        repos.set(key, { repo, until: now + NAME_IS_GOOD_FOR })
+        return repo
+      }),
     )
-    const { host, pathname } = new URL(url)
-    const [, owner = '', name = ''] = pathname.split('/')
-    const repo = { host, owner, name }
-    repos.set(key, repo)
-    return repo
+    return yield* known ? Effect.orElseSucceed(asked, () => known.repo) : asked
   })
 
   const allChecks = Effect.fnUntraced(function* (repo: Repo, { commits, id }: Q.RawPullRequest, cwd: string) {
