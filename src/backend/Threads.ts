@@ -958,7 +958,8 @@ export class Threads extends Context.Service<
         thread.endedAt = yield* Clock.currentTimeMillis
         // Whoever stops a message right after sending it knows.
         const isNews = !(stopped && Date.now() - startedAt < 5_000) && isMissed(thread)
-        if (isNews && thread.row.unreadFrom === null) {
+        // What was cut off is no reply yet: that comes with the turn that goes on.
+        if (isNews && failure === null && !stopped && thread.row.unreadFrom === null) {
           const asked = thread.transcript.items.findLast(Transcript.beginsTurn)
           yield* update(thread, { unreadFrom: asked?.id ?? null })
         }

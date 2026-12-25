@@ -1903,6 +1903,27 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('takes the reply of the turn that went on for the first that you missed, not what was cut off', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnEnded', failure: { reason: 'Used up' } })
+      yield* stateIs(threads, id, 'Failed')
+      assert.isNull((yield* threads.findThread(id)).unreadFrom)
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      const { unreadFrom } = yield* threads.findThread(id)
+      const from = (yield* snapshot(threads, id)).items.find((it) => it.id === unreadFrom)
+      assert.deepInclude(from?.content, { _tag: 'UserMessage', text: 'b' })
+    }),
+  )
+
   it.live('deletes a thread whose agent is still stopping because it was archived', () =>
     Effect.gen(function* () {
       const { conversation, dir, emit, launch, ready } = yield* setup
