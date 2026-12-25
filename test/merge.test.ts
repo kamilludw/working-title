@@ -171,6 +171,17 @@ describe('unsaved text and a change on disk', () => {
     assert.include(run(redo, asked).doc.toString(), 'long thoughts')
   })
 
+  it('keep asking while a merge can be redone, which would add its lines again', () => {
+    const none = run(undo, run(undo, apply(mine, meet(mine, theirs))))
+    assert.isFalse(isUnsaved(none))
+    const more = disk('a\nb\nC\nd\n', '3')
+    const asked = apply(none, meet(none, more))
+    assert.deepStrictEqual(baseOf(asked).theirs, more)
+    const again = run(redo, run(redo, asked))
+    assert.strictEqual(again.doc.toString(), 'my a\nb\nC\n')
+    assert.deepStrictEqual(baseOf(again).theirs, more)
+  })
+
   it('ask when the file is gone, or what it was isn’t known', () => {
     assert.isNotNull(baseOf(apply(mine, meet(mine, { text: '', version: null }))).theirs)
     const back = restored('a.ts', disk('my a\nb\nc\n', '1'))

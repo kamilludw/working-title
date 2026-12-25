@@ -123,7 +123,8 @@ export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null =>
   const settled = setBase.of({ version: disk.version, text, theirs: null })
   if (disk.version === base.version) return base.text === null || base.theirs ? { effects: settled } : null
   if (buffer.doc.eq(text)) return { effects: settled }
-  if (isUnsaved(buffer)) {
+  // Following the disk would leave an undone merge to be redone, and its lines would be there twice.
+  if (isUnsaved(buffer) || (base.theirs && redoDepth(buffer) > 0)) {
     // Already asked about.
     if (disk.version === base.theirs?.version) return null
     const asking = setBase.of({ ...base, theirs: disk })
