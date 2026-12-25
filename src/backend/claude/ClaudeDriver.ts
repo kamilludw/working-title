@@ -121,9 +121,9 @@ export const openSession = Effect.fnUntraced(function* (
   const emit = (all: ReadonlyArray<ProviderEvent>) => void Queue.offerAllUnsafe(events, all)
   emit(notices.map((text) => ({ _tag: 'Notice', text })))
 
-  /** Turned on by the call that sets one. What Claude says at the end of a turn is the truth. */
-  let hasTimer = false
+  /** What Claude said at the end of a turn is the truth, but for a timer that it has set since. */
   let crons: ReadonlyArray<Cron> = []
+  let hasSetOne = false
   let timer: Timer | null = null
   const tellTimer = (next: Timer | null) => {
     if (next?.at !== timer?.at) emit([{ _tag: 'TimerChanged', timer: next }])
@@ -174,7 +174,7 @@ export const openSession = Effect.fnUntraced(function* (
                 // An older Claude doesn't say.
                 if (!('session_crons' in told && told.session_crons)) return {}
                 crons = told.session_crons
-                hasTimer = crons.length > 0
+                hasSetOne = false
                 tellTimer(soonestOf(crons))
                 return {}
               },
@@ -290,7 +290,7 @@ export const openSession = Effect.fnUntraced(function* (
         if (message.type === 'system' && message.subtype === 'compact_boundary') parts = undefined
         const before = conversation.filled()
         const received: ReadonlyArray<ProviderEvent> = yield* receive(message, yield* endOfOutput(message))
-        hasTimer ||= received.some(setsTimer)
+        hasSetOne ||= received.some(setsTimer)
         emit(received)
         const filled = conversation.filled()
         if (filled !== null && filled !== before) yield* Effect.forkIn(tellContext(filled), scope)
@@ -392,7 +392,7 @@ export const openSession = Effect.fnUntraced(function* (
         emit([{ _tag: 'ApprovalResolved', id }])
       }),
     stopTask: (id) => Effect.tryPromise({ try: () => claude.stopTask(id), catch: failed }),
-    isNeeded: Effect.sync(() => hasTimer || conversation.hasBackground()),
+    isNeeded: Effect.sync(() => hasSetOne || timer !== null || conversation.hasBackground()),
   } satisfies Session
 })
 

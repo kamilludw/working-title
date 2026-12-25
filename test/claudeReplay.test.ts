@@ -512,6 +512,64 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('is no longer needed for a timer that went off, also when that turn was stopped', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      yield* listen(session)
+      const [, callback_id] = /"Stop":\[\{"hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+      const state = (state: string) => ({ type: 'system', subtype: 'session_state_changed', state })
+      /** Lets a turn end after which Claude has these timers. */
+      const endWith = (session_crons: ReadonlyArray<object>) => {
+        const input = { hook_event_name: 'Stop', stop_hook_active: false, session_crons }
+        const request = { subtype: 'hook_callback', callback_id, input }
+        say(state('running'), { type: 'control_request', request_id: `${sent.length}`, request })
+        return Effect.andThen(
+          settle,
+          Effect.andThen(
+            Effect.sync(() => say(state('idle'))),
+            settle,
+          ),
+        )
+      }
+      /** Claude tells nothing then. */
+      const stopped = (...said: ReadonlyArray<object>) =>
+        Effect.gen(function* () {
+          say(state('running'), ...said)
+          yield* settle
+          yield* session.interrupt
+          say(state('idle'))
+          yield* settle
+          return yield* session.isNeeded
+        })
+      const create = { type: 'tool_use', id: 'c', name: 'CronCreate', input: {} }
+      const setsOne = {
+        type: 'assistant',
+        uuid: 'u',
+        parent_tool_use_id: null,
+        message: { id: 'm', content: [create] },
+      }
+
+      yield* endWith([{ id: '1', recurring: false, next_fire_at: 5 }])
+      assert.isTrue(yield* session.isNeeded)
+      assert.isTrue(yield* stopped())
+      yield* TestClock.adjust('5 millis')
+      assert.isFalse(yield* stopped())
+      yield* endWith([{ id: '2', recurring: true, next_fire_at: 5 }])
+      assert.isTrue(yield* stopped())
+      // An older Claude doesn't say when.
+      yield* endWith([{ id: '3' }])
+      assert.isTrue(yield* stopped())
+      yield* endWith([])
+      assert.isFalse(yield* stopped())
+      // Set in the very turn that was stopped, so Claude has yet to tell of it.
+      assert.isTrue(yield* stopped(setsOne))
+      assert.isTrue(yield* stopped())
+      yield* endWith([])
+      assert.isFalse(yield* session.isNeeded)
+    }),
+  )
+
   it.effect('is needed while it has a timer, which it tells after each turn', () =>
     Effect.gen(function* () {
       const { launcher, say, sent } = scripted()
