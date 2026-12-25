@@ -2,7 +2,7 @@ import { Effect } from 'effect'
 import type { Proposal } from '../../shared/pullRequest.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Exec } from '../Exec.ts'
-import { git, tryGit } from '../git/git.ts'
+import { commitAt, git, tryGit } from '../git/git.ts'
 
 /** The branch in a folder, and where pushing takes it. */
 export interface Branch {
@@ -73,14 +73,9 @@ export const readBranch = Effect.fnUntraced(function* (cwd: string, config: Remo
   return code === 0 ? branchNamed(stdout.trim().replace(/^refs\/heads\//, ''), config, baseRepo) : null
 })
 
-const commitOf = (ref: string, cwd: string) =>
-  tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], { cwd }).pipe(
-    Effect.map(({ code, stdout }) => (code === 0 ? stdout.trim() : null)),
-  )
-
 const isPushed = Effect.fnUntraced(function* ({ name, remote }: Branch, cwd: string) {
   const [here, there] = yield* Effect.all(
-    [commitOf(`refs/heads/${name}`, cwd), commitOf(`refs/remotes/${remote}/${name}`, cwd)],
+    [commitAt(cwd, `refs/heads/${name}`), commitAt(cwd, `refs/remotes/${remote}/${name}`)],
     { concurrency: 2 },
   )
   return here !== null && here === there
@@ -88,7 +83,7 @@ const isPushed = Effect.fnUntraced(function* ({ name, remote }: Branch, cwd: str
 
 /** Whether the branch has commits that `sha` lacks, also when it was rebased since. */
 export const wentOnAfter = Effect.fnUntraced(function* (sha: string, { name }: Branch, cwd: string) {
-  const [there, here] = yield* Effect.all([commitOf(sha, cwd), commitOf(`refs/heads/${name}`, cwd)])
+  const [there, here] = yield* Effect.all([commitAt(cwd, sha), commitAt(cwd, `refs/heads/${name}`)])
   if (there === null || here === null) return false
   const { code } = yield* tryGit(['merge-base', '--is-ancestor', here, there], { cwd })
   return code === 1
@@ -134,7 +129,7 @@ export const propose = Effect.fnUntraced(function* (
   cwd: string,
 ): Effect.fn.Return<Proposal, Rejected, Exec> {
   const remote = remotesIn(config).find(({ repo }) => repo === baseRepo)?.name ?? branch.remote
-  const start = (yield* commitOf(`refs/remotes/${remote}/${base}`, cwd)) ?? (yield* commitOf(`refs/heads/${base}`, cwd))
+  const start = (yield* commitAt(cwd, `refs/remotes/${remote}/${base}`)) ?? (yield* commitAt(cwd, `refs/heads/${base}`))
   const log = ['log', '--reverse', '--max-count=100', '--format=%s%x00%b%x00', `${start}..refs/heads/${branch.name}`]
   const [commits, status, bases, pushed] = yield* Effect.all(
     [

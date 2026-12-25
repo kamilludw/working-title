@@ -17,7 +17,7 @@ import {
 import { dropStash } from './actions.ts'
 import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
-import { git, Hookless, loudGit, tryGit } from './git.ts'
+import { commitAt, git, Hookless, loudGit, setting, tryGit } from './git.ts'
 import { findBranch, untilConflicts } from './operations.ts'
 import { readStopped } from './stopped.ts'
 
@@ -35,19 +35,12 @@ const nothing = done(Effect.succeed(null))
 const lines = (output: string) => output.split('\n').filter((line) => line !== '')
 const fail = (message: string) => new Rejected({ message })
 
-const commitAt = (root: string, name: string) =>
-  Effect.map(
-    tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`], { cwd: root }),
-    ({ code, stdout }) => (code === 0 ? Commit.make(stdout.trim()) : null),
-  )
 const readBranch = (root: string) =>
   Effect.map(
     // Not `--short`: that says `heads/x` when there is a tag `x` too.
     tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: root }),
     ({ stdout }) => stdout.trim().replace(/^refs\/heads\//, '') || null,
   )
-const setting = (root: string, name: string) =>
-  Effect.map(tryGit(['config', '--get', name], { cwd: root }), ({ stdout }) => stdout.trim())
 const count = (root: string, ...args: ReadonlyArray<string>) =>
   Effect.map(git(['rev-list', '--count', ...args, '--'], { cwd: root }), Number)
 /** What servers have, also of pull requests from forks. */

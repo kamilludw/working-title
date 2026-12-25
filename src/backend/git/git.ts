@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import { Context, Effect, Queue, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
+import { Commit } from '../../shared/rpc/git.ts'
 import { Exec, type ExecOptions } from '../Exec.ts'
 import { isFromFork } from '../worktrees/head.ts'
 
@@ -51,6 +52,16 @@ export const git = Effect.fnUntraced(function* (args: ReadonlyArray<string>, opt
   if (code === 0) return stdout
   return yield* new Rejected({ message: stderr.trim().replace(/^(fatal|error): /, '') || `git ${args[0]} failed.` })
 })
+
+/** The commit that a name stands for, null when there is none. A name that looks like an option isn't taken for one. */
+export const commitAt = (root: string, name: string) =>
+  Effect.map(
+    tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`], { cwd: root }),
+    ({ code, stdout }) => (code === 0 ? Commit.make(stdout.trim()) : null),
+  )
+/** A git setting, empty when it isn't set. */
+export const setting = (root: string, name: string) =>
+  Effect.map(tryGit(['config', '--get', name], { cwd: root }), ({ stdout }) => stdout.trim())
 
 /** Hooks may run a whole test suite. The user can stop them. */
 const TIMEOUT = 60 * 60_000

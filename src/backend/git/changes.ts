@@ -13,7 +13,7 @@ import {
 } from '../../shared/rpc/git.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
 import { type Checkpoint, findCheckpoint, findEarlier, indexSince, indexWith } from './checkpoints.ts'
-import { git, tryGit } from './git.ts'
+import { commitAt, git, setting, tryGit } from './git.ts'
 import { readStopped } from './stopped.ts'
 
 const SUBMODULE = '160000'
@@ -103,15 +103,12 @@ const isParent = Effect.fnUntraced(function* (root: string, base: string) {
   const { stdout: head } = yield* tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: root })
   const branch = head.trim().replace(/^refs\/heads\//, '')
   if (branch === '') return false
-  const { stdout } = yield* tryGit(['config', '--get', `branch.${branch}.${PARENT}`], { cwd: root })
-  return stdout.trim() === base.replace(/^origin\//, '')
+  return (yield* setting(root, `branch.${branch}.${PARENT}`)) === base.replace(/^origin\//, '')
 })
 
 /** What the branch is meant for: `wanted`, or else, or once that has all of it, the repo's main branch. Null when there is no such thing. */
 export const findBaseRef = Effect.fnUntraced(function* (root: string, wanted: string | null) {
-  const resolves = (name: string) =>
-    tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`], { cwd: root })
-  const known = wanted !== null && (yield* resolves(wanted)).code === 0
+  const known = wanted !== null && (yield* commitAt(root, wanted)) !== null
   const goesOn = known && (yield* isParent(root, wanted))
   const refs =
     known && !goesOn
@@ -249,13 +246,12 @@ type Status = ReturnType<typeof parseStatus>
 
 /** Where a push takes the branch: to what it follows, to its own name on a server, or nowhere when that is a fork's. */
 export const findTarget = Effect.fnUntraced(function* (root: string, branch: string, upstream: Status['upstream']) {
-  const { stdout: merge } = yield* tryGit(['config', '--get', `branch.${branch}.merge`], { cwd: root })
+  const merge = yield* setting(root, `branch.${branch}.merge`)
   if (merge.startsWith('refs/pull/')) return 'Fork'
   if (upstream === null) return 'OwnName'
-  if (merge.trim() === `refs/heads/${branch}`) return 'Upstream'
+  if (merge === `refs/heads/${branch}`) return 'Upstream'
   // Made from another branch, it follows that one until it has its own. Git only pushes there when it is told to.
-  const { stdout: to } = yield* tryGit(['config', '--get', 'push.default'], { cwd: root })
-  if (!['upstream', 'tracking'].includes(to.trim())) return 'OwnName'
+  if (!['upstream', 'tracking'].includes(yield* setting(root, 'push.default'))) return 'OwnName'
   const head = yield* tryGit(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { cwd: root })
   const main = ['origin/main', 'origin/master', head.stdout.trim()]
   return main.includes(upstream.from) ? 'OwnName' : 'Upstream'

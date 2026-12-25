@@ -7,7 +7,7 @@ import type { GitAction, Stopped } from '../../shared/rpc/git.ts'
 import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
 import { ownIndex, QUIET } from './checkpoints.ts'
-import { git, loudGit, tryGit } from './git.ts'
+import { git, loudGit, setting, tryGit } from './git.ts'
 import { gitDirAt, readNote, readStopped } from './stopped.ts'
 
 const COMMANDS = { merge: 'merge', rebase: 'rebase', cherryPick: 'cherry-pick', revert: 'revert' } as const
@@ -62,7 +62,7 @@ const hasAnew = Effect.fnUntraced(function* (root: string, ref: string, point: s
  * would be repeated on top of that and stop at conflicts. Git's log of the parent knows which those were.
  */
 const startOf = Effect.fnUntraced(function* (root: string, branch: string, ref: string) {
-  const parent = (yield* tryGit(['config', '--get', `branch.${branch}.${PARENT}`], { cwd: root })).stdout.trim()
+  const parent = yield* setting(root, `branch.${branch}.${PARENT}`)
   if (parent === '') return ref
   const known = [ref]
   for (const at of [`refs/heads/${parent}`, `refs/remotes/origin/${parent}`]) {

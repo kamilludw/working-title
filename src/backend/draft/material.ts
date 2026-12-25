@@ -8,7 +8,7 @@ import { ticketIn } from '../../shared/ticket.ts'
 import { foldersUpwards } from '../claude/skills.ts'
 import { isBinary, MAX_FILE_SIZE, parseDiff, readStatus } from '../git/changes.ts'
 import { fileIn } from '../git/diff.ts'
-import { git, tryGit } from '../git/git.ts'
+import { commitAt, git, tryGit } from '../git/git.ts'
 import { type Change, type Conventions, isTelling, rulesIn, shorten } from './prompt.ts'
 
 /** Files to name, and files to show. */
@@ -140,11 +140,9 @@ export const readCommit = Effect.fnUntraced(function* (root: string, amend: Comm
 
 /** What the branch has that `base`, the name of a branch, lacks. */
 export const readBranchChange = Effect.fnUntraced(function* (root: string, base: string) {
-  const resolve = (ref: string) =>
-    tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], { cwd: root })
   const known = yield* Effect.filter(
     [`refs/remotes/origin/${base}`, `refs/remotes/upstream/${base}`, `refs/heads/${base}`],
-    (ref) => Effect.map(resolve(ref), ({ code }) => code === 0),
+    (ref) => Effect.map(commitAt(root, ref), (commit) => commit !== null),
   )
   const [ref] = known
   if (ref === undefined) return yield* new Rejected({ message: `There is no branch ${base} here. Fetch first.` })

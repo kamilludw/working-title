@@ -6,7 +6,7 @@ import { isStrange } from '../worktrees/repo.ts'
 import { findTarget, readGroup, readStatus } from './changes.ts'
 import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn, makeVersionsReader } from './diff.ts'
-import { git, Hookless, loudGit, onPaths, tryGit } from './git.ts'
+import { git, Hookless, loudGit, onPaths, setting } from './git.ts'
 import { abort, goOn, update } from './operations.ts'
 import { readBefore, readStopped } from './stopped.ts'
 
@@ -95,14 +95,16 @@ export const dropStash = Effect.fnUntraced(function* (root: string, commit: Comm
 const push = Effect.fnUntraced(function* (root: string) {
   const { branch, upstream } = yield* readStatus(root)
   if (branch === null) return yield* new Rejected({ message: 'Check out a branch first: this is a loose commit.' })
-  const setting = (name: string) =>
-    Effect.map(tryGit(['config', '--get', name], { cwd: root }), ({ stdout }) => stdout.trim())
   const target = yield* findTarget(root, branch, upstream)
   if (target === 'Fork')
     return yield* new Rejected({ message: 'This pull request comes from a fork, so there is no branch to push to.' })
   if (target === 'Upstream') return loudGit(['push'], { cwd: root })
   const remotes = (yield* git(['remote'], { cwd: root })).split('\n').filter(Boolean)
-  const wanted = [yield* setting(`branch.${branch}.pushRemote`), yield* setting('remote.pushDefault'), 'origin']
+  const wanted = [
+    yield* setting(root, `branch.${branch}.pushRemote`),
+    yield* setting(root, 'remote.pushDefault'),
+    'origin',
+  ]
   const remote = wanted.find((name) => remotes.includes(name)) ?? remotes[0]
   if (remote === undefined) return yield* new Rejected({ message: 'This repository has no remote to push to.' })
   const ref = `refs/heads/${branch}`
