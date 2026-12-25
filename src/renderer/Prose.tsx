@@ -59,7 +59,12 @@ const components: Components = {
       </FileLink>
     ),
   // Loading a remote image would tell its server that, and when, the user read this.
-  img: ({ alt, src = '' }) => <Address href={String(src)}>[image: {alt || String(src)}]</Address>,
+  img: ({ alt, src = '' }) => (
+    <Address href={String(src)}>
+      <span data-repeated>[image: </span>
+      {alt || String(src)}]
+    </Address>
+  ),
   // A wide one scrolls by itself, as code does.
   table: ({ children }) => (
     <div className="overflow-x-auto">

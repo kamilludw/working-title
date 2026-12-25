@@ -215,6 +215,19 @@ describe('finding', () => {
     const items = [item('a', { _tag: 'UserMessage', text: 'see tests\n```ts\ntsc()\n```' })]
     expect(finderFor('ts').lookIn(items).count).toBe(2)
   })
+  it('counts in a reply what its Markdown shows', () => {
+    const count = (query: string, text: string) => finderFor(query).lookIn([says('a', text)]).count
+    const links =
+      'I changed [zebra.ts](/w/src/zebra.ts:3), then [lion.ts](/w/src/lion.ts:8 "zebra"). `[a](zebra)` stays.'
+    expect(count('zebra', links)).toBe(2)
+    expect(count('changed zebra.ts, then lion', links)).toBe(1)
+    expect(count('zebra', '![zebra](zebra.png) [![zebra](zebra.svg)](https://zebra.dev) [](zebra)')).toBe(3)
+    expect(count('page', '[app/[id]/page.tsx](</w/app/(a) b/[id]/page.tsx>)')).toBe(1)
+    expect(count('zebra', '[zebra][1] and [zebra]\n\n[1]: zebra.dev\n[zebra]: zebra.dev "zebra"\n')).toBe(2)
+    for (const mark of ['```', '~~~~', '- > ```'])
+      expect(count('ts', `${mark}ts\n[a](ts)\n${mark.replace(/^- >/, '  >')}\nts`)).toBe(2)
+    expect(count('zebra', '```zebra\n[zebra](zebra')).toBe(2)
+  })
   it('goes on with what a search in all chats found', () => {
     const said = says('a', 'The **big** ostrich ate a caf\u00e9')
     expect(termFor(said, 'big ostrich')).toBe('big ostrich')

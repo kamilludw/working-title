@@ -1,5 +1,6 @@
 import type { Item, ItemId } from '../shared/domain.ts'
 import { fold, wordsIn } from '../shared/search.ts'
+import { drawnText } from './drawnText.ts'
 import { partsOf } from './ownText.ts'
 
 /** What Markdown writes differently from how it looks. Without it, the same text is found in both. */
@@ -18,7 +19,7 @@ const textOf = ({ content }: Item): string => {
     case 'Plan':
       return content.steps.map(({ text }) => text).join('\n')
     case 'Subagent':
-      return [content.name, content.prompt, ...content.steps, content.result].join('\n')
+      return [content.name, content.prompt, ...content.steps, drawnText(content.result)].join('\n')
     case 'Answers':
       return content.answers.map(({ answer, question }) => `${question}\n${answer ?? ''}`).join('\n')
     case 'FilesRestored':
@@ -30,6 +31,10 @@ const textOf = ({ content }: Item): string => {
             .map((part) => (part._tag === 'Text' ? part.text : part.code))
             .join('\n')
         : content.text
+    case 'AgentMessage':
+    case 'Proposal':
+    case 'Reasoning':
+      return drawnText(content.text)
     default:
       return content.text
   }

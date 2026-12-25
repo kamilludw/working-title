@@ -53,7 +53,7 @@ export const Diagram = ({ code }: { readonly code: string }) => {
   const picture = drawing?._tag === 'Drawn' ? drawing : null
   return (
     <figure ref={box} aria-label="Diagram" className="my-2 flow-root rounded-lg border border-line">
-      <figcaption className="flex h-7 items-center gap-1 pr-1 pl-2.5 text-xs text-muted">
+      <figcaption data-repeated className="flex h-7 items-center gap-1 pr-1 pl-2.5 text-xs text-muted">
         <span className="min-w-0 flex-1 truncate">
           {drawing?._tag === 'Failed' ? (
             <span role="status" title={drawing.why}>

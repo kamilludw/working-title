@@ -538,3 +538,28 @@ test('a to-do list opens when what you look for is in it', async ({ hearthside }
   await expect(page.getByText('1 of 1', { exact: true })).toBeVisible()
   await expect.poll(() => page.evaluate(() => CSS.highlights.get('find')?.size)).toBe(1)
 })
+
+test('find counts the words of a link, not its address, and marks each of them', async ({ hearthside }) => {
+  const { page } = hearthside
+  await say(
+    hearthside,
+    'I changed [zebra.ts](/w/zebra.ts:3), and\n\n![a zebra](https://a.example/zebra.png)\n\nThe rest of zebra.ts stays.',
+    'stays',
+  )
+  await page.keyboard.press('Meta+f')
+  await page.keyboard.type('zebra')
+  // The first five are in your own message, as you typed it.
+  const now = () =>
+    page.evaluate(() => {
+      const [range] = CSS.highlights.get('find-now') ?? []
+      return range instanceof Range && Math.round(range.getBoundingClientRect().top)
+    })
+  const tops: Array<number | false> = []
+  for (const at of [8, 7, 6]) {
+    await expect(page.getByRole('search')).toContainText(`${at} of 8`)
+    if (tops.length > 0) await expect.poll(now).not.toBe(tops.at(-1))
+    tops.push(await now())
+    await page.keyboard.press('Enter')
+  }
+  await expect.poll(() => page.evaluate(() => CSS.highlights.get('find')?.size)).toBe(5)
+})

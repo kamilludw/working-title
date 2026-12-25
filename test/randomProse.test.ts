@@ -1,0 +1,71 @@
+import { RegistryContext } from '@effect/atom-react'
+import { AtomRegistry } from 'effect/reactivity'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, it, vi } from 'vitest'
+import { finderFor } from '../src/renderer/finding.ts'
+import { Prose } from '../src/renderer/Prose.tsx'
+import { ticketAddressesAtom } from '../src/renderer/TicketLink.tsx'
+import { type Item, ItemId } from '../src/shared/domain.ts'
+
+/** What must hold for a reply, whatever Markdown it is made of: no word is lost, and find counts what is on the page. */
+
+// It needs a window.
+vi.mock('../src/renderer/Diagram.tsx', () => ({ Diagram: ({ code }: { code: string }) => code }))
+const registry = AtomRegistry.make({ initialValues: [[ticketAddressesAtom, {}]] })
+
+/** `W` is a word that no other piece has. */
+const PIECES = [
+  '\n¦\n¦\n\n¦\n\n¦\n\n¦ ¦W¦W ¦W ¦**¦_¦`W` ¦~~W~~¦W<br>¦&amp;¦- ¦1. ¦> ¦# ¦- [x] ¦---\n¦é¦👩‍👩‍👧',
+  '\n\n| W | W |\n|---|---|\n¦\n\n| W | W |\n|---|---|\n| W | `W|W` | W\n¦| W | W |\n¦| `W|W` | W |\n¦|W¦W|W¦|',
+  '`src/W.ts:12`¦`[W](W)`¦src/W.ts¦[W](https://a.example/W)¦[W](/w/src/W.ts:3 "W")¦![W](W.png)¦[](W)',
+  '[a[W]b](file:///w/W)¦[W](javascript:W)¦\n\n[W]: W\n[W]: W "W"\n\n',
+  '\n\n```\n[W](W)\n```\n¦\n\n- > ~~~W\n  > [W](W)\n  > ~~~\n\n¦\n\n```ts\n\n[W](W)\n```\n',
+  '\n\n```md\n[W](W)\n```ts\nW\n```\n```\n',
+].flatMap((some) => some.split('¦'))
+const random = (seed: number) => {
+  let state = (seed * 2_654_435_761) >>> 0 || 1
+  return (below: number) => {
+    state ^= state << 13
+    state ^= state >>> 17
+    state = (state ^ (state << 5)) >>> 0
+    return state % below
+  }
+}
+const make = (seed: number) => {
+  const next = random(seed)
+  return Array.from({ length: 2 + next(14) }, (_, at) => PIECES[next(PIECES.length)]?.replaceAll('W', `w${at}q`) ?? '')
+}
+const draw = (text: string) =>
+  renderToStaticMarkup(
+    createElement(RegistryContext, { value: registry }, createElement(Prose, { text, keepsLines: true })),
+  )
+const count = (text: string, word: string) => text.split(word).length - 1
+const problemWith = (text: string) => {
+  const html = draw(text)
+  const page = html.replace(/<(\w+) data-repeated="true".*?<\/\1>/gs, '').replace(/<(?:"[^"]*"|[^>"])*>/g, '')
+  const item: Item = { id: ItemId.make('a'), status: 'completed', content: { _tag: 'AgentMessage', text } }
+  for (const word of new Set(text.match(/w\d+q/g))) {
+    // The language of a block isn't shown, nor is what only a link would use.
+    if (!html.includes(word) && !new RegExp(`~~~${word}|\\[${word}\\]:`).test(text)) return `${word} is lost`
+    const [found, shown] = [finderFor(word).lookIn([item]).count, count(page, word)]
+    if (found !== shown) return `${word} is there ${shown} times, but found ${found}`
+  }
+  return null
+}
+
+it('shows every word of a reply, and finds it as often as it is there', () => {
+  const from = Number(process.env.SEED ?? 1)
+  for (let seed = from; seed < from + Number(process.env.RUNS ?? 2_000); seed++) {
+    let pieces = make(seed)
+    if (problemWith(pieces.join('')) === null) continue
+    // The fewest that still fail.
+    for (let at = 0; at < pieces.length; ) {
+      const fewer = pieces.toSpliced(at, 1)
+      if (problemWith(fewer.join('')) === null) at++
+      else [pieces, at] = [fewer, 0]
+    }
+    const text = pieces.join('')
+    expect.fail(`Seed ${seed}: ${problemWith(text)} in ${JSON.stringify(text)}`)
+  }
+})
