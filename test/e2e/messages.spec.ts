@@ -1,8 +1,13 @@
 import type { Locator } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
 
-/** The last one. */
-const reply = (hearthside: Hearthside) => hearthside.transcript().locator('[data-item]').last()
+/** The last one. Only replies can be passed on. */
+const reply = (hearthside: Hearthside) =>
+  hearthside
+    .transcript()
+    .locator('[data-item]')
+    .filter({ has: hearthside.page.getByRole('button', { name: 'Pass on to another chat' }) })
+    .last()
 const say = async (hearthside: Hearthside, markdown: string, last: string) => {
   await hearthside.send(`say ${markdown}`)
   await expect(reply(hearthside)).toContainText(last)
@@ -37,4 +42,27 @@ test('a table keeps its words whole, and scrolls when it is wide', async ({ hear
   for (const name of ['Minimum', 'SUMMER25', '£400.00']) expect(await isWhole(name), name).toBe(true)
   expect(await isWide(around)).toBe(true)
   expect(await isWide(hearthside.transcript().locator('..'))).toBe(false)
+})
+
+test('quotes, headings, task lists and rules can be told from the text around them', async ({ hearthside }) => {
+  await say(
+    hearthside,
+    '# One\n\n## Two\n\nSaid here.\n\n> Said elsewhere.\n>\n> By others.\n\n- [x] Done\n- [ ] To do\n\n---\n\nThe end.',
+    'The end.',
+  )
+  const said = reply(hearthside)
+  const style = (locator: Locator, name: string) =>
+    locator.evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), name)
+  const text = said.getByText('Said here.')
+  expect(await style(said.getByText('Said elsewhere.'), 'color')).not.toBe(await style(text, 'color'))
+  await expect(said.locator('blockquote')).toHaveCSS('border-left-width', '2px')
+  const [one, two, normal] = await Promise.all(
+    [said.getByRole('heading', { name: 'One' }), said.getByRole('heading', { name: 'Two' }), text].map(async (it) =>
+      Number.parseFloat(await style(it, 'font-size')),
+    ),
+  )
+  expect(one).toBeGreaterThan(two ?? 0)
+  expect(two).toBeGreaterThan(normal ?? 0)
+  await expect(said.getByRole('listitem').filter({ hasText: 'To do' })).toHaveCSS('list-style-type', 'none')
+  expect(await style(said.getByRole('separator'), 'border-top-color')).not.toBe(await style(text, 'color'))
 })

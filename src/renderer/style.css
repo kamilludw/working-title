@@ -170,7 +170,8 @@ body {
 .prose {
   overflow-wrap: anywhere;
 
-  > * + * {
+  > * + *,
+  blockquote > * + * {
     margin-top: 0.7em;
   }
   h1,
@@ -178,6 +179,20 @@ body {
   h3,
   h4 {
     font-weight: 600;
+  }
+  h1 {
+    font-size: 1.25em;
+  }
+  h2 {
+    font-size: 1.1em;
+  }
+  blockquote {
+    border-left: 2px solid var(--line);
+    padding-left: 0.9em;
+    color: var(--muted);
+  }
+  hr {
+    border-color: var(--line);
   }
   ul,
   ol {
@@ -188,6 +203,14 @@ body {
   }
   ol {
     list-style: decimal;
+  }
+  .task-list-item {
+    list-style: none;
+  }
+  /* Where the bullet was. */
+  .task-list-item input {
+    margin: 0 0.2em 0 -1.4em;
+    vertical-align: -0.1em;
   }
   a {
     color: var(--accent);
