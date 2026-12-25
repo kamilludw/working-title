@@ -680,6 +680,9 @@ export const languageHandlers = Effect.gen(function* () {
               Effect.sync(() => obtain(found, root, env)),
               (one) => Effect.sync(() => release(one)),
             )
+            yield* Effect.promise(() => server.settled)
+            // As a linter, when that is all there is. One that failed is asked, and says why.
+            if (server.state()._tag === 'Ready' && !server.supports('workspace/symbol')) continue
             const asked = tryTo(() => server.request('workspace/symbol', { query }))
             const { answer, complete } = yield* withLoaded(root, server, family, asked, MAX_SEARCHED)
             const symbols = ownSymbols(root, answer)

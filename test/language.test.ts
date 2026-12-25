@@ -843,6 +843,23 @@ describe('language servers', () => {
       )
     })
 
+    it.live('past a server that knows no symbols, such as a linter', () => {
+      installLanguageServer(root, { command: 'biome', symbols: false })
+      write('a.ts', 'def price\n')
+      write('b.ts', 'def price\n')
+      write('c.go', 'def price\n')
+      return live((handlers) =>
+        Effect.gen(function* () {
+          assert.strictEqual(
+            (yield* Effect.flip(search(handlers, 'price'))).message,
+            'No language server for this project.',
+          )
+          installLanguageServer(root, { command: 'gopls' })
+          assert.strictEqual((yield* search(handlers, 'price'))?.server, 'gopls')
+        }),
+      )
+    })
+
     it.live('but not in a stranger’s code', () => {
       const told = installLanguageServer(root)
       write('price.ts', 'def price\n')

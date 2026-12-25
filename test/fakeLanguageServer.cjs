@@ -1,12 +1,12 @@
 /**
  * A language server in which every word is a symbol, and `def word` its definition. BAD is an error, MEH a warning and
  * CRASH the end. It logs what it is told, one JSON message a line. Uses and moves wait while there is a file with the
- * log's name and `.hold`. As gopls does, it leaves out other Go modules, unless there is a `go.work`. Without `formats` it says it can format, and then answers null, as Biome does when that is off.
+ * log's name and `.hold`. As gopls does, it leaves out other Go modules, unless there is a `go.work`. Without `formats` it says it can format, and then answers null, as Biome does when that is off. Without `symbols` it can't find any in the project, as linters can't.
  */
 const { appendFileSync, existsSync, readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { fileURLToPath, pathToFileURL } = require('node:url')
-const { formats, log, pull, versions } = JSON.parse(process.argv[2])
+const { formats, log, pull, symbols: hasSymbols, versions } = JSON.parse(process.argv[2])
 const root = process.cwd()
 const texts = new Map()
 const send = (message) => {
@@ -84,7 +84,7 @@ const answers = {
       workspace: { fileOperations: { willRename: { filters: [{ pattern: { glob: '**/*.ts' } }] } } },
       documentFormattingProvider: true,
       documentSymbolProvider: true,
-      workspaceSymbolProvider: true,
+      workspaceSymbolProvider: hasSymbols,
       codeActionProvider: true,
       completionProvider: { triggerCharacters: ['.'], resolveProvider: true },
       signatureHelpProvider: { triggerCharacters: ['(', ','] },
