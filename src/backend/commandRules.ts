@@ -27,6 +27,8 @@ const RUNS_ANYTHING = new Set([
 const RUNNERS = new Set('npm pnpm yarn bun npx bunx pnpx uvx uv poetry bundle composer'.split(' '))
 /** With these it is a program for sure, not a script that may have the same name. */
 const RUNS_PROGRAM = /^((npx|bunx|pnpx|uvx) |(npm|pnpm|yarn|bun|bundle|composer) (exec|x|dlx) |(uv|poetry) run )/
+/** After these there is always a program of the project, whatever its name. */
+const RUNS_OWN = /^(go|swift|mix|deno) run /
 /** What npm does that neither installs nor publishes. It also takes shortened and misspelt names for those. */
 const NPM = new Set(
   'run run-script test t tst start stop restart exec x ls list la ll outdated view info show why explain query audit fund doctor ping root prefix pack cache help search'.split(
@@ -400,7 +402,7 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   if (TWO_WORDS.has(tool) && takesAnother) {
     if (third === '' || runsAnything(third) || isGrave(third)) return null
     const isProgram = RUNS_PROGRAM.test(line) || (INTERPRETERS.has(tool) && isScript(third))
-    return isProgram && isUnknown(third)
+    return RUNS_OWN.test(line) || (isProgram && isUnknown(third))
       ? ruleWithTask([tool, second, third], args.slice(2))
       : rule(tool, second, third)
   }

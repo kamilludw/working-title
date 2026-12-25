@@ -572,6 +572,22 @@ describe('missingRules', () => {
       for (const length of [1, 2, 3])
         expect(missingRules(line, [line.split(' ').slice(0, length).join(' ')], '/repo'), line).toBeNull()
   })
+  it('names the task of a program that go, swift, mix or deno runs from the project', () => {
+    for (const start of [
+      'go run ./cmd/db',
+      'go run ./cmd/make',
+      'go run .',
+      'swift run app',
+      'mix run x.exs',
+      'deno run x.ts',
+    ]) {
+      expect(missing(`${start} status`, start), start).toEqual([`${start} status`])
+      expect(missing(start, start), start).toEqual([])
+      expect(missing(`${start} --port 80 a.txt`, start), start).toEqual([])
+      for (const task of ['drop', 'migrate down', 'upgrade'])
+        expect(missing(`${start} ${task}`, start), `${start} ${task}`).toBeNull()
+    }
+  })
   it('names the task of artisan, however it is started', () => {
     for (const tool of ['./artisan', 'php artisan', 'php ./artisan', './vendor/bin/sail artisan']) {
       expect(missing(`${tool} test --filter=a`), tool).toEqual([`${tool} test`])
