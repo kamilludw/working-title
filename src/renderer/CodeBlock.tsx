@@ -26,7 +26,7 @@ export const CodeBlock = ({ code, language }: { readonly code: string; readonly 
   }, [language])
   const tokens = useMemo(() => (code.length > MAX_HIGHLIGHTED ? null : highlight?.(code)), [code, highlight])
   return (
-    <div className="relative flow-root">
+    <div className="flex items-start rounded-lg border border-line bg-panel">
       {language === 'diff' ? (
         <Diff kind="update" diff={code} />
       ) : (
@@ -46,7 +46,8 @@ export const CodeBlock = ({ code, language }: { readonly code: string; readonly 
           </code>
         </pre>
       )}
-      <span className="absolute top-1.5 right-1.5 flex rounded bg-panel">
+      {/* Beside the code, or it would cover the end of a long line. */}
+      <span className="flex p-1.5">
         <CopyButton label="Copy code" text={code} />
       </span>
     </div>

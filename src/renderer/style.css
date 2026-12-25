@@ -224,10 +224,10 @@ body {
     border-radius: 4px;
     padding: 0.1em 0.3em;
   }
+  /* In the box of a `CodeBlock`. */
   pre {
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 8px;
+    flex: 1;
+    min-width: 0;
     padding: 10px 12px;
     overflow-x: auto;
   }

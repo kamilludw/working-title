@@ -14,6 +14,11 @@ const say = async (hearthside: Hearthside, markdown: string, last: string) => {
 }
 const resize = (hearthside: Hearthside, width: number) =>
   hearthside.app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 760), width)
+const box = async (locator: Locator) => {
+  const found = await locator.boundingBox()
+  if (!found) throw new Error('Not there')
+  return found
+}
 const isWide = (locator: Locator) => locator.evaluate((element) => element.scrollWidth > element.clientWidth)
 
 test('a table keeps its words whole, and scrolls when it is wide', async ({ hearthside }) => {
@@ -65,4 +70,16 @@ test('quotes, headings, task lists and rules can be told from the text around th
   expect(two).toBeGreaterThan(normal ?? 0)
   await expect(said.getByRole('listitem').filter({ hasText: 'To do' })).toHaveCSS('list-style-type', 'none')
   expect(await style(said.getByRole('separator'), 'border-top-color')).not.toBe(await style(text, 'color'))
+})
+
+test('the button of a code block covers none of its code', async ({ hearthside }) => {
+  await resize(hearthside, 1100)
+  await say(hearthside, `\`\`\`ts\nconst first = '${'long '.repeat(40)}'\n\`\`\`\n\nThe end.`, 'The end.')
+  const said = reply(hearthside)
+  const [code, button] = await Promise.all([
+    box(said.locator('pre')),
+    box(said.getByRole('button', { name: 'Copy code' })),
+  ])
+  expect(code.x + code.width).toBeLessThanOrEqual(button.x)
+  expect(button.y).toBeLessThan(code.y + 10)
 })
