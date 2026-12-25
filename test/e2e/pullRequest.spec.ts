@@ -178,8 +178,11 @@ test('ask a reviewer to look again', async ({ gitHub, hearthside }) => {
   await hearthside.panel('Pull request')
   const panel = panelOf(hearthside)
   await expect(panel.getByText('ben wants changes')).toBeVisible()
-  await panel.getByRole('button', { name: 'Ask ben again' }).click()
+  // A review that is being written mustn't get the focus, and with it what is typed next.
+  await panel.getByRole('button', { name: 'Review…' }).click()
+  await panel.getByRole('button', { name: 'Ask ben again' }).press('Enter')
   await expect(panel.getByText('ben asked')).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Refresh' })).toBeFocused()
   await expect(panel.getByRole('button', { name: 'Ask ben again' })).toBeHidden()
   expect(gitHub.changes()).toHaveLength(1)
 })

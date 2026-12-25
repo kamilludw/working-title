@@ -473,7 +473,13 @@ export const PullRequestView = (props: {
           <h3 className="min-w-0 flex-1 text-base font-semibold wrap-anywhere">
             {pullRequest.title} <span className="font-normal text-muted">#{number}</span>
           </h3>
-          <IconButton icon="refresh" label="Refresh" disabled={props.refreshing} onClick={props.onRefresh} />
+          <IconButton
+            data-otherwise
+            icon="refresh"
+            label="Refresh"
+            disabled={props.refreshing}
+            onClick={props.onRefresh}
+          />
           <IconButton icon="external" label="Open on GitHub" onClick={() => window.open(pullRequest.url)} />
         </div>
         <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted">

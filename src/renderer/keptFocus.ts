@@ -53,9 +53,9 @@ const nextOf = ({ after, at, keeper, list, pressed, row }: Held) => {
     const controls = next instanceof HTMLElement ? controlsOf(next) : []
     if (controls.length > 0) return controls.at(-1 - after) ?? controls[0]
   }
-  return [...(keeper.parentElement?.querySelectorAll<HTMLElement>('[data-otherwise]') ?? [])].find((one) =>
-    one.checkVisibility(),
-  )
+  return [keeper, keeper.parentElement]
+    .flatMap((where) => [...(where?.querySelectorAll<HTMLElement>('[data-otherwise]') ?? [])])
+    .find((one) => one.checkVisibility())
 }
 
 const giveBack = () => {
@@ -78,8 +78,8 @@ const observer = new MutationObserver(giveBack)
 
 /**
  * Keeps the focus when the control that has it is disabled for a while or goes away, anywhere in what is marked with
- * `data-keep`. A list gives it to its next row, or once it is empty to the `data-otherwise` beside it. When all that is
- * marked goes, the part of the window it was in gets it.
+ * `data-keep`. A list gives it to its next row, or once it is empty to the `data-otherwise` in or beside it. When all
+ * that is marked goes, the part of the window it was in gets it.
  */
 export const startKeepingFocus = () => {
   document.addEventListener('focusin', ({ target }) => {
