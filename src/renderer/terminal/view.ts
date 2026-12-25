@@ -1,4 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { type IBuffer, type ILink, type ITheme, Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
@@ -140,6 +141,8 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
     // Programs choose colours for a dark or a light background, not for ours.
     minimumContrastRatio: 4.5,
     macOptionClickForcesSelection: true,
+    // For the width of characters.
+    allowProposedApi: true,
     // Its own asks first with a dialog that has the address. The text may name another one.
     linkHandler: {
       activate: openLink,
@@ -149,6 +152,9 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
       leave: () => element.removeAttribute('title'),
     },
   })
+  // Or else emoji take one column here and two in every program.
+  terminal.loadAddon(new Unicode11Addon())
+  terminal.unicode.activeVersion = '11'
   const fitting = new FitAddon()
   terminal.loadAddon(fitting)
   terminal.loadAddon(new WebLinksAddon(openLink))

@@ -221,6 +221,15 @@ test('find across a wrap that a wide character left a gap at', async ({ hearthsi
   await expect(page.getByRole('search')).toContainText('2 of 2')
 })
 
+test('emoji take two columns, as shells and editors reckon', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  // Goes to the fifth column.
+  await enter(hearthside, "clear; printf '🚀✅\\033[5G%s\\n' $(( 40 + 2 ))")
+  await expect(screen(hearthside)).toContainText('🚀✅42')
+})
+
 test('send what was selected while finding', async ({ hearthside }) => {
   const { page } = hearthside
   await page.keyboard.press('Meta+j')
