@@ -42,11 +42,12 @@ export const missingClaudeNotes = (from: string, to: string) =>
 
 const readIndex = async (dir: string) => (await readFile(join(dir, INDEX), 'utf8').catch(missing)) ?? ''
 
-/** Adds the lines of another index that link to these notes. */
+/** Adds the lines of another index that link to these notes, except to those that have one here. */
 const addLines = async (dir: string, index: string, names: ReadonlyArray<string>) => {
-  const lines = index.split('\n').filter((line) => names.some((name) => line.includes(`](${name})`)))
-  if (lines.length === 0) return
   const before = (await readIndex(dir)).trimEnd()
+  const links = names.map((name) => `](${name})`).filter((link) => !before.includes(link))
+  const lines = index.split('\n').filter((line) => links.some((link) => line.includes(link)))
+  if (lines.length === 0) return
   await replaceFile(join(dir, INDEX), `${[...(before === '' ? [] : [before]), ...lines].join('\n')}\n`)
 }
 
@@ -54,12 +55,13 @@ const addLines = async (dir: string, index: string, names: ReadonlyArray<string>
 export const bringNotes = (from: string, to: string) =>
   attempt('copy the notes', async () => {
     const names = await missingNotes(from, to)
+    // First, as a note that is missing is brought by the next click, and a line that is missing never.
+    await addLines(to, await readIndex(from), names)
     // Never over a note an agent writes at this moment.
     for (const name of names)
       await copyFile(join(from, name), join(to, name), constants.COPYFILE_EXCL).catch((error) => {
         if (error.code !== 'EEXIST') throw error
       })
-    await addLines(to, await readIndex(from), names)
   }).pipe(saving.withPermit)
 
 /** By their paths. Not what an older file was kept as, nor what is hidden, such as a file that is being written. */
@@ -102,14 +104,7 @@ const joinMemory = async (from: string, to: string) => {
   const indexes = await Promise.all([from, to].map(readIndex))
   for (const name of await filesIn(from)) await bringNewer(join(from, name), join(to, name)).catch(unlessInTheWay)
   // Both may have notes that the newer index doesn't know.
-  for (const index of indexes) {
-    const known = await readIndex(to)
-    await addLines(
-      to,
-      index,
-      (await filesIn(to)).filter((name) => !known.includes(`](${name})`)),
-    )
-  }
+  for (const index of indexes) await addLines(to, index, await filesIn(to))
 }
 
 /**

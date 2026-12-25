@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -149,6 +150,24 @@ describe('shared docs', () => {
       assert.strictEqual(read('shared/MEMORY.md'), '- [Same](same.md) — ours\n- [New](new.md) — hook\n')
       assert.strictEqual(read(`${theirs}/new.md`), 'new')
       assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('bring in the rest of what Claude remembers after a note that could not be read', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const [from, to] = [join(dir, 'theirs'), join(dir, 'shared')]
+      const lines = ['a', 'b', 'c'].map((name) => `- [${name}](${name}.md) — hook`)
+      write('theirs/MEMORY.md', lines.join('\n'))
+      for (const name of ['a', 'b', 'c']) write(`theirs/${name}.md`, name)
+      write('shared/MEMORY.md', `${lines[2]}\n`)
+      chmodSync(join(from, 'b.md'), 0)
+      yield* Effect.flip(bringNotes(from, to))
+      assert.include(yield* missingClaudeNotes(from, to), 'b.md')
+      chmodSync(join(from, 'b.md'), 0o644)
+      yield* bringNotes(from, to)
+      assert.deepStrictEqual(yield* missingClaudeNotes(from, to), [])
+      assert.sameMembers(read('shared/MEMORY.md').trim().split('\n'), lines)
     }).pipe(Effect.scoped),
   )
 
