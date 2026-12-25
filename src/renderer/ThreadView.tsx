@@ -31,6 +31,7 @@ import { FileDiff } from './Diff.tsx'
 import { FollowUpLine } from './FollowUp.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
+import { AskedContext } from './ItemView.tsx'
 import { ObstacleCard } from './ObstacleCard.tsx'
 import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
@@ -279,10 +280,15 @@ export const ThreadView = ({
     : isLimitTold
       ? items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
       : undefined
-  const told = useMemo(() => {
-    const asked = transcript?.approvals.flatMap((it) => (it._tag === 'Action' && it.item ? [it.item] : [])) ?? []
-    return items.filter((item) => item !== elsewhere && !(asked.includes(item.id) && isUntouched(item)))
-  }, [transcript, elsewhere])
+  const approvals = transcript?.approvals
+  const asked = useMemo(
+    () => approvals?.flatMap((it) => (it._tag === 'Action' && it.item ? [it.item] : [])) ?? [],
+    [approvals],
+  )
+  const told = useMemo(
+    () => items.filter((item) => item !== elsewhere && !(asked.includes(item.id) && isUntouched(item))),
+    [transcript, elsewhere],
+  )
   /** The button that had the focus is gone then. */
   const thenFocus = async (going: Promise<boolean>) => {
     if (await going) input.current?.focus()
@@ -326,7 +332,7 @@ export const ThreadView = ({
     )
 
   return (
-    <>
+    <AskedContext value={asked}>
       <header className="drag flex h-11 shrink-0 items-center gap-2 border-b border-line px-5">
         <ProviderIcon provider={thread.provider} />
         {renaming ? (
@@ -460,6 +466,6 @@ export const ThreadView = ({
           <CareSwitches thread={thread} />
         </span>
       </Composer>
-    </>
+    </AskedContext>
   )
 }

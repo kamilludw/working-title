@@ -146,6 +146,15 @@ test('decline and say why, with what is in the message box', async ({ hearthside
   db.close()
 })
 
+test('a step that printed something before it asks says that it waits', async ({ hearthside }) => {
+  await hearthside.send('approve outside')
+  await expect(button(hearthside, 'Allow once')).toBeVisible()
+  const command = hearthside.transcript().getByRole('group').filter({ hasText: 'make test' })
+  await expect(command).toHaveText('make testwaiting')
+  await button(hearthside, 'Allow once').click()
+  await expect(command).toHaveText('make test')
+})
+
 test('a change that waits for permission has its colours, and all of it is there', async ({ hearthside }) => {
   await hearthside.send('approve changes')
   const card = hearthside.page.getByRole('region', { name: 'Apply these file changes?' })

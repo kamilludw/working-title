@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useState } from 'react'
+import { createContext, memo, type ReactNode, useContext, useState } from 'react'
 import { errandLine, type ImageId, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
@@ -19,6 +19,9 @@ const STATUS: Record<ItemStatus, string | null> = {
   declined: 'declined',
   interrupted: 'stopped',
 }
+
+/** The steps that wait for the user's permission. */
+export const AskedContext = createContext<ReadonlyArray<ItemId>>([])
 
 /** Items that are open, also once they join a row, which draws them anew. */
 const opened = new Set<ItemId>()
@@ -47,7 +50,10 @@ const Details = (props: {
     if (!open) for (const id of props.of) opened.delete(id)
     else if (props.of.length === 1) for (const id of props.of) opened.add(id)
   }
-  const status = props.status && STATUS[props.status]
+  const asked = useContext(AskedContext)
+  const isWaiting = props.status === 'running' && props.of.some((id) => asked.includes(id))
+  const status = isWaiting ? 'waiting' : props.status && STATUS[props.status]
+  const colour = isWaiting ? 'text-warn' : props.status === 'failed' ? 'text-bad' : 'text-muted'
   return (
     <details
       className="rounded-lg border border-line"
@@ -58,7 +64,7 @@ const Details = (props: {
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs">
         <Icon name="chevron" className={`text-muted ${open ? 'rotate-90' : ''}`} />
         {props.summary}
-        {status && <span className={props.status === 'failed' ? 'text-bad' : 'text-muted'}>{status}</span>}
+        {status && <span className={colour}>{status}</span>}
       </summary>
       {open && <div className={`border-t border-line ${props.className}`}>{props.children}</div>}
     </details>
