@@ -701,10 +701,12 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
   })
   /** Copies a conversation, or what it had before a turn. */
   const copyOf = Effect.fnUntraced(function* (id: string, cwd: string, home: Home, beforeTurnId?: string) {
+    // Codex refuses to go on with a copy that has another provider than the session.
+    const runtime = findRuntime && (yield* findRuntime)
     const isStrange = yield* Effect.provideContext(seemsStrange(cwd), services)
     const { context } = yield* load(cwd, home, isStrange)
     // The copy gets the instructions now. MCP servers can wait for the session, which knows what to do when they clash.
-    const params = threadParams(cwd, context, translateServers({}, {}), 'ask', [], null, isStrange)
+    const params = threadParams(cwd, context, translateServers({}, {}), 'ask', [], runtime, isStrange)
     return yield* forkConversation(yield* startServer(cwd, home, []), params, id, beforeTurnId)
   })
 

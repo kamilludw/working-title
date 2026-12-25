@@ -9,9 +9,10 @@ import { Effect, Fiber, Layer, Schedule, Stream } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import { findRuntime } from '../src/backend/codex/localModels.ts'
+import type { Cut, Session } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
-import { QueuedId, UNSET } from '../src/shared/domain.ts'
+import { ItemId, QueuedId, UNSET } from '../src/shared/domain.ts'
 
 interface Seen {
   readonly url: string
@@ -106,17 +107,26 @@ const codexWith = (url: string) =>
       CodexDriver.make(findRuntime([{ name: 'Fake', url, context: '/ps' }])),
       services,
     )
-    const session = driver.start({
-      cwd: dir,
-      isStrange: false,
-      home,
-      resume: null,
-      title: 'Mend it',
-      permission: 'ask',
-      grants: [],
-      tools: null,
-    })
-    return { models: driver.models(dir, home), session: Effect.provide(session, services) }
+    const start = (resume: string | null) =>
+      Effect.provide(
+        driver.start({
+          cwd: dir,
+          isStrange: false,
+          home,
+          resume,
+          title: 'Mend it',
+          permission: 'ask',
+          grants: [],
+          tools: null,
+        }),
+        services,
+      )
+    return {
+      models: driver.models(dir, home),
+      session: start(null),
+      start,
+      copyUpTo: (cut: Cut) => driver.copyUpTo(cut, dir, home),
+    }
   })
 
 describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
@@ -146,6 +156,36 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
             ['/v1/responses', undefined, 'small:1'],
             ['/v1/responses', undefined, 'big:2'],
           ],
+        )
+      }).pipe(Effect.scoped),
+    120_000,
+  )
+
+  it.live(
+    'goes on with the copy of a conversation with a local model',
+    () =>
+      Effect.gen(function* () {
+        const { seen, url } = yield* runtime(list('small:1'))
+        const codex = yield* codexWith(url)
+        const say = Effect.fnUntraced(function* (session: Session, text: string) {
+          yield* session.sendTurn(text, UNSET, [])
+          const events = yield* session.events.pipe(
+            Stream.takeUntil(({ _tag }) => _tag === 'TurnEnded'),
+            Stream.runCollect,
+          )
+          return events.flatMap((event) => (event._tag === 'ItemUpdated' ? [event.item.id] : []))[0] ?? null
+        })
+        const session = yield* codex.session
+        yield* say(session, 'the first')
+        const reply = yield* say(session, 'the second')
+        const { providerThreadId } = session
+        const copy = yield* codex.copyUpTo({ providerThreadId, message: ItemId.make('m'), reply })
+        assert.notStrictEqual(copy, providerThreadId)
+        yield* say(yield* codex.start(copy), 'the third')
+        const body = seen.at(-1)?.body ?? ''
+        assert.deepStrictEqual(
+          ['the first', 'the second', 'the third'].map((text) => body.includes(text)),
+          [true, false, true],
         )
       }).pipe(Effect.scoped),
     120_000,
