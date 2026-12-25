@@ -401,6 +401,17 @@ describe('branches', () => {
       git('rm', '-qf', 'tool')
       yield* step(to('feature'))
 
+      // Those that a stash would delete itself.
+      rmSync(join(root, 'tool'), { recursive: true })
+      rmSync(join(root, 'a.txt'))
+      mkdirSync(join(root, 'a.txt'))
+      write('.git/info/exclude', '*.log\n')
+      write('a.txt/x.log', 'mine\n')
+      const named = { _tag: 'Blocked', paths: ['a.txt/x.log'], ignored: true } as const
+      assert.deepStrictEqual(yield* run(to('main', { stash: true })), named)
+      rmSync(join(root, 'a.txt'), { recursive: true })
+      git('checkout', '-q', '.')
+
       // One that is committed gives way as ever.
       git('switch', '-qc', 'third')
       rmSync(join(root, 'tool'), { recursive: true })

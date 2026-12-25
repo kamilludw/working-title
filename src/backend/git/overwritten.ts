@@ -65,7 +65,7 @@ const sameAs = Effect.fnUntraced(function* (root: string, files: ReadonlyArray<W
   return new Set(plain.flatMap(({ id, path }, index) => (ids[index] === id ? [path] : [])))
 })
 
-const NOTHING: { readonly paths: ReadonlyArray<string>; readonly ignored: ReadonlyArray<string> } = {
+export const NOTHING: { readonly paths: ReadonlyArray<string>; readonly ignored: ReadonlyArray<string> } = {
   paths: [],
   ignored: [],
 }
@@ -132,10 +132,19 @@ export const refuseLossOfMerge = Effect.fnUntraced(function* (root: string, thei
   if (code <= 1) yield* refuseLoss(root, stdout.split('\0')[0] ?? '')
 })
 
-/** The same for a rebase, which also writes what the repeated commits after `start` had for a while. */
-export const refuseLossOfRebase = Effect.fnUntraced(function* (root: string, ref: string, start: string) {
-  yield* refuseLoss(root, ref)
-  const args = ['log', '--no-merges', '--format=', '--diff-filter=d', ...RAW, `${start}..HEAD`, '--']
+/**
+ * What setting all files to those of `to` would replace, of those that git ignores. Not for the others: a stash has them
+ * all, and is made first.
+ */
+export const lostToReset = Effect.fnUntraced(function* (root: string, to: string) {
+  const args = ['diff', '--diff-filter=D', '--ignore-submodules=all', ...RAW, to, '--']
+  return (yield* findLost(root, readRaw(yield* git(args, { cwd: root })))).ignored
+})
+export const refuseLossOfReset = (root: string, to: string) => Effect.flatMap(lostToReset(root, to), refuse)
+
+/** The same for repeating these commits: each writes what it had, if only for a while. */
+export const refuseLossOfRepeat = Effect.fnUntraced(function* (root: string, commits: string) {
+  const args = ['log', '--no-merges', '--format=', '--diff-filter=d', ...RAW, commits, '--']
   const passing = readRaw(yield* git(args, { cwd: root })).map(({ path }) => ({ path, id: null }))
   yield* refuse((yield* findLost(root, passing)).paths)
 })

@@ -596,6 +596,27 @@ describe('git actions', () => {
       assert.strictEqual(git('show', '--name-only', '--format=', 'HEAD'), 'a.txt\nlib/l.txt')
     }))
 
+  test('stash nothing when that would delete ignored files in place of a tracked one', ({
+    git,
+    refusal,
+    root,
+    run,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      write('.git/info/exclude', '*.log\n')
+      write('new.txt', 'new\n')
+      rmSync(join(root, 'a.txt'))
+      write('a.txt/x.log', 'mine\n')
+      const stash = { _tag: 'Stash', name: '' } as const
+      assert.include(yield* refusal(stash), 'overwrite a.txt/x.log')
+      assert.isTrue(existsSync(join(root, 'new.txt')))
+      renameSync(join(root, 'a.txt'), join(root, 'logs'))
+      yield* run(stash)
+      assert.strictEqual(git('status', '--porcelain'), '')
+      assert.isTrue(existsSync(join(root, 'logs/x.log')))
+    }))
+
   test('commit no more than the user saw', ({ git, read, refusal, root, run, write }) =>
     Effect.gen(function* () {
       write('a.txt', 'seen\n')

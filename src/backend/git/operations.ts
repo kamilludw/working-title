@@ -7,7 +7,7 @@ import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
 import { isReplaced, ownIndex, QUIET } from './checkpoints.ts'
 import { commitAt, git, loudGit, setting, tryGit } from './git.ts'
-import { refuseLossOfMerge, refuseLossOfRebase } from './overwritten.ts'
+import { refuseLoss, refuseLossOfMerge, refuseLossOfRepeat, refuseLossOfReset } from './overwritten.ts'
 import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
 const COMMANDS = { merge: 'merge', rebase: 'rebase', cherryPick: 'cherry-pick', revert: 'revert' } as const
@@ -107,7 +107,8 @@ export const update = Effect.fnUntraced(function* (
       return untilConflicts(root, ['merge', '-m', message, ref])
     }
     const start = yield* startOf(root, branch, ref)
-    yield* refuseLossOfRebase(root, ref, start)
+    yield* refuseLoss(root, ref)
+    yield* refuseLossOfRepeat(root, `${start}..HEAD`)
     return untilConflicts(root, ['rebase', '--onto', ref, start])
   })
   return { fetched: fetch ? loudGit(fetch, { cwd: root }) : Stream.empty, joined: Stream.unwrap(join) }
@@ -118,7 +119,8 @@ const stoppedAt = Effect.fnUntraced(function* (root: string) {
   const stopped: Stopped | null = yield* readStopped(root, status)
   if (stopped === null || stopped.kind === 'apply')
     return yield* new Rejected({ message: 'There is nothing to continue or abort by now.' })
-  return { kind: stopped.kind, conflicted: status.conflicted }
+  const { commit: before } = yield* readBefore(root, stopped.kind, status)
+  return { kind: stopped.kind, conflicted: status.conflicted, before: before ?? 'HEAD' }
 })
 
 /** The commit that is being repeated, by the name git gives it meanwhile. */
@@ -143,9 +145,11 @@ const commitSolved = Effect.fnUntraced(function* (root: string, kind: keyof type
 })
 
 export const goOn = Effect.fnUntraced(function* (root: string) {
-  const { conflicted, kind } = yield* stoppedAt(root)
+  const { before, conflicted, kind } = yield* stoppedAt(root)
   if (conflicted.length > 0)
     return yield* new Rejected({ message: `Solve the conflicts first: ${conflicted.join(', ')}` })
+  if (kind === 'rebase' && (yield* commitAt(root, PICKED.rebase)) !== null)
+    yield* refuseLossOfRepeat(root, `${PICKED.rebase}..${before}`)
   const { code } = yield* tryGit(['diff', '--cached', '--quiet', 'HEAD', '--'], { cwd: root })
   // When the solution is what was there already, a pick has nothing left to commit, and git asks what to do.
   const isEmpty = code === 0 && (kind === 'cherryPick' || kind === 'revert')
@@ -238,7 +242,8 @@ export const findDropped = Effect.fnUntraced(function* (root: string) {
 })
 
 export const abort = Effect.fnUntraced(function* (root: string) {
-  const { conflicted, kind } = yield* stoppedAt(root)
+  const { before, conflicted, kind } = yield* stoppedAt(root)
+  yield* refuseLossOfReset(root, before)
   yield* stashOthers(root, kind, conflicted)
   return loudGit([COMMANDS[kind], '--abort'], { cwd: root })
 })

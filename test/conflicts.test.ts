@@ -289,6 +289,25 @@ describe('updating a branch', () => {
       assert.isNull((yield* read).stopped)
     }))
 
+  test('is neither aborted nor continued over a file that git ignores', (repo) =>
+    Effect.gen(function* () {
+      const { commit, read, refusal, root, run, text, theirs, write } = repo
+      commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+      commit('Keys', { '.env': 'example\n' })
+      theirs({ 'a.txt': 'one\ntheirs\nthree\n', '.gitignore': '.env\n' })
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      write('.env', 'mine\n')
+      assert.include(yield* refusal({ _tag: 'Abort' }), 'overwrite .env')
+      write('a.txt', 'solved\n')
+      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+      assert.include(yield* refusal({ _tag: 'Continue' }), 'overwrite .env')
+      assert.strictEqual(text('.env'), 'mine\n')
+      assert.deepStrictEqual((yield* read).stopped?.step, { at: 1, of: 2 })
+      rmSync(join(root, '.env'))
+      yield* run({ _tag: 'Abort' })
+      assert.strictEqual(text('.env'), 'example\n')
+    }))
+
   test('offers the way back to a commit that aborting a later pick drops', (repo) =>
     Effect.gen(function* () {
       const { commit, git, goBack, moved, tryTo, write } = repo
