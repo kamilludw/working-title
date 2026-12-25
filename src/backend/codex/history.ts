@@ -2,7 +2,7 @@ import { Effect, Schema } from 'effect'
 import { type Item, PROVIDER_NAMES } from '../../shared/domain.ts'
 import { type Conversation, ConversationId } from '../../shared/rpc/bringIn.ts'
 import { shorten } from '../bringIn/shorten.ts'
-import { type Adopted, ProviderError } from '../Driver.ts'
+import { ProviderError } from '../Driver.ts'
 import type { AppServer } from './AppServer.ts'
 import type { ThreadParams } from './config.ts'
 import { each } from './each.ts'
@@ -115,11 +115,25 @@ const gone = new ProviderError({ message: 'Codex no longer has this conversation
  * Copies a conversation, which another Codex may be busy with: all of it, or what came before a turn. Gives the name of
  * the copy.
  */
-export const forkConversation = (server: AppServer, params: ThreadParams, id: string, beforeTurnId?: string) =>
-  server
-    .request(
-      'thread/fork',
-      { ...params, threadId: id, excludeTurns: true, ...(beforeTurnId !== undefined && { beforeTurnId }) },
-      Struct({ thread: Struct({ id: Str }) }),
+export const forkConversation = Effect.fnUntraced(function* (
+  server: AppServer,
+  params: ThreadParams,
+  id: string,
+  beforeTurnId?: string,
+) {
+  if (beforeTurnId !== undefined) {
+    const { data } = yield* server.request(
+      'thread/turns/list',
+      { threadId: id, limit: 1, sortDirection: 'asc', itemsView: 'notLoaded' },
+      Struct({ data: Schema.Array(Struct({ id: Str })) }),
     )
-    .pipe(Effect.map(({ thread }): Adopted['providerThreadId'] => thread.id))
+    // The copy would be empty, though the chat may have more: what this one was told together with its first message.
+    if (data[0]?.id === beforeTurnId) return yield* new ProviderError({ message: 'Codex has nothing before this.' })
+  }
+  const { thread } = yield* server.request(
+    'thread/fork',
+    { ...params, threadId: id, excludeTurns: true, ...(beforeTurnId !== undefined && { beforeTurnId }) },
+    Struct({ thread: Struct({ id: Str }) }),
+  )
+  return thread.id
+})

@@ -744,13 +744,13 @@ esac; done`,
       cli(
         'codex',
         '0.171.0-alpha.13',
-        `while read line; do echo "$line" >> "$0.log"; case "$line" in
+        `while read line; do echo "$line" >> "$0.log"; id=$(echo "$line" | sed 's/.*"id":\\([0-9]*\\).*/\\1/'); case "$line" in
   *'"initialize"'*) echo '{"id":0,"result":{}}';;
   *thread/read*) echo '{"id":1,"result":{"thread":{"id":"${id}","cwd":"${dir}/repo","updatedAt":1,"preview":"x","name":null,"originator":null,"parentThreadId":null}}}';;
-  *thread/turns/list*) echo '{"id":2,"result":{"data":[],"nextCursor":null}}';;
+  *thread/turns/list*) echo '{"id":'$id',"result":{"data":[{"id":"turn-1","items":[]}],"nextCursor":null}}';;
   *account/read*) echo '{"id":1,"result":{"account":null,"requiresOpenaiAuth":false}}';;
   *thread/start*) echo '{"id":2,"result":{"thread":{"id":"t"},"model":"m"}}';;
-  *thread/fork*) echo '{"id":1,"result":{"thread":{"id":"copy"}}}';;
+  *thread/fork*) echo '{"id":'$id',"result":{"thread":{"id":"copy"}}}';;
 esac; done`,
       )
       const cwd = join(dir, 'repo')
@@ -773,6 +773,8 @@ esac; done`,
         const cut = { providerThreadId: 'a', message: ItemId.make('m') }
         assert.strictEqual(yield* codex.copyUpTo({ ...cut, reply: ItemId.make('turn-2/b') }, cwd, null), 'copy')
         yield* Effect.flip(codex.copyUpTo({ ...cut, reply: null }, cwd, null))
+        // Codex would give an empty copy.
+        yield* Effect.flip(codex.copyUpTo({ ...cut, reply: ItemId.make('turn-1/b') }, cwd, null))
         const forks = logOf('codex').flatMap((line) => (line.includes('thread/fork') ? [JSON.parse(line).params] : []))
         assert.deepStrictEqual(
           forks.map(({ beforeTurnId, threadId }) => [threadId, beforeTurnId]),
