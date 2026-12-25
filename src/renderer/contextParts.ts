@@ -52,8 +52,11 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
     if (!notice) return
     const { since } = notice
     const told = itemsAfter(items.slice(0, joined), since)
-    count('Conversation before it took over', handOver(told, notice)?.text.length ?? 0)
+    const history = handOver(told, notice)
+    count('Conversation before it took over', history?.text.length ?? 0)
     if (since !== null) countAll(items.slice(0, joined - told.length))
+    // With nothing done before, it got the messages as they are.
+    else if (history === null) countAll(items.slice(0, joined - 1))
   }
   countAll(items)
   const scale = Math.min(1, used / total)

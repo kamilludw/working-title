@@ -36,7 +36,9 @@ export const BACK_IN_PROJECT = 'Back in the project folder.'
 
 /**
  * Where a copy of a thread up to the item `at` can go on from. Null when the agent's conversation doesn't have what was
- * before that item, doesn't have it as a turn's first message, or was in another folder then.
+ * before that item, doesn't have it as a turn's first message, or was in another folder then. An agent that took over
+ * was told what was before together with its first message, so nothing can be cut off there: every such change leaves a
+ * notice after that message.
  */
 export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cwd: string): ThreadRow['copyOf'] => {
   const { providerThreadId, providerThreadOf } = row

@@ -1494,6 +1494,9 @@ export class Threads extends Context.Service<
           // The chat says that another one came, but that has done nothing.
           else if (goesOn && ![null, account.provider].includes(Transcript.latestAgent(unknown)))
             yield* addItem(thread, { _tag: 'Notice', text: `${label} goes on.`, joined })
+          // The one before did nothing that could be handed over.
+          else if (!goesOn && before !== null && ownerOf(before) !== account.id)
+            yield* addItem(thread, { _tag: 'Notice', text: `${label} takes over.`, joined })
           const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
           if (message) yield* saveFiles(thread, cwd, message.id)
           // The agent died meanwhile, which has ended the turn.

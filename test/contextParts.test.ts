@@ -143,6 +143,22 @@ describe('what probably fills the context of Codex', () => {
     ])
   })
 
+  it('counts the messages before it took over from an agent that did nothing', () => {
+    const joined = { from: 'claude', to: 'codex', since: null } as const
+    const chat = items(
+      { _tag: 'UserMessage', text: text(200) },
+      { _tag: 'Notice', text: 'Used up' },
+      { _tag: 'UserMessage', text: text(50) },
+      { _tag: 'Notice', text: 'Codex takes over.', joined },
+      { _tag: 'AgentMessage', text: text(10) },
+    )
+    expect(estimateParts(chat, 5_000).map(({ name, tokens }) => [name, tokens])).toEqual([
+      ['Instructions, tools and thinking', 4_740],
+      ['Your messages', 250],
+      ['Its replies', 10],
+    ])
+  })
+
   it('goes on counting when the agent that was to take over never got the message', () => {
     const chat = items(
       { _tag: 'Command', command: text(100), output: text(900) },

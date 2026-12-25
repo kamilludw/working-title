@@ -3279,6 +3279,47 @@ describe('Accounts', () => {
     }),
   )
 
+  it.live('says who took over from an agent that did nothing, also to a copy and to that agent', () =>
+    Effect.gen(function* () {
+      const { calls, conversation, dir, emit, launch, ready, taking } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      const last = () => calls.findLast((call) => /^(claude )?turn/.test(call)) ?? ''
+      yield* threads.sendTurn(id, 'one')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'TurnEnded', failure: { reason: 'Used up' } })
+      yield* stateIs(threads, id, 'Failed')
+
+      conversation.id = 'claude-1'
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* chat({ emit }, threads, id, 'two')
+      assert.match(last(), /<not_received>.*User: one\n<\/not_received> two$/s)
+      const { items } = yield* snapshot(threads, id)
+      const said = items.flatMap(({ content }) => ('text' in content ? [content.text] : []))
+      assert.deepStrictEqual(said, ['one', 'Used up', 'two', 'Claude takes over.', 're: two'])
+
+      // Claude's conversation has the first message only because it was told, with the one that is left out here.
+      const two = items.find(({ content }) => content._tag === 'UserMessage' && content.text === 'two')
+      const fork = (yield* threads.forkThread(id, two?.id ?? assert.fail())).id
+      yield* threads.sendTurn(fork, 'instead')
+      yield* stateIs(threads, fork, 'Running')
+      assert.notInclude(calls.join(), 'copy')
+      assert.match(last(), /<not_received>.*User: one\n<\/not_received> instead$/s)
+
+      yield* threads.configureThread(id, CODEX, UNSET)
+      conversation.id = 'provider-1'
+      taking.slow = yield* Deferred.make<void, ProviderError>()
+      yield* Deferred.fail(taking.slow, new ProviderError({ message: 'refused' }))
+      yield* threads.sendTurn(id, 'three')
+      yield* stateIs(threads, id, 'Failed')
+      yield* threads.sendTurn(id, 'four')
+      yield* stateIs(threads, id, 'Running')
+      assert.match(last(), /User: two\n\nClaude: re: two\n/)
+    }),
+  )
+
   it.live('checks what an agent that comes back knows of the shared files, not what the other one did', () =>
     Effect.gen(function* () {
       const { last, memory, pick, say } = yield* passedOn()
