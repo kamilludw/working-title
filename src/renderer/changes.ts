@@ -16,8 +16,10 @@ import type { Step } from './steps.ts'
 import { placeOf, saved } from './ui.ts'
 import { whileVisible } from './visible.ts'
 
-export type ChangesScope = 'uncommitted' | 'turn' | 'branch' | 'history'
-export const scopeAtom = saved<ChangesScope>('changes-scope', 'uncommitted')
+const SCOPES = ['uncommitted', 'turn', 'branch', 'history'] as const
+export type ChangesScope = (typeof SCOPES)[number]
+/** Not `changes-scope`: 6217ac8, to which the README leads back, would show an empty window for one that it lacks. */
+export const scopeAtom = saved<ChangesScope>('changes-list', 'uncommitted', (scope) => SCOPES.includes(scope))
 
 /** By folder too: a chat can move to another one, and what is in the last must not be taken for what is there. */
 const changesIn = Atom.family(

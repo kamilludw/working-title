@@ -412,6 +412,8 @@ test('see only what the last turn changed', async ({ hearthside }) => {
   const panel = page.getByRole('complementary', { name: 'Changes' })
   await panel.getByRole('button', { name: 'Last turn' }).click()
   await expect(panel).toContainText('Nothing was kept for this message')
+  // An older build reads this without a check, and would show nothing at all.
+  expect(await page.evaluate(() => localStorage.getItem('changes-scope'))).toBeNull()
   hearthside.write('mine.txt', 'mine\n')
   await hearthside.send('write one.txt')
   await expect(file(page, 'one.txt')).toBeVisible()
@@ -1011,4 +1013,13 @@ test('a conflict and a comment stay in reach of a filter', async ({ hearthside }
   } catch {}
   await expect(panel.getByText('both.ts').first()).toBeVisible()
   await expect(panel.locator('[data-file]')).toHaveCount(1)
+})
+
+test('a list that this build doesn’t know is taken for the first', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.panel('Changes')
+  await page.evaluate(() => localStorage.setItem('changes-list', '"from a later build"'))
+  await page.reload()
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(panel.getByRole('button', { name: 'Uncommitted' })).toHaveAttribute('aria-pressed', 'true')
 })
