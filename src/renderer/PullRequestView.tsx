@@ -199,6 +199,8 @@ const Thread = (props: {
   const slash = thread.path.lastIndexOf('/') + 1
   const name = where.slice(slash)
   const [reply, setReply] = useAtom(replyAtom(thread.id))
+  /** Whether the user has just asked for it. One from before must not take the focus. */
+  const [isNew, setNew] = useState(false)
   const [busy, setBusy] = useState(false)
   const act = async (action: PullRequestAction) => {
     setBusy(true)
@@ -244,8 +246,8 @@ const Thread = (props: {
         ))}
         {reply !== null && (
           <textarea
-            // biome-ignore lint/a11y/noAutofocus: the user has just asked for it.
-            autoFocus
+            // biome-ignore lint/a11y/noAutofocus: only when the user has just asked for it.
+            autoFocus={isNew}
             aria-label="Your reply"
             // Not disabled, which would lose the focus.
             readOnly={busy}
@@ -268,7 +270,15 @@ const Thread = (props: {
           ) : (
             <>
               {thread.canReply && (
-                <button type="button" className={BUTTON} disabled={busy} onClick={() => setReply('')}>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={() => {
+                    setNew(true)
+                    setReply('')
+                  }}
+                >
                   Reply
                 </button>
               )}

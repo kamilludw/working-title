@@ -410,6 +410,7 @@ test('keep a reply that is not sent yet', async ({ gitHub, hearthside }) => {
   const thread = () => panelOf(hearthside).getByRole('listitem', { name: 'src/basket.ts:3' })
   const reply = () => thread().getByLabel('Your reply')
   await thread().getByRole('button', { name: 'Reply' }).click()
+  await expect(reply()).toBeFocused()
   await reply().fill('Because of')
   await reply().press('Escape')
   await expect(reply()).toHaveValue('Because of')
@@ -420,6 +421,8 @@ test('keep a reply that is not sent yet', async ({ gitHub, hearthside }) => {
   await hearthside.app.close()
   await hearthside.launch({ PATH: gitHub.path })
   await expect(reply()).toHaveValue('Because of')
+  // It comes with GitHub's answer, when the user may be typing elsewhere.
+  await expect(message(hearthside)).toBeFocused()
   await thread().getByRole('button', { name: 'Cancel' }).click()
   await expect(reply()).toBeHidden()
 })
