@@ -68,11 +68,15 @@ export const activityOf = (
     const failed =
       last?.status === 'failed' &&
       ((last.content._tag === 'Notice' && last.content.obstacle?._tag !== 'CutOff') || last.content._tag === 'Check')
-    return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals }
+    return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals, asking: [] }
   }
-  const [asked] = askingIn(items, thread)
-  if (asked) return { threadId, line: textOf(asked), failed: false, startedAt: null, at, approvals: [] }
+  const asking = askingIn(items, thread)
+  if (asking.length > 0) {
+    // Its card says what it asks.
+    const last = lastWordIn(turn.filter((item) => !asking.includes(item))) ?? items[start]
+    return { threadId, line: last ? textOf(last) : '', failed: false, startedAt: null, at, approvals: [], asking }
+  }
   const step = turn.findLast((item) => textOf(item) !== '')
   const line = planned(turn) ?? (step ? textOf(step) : '')
-  return { threadId, line, failed: false, startedAt: wokenAt ?? items[start]?.at ?? null, at, approvals: [] }
+  return { threadId, line, failed: false, startedAt: wokenAt ?? items[start]?.at ?? null, at, approvals: [], asking }
 }

@@ -16,6 +16,8 @@ import {
   type Account,
   type Approval,
   accountLabel,
+  askedAt,
+  type Item,
   type Obstacle,
   type Place,
   type Project,
@@ -43,7 +45,7 @@ import { ProviderIcon } from '../ProviderIcon.tsx'
 import { CHECKS, REVIEWS } from '../PullRequestInbox.tsx'
 import { chosenPullRequestAtom } from '../pullRequestAtoms.ts'
 import { allGoodFor } from '../pullRequests.ts'
-import { ApprovalView } from '../ThreadView.tsx'
+import { ApprovalView, AsideCard } from '../ThreadView.tsx'
 import { TicketLink } from '../TicketLink.tsx'
 import { placeOf, unsentAtom } from '../ui.ts'
 import { useFresh } from '../useFresh.ts'
@@ -291,14 +293,21 @@ const Row = memo(
   },
 )
 
-const Approvals = (props: {
+/** What the agent wants to know or do. */
+const Waiting = (props: {
   readonly threadId: ThreadId
   readonly place: Place
   readonly approvals: ReadonlyArray<Approval>
+  readonly asking: ReadonlyArray<Item>
   readonly onAnswered: () => void
 }) => {
-  const { approvals, threadId } = props
+  const { approvals, asking, threadId } = props
   const call = useCall()
+  const answer = async (request: Call) => {
+    const done = await call(request)
+    if (done) props.onAnswered()
+    return done
+  }
   return (
     <PlaceContext value={props.place}>
       <div className="space-y-2 pt-1 pr-2 pb-2 pl-7.5">
@@ -307,13 +316,18 @@ const Approvals = (props: {
             key={approval.id}
             threadId={threadId}
             approval={approval}
-            onAnswer={async (answer) => {
-              const done = await call((client) => client('Respond', { threadId, approvalId: approval.id, answer }))
-              if (done) props.onAnswered()
-              return done
-            }}
+            onAnswer={(given) =>
+              answer((client) => client('Respond', { threadId, approvalId: approval.id, answer: given }))
+            }
           />
         ))}
+        {asking.length > 0 && (
+          <AsideCard
+            threadId={threadId}
+            asking={asking}
+            onSend={(message) => answer((client) => client('SendTurn', { threadId, message, when: 'now' }))}
+          />
+        )}
       </div>
     </PlaceContext>
   )
@@ -574,6 +588,7 @@ export const Overview = (props: {
     )
     const obstacle = name === 'Stopped' ? stoppedBy(thread) : null
     const approvals = state._tag === 'AwaitingApproval' ? (activity?.approvals ?? []) : []
+    const asking = state._tag === 'Running' && askedAt(state) !== null ? (activity?.asking ?? []) : []
     return (
       <PlaceContext key={id} value={place}>
         <Row
@@ -602,8 +617,8 @@ export const Overview = (props: {
             )
           }
         >
-          {approvals.length > 0 && (
-            <Approvals threadId={id} place={place} approvals={approvals} onAnswered={() => focus(id)} />
+          {approvals.length + asking.length > 0 && (
+            <Waiting threadId={id} place={place} approvals={approvals} asking={asking} onAnswered={() => focus(id)} />
           )}
         </Row>
       </PlaceContext>

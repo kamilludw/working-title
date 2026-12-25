@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { Approval, Place, ProjectId, ThreadId } from '../domain.ts'
+import { Approval, Item, Place, ProjectId, ThreadId } from '../domain.ts'
 import { GitHubError, PullRequest, PullRequestSummary } from '../pullRequest.ts'
 import { Rejected } from '../rejected.ts'
 
@@ -16,6 +16,8 @@ export const Activity = Schema.Struct({
   /** When anything last happened in it, in milliseconds. */
   at: Schema.NullOr(Schema.Number),
   approvals: Schema.Array(Approval),
+  /** The messages with what it asks while it goes on. */
+  asking: Schema.Array(Item),
 })
 export type Activity = typeof Activity.Type
 

@@ -135,6 +135,18 @@ describe('what a chat does right now', () => {
     assert.deepInclude(activity, { line: 'Do it', failed: false })
     assert.strictEqual(lineOf(idle, ...before, asked()), 'All 214 tests pass.')
   })
+  it('has what the agent asks as it goes on, beside what it said before', () => {
+    const asks = [{ id: 'db', text: 'Which database?', options: [], many: false, open: true, secret: false }]
+    const question = item({ _tag: 'AgentMessage', text: 'Which database?', asks })
+    const waits: ThreadState = { _tag: 'Running', asks: 1 }
+    const told = (state: ThreadState, ...items: ReadonlyArray<Item>) =>
+      activityOf({ ...chat, state }, { items: [asked(), said('Before.'), asked(), ...items], approvals: [] })
+    assert.deepInclude(told(waits, question, ran('ls')), { line: 'Do it', asking: [question] })
+    assert.deepInclude(told(waits, said('I look.'), question), { line: 'I look.', asking: [question] })
+    assert.deepInclude(told(running, question, asked(), ran('ls')), { line: 'ls', asking: [] })
+    assert.deepStrictEqual(told(waiting(1), question).asking, [])
+    assert.deepStrictEqual(told(idle, question).asking, [])
+  })
   it('is that the check failed, until something newer is said', () => {
     const check = (status: Item['status']) => item({ _tag: 'Check', command: 'pnpm test', output: 'no' }, status)
     const failed = [asked(), said('All good.'), check('failed')]
@@ -165,7 +177,16 @@ describe('the overview', () => {
   }
   const activity = (name: string, over: Partial<Activity>): [ThreadId, Activity] => [
     ThreadId.make(name),
-    { threadId: ThreadId.make(name), line: '', failed: false, startedAt: null, at: null, approvals: [], ...over },
+    {
+      threadId: ThreadId.make(name),
+      line: '',
+      failed: false,
+      startedAt: null,
+      at: null,
+      approvals: [],
+      asking: [],
+      ...over,
+    },
   ]
 
   it('has what needs the user first, and the longest wait at the top', () => {

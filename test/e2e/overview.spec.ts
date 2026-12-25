@@ -109,6 +109,35 @@ test('see which chats have queued messages that wait for you', async ({ hearthsi
   await expect(chat(hearthside, 'hold')).toContainText('Echo: Second')
 })
 
+test('answer there what an agent asks as it goes on', async ({ hearthside }) => {
+  const { page } = hearthside
+  const card = page.getByRole('form', { name: 'Questions' })
+  await hearthside.send('ask aside')
+  await expect(card).toBeVisible()
+  await show(hearthside)
+  const row = group(hearthside, 'Needs you').getByRole('listitem')
+  // Only the card says what it asks.
+  await expect(row.getByText('Which database?')).toHaveCount(1)
+  await card.getByRole('radio', { name: 'SQLite' }).focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(card.getByRole('radio', { name: 'Postgres' })).toBeChecked()
+  await card.getByRole('checkbox', { name: 'API' }).check()
+  await card.getByRole('button', { name: 'Answer', exact: true }).click()
+  await expect(card).toHaveCount(0)
+  await expect(group(hearthside, 'Needs you')).toBeHidden()
+  await expect(open(hearthside, 'ask aside')).toBeFocused()
+  await open(hearthside, 'ask aside').click()
+  await expect(hearthside.transcript()).toContainText('Echo: Which database?')
+
+  await hearthside.newThread()
+  await hearthside.send('ask aside')
+  await expect(card).toBeVisible()
+  await show(hearthside)
+  await card.getByRole('button', { name: 'Skip' }).click()
+  await expect(group(hearthside, 'Needs you')).toBeHidden()
+  await expect(group(hearthside, 'Unread')).toContainText('Echo: Decide that yourself.')
+})
+
 test('questions with the same id in two chats have their own answers', async ({ hearthside }) => {
   await hearthside.send('ask one')
   await expect(heading(hearthside, 'ask one')).toBeVisible()

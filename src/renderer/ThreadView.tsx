@@ -190,7 +190,30 @@ export const ApprovalView = (props: {
 
 /** The card of what the agent asks while it goes on. */
 const ASIDE = ApprovalId.make('aside')
-/** What the agent asks while it goes on, and its card. `send` is for the answer, as it gets that as a message. */
+/** What the agent asks while it goes on. `onSend` is for the answer, as it gets that as a message. */
+export const AsideCard = (props: {
+  readonly threadId: ThreadId
+  readonly asking: ReadonlyArray<Item>
+  readonly onSend: (message: Message) => Promise<boolean>
+}) => {
+  const { asking, threadId } = props
+  const questions = questionsIn(asking)
+  const answer = (answer: Answer) => {
+    const text = typeof answer === 'string' || isRefusal(answer) ? DECIDE_YOURSELF : answersAsText(questions, answer)
+    return props.onSend({ text, images: [], upTo: asking.at(-1)?.id ?? null })
+  }
+  return (
+    <QuestionCard
+      // Another one takes the place of what was answered.
+      key={asking[0]?.id}
+      threadId={threadId}
+      approval={{ _tag: 'Questions', id: ASIDE, questions }}
+      onAnswer={answer}
+    />
+  )
+}
+
+/** What the agent asks while it goes on, and its card. */
 export const useAside = (thread: Thread, transcript: Said | null, send: (message: Message) => Promise<boolean>) => {
   const asking = useMemo(() => {
     // A message would stop the agent then, and the request with it.
@@ -198,21 +221,7 @@ export const useAside = (thread: Thread, transcript: Said | null, send: (message
     return askingIn(transcript.items, thread)
     // The rest of the chat changes often, and would make another list.
   }, [transcript, thread.handed.join()])
-  const questions = questionsIn(asking)
-  const answer = (answer: Answer) => {
-    const text = typeof answer === 'string' || isRefusal(answer) ? DECIDE_YOURSELF : answersAsText(questions, answer)
-    return send({ text, images: [], upTo: asking.at(-1)?.id ?? null })
-  }
-  const card = asking.length > 0 && (
-    <QuestionCard
-      // Another one takes the place of what was answered.
-      key={asking[0]?.id}
-      threadId={thread.id}
-      approval={{ _tag: 'Questions', id: ASIDE, questions }}
-      onAnswer={answer}
-    />
-  )
-  return { asking, card }
+  return { asking, card: asking.length > 0 && <AsideCard threadId={thread.id} asking={asking} onSend={send} /> }
 }
 
 /** Whether a step has yet to do anything. Until then the card that asks for it says all there is. */
