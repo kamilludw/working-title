@@ -50,6 +50,10 @@ const commitOf = Atom.family((of: { readonly place: Place; readonly commit: Comm
   Backend.query('ReadCommit', of).pipe(Atom.setIdleTTL('1 minute')),
 )
 export const commitAtom = (place: Place, { commit, isStash }: ShownCommit) => commitOf({ place, commit, isStash })
+/** The chats that wrote a commit. */
+export const writersAtom = Atom.family((of: { readonly place: Place; readonly commit: Commit }) =>
+  Backend.query('FindWriters', of).pipe(Atom.setIdleTTL('1 minute')),
+)
 
 export const stashesAtom = Atom.family((place: Place) =>
   Backend.runtime.atom((get) => {

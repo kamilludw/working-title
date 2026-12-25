@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { diffLines } from '../src/renderer/diffLines.ts'
 import { finderFor, termFor } from '../src/renderer/finding.ts'
 import { filesMatching, mentionAt, mentionFile, putFiles } from '../src/renderer/mentions.ts'
 import { ownMessage, summaryOf, toRows } from '../src/renderer/rows.ts'
+import { diffLines } from '../src/shared/diffLines.ts'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
 
 const item = (id: string, content: ItemContent, status: ItemStatus = 'completed'): Item => ({

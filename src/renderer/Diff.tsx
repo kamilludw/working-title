@@ -1,7 +1,7 @@
 import { useAtomValue } from '@effect/atom-react'
+import { type DiffLine, diffLines } from '../shared/diffLines.ts'
 import type { FileChange } from '../shared/domain.ts'
 import type { Written } from '../shared/rpc/files.ts'
-import { type DiffLine, diffLines } from './diffLines.ts'
 import { FileLink, ShortPaths, WrittenLink } from './files/FileLink.tsx'
 import { placeAtom } from './ui.ts'
 

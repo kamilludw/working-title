@@ -1,11 +1,12 @@
-import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Cause, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { type ReactNode, useEffect, useRef } from 'react'
+import { type ReactNode, useContext, useEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
-import type { ChangedGroup, Repository } from '../shared/rpc/git.ts'
+import type { ChangedGroup, Commit, Repository } from '../shared/rpc/git.ts'
 import type { LoggedCommit, Ref, Stash } from '../shared/rpc/history.ts'
 import { age, dateOf } from './ages.ts'
+import { workspaceAtom } from './backend.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { messageOf } from './call.ts'
 import { useFileActions } from './files/useFileActions.ts'
@@ -19,8 +20,10 @@ import {
   stashesAtom,
   stashesOpenAtom,
   useShowCommit,
+  writersAtom,
 } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { openedAtom, revealAtom, targetAtom } from './ui.ts'
 import { useSlowAction } from './useGit.ts'
 import { nameOf } from './worktrees.ts'
 
@@ -223,6 +226,42 @@ export const Stashes = ({ place }: { readonly place: Place }) => {
   )
 }
 
+/** Leads to the chats that wrote a commit. Nothing when none is known. */
+const Writers = ({ place, commit }: { readonly place: Place; readonly commit: Commit }) => {
+  const registry = useContext(RegistryContext)
+  const workspace = useAtomValue(workspaceAtom)
+  const writers = Option.getOrNull(AsyncResult.value(useAtomValue(writersAtom({ place, commit }))))
+  const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
+  const chats = writers?.flatMap((target) => {
+    const thread = threads.find(({ id }) => id === target.threadId)
+    return thread ? [{ target, title: thread.title }] : []
+  })
+  if (!chats || chats.length === 0) return null
+  return (
+    <div className="flex items-baseline gap-2 text-xs text-muted">
+      <Icon name="chat" className="translate-y-0.5" />
+      <span className="sr-only">Written in</span>
+      <span className="min-w-0 flex-1">
+        {chats.map(({ target, title }) => (
+          <button
+            key={target.threadId}
+            type="button"
+            title={`Written in “${title}”`}
+            className="block max-w-full truncate hover:text-text"
+            onClick={() => {
+              registry.set(revealAtom, undefined)
+              registry.set(targetAtom, target)
+              registry.set(openedAtom, target.threadId)
+            }}
+          >
+            {title}
+          </button>
+        ))}
+      </span>
+    </div>
+  )
+}
+
 /** What a commit or stash says, and its files. */
 export const CommitView = ({
   place,
@@ -310,6 +349,7 @@ export const CommitView = ({
               <Refs refs={details.refs} />
               {details.unpushed && <Unpushed />}
             </div>
+            {!shown.isStash && <Writers place={place} commit={details.commit} />}
           </div>
           <div ref={files}>
             {details.groups.map((group) => {

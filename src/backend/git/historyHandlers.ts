@@ -1,4 +1,5 @@
 import { Effect, Stream } from 'effect'
+import type { SqlClient } from 'effect/sql'
 import type { Place } from '../../shared/domain.ts'
 import type { Commit } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
@@ -10,12 +11,13 @@ import { makeCommittedReader } from './committed.ts'
 import { fileIn } from './diff.ts'
 import { unhurried } from './handlers.ts'
 import { listCommits, listStashes, readCommit } from './history.ts'
+import { findWriters } from './writers.ts'
 
 /** What answers `HistoryRpc`. */
 export const historyHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const watch = yield* Watch
-  const services = yield* Effect.context<Exec>()
+  const services = yield* Effect.context<Exec | SqlClient.SqlClient>()
   const find = Effect.fnUntraced(function* (place: Place) {
     const folder = yield* threads.folderOf(place)
     return { folder, root: yield* requireRoot(folder) }
@@ -46,6 +48,10 @@ export const historyHandlers = Effect.gen(function* () {
       readonly isStash: boolean
     }) =>
       Effect.flatMap(find(place), ({ root }) => readCommit(root, commit, isStash)).pipe(
+        Effect.provideContext(services),
+      ),
+    FindWriters: ({ commit, place }: { readonly place: Place; readonly commit: Commit }) =>
+      Effect.flatMap(find(place), ({ root }) => findWriters(place.projectId, root, commit)).pipe(
         Effect.provideContext(services),
       ),
     WatchStashes: ({ place }: { readonly place: Place }) =>

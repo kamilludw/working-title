@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { Place } from '../domain.ts'
+import { ItemId, Place, ThreadId } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
 import { FileVersion } from './files.ts'
 import { ChangedGroup, Commit } from './git.ts'
@@ -40,6 +40,10 @@ export const CommitDetails = Schema.Struct({
 })
 export type CommitDetails = typeof CommitDetails.Type
 
+/** A chat that wrote what is in a commit, and where in it. */
+export const Writer = Schema.Struct({ threadId: ThreadId, itemId: ItemId })
+export type Writer = typeof Writer.Type
+
 export const Stash = Schema.Struct({
   commit: Commit,
   /** Null when the user didn't give it one. */
@@ -72,6 +76,12 @@ export const HistoryRpc = RpcGroup.make(
   Rpc.make('ReadCommit', {
     payload: { place: Place, commit: Commit, isStash: Schema.Boolean },
     success: CommitDetails,
+    error: Rejected,
+  }),
+  /** The chats of the project that wrote a commit, at most three, as far as their changes tell. */
+  Rpc.make('FindWriters', {
+    payload: { place: Place, commit: Commit },
+    success: Schema.Array(Writer),
     error: Rejected,
   }),
   /** The newest first, now and whenever they change. All worktrees of a repo share them. */
