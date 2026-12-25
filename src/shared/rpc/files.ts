@@ -68,7 +68,7 @@ export type FileNow = typeof FileNow.Type
 export const SaveResult = Schema.Union([
   Schema.TaggedStruct('Saved', { version: FileVersion, writeNumber: WriteNumber }),
   /** Nothing was written: somebody else changed the file first. */
-  Schema.TaggedStruct('Changed', { now: FileContent }),
+  Schema.TaggedStruct('Changed', { now: FileNow }),
 ])
 export type SaveResult = typeof SaveResult.Type
 

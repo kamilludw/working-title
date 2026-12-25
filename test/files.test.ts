@@ -18,7 +18,7 @@ import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Effect, flow, Layer, Result, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
-import { create, filesHandlers, move, readContent, saveText } from '../src/backend/files/files.ts'
+import { create, filesHandlers, move, readContent, readNow, saveText } from '../src/backend/files/files.ts'
 import { listFiles, listFolder } from '../src/backend/files/list.ts'
 import { isInside, toChange, toRead } from '../src/backend/files/paths.ts'
 import { parseMatch, search } from '../src/backend/files/search.ts'
@@ -161,15 +161,17 @@ describe('text files', () => {
     write('a.txt', 'one')
     const { version } = await textOf('a.txt')
     write('a.txt', 'agent')
+    const before = await readNow(root, 'a.txt')
     const result = await saveText(root, 'a.txt', 'mine', version)
-    assert.deepStrictEqual(result, { _tag: 'Changed', now: await textOf('a.txt') })
+    // Told anew, so that a file which is put back after the answer isn't taken for one that was the same all along.
+    const now = await readNow(root, 'a.txt')
+    assert.deepStrictEqual(result, { _tag: 'Changed', now })
+    assert.isAbove(now.writeNumber, before.writeNumber)
     assert.strictEqual(read('a.txt'), 'agent')
 
     rmSync(join(root, 'a.txt'))
-    assert.deepStrictEqual(await saveText(root, 'a.txt', 'mine', version), {
-      _tag: 'Changed',
-      now: { _tag: 'Missing' },
-    })
+    const gone = await saveText(root, 'a.txt', 'mine', version)
+    assert.deepStrictEqual(gone, { _tag: 'Changed', now: await readNow(root, 'a.txt') })
     assert.isFalse(existsSync(join(root, 'a.txt')))
     assert.strictEqual((await saveText(root, 'a.txt', 'mine', null))._tag, 'Saved')
     assert.strictEqual((await saveText(root, 'a.txt', 'again', null))._tag, 'Changed')

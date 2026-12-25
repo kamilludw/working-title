@@ -114,7 +114,11 @@ export const saveText = async (
   style: FileStyle = NO_STYLE,
 ): Promise<SaveResult> => {
   const file = await toWrite(root, path)
-  const changed = async (): Promise<SaveResult> => ({ _tag: 'Changed', now: await readContent(root, path) })
+  const changed = async (): Promise<SaveResult> => {
+    // This tells the window something too. Whoever watches has to tell what comes after it, also what it told before.
+    noteWrite(root, path)
+    return { _tag: 'Changed', now: await readNow(root, path) }
+  }
   if (version === null) {
     const bytes = encode(text, Buffer.alloc(0), style)
     await mkdir(dirname(file), { recursive: true })

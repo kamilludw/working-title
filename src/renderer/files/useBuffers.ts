@@ -45,16 +45,6 @@ export const useBuffers = (place: Place) => {
       else registry.set(bufferAtom(file), buffer.update(spec).state)
     }
 
-    const take = (path: string, content: FileContent) => {
-      const file = fileOf(path)
-      const buffer = registry.get(bufferAtom(file))
-      const disk = diskOf(content)
-      if (!buffer) {
-        if (disk.text !== null) registry.set(bufferAtom(file), bufferOf(nameOf(path), disk))
-      } else if (disk.text === null && !isUnsaved(buffer)) registry.set(bufferAtom(file), null)
-      else change(file, (buffer) => meet(buffer, disk))
-    }
-
     /** Takes in what the disk has. */
     const read = (path: string, now: FileNow) => {
       const file = fileOf(path)
@@ -62,7 +52,12 @@ export const useBuffers = (place: Place) => {
       if (now.writeNumber < (writeNumbers.get(file) ?? 0)) return
       if (saving.has(file)) return void saving.set(file, now)
       writeNumbers.set(file, now.writeNumber)
-      take(path, now.content)
+      const buffer = registry.get(bufferAtom(file))
+      const disk = diskOf(now.content)
+      if (!buffer) {
+        if (disk.text !== null) registry.set(bufferAtom(file), bufferOf(nameOf(path), disk))
+      } else if (disk.text === null && !isUnsaved(buffer)) registry.set(bufferAtom(file), null)
+      else change(file, (buffer) => meet(buffer, disk))
     }
 
     /** Whether the text as it is now got to the disk. */
@@ -72,7 +67,7 @@ export const useBuffers = (place: Place) => {
       if (saving.has(file)) return false
       if (!buffer || !isUnsaved(buffer)) return true
       saving.set(file, null)
-      const refused: Array<FileContent> = []
+      const refused: Array<FileNow> = []
       const { style, version } = baseOf(buffer)
       const sent = await call((client) =>
         client('SaveFile', { place, path, text: buffer.doc.toString(), version, style }).pipe(
@@ -88,11 +83,10 @@ export const useBuffers = (place: Place) => {
       )
       const meanwhile = saving.get(file) ?? null
       saving.delete(file)
-      // What refused it was read last.
-      for (const content of refused) take(path, content)
-      if (meanwhile && refused.length === 0) read(path, meanwhile)
+      // What was seen meanwhile comes last: if it is the older one, its number tells.
+      for (const now of [...refused, meanwhile]) if (now) read(path, now)
       const left = registry.get(bufferAtom(file))
-      if (refused.some(({ _tag }) => _tag !== 'Text' && _tag !== 'Missing'))
+      if (refused.some(({ content }) => content._tag !== 'Text' && content._tag !== 'Missing'))
         setError(`${path} is no longer a text file, so it was not saved.`)
       // For another text, the file itself asks what to do, unless both could be merged.
       else if (refused.length > 0 && left && isUnsaved(left) && !baseOf(left).theirs)

@@ -312,8 +312,11 @@ afterAll(() => {
   vi.unstubAllGlobals()
 })
 
-/** `SEEDS=2000 FROM=1` tries that many others. */
-const seeds = Array.from({ length: Number(process.env.SEEDS ?? 30) }, (_, at) => Number(process.env.FROM ?? 1) + at)
+/** The last two once found what the others don't. `SEEDS=2000 FROM=1` tries that many others. */
+const { FROM = 1, SEEDS } = process.env
+const seeds = SEEDS
+  ? Array.from({ length: Number(SEEDS) }, (_, at) => Number(FROM) + at)
+  : [...Array.from({ length: 30 }, (_, at) => at + 1), 21_109, 24_695]
 it.each([
   ['add', CALM],
   ['do anything', WILD],

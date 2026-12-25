@@ -82,7 +82,7 @@ const useConflictEditor = (place: Place, prefix: string, path: string, disk: OnD
         Effect.tap((result) =>
           Effect.sync(() => {
             if (result._tag === 'Saved') change((state) => saved(state, now, result.version))
-            else if (result.now._tag === 'Text') readMeanwhile.current = result.now
+            else if (result.now.content._tag === 'Text') readMeanwhile.current = result.now.content
           }),
         ),
       ),
