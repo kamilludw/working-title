@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util'
-import { Context, Effect, Queue, Stream } from 'effect'
+import { Context, Effect, Queue, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { Exec, type ExecOptions } from '../Exec.ts'
 import { isFromFork } from '../worktrees/head.ts'
@@ -36,9 +36,18 @@ export const tryGit = Effect.fnUntraced(function* (args: ReadonlyArray<string>, 
   })
 })
 
+/** What git says of a file that became shorter while it read it, as it does for a moment whenever one is written. */
+const MOVING = /^error: short read while indexing /m
 /** Runs git and returns its output. Fails with what git says about it. */
 export const git = Effect.fnUntraced(function* (args: ReadonlyArray<string>, options: ExecOptions) {
-  const { code, stderr, stdout } = yield* tryGit(args, options)
+  // It gave up before it did anything, so nothing is done twice.
+  const { code, stderr, stdout } = yield* tryGit(args, options).pipe(
+    Effect.repeat({
+      while: (it) => it.code !== 0 && MOVING.test(it.stderr),
+      schedule: Schedule.spaced('50 millis'),
+      times: 5,
+    }),
+  )
   if (code === 0) return stdout
   return yield* new Rejected({ message: stderr.trim().replace(/^(fatal|error): /, '') || `git ${args[0]} failed.` })
 })

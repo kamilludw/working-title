@@ -21,6 +21,7 @@ import { runAction } from '../src/backend/git/actions.ts'
 import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
 import { saveCheckpoint } from '../src/backend/git/checkpoints.ts'
 import { fileIn, makeDiffReader, makeVersionsReader } from '../src/backend/git/diff.ts'
+import { git } from '../src/backend/git/git.ts'
 import { askedIn } from '../src/backend/git/handlers.ts'
 import { slowGitHandlers } from '../src/backend/git/slowHandlers.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -95,6 +96,22 @@ const short = ({ from, lines, path, status }: ChangedFile) =>
   `${status} ${from === null ? '' : `${from} → `}${path}${lines ? ` +${lines.added} -${lines.removed}` : ''}`
 const listed = ({ groups }: Repository) =>
   Object.fromEntries(groups.map(({ comparison, files }) => [comparison._tag, files.map(short)]))
+
+describe('git', () => {
+  it.live('is asked again when a file was written while it read it, but not for ever', () =>
+    Effect.gen(function* () {
+      const said =
+        'error: short read while indexing a.ts\nerror: a.ts: failed to insert into database\nfatal: cannot hash a.ts'
+      const after = (failures: number) => {
+        let asked = 0
+        const run = () => Effect.sync(() => ({ code: asked++ < failures ? 128 : 0, stdout: 'M a.ts', stderr: said }))
+        return git(['diff'], { cwd: tmpdir() }).pipe(Effect.provideService(Exec, { run }))
+      }
+      assert.strictEqual(yield* after(2), 'M a.ts')
+      assert.include((yield* Effect.flip(after(100))).message, 'short read')
+    }),
+  )
+})
 
 describe('the last turn', () => {
   it.effect('goes on while the app has the agent mend what came of it', () =>
