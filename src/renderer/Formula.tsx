@@ -31,9 +31,8 @@ export const Formula = ({ code }: { readonly code: string }) => {
   const [katex, setKatex] = useState(() => loaded)
   const [failed, setFailed] = useState<string | null>(null)
   useEffect(() => {
-    if (loaded) return
     let wanted = true
-    // Large, and most chats have no formula.
+    // Large, and most chats have no formula. Also when `loaded` is set, as that can be since this one was drawn.
     import('katex').then(
       ({ default: katex }) => {
         loaded = katex
