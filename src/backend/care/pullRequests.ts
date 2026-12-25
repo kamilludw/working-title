@@ -37,6 +37,8 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
 
   const isFree = Effect.fnUntraced(function* (id: ThreadId) {
     const { archived, queue, state } = yield* threads.findThread(id)
+    // Nobody hears of its checks until it is brought back.
+    if (archived) yield* awaiting.letGo(id)
     // Queued messages wait for the user, and would go with the next one.
     const isIdle = !isActive(state) && !archived && queue.length === 0 && !checks.isChecking(id)
     return isIdle && (yield* isSteady)

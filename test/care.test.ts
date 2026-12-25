@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from 'effect'
+import { Clock, Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import * as Announcements from '../src/backend/Announcements.ts'
@@ -1711,6 +1711,13 @@ describe('a chat that looks after its pull request', () => {
         yield* care.LookAfter({ threadId: id, pullRequest: null })
         yield* becomes(false)
         yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* inTime(isUnderway)
+        // Nobody looks at the checks of a chat that is archived.
+        const archivedAt = yield* Clock.currentTimeMillis
+        yield* threads.archive(id, true)
+        yield* inTime(Effect.map(isUnderway, (is) => !is))
+        assert.isBelow((yield* Clock.currentTimeMillis) - archivedAt, 3_600_000)
+        yield* threads.archive(id, false)
         yield* inTime(isUnderway)
         yield* quit
       }),
