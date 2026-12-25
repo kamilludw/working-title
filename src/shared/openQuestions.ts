@@ -3,6 +3,17 @@ import type { Answers, Item, Message, Question, Thread } from './domain.ts'
 type Waiting = Pick<Thread, 'handed' | 'queue'>
 
 /**
+ * For a message that the user writes now, with all of the chat in front of them. The end of a reply can bring a question,
+ * so one that is still being written isn't seen yet.
+ */
+export const seenIn = (items: ReadonlyArray<Item>) => ({
+  upTo:
+    items.findLast(
+      ({ content, status }) => content._tag !== 'AgentMessage' || content.asks !== undefined || status !== 'running',
+    )?.id ?? null,
+})
+
+/**
  * The messages of the agent with a question that the user hasn't answered: with a message in the chat, or with one that
  * the agent has but didn't read yet. What the app sends by itself is no answer.
  */

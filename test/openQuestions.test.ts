@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 import { type Item, type ItemContent, ItemId, QueuedId } from '../src/shared/domain.ts'
-import { askingIn } from '../src/shared/openQuestions.ts'
+import { askingIn, seenIn } from '../src/shared/openQuestions.ts'
 
 const item = (content: ItemContent, index: number): Item => ({
   id: ItemId.make(`${index}`),
@@ -36,5 +36,17 @@ describe('a question that the agent goes on without', () => {
       assert.deepStrictEqual(open(null, isRead), ['0', '2'])
     }
     assert.deepStrictEqual(open(ItemId.make('2'), false, false), ['0', '2'], 'it waits for the end of the turn')
+  })
+
+  it('isn’t seen while the message that will have it is still being written', () => {
+    const [first, second] = [
+      { _tag: 'AgentMessage', text: 'One?', asks: [asks] },
+      { _tag: 'AgentMessage', text: 'Two' },
+    ] as const
+    const [asked, writing] = [item(first, 0), { ...item(second, 1), status: 'running' as const }]
+    assert.deepStrictEqual(seenIn([asked, writing]), { upTo: asked.id })
+    assert.deepStrictEqual(seenIn([asked, { ...writing, content: first }]), { upTo: writing.id })
+    assert.deepStrictEqual(seenIn([asked, { ...writing, status: 'completed' }]), { upTo: writing.id })
+    assert.deepStrictEqual(seenIn([writing]), { upTo: null })
   })
 })

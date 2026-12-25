@@ -23,7 +23,7 @@ import {
 } from '../shared/domain.ts'
 import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { progressOf } from '../shared/obstacleText.ts'
-import { answersAsText, askingIn, DECIDE_YOURSELF, questionsIn } from '../shared/openQuestions.ts'
+import { answersAsText, askingIn, DECIDE_YOURSELF, questionsIn, seenIn } from '../shared/openQuestions.ts'
 import { itemsAfter, type Transcript as Said, toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
@@ -316,7 +316,7 @@ export const ThreadView = ({
     markSent()
     if (!(await saving.current)) return false
     controls.current?.follow()
-    const seen = transcript && { upTo: transcript.items.at(-1)?.id ?? null }
+    const seen = transcript && seenIn(transcript.items)
     return call((client) =>
       client('SendTurn', { threadId, message: { ...seen, ...message }, when: now ? 'now' : 'afterTurn' }),
     )

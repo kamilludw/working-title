@@ -70,7 +70,7 @@ import {
 } from '../shared/domain.ts'
 import { SET_BY_AGENT } from '../shared/followUp.ts'
 import { continuesAt, GO_ON, limitReached, obstacleIn, stateAtStart, unsentIn } from '../shared/limits.ts'
-import { askingIn } from '../shared/openQuestions.ts'
+import { askingIn, seenIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
@@ -111,8 +111,6 @@ const MOST_HANDED_OVER = 5
 /** So many images of tools are kept for each chat. Agents that look at pages make many. */
 const MOST_SEEN = 20
 const imagesSeen = ({ content }: Item) => (content._tag === 'Tool' && content.images) || []
-/** For a message of the user's that is written now, with the whole chat in front of them. */
-const seenAll = ({ items }: Transcript.Transcript) => ({ upTo: items.at(-1)?.id ?? null })
 const isEmpty = ({ images, text }: Message) => text.trim() === '' && images.length === 0
 const isFolder = (path: string) =>
   Effect.promise(() =>
@@ -1717,7 +1715,7 @@ export class Threads extends Context.Service<
           !thread.stopped &&
           !thread.row.planning &&
           thread.steering === thread.handed.size
-        const queued = { id: QueuedId.make(randomUUID()), ...seenAll(thread.transcript), ...message }
+        const queued = { id: QueuedId.make(randomUUID()), ...seenIn(thread.transcript.items), ...message }
         yield* update(thread, { queue: thread.row.queue.toSpliced(at, 0, queued) }, choose)
         if (when === 'afterTurn' || making) return
         // The turn ended meanwhile, and the next began with it.
@@ -2332,7 +2330,7 @@ export class Threads extends Context.Service<
           const next = {
             id: QueuedId.make(randomUUID()),
             ...GO_ON,
-            ...seenAll(thread.transcript),
+            ...seenIn(thread.transcript.items),
             at,
             ...(by && { by }),
           }

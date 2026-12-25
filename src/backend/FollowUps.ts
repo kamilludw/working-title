@@ -15,6 +15,7 @@ import { SqlClient } from 'effect/sql'
 import { ItemId, isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp, SET_BY_AGENT } from '../shared/followUp.ts'
 import { LATE } from '../shared/limits.ts'
+import { seenIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { makeSteady, missedText } from './steady.ts'
 import { Threads } from './Threads.ts'
@@ -157,7 +158,7 @@ export class FollowUps extends Context.Service<
             return yield* new Rejected({
               message: 'This chat has no worktree. Send a first message, or choose a worktree.',
             })
-          const upTo = (yield* threads.peek(wanted.threadId))?.items.at(-1)?.id ?? null
+          const { upTo } = seenIn((yield* threads.peek(wanted.threadId))?.items ?? [])
           const followUp = { ...wanted, at: kept ?? wanted.at, byAgent: Number(byAgent), upTo }
           yield* sql`INSERT INTO follow_ups ${sql.insert(followUp)}
             ON CONFLICT (threadId) DO UPDATE SET ${sql.update(followUp, ['threadId'])}`.pipe(Effect.orDie)
