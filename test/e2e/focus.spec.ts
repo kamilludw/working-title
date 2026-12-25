@@ -295,3 +295,22 @@ test('⌘, and ⌘B leave Settings as they are', async ({ hearthside }) => {
   await page.keyboard.press('Meta+b')
   await expect(page.getByRole('navigation', { name: 'Chats' })).toBeHidden()
 })
+
+test('what is typed after a dialog closes goes on where it was', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  await message.click()
+  await page.keyboard.type('a')
+  for (const [shortcut, next] of [
+    ['Meta+k', 'b'],
+    ['Meta+p', 'c'],
+  ] as const) {
+    await page.keyboard.press(shortcut)
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toBeHidden()
+    await expect(message).toBeFocused()
+    await page.keyboard.type(next)
+  }
+  await expect(message).toHaveValue('abc')
+})

@@ -10,6 +10,8 @@ export const useModal = (onClose: () => void) => {
   /** Whether it was still open. The focus is back where it was afterwards. */
   const close = () => {
     if (!ref.current) return false
+    // Else the caret stays in the dialog when it goes, and what is typed next into the field with the focus is lost.
+    getSelection()?.removeAllRanges()
     ref.current.close()
     onClose()
     return true
