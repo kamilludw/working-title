@@ -68,6 +68,7 @@ import {
   wideAtom,
 } from './ui.ts'
 import { useLooking } from './useLooking.ts'
+import { openDialogAtom } from './useModal.ts'
 import { Welcome } from './Welcome.tsx'
 import { makingsAtom } from './worktrees.ts'
 
@@ -111,21 +112,12 @@ export const App = () => {
   const openSettings = () => setSettings((section) => section ?? 'codex')
   useEffect(() => window.bridge.onOpenSettings(openSettings), [])
 
-  /** One at a time. */
-  const showPalette = (which: 'commands' | 'search' | 'tickets' | 'shortcuts') => {
-    setPalette(which === 'commands')
-    setSearching(which === 'search')
-    setTicketing(which === 'tickets')
-    setHelping(which === 'shortcuts')
-  }
+  const closeDialog = () => registry.get(openDialogAtom)?.close()
   /** Null for the overview. */
   const show = (stop: Stop) => {
-    // Whatever would cover it.
+    // Whatever would cover it. A dialog goes by itself, unless this is open already.
+    closeDialog()
     setSettings(null)
-    setPalette(false)
-    setSearching(false)
-    setTicketing(false)
-    setHelping(false)
     reveal(undefined)
     setAnswering(null)
     setOpened(stop)
@@ -202,6 +194,8 @@ export const App = () => {
       setTimeout(focusMessage)
       return
     }
+    // Nothing beside it could be typed in.
+    closeDialog()
     const typing = catchTyping('Message for the new chat')
     const isCreated = await call((client) =>
       (projectId === null ? client('CreateScratchChat', undefined) : client('CreateThread', { projectId })).pipe(
@@ -218,6 +212,8 @@ export const App = () => {
 
   const openedProject = useAtomValue(openedProjectAtom)
   const showOverview = () => {
+    // First, as it gives the focus back.
+    closeDialog()
     // The page takes the focus when nothing has it.
     if (settings !== null || openedProject) (document.activeElement as HTMLElement | null)?.blur()
     show(null)
@@ -253,7 +249,7 @@ export const App = () => {
   useLostRows()
   const shortcuts = useShortcuts()
   useAppCommands([
-    { id: 'palette', run: () => showPalette('commands') },
+    { id: 'palette', run: () => setPalette(true) },
     // Settings has one of its own.
     ...(isSettings
       ? []
@@ -273,10 +269,10 @@ export const App = () => {
     { id: 'settings', run: openSettings },
     ...(known ? [{ id: 'new-thread' as const, run: () => void createThread(newChatIn) }] : []),
     { id: 'new-scratch', run: () => void createThread(null) },
-    ...(anyProject ? [{ id: 'tickets' as const, run: () => showPalette('tickets') }] : []),
+    ...(anyProject ? [{ id: 'tickets' as const, run: () => setTicketing(true) }] : []),
     { id: 'add-project', run: () => void addProject() },
-    { id: 'shortcuts', run: () => showPalette('shortcuts') },
-    { id: 'search-chats', run: () => showPalette('search') },
+    { id: 'shortcuts', run: () => setHelping(true) },
+    { id: 'search-chats', run: () => setSearching(true) },
     {
       id: 'next-needing',
       run: () => {

@@ -2,7 +2,7 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { useEffect, useRef } from 'react'
 import type { ThreadId } from '../shared/domain.ts'
 import { callAtom } from './backend.ts'
-import { modalsAtom } from './useModal.ts'
+import { openDialogAtom } from './useModal.ts'
 
 /**
  * Tells the backend which chats the user has in front of them, so that it knows what they missed. `place` is what they
@@ -10,7 +10,7 @@ import { modalsAtom } from './useModal.ts'
  * top is on screen.
  */
 export const useLooking = (place: string, shown: ThreadId | null, beside: ThreadId | null, overview: boolean) => {
-  const isCovered = useAtomValue(modalsAtom) > 0
+  const isCovered = useAtomValue(openDialogAtom) !== null
   const before = useRef(place)
   // Not `useCall`: this must not touch the error that the user may be reading.
   const run = useAtomSet(callAtom, { mode: 'promiseExit' })
