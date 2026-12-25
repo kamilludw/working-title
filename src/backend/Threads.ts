@@ -466,7 +466,7 @@ export class Threads extends Context.Service<
       const marked: ReadonlyArray<readonly [ThreadId, number]> = settingOf(SET_UNREAD)
       for (const [id, unread] of marked) setByUser.set(id, unread)
       /**
-       * A turn of these was stopped, or a message that went by itself came after one that got no further. The user has
+       * The last turn of these was stopped or failed, or a message that went by itself came after such a one. The user has
        * sent nothing since, so nobody else goes on with it.
        */
       const halted = new Set<ThreadId>(settingOf(HALTED))
@@ -742,6 +742,7 @@ export class Threads extends Context.Service<
         if (isMissed(thread)) thread.row = { ...thread.row, unread: Date.now() }
         const { queue, unread } = thread.row
         yield* patchThread(id, { queue, handed: [], unread, state: { _tag: 'Failed', reason } })
+        yield* setHalted(id, true)
         yield* Effect.ignoreCause(noteWorking)
         return reason
       })
@@ -779,7 +780,7 @@ export class Threads extends Context.Service<
         // What it didn't read, it never gets.
         thread.handed.clear()
         yield* tellHanded(thread)
-        if (stopped) yield* setHalted(id, true)
+        if (stopped || failure !== null) yield* setHalted(id, true)
         thread.endedAt = yield* Clock.currentTimeMillis
         const [next] = thread.row.queue
         if (next && (steering > 0 || (failure === null && !stopped && !thread.held))) {
