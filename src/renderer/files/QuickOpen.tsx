@@ -86,6 +86,7 @@ const FileFinder = (props: {
       initial={props.initial}
       choicesFor={symbols ? () => symbols.choices : choicesFor}
       note={symbols ? symbols.note : note}
+      stale={symbols?.stale ?? false}
       onQuery={setQuery}
       onClose={props.onClose}
     />
@@ -167,6 +168,7 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
   }
   useAppCommands([
     { id: 'open-file', run: () => setQuick('') },
+    { id: 'project-symbols', run: () => setQuick('#') },
     { id: 'search-files', run: () => searchFiles(false) },
     { id: 'replace-in-files', run: () => searchFiles(true) },
     { id: 'code-back', run: () => go(place, 'back') },

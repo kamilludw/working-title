@@ -1,7 +1,10 @@
-import { RegistryContext, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { Exit } from 'effect'
 import { useContext, useEffect, useState } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { CodeSymbol } from '../../shared/rpc/language.ts'
+import { Backend } from '../backend.ts'
+import { messageOf } from '../call.ts'
 import { headingsIn, isMarkdown } from '../files/headings.ts'
 import { bufferAtom, comparedAtom, folderAtom, goToAtom, inHalf, previewAtom, tabsAtom } from '../files/state.ts'
 import { sideOf } from '../files/tabs.ts'
@@ -9,8 +12,13 @@ import { best } from '../fuzzy.ts'
 import { Icon } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
 import type { Choice } from '../Palette.tsx'
-import { openDocuments } from './documents.ts'
+import { type LanguageDocument, openDocuments } from './documents.ts'
 import { FROM_FORK } from './state.ts'
+
+/** A newer search ends the one before it. */
+const searchSymbolsAtom = Backend.runtime.fn((asked: { readonly place: Place; readonly query: string }) =>
+  Backend.use((client) => client('SearchSymbols', asked)),
+)
 
 /** By the level of a heading. */
 const INDENTS = ['', '', 'ml-4', 'ml-8', 'ml-12', 'ml-16', 'ml-20']
@@ -21,9 +29,12 @@ export const useSymbols = (place: Place, query: string) => {
   const registry = useContext(RegistryContext)
   const tabs = useAtomValue(tabsAtom(folder))
   const { shown } = tabs
+  const search = useAtomSet(searchSymbolsAtom, { mode: 'promiseExit' })
   const scope = query.startsWith('@') ? 'file' : query.startsWith('#') ? 'project' : null
   const [answered, setFound] = useState<{
     readonly scope: typeof scope
+    /** What it is the answer to. */
+    readonly asked: string
     readonly symbols: ReadonlyArray<CodeSymbol & { readonly level?: number }>
     readonly note: string | null
   }>()
@@ -42,37 +53,54 @@ export const useSymbols = (place: Place, query: string) => {
           level,
           location: { path: shown, position: { line: line - 1, character: 0 } },
         }))
-        if (wanted) setFound({ scope, symbols, note: symbols.length === 0 ? 'No headings.' : null })
+        if (wanted) setFound({ scope, asked, symbols, note: symbols.length === 0 ? 'No headings.' : null })
       })
       return () => {
         wanted = false
       }
     }
+    const say = (note: string | null, symbols: ReadonlyArray<CodeSymbol> = []) =>
+      setFound({ scope, asked, symbols, note })
     const known = openDocuments.get(`${folder}/${shown}`)
-    if (known?.state()?.servers === null) return setFound({ scope, symbols: [], note: FROM_FORK })
-    if (!known?.state()?.servers?.length)
-      return setFound({ scope, symbols: [], note: 'Open a file with a language server first.' })
-    if (scope === 'project' && asked === '') return setFound({ scope, symbols: [], note: 'Type a name.' })
+    if (known?.state()?.servers === null) return say(FROM_FORK)
+    const isServed = Boolean(known?.state()?.servers?.length)
+    if (scope === 'file' && !isServed) return say('Open a file with a language server first.')
+    if (scope === 'project' && asked === '') return say('Type a name.')
+    // Half the project has any one letter.
+    if (!isServed && asked.length < 2) return say('Type at least two letters.')
     let wanted = true
-    const timer = setTimeout(async () => {
-      const answer = await known.ask((client, open) =>
+    const askOpenFile = async (document: LanguageDocument) => {
+      const answer = await document.ask((client, open) =>
         scope === 'file' ? client('ListSymbols', open) : client('FindSymbols', { ...open, query: asked }),
       )
       if (!wanted) return
-      if (answer._tag === 'Failed') setFound({ scope, symbols: [], note: answer.why })
-      else setFound({ scope, symbols: answer.value, note: null })
-    }, 100)
+      if (answer._tag === 'Failed') say(answer.why)
+      else say(null, answer.value)
+    }
+    const askProject = async () => {
+      const exit = await search({ place, query: asked })
+      if (!wanted) return
+      if (Exit.isFailure(exit)) return say(messageOf(exit.cause))
+      if (exit.value === null) return say(FROM_FORK)
+      const { complete, server, symbols } = exit.value
+      if (symbols.length === 0 && server !== null) return say(`${server} found nothing.`)
+      say(complete ? null : 'There may be more.', symbols)
+    }
+    const timer = setTimeout(() => void (known && isServed ? askOpenFile(known) : askProject()), 100)
     return () => {
       wanted = false
       clearTimeout(timer)
     }
-  }, [scope, asked, folder, shown, registry])
+  }, [scope, asked, place, folder, shown, registry, search])
 
   if (scope === null) return null
   const found = answered?.scope === scope ? answered : null
   const symbols = scope === 'file' ? best(found?.symbols ?? [], name, ({ name }) => name, 200) : (found?.symbols ?? [])
+  const isStale = found?.asked !== asked
   return {
-    note: found ? found.note : 'Looking for symbols…',
+    // What was found before stays until there is an answer, or the list would flash with every letter.
+    note: isStale && symbols.length === 0 ? 'Looking for symbols…' : (found?.note ?? null),
+    stale: isStale,
     choices: symbols.map(
       ({ container, kind, level = 1, location: { path, position }, name }, index): Choice => ({
         id: `${index}`,

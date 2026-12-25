@@ -120,7 +120,8 @@ const where = { ...at, position: Position }
 
 /**
  * What language servers know about the files of a place. They are the project's or the user's own; none is ever
- * installed. All but the first need the file to be open, and answer for the text that was sent last.
+ * installed. Those with a `path` need the file to be open, but for the first and `EditsForMove`, and answer for the text
+ * that was sent last.
  */
 export const LanguageRpc = RpcGroup.make(
   /** The file is open for as long as somebody listens. This starts its servers. Ends when none is known for it. */
@@ -160,6 +161,21 @@ export const LanguageRpc = RpcGroup.make(
   Rpc.make('FindSymbols', {
     payload: { ...at, query: Schema.String },
     success: Schema.Array(CodeSymbol),
+    error: Rejected,
+  }),
+  /** The same without an open file: from the servers of the files that have `query` in them. */
+  Rpc.make('SearchSymbols', {
+    payload: { place: Place, query: Schema.String },
+    /** Null: none may run, as a stranger's code is checked out. */
+    success: Schema.NullOr(
+      Schema.Struct({
+        symbols: Schema.Array(CodeSymbol),
+        /** Who was asked. Null when no file has it. */
+        server: Schema.NullOr(Schema.String),
+        /** Whether none can be missing. */
+        complete: Schema.Boolean,
+      }),
+    ),
     error: Rejected,
   }),
   Rpc.make('RenameSymbol', {

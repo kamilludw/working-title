@@ -4,6 +4,7 @@ import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Position } from '../../shared/rpc/language.ts'
 import { tryGit } from '../git/git.ts'
+import { CODE } from './known.ts'
 
 /** Many more would take a server minutes, and gigabytes. */
 const MAX_FILES = 300
@@ -76,6 +77,14 @@ export const hasPackages = Effect.fnUntraced(function* (cwd: string) {
 
 export const filesNaming = (root: string, names: ReadonlyArray<string>) =>
   filesWith(root, ['-w', '-F', ...names.flatMap((name) => ['-e', name])], SCRIPTS)
+
+/** The files of code that have `part` anywhere, in small or capital letters. */
+export const filesWithPart = (root: string, part: string) =>
+  filesWith(
+    root,
+    ['-i', '-F', '-e', part],
+    CODE.map((extension) => `:(icase)*${extension}`),
+  )
 
 /** Those that may import the file or folder at `path`. */
 export const filesImporting = (root: string, path: string) => {

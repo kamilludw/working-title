@@ -68,7 +68,6 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
     { id: 'previous-problem', run: actions.previous },
     // Elsewhere these keys add a project.
     { id: 'file-symbols', ...inEditor, run: () => setQuickOpen('@') },
-    { id: 'project-symbols', run: () => setQuickOpen('#') },
     {
       id: 'format-on-save',
       title: formats ? 'No longer format on save' : 'Format on save',

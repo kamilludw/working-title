@@ -25,13 +25,14 @@ import { Threads } from '../Threads.ts'
 import { headStamp } from '../worktrees/head.ts'
 import { isStrange } from '../worktrees/repo.ts'
 import { bestOf } from './completions.ts'
-import { type FoundServer, findServers, languageOf } from './known.ts'
+import { type FoundServer, familyOf, findServers, languageOf } from './known.ts'
 import { prettied } from './prettier.ts'
 import * as protocol from './protocol.ts'
 import { type FileEvent, type LanguageServer, startServer } from './server.ts'
 import {
   filesImporting,
   filesNaming,
+  filesWithPart,
   goFilesNaming,
   hasPackages,
   isExportedAs,
@@ -47,6 +48,11 @@ const MAX_RUNNING = 4
 const IDLE = 5 * 60_000
 const MAX_REFERENCES = 2_000
 const MAX_FIXES = 20
+const MAX_SYMBOLS = 200
+/** How many files are opened to look for a symbol, which happens again as you type. */
+const MAX_SEARCHED = 30
+/** In how many files' folders to look for a server. */
+const MAX_TRIED = 5
 /** How long a move may wait for what has to change with it. */
 const MOVE_TIMEOUT = '20 seconds'
 /** The window saves without it by then, in milliseconds. */
@@ -85,6 +91,11 @@ type Where = At & { readonly position: Position }
 const uriIn = (root: string, file: string) => protocol.uriOf(join(root, file))
 /** Not data, which can hold secrets: a text can be written so that a server names any file. */
 const isCode = (path: string) => ![null, 'json', 'jsonc', 'terraform-vars'].includes(languageOf(path))
+/** Those of the project's own code. */
+const ownSymbols = (root: string, answer: unknown) =>
+  protocol
+    .readSymbols(root, '', answer)
+    .filter(({ location }) => !isAbsolute(location.path) && !isPackage(location.path))
 const overlaps = (a: Range, b: Range) => {
   const isBefore = (one: Position, other: Position) =>
     one.line < other.line || (one.line === other.line && one.character < other.character)
@@ -162,7 +173,7 @@ export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, 
   return written.map(({ applied }) => applied)
 }
 
-/** Handles `LanguageRpc`. Servers start with the first file they are for, and end with the scope at the latest. */
+/** Handles `LanguageRpc`. Servers start with the first file they are for, or a search for a symbol, and end with the scope at the latest. */
 export const languageHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const watcher = yield* Watcher
@@ -425,8 +436,9 @@ export const languageHandlers = Effect.gen(function* () {
     server: LanguageServer,
     files: ReadonlyArray<string>,
     work: Effect.Effect<A, Rejected>,
+    max?: number,
   ) {
-    const chosen = spread(files)
+    const chosen = spread(files, max)
     const texts = yield* Effect.promise(() =>
       Promise.all(
         chosen.files.map(async (file) => {
@@ -646,11 +658,42 @@ export const languageHandlers = Effect.gen(function* () {
     FindSymbols: Effect.fnUntraced(function* ({ query, ...at }: At & { readonly query: string }) {
       const document = yield* documentAt(at)
       const answers = yield* ask(document, 'workspace/symbol', () => ({ query }))
-      return answers
-        .flatMap(({ answer }) => protocol.readSymbols(document.root, document.file, answer))
-        .filter(({ location }) => !isAbsolute(location.path) && !isPackage(location.path))
-        .slice(0, 200)
+      return answers.flatMap(({ answer }) => ownSymbols(document.root, answer)).slice(0, MAX_SYMBOLS)
     }),
+
+    SearchSymbols: Effect.fnUntraced(
+      function* ({ place, query }: { readonly place: Place; readonly query: string }) {
+        const root = yield* rootOf(place)
+        yield* look(root)
+        const mayRun = () => whose.get(root)?.isStrange === false
+        if (!mayRun()) return null
+        const files = yield* filesWithPart(root, query)
+        if (files.length === 0) return { symbols: [], server: null, complete: true }
+        const families = [...Map.groupBy(files, familyOf).values()].sort((a, b) => b.length - a.length)
+        for (const family of families)
+          for (const file of spread(family, MAX_TRIED).files) {
+            const [found] = yield* findServers(root, file, (program) => running.has(keyOf(root, program)))
+            if (!found) continue
+            const env = yield* login
+            if (!mayRun()) return null
+            const { server } = yield* Effect.acquireRelease(
+              Effect.sync(() => obtain(found, root, env)),
+              (one) => Effect.sync(() => release(one)),
+            )
+            const asked = tryTo(() => server.request('workspace/symbol', { query }))
+            const { answer, complete } = yield* withLoaded(root, server, family, asked, MAX_SEARCHED)
+            const symbols = ownSymbols(root, answer)
+            return {
+              symbols: symbols.slice(0, MAX_SYMBOLS),
+              server: server.name,
+              complete: complete && families.length === 1 && symbols.length <= MAX_SYMBOLS,
+            }
+          }
+        return yield* new Rejected({ message: 'No language server for this project.' })
+      },
+      Effect.scoped,
+      Effect.provideContext(context),
+    ),
 
     RenameSymbol: Effect.fnUntraced(function* ({ name, position, ...at }: Where & { readonly name: string }) {
       const document = yield* documentAt(at)

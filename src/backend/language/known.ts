@@ -36,6 +36,10 @@ const INSTALLED: Readonly<Record<string, string>> = {
   Terraform: 'a.tf',
   Kotlin: 'a.kt',
 }
+/** The extensions of those that have names to find. */
+export const CODE = Object.entries(LANGUAGES).flatMap(([extension, language]) =>
+  ['json', 'jsonc', 'css', 'terraform-vars'].includes(language) ? [] : [extension],
+)
 export const languageOf = (path: string) => LANGUAGES[extname(path).toLowerCase()] ?? null
 
 interface Candidate {
@@ -123,6 +127,10 @@ const KNOWN: ReadonlyArray<{
   },
   { languages: ['kotlin'], candidates: [{ name: 'Kotlin', command: 'kotlin-lsp', args: ['--stdio'] }] },
 ]
+
+/** The first program for a file, which says whose names go together: TypeScript's and JavaScript's do. */
+export const familyOf = (path: string) =>
+  KNOWN.find(({ languages }) => languages.includes(languageOf(path) ?? ''))?.candidates[0]?.command
 
 export interface FoundServer extends Candidate {
   /** Absolute. */

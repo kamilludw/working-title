@@ -768,6 +768,96 @@ describe('language servers', () => {
     )
   })
 
+  describe('find symbols without an open file', () => {
+    const search = (handlers: Handlers, query: string) =>
+      Effect.map(
+        handlers.SearchSymbols({ place, query }),
+        (found) =>
+          found && { ...found, symbols: found.symbols.map(({ location, name }) => `${location.path} ${name}`).sort() },
+      )
+
+    it.live('in every package that has the name', () => {
+      writePackages()
+      write('packages/api/src/account.ts', 'export const account = 1\n')
+      write('packages/web/src/discount.ts', 'export const discount = 1\n')
+      return live((handlers) =>
+        Effect.gen(function* () {
+          assert.deepStrictEqual(yield* search(handlers, 'count'), {
+            server: 'TypeScript',
+            symbols: ['packages/api/src/account.ts account', 'packages/web/src/discount.ts discount'],
+            complete: true,
+          })
+          yield* Effect.promise(() => until(() => leftOpen().open.length === 0))
+        }),
+      )
+    })
+
+    it.live('with one server however often it is asked, and none when no file has the name', () => {
+      const told = installLanguageServer(root)
+      write('price.ts', 'def price\n')
+      write('README.md', 'About costs.\n')
+      return live((handlers) =>
+        Effect.gen(function* () {
+          assert.deepStrictEqual(yield* search(handlers, 'cost'), { server: null, symbols: [], complete: true })
+          assert.deepStrictEqual(told(), [])
+          const early = yield* Effect.forkScoped(search(handlers, 'pr'))
+          yield* Effect.promise(() => until(() => told().length > 0))
+          yield* Fiber.interrupt(early)
+          assert.deepStrictEqual((yield* search(handlers, 'pri'))?.symbols, ['price.ts price'])
+          assert.strictEqual(new Set(told().map(({ pid }) => pid)).size, 1)
+        }),
+      )
+    })
+
+    it.live('in the language with most files that have it, and say that there may be more', () => {
+      const told = installLanguageServer(root, { command: 'gopls' })
+      write('a.go', 'def price\n')
+      write('b.go', 'price\n')
+      write('a.ts', 'def price\n')
+      return live((handlers) =>
+        Effect.gen(function* () {
+          const found = yield* search(handlers, 'price')
+          assert.deepStrictEqual([found?.server, found?.complete], ['gopls', false])
+          // The fake one knows of both.
+          assert.include(found?.symbols ?? [], 'a.go price')
+          assert.include(
+            told().map(({ method }) => method),
+            'textDocument/didOpen',
+          )
+        }),
+      )
+    })
+
+    it.live('from the first package that has a server, or say that there is none', () => {
+      write('a/price.ts', 'def price\n')
+      write('b/price.ts', 'def price\n')
+      return live((handlers) =>
+        Effect.gen(function* () {
+          assert.strictEqual(
+            (yield* Effect.flip(search(handlers, 'price'))).message,
+            'No language server for this project.',
+          )
+          installLanguageServer(join(root, 'b'))
+          assert.deepStrictEqual((yield* search(handlers, 'price'))?.symbols, ['a/price.ts price', 'b/price.ts price'])
+        }),
+      )
+    })
+
+    it.live('but not in a stranger’s code', () => {
+      const told = installLanguageServer(root)
+      write('price.ts', 'def price\n')
+      write('.git', `gitdir: ${home}\n`)
+      writeFileSync(join(home, 'commondir'), '../..\n')
+      return live((handlers) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => markAsFork(root))
+          assert.isNull(yield* search(handlers, 'price'))
+          assert.deepStrictEqual(told(), [])
+        }),
+      )
+    })
+  })
+
   it.live('say why they failed, and start again when asked', () => {
     const told = installLanguageServer(root)
     return live((handlers) =>

@@ -168,6 +168,41 @@ test('what a name is, where it is from and where it is used', async ({ hearthsid
   await expect(panel.getByRole('tab', { selected: true })).toContainText('price.ts')
 })
 
+test('finds symbols of the project without an open file', async ({ hearthside }) => {
+  const { editor, open, page, panel, told } = await setUp(hearthside)
+  await panel.getByRole('button', { name: 'Show the chat too' }).click()
+  await hearthside.panel('Changes')
+  const dialog = page.getByRole('dialog')
+  await page.keyboard.press('Meta+t')
+  await expect(dialog.getByRole('status')).toHaveText('Type a name.')
+  await page.keyboard.type('t')
+  await expect(dialog.getByRole('status')).toHaveText('Type at least two letters.')
+  await page.keyboard.type('here')
+  await expect(dialog.getByRole('status')).toHaveText('Nothing found.')
+  expect(told()).toEqual([])
+  for (let letters = 5; letters > 0; letters--) await page.keyboard.press('Backspace')
+  await page.keyboard.type('pri')
+  // Without waiting: Enter does, until there is something.
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('tab', { selected: true })).toContainText('price.ts')
+  await expect(editor.locator('.cm-activeLine')).toHaveText('def price')
+
+  // One that no server is for is as good as none.
+  await panel.getByRole('button', { name: 'Fill the window' }).click()
+  await open('README.md')
+  await page.keyboard.press('Meta+t')
+  await page.keyboard.type('tot')
+  await expect(dialog.getByRole('option')).toHaveText([/total.*total\.ts/])
+  await page.keyboard.press('Escape')
+  await expect(page.locator('dialog')).toHaveCount(0)
+
+  hearthside.git('switch', '-qc', 'patch')
+  hearthside.git('config', 'branch.patch.merge', 'refs/pull/7/head')
+  await page.keyboard.press('Meta+t')
+  await page.keyboard.type('tot')
+  await expect(dialog.getByRole('status')).toHaveText('From a fork: language servers and formatting are off.')
+})
+
 test('shows a definition outside the folder over the file, to read', async ({ hearthside }) => {
   const { bar, editor, goTo, open, page, panel } = await setUp(hearthside)
   const far = join(hearthside.project, '..', 'far.ts')
