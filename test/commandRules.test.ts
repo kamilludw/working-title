@@ -467,8 +467,8 @@ describe('missingRules', () => {
       ['bundle exec rake -T', 'bundle exec rake'],
       ['bundle exec rails test', 'bundle exec rails'],
       ['npx turbo --filter=web test', 'npx turbo'],
-      ['npx cdk diff', 'npx cdk'],
-      ['npx sequelize-cli db:migrate', 'npx sequelize-cli'],
+      ['npx cdk diff', 'npx cdk diff'],
+      ['npx sequelize-cli db:migrate', 'npx sequelize-cli db:migrate'],
       ['npx mocha test/deploy.test.js src/release/a.js --push-state', 'npx mocha'],
       ['uv run nose2 tests/test_deploy.py', 'uv run nose2'],
       ['npx vitest run deploy', 'npx vitest'],
@@ -478,6 +478,99 @@ describe('missingRules', () => {
       ['cd packages/a && npx @biomejs/biome check', 'npx @biomejs/biome'],
     ] as const)
       expect(missing(line, rule), line).toEqual([])
+  })
+  it('names the task of a script or program that takes some', () => {
+    for (const [line, rule] of [
+      ['uv run dbt test --select orders', 'uv run dbt test'],
+      ['uv run dbt run --target dev', 'uv run dbt run'],
+      ['./manage.py test shop', './manage.py test'],
+      ['python ./manage.py test', 'python ./manage.py test'],
+      ['uv run manage.py migrate', 'uv run manage.py migrate'],
+      ['scripts/db.sh status', 'scripts/db.sh status'],
+      ['node scripts/x.mjs report --all', 'node scripts/x.mjs report'],
+      ['bun run scripts/x.ts report', 'bun run scripts/x.ts report'],
+      ['cargo sqlx prepare --check', 'cargo sqlx prepare'],
+      ['cargo nextest run a_test', 'cargo nextest run'],
+      ['poetry self show', 'poetry self show'],
+      ['npx prisma generate', 'npx prisma generate'],
+      ['npx prisma migrate dev', 'npx prisma migrate'],
+      ['uv run coverage report', 'uv run coverage report'],
+      ['./vendor/bin/sail up', './vendor/bin/sail up'],
+      ['./vendor/bin/sail npm run build', './vendor/bin/sail npm run build'],
+      ['./vendor/bin/sail phpunit tests/a.php', './vendor/bin/sail phpunit'],
+      ['bin/bundle exec rspec', 'bin/bundle exec rspec'],
+    ] as const) {
+      expect(missing(line), line).toEqual([rule])
+      // What was saved before tasks were part of a rule.
+      expect(missingRules(line, [rule.split(' ').slice(0, -1).join(' ')], '/repo'), line).toEqual([rule])
+    }
+  })
+  it('goes on allowing a script or program that is given a file, a number or options', () => {
+    for (const [line, rule] of [
+      ['uv run pytest tests/a.py', 'uv run pytest'],
+      ['uv run pytest tests', 'uv run pytest'],
+      ['./lint.sh src/a.ts', './lint.sh'],
+      ['./lint.sh src/deploy.ts', './lint.sh'],
+      ['./lint.sh --fix src', './lint.sh'],
+      ['./bench.sh 100', './bench.sh'],
+      ['./gradlew test', './gradlew'],
+      ['./node_modules/.bin/eslint src', './node_modules/.bin/eslint'],
+      ['node scripts/x.mjs --target web', 'node scripts/x.mjs'],
+      ['npx madge --circular src', 'npx madge'],
+      ['uv run scripts/x.py --limit 5', 'uv run scripts/x.py'],
+      ['uv run dbt --version', 'uv run dbt'],
+      ['cargo test a_name', 'cargo test'],
+      ['cargo clippy --all-targets', 'cargo clippy'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
+  })
+  it('asks for another task than the one that is allowed, and each time for a grave one', () => {
+    for (const [line, rule] of [
+      ['uv run dbt run --target prod', 'uv run dbt test'],
+      ['./manage.py migrate', './manage.py test'],
+      ['uv run manage.py loaddata x', 'uv run manage.py'],
+    ] as const)
+      expect(missing(line, rule), line).toHaveLength(1)
+    for (const line of [
+      'uv run dbt run --full-refresh --target prod',
+      'uv run dbt run -xf',
+      'uv run dbt run-operation wipe_all',
+      'uv run dbt --debug run',
+      './manage.py flush --no-input',
+      './manage.py --settings x flush',
+      './manage.py --settings x migrate',
+      './manage.py shell',
+      './manage.py shell_plus',
+      './manage.py dbshell',
+      'uv run alembic downgrade base',
+      'uv run terraform apply -auto-approve',
+      'uv run terraform plan --auto-approve',
+      'uv run terraform state rm x',
+      'uv run aws s3 rm x',
+      'uv run coverage run evil.py',
+      'uv run ipython x',
+      'cargo sqlx database drop -y',
+      'poetry self add evil',
+      'poetry self sync',
+      'uv self update',
+      'poetry env remove --all',
+      'dotnet ef database drop',
+      'scripts/db.sh drop',
+      'scripts/db.sh all drop',
+      'npx prisma db execute --file x.sql',
+      'npx knex migrate:rollback',
+      'npx knex --env prod migrate:latest',
+      './vendor/bin/sail artisan migrate:fresh',
+      './vendor/bin/sail php evil.php',
+      './vendor/bin/sail bash',
+      './vendor/bin/sail tinker',
+      './vendor/bin/sail composer require x/y',
+      './vendor/bin/sail npm install x',
+      'bin/bundle install',
+      'bin/composer require x/y',
+    ])
+      for (const length of [1, 2, 3])
+        expect(missingRules(line, [line.split(' ').slice(0, length).join(' ')], '/repo'), line).toBeNull()
   })
   it('lets everyday options through', () => {
     for (const [line, rule] of [

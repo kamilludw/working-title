@@ -8,7 +8,7 @@ const TWO_WORDS = new Set(
   ),
 )
 /** Arguments of those that only say that something else follows. */
-const WRAPPERS = new Set('run run-script exec x dlx tool compose workspace pip nuget cache'.split(' '))
+const WRAPPERS = new Set('run run-script exec x dlx tool compose workspace pip nuget cache self'.split(' '))
 /** Tools that do one thing. */
 const ONE_WORD = new Set(
   'pytest vitest jest tsc eslint biome prettier ruff mypy pyright rspec rubocop phpunit xcodebuild swiftlint golangci-lint shellcheck gofmt rustfmt playwright'.split(
@@ -19,7 +19,7 @@ const ONE_WORD = new Set(
 const INTERPRETERS = new Set('node python python3 ruby perl php sh bash zsh fish tsx ts-node bun deno'.split(' '))
 const RUNS_ANYTHING = new Set([
   ...INTERPRETERS,
-  ...'env sudo xargs eval command time nohup ssh npm npx pnpm pnpx yarn bunx uvx cross-env cross-env-shell dotenv dotenvx env-cmd concurrently nodemon'.split(
+  ...'env sudo xargs eval command time nohup ssh npm npx pnpm pnpx yarn bunx uvx ipython cross-env cross-env-shell dotenv dotenvx env-cmd concurrently nodemon'.split(
     ' ',
   ),
 ])
@@ -110,7 +110,17 @@ const GRAVE =
 const GRAVE_PART = /^(deploy|publish|unpublish|release|push|drop|destroy|delete|prune|reset|yank)$/i
 /** What other tools call it when they install, or run whatever follows. */
 const GRAVE_COMMAND =
-  /^(pnpm (up|un|it|install-test)|yarn (up|global|workspaces (foreach|focus))|bun a|go get|uv (pip )?sync|poetry sync|mix (do|\w+\.(get|update|install))|(uv|dotnet) tool run)( |$)/
+  /^(pnpm (up|un|it|install-test)|yarn (up|global|workspaces (foreach|focus))|bun a|go get|uv (pip )?sync|poetry (self )?sync|mix (do|\w+\.(get|update|install))|(uv|dotnet) tool run)( |$)/
+/** The same for the tasks of a script or of a program that nobody knows: what loses data or runs anything. */
+const GRAVE_TASK = /^(dbshell|console|repl|eval|exec|execute|run-operation|apply|down|rm|remove)$/i
+const GRAVE_TASK_PART = /^(shell|tinker|flush|wipe|fresh|downgrade|rollback)$/i
+/** Options with which any task of such a one is grave. dbt also has a letter for the first. */
+const GRAVE_OPTION = /^--?(full-refresh|auto-approve)(=|$)/
+/** What can be nothing but a task, also after an option, where most words are its value. */
+const SURE_TASK = /^(run|build|seed|snapshot|migrate|load|import|sync|start|up)(?![a-z])/i
+/** Of tools whose first argument says what they do: those where that has tasks of its own. */
+const HAS_TASKS =
+  /^(cargo (?!(b|bench|build|c|check|clippy|d|doc|fetch|fix|fmt|metadata|r|run|rustc|rustdoc|t|test|tree|version) )|dotnet ef |poetry (env|source) )/
 /** What Rails does with any code, template or query. */
 const RAILS_ANYTHING = /^(runner|r|console|c|dbconsole|db|new|plugin)$/
 /** Its own commands whose options look like those of rake, which gets nearly all the rest. */
@@ -306,15 +316,45 @@ const startsGrave = (words: ReadonlyArray<string>) => {
   )
 }
 
+const ruleFrom = (words: ReadonlyArray<string>) =>
+  words.every(isPlain) && !words.some((word) => GRAVE.test(word)) && (words[0] === 'git' || !words.includes('add'))
+    ? words.join(' ')
+    : null
+
+/** Not a file, a number or an option. */
+const isTask = (arg: string) => /^[a-z][\w:+-]*$/i.test(arg)
+const isGraveTask = (task: string) =>
+  isGrave(task) || GRAVE_TASK.test(task) || task.split(/[^a-zA-Z]+/).some((part) => GRAVE_TASK_PART.test(part))
+/** The rule for a script or program that nobody knows, `start`, which goes with the task it is given. */
+const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>): string | null => {
+  const program = programOf(start.at(-1) ?? '')
+  if (args.some((arg) => GRAVE_OPTION.test(arg) || (program === 'dbt' && /^-[a-z]*f/.test(arg)))) return null
+  const tasks = args.filter(isTask)
+  if (tasks.some(isGraveTask)) return null
+  const [first = ''] = args
+  if (!isTask(first))
+    return first.startsWith('-') && tasks.some((task) => SURE_TASK.test(task)) ? null : ruleFrom(start)
+  // It may hand the rest to that, as Laravel's `sail` does.
+  if (args.length > 1 && (TWO_WORDS.has(first) || ONE_WORD.has(first))) {
+    const inside = ruleOf(args)
+    return inside && ruleFrom([...start, ...inside.split(' ')])
+  }
+  return runsAnything(first) || (program === 'coverage' && first === 'run') ? null : ruleFrom([...start, first])
+}
+
 /** The first words of a command that say what it does, or null when saying yes to those would say yes to anything. */
 const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   const [second = '', third = ''] = args
-  const rule = (...words: ReadonlyArray<string>) =>
-    words.every(isPlain) && !words.some((word) => GRAVE.test(word)) && (tool === 'git' || !words.includes('add'))
-      ? words.join(' ')
-      : null
+  const rule = (...words: ReadonlyArray<string>) => ruleFrom(words)
   if (/^\w+\+?=/.test(tool) || isRisky(tool, args)) return null
-  if (isScript(tool)) return runsAnything(tool) || isGrave(basename(tool)) ? null : rule(tool)
+  if (isScript(tool)) {
+    const program = programOf(tool)
+    if (runsAnything(tool) || isGrave(basename(tool))) return null
+    if (TASKS.has(program) || program === 'rails' || ONE_WORD.has(program)) return rule(tool)
+    if (!TWO_WORDS.has(program)) return ruleWithTask([tool], args)
+    const inside = ruleOf([program, ...args])
+    return inside && rule(tool, ...inside.split(' ').slice(1))
+  }
   if (tool === 'git') return GIT.has(second) ? rule(tool, second) : null
   if (tool === 'gh') return GH.has(third) ? rule(tool, second, third) : null
   if (tool === 'docker' && [second, third].some((word) => word === 'run' || word === 'exec')) return null
@@ -329,10 +369,22 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   }
   const takesAnother =
     WRAPPERS.has(second) || (tool === 'docker' && DOCKER.has(second)) || (tool === 'deno' && second === 'task')
-  if (TWO_WORDS.has(tool) && takesAnother)
-    return third === '' || runsAnything(third) || isGrave(third) ? null : rule(tool, second, third)
-  if (INTERPRETERS.has(tool) && isScript(second)) return isGrave(basename(second)) ? null : rule(tool, second)
-  if (TWO_WORDS.has(tool)) return second === '' || runsAnything(second) || isGrave(second) ? null : rule(tool, second)
+  const isUnknown = (program: string) => !ONE_WORD.has(programOf(program)) && !TWO_WORDS.has(programOf(program))
+  const line = `${[tool, ...args].join(' ')} `
+  if (TWO_WORDS.has(tool) && takesAnother) {
+    if (third === '' || runsAnything(third) || isGrave(third)) return null
+    const isProgram = RUNS_PROGRAM.test(line) || (INTERPRETERS.has(tool) && isScript(third))
+    return isProgram && isUnknown(third)
+      ? ruleWithTask([tool, second, third], args.slice(2))
+      : rule(tool, second, third)
+  }
+  if (INTERPRETERS.has(tool) && isScript(second))
+    return isGrave(basename(second)) ? null : ruleWithTask([tool, second], args.slice(1))
+  if (TWO_WORDS.has(tool)) {
+    if (second === '' || runsAnything(second) || isGrave(second)) return null
+    const hasTasks = (RUNS_PROGRAM.test(line) && isUnknown(second)) || HAS_TASKS.test(line)
+    return hasTasks ? ruleWithTask([tool, second], args.slice(1)) : rule(tool, second)
+  }
   return ONE_WORD.has(tool) ? rule(tool) : null
 }
 
