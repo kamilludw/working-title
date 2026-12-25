@@ -31,6 +31,7 @@ import { clearedBy, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import { isFinal } from '../commandRules.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { isInside } from '../files/paths.ts'
+import { saysOf } from '../legible.ts'
 import { signInNotice } from '../SharedContext.ts'
 import { withStep } from '../subagents.ts'
 import { editsIn } from './config.ts'
@@ -780,12 +781,6 @@ export const ASK_PLAINLY: PermissionResult = {
 
 type Action = Extract<Approval, { _tag: 'Action' }>
 
-/** In one short line, so that it can't pass for the app's own words or push the buttons away. */
-const purposeOf = ({ description }: Record<string, unknown>) => {
-  const text = typeof description === 'string' ? description.replace(/\s+/g, ' ').trim() : ''
-  return text && { says: `Claude: ${text.length > 200 ? `${text.slice(0, 200)}…` : text}` }
-}
-
 /** What Claude asks before it uses a tool. */
 export const translateAction = (
   name: string,
@@ -826,7 +821,7 @@ export const translateAction = (
               options.decisionReasonType !== 'sandboxOverride' &&
               'Claude asked to run this outside the sandbox, if one is on.',
           ),
-          ...purposeOf(input),
+          ...saysOf('Claude', input.description),
         }
       case 'FileChange':
         if (ahead?.diff === '' && ahead.kind === 'update') return ask('Write this file?', ahead.path, 'No change')

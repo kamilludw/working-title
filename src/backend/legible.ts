@@ -9,3 +9,9 @@ const UNSEEN = new RegExp(
 /** Writes those out, as they can change the order in which a command is shown, or what seems to belong together. */
 export const legible = (text: string) =>
   text.replace(UNSEEN, (it, emoji?: string) => emoji ?? `\\u{${it.codePointAt(0)?.toString(16)}}`)
+
+/** What an agent says that something is for: in one short line, so that it can't pass for the app's own words or push the buttons away. */
+export const saysOf = (agent: string, said: unknown) => {
+  const text = typeof said === 'string' ? said.replace(/\s+/g, ' ').trim() : ''
+  return text && { says: `${agent}: ${text.length > 200 ? `${text.slice(0, 200)}…` : text}` }
+}

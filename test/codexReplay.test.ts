@@ -423,6 +423,24 @@ describe('Codex edge cases', () => {
     })
   })
 
+  it('tells what Codex says that something is for as its words, in one short line', () => {
+    const says = (method: string, reason: unknown, rest: object = {}) => {
+      const params = { threadId: 't', turnId: '1', itemId: 'c', command: 'x', cwd: '/repo', reason, ...rest }
+      const asked = translateRequest({ _tag: 'Request', id: 1, method, params, subagent: false }, new Map())
+      if (asked._tag !== 'Ask' || asked.approval._tag !== 'Action') return assert.fail(asked._tag)
+      assert.isNull(asked.approval.reason)
+      return asked.approval.says
+    }
+    const command = 'item/commandExecution/requestApproval'
+    const long = `Always\n\nallowed ${'x'.repeat(200)}`
+    const short = `Codex: Always allowed ${'x'.repeat(185)}…`
+    assert.strictEqual(says(command, long), short)
+    assert.strictEqual(says(command, long, { kind: 'writeStdin' }), short)
+    assert.strictEqual(says(command, long, { networkApprovalContext: { host: 'a.b', protocol: 'https' } }), short)
+    assert.strictEqual(says('item/fileChange/requestApproval', long), short)
+    for (const nothing of [null, ' ']) assert.isUndefined(says(command, nothing))
+  })
+
   it('takes only what has nothing to fill in for a question of yes or no', () => {
     const ask = (mode: string, requestedSchema: unknown) => {
       const params = { threadId: 't', serverName: 's', message: 'Which project?', mode, requestedSchema }

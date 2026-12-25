@@ -13,6 +13,7 @@ import {
 } from '../../shared/domain.ts'
 import { SUMMARISED } from '../../shared/transcript.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
+import { saysOf } from '../legible.ts'
 import { signInNotice } from '../SharedContext.ts'
 import type { Incoming, Reply } from './AppServer.ts'
 import { bare } from './command.ts'
@@ -588,12 +589,12 @@ export const translateRequest = (
   changes: ReadonlyMap<ItemId, FileChanges>,
 ): Ask | Refuse => {
   const ask = (
-    approval: Pick<Action, 'title' | 'detail' | 'changes' | 'covers' | 'reason' | 'item'>,
+    approval: Pick<Action, 'title' | 'detail' | 'changes' | 'covers' | 'says' | 'item'>,
     answer: (decision: Decision) => Reply,
     options: Action['options'] = ['accept', 'acceptForSession', 'decline'],
   ): Ask => ({
     _tag: 'Ask',
-    approval: { _tag: 'Action', id: ApprovalId.make(String(id)), options, ...approval },
+    approval: { _tag: 'Action', id: ApprovalId.make(String(id)), reason: null, options, ...approval },
     answer: (given) => answer(typeof given === 'string' ? given : 'decline'),
   })
 
@@ -602,13 +603,13 @@ export const translateRequest = (
       return Schema.decodeUnknownOption(CommandApproval)(params).pipe(
         Option.map(
           ({ command, cwd, itemId: item, kind = 'command', networkApprovalContext: network, ...rest }): Ask => {
-            const reason = rest.reason ?? null
+            const says = saysOf('Codex', rest.reason)
             const extra = describeExtra(rest.additionalPermissions)
             const also = extra && `Also allows: ${extra}`
             const reply = (decision: Decision): Reply => ({ result: { decision } })
             // Without the step: that may be running already.
             if (network)
-              return ask({ title: 'Allow network access?', detail: lines(network.host, also), reason }, reply)
+              return ask({ title: 'Allow network access?', detail: lines(network.host, also), ...says }, reply)
             const isTyping = kind === 'writeStdin'
             const what = command && (isTyping ? command : bare(command))
             const detail = lines(what || 'Codex didn’t say which command.', cwd && `in ${cwd}`, also)
@@ -617,7 +618,7 @@ export const translateRequest = (
               // As tried with 0.171.0: it asks again for the same with one more word, or in another folder.
               const covers = 'exactly this command, in this folder'
               return {
-                ...ask({ title: 'Run this command?', detail, covers, reason, ...step }, reply),
+                ...ask({ title: 'Run this command?', detail, covers, ...says, ...step }, reply),
                 ...(command && { command: { line: bare(command), cwd: cwd ?? null } }),
               }
             }
@@ -627,7 +628,7 @@ export const translateRequest = (
               : kind === 'command'
                 ? 'Run this command?'
                 : 'Allow this?'
-            return ask({ title, detail, reason, ...(!isTyping && step) }, reply, ['accept', 'decline'])
+            return ask({ title, detail, ...says, ...(!isTyping && step) }, reply, ['accept', 'decline'])
           },
         ),
         Option.getOrElse(() =>
@@ -646,7 +647,7 @@ export const translateRequest = (
                 grantRoot && `Allows writing to ${grantRoot}`,
               ),
               changes: asked,
-              reason: reason ?? null,
+              ...saysOf('Codex', reason),
               item: itemId(turnId, item),
             },
             (decision) => ({ result: { decision } }),
@@ -668,7 +669,6 @@ export const translateRequest = (
               title: `Allow ${e.serverName}?`,
               detail: lines(e.message, call && JSON.stringify(call.tool_params, null, 2)),
               ...(canLast && { covers: `this tool of ${e.serverName}, whatever it is given` }),
-              reason: null,
             },
             (decision) => {
               if (decision === 'decline') return decline
