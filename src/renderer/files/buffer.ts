@@ -1,7 +1,9 @@
 import { invertedEffects, isolateHistory, redoDepth } from '@codemirror/commands'
 import {
+  type ChangeSet,
   type ChangeSpec,
   Compartment,
+  EditorSelection,
   EditorState,
   type Extension,
   StateEffect,
@@ -105,8 +107,8 @@ export const inherit = (buffer: EditorState, own: EditorState) =>
 export const renamed = (buffer: EditorState, name: string) =>
   buffer.update({ effects: [nameSlot.reconfigure(forName(name)), languageSlot.reconfigure([])] }).state
 
-/** Only what is different, so that the cursor and the rest of the text stay where they are. */
-export const changeTo = (doc: Text, text: string): ChangeSpec => {
+/** Only what is different, so that the rest of the text stays as it is, with what was typed there to undo. */
+const differences = (doc: Text, text: string): ChangeSpec => {
   const old = doc.toString()
   const shortest = Math.min(old.length, text.length)
   let start = 0
@@ -115,10 +117,25 @@ export const changeTo = (doc: Text, text: string): ChangeSpec => {
   while (end < shortest - start && old[old.length - 1 - end] === text[text.length - 1 - end]) end++
   const [gone, insert] = [old.slice(start, old.length - end), textOf(text.slice(start, text.length - end))]
   const one = { from: start, to: old.length - end, insert }
-  // In several places, each by itself. A merge replaces whole lines, which would move a cursor in the only one.
-  if (gone === '' || insert.length === 0) return one
+  // By whole lines: a new one that begins like the next would else be put into the middle of that.
   return gone.includes('\n') || insert.lines > 1 ? (merge(doc, doc, textOf(text)) ?? one) : one
 }
+
+/** A change by somebody else. Each cursor stays in its line, also one at the start of a line that gets new ones above. */
+export const asideOf = ({ doc, selection }: EditorState, changes: ChangeSet): TransactionSpec => {
+  const after = changes.apply(doc)
+  const isStart = (doc: Text, at: number) => doc.lineAt(at).from === at
+  const ranges = selection.ranges.map((range) => {
+    const isPushed = range.empty && isStart(doc, range.head) && isStart(after, changes.mapPos(range.head, 1))
+    return range.map(changes, isPushed ? 1 : -1)
+  })
+  const kept = EditorSelection.create(ranges, selection.mainIndex)
+  // Naming a selection closes a list of completions.
+  return kept.eq(selection.map(changes)) ? { changes } : { changes, selection: kept }
+}
+/** What makes `text` of the one in an editor. */
+export const changeTo = (state: EditorState, text: string) =>
+  asideOf(state, state.changes(differences(state.doc, text)))
 
 /** What has to happen in an editor when `disk` is what the file has now. Null for nothing. */
 export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null => {
@@ -137,13 +154,13 @@ export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null =>
     if (!changes) return { effects: asking }
     if (changes.length === 0) return { effects: settled }
     return {
-      changes,
+      ...asideOf(buffer, buffer.changes(changes)),
       effects: [asking, rebase.of({ version: disk.version, text })],
       annotations: isolateHistory.of('full'),
     }
   }
   return {
-    changes: changeTo(buffer.doc, disk.text),
+    ...changeTo(buffer, disk.text),
     effects: settled,
     // Undo is for what the user did.
     annotations: Transaction.addToHistory.of(false),
@@ -164,7 +181,7 @@ export const keepMine = ({ text, version }: Disk): TransactionSpec => ({
 })
 /** Can be undone, which brings the unsaved text back. */
 export const takeTheirs = (buffer: EditorState, { text, version }: Disk): TransactionSpec => ({
-  changes: changeTo(buffer.doc, text),
+  ...changeTo(buffer, text),
   effects: setBase.of({ version, text: textOf(text), theirs: null }),
   annotations: isolateHistory.of('full'),
 })

@@ -238,6 +238,40 @@ describe('saved text and changes on disk in several places', () => {
     assert.strictEqual(now.selection.main.head, there.selection.main.head + 2)
   })
 
+  it('leave a line whole when a new one above begins the same', () => {
+    const add = (state: EditorState, line: string) =>
+      state.update({
+        changes: { from: state.doc.length, insert: line },
+        selection: { anchor: state.doc.length },
+        userEvent: 'input.type',
+      }).state
+    const typed = add(bufferOf('todo.txt', disk('- Buy milk\n', '1')), '- Call Ann\n')
+    const mine = apply(typed, saved(typed, typed, v('2')))
+    const now = apply(mine, meet(mine, disk('- Buy milk\n- Pay rent\n- Call Ann\n', '3')))
+    assert.strictEqual(at(now), '- Call Ann')
+    assert.strictEqual(run(undo, now).doc.toString(), '- Buy milk\n- Pay rent\n')
+  })
+
+  it('leave a cursor in its line, wherever in that it is', () => {
+    const start = bufferOf('a.ts', disk('load()\nrun()\n\nend', '1'))
+    const inLine = (anchor: number, text: string, unsaved: boolean) => {
+      const there = start.update({
+        selection: { anchor },
+        ...(unsaved && { changes: { from: 15, insert: 'my ' } }),
+      }).state
+      const now = apply(there, meet(there, disk(text, '2')))
+      return `${at(now)}|${now.selection.main.head - now.doc.lineAt(now.selection.main.head).from}`
+    }
+    assert.strictEqual(inLine(7, 'load()\ncheck()\nrun()\n\nend', false), 'run()|0')
+    assert.strictEqual(inLine(13, 'load()\nrun()\ncheck()\n\nend', false), '|0')
+    assert.strictEqual(inLine(16, 'load()\nrun()\n\nend\nmore', false), 'end|2')
+    assert.strictEqual(inLine(17, 'load()\nrun()\n\nend\nmore', false), 'end|3')
+    // Merged with unsaved text.
+    assert.strictEqual(inLine(7, 'load()\ncheck()\nrun()\n\nend', true), 'run()|0')
+    // In the line itself it stays at the start.
+    assert.strictEqual(inLine(7, 'load()\nawait run()\n\nend', false), 'await run()|0')
+  })
+
   it('give exactly what the disk has', () => {
     let seed = 11
     const below = (count: number) => {

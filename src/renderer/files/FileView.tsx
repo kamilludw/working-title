@@ -120,7 +120,7 @@ const ReadOnlyText = ({
   }, [file, isActive])
   useEffect(() => {
     const view = own.current
-    if (view) view.dispatch({ changes: changeTo(view.state.doc, text) })
+    if (view) view.dispatch(changeTo(view.state, text))
   }, [text])
   useGoTo(file, own)
   return <div ref={parent} className="min-h-0 flex-1" />

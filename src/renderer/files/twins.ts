@@ -1,7 +1,7 @@
 import { isolateHistory, redo, redoSelection, undo, undoSelection } from '@codemirror/commands'
 import { Annotation, type EditorState, type Extension, Prec, type StateCommand, Transaction } from '@codemirror/state'
 import { EditorView, type EditorViewConfig, keymap } from '@codemirror/view'
-import { basesIn, inherit } from './buffer.ts'
+import { asideOf, basesIn, inherit } from './buffer.ts'
 import { views } from './useBuffers.ts'
 
 /**
@@ -21,7 +21,8 @@ const repeat = (transaction: Transaction, view: EditorView) => {
   const event = transaction.annotation(Transaction.userEvent)
   const isolated = transaction.annotation(isolateHistory)
   view.dispatch({
-    changes: transaction.changes,
+    // Only what comes from the disk says something about it.
+    ...(effects.length > 0 ? asideOf(view.state, transaction.changes) : { changes: transaction.changes }),
     effects,
     annotations: [
       repeated.of(true),
