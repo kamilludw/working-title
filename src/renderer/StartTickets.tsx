@@ -24,6 +24,7 @@ import { isFinishKey } from './finishKey.ts'
 import { ModelMenu } from './ModelMenu.tsx'
 import { modelLists } from './modelLists.ts'
 import { PlainSelect } from './PlainSelect.tsx'
+import { aboutPlanning } from './permissions.ts'
 import { Switch } from './Switch.tsx'
 import { lastSelection } from './selection.ts'
 import { resolve, withModel } from './settings.ts'
@@ -96,6 +97,7 @@ export const StartTickets = (props: {
   const account = chosen?.account ?? latest?.account ?? accounts.find(({ id }) => id === AccountId.make('claude'))
   const settings = chosen?.settings ?? { ...(latest?.settings ?? UNSET), speed: null, ultracode: null }
   const permission = allowed ?? (latest && latest.permission !== 'full' ? latest.permission : 'ask')
+  const provider = account?.provider ?? 'claude'
   const catalog = account && catalogs.get(account.id)
   const now =
     account && catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, settings, account.provider) : null
@@ -241,12 +243,12 @@ export const StartTickets = (props: {
           )}
           <Switch
             label="Plan first"
-            title="Proposes what to do, and changes nothing yet"
+            title={aboutPlanning(provider, permission)}
             checked={planning}
             disabled={busy}
             onChange={setPlanning}
           />
-          <PermissionSelect permission={permission} disabled={busy} onChange={setAllowed} />
+          <PermissionSelect provider={provider} permission={permission} disabled={busy} onChange={setAllowed} />
         </div>
         {problems.length > 0 && (
           <div role="alert" className="text-xs text-bad">

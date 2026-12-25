@@ -151,8 +151,8 @@ const ScheduleForm = (props: {
       </div>
       <About>
         Starts a new chat with this message, and the model of your latest chat if that has the same agent, or else the
-        agent’s default. Ask first waits before any change; Edit files still waits before commands you haven’t always
-        allowed.
+        agent’s default. Ask first waits before any change. With Edit files, Claude still waits before commands you
+        haven’t always allowed; Codex runs them in the project.
       </About>
       <div className="flex gap-2">
         <button

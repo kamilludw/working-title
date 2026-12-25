@@ -272,8 +272,13 @@ test('choose an agent, a model and how it works for each thread', async () => {
     '{"model":"opus-5-5","effort":"max","speed":"standard","ultracode":true,"permission":"ask","grants":[]}',
   )
 
+  const permissions = page.getByLabel('Permissions')
+  await permissions.selectOption('Edit files')
+  await expect(permissions.locator('..')).toHaveAttribute('title', /^Edits files in the project/)
   await pick('Sol', '6')
   await expect(page.getByPlaceholder('Ask Codex')).toBeVisible()
+  await expect(permissions.locator('..')).toHaveAttribute('title', /^Edits files and runs commands in the project/)
+  await permissions.selectOption('Ask first')
   await expect(ultracode).toBeHidden()
   await expect(effort).toHaveValue('high')
   await fast.check()

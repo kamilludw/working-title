@@ -7,6 +7,7 @@ import {
   type Model,
   type Permission,
   PROVIDER_NAMES,
+  type Provider,
   type Settings,
   type Thread,
   UNSET,
@@ -16,34 +17,33 @@ import { ContextBar } from './ContextBar.tsx'
 import { ModelMenu } from './ModelMenu.tsx'
 import { modelLists } from './modelLists.ts'
 import { PlainSelect } from './PlainSelect.tsx'
+import { aboutPermission, aboutPlanning } from './permissions.ts'
 import { Segments, Switch } from './Switch.tsx'
 import { resolve, withModel } from './settings.ts'
 
-const PERMISSIONS: Record<Permission, { readonly name: string; readonly title: string }> = {
-  ask: { name: 'Ask first', title: 'Asks before it changes anything.' },
-  edit: { name: 'Edit files', title: 'Edits files in the project by itself. Asks before it goes further.' },
-  full: { name: 'Full access', title: 'Never asks. It can do anything you can do on this computer.' },
-}
+const PERMISSIONS: Record<Permission, string> = { ask: 'Ask first', edit: 'Edit files', full: 'Full access' }
 
 export const PermissionSelect = ({
+  provider,
   permission,
   disabled,
   onChange,
 }: {
+  readonly provider: Provider
   readonly permission: Permission
   readonly disabled: boolean
   readonly onChange: (permission: Permission) => void
 }) => (
   <PlainSelect
     aria-label="Permissions"
-    title={PERMISSIONS[permission].title}
+    title={aboutPermission(provider, permission)}
     className={permission === 'full' ? 'text-warn' : ''}
     value={permission}
     disabled={disabled}
     onChange={(event) => onChange(event.target.value as Permission)}
   >
-    {Object.entries(PERMISSIONS).map(([id, { name, title }]) => (
-      <option key={id} value={id} title={title}>
+    {Object.entries(PERMISSIONS).map(([id, name]) => (
+      <option key={id} value={id} title={aboutPermission(provider, id as Permission)}>
         {name}
       </option>
     ))}
@@ -179,12 +179,12 @@ export const AgentPicker = ({
       )}
       <Switch
         label="Plan first"
-        title="Proposes what to do, and changes nothing yet (⇧Tab)"
+        title={`${aboutPlanning(provider, permission)} (⇧Tab)`}
         checked={planning}
         disabled={disabled}
         onChange={onPlanning}
       />
-      <PermissionSelect permission={permission} disabled={disabled} onChange={onPermission} />
+      <PermissionSelect provider={provider} permission={permission} disabled={disabled} onChange={onPermission} />
       {context && <ContextBar context={context} threadId={thread.id} provider={provider} accounts={accounts} />}
     </>
   )

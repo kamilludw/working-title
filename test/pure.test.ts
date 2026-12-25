@@ -14,6 +14,7 @@ import { withoutGaps } from '../src/renderer/blankRuns.ts'
 import { stillWaiting } from '../src/renderer/chosen.ts'
 import { families } from '../src/renderer/families.ts'
 import { markedIn, matching } from '../src/renderer/matching.ts'
+import { aboutPermission, aboutPlanning } from '../src/renderer/permissions.ts'
 import { replyAtEnd } from '../src/renderer/rows.ts'
 import { resolve, withModel } from '../src/renderer/settings.ts'
 import {
@@ -580,5 +581,28 @@ describe('/ menu', () => {
     // An unlisted command of the agent's own, such as /review, must stay what it is.
     expect(markedIn(list.slice(1), 'review', null)).toBe(-1)
     expect(markedIn([], '', null)).toBe(-1)
+  })
+})
+
+describe('what an agent may do', () => {
+  const [edits, runs] = [
+    'Edits files in the project by itself. Asks before it goes further.',
+    'Edits files and runs commands in the project by itself. Asks before it goes further.',
+  ]
+  const [nothing, told] = [
+    'Proposes what to do, and changes nothing yet',
+    'Proposes what to do. It is only told not to change anything yet',
+  ]
+  it.each([
+    ['claude', 'ask', 'Asks before it changes anything.', nothing],
+    ['claude', 'edit', edits, nothing],
+    ['claude', 'full', 'Never asks. It can do anything you can do on this computer.', nothing],
+    ['codex', 'ask', 'Asks before it changes anything.', nothing],
+    ['codex', 'edit', runs, told],
+    ['codex', 'full', 'Never asks. It can do anything you can do on this computer.', told],
+    ['local', 'edit', runs, told],
+  ] as const)('is told for %s with %s', (provider, permission, about, planning) => {
+    expect(aboutPermission(provider, permission)).toBe(about)
+    expect(aboutPlanning(provider, permission)).toBe(planning)
   })
 })

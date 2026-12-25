@@ -182,7 +182,9 @@ export const ProjectView = (props: {
               about="You add one with “Always allow” when an agent asks to run it. The bin makes agents ask again."
             >
               {project.allowed.length === 0 ? (
-                <span className="text-muted">Agents ask before they run one that changes something.</span>
+                <span className="text-muted">
+                  With Ask first, agents ask before they run one that changes something.
+                </span>
               ) : (
                 <>
                   <p className="text-muted">Agents run these without asking, whatever follows them.</p>
