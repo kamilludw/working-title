@@ -14,7 +14,7 @@ export const momentOf = (at: number) => {
   const isNear = Math.abs(at - Date.now()) < DAY
   return new Date(at).toLocaleString(undefined, {
     ...(!isNear && { weekday: 'short' }),
-    hour: 'numeric',
+    hour: '2-digit',
     minute: '2-digit',
   })
 }
