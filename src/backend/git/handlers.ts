@@ -41,16 +41,24 @@ export const wantedBase =
       }),
     )
 
-/** The user messages that the agent has: one that is still on its way has nothing kept yet. */
-const isSent = ({ content, status }: Item) => content._tag === 'UserMessage' && !content.during && status !== 'running'
-/** The newest message that began a turn of a chat's agent, and every next one. */
-const newestMessage = (threads: Threads['Service'], id: ThreadId) =>
+/**
+ * The messages that ask for something new. Not one that is still on its way, as nothing is kept for it yet, nor what the
+ * app sends so that the agent mends what came of the last one.
+ */
+const asksAnew = ({ content, status }: Item) =>
+  content._tag === 'UserMessage' &&
+  !content.during &&
+  status !== 'running' &&
+  content.by !== 'check' &&
+  content.by !== 'pullRequest'
+/** The newest message that asked a chat's agent for something new, and every next one. */
+export const newestAsked = (threads: Pick<Threads['Service'], 'watch'>, id: ThreadId) =>
   threads.watch(id).pipe(
     Stream.scan(
       (): ItemId | null => null,
       (newest, event) => {
-        if (event._tag === 'Snapshot') return event.items.findLast(isSent)?.id ?? null
-        return event._tag === 'ItemUpserted' && isSent(event.item) ? event.item.id : newest
+        if (event._tag === 'Snapshot') return event.items.findLast(asksAnew)?.id ?? null
+        return event._tag === 'ItemUpserted' && asksAnew(event.item) ? event.item.id : newest
       },
     ),
     // The seed.
@@ -83,7 +91,7 @@ export const gitHandlers = Effect.gen(function* () {
               ? reading(scope)
               : thread === null
                 ? Stream.fail(new Rejected({ message: 'Only a chat has a last turn.' }))
-                : Stream.switchMap(newestMessage(threads, thread), (message) => reading({ thread, message }))
+                : Stream.switchMap(newestAsked(threads, thread), (message) => reading({ thread, message }))
           return changes.pipe(
             // Most of what an agent touches is ignored by git or already in the list.
             Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),

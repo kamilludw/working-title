@@ -21,8 +21,9 @@ import { runAction } from '../src/backend/git/actions.ts'
 import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
 import { saveCheckpoint } from '../src/backend/git/checkpoints.ts'
 import { fileIn, makeDiffReader } from '../src/backend/git/diff.ts'
+import { newestAsked } from '../src/backend/git/handlers.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { ItemId, ThreadId } from '../src/shared/domain.ts'
+import { type Errand, type Item, ItemId, ThreadId } from '../src/shared/domain.ts'
 import type { ChangedFile, Comparison, GitAction, Repository } from '../src/shared/rpc/git.ts'
 
 const trashed: Array<string> = []
@@ -89,6 +90,28 @@ const short = ({ from, lines, path, status }: ChangedFile) =>
   `${status} ${from === null ? '' : `${from} → `}${path}${lines ? ` +${lines.added} -${lines.removed}` : ''}`
 const listed = ({ groups }: Repository) =>
   Object.fromEntries(groups.map(({ comparison, files }) => [comparison._tag, files.map(short)]))
+
+describe('the last turn', () => {
+  it.effect('goes on while the app has the agent mend what came of it', () =>
+    Effect.gen(function* () {
+      const message = (id: string, by?: typeof Errand.Type): Item => ({
+        id: ItemId.make(id),
+        status: 'completed',
+        content: { _tag: 'UserMessage', text: '', ...(by && { by }) },
+      })
+      const later = [message('4', 'pullRequest'), message('5', 'followUp'), message('6', 'check'), message('7')]
+      const events = Stream.make(
+        { _tag: 'Snapshot' as const, items: [message('1'), message('2'), message('3', 'check')], approvals: [] },
+        ...later.map((item) => ({ _tag: 'ItemUpserted' as const, item })),
+      )
+      const began = yield* Stream.runCollect(newestAsked({ watch: () => events }, ThreadId.make('t')))
+      assert.deepStrictEqual(
+        began,
+        ['2', '5', '7'].map((id) => ItemId.make(id)),
+      )
+    }),
+  )
+})
 
 describe('changes', () => {
   it('are read from git, whatever the names', () => {

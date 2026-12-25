@@ -25,6 +25,13 @@ test('a check after a turn fails, goes to the agent, and passes', async ({ heart
   // The app's own messages are not the user's.
   await page.getByLabel('Message', { exact: true }).press('Meta+ArrowUp')
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue('write a.txt')
+
+  // Nor do they begin a turn: what they led to belongs to what the user asked for.
+  await hearthside.panel('Changes')
+  const changes = page.getByRole('complementary', { name: 'Changes' })
+  await changes.getByRole('button', { name: 'Last turn' }).click()
+  await expect(changes.getByRole('button', { name: 'fixes.txt' }).first()).toBeVisible()
+  await expect(changes.getByRole('button', { name: 'a.txt' }).first()).toBeVisible()
 })
 
 test('a check that hangs can be stopped', async ({ hearthside }) => {
