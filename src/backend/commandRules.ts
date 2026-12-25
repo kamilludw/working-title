@@ -252,6 +252,8 @@ export const mayFillFile = (line: string) =>
     /[\\#\n]/.test(line) ? line : line.replace(/'[^']*'|"[^"$`]*"|("[\s\S]*)/g, "''$1"),
   )
 
+/** Words after these are texts and files. */
+const HARMLESS = /^(echo|true|pwd|head|tail|grep|wc|cat)$/
 /** Changes nothing and shows nothing from outside the folder. */
 const isHarmless = ({ piped, words }: Part, folder: string) => {
   const [tool = '', ...args] = words
@@ -270,8 +272,6 @@ export const foldersOf = (line: string, at: string) => [
 ]
 
 /** Options of `git fetch` and `git pull` that are sure not to take the next word as their value. */
-/** Words after these are texts and files. */
-const HARMLESS = /^(echo|true|pwd|head|tail|grep|wc|cat)$/
 const FLAG = /^(-[apqtv]+|--(all|rebase|ff|ff-only|prune|tags|quiet|verbose|autostash|no-[\w-]+|[\w-]+=.*))$/
 /** What a server keeps the code of pull requests under, also of those from forks. */
 const PULL_REQUEST = /^(refs\/)?(pull|merge-requests)\/\d+\//
@@ -646,7 +646,14 @@ export const missingRules = (
 export const isStillRule = (rule: string, folder: string) => missingRules(rule, [], folder)?.join() === rule
 
 /** Groups of commands of tools that aren't known here. */
-const GROUP = /^(php artisan|(aws|az|gcloud|supabase) \S+)$/
+const GROUP =
+  /^(php artisan|(aws|az|gcloud|supabase)( \S+)?|kubectl|helm|terraform|pulumi|brew|pip|pipx|gem|apt|apt-get|systemctl|podman|docker-compose|heroku|vercel|netlify|wrangler|firebase|(kubectl|podman|docker-compose) (exec|run))$/
+/** What runs any command or code besides `RUNS_ANYTHING`, or ends the programs of others. */
+const FINAL = new Set(
+  '. source exec builtin noglob coproc watch timeout gtimeout nice stdbuf setsid caffeinate parallel script expect osascript doas su find awk gawk java lua Rscript xcrun tmux screen psql mysql sqlite3 mongosh kill pkill killall dd shred rmdir unlink trash crontab launchctl diskutil security'.split(
+    ' ',
+  ),
+)
 /** A program that has tasks of its own, or may have them, without one. */
 const isTaskless = ([tool = '', second = '', ...more]: ReadonlyArray<string>) => {
   const line = `${tool} ${second} `
@@ -660,9 +667,14 @@ const isTaskless = ([tool = '', second = '', ...more]: ReadonlyArray<string>) =>
 export const isFinal = (pattern: string) => {
   const [, start] = /^([\s\S]*?)[ :]?(?<!\\)\*/.exec(pattern) ?? []
   if (start === undefined) return false
-  const words = start.split(/\s+/)
-  const [tool = '', second = '', third = ''] = words
-  if (tool === '') return true
+  // Of several commands only the first would be judged below.
+  if (/[;&|\n`(){}<>]/.test(start.replace(/'[^']*'|"[^"$`]*"/g, ''))) return true
+  const [named = '', ...rest] = start.replace(/^(\w+=\S*(\s+|$))+/, '').split(/\s+/)
+  // `python3.13` is one of Python's names, and quotes or a backslash hide which it is.
+  const tool = programOf(named).replace(/^(python|ruby|perl|php|lua|pip)[\d.]+$/, '$1')
+  const [second = '', third = ''] = rest
+  const words = [tool, ...rest]
+  if (tool === '' || /['"\\]/.test(named) || FINAL.has(tool)) return true
   if (tool === 'git') return !GIT.has(second)
   if (tool === 'gh') return !GH.has(third)
   // Claude often names only what starts it, as in `npm run *`.

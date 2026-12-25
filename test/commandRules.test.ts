@@ -201,6 +201,11 @@ describe('isFinal', () => {
       ...['npx prisma *', 'cargo sqlx *', 'dotnet ef *', 'php artisan *', 'npm *', 'npx *', 'make *', 'python3 *'],
       ...['npm add *', 'pnpm add *', 'yarn add *', 'cargo add *', 'uv add *', 'npm ci *', 'pip install *'],
       ...['go get *', 'uv sync *', 'pnpm up *', 'yarn global *', 'npm it *'],
+      // However it is written, and whatever comes before it.
+      ...['/bin/bash *', './node_modules/.bin/tsx *', 'python3.13 *', "'git' *", '\\git *', 'A=1 bash *', 'A=1 *'],
+      ...['npm test && rm *', 'git commit -m x; git push *', 'git log | sh *', 'npm test\nrm *', 'echo $(rm *'],
+      ...['exec *', 'source *', 'timeout 5 *', 'watch *', 'find . *', 'awk *', 'osascript -e *', 'kill -9 *', 'dd *'],
+      ...['kubectl *', 'terraform *', 'brew *', 'aws *', 'docker-compose exec *', 'podman run *', 'java -jar *'],
     ])
       expect(isFinal(pattern), pattern).toBe(true)
   })
@@ -216,6 +221,7 @@ describe('isFinal', () => {
         'npm test *',
         'npm run build *',
       ],
+      ...['A=1 npm test *', 'git log --grep "a|b" *', './run.sh *', 'sed *', 'sqlite3x *'],
       ...['curl *', 'curl -sS *', 'ls *', 'mkdir q *', 'touch *', 'cp *', 'npx vitest *', 'pnpm exec tsc *'],
       ...[
         'npm run build',
