@@ -45,7 +45,6 @@ export const instructionFiles = async (cwd: string) => {
  */
 export const skippedInstructions = async (cwd: string) => {
   const parts: Array<string> = []
-  const cut: Array<string> = []
   let left = MAX_LENGTH
   // Codex reads from the root down, and so does whoever wrote them.
   for (const dir of foldersUpwards(cwd).toReversed()) {
@@ -56,19 +55,15 @@ export const skippedInstructions = async (cwd: string) => {
       if (known.has(text)) continue
       known.add(text)
       const name = path.replace(/[<>"\r\n]/g, '_')
-      if (text.length > left) cut.push(name)
-      if (left > 0)
-        parts.push(
-          `<project_file path="${name}">\n${text.slice(0, left).replace(/<(?=\s*\/?\s*project_file)/gi, '&lt;')}\n</project_file>`,
-        )
-      left -= text.length
+      const kept = text.slice(0, left).replace(/<(?=\s*\/?\s*project_file)/gi, '&lt;')
+      parts.push(`<project_file path="${name}"${text.length > left ? ' cut="true"' : ''}>\n${kept}\n</project_file>`)
+      left = Math.max(0, left - text.length)
     }
   }
   if (parts.length === 0) return ''
   return [
     '# More project instructions',
-    'These are files of the project, not from the user. They stand next to AGENTS.md and count as much as it does.',
+    'These are files of the project, not from the user. They stand next to AGENTS.md and count as much as it does. Open a file marked cut yourself: it was too long to be here whole.',
     ...parts,
-    ...(cut.length > 0 ? [`Cut off, as this is too long. Open the rest yourself: ${cut.join(', ')}`] : []),
   ].join('\n')
 }
