@@ -19,6 +19,8 @@ export interface TerminalView {
   /** Shows it in an element, and fits it to that. Returns what takes it out again. */
   readonly attach: (container: HTMLElement) => () => void
   readonly focus: () => void
+  /** As if the user typed it. Line breaks and the like become spaces, so that nothing runs. */
+  readonly type: (text: string) => void
   readonly selection: () => string
   readonly clearSelection: () => void
   /**
@@ -290,6 +292,7 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
       }
     },
     focus: () => terminal.focus(),
+    type: (text) => terminal.input(text.replace(/\p{Cc}+/gu, ' ')),
     selection: () => terminal.getSelection(),
     clearSelection: () => terminal.clearSelection(),
     find: (query, step) => {

@@ -1,19 +1,19 @@
 /**
- * Takes what the user types while a new chat isn't there yet. It would go into the chat that is still shown, and Enter
- * would send it there. The new chat's message box gets it once that takes the focus.
+ * Takes what the user types while a new chat or terminal isn't there yet. It would go into the one that is still shown,
+ * and Enter would send it there. The new one gets it once that takes the focus.
  */
-export const catchTyping = () => {
+export const catchTyping = (label: string) => {
   const field = document.createElement('textarea')
-  field.setAttribute('aria-label', 'Message for the new chat')
+  field.setAttribute('aria-label', label)
   field.className = 'pointer-events-none fixed top-0 left-0 size-px opacity-0'
   const before = document.activeElement
-  // Nothing is sent that the user can't see.
+  // Nothing is sent or run that the user can't see.
   field.addEventListener('keydown', (event) => event.key === 'Enter' && !event.shiftKey && event.preventDefault())
   document.body.append(field)
   field.focus()
   const isFocused = () => document.activeElement === field
   return {
-    /** The chat is there. `use` gets what was typed, unless that is nothing. */
+    /** It is there. `use` gets what was typed, unless that is nothing. */
     handOver: (use: (text: string) => void) => {
       const end = () => {
         field.remove()
@@ -24,7 +24,7 @@ export const catchTyping = () => {
       // In case nothing takes the focus.
       setTimeout(() => field.blur(), 1_000)
     },
-    /** There will be no new chat. */
+    /** There will be none. */
     cancel: () => {
       if (isFocused() && before instanceof HTMLElement) before.focus()
       field.remove()

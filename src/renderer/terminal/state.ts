@@ -7,9 +7,10 @@ import type { Command, Terminal, TerminalId } from '../../shared/rpc/terminal.ts
 import { askForFocus } from '../areas.ts'
 import { Backend, type Call } from '../backend.ts'
 import { report } from '../call.ts'
+import { catchTyping } from '../earlyTyping.ts'
 import { folderAtom } from '../files/state.ts'
 import { openedAtom, placeOf, revealAtom, terminalAtom, terminalTallAtom } from '../ui.ts'
-import { likelySize, type Run } from './view.ts'
+import { likelySize, type Run, viewOf } from './view.ts'
 
 /** Those of every place. */
 export const terminalsAtom = Backend.runtime
@@ -83,21 +84,34 @@ export const useOpenTerminal = (place: Place) => {
   const setTall = useAtomSet(terminalTallAtom)
   return useCallback(
     async (command: Command | null, focus: 'focus' | 'keepFocus' = 'focus') => {
+      const typing = focus === 'focus' && command === null ? catchTyping('Command for the new terminal') : null
       const mayFocus = askForFocus()
+      let isHidden = false
+      const stopWatching = registry.subscribe(terminalAtom, (open) => {
+        if (open) return
+        isHidden = true
+        typing?.cancel()
+      })
       const exit = await run((client) =>
         client('OpenTerminal', { place, command, ...likelySize() }).pipe(
           Effect.tap((id) =>
             Effect.sync(() => {
               setActive(id)
+              if (isHidden) return
               if (focus === 'focus' && mayFocus()) setFocus(id)
               setOpen(true)
+              typing?.handOver((text) => viewOf(id, place, run).type(text))
             }),
           ),
         ),
       )
+      stopWatching()
       report(registry, new Set(['OpenTerminal']), exit)
       // Problems are shown above the chat.
-      if (Exit.isFailure(exit)) setTall(false)
+      if (Exit.isFailure(exit)) {
+        setTall(false)
+        typing?.cancel()
+      }
     },
     [place, run, registry, setActive, setFocus, setOpen, setTall],
   )

@@ -194,7 +194,7 @@ export const App = () => {
       setTimeout(focusMessage)
       return
     }
-    const typing = catchTyping()
+    const typing = catchTyping('Message for the new chat')
     const isCreated = await call((client) =>
       (projectId === null ? client('CreateScratchChat', undefined) : client('CreateThread', { projectId })).pipe(
         Effect.tap(({ id }) =>

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Hearthside, test } from './harness.ts'
 
@@ -521,4 +521,58 @@ test('a shell that starts late leaves the keyboard also where the user came back
   await expect(screen(hearthside)).toContainText('shop $')
   await page.keyboard.type('thought')
   await expect(message).toHaveValue('half a thought')
+})
+
+test('what is typed before a shell is there waits at its prompt', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  const made = (name: string) => existsSync(join(hearthside.project, name))
+  await message.click()
+  await hearthside.beforeAnswers(async () => {
+    await page.keyboard.press('Meta+j')
+    await page.keyboard.type('touch one')
+    await page.keyboard.press('Enter')
+  })
+  await expect(screen(hearthside)).toContainText('touch one')
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+  await expect(message).toHaveValue('')
+  await page.waitForTimeout(500)
+  expect(made('one')).toBe(false)
+  await page.keyboard.press('Enter')
+  await expect.poll(() => made('one')).toBe(true)
+  await expect(hearthside.transcript()).not.toContainText('touch')
+
+  // Nor does it go to the terminal before.
+  await hearthside.beforeAnswers(async () => {
+    await page.keyboard.press('Meta+Shift+j')
+    await page.keyboard.type('touch two')
+  })
+  await expect(tabs(hearthside)).toHaveCount(2)
+  await expect(screen(hearthside)).toContainText('touch two')
+  await expect(screen(hearthside)).not.toContainText('touch one')
+  await tabs(hearthside).first().click()
+  await expect(screen(hearthside)).toContainText('touch one')
+  await expect(screen(hearthside)).not.toContainText('touch two')
+})
+
+test('a terminal that is hidden or fails before it is there gives the keyboard back', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  await message.click()
+  await hearthside.beforeAnswers(async () => {
+    await page.keyboard.press('Meta+j')
+    await page.keyboard.type('ls')
+    await page.keyboard.press('Meta+j')
+    await expect(message).toBeFocused()
+    await page.keyboard.type('half a ')
+  })
+  await page.waitForTimeout(1_000)
+  await expect(page.getByRole('region', { name: 'Terminal' })).toBeHidden()
+  await page.keyboard.type('thought')
+  await expect(message).toHaveValue('half a thought')
+
+  renameSync(hearthside.project, `${hearthside.project}-gone`)
+  await page.keyboard.press('Meta+Shift+j')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(message).toBeFocused()
 })

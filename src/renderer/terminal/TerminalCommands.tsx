@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomMount, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import type { Place } from '../../shared/domain.ts'
 import { isSameCommand, type ProjectCommand } from '../../shared/rpc/terminal.ts'
@@ -88,6 +88,8 @@ const ProjectCommands = ({ place, onClose }: { readonly place: Place; readonly o
 /** The commands for terminals that work whether or not one is shown. */
 export const TerminalCommands = ({ place }: { readonly place: Place }) => {
   const [choosing, setChoosing] = useAtom(commandsOpenAtom)
+  // Or the first ⌘J would wait for them, and what is typed meanwhile go to the agent.
+  useAtomMount(terminalsAtom)
   const open = useOpenTerminal(place)
   const lastTests = useAtomValue(lastTestsAtom(place))
   const runTests = useRunTests(place)
