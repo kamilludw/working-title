@@ -514,6 +514,31 @@ const fill = async (hearthside: Hearthside) => {
   await hearthside.launch()
 }
 
+test('what the app says about an empty file is not found in the chat', async ({ hearthside }) => {
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  const id = randomUUID()
+  const changes = [
+    { path: 'a.txt', kind: 'add', diff: '' },
+    { path: 'b.ts', kind: 'add', diff: 'const empty = 1' },
+  ]
+  const json = JSON.stringify({ id, status: 'completed', content: { _tag: 'FileChange', changes } })
+  db.prepare('INSERT INTO items (threadId, id, json) SELECT id, ?, ? FROM threads').run(id, json)
+  db.close()
+  await hearthside.launch()
+  await expect(hearthside.transcript()).toContainText('Changed a.txt, b.ts')
+  const { page } = hearthside
+  await page.keyboard.press('Meta+f')
+  await page.getByRole('textbox', { name: 'Find in chat' }).fill('empty')
+  await expect(page.getByRole('search')).toContainText('1 of 1')
+  await expect(hearthside.transcript()).toContainText('add a.txt (empty)')
+  const marked = () =>
+    page.evaluate(() => [...(CSS.highlights.get('find') ?? [])].map((it) => (it as Range).startContainer.textContent))
+  await expect.poll(marked).toEqual(['+const empty = 1'])
+})
+
 test('open an unread chat at the start of its last reply', async ({ hearthside }) => {
   const titles = ['long', 'short', 'failing']
   for (const title of titles) {
