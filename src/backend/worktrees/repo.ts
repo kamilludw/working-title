@@ -337,22 +337,43 @@ export const forgetFork = (cwd: string, branch: string) =>
 /** For a folder that isn't marked yet. */
 const hooksOff = (isFork: boolean) => (isFork ? NO_HOOKS : [])
 
+/** Git's log of `ref`, the newest first. Nothing when it keeps none. */
+const movesOf = (cwd: string, ref: string) =>
+  Effect.map(
+    tryGit(['log', '--walk-reflogs', '--no-show-signature', '--format=%H %gs', ref, '--'], { cwd }),
+    ({ stdout }) => stdout.split('\n').filter(Boolean),
+  )
+const commitOf = (move: string) => move.slice(0, move.indexOf(' '))
+/** The commits that these went to, and those before them, that no server's branch has. */
+const loose = (cwd: string, moves: ReadonlyArray<string>) =>
+  moves.length === 0
+    ? Effect.succeed([])
+    : Effect.map(git(['rev-list', ...new Set(moves.map(commitOf)), '--not', '--remotes', '--'], { cwd }), (list) =>
+        list.split('\n').filter(Boolean),
+      )
+/** As `git fetch origin pull/7/head:pr-7` and `git branch pr-7 FETCH_HEAD` write it. */
+const isFetchedBranch = (move: string) => /^\w+ (?:fetch |branch: Created from FETCH_HEAD$)/.test(move)
+
 /**
- * Whether git's configuration says that a branch came from a stranger: `noteFork` was there, it follows a pull request, as `checkOutPullRequest`
- * notes it, or the address of a repo that isn't one of the remotes, as `gh pr checkout` does when you may push there.
+ * Whether a branch came from a stranger. Git's configuration says so when `noteFork` was there, when it follows a pull request, as
+ * `checkOutPullRequest` notes it, or the address of a repo that isn't one of the remotes, as `gh pr checkout` does when
+ * you may push there. Git's log says so when it was fetched by itself, and no server's branch has that.
  */
 const isStrangers = Effect.fnUntraced(function* (cwd: string, branch: string) {
   const config = yield* readRemotes(cwd)
   if (config.has(`branch.${branch}.${FORK}`) || config.get(`branch.${branch}.merge`)?.startsWith('refs/pull/'))
     return true
   const known = remotesIn(config)
-  return ['remote', 'pushremote'].some((key) => {
+  const isElsewhere = ['remote', 'pushremote'].some((key) => {
     const from = config.get(`branch.${branch}.${key}`) ?? ''
     // The name of a remote has none.
     if (!from.includes(':')) return false
     const repo = repoIn(from)
     return repo !== null && !known.some((remote) => remote.repo === repo)
   })
+  if (isElsewhere) return true
+  const moves = yield* movesOf(cwd, `${LOCAL}${branch}`)
+  return (yield* loose(cwd, moves.filter(isFetchedBranch))).length > 0
 })
 
 /**
@@ -453,23 +474,14 @@ const branchIn = Effect.fnUntraced(function* (folder: string) {
  * `git checkout FETCH_HEAD`, and that no server's branch has. Git's log of the folder tells.
  */
 const isFetched = Effect.fnUntraced(function* (cwd: string) {
-  const { stdout } = yield* tryGit(['log', '--walk-reflogs', '--no-show-signature', '--format=%H %gs', 'HEAD', '--'], {
-    cwd,
-  })
-  // The newest first.
-  const moves = stdout.split('\n').filter(Boolean)
+  const moves = yield* movesOf(cwd, 'HEAD')
   const isFetch = (move: string) => /^\w+ (?:checkout: moving from \S+|reset: moving) to FETCH_HEAD\b/.test(move)
   const fetched = moves.filter(isFetch)
   if (fetched.length === 0) return false
-  const commitOf = (move: string) => move.slice(0, move.indexOf(' '))
-  const loose = (some: ReadonlyArray<string>) =>
-    Effect.map(git(['rev-list', ...new Set(some.map(commitOf)), '--not', '--remotes', '--'], { cwd }), (list) =>
-      list.split('\n').filter(Boolean),
-    )
-  const theirs = new Set(yield* loose(fetched))
+  const theirs = new Set(yield* loose(cwd, fetched))
   if (theirs.size === 0) return false
   const since = moves.slice(0, moves.findLastIndex(isFetch) + 1)
-  const unpushed = new Set(yield* loose(since))
+  const unpushed = new Set(yield* loose(cwd, since))
   // What an amend or a rebase makes of a stranger's commit has another number, and is still theirs.
   let isTheirs = false
   for (const move of since.reverse()) {
@@ -486,7 +498,7 @@ const isFetched = Effect.fnUntraced(function* (cwd: string) {
   const last = moves.findIndex((move) => /^\w+ checkout: /.test(move))
   // Also what was here before an amend or a rebase.
   const here = last < 0 ? moves : moves.slice(0, last + 1)
-  return (yield* loose(here)).some((commit) => theirs.has(commit))
+  return (yield* loose(cwd, here)).some((commit) => theirs.has(commit))
 })
 
 /**

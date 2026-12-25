@@ -204,6 +204,30 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('tells a branch that git itself made of a pull request, until a server’s branch has it', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      const theirs = join(dir, 'colleague')
+      git(theirs, 'switch', '-qc', 'patch')
+      commit(theirs, { 'a.txt': 'theirs\n' })
+      git(theirs, 'push', '-q', 'origin', 'HEAD:refs/pull/7/head', 'main:release')
+      git(shop, 'fetch', '-q', 'origin', 'refs/pull/7/head:pr-7', 'release:release')
+      git(shop, 'fetch', '-q', 'origin', 'refs/pull/7/head')
+      git(shop, 'branch', 'made', 'FETCH_HEAD')
+      const areStrange = Effect.forEach(['pr-7', 'made', 'release'], (branch) => Repo.hasForksCode(shop, branch)).pipe(
+        Effect.provide(tools),
+      )
+      assert.deepStrictEqual(yield* areStrange, [true, true, false])
+      git(shop, 'switch', '-q', 'pr-7')
+      commit(shop, { 'b.txt': 'on top\n' })
+      assert.deepStrictEqual(yield* areStrange, [true, true, false])
+      git(join(dir, 'remote.git'), 'update-ref', 'refs/heads/main', 'refs/pull/7/head')
+      git(shop, 'fetch', '-q', 'origin')
+      assert.deepStrictEqual(yield* areStrange, [false, false, false])
+    }),
+  )
+
   it.live('tells a fork’s commit without a branch also once it was written anew', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools } = yield* setup

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -94,7 +95,9 @@ describe('Exec', () => {
       const running = yield* Effect.forkChild(sh(stubborn, { onOutput }))
       const child = yield* Deferred.await(pid)
       yield* Fiber.interrupt(running)
-      assert.throws(() => process.kill(child, 0))
+      // One that has ended stays listed until the system has cleaned up after it.
+      const state = spawnSync('ps', ['-o', 'state=', '-p', String(child)], { encoding: 'utf8' }).stdout.trim()
+      assert.match(state, /^(Z.*)?$/)
     }).pipe(Effect.provide(Tools)),
   )
 })

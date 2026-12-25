@@ -867,7 +867,7 @@ describe('search', () => {
       const ask = (text: string) => item('q', { _tag: 'UserMessage', text })
       const reply = (text: string) => item('r', { _tag: 'AgentMessage', text })
       yield* store.saveItems(whole, [ask('why does the basket lose an ostrich?')])
-      yield* store.saveItems(split, [ask('why is the basket empty?'), reply('The ostrich ate it, my mv says.')])
+      yield* store.saveItems(split, [ask('why is the basket empty?'), reply('The ostrich ate it, my €v says.')])
       yield* store.saveItems(named, [ask('look'), reply('It was the ostrich.')])
       yield* store.saveItems(other, [ask('the basket')])
       yield* threads.renameThread(named, 'Basket total')
@@ -882,11 +882,11 @@ describe('search', () => {
       ])
       // The one with the most of them is shown.
       assert.deepStrictEqual(yield* find('basket ostrich says'), [[split, 'r']])
-      assert.deepStrictEqual(yield* find('empty mv'), [[split, 'q']])
+      assert.deepStrictEqual(yield* find('empty €v'), [[split, 'q']])
       assert.deepStrictEqual(yield* find('basket total'), [[named, null]])
       assert.deepStrictEqual(yield* find(`empty ${basename(dir)}`), [[split, 'q']])
       assert.deepStrictEqual(yield* find('basket ostrich nowhere'), [])
-      assert.deepStrictEqual(yield* find('mv'), [])
+      assert.deepStrictEqual(yield* find('€v'), [])
       yield* threads.deleteThread(named)
       assert.deepStrictEqual(yield* find('basket total'), [])
     }),
@@ -897,12 +897,12 @@ describe('search', () => {
       const { launch } = yield* setup
       const { newThread, store } = yield* launch
       const [old, busy] = [yield* newThread, yield* newThread]
-      yield* store.saveItems(old, [item('m', { _tag: 'UserMessage', text: 'needle mv' })])
+      yield* store.saveItems(old, [item('m', { _tag: 'UserMessage', text: 'needle €v' })])
       yield* store.saveItems(
         busy,
         Array.from({ length: 5_000 }, (_, nth) => command(nth)),
       )
-      const { cut, found } = yield* store.search(['needle', 'mv'])
+      const { cut, found } = yield* store.search(['needle', '€v'])
       assert.deepStrictEqual([found.map(({ threadId }) => threadId), cut], [[old], false])
       assert.isTrue((yield* store.search(['needle'])).cut)
     }),
