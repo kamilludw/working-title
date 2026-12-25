@@ -1,7 +1,7 @@
-import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { type ItemId, type ItemStatus, isActive, PROVIDER_NAMES, type Thread } from '../shared/domain.ts'
 import { checkIn } from '../shared/transcript.ts'
 import { progressOf } from './amounts.ts'
@@ -151,6 +151,7 @@ export const CompareView = (props: {
   readonly threads: ReadonlyArray<Thread>
 }) => {
   const { sides, threads } = props
+  const registry = useContext(RegistryContext)
   const call = useCall()
   const open = useAtomSet(openedAtom)
   const setCompared = useAtomSet(comparedAtom)
@@ -176,7 +177,7 @@ export const CompareView = (props: {
         if (!listed || listed.gone || listed.fixed !== null) return
         const state = yield* inspectWorktree(client, projectId, listed.path)
         const chats = threads.filter((it) => it.worktree?.path === listed.path).map(({ id }) => id)
-        const problems = yield* removeWorktrees(client, projectId, [{ worktree: listed, state, chats }])
+        const problems = yield* removeWorktrees(client, registry, projectId, [{ worktree: listed, state, chats }])
         if (problems && problems.length > 0) return yield* Effect.fail({ message: problems.join('\n') })
       }),
     )

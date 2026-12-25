@@ -1,7 +1,7 @@
-import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { isActive, type Project, type ProjectId, type Thread } from '../shared/domain.ts'
 import { count } from '../shared/markdown.ts'
 import type { ListedWorktree, Loss, WorktreeState } from '../shared/rpc/worktrees.ts'
@@ -9,6 +9,7 @@ import { BRANCH_PATTERN } from '../shared/ticket.ts'
 import { age } from './ages.ts'
 import { Backend, type Call } from './backend.ts'
 import { errorAtom, useCall } from './call.ts'
+import { unsavedIn } from './files/state.ts'
 import { sizeOf } from './healthReport.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { usePorts } from './Ports.tsx'
@@ -85,6 +86,7 @@ export const WorktreeList = ({
   const inspected = useAtomValue(statesAtom(projectId))
   const makings = useAtomValue(makingsAtom)
   const ports = usePorts(projectId)
+  const registry = useContext(RegistryContext)
   const call = useCall()
   const setOpened = useAtomSet(openedAtom)
   const setError = useAtomSet(errorAtom)
@@ -114,6 +116,7 @@ export const WorktreeList = ({
     if (fixed) return FIXED[fixed]
     const busy = busyWith(path)
     if (busy) return busy
+    if (unsavedIn(registry, path).length > 0) return 'Has unsaved text'
     const state = states.get(path)
     return state && isLossless(state.loss) ? null : 'Has work that is nowhere else'
   }
@@ -126,7 +129,7 @@ export const WorktreeList = ({
     })
     return Effect.fnUntraced(function* (client) {
       const paths = wanted.map(({ worktree }) => worktree.path)
-      const problems = yield* removeWorktrees(client, projectId, wanted, {
+      const problems = yield* removeWorktrees(client, registry, projectId, wanted, {
         onRemove: (done) => setRemoving({ paths, done }),
       })
       if (problems === null) return

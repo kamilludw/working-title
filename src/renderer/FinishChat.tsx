@@ -53,7 +53,7 @@ export const useFinishChat = () => {
           if (state) {
             // Those in the archive.
             const chats = sharing(threads, id).map((chat) => chat.id)
-            const problems = yield* removeWorktrees(client, projectId, [{ worktree: listed, state, chats }], {
+            const problems = yield* removeWorktrees(client, registry, projectId, [{ worktree: listed, state, chats }], {
               finishing: title,
             })
             if (problems === null) return

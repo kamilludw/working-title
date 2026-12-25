@@ -40,6 +40,8 @@ export interface RemovedWorktree {
   readonly mergedBranch: string | null
   /** What only exists there. */
   readonly files: number
+  /** Files with text that was never saved. */
+  readonly unsaved: number
   readonly commits: number
   readonly repositories: number
   readonly chats: number

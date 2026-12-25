@@ -2,6 +2,8 @@ import { undo } from '@codemirror/commands'
 import { SearchQuery } from '@codemirror/search'
 import { EditorState, Text, type TransactionSpec } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
+import { AtomRegistry } from 'effect/reactivity'
+import { vi } from 'vitest'
 import { indentationOf } from '../src/renderer/editor.ts'
 import { countOf } from '../src/renderer/editorFind.ts'
 import {
@@ -16,6 +18,7 @@ import {
 } from '../src/renderer/files/buffer.ts'
 import { makeFinder, parseLocation, partShown } from '../src/renderer/files/find.ts'
 import { candidates, fileIn, relativeTo, shorten } from '../src/renderer/files/links.ts'
+import { bufferAtom, tabsAtom, unsavedIn } from '../src/renderer/files/state.ts'
 import {
   allOpen,
   close,
@@ -38,6 +41,19 @@ const typed = (state: EditorState, insert: string) => state.update({ changes: { 
 
 describe('unsaved text', () => {
   const start = bufferOf('a.ts', { text: 'one\ntwo\n', version: v('1') })
+
+  it('is found in both halves, and only in the folder that is asked for', () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+    const registry = AtomRegistry.make()
+    registry.set(tabsAtom('/shop-a'), showBeside(show(show(NO_TABS, 'left.ts'), 'saved.ts'), 'src/right.ts'))
+    for (const path of ['/shop-a/left.ts', '/shop-a/src/right.ts', '/shop/other.ts'])
+      registry.set(bufferAtom(path), typed(start, 'my '))
+    registry.set(bufferAtom('/shop-a/saved.ts'), start)
+    registry.set(tabsAtom('/shop'), show(NO_TABS, 'other.ts'))
+    assert.deepStrictEqual([...unsavedIn(registry, '/shop-a')].sort(), ['left.ts', 'src/right.ts'])
+    registry.set(bufferAtom('/shop-a/left.ts'), null)
+    assert.deepStrictEqual(unsavedIn(registry, '/shop-a'), ['src/right.ts'])
+  })
 
   it('follows the disk while untouched, with the cursor where it was', () => {
     const there = start.update({ selection: { anchor: 5 } }).state

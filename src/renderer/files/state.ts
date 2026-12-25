@@ -1,6 +1,6 @@
 import type { EditorState } from '@codemirror/state'
 import { Effect, Stream } from 'effect'
-import { AsyncResult, Atom } from 'effect/reactivity'
+import { AsyncResult, Atom, type AtomRegistry } from 'effect/reactivity'
 import type { Place, Workspace } from '../../shared/domain.ts'
 import { type FileKind, type SearchOptions, WHOLE } from '../../shared/rpc/files.ts'
 import type { VersionOf } from '../../shared/rpc/versions.ts'
@@ -11,7 +11,7 @@ import type { Trail } from '../trail.ts'
 import { saved } from '../ui.ts'
 import { whileVisible } from '../visible.ts'
 import { baseOf, type Disk, isUnsaved, restored } from './buffer.ts'
-import { NO_TABS, nameOf, type Side, type Tabs, within } from './tabs.ts'
+import { allOpen, NO_TABS, nameOf, type Side, type Tabs, within } from './tabs.ts'
 
 /** What a file can be compared with. */
 export type Against =
@@ -106,6 +106,9 @@ export const unsavedAtom = Atom.family((file: string) =>
     return buffer !== null && isUnsaved(buffer)
   }),
 )
+/** The open files of a folder with unsaved text, by relative path. */
+export const unsavedIn = (registry: AtomRegistry.AtomRegistry, folder: string) =>
+  allOpen(registry.get(tabsAtom(folder))).filter((path) => registry.get(unsavedAtom(within(folder, path))))
 /** What to ask the user about: another version that somebody else wrote. */
 export const theirsAtom = Atom.family((file: string) =>
   Atom.make((get) => {

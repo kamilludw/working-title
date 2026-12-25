@@ -411,12 +411,13 @@ ipcMain.handle(
   async (event, worktrees: ReadonlyArray<RemovedWorktree>, finishing: string | null) => {
     const [first] = worktrees
     if (!isOurs(event) || !window || !first) return null
-    const sum = (of: 'files' | 'commits' | 'repositories' | 'chats' | 'followUps' | 'terminals') =>
+    const sum = (of: 'files' | 'unsaved' | 'commits' | 'repositories' | 'chats' | 'followUps' | 'terminals') =>
       worktrees.reduce((all, worktree) => all + worktree[of], 0)
     const [files, commits, chats, followUps] = [sum('files'), sum('commits'), sum('chats'), sum('followUps')]
-    const [repositories, terminals] = [sum('repositories'), sum('terminals')]
+    const [repositories, terminals, unsaved] = [sum('repositories'), sum('terminals'), sum('unsaved')]
     const lost = [
       ...(files > 0 ? [count(files, 'changed file')] : []),
+      ...(unsaved > 0 ? [`${count(unsaved, 'file')} with unsaved text`] : []),
       ...(commits > 0 ? [`${count(commits, 'commit')} that no branch has`] : []),
       ...(repositories > 0 ? [`${count(repositories, 'repository', 'repositories')} inside, commits and all`] : []),
     ].join(' and ')

@@ -1,7 +1,9 @@
 import { Effect, Option, Stream } from 'effect'
+import type { AtomRegistry } from 'effect/reactivity'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import type { ListedWorktree, WorktreeState } from '../shared/rpc/worktrees.ts'
 import type { Backend } from './backend.ts'
+import { bufferAtom, unsavedIn } from './files/state.ts'
 import { nameOf } from './worktrees.ts'
 
 /** A worktree as the user has seen it, and the chats that work there. */
@@ -14,6 +16,7 @@ export interface Unwanted {
 /** Asks the user, and then removes them. Null when the user keeps them, or else what went wrong. */
 export const removeWorktrees = Effect.fnUntraced(function* (
   client: Backend['Service'],
+  registry: AtomRegistry.AtomRegistry,
   projectId: ProjectId,
   unwanted: ReadonlyArray<Unwanted>,
   {
@@ -34,6 +37,7 @@ export const removeWorktrees = Effect.fnUntraced(function* (
         name: nameOf(path),
         mergedBranch: state.merged ? branch : null,
         ...state.loss,
+        unsaved: unsavedIn(registry, path).length,
         chats: chats.length,
         followUps: waiting.filter(({ threadId }) => chats.includes(threadId)).length,
         terminals: open.filter(({ root }) => root === path).length,
@@ -50,7 +54,16 @@ export const removeWorktrees = Effect.fnUntraced(function* (
       path: worktree.path,
       losing: state.loss,
       deleteBranch: answer.deleteBranches && state.merged,
-    }).pipe(Effect.catch(({ message }) => Effect.sync(() => problems.push(`${nameOf(worktree.path)}: ${message}`))))
+    }).pipe(
+      // Or it would come back in a new worktree of the same name.
+      Effect.tap(() =>
+        Effect.sync(() => {
+          for (const path of unsavedIn(registry, worktree.path))
+            registry.set(bufferAtom(`${worktree.path}/${path}`), null)
+        }),
+      ),
+      Effect.catch(({ message }) => Effect.sync(() => problems.push(`${nameOf(worktree.path)}: ${message}`))),
+    )
   }
   return problems
 })
