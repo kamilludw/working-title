@@ -244,12 +244,12 @@ const runAny = (root: string, action: GitAction): Emits<GitEvent> => {
   const step = run(root, action)
   if (action._tag === 'Abort')
     return Stream.unwrap(
-      Effect.map(findDropped(root), (way) =>
-        Stream.concat(
-          saying(step),
+      Effect.map(findDropped(root), (find) => {
+        const moved = Effect.map(find, (way) =>
           way === null ? Stream.empty : Stream.succeed<GitEvent>({ _tag: 'Moved', way, finished: null }),
-        ),
-      ),
+        )
+        return Stream.concat(saying(step), Stream.unwrap(moved))
+      }),
     )
   return isMove(action) ? withWayBack(root, step, action._tag !== 'Commit') : saying(step)
 }

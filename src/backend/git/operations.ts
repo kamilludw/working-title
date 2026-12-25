@@ -6,7 +6,7 @@ import { Commit, type GitAction, type Stopped, type WayBack } from '../../shared
 import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
 import { isReplaced, ownIndex, QUIET } from './checkpoints.ts'
-import { git, loudGit, setting, tryGit } from './git.ts'
+import { commitAt, git, loudGit, setting, tryGit } from './git.ts'
 import { refuseLossOfMerge, refuseLossOfRebase } from './overwritten.ts'
 import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
@@ -213,15 +213,28 @@ const stashOthers = Effect.fnUntraced(function* (
   for (const { args, input } of take) yield* git([...QUIET, ...args], { cwd: root, input })
 }, Effect.scoped)
 
-/** The way back to what somebody committed while a rebase waits, besides what that repeats. Aborting drops it. */
+/**
+ * What finds the way back to commits that somebody made meanwhile, once it is aborted: a rebase leaves them out, and so
+ * may a pick that failed before. Those that git only repeated don't count.
+ */
 export const findDropped = Effect.fnUntraced(function* (root: string) {
   const status = yield* readStatus(root)
-  if (status.commit === null || (yield* readStopped(root, status))?.kind !== 'rebase') return null
-  const { commit: before } = yield* readBefore(root, 'rebase', status)
-  const loose = yield* marksOf(root, status.commit, '--not', '--branches', '--tags', '--remotes')
-  const repeated = before === null ? [] : yield* marksOf(root, before, `^${status.commit}`)
-  if (loose.every((mark) => repeated.includes(mark))) return null
-  return { _tag: 'Loose', commit: Commit.make(status.commit) } satisfies WayBack
+  const kind = (yield* readStopped(root, status))?.kind ?? 'apply'
+  const { commit: before } = yield* readBefore(root, kind, status)
+  return Effect.gen(function* () {
+    const { branch, commit } = status
+    const now = yield* commitAt(root, 'HEAD')
+    if (commit === null || now === null) return null
+    const elsewhere = ['--branches', '--tags', '--remotes']
+    const dropped = yield* marksOf(root, commit, '--not', ...elsewhere)
+    if (dropped.length === 0) return null
+    const known = yield* marksOf(root, ...(before === null ? [] : [before]), ...elsewhere, '--not', commit)
+    if (dropped.every((mark) => known.includes(mark))) return null
+    const tip = Commit.make(commit)
+    const way: WayBack =
+      kind === 'rebase' ? { _tag: 'Loose', commit: tip } : { _tag: 'Tip', branch, from: now, to: tip, files: true }
+    return way
+  })
 })
 
 export const abort = Effect.fnUntraced(function* (root: string) {

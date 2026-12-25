@@ -289,6 +289,32 @@ describe('updating a branch', () => {
       assert.isNull((yield* read).stopped)
     }))
 
+  test('offers the way back to a commit that aborting a later pick drops', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, goBack, moved, tryTo, write } = repo
+      git('switch', '-qc', 'theirs')
+      const one = commit('One', { 'a.txt': '1\n' })
+      const two = commit('Two', { 'a.txt': '2\n' })
+      git('switch', '-qc', 'other', 'main')
+      commit('Other', { 'other.txt': '1\n' })
+      const three = commit('Three', { 'a.txt': '3\n' })
+      git('switch', '-q', 'feature')
+      // One pick is done when the next one stops.
+      tryTo('cherry-pick', one, three)
+      assert.isUndefined(yield* moved({ _tag: 'Abort' }))
+
+      // It fails at once, but git goes on to think that it is at it.
+      write('a.txt', 'mine\n')
+      tryTo('cherry-pick', one, two)
+      const work = commit('Mine', {})
+      tryTo('cherry-pick', one)
+      const event = yield* moved({ _tag: 'Abort' })
+      assert.strictEqual(git('rev-parse', 'HEAD'), git('rev-parse', 'main'))
+      assert(event?._tag === 'Moved')
+      yield* goBack(event.way)
+      assert.deepStrictEqual([git('rev-parse', 'HEAD'), git('branch', '--show-current')], [work, 'feature'])
+    }))
+
   test('keeps lines that start with # in the messages of a rebase and a cherry-pick', (repo) =>
     Effect.gen(function* () {
       const { commit, git, read, run, theirs, tryTo, write } = repo

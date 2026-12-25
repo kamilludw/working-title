@@ -100,6 +100,7 @@ export const amendAtom = Atom.family((_: PlaceIn) =>
 
 const didOf = (action: SlowGitAction, { finished, way }: Extract<GitEvent, { _tag: 'Moved' }>) => {
   if (way._tag === 'Loose') return leftText(way.commit)
+  if (action._tag === 'Abort' && way._tag === 'Tip') return leftText(way.to)
   if (action._tag === 'Update') return `Updated from ${action.base}`
   return finished === null || finished === 'apply' ? 'Amended' : `Finished the ${OPERATIONS[finished]}`
 }
