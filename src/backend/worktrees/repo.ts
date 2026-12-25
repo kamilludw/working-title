@@ -7,6 +7,7 @@ import type { ListedWorktree, WorktreeState } from '../../shared/rpc/worktrees.t
 import { ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
 import { git, NO_HOOKS, tryGit } from '../git/git.ts'
+import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
 import { gitDirOf, isFromFork, markAsFork } from './head.ts'
 
 const FETCH_TIMEOUT = 20_000
@@ -329,11 +330,22 @@ export const requireStart = Effect.fnUntraced(function* (cwd: string) {
 /** For a folder that isn't marked yet. */
 const hooksOff = (isFork: boolean) => (isFork ? NO_HOOKS : [])
 
-/** Whether a branch has what somebody sent as a pull request, as `checkOutPullRequest` notes it. */
-const followsPull = (cwd: string, branch: string) =>
-  tryGit(['config', '--get', `branch.${branch}.merge`], { cwd }).pipe(
-    Effect.map(({ stdout }) => stdout.startsWith('refs/pull/')),
-  )
+/**
+ * Whether git's configuration says that a branch came from a stranger: it follows a pull request, as `checkOutPullRequest`
+ * notes it, or the address of a repo that isn't one of the remotes, as `gh pr checkout` does when you may push there.
+ */
+const isStrangers = Effect.fnUntraced(function* (cwd: string, branch: string) {
+  const config = yield* readRemotes(cwd)
+  if (config.get(`branch.${branch}.merge`)?.startsWith('refs/pull/')) return true
+  const known = remotesIn(config)
+  return ['remote', 'pushremote'].some((key) => {
+    const from = config.get(`branch.${branch}.${key}`) ?? ''
+    // The name of a remote has none.
+    if (!from.includes(':')) return false
+    const repo = repoIn(from)
+    return repo !== null && !known.some((remote) => remote.repo === repo)
+  })
+})
 
 /**
  * Makes a folder with `branch` in it, which is a new one unless `from` is null. Next to the main one, or to the repo that
@@ -412,7 +424,7 @@ export const baseOf = Effect.fnUntraced(function* (cwd: string, branch: string |
 
 /** Whether a branch has a stranger's code, by itself or by the worktree it is open in. */
 export const hasForksCode = Effect.fnUntraced(function* (cwd: string, branch: string) {
-  if (yield* followsPull(cwd, branch)) return true
+  if (yield* isStrangers(cwd, branch)) return true
   const folder = yield* openIn(cwd, branch)
   return folder !== undefined && (yield* Effect.promise(() => isFromFork(folder.path)))
 })
@@ -454,7 +466,7 @@ export const addWorktree = Effect.fnUntraced(function* (
   const chosen = from?._tag === 'Branch' && !isLocal && !isRemote ? yield* readStart(cwd, from.name) : null
   const base = chosen?.base ?? (yield* baseOf(cwd, branch))
   const isFork =
-    chosen?.isFork || (from?._tag === 'Commit' && from.isFork) || (isLocal && (yield* followsPull(cwd, branch)))
+    chosen?.isFork || (from?._tag === 'Commit' && from.isFork) || (isLocal && (yield* isStrangers(cwd, branch)))
 
   yield* onAdd
   const { notices, path } = yield* checkOut(

@@ -131,6 +131,31 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('tells a branch of a fork by where it comes from', () =>
+    Effect.gen(function* () {
+      const { git, shop, tools } = yield* setup
+      git(shop, 'remote', 'set-url', 'origin', 'git@github.com:Kim/Shop.git')
+      git(shop, 'remote', 'add', 'friend', 'https://github.com/friend/shop')
+      for (const [key, remote, isStrangers] of [
+        ['remote', 'https://github.com/stranger/shop.git', true],
+        ['remote', 'git@github.com:stranger/shop.git', true],
+        ['pushRemote', 'ssh://git@github.com/stranger/shop.git', true],
+        ['remote', 'https://github.com/kim/shop.git', false],
+        ['remote', 'https://github.com/friend/shop.git', false],
+        ['remote', 'origin', false],
+        ['remote', 'friend', false],
+        // Another branch here, and a remote that was removed.
+        ['remote', '.', false],
+        ['remote', 'team/gone', false],
+      ] as const) {
+        git(shop, 'config', 'branch.patch.merge', 'refs/heads/patch')
+        git(shop, 'config', `branch.patch.${key}`, remote)
+        assert.strictEqual(yield* Repo.hasForksCode(shop, 'patch').pipe(Effect.provide(tools)), isStrangers, remote)
+        git(shop, 'config', '--remove-section', 'branch.patch')
+      }
+    }),
+  )
+
   it.live('still makes one when the remote can’t be reached, and without a remote', () =>
     Effect.gen(function* () {
       const { dir, git, shop, tools } = yield* setup

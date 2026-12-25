@@ -608,8 +608,11 @@ describe('asking both', () => {
       writeFileSync(join(shop, '.worktreeinclude'), '.env\n')
       writeFileSync(join(shop, '.env'), 'KEY=1\n')
       yield* worktrees.SetSetup({ projectId, command: `touch '${dir}/setup-ran'` })
-      for (const branch of ['pr-7-theirs', 'mine']) git(shop, 'branch', branch)
+      for (const branch of ['pr-7-theirs', 'patch', 'mine']) git(shop, 'branch', branch)
       git(shop, 'config', 'branch.pr-7-theirs.merge', 'refs/pull/7/head')
+      // As `gh pr checkout` notes it when you may push to the fork.
+      git(shop, 'config', 'branch.patch.remote', 'https://github.com/stranger/shop.git')
+      git(shop, 'config', 'branch.patch.merge', 'refs/heads/patch')
       const open = Effect.fnUntraced(function* (branch: string) {
         const id = yield* start.StartThread({
           ...{ ...ASKING, projectId, accountId: CLAUDE, settings: UNSET, title: 'New chat', branch, text: null },
@@ -621,7 +624,8 @@ describe('asking both', () => {
           ...[join(path, '.env'), join(dir, 'hook-ran'), join(dir, 'setup-ran')].map(existsSync),
         ]
       })
-      assert.deepStrictEqual(yield* open('pr-7-theirs'), [true, false, false, false])
+      for (const branch of ['pr-7-theirs', 'patch'])
+        assert.deepStrictEqual(yield* open(branch), [true, false, false, false])
       assert.deepStrictEqual(yield* open('mine'), [false, true, true, true])
     }).pipe(Effect.scoped),
   )
