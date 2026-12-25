@@ -246,6 +246,37 @@ test('the focus stays in the panel and in the terminal', async ({ hearthside }) 
   await isIn('Terminal')
 })
 
+test('a panel that covers the chat gets the keyboard', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const width = (width: number) =>
+    app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setContentSize(width, 760), width)
+  const panel = (name: string) => page.getByRole('complementary', { name }).locator(':focus')
+  await width(1099)
+  for (const [key, name] of [
+    ['g', 'Changes'],
+    ['e', 'Files'],
+    ['r', 'Pull request'],
+  ] as const) {
+    await message(hearthside).click()
+    await page.keyboard.press(`Meta+Shift+${key}`)
+    await expect(panel(name)).toHaveCount(1)
+    // A dialog gives it back there.
+    await page.keyboard.press('Meta+Shift+k')
+    await page.keyboard.press('Escape')
+    await expect(panel(name)).toHaveCount(1)
+    await page.keyboard.press(`Meta+Shift+${key}`)
+    await expect(message(hearthside)).toBeFocused()
+  }
+
+  // Beside the chat it doesn't, until the window gets narrow.
+  await width(1100)
+  await page.keyboard.press('Meta+Shift+e')
+  await expect(page.getByRole('complementary', { name: 'Files' })).toBeVisible()
+  await expect(message(hearthside)).toBeFocused()
+  await width(900)
+  await expect(panel('Files')).toHaveCount(1)
+})
+
 test('an answer that takes a while leaves the keyboard where you went', async ({ hearthside }) => {
   const { page } = hearthside
   const message = page.getByLabel('Message', { exact: true })

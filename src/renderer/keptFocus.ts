@@ -76,13 +76,21 @@ const giveBack = () => {
 }
 const observer = new MutationObserver(giveBack)
 
+const areaOf = (element: Element) => element.closest('[data-area]')?.localName ?? 'main'
+
 /**
  * Keeps the focus when the control that has it is disabled for a while or goes away, anywhere in what is marked with
  * `data-keep`. A list gives it to its next row, or once it is empty to the `data-otherwise` in or beside it. When all
  * that is marked goes, the part of the window it was in gets it.
  */
 export const startKeepingFocus = () => {
+  // A panel that covers the chat, or a window that gets narrow, hides what has the focus without taking it away.
+  const hiding = new ResizeObserver(([entry]) => {
+    if (entry?.target.isConnected && !entry.target.checkVisibility()) keepFocus(areaOf(entry.target))
+  })
   document.addEventListener('focusin', ({ target }) => {
+    hiding.disconnect()
+    if (target instanceof Element) hiding.observe(target)
     // The same one gets it again after a native dialog, which is part of the press.
     if (held?.target !== target) hold(false)
   })

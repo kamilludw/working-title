@@ -83,10 +83,17 @@ export const goToArea = (step: 1 | -1) => {
   starts.at(step === 1 ? 0 : -1)?.focus()
 }
 
-/** Puts the focus back when what had it is gone: to `which` part, where there is one. */
+/**
+ * Puts the focus back when what had it is gone or hidden: to `which` part, where that is shown, or to what is shown
+ * instead of it.
+ */
 export const keepFocus = (which: string) => {
-  if (document.activeElement !== document.body || document.querySelector('dialog[open]')) return
-  const area = areas().find((one) => one.matches(which)) ?? areas()[0]
+  const { activeElement, body } = document
+  // What is hidden keeps it until the window is drawn again.
+  if (activeElement !== body && activeElement?.checkVisibility()) return
+  if (document.querySelector('dialog[open]')) return
+  const shown = areas()
+  const area = shown.find((one) => one.matches(which)) ?? shown.find((one) => !one.matches('nav')) ?? shown[0]
   if (!area) return
   startOf(area)?.focus()
   kept = document.activeElement
