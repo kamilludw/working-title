@@ -3,6 +3,7 @@ import { Cause } from 'effect'
 import { AsyncResult, type Atom } from 'effect/reactivity'
 import { useContext, useEffect, useMemo, useState } from 'react'
 import type { Place } from '../../shared/domain.ts'
+import { WHOLE } from '../../shared/rpc/files.ts'
 import { errorAtom } from '../call.ts'
 import { useAppCommands } from '../commands.ts'
 import { Icon } from '../Icon.tsx'
@@ -29,6 +30,7 @@ import {
   previewAtom,
   queryAtom,
   quickOpenAtom,
+  searchFolderAtom,
   searchWantedAtom,
   tabsAtom,
 } from './state.ts'
@@ -155,7 +157,10 @@ export const QuickOpen = ({ place }: { readonly place: Place }) => {
     registry.set(replacingAtom, replacing)
     const selected = window.getSelection()?.toString() ?? ''
     if (selected.trim() !== '' && selected.length < 200 && !selected.includes('\n')) registry.set(queryAtom, selected)
-    registry.set(foundAtom(registry.get(folderAtom(place))), null)
+    const folder = registry.get(folderAtom(place))
+    registry.set(foundAtom(folder), null)
+    // Nothing is replaced in there.
+    if (replacing) registry.update(searchFolderAtom(folder), (searched) => (searched.ignored ? WHOLE : searched))
     registry.set(browsingAtom, true)
     registry.set(searchWantedAtom, true)
     setPanel('files')

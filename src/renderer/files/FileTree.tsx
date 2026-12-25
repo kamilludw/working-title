@@ -1,13 +1,13 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type KeyboardEvent, type MouseEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import type { FileKind } from '../../shared/rpc/files.ts'
+import type { FileKind, SearchFolder } from '../../shared/rpc/files.ts'
 import { messageOf, useCall } from '../call.ts'
 import { Icon } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
 import { RenameInput } from '../RenameInput.tsx'
-import { expandedAtom, folderAtom, type Row, treeAtom } from './state.ts'
+import { expandedAtom, folderAtom, type Row, searchFolderAtom, searchWantedAtom, treeAtom } from './state.ts'
 import { foldersAbove, isIn, movedPath, parentOf, within } from './tabs.ts'
 import type { Buffers } from './useBuffers.ts'
 import { useFileActions } from './useFileActions.ts'
@@ -42,6 +42,8 @@ export const FileTree = (props: {
   const { run } = useFileActions(place)
   const result = useAtomValue(treeAtom(place))
   const [expanded, setExpanded] = useAtom(expandedAtom(useAtomValue(folderAtom(place))))
+  const setSearched = useAtomSet(searchFolderAtom(useAtomValue(folderAtom(place))))
+  const setSearchWanted = useAtomSet(searchWantedAtom)
   const [marked, setMarked] = useState(shown)
   const [naming, setNaming] = useState<Naming | null>(null)
   const tree = useRef<HTMLDivElement>(null)
@@ -106,6 +108,10 @@ export const FileTree = (props: {
     else setExpanded([...new Set([...expanded, ...foldersAbove(`${path}/x`)])])
     setMarked(path)
   }
+  const searchIn = (folder: SearchFolder) => {
+    setSearched(folder)
+    setSearchWanted(true)
+  }
   /** `row` is null for the empty space below, which stands for the folder that holds everything. */
   const showMenu = async (event: MouseEvent, row: Row | null) => {
     event.preventDefault()
@@ -115,6 +121,8 @@ export const FileTree = (props: {
     const folder = row?.kind === 'folder' ? path : parentOf(path)
     const action = await window.bridge.fileMenu(row?.kind ?? 'root')
     switch (action) {
+      case 'search':
+        return searchIn({ path, ignored: row?.ignored ?? false })
       case 'newFile':
         return startNew('file', folder)
       case 'newFolder':

@@ -2,23 +2,24 @@ import { useAtom, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type KeyboardEvent, useEffect, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import type { SearchMatch } from '../../shared/rpc/files.ts'
+import { type SearchMatch, WHOLE } from '../../shared/rpc/files.ts'
 import { messageOf } from '../call.ts'
 import { withKeys } from '../commands.ts'
 import { Icon, IconButton, SEARCH_SWITCHES } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
 import { replacingAtom } from './replacing.ts'
-import { optionsAtom, queryAtom, searchAtom, searchWantedAtom } from './state.ts'
+import { folderAtom, optionsAtom, queryAtom, searchAtom, searchFolderAtom, searchWantedAtom } from './state.ts'
 import { nameOf, parentOf } from './tabs.ts'
 
 /** `onQuery`: whoever types a search wants to see that, and not what else is listed. */
-export const SearchBox = ({ onQuery }: { readonly onQuery: () => void }) => {
+export const SearchBox = ({ onQuery, place }: { readonly place: Place; readonly onQuery: () => void }) => {
   const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useAtom(queryAtom)
   const change = (query: string) => {
     setQuery(query)
     onQuery()
   }
+  const [folder, setFolder] = useAtom(searchFolderAtom(useAtomValue(folderAtom(place))))
   const [options, setOptions] = useAtom(optionsAtom)
   const [wanted, setWanted] = useAtom(searchWantedAtom)
   const [replacing, setReplacing] = useAtom(replacingAtom)
@@ -30,7 +31,16 @@ export const SearchBox = ({ onQuery }: { readonly onQuery: () => void }) => {
   }, [wanted, setWanted])
   return (
     <search className="flex min-w-0 flex-1 items-center rounded border border-line bg-panel pl-2 focus-within:border-accent">
-      <Icon name="search" className="text-muted" />
+      <Icon name="search" className="shrink-0 text-muted" />
+      {folder.path !== '' && (
+        <span
+          className="ml-1.5 flex max-w-2/5 shrink-0 items-center rounded bg-line pl-1.5 text-xs"
+          title={folder.path}
+        >
+          <span className="truncate">{nameOf(folder.path)}</span>
+          <IconButton icon="close" label="Search everywhere" onClick={() => setFolder(WHOLE)} />
+        </span>
+      )}
       <input
         ref={input}
         aria-label="Search in files"
@@ -44,6 +54,7 @@ export const SearchBox = ({ onQuery }: { readonly onQuery: () => void }) => {
         onKeyDown={(event) => {
           if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
           event.preventDefault()
+          setFolder(WHOLE)
           change('')
         }}
       />
@@ -58,7 +69,7 @@ export const SearchBox = ({ onQuery }: { readonly onQuery: () => void }) => {
             onClick={() => setOptions({ ...options, [option]: !options[option] })}
           />
         ))}
-      {query !== '' && (
+      {query !== '' && !folder.ignored && (
         <IconButton
           icon="replace"
           label="Replace"

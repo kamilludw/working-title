@@ -203,17 +203,17 @@ export const filesHandlers = Effect.gen(function* () {
         Effect.map((files) => files.join('\0')),
         Effect.provideContext(context),
       ),
-    WatchSearch: ({ options, place, query }) =>
+    WatchSearch: ({ folder, options, place, query }) =>
       inFolder(place, (root) => {
-        const read = unhurried(search(root, query, options))
+        const read = unhurried(search(root, folder, query, options))
         return Effect.succeed(Stream.mapEffect(watch.changes(root), () => read))
       }).pipe(
         Stream.unwrap,
         Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
         Stream.provideContext(context),
       ),
-    FindReplaceable: ({ options, place, query }) =>
-      inFolder(place, (root) => findReplaceable(root, query, options)).pipe(Effect.provideContext(context)),
+    FindReplaceable: ({ folder, options, place, query }) =>
+      inFolder(place, (root) => findReplaceable(root, folder, query, options)).pipe(Effect.provideContext(context)),
     FindInText: ({ options, query, text }) => findInText(text, query, options),
     ReplaceInFiles: ({ files, place }) =>
       inFolder(place, (root) =>

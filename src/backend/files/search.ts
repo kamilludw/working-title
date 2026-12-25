@@ -1,12 +1,15 @@
 import { spawn } from 'node:child_process'
+import { join } from 'node:path'
 import { Effect } from 'effect'
 import { matchIn } from '../../shared/edits.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { MAX_MATCHES } from '../../shared/replace.ts'
-import type { SearchMatch, SearchOptions, SearchResult } from '../../shared/rpc/files.ts'
+import type { SearchFolder, SearchMatch, SearchOptions, SearchResult } from '../../shared/rpc/files.ts'
 import { tryGit } from '../git/git.ts'
 import { LoginEnv } from '../LoginEnv.ts'
 import { realGit } from '../realGit.ts'
+import { rejected } from './files.ts'
+import { toRead } from './paths.ts'
 
 const START = '\x1b[31m'
 const END = '\x1b[m'
@@ -30,22 +33,33 @@ export const parseMatch = (output: string): SearchMatch | null => {
   return matchIn(path, Number(line), text, ranges)
 }
 
-export const search = Effect.fn('files.search')(function* (cwd: string, query: string, options: SearchOptions) {
+export const search = Effect.fn('files.search')(function* (
+  root: string,
+  folder: SearchFolder,
+  query: string,
+  options: SearchOptions,
+) {
   if (query === '') return { matches: [], capped: false }
   // Git would look for each line on its own.
   if (/[\0\n]/.test(query)) return yield* new Rejected({ message: 'Search for one line at a time.' })
+  // Where a link leads: git doesn't follow it, and that is how pnpm fills `node_modules`.
+  const cwd = yield* Effect.tryPromise({ try: () => toRead(root, folder.path), catch: rejected(folder.path) })
   const env = yield* yield* LoginEnv
   const inGit = (yield* tryGit(['rev-parse', '--is-inside-work-tree'], { cwd })).code === 0
   const args = [
     '--no-pager',
     ...['-c', 'core.quotePath=false', '-c', 'color.grep.match=red', '-c', 'color.grep.matchSelected=red', ...COLOURS],
     ...['grep', '--color=always', '--no-column', '--no-full-name', '--no-heading', '--no-break', '-n', '-z', '-I'],
-    ...(inGit ? ['--untracked', '--no-recurse-submodules'] : ['--no-index', '--exclude-standard']),
+    ...(folder.ignored
+      ? ['--no-index']
+      : inGit
+        ? ['--untracked', '--no-recurse-submodules']
+        : ['--no-index', '--exclude-standard']),
     ...(options.matchCase ? [] : ['-i']),
     ...(options.wholeWord ? ['-w'] : []),
     options.regex ? '-P' : '-F',
     ...['-e', query, '--', '.'],
-    ...(inGit ? [] : [':(exclude,glob)**/node_modules/**']),
+    ...(inGit || folder.ignored ? [] : [':(exclude,glob)**/node_modules/**']),
   ]
   // In C, git takes a letter such as `ø` for two, and doesn't know its capital.
   return yield* Effect.callback<SearchResult, Rejected>((resume) => {
@@ -58,7 +72,7 @@ export const search = Effect.fn('files.search')(function* (cwd: string, query: s
     }
     const add = (line: string) => {
       const match = parseMatch(line)
-      if (match) matches.push(match)
+      if (match) matches.push({ ...match, path: join(folder.path, match.path) })
       return matches.length < MAX_MATCHES
     }
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {

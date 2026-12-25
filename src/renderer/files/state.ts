@@ -2,7 +2,7 @@ import type { EditorState } from '@codemirror/state'
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { Place, Workspace } from '../../shared/domain.ts'
-import type { FileKind, SearchOptions } from '../../shared/rpc/files.ts'
+import { type FileKind, type SearchOptions, WHOLE } from '../../shared/rpc/files.ts'
 import type { VersionOf } from '../../shared/rpc/versions.ts'
 import { askForFocus } from '../areas.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
@@ -190,14 +190,16 @@ export const treeAtom = Atom.family((place: Place) =>
 )
 
 export const queryAtom = Atom.make('').pipe(Atom.keepAlive)
+/** Where the search looks, by the folder of the place. */
+export const searchFolderAtom = Atom.family((_folder: string) => Atom.make(WHOLE).pipe(Atom.keepAlive))
 export const optionsAtom = saved<SearchOptions>('search-options', { matchCase: false, wholeWord: false, regex: false })
 /** Set to move the focus to the search box, which may have to be shown first. */
 export const searchWantedAtom = Atom.make(false).pipe(Atom.keepAlive)
 /** Searches again when the user or a file changes something, and stops the search before it. */
 export const searchAtom = Atom.family((place: Place) =>
   Backend.runtime.atom((get) => {
-    get(folderAtom(place))
-    const payload = { place, query: get(queryAtom), options: get(optionsAtom) }
+    const folder = get(searchFolderAtom(get(folderAtom(place))))
+    const payload = { place, folder, query: get(queryAtom), options: get(optionsAtom) }
     const search = Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchSearch', payload))))
     return Stream.unwrap(Effect.delay(Effect.succeed(whileVisible(search)), '150 millis'))
   }),

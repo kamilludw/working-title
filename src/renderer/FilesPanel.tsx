@@ -21,6 +21,7 @@ import {
   previewAtom,
   queryAtom,
   quickOpenAtom,
+  searchFolderAtom,
   tabsAtom,
   unsavedAtom,
 } from './files/state.ts'
@@ -268,7 +269,8 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const layout = layoutOf(other !== undefined)
   const browsing = useAtomValue(browsingAtom)
   const query = useAtomValue(queryAtom)
-  const replacing = useAtomValue(replacingAtom)
+  const { ignored } = useAtomValue(searchFolderAtom(folder))
+  const replacing = useAtomValue(replacingAtom) && !ignored
   const buffers = useBuffers(place)
   const [listed, setFound] = useAtom(foundAtom(folder))
   const found = listed?.query === query ? listed : null
@@ -286,7 +288,7 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
         >
           <div className="flex h-9 shrink-0 items-center gap-1 px-2">
             {shown !== null && <TreeToggle isSplit={other !== undefined} />}
-            <SearchBox onQuery={() => setFound(null)} />
+            <SearchBox place={place} onQuery={() => setFound(null)} />
           </div>
           <ReplaceOutcome place={place} buffers={buffers} />
           {found ? (

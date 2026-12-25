@@ -8,6 +8,7 @@ import type {
   Replaceable,
   ReplaceableFiles,
   ReplaceResult,
+  SearchFolder,
   SearchOptions,
 } from '../../shared/rpc/files.ts'
 import { isDiskFull, readContent, saveText } from './files.ts'
@@ -47,10 +48,11 @@ export const findInText = (text: string, query: string, options: SearchOptions) 
 /** What the search finds, exactly, with the version of each file it was found in. */
 export const findReplaceable = Effect.fn('files.findReplaceable')(function* (
   root: string,
+  folder: SearchFolder,
   query: string,
   options: SearchOptions,
 ) {
-  const { capped, matches } = yield* search(root, query, options)
+  const { capped, matches } = yield* search(root, folder, query, options)
   const find = makeFinder(query, options)
   const files: Array<ReplaceableFiles['files'][number]> = []
   let left = MAX_MATCHES

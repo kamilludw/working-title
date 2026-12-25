@@ -26,6 +26,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
+import { WHOLE } from '../src/shared/rpc/files.ts'
 import { soon } from './soon.ts'
 
 let home: string
@@ -261,7 +262,7 @@ describe('search', () => {
       write('a.ts', 'const Price = 1\nprices\n')
       write('.gitignore', 'dist\n')
       const found = (query: string, options = {}) =>
-        Effect.map(search(root, query, { ...plain, ...options }), ({ matches }) =>
+        Effect.map(search(root, WHOLE, query, { ...plain, ...options }), ({ matches }) =>
           matches.map(({ line, path }) => `${path}:${line}`),
         )
       git('init', '-q')
@@ -277,9 +278,9 @@ describe('search', () => {
       assert.deepStrictEqual(yield* found('p.ice'), [])
       assert.deepStrictEqual(yield* found('-e x'), ['new.ts:2'])
       assert.deepStrictEqual(yield* found('zażółć'), ['new.ts:3'])
-      const [accent] = (yield* search(root, 'caf.$', { ...plain, regex: true })).matches
+      const [accent] = (yield* search(root, WHOLE, 'caf.$', { ...plain, regex: true })).matches
       assert.deepStrictEqual([accent?.text, accent?.ranges], ['ZAŻÓŁĆ café', [[7, 11]]])
-      const [first] = (yield* search(root, 'price', plain)).matches
+      const [first] = (yield* search(root, WHOLE, 'price', plain)).matches
       assert.deepStrictEqual(first?.ranges, [[6, 11]])
       assert.match((yield* Effect.flip(found('(', { regex: true }))).message, /parenthesis/)
     }).pipe(Effect.provide(tools)),
@@ -289,10 +290,45 @@ describe('search', () => {
     Effect.gen(function* () {
       write('src/a.txt', 'x\n'.repeat(3_000))
       write('node_modules/x.txt', 'only here\n')
-      const { capped, matches } = yield* search(root, 'x', plain)
+      const { capped, matches } = yield* search(root, WHOLE, 'x', plain)
       assert.isTrue(capped)
       assert.strictEqual(matches.length, 2_000)
-      assert.deepStrictEqual((yield* search(root, 'only here', plain)).matches, [])
+      assert.deepStrictEqual((yield* search(root, WHOLE, 'only here', plain)).matches, [])
+    }).pipe(Effect.provide(tools)),
+  )
+})
+
+describe('search in one folder', () => {
+  const found = (path: string, ignored: boolean, query = 'price') =>
+    Effect.map(search(root, { path, ignored }, query, plain), ({ matches }) => matches.map(({ path }) => path))
+
+  it.effect('finds only what is in it, by its whole path', () =>
+    Effect.gen(function* () {
+      write('a.ts', 'price\n')
+      write('packages/shop/a.ts', 'price\n')
+      write('packages/shop/dist/a.js', 'price\n')
+      write('packages/shop [1]/a.ts', 'price\n')
+      write('.gitignore', 'dist\nnode_modules\n')
+      git('init', '-q')
+      commit()
+      write('packages/shop/new.ts', 'price\n')
+      assert.deepStrictEqual(yield* found('packages/shop', false), ['packages/shop/a.ts', 'packages/shop/new.ts'])
+      assert.deepStrictEqual(yield* found('packages/shop [1]', false), ['packages/shop [1]/a.ts'])
+      assert.match((yield* Effect.flip(found('gone', false))).message, /gone is not there/)
+      assert.match((yield* Effect.flip(found('..', false))).message, /outside/)
+    }).pipe(Effect.provide(tools)),
+  )
+
+  it.effect('finds what git ignores there, also through a link', () =>
+    Effect.gen(function* () {
+      write('.gitignore', 'node_modules\n*.log\n')
+      write('node_modules/.store/zod/node_modules/zod/index.ts', 'price\n')
+      write('node_modules/.store/zod/node_modules/zod/node_modules/other/a.log', 'price\n')
+      symlinkSync('.store/zod/node_modules/zod', join(root, 'node_modules/zod'))
+      const both = ['node_modules/zod/index.ts', 'node_modules/zod/node_modules/other/a.log']
+      git('init', '-q')
+      assert.deepStrictEqual((yield* found('node_modules/zod', true)).sort(), both)
+      assert.deepStrictEqual(yield* found('', false), [])
     }).pipe(Effect.provide(tools)),
   )
 })
@@ -313,7 +349,9 @@ describe('watching', () => {
       const file = yield* collect(WatchFile(at('src/a.ts')) as Stream.Stream<{ _tag: string; text?: string }>)
       const folder = yield* collect(WatchFolder(at('src')) as Stream.Stream<ReadonlyArray<{ name: string }>>)
       const search = yield* collect(
-        WatchSearch({ ...at(''), query: 'two', options: plain }) as Stream.Stream<{ matches: ReadonlyArray<object> }>,
+        WatchSearch({ ...at(''), folder: WHOLE, query: 'two', options: plain }) as Stream.Stream<{
+          matches: ReadonlyArray<object>
+        }>,
       )
       const seen = (files: number, folders: number, searches = 1) =>
         Effect.sleep(20).pipe(

@@ -9,8 +9,8 @@ import { inverseOf, MAX_MATCHES, replacementFor } from '../../shared/replace.ts'
 import type { FileVersion, Replaceable, ReplaceResult } from '../../shared/rpc/files.ts'
 import { Backend } from '../backend.ts'
 import { useCall } from '../call.ts'
-import { bufferAtom, folderAtom, optionsAtom, queryAtom, tabsAtom, unsavedAtom } from './state.ts'
-import { allOpen } from './tabs.ts'
+import { bufferAtom, folderAtom, optionsAtom, queryAtom, searchFolderAtom, tabsAtom, unsavedAtom } from './state.ts'
+import { allOpen, isIn } from './tabs.ts'
 import type { Buffers } from './useBuffers.ts'
 
 /** Whether the search in files replaces, and with what. */
@@ -27,8 +27,8 @@ export interface PlannedFile {
 
 const onDiskAtom = Atom.family((place: Place) =>
   Backend.runtime.atom((get) => {
-    get(folderAtom(place))
-    const payload = { place, query: get(queryAtom), options: get(optionsAtom) }
+    const folder = get(searchFolderAtom(get(folderAtom(place))))
+    const payload = { place, folder, query: get(queryAtom), options: get(optionsAtom) }
     return Effect.delay(
       Backend.use((client) => client('FindReplaceable', payload)),
       '150 millis',
@@ -55,7 +55,10 @@ const NOT_YET = AsyncResult.success({ doc: null, matches: [] }, { waiting: true 
 export const planAtom = Atom.family((place: Place) =>
   Atom.make((get) => {
     const folder = get(folderAtom(place))
-    const unsaved = allOpen(get(tabsAtom(folder))).filter((path) => get(unsavedAtom(`${folder}/${path}`)))
+    const searched = get(searchFolderAtom(folder)).path
+    const unsaved = allOpen(get(tabsAtom(folder))).filter(
+      (path) => (searched === '' || isIn(path, searched)) && get(unsavedAtom(`${folder}/${path}`)),
+    )
     const editors = AsyncResult.all(
       unsaved.map((path) => {
         const result = get(inEditorAtom(`${folder}/${path}`))

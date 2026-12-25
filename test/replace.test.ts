@@ -9,7 +9,7 @@ import { findReplaceable, replaceIn } from '../src/backend/files/replace.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { applyChanges } from '../src/shared/edits.ts'
 import { inverseOf, matcherFor, replaceableIn, replacementFor } from '../src/shared/replace.ts'
-import type { SearchOptions } from '../src/shared/rpc/files.ts'
+import { type SearchOptions, WHOLE } from '../src/shared/rpc/files.ts'
 
 const PLAIN: SearchOptions = { matchCase: false, wholeWord: false, regex: false }
 const all = (text: string, query: string, typed: string, options: Partial<SearchOptions> = {}) => {
@@ -81,7 +81,7 @@ describe('replacing in files', () => {
       // Git finds the call and is done; what comes after it takes JavaScript ages.
       writeFileSync(join(root, 'a.ts'), `run(); ${'some words '.repeat(6)}\n`)
       const slow = { ...PLAIN, regex: true }
-      const { message } = yield* Effect.flip(findReplaceable(root, '(\\w+\\s*)+\\(', slow))
+      const { message } = yield* Effect.flip(findReplaceable(root, WHOLE, '(\\w+\\s*)+\\(', slow))
       assert.strictEqual(message, 'This expression takes too long.')
     }).pipe(Effect.scoped, Effect.provide(Tools)),
   )
@@ -91,7 +91,7 @@ describe('replacing in files', () => {
       const root = yield* setup
       // One line for git.
       writeFileSync(join(root, 'a.js'), 'e'.repeat(5_000))
-      const { capped, files } = yield* findReplaceable(root, 'e', PLAIN)
+      const { capped, files } = yield* findReplaceable(root, WHOLE, 'e', PLAIN)
       assert.isTrue(capped)
       assert.strictEqual(files[0]?.matches.length, 2_000)
     }).pipe(Effect.scoped, Effect.provide(Tools)),
@@ -106,7 +106,7 @@ describe('replacing in files', () => {
       write('ignored', 'price\n')
       write('a.ts', 'price\r\nPRICE price\r\n')
       write('b.ts', 'price\n')
-      const { capped, files } = yield* findReplaceable(root, 'price', { ...PLAIN, matchCase: true })
+      const { capped, files } = yield* findReplaceable(root, WHOLE, 'price', { ...PLAIN, matchCase: true })
       assert.isFalse(capped)
       assert.deepStrictEqual(
         files.map(({ matches, path }) => [path, matches.map(({ from, line }) => [line, from])]),

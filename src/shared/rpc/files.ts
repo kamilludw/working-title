@@ -50,6 +50,15 @@ export const SearchOptions = Schema.Struct({
 })
 export type SearchOptions = typeof SearchOptions.Type
 
+/** Where to search: all below a folder. */
+export const SearchFolder = Schema.Struct({
+  path: Schema.String,
+  /** Whether git leaves it out. Then everything in it is searched. */
+  ignored: Schema.Boolean,
+})
+export type SearchFolder = typeof SearchFolder.Type
+export const WHOLE: SearchFolder = { path: '', ignored: false }
+
 export const SearchMatch = Schema.Struct({
   path: Schema.String,
   /** From 1. */
@@ -125,13 +134,13 @@ export const FilesRpc = RpcGroup.make(
   Rpc.make('ListFiles', { payload: { place: Place }, success: Schema.String, error: Rejected }),
   /** What a search finds, now and whenever that changes. */
   Rpc.make('WatchSearch', {
-    payload: { place: Place, query: Schema.String, options: SearchOptions },
+    payload: { place: Place, folder: SearchFolder, query: Schema.String, options: SearchOptions },
     success: SearchResult,
     error: Rejected,
     stream: true,
   }),
   Rpc.make('FindReplaceable', {
-    payload: { place: Place, query: Schema.String, options: SearchOptions },
+    payload: { place: Place, folder: SearchFolder, query: Schema.String, options: SearchOptions },
     success: ReplaceableFiles,
     error: Rejected,
   }),

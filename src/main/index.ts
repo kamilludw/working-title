@@ -670,6 +670,7 @@ const FILE_MENU = {
   compareFile: 'File…',
   compareClipboard: 'Clipboard',
   compareBase: 'Base Branch',
+  search: 'Search in This Folder',
   newFile: 'New File',
   newFolder: 'New Folder',
   rename: 'Rename',
@@ -693,6 +694,7 @@ ipcMain.handle('file-menu', (event, of: FileMenuOf, at: Point) => {
     const compare = [item('compareFile'), item('compareClipboard'), item('compareBase')]
     Menu.buildFromTemplate([
       ...(of === 'file' || of === 'tab' ? [item('openBeside'), { label: 'Compare With', submenu: compare }, line] : []),
+      ...(of === 'folder' ? [item('search'), line] : []),
       ...(of === 'tab' ? [] : [item('newFile'), item('newFolder'), line]),
       item('reveal'),
       ...(of === 'root' ? [] : [item('copyPath')]),

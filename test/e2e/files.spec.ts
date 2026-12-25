@@ -348,6 +348,46 @@ test('results of a search stay right while files change, and are selected', asyn
   await expect(panel(hearthside).getByRole('status')).toHaveText('3 in 2 files')
 })
 
+test('search in one folder, also one that git ignores', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('.gitignore', 'node_modules\n')
+  hearthside.write('src/a.ts', 'price\n')
+  hearthside.write('other/b.ts', 'price\n')
+  hearthside.write('node_modules/zod.ts', 'price\n')
+  await openWide(hearthside)
+  await choose(hearthside, 'src', 'Search in This Folder')
+  const search = page.getByRole('textbox', { name: 'Search in files' })
+  const status = panel(hearthside).getByRole('status')
+  await expect(search).toBeFocused()
+  await page.keyboard.type('price')
+  await expect(status).toHaveText('1 in 1 file')
+  await expect(panel(hearthside).getByRole('region', { name: 'src/a.ts' })).toBeVisible()
+  await panel(hearthside).getByRole('button', { name: 'Search everywhere' }).click()
+  await expect(status).toHaveText('2 in 2 files')
+
+  await search.press('Escape')
+  await choose(hearthside, 'node_modules', 'Search in This Folder')
+  await expect(search).toBeFocused()
+  await page.keyboard.type('price')
+  await expect(panel(hearthside).getByRole('region', { name: 'node_modules/zod.ts' })).toBeVisible()
+  await expect(panel(hearthside).getByRole('button', { name: 'Replace' })).toBeHidden()
+  // Replacing goes back to the files that are yours.
+  await page.keyboard.press('Meta+Shift+h')
+  await expect(status).toHaveText('2 in 2 files')
+
+  // Unsaved text elsewhere is none of a folder's.
+  await search.press('Escape')
+  await item(hearthside, 'other').click()
+  await item(hearthside, 'b.ts').click()
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.type('price ')
+  await choose(hearthside, 'src', 'Search in This Folder')
+  await expect(search).toBeFocused()
+  await page.keyboard.type('price')
+  await expect(panel(hearthside).getByRole('button', { name: 'Replace 1' })).toBeVisible()
+  await expect(status).toHaveText('1 in 1 file')
+})
+
 test('back and forward through the places that were jumped to', async ({ hearthside }) => {
   const { page } = hearthside
   const lines = Array.from({ length: 100 }, (_, n) => `const a${n + 1} = 0`)
