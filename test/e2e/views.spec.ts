@@ -342,6 +342,47 @@ test('a page or a panel that can’t be drawn leaves the others', async ({ heart
   await expect(changes).toBeHidden()
 })
 
+test('another file or commit is shown after one that can’t be', async ({ hearthside }) => {
+  const { page } = hearthside
+  const commit = (name: string, text: string) => {
+    hearthside.write(name, text)
+    hearthside.git('add', '.')
+    hearthside.git('commit', '-qm', `Add ${name}`)
+  }
+  commit('good.csv', 'city\nOslo\n')
+  commit('bad.csv', 'city\nbroken\n')
+  // Only a table's rows have cells, and only a commit's files have lines.
+  await page.evaluate(() => {
+    const { reduce } = Array.prototype
+    Object.assign(Array.prototype, {
+      reduce(this: Array<{ 0?: unknown; path?: string; lines?: unknown }>, ...args: Array<unknown>) {
+        const [first] = this
+        if (first?.[0] === 'broken' || (first?.path === 'bad.csv' && first.lines)) throw new Error('It broke')
+        return reduce.apply(this, args as never)
+      },
+    })
+  })
+  await openWide(hearthside)
+  await item(hearthside, 'bad.csv').click()
+  const alert = panel(hearthside).getByRole('alert')
+  await expect(alert).toHaveText('This can’t be shown: It broke')
+  await item(hearthside, 'good.csv').click()
+  await expect(panel(hearthside).getByRole('cell', { name: 'Oslo' })).toBeVisible()
+  await panel(hearthside).getByRole('tab', { name: 'bad.csv' }).click()
+  await expect(alert).toBeVisible()
+  await panel(hearthside).getByRole('button', { name: 'Table' }).click()
+  await expect(panel(hearthside).locator('.cm-content')).toContainText('broken')
+
+  await hearthside.panel('Changes')
+  const changes = page.getByRole('complementary', { name: 'Changes' })
+  await changes.getByRole('button', { name: 'History' }).click()
+  await changes.getByRole('button', { name: /^Add bad/ }).click()
+  await expect(changes.getByRole('alert')).toHaveText('This can’t be shown: It broke')
+  await changes.getByRole('button', { name: 'History' }).click()
+  await changes.getByRole('button', { name: /^Add good/ }).click()
+  await expect(changes.getByRole('article', { name: 'Commit' })).toContainText('Add good.csv')
+})
+
 test('a table of a CSV file, and what only another app can show', async ({ hearthside }) => {
   const { page } = hearthside
   const rows = Array.from({ length: 5_000 }, (_, n) => `"City, ${n}",${(n * 7) % 5_000}`)

@@ -22,6 +22,7 @@ import {
   endsInFiles,
   type Repository,
 } from '../shared/rpc/git.ts'
+import { Boundary, NotShown } from './Boundary.tsx'
 import { BlockedBar, DivergedBar, UndoBar } from './BranchBars.tsx'
 import { BranchMenu } from './BranchMenu.tsx'
 import { workspaceAtom } from './backend.ts'
@@ -1130,31 +1131,33 @@ const RepositoryView = ({
           <DivergedBar place={place} repository={repository} />
         </>
       )}
-      {conflict && (
-        <ConflictView
-          key={conflict.path}
-          place={place}
-          path={conflict.path}
-          sides={conflict.sides}
-          prefix={prefix}
-          next={conflicts.find((path) => path !== conflict.path) ?? null}
-        />
-      )}
-      {shown && !conflict && <CommitFiles key={shown.commit} place={place} shown={shown} repository={repository} />}
-      {isSquashing && <Squash place={place} repository={repository} />}
-      <Scroller
-        key={scope}
-        place={place}
-        scope={scope}
-        groups={listed(repository, scope)}
-        hidden={shown !== null || conflict !== null || isSquashing}
-      >
-        {scope === 'history' ? (
-          <CommitList place={place} repository={repository} />
-        ) : (
-          <ChangeList place={place} repository={repository} scope={scope} />
+      <Boundary of={`${scope} ${shown?.commit} ${conflict?.path}`} instead={(why) => <NotShown why={why} />}>
+        {conflict && (
+          <ConflictView
+            key={conflict.path}
+            place={place}
+            path={conflict.path}
+            sides={conflict.sides}
+            prefix={prefix}
+            next={conflicts.find((path) => path !== conflict.path) ?? null}
+          />
         )}
-      </Scroller>
+        {shown && !conflict && <CommitFiles key={shown.commit} place={place} shown={shown} repository={repository} />}
+        {isSquashing && <Squash place={place} repository={repository} />}
+        <Scroller
+          key={scope}
+          place={place}
+          scope={scope}
+          groups={listed(repository, scope)}
+          hidden={shown !== null || conflict !== null || isSquashing}
+        >
+          {scope === 'history' ? (
+            <CommitList place={place} repository={repository} />
+          ) : (
+            <ChangeList place={place} repository={repository} scope={scope} />
+          )}
+        </Scroller>
+      </Boundary>
       {place.threadId && <ReviewBar place={place} threadId={place.threadId} prefix={prefix} scope={scope} />}
       <UndoBar place={place} repository={repository} />
       <BlockedBar place={place} />

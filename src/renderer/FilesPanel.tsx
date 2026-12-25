@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
 import { keepFocus } from './areas.ts'
 import { walkTabs } from './arrows.ts'
+import { Boundary, NotShown } from './Boundary.tsx'
 import { scopeAtom } from './changes.ts'
 import { MatchList, SearchBox, SearchResults, walkResults } from './files/FileSearch.tsx'
 import { FileTree } from './files/FileTree.tsx'
@@ -172,6 +173,7 @@ const HalfView = (props: {
   const folder = useAtomValue(folderAtom(place))
   const file = `${folder}/${shown}`
   const setTabs = useAtomSet(tabsAtom(folder))
+  const preview = useAtomValue(previewAtom(inHalf(side, file)))
   const { run } = useFileActions(place)
   useHalfCommands([{ id: 'close-file', run: () => void buffers.close(shown) }])
   useViewCommands(place, shown, isSplit)
@@ -206,7 +208,9 @@ const HalfView = (props: {
         <OutlineButton file={file} path={shown} />
         <PreviewToggle key={`${side} ${file}`} drawn={inHalf(side, file)} path={shown} />
       </div>
-      <FileView key={file} place={place} path={shown} side={side} buffers={buffers} />
+      <Boundary of={`${file} ${preview}`} instead={(why) => <NotShown why={why} />}>
+        <FileView key={file} place={place} path={shown} side={side} buffers={buffers} />
+      </Boundary>
     </>
   )
 }
