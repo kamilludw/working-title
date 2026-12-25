@@ -177,6 +177,12 @@ const leftIn = ({ background, provider, state, timer }: Thread, now: number) => 
   return { what: running ? `${set}, and ${running}` : `${set}.`, isWaiting: state._tag !== 'Failed' }
 }
 type Left = NonNullable<ReturnType<typeof leftIn>>
+/** What a chat says of that. After a timer it is a failure, so that Go on is offered. */
+const lostItem = (how: string, { isWaiting, what }: Left): Item => ({
+  id: ItemId.make(randomUUID()),
+  status: isWaiting ? 'failed' : 'completed',
+  content: { _tag: 'Notice', text: `${how} ${what}`, ...(isWaiting && { obstacle: { _tag: 'CutOff' } }), news: true },
+})
 
 const asLegible = (approval: Approval): Approval => {
   const by = approval.by && { by: legible(approval.by) }
@@ -542,11 +548,8 @@ export class Threads extends Context.Service<
         yield* store.saveItems(row.id, [{ id: ItemId.make(randomUUID()), status: 'failed', content }])
         yield* store.saveThread({ ...row, unread: Date.now() })
       })
-      const saveLost = Effect.fnUntraced(function* (row: ThreadRow, how: string, { isWaiting, what }: Left) {
-        const text = `${how} ${what}`
-        if (isWaiting) return yield* saveCutOff(row, text, { _tag: 'CutOff' })
-        const content = { _tag: 'Notice', text, news: true } as const
-        yield* store.saveItems(row.id, [{ id: ItemId.make(randomUUID()), status: 'completed', content }])
+      const saveLost = Effect.fnUntraced(function* (row: ThreadRow, how: string, left: Left) {
+        yield* store.saveItems(row.id, [lostItem(how, left)])
         yield* store.saveThread({ ...row, unread: Date.now() })
       })
       /** With the worktree each has until then. */
@@ -1639,6 +1642,7 @@ export class Threads extends Context.Service<
         Effect.gen(function* () {
           if (isActive(stateOf(thread.row.id))) return yield* new Rejected({ message: 'This chat is still working.' })
           const old = thread.row
+          const left = leftIn(yield* findThread(old.id), yield* Clock.currentTimeMillis)
           // Another model has room for more or less. For another account, the old one's stays, in case the user goes back.
           const resized =
             patch.account === old.account && patch.settings !== undefined && patch.settings.model !== old.settings.model
@@ -1646,13 +1650,16 @@ export class Threads extends Context.Service<
           // The choice counts from this line on, so the row below is already the new one.
           const save = update(thread, changes, choose)
           // A session keeps the account, the permission and the folder it was started with.
-          if (
-            thread.row.account !== old.account ||
-            thread.row.permission !== old.permission ||
-            thread.row.worktree !== old.worktree
-          )
-            yield* drop(thread)
+          const changed =
+            (thread.row.account !== old.account && 'agent') ||
+            (thread.row.permission !== old.permission && 'permission') ||
+            (thread.row.worktree !== old.worktree && 'folder')
+          if (changed) yield* drop(thread)
           yield* save
+          if (!changed || !left) return
+          const lost = lostItem(`Changing the ${changed} ended`, left)
+          yield* putItem(thread, lost)
+          if (left.isWaiting) yield* setState(old.id, stateAtStart(thread.row, [lost]))
         })
 
       /** Nobody waits for it, and git cleans up nothing before that. */

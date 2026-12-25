@@ -1094,6 +1094,67 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('says once what a changed permission or agent ended, and offers to go on after a timer', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      const later = { _tag: 'TimerChanged', timer: { at: Date.now() + 60_000 } } as const
+      const runs = { _tag: 'BackgroundChanged', tasks: [{ id: '1', name: 'pnpm build' }] } as const
+      const waiting = Effect.fnUntraced(function* (...left: ReadonlyArray<ProviderEvent>) {
+        const id = yield* newThread(threads, dir)
+        yield* threads.configureThread(id, CLAUDE, UNSET)
+        yield* threads.sendTurn(id, 'a')
+        yield* stateIs(threads, id, 'Running')
+        for (const event of [{ _tag: 'TurnStarted' } as const, ...left]) yield* emit(event)
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+        yield* threads.look([id], true)
+        return id
+      })
+      const told = Effect.fnUntraced(function* (threads: Service, id: ThreadId) {
+        const { state, unread } = yield* threads.findThread(id)
+        const { items } = yield* snapshot(threads, id)
+        const notices = items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : []))
+        return { state, notices, unread }
+      })
+      const obstacle = { _tag: 'CutOff' } as const
+      const idle = { state: { _tag: 'Idle' as const }, notices: [], unread: null }
+
+      const both = yield* waiting(runs, later)
+      yield* threads.setPermission(both, 'ask')
+      yield* threads.configureThread(both, CLAUDE, { ...UNSET, model: 'other' })
+      assert.deepStrictEqual(yield* told(threads, both), idle)
+      yield* threads.setPermission(both, 'edit')
+      yield* threads.setPermission(both, 'full')
+      const reason =
+        'Changing the permission ended the timer that Claude had set, and what was still running: pnpm build'
+      const stopped = { state: { _tag: 'Failed' as const, reason, obstacle }, notices: [reason], unread: null }
+      assert.deepStrictEqual(yield* told(threads, both), stopped)
+
+      const command = yield* waiting(runs)
+      yield* threads.setPermission(command, 'edit')
+      const ended = 'Changing the permission ended what was still running: pnpm build'
+      assert.deepStrictEqual(yield* told(threads, command), { ...idle, notices: [ended] })
+
+      const timer = yield* waiting(later)
+      yield* threads.configureThread(timer, CODEX, UNSET)
+      const other = 'Changing the agent ended the timer that Claude had set.'
+      assert.deepStrictEqual(yield* told(threads, timer), {
+        state: { _tag: 'Failed', reason: other, obstacle },
+        notices: [other],
+        unread: null,
+      })
+
+      yield* quit
+      const again = yield* launch
+      assert.deepStrictEqual(yield* told(again.threads, both), stopped)
+      yield* again.threads.queueMessage(both, GO_ON, 'afterTurn')
+      yield* stateIs(again.threads, both, 'Running')
+      yield* again.quit
+    }),
+  )
+
   it.live('shows the rest of a chat with something a newer version made, and leaves that as it is', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup
