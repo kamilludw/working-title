@@ -120,6 +120,10 @@ const GRAVE_TASK_PART = /^(shell|tinker|flush|wipe|fresh|downgrade|rollback)$/i
 const GRAVE_OPTION = /^--?(full-refresh|auto-approve)(=|$)/
 /** What can be nothing but a task, also after an option, where most words are its value. */
 const SURE_TASK = /^(run|build|seed|snapshot|migrate|load|import|sync|start|up)(?![a-z])/i
+/** An option that may take the next word as its value. */
+const TAKES_VALUE = /^--?[^-=][^=]*$/
+/** Folders that tools are often given after their options. */
+const FOLDER = /^(src|lib|tests|docs)$/
 /** Of tools whose first argument says what they do: those where that has tasks of its own. */
 const HAS_TASKS =
   /^(cargo (?!(b|bench|build|c|check|clippy|d|doc|fetch|fix|fmt|metadata|r|run|rustc|rustdoc|t|test|tree|version) )|dotnet ef |poetry (env|source) )/
@@ -340,8 +344,15 @@ const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>)
   const tasks = args.filter(isTask)
   if (tasks.some(isGraveTask)) return null
   const [first = ''] = args
-  if (!isTask(first))
-    return first.startsWith('-') && tasks.some((task) => SURE_TASK.test(task)) ? null : ruleFrom(start)
+  if (!isTask(first)) {
+    // The rule can't name a task that comes after options.
+    const hasTask = args.some(
+      (arg, index) =>
+        isTask(arg) &&
+        (SURE_TASK.test(arg) || GRAVE.test(arg) || !(TAKES_VALUE.test(args[index - 1] ?? '') || FOLDER.test(arg))),
+    )
+    return first.startsWith('-') && hasTask ? null : ruleFrom(start)
+  }
   // It may hand the rest to that, as Laravel's `sail` does.
   if (isArtisan(first) || (args.length > 1 && (TWO_WORDS.has(first) || ONE_WORD.has(first)))) {
     const inside = ruleOf(args)

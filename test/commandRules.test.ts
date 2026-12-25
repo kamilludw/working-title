@@ -598,6 +598,26 @@ describe('missingRules', () => {
     for (const line of ['bin/bundle', './vendor/bin/composer', 'node_modules/.bin/yarn'])
       expect(missing(line, line), line).toBeNull()
   })
+  it('asks for a task after options, whatever shorter rule there is', () => {
+    for (const [rule, args] of [
+      ['uv run alembic', '-c alembic.ini upgrade head'],
+      ['uv run alembic', '-x env=prod upgrade head'],
+      ['uv run alembic', '--raiseerr upgrade'],
+      ['./manage.py', '--settings=prod loaddata x'],
+      ['./manage.py', '--settings=prod createsuperuser'],
+      ['./manage.py', '-- loaddata'],
+      ['uv run dbt', '--target prod retry'],
+      ['npx typeorm', '-d x.ts schema:sync'],
+      ['cargo +nightly', '--locked install evil'],
+    ] as const)
+      expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toBeNull()
+    for (const [rule, args] of [
+      ['npx depcruise', '--config=.dependency-cruiser.js src'],
+      ['npx madge', '--circular src lib'],
+      ['./serve.sh', '--name web --port 80'],
+    ] as const)
+      expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
+  })
   it('names the task of artisan, however it is started', () => {
     for (const tool of ['./artisan', 'php artisan', 'php ./artisan', './vendor/bin/sail artisan']) {
       expect(missing(`${tool} test --filter=a`), tool).toEqual([`${tool} test`])
