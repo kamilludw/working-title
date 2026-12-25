@@ -22,8 +22,12 @@ export type Hits = typeof Hits.Type
 
 /** Which chats need the user, keeping the list tidy, and finding things in it. */
 export const AttentionRpc = RpcGroup.make(
-  /** The chats in front of the user: two when they are compared, none when the window doesn't have the focus. */
-  Rpc.make('Look', { payload: { threadIds: Schema.Array(ThreadId) }, error: Rejected }),
+  /**
+   * The chats in front of the user: two when they are compared, none when the window doesn't have the focus. `moved`:
+   * they went to another chat or page, rather than to another app or back.
+   */
+  Rpc.make('Look', { payload: { threadIds: Schema.Array(ThreadId), moved: Schema.Boolean }, error: Rejected }),
+  Rpc.make('MarkUnread', { payload: { threadId: ThreadId }, error: Rejected }),
   Rpc.make('PinThread', { payload: { threadId: ThreadId, on: Schema.Boolean }, error: Rejected }),
   Rpc.make('ArchiveThread', { payload: { threadId: ThreadId, on: Schema.Boolean }, error: Rejected }),
   Rpc.make('SearchChats', { payload: { query: Schema.String }, success: Hits }),

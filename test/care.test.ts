@@ -461,13 +461,13 @@ describe('checks after a turn', () => {
         // The Mac has to stay awake for it.
         yield* until(isUnderway, (is) => is)
         // Read what the agent said, then went elsewhere.
-        yield* threads.look([id])
-        yield* threads.look([])
+        yield* threads.look([id], true)
+        yield* threads.look([], true)
         yield* lastly(id, 'check failed')
         yield* until(unread(id), (at) => at !== null)
         yield* until(isUnderway, (is) => !is)
 
-        yield* threads.look([id])
+        yield* threads.look([id], true)
         yield* threads.sendTurn(id, 'write b.txt')
         yield* until(story(id), (all) => all.filter((what) => what === 'check failed').length === 2)
         yield* Effect.promise(() => setTimeout(200))
@@ -482,8 +482,8 @@ describe('checks after a turn', () => {
         yield* idle(queued)
         yield* threads.sendTurn(queued, 'write c.txt', [], 'pullRequest')
         yield* idle(queued)
-        yield* threads.look([queued])
-        yield* threads.look([])
+        yield* threads.look([queued], true)
+        yield* threads.look([], true)
         assert.deepStrictEqual(yield* lastly(queued, 'check failed'), ['user', 'pullRequest', 'check failed'])
         yield* until(unread(queued), (at) => at !== null)
         yield* quit
@@ -504,8 +504,8 @@ describe('checks after a turn', () => {
         yield* care.SetFixing({ threadId: id, on: true })
         yield* threads.sendTurn(id, 'write a.txt')
         yield* idle(id)
-        yield* threads.look([id])
-        yield* threads.look([])
+        yield* threads.look([id], true)
+        yield* threads.look([], true)
         yield* lastly(id, 'check failed')
         yield* until(threads.findThread(id), ({ unread }) => unread !== null)
         yield* quit

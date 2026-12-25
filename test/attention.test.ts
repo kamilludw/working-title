@@ -103,12 +103,12 @@ describe('what the user hears about', () => {
       const { launch } = yield* setup
       const first = yield* launch
       const id = yield* first.newThread
-      yield* first.threads.look([id])
+      yield* first.threads.look([id], true)
       yield* first.threads.sendTurn(id, 'seen')
       yield* first.idle(id)
       assert.isNull((yield* first.threadOf(id))?.unread)
 
-      yield* first.threads.look([])
+      yield* first.threads.look([], true)
       yield* first.threads.sendTurn(id, 'unseen')
       yield* first.until(() => first.news().length > 0)
       assert.deepStrictEqual(first.news(), [
@@ -119,7 +119,7 @@ describe('what the user hears about', () => {
 
       const next = yield* launch
       assert.isNumber((yield* next.threadOf(id))?.unread)
-      yield* next.threads.look([id])
+      yield* next.threads.look([id], true)
       yield* next.until(() => next.news().length > 0)
       // Nothing about what was unread already.
       assert.deepStrictEqual(next.news(), [{ _tag: 'Withdraw', threadId: id }])
@@ -150,11 +150,43 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('is not a chat that they marked as unread, which stays so until they went elsewhere', () =>
+    Effect.gen(function* () {
+      const { newThread, news, threadOf, threads, until } = yield* (yield* setup).launch
+      const [id, other] = [yield* newThread, yield* newThread]
+      const unread = (id: ThreadId) => Effect.map(threadOf(id), (thread) => thread?.unread ?? null)
+      yield* threads.look([id], true)
+      yield* threads.setUnread(id)
+      yield* threads.setUnread(other)
+      // To another app, and back.
+      yield* threads.look([], false)
+      yield* threads.look([id], false)
+      assert.isNumber(yield* unread(id))
+      yield* threads.look([other], true)
+      assert.isNumber(yield* unread(id))
+      assert.isNull(yield* unread(other))
+      yield* threads.look([id], true)
+      assert.isNull(yield* unread(id))
+      // What happens after that is news again.
+      yield* threads.setUnread(id)
+      yield* threads.sendTurn(id, 'more')
+      yield* threads.look([], false)
+      yield* until(() => news().some(({ _tag }) => _tag === 'Notify'))
+      assert.deepStrictEqual(
+        news().flatMap((it) => (it._tag === 'Notify' ? [[it.threadId, it.body]] : [])),
+        [[id, 'Echo: more']],
+      )
+      yield* threads.archive(other, true)
+      yield* threads.setUnread(other)
+      assert.isNull(yield* unread(other))
+    }),
+  )
+
   it.live('is nothing while two chats are compared', () =>
     Effect.gen(function* () {
       const first = yield* (yield* setup).launch
       const [one, other] = [yield* first.newThread, yield* first.newThread]
-      yield* first.threads.look([one, other])
+      yield* first.threads.look([one, other], true)
       for (const id of [one, other]) {
         yield* first.threads.sendTurn(id, 'seen')
         yield* first.idle(id)
@@ -266,6 +298,7 @@ describe('what the user hears about', () => {
               cutOff: [],
               workspace: SubscriptionRef.changes(workspace),
               isLookedAt: () => false,
+              isSetUnread: () => false,
               watch: () => Stream.succeed({ _tag: 'Snapshot', items: [], approvals: [] }),
             }),
           ),

@@ -73,7 +73,12 @@ const setup = Effect.gen(function* () {
     threads,
   } as unknown as Workspace
   const layer = Layer.mergeAll(
-    Layer.mock(Threads, { workspace: Stream.make(workspace), isLookedAt: () => false, cutOff: [] }),
+    Layer.mock(Threads, {
+      workspace: Stream.make(workspace),
+      isLookedAt: () => false,
+      isSetUnread: () => false,
+      cutOff: [],
+    }),
     Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(env)))),
     Store.layer(join(dir, 'data.db')),
   )

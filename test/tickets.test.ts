@@ -64,7 +64,12 @@ describe('the address of tickets', () => {
         assert.deepStrictEqual(yield* now, {})
       }).pipe(
         Effect.provide(
-          Layer.mock(Threads, { findProject: () => Effect.succeed({} as never), isLookedAt: () => false, cutOff: [] }),
+          Layer.mock(Threads, {
+            findProject: () => Effect.succeed({} as never),
+            isLookedAt: () => false,
+            isSetUnread: () => false,
+            cutOff: [],
+          }),
         ),
         Effect.provide(Store.layer(join(dir, 'data.db'))),
       )

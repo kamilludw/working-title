@@ -1609,7 +1609,7 @@ describe('Threads', () => {
       assert.isNumber(yield* unread)
       disk.mend()
       disk.fail('threads')
-      yield* threads.look([id])
+      yield* threads.look([id], true)
       assert.isNull(yield* unread)
 
       // The message can't be saved either.

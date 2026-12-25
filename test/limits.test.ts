@@ -416,7 +416,7 @@ describe('going on after a limit', () => {
         Effect.gen(function* () {
           assert.deepStrictEqual(yield* obstacleOf(id), { _tag: 'CutOff' })
           assert.deepStrictEqual(yield* obstacleOf(first), { _tag: 'CutOff', unsent: true })
-          yield* (yield* Threads).look([id, first])
+          yield* (yield* Threads).look([id, first], true)
           assert.isNull((yield* threadOf(id))?.unread)
         }),
       )

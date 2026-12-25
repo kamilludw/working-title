@@ -23,6 +23,9 @@ export interface Group {
 export const isUnused = ({ providerThreadOf, queue, state, title }: Thread) =>
   title === NEW_THREAD && providerThreadOf === null && queue.length === 0 && state._tag === 'Idle'
 
+/** Whether the user can make it unread, to come back to it. One that works or asks something shows that. */
+export const canMarkUnread = ({ archived, state, unread }: Thread) => !archived && unread === null && !isActive(state)
+
 /** The other chats that work in the same folder. */
 export const sharing = (threads: ReadonlyArray<Thread>, id: ThreadId) => {
   const own = threads.find((thread) => thread.id === id)

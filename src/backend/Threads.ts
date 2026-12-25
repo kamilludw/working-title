@@ -282,9 +282,13 @@ export class Threads extends Context.Service<
     readonly pin: (id: ThreadId, on: boolean) => Effect.Effect<void, Rejected>
     /** Also stops its agent. The next message brings it back. */
     readonly archive: (id: ThreadId, on: boolean) => Effect.Effect<void, Rejected>
-    /** Tells which threads the user has in front of them. */
-    readonly look: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void, Rejected>
+    /** Tells which threads the user has in front of them, and whether that is because they went to another one. */
+    readonly look: (ids: ReadonlyArray<ThreadId>, moved: boolean) => Effect.Effect<void, Rejected>
     readonly isLookedAt: (id: ThreadId) => boolean
+    /** For the user, to come back to it. One that is in front of them stays unread until they go elsewhere. */
+    readonly setUnread: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /** Whether it is unread because of that, which is no news. */
+    readonly isSetUnread: (thread: Pick<Thread, 'id' | 'unread'>) => boolean
     readonly configureThread: (id: ThreadId, account: AccountId, settings: Settings) => Effect.Effect<void, Rejected>
     readonly setPlanning: (id: ThreadId, planning: boolean) => Effect.Effect<void, Rejected>
     readonly setPermission: (id: ThreadId, permission: Permission) => Effect.Effect<void, Rejected>
@@ -367,6 +371,10 @@ export class Threads extends Context.Service<
       const touched = yield* PubSub.unbounded<ThreadId>()
       const finished = yield* PubSub.unbounded<Finished>()
       let lookedAt: ReadonlyArray<ThreadId> = []
+      /** What `setUnread` gave threads as `unread`, since the user last went to another one. */
+      const setByUser = new Map<ThreadId, number>()
+      const isSetUnread = ({ id, unread }: Pick<Thread, 'id' | 'unread'>) =>
+        unread !== null && setByUser.get(id) === unread
       /** Threads whose worktree is still being made. `path` is null until there is a folder. */
       const preparing = new Map<
         ThreadId,
@@ -1524,10 +1532,11 @@ export class Threads extends Context.Service<
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
         }),
 
-        look: Effect.fn('Threads.look')(function* (ids) {
+        look: Effect.fn('Threads.look')(function* (ids, moved) {
           lookedAt = ids
+          if (moved) setByUser.clear()
           for (const { id, unread } of SubscriptionRef.getUnsafe(workspace).threads) {
-            if (unread === null || !ids.includes(id)) continue
+            if (unread === null || !ids.includes(id) || isSetUnread({ id, unread })) continue
             const thread = yield* open(id)
             yield* patchThread(id, { unread: null })
             // It has been read, also when that can't be saved.
@@ -1535,6 +1544,15 @@ export class Threads extends Context.Service<
           }
         }),
         isLookedAt: (id) => lookedAt.includes(id),
+        setUnread: Effect.fn('Threads.setUnread')(function* (id) {
+          const thread = yield* open(id)
+          if (thread.row.archived || thread.row.unread !== null) return
+          const unread = Date.now()
+          yield* choose(thread, { unread })
+          setByUser.set(id, unread)
+          yield* patchThread(id, { unread })
+        }),
+        isSetUnread,
 
         deleteProject: Effect.fn('Threads.deleteProject')(
           function* (id) {

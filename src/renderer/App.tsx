@@ -21,7 +21,7 @@ import { ChatSearch } from './ChatSearch.tsx'
 import { CommandPalette } from './CommandPalette.tsx'
 import { CompareView } from './CompareView.tsx'
 import { errorAtom, useCall } from './call.ts'
-import { inOrder, isUnused, neighbour, nextAfter, nextNeeding, shownProjects } from './chats.ts'
+import { canMarkUnread, inOrder, isUnused, neighbour, nextAfter, nextNeeding, shownProjects } from './chats.ts'
 import { useAppCommands, useShortcuts } from './commands.ts'
 import { hasMenuFocus, openMenu } from './contextMenu.ts'
 import { DayReport } from './DayReport.tsx'
@@ -141,6 +141,7 @@ export const App = () => {
   }
   const deleteThread = useDeleteThread()
   const pinThread = (threadId: ThreadId, on: boolean) => void call((client) => client('PinThread', { threadId, on }))
+  const markUnread = (threadId: ThreadId) => void call((client) => client('MarkUnread', { threadId }))
 
   const addProject = async () => {
     const path = await window.bridge.pickFolder()
@@ -296,6 +297,9 @@ export const App = () => {
             title: openedThread.pinned ? 'Unpin this chat' : 'Pin this chat',
             run: () => pinThread(openedThread.id, !openedThread.pinned),
           },
+          ...(canMarkUnread(openedThread)
+            ? [{ id: 'mark-unread' as const, run: () => markUnread(openedThread.id) }]
+            : []),
           {
             id: 'archive' as const,
             title: openedThread.archived ? 'Bring this chat back' : 'Archive this chat',
@@ -354,6 +358,7 @@ export const App = () => {
             onRenameThread={(threadId, title) => void call((client) => client('RenameThread', { threadId, title }))}
             onRenameProject={renameProject}
             onPinThread={pinThread}
+            onMarkUnread={markUnread}
             onArchiveThread={archiveThread}
             onExportThread={setExported}
             onFollowUp={setFollowingUp}
@@ -411,6 +416,7 @@ export const App = () => {
                     if (panel) setPanel(panel)
                   }}
                   onPin={pinThread}
+                  onMarkUnread={markUnread}
                   onArchive={archiveThread}
                   onExport={setExported}
                 />

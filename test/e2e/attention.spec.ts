@@ -269,6 +269,48 @@ test('go to the chat that has waited longest', async ({ hearthside }) => {
   await expect(hearthside.sidebar()).not.toContainText('Unread')
 })
 
+test('mark a chat as unread, to come back to it', async ({ hearthside }) => {
+  const { page } = hearthside
+  for (const title of ['one', 'two']) {
+    if (title !== 'one') await hearthside.newThread()
+    await hearthside.send(title)
+    await expect(hearthside.transcript()).toContainText(`Echo: ${title}`)
+  }
+  const label = 'Mark as Unread'
+  expect(await choose(hearthside, 'one', label)).toEqual(['Rename', 'Pin', label, 'Follow Up…', 'Archive', 'Export…'])
+  await expect(row(hearthside, 'one')).toContainText('Unread')
+  // The open one too, until the user has gone elsewhere in the app.
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('as unread')
+  await page.keyboard.press('Enter')
+  await expect(row(hearthside, 'two')).toContainText('Unread')
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+  })
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(heading(page, 'one')).toBeVisible()
+  await expect(row(hearthside, 'one')).not.toContainText('Unread')
+  await expect(row(hearthside, 'two')).toContainText('Unread')
+  await page.keyboard.press('Meta+Shift+a')
+  await expect(heading(page, 'two')).toBeVisible()
+  await expect(hearthside.sidebar()).not.toContainText('Unread')
+
+  await page.keyboard.press('Meta+Shift+d')
+  const inOverview = page.locator('[data-open]').filter({ hasText: 'two' })
+  await expect(inOverview).toBeFocused()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('Mark “two”')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('region', { name: 'Unread' }).getByRole('listitem')).toHaveCount(1)
+  // It is already.
+  await inOverview.click({ button: 'right' })
+  await expect
+    .poll(() => hearthside.app.evaluate(() => (globalThis as unknown as { offered: unknown }).offered))
+    .toEqual(['Pin', 'Archive', 'Export…'])
+  expect(await notifications(hearthside)).toEqual([])
+})
+
 test('filter many chats, and search in all of them', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.send(`About ADPLAT-1234\n${'line\n'.repeat(200)}`)

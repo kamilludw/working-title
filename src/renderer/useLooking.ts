@@ -8,16 +8,17 @@ export const useLooking = (shown: ThreadId | null, beside: ThreadId | null) => {
   // Not `useCall`: this must not touch the error that the user may be reading.
   const run = useAtomSet(callAtom, { mode: 'promiseExit' })
   useEffect(() => {
-    const tell = () => {
+    const tell = (moved: boolean) => {
       const threadIds = document.hasFocus() ? [shown, beside].filter((id) => id !== null) : []
-      void run((client) => client('Look', { threadIds }))
+      void run((client) => client('Look', { threadIds, moved }))
     }
-    tell()
-    window.addEventListener('focus', tell)
-    window.addEventListener('blur', tell)
+    tell(true)
+    const onFocusChange = () => tell(false)
+    window.addEventListener('focus', onFocusChange)
+    window.addEventListener('blur', onFocusChange)
     return () => {
-      window.removeEventListener('focus', tell)
-      window.removeEventListener('blur', tell)
+      window.removeEventListener('focus', onFocusChange)
+      window.removeEventListener('blur', onFocusChange)
     }
   }, [shown, beside, run])
 }

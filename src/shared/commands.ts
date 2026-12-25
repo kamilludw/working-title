@@ -43,6 +43,7 @@ const GROUPS = {
     'chat-8': { title: 'Chat 8', keys: '⌘8', hidden: true, overDialog: true },
     'chat-9': { title: 'Chat 9', keys: '⌘9', hidden: true, overDialog: true },
     pin: { title: 'Pin or unpin this chat' },
+    'mark-unread': { title: 'Mark this chat as unread' },
     'follow-up': { title: 'Follow up…' },
     archive: { title: 'Archive this chat' },
     finish: { title: 'Finish this chat' },

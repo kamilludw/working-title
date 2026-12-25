@@ -127,7 +127,7 @@ export const layer = (main: MainPort) =>
         told.set(thread.id, news)
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
         const isWanted = thread.state._tag === 'AwaitingApproval' ? needsYou : finished
-        if (!isWanted || threads.isLookedAt(thread.id)) return
+        if (!isWanted || threads.isLookedAt(thread.id) || threads.isSetUnread(thread)) return
         // Deleted since, perhaps.
         const first = yield* Effect.option(Stream.runHead(threads.watch(thread.id)))
         const snapshot = Option.getOrUndefined(Option.flatten(first))

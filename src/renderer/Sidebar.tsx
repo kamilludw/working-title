@@ -12,7 +12,7 @@ import {
 import type { ItemAction } from '../shared/menu.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import { momentOf } from './amounts.ts'
-import { needsFilter } from './chats.ts'
+import { canMarkUnread, needsFilter } from './chats.ts'
 import { keysOf } from './commands.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { useUndoDelete } from './Leaving.tsx'
@@ -141,6 +141,7 @@ const ThreadRow = (props: {
   readonly onSelect: () => void
   readonly onRename: (title: string) => void
   readonly onPin: (on: boolean) => void
+  readonly onMarkUnread: () => void
   readonly onArchive: (on: boolean) => void
   readonly onExport: () => void
   readonly onFollowUp: () => void
@@ -154,6 +155,7 @@ const ThreadRow = (props: {
       ? { unarchive: () => onArchive(false), followUp: props.onFollowUp, export: props.onExport }
       : {
           ...(thread.pinned ? { unpin: () => onPin(false) } : { pin: () => onPin(true) }),
+          ...(canMarkUnread(thread) && { unread: props.onMarkUnread }),
           followUp: props.onFollowUp,
           archive: () => onArchive(true),
           export: props.onExport,
@@ -296,6 +298,7 @@ export const Sidebar = (props: {
   readonly onRenameThread: (id: ThreadId, title: string) => void
   readonly onRenameProject: (id: ProjectId, name: string) => void
   readonly onPinThread: (id: ThreadId, on: boolean) => void
+  readonly onMarkUnread: (id: ThreadId) => void
   readonly onArchiveThread: (id: ThreadId, on: boolean) => void
   readonly onExportThread: (id: ThreadId) => void
   readonly onFollowUp: (id: ThreadId) => void
@@ -332,6 +335,7 @@ export const Sidebar = (props: {
       onSelect={() => props.onSelect(thread.id)}
       onRename={(title) => props.onRenameThread(thread.id, title)}
       onPin={(on) => props.onPinThread(thread.id, on)}
+      onMarkUnread={() => props.onMarkUnread(thread.id)}
       onArchive={(on) => props.onArchiveThread(thread.id, on)}
       onExport={() => props.onExportThread(thread.id)}
       onFollowUp={() => props.onFollowUp(thread.id)}
