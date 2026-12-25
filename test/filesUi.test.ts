@@ -139,11 +139,25 @@ describe('a result of a search', () => {
 })
 
 it('indentation is what the file mostly uses', () => {
-  assert.strictEqual(indentationOf('a\n\tb\n\tc\n'), '\t')
-  assert.strictEqual(indentationOf('a:\n    b\n        c\nd:\n    e\n'), '    ')
-  assert.strictEqual(indentationOf('{\n  "a": {\n    "b": 1\n  }\n}'), '  ')
-  assert.strictEqual(indentationOf('/**\n * x\n */\n'), '  ')
+  assert.strictEqual(indentationOf('a\n\tb\n\tc\n', 'a.ts'), '\t')
+  assert.strictEqual(indentationOf('a:\n    b\n        c\nd:\n    e\n', 'a.ts'), '    ')
+  assert.strictEqual(indentationOf('{\n  "a": {\n    "b": 1\n  }\n}', 'a.ts'), '  ')
+  assert.strictEqual(indentationOf('/**\n * x\n */\n', 'a.ts'), '  ')
+  assert.strictEqual(indentationOf('def a():\n  b\n', '/w/a.py'), '  ')
 })
+it.each([
+  ['a.go', '\t'],
+  ['Makefile', '\t'],
+  ['rules.mk', '\t'],
+  ['a.py', '    '],
+  ['src/a.rs', '    '],
+  ['a.php', '    '],
+  ['A.java', '    '],
+  ['a.ts', '  '],
+  ['go', '  '],
+])('a new %s gets the indentation of its language', (path, unit) =>
+  assert.strictEqual(indentationOf('', `/w.py/${path}`), unit),
+)
 
 it('tabs open, close and follow a rename', () => {
   const three = ['src/a', 'src/b', 'c'].reduce(show, NO_TABS)

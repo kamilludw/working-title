@@ -245,8 +245,15 @@ export const isCode = (path: string) => describe(path) !== null
 /** Loads the highlighting for a file, by its name. */
 export const loadLanguage = async (path: string): Promise<Extension> => (await describe(path)?.load()) ?? []
 
-/** What a level of indentation is in `text`: a tab, or some spaces. */
-export const indentationOf = (text: string) => {
+/** What a language is usually indented with. Make understands nothing but tabs. */
+const usualIndentation = (path: string) =>
+  /(?:\.(?:go|mk)|(?:^|\/)(?:GNUm|M|m)akefile)$/.test(path)
+    ? '\t'
+    : /\.(?:pyi?|rs|php|kts?|java)$/.test(path)
+      ? '    '
+      : '  '
+/** What a level of indentation is in `text`, or else in files with this name: a tab, or some spaces. */
+export const indentationOf = (text: string, path: string) => {
   const seen = new Map<string, number>()
   let before = 0
   for (const line of text.split('\n', 2_000)) {
@@ -257,7 +264,7 @@ export const indentationOf = (text: string) => {
     if (unit !== null) seen.set(unit, (seen.get(unit) ?? 0) + 1)
     before = spaces
   }
-  return [...seen].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '  '
+  return [...seen].sort((a, b) => b[1] - a[1])[0]?.[0] ?? usualIndentation(path)
 }
 export const indentWith = (unit: string): Extension => [
   indentUnit.of(unit),

@@ -69,7 +69,7 @@ const create = (name: string, text: string, base: Base) =>
       changeMarks,
       folding,
       wrapSlot.of([]),
-      indentWith(indentationOf(text)),
+      indentWith(indentationOf(text, name)),
       nameSlot.of(forName(name)),
       languageSlot.of([]),
       helpSlot.of([]),
