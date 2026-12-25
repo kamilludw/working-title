@@ -29,6 +29,11 @@ describe('a table row with more cells than the header', () => {
     expect(cells(`${HEAD}| a | b | *c* | d | \`e | f\` |`)).toEqual(['a', 'b', '<em>c</em> | d | <code>e | f</code>'])
     expect(cells(`${HEAD}| a | b | c | |`)).toEqual(['a', 'b', 'c'])
   })
+  it('keeps its links and footnotes that are defined elsewhere', () => {
+    expect(cells(`${HEAD}| [x][1] | \`a | b\` | c |\n\n[1]: https://e.x`)[0]).toBe('<a href="https://e.x">x</a>')
+    expect(cells(`> [1]: https://e.x\n\n${HEAD}| [x][1] | \`a | b\` | c |`)[0]).toBe('<a href="https://e.x">x</a>')
+    expect(cells(`${HEAD}| a[^1] | \`a | b\` | c |\n\n[^1]: foot`)[0]).toContain('href="#user-content-fn-1"')
+  })
   it('leaves the others alone', () => {
     expect(cells(`${HEAD}| a \` | b | c \` |`)).toEqual(['a `', 'b', 'c `'])
     expect(cells(`${HEAD}| a |`)).toEqual(['a', '', ''])
