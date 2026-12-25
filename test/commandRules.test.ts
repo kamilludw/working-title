@@ -81,7 +81,7 @@ describe('missingRules', () => {
       ['gh pr view 12', 'gh pr view'],
       ['git commit -m "Fix it"', 'git commit'],
       ['node scripts/build.mjs --all', 'node scripts/build.mjs'],
-      ['./gradlew test', './gradlew'],
+      ['./gradlew test', './gradlew test'],
       ['tsc --noEmit', 'tsc'],
       ['cd /repo && npm test; npm test || echo failed', 'npm test'],
       ['npm test && git add src/a.ts', 'npm test', 'git add'],
@@ -396,9 +396,9 @@ describe('missingRules', () => {
       ['composer show', 'composer show'],
       ['mix deps.tree', 'mix deps.tree'],
       ['gradle :api:test', 'gradle :api:test'],
-      ['./gradlew assembleRelease testReleaseUnitTest', './gradlew'],
-      ['./gradlew :app:bundleFreeRelease lintVitalRelease', './gradlew'],
-      ['./gradlew test --tests com.example.DeployTest', './gradlew'],
+      ['./gradlew assembleRelease testReleaseUnitTest', './gradlew assembleRelease'],
+      ['./gradlew :app:bundleFreeRelease lintVitalRelease', './gradlew :app:bundleFreeRelease'],
+      ['./gradlew test --tests com.example.DeployTest', './gradlew test'],
       ['turbo test --filter=@org/deploy', 'turbo test'],
       ['turbo test --filter @org/deploy', 'turbo test'],
       ['turbo test -F push-api', 'turbo test'],
@@ -429,11 +429,22 @@ describe('missingRules', () => {
     ])
       for (const tool of ['rails', 'bin/rails', 'bundle exec rails', 'bundle exec bin/rails'])
         expect(missing(`${tool} ${command}`, tool), `${tool} ${command}`).toBeNull()
-    for (const line of [
-      ...['bin/rails test test/runner_test.rb', 'bin/rails test -f', 'bin/rails test:system -e test'],
-      ...['bin/rails routes -c users', 'bin/rails routes -g users', 'bin/rails db:migrate --trace', 'bin/rails -T'],
+    for (const [rule, args] of [
+      ...([
+        ['bin/rails test', 'test/runner_test.rb'],
+        ['bin/rails test', '-f'],
+        ['bin/rails test:system', '-e test'],
+      ] as const),
+      ...([
+        ['bin/rails routes', '-c users'],
+        ['bin/rails routes', '-g users'],
+      ] as const),
+      ...([
+        ['bin/rails db:migrate', '--trace'],
+        ['bin/rails', '-T'],
+      ] as const),
     ])
-      expect(missing(line, 'bin/rails'), line).toEqual([])
+      expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
   })
   it('judges what a runner starts as if it stood there by itself', () => {
     for (const [line, rule] of [
@@ -473,9 +484,9 @@ describe('missingRules', () => {
   it('goes on allowing the rest of what a runner starts', () => {
     for (const [line, rule] of [
       ['bundle exec rake', 'bundle exec rake'],
-      ['bundle exec rake test', 'bundle exec rake'],
+      ['bundle exec rake test', 'bundle exec rake test'],
       ['bundle exec rake -T', 'bundle exec rake'],
-      ['bundle exec rails test', 'bundle exec rails'],
+      ['bundle exec rails test', 'bundle exec rails test'],
       ['npx turbo --filter=web test', 'npx turbo'],
       ['npx cdk diff', 'npx cdk diff'],
       ['npx sequelize-cli db:migrate', 'npx sequelize-cli db:migrate'],
@@ -622,6 +633,56 @@ describe('missingRules', () => {
       expect(missingRules(line, [rule.split(' ').slice(0, -1).join(' ')], '/repo'), line).toEqual([rule])
     }
   })
+  it('names the task of make, Gradle, Maven, rake and Rails, also by their path or after bundle exec', () => {
+    for (const [test, other] of [
+      ['./gradlew test', 'flywayClean'],
+      ['./mvnw test', 'flyway:clean'],
+      ['tools/make test', 'migrate'],
+      ['bin/rake spec', 'db:migrate'],
+      ['bundle exec rake spec', 'db:migrate'],
+      ['bundle exec rails test', 'db:rollback'],
+      ['bundle exec bin/rails test', 'db:rollback'],
+      ['bin/rails test', 'db:migrate'],
+    ] as const) {
+      const start = test.split(' ').slice(0, -1).join(' ')
+      expect(missing(test), test).toEqual([test])
+      expect(missing(`${test} --verbose`, test), test).toEqual([])
+      // Neither the yes to another task nor what was saved before covers it.
+      expect(missing(`${start} ${other}`, test, start), other).toEqual([`${start} ${other}`])
+    }
+    // What was saved before still covers a call without a task.
+    for (const start of ['./gradlew', './mvnw', 'bin/rails', 'bundle exec rake'])
+      expect(missing(`${start} --version`, start), start).toEqual([])
+    for (const line of ['bundle exec rake db:purge', 'bin/rails db:truncate_all', 'bin/rails destroy model X'])
+      expect(missing(line, 'bin/rails', 'bundle exec rake'), line).toBeNull()
+  })
+  it('finds the task after options that only say how Gradle and Maven run', () => {
+    for (const [line, rule] of [
+      ['mvn -q test', 'mvn test'],
+      ['mvn -B -ntp verify -DskipITs', 'mvn verify'],
+      ['./mvnw -q -DskipTests package', './mvnw package'],
+      ['gradle --quiet test', 'gradle test'],
+      ['./gradlew --no-daemon --stacktrace test', './gradlew test'],
+      ['./gradlew run --args=x', './gradlew run'],
+    ] as const) {
+      expect(missing(line), line).toEqual([rule])
+      expect(missing(line, rule), line).toEqual([])
+    }
+    for (const [line, rule] of [
+      ['mvn -q deploy', 'mvn test'],
+      ['mvn -s docs/x.xml test', 'mvn test'],
+      ['mvn -q -f docs/pom.xml test', 'mvn test'],
+      ['mvn -q ../x test', 'mvn test'],
+      ['./gradlew --init-script docs/x.gradle test', './gradlew'],
+      ['./gradlew -p docs test', './gradlew'],
+      ['./gradlew test --init-script ../x.gradle', './gradlew test'],
+      ['make -B test', 'make test'],
+      ['mvn -q', 'mvn'],
+      ['make', 'make'],
+      ['/tmp/gradlew test', '/tmp/gradlew test'],
+    ] as const)
+      expect(missingRules(line, [rule], '/repo'), line).toBeNull()
+  })
   it('goes on allowing a script or program that is given a file, a number or options', () => {
     for (const [line, rule] of [
       ['uv run pytest tests/a.py', 'uv run pytest'],
@@ -630,7 +691,7 @@ describe('missingRules', () => {
       ['./lint.sh src/deploy.ts', './lint.sh'],
       ['./lint.sh --fix src', './lint.sh'],
       ['./bench.sh 100', './bench.sh'],
-      ['./gradlew test', './gradlew'],
+      ['./gradlew --version', './gradlew'],
       ['./node_modules/.bin/eslint src', './node_modules/.bin/eslint'],
       ['node scripts/x.mjs --target web', 'node scripts/x.mjs'],
       ['npx madge --circular src', 'npx madge'],

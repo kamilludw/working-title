@@ -47,6 +47,11 @@ const GH = new Set(['view', 'list', 'status', 'checks', 'diff', 'watch'])
 const DOCKER = new Set('builder buildx container context image manifest network plugin system volume'.split(' '))
 /** Every argument of these can be one more thing to do. */
 const TASKS = new Set('make just rake gradle gradlew mvn mvnw turbo nx'.split(' '))
+/** Tools whose tasks the project writes itself. What turbo and nx run are scripts of its packages. */
+const OWN_TASKS = /^(make|just|rake|gradlew?|mvnw?|rails)$/
+/** Options of Gradle and Maven that take no value and change nothing of what a task does. */
+const HOW_IT_RUNS =
+  /^(-q|-B|-ntp|-DskipTests|--(quiet|batch-mode|no-transfer-progress|no-daemon|info|stacktrace|console=plain))$/
 /** One dash or more is the same to them. */
 const NODE = /^(-C|-+(scr|pref|node-o|user|glob|dir|cwd))/
 /** Options that run another program, write or work anywhere, or lose something. Many tools accept them shortened. */
@@ -419,6 +424,14 @@ const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>)
   return runsAnything(first) || (program === 'coverage' && first === 'run') ? null : ruleFrom([...start, first])
 }
 
+/** The rule for a tool of `OWN_TASKS`, `start`, which goes with the first task it is given. */
+const ruleWithOwnTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>) => {
+  if (args.every((arg) => arg.startsWith('-'))) return ruleFrom(start)
+  const skips = /^(gradle|mvn)w?$/.test(programOf(start.at(-1) ?? ''))
+  const task = args.find((arg) => !(skips && HOW_IT_RUNS.test(arg))) ?? ''
+  return runsAnything(task) || isGrave(task) ? null : ruleFrom([...start, task])
+}
+
 /** Whether Python is to find a module, for which it looks in the folder first. */
 const runsModule = ([tool = '', option]: ReadonlyArray<string>) => /^python/.test(programOf(tool)) && option === '-m'
 const isArtisan = (word: string) => programOf(word) === 'artisan'
@@ -461,7 +474,8 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   if (isScript(tool)) {
     const program = programOf(tool)
     if (runsAnything(tool) || isGrave(basename(tool))) return null
-    if (TASKS.has(program) || program === 'rails' || ONE_WORD.has(program)) return rule(tool)
+    if (OWN_TASKS.test(program)) return ruleWithOwnTask([tool], args)
+    if (TASKS.has(program) || ONE_WORD.has(program)) return rule(tool)
     if (!TWO_WORDS.has(program)) return ruleWithTask([tool], args)
     if (args.length === 0) return INSTALLS_BARE.test(tool) ? null : rule(tool)
     const inside = ruleOf([program, ...args])
@@ -485,8 +499,11 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
     WRAPPERS.has(second) || (tool === 'docker' && DOCKER.has(second)) || (tool === 'deno' && second === 'task')
   const isUnknown = (program: string) => !ONE_WORD.has(programOf(program)) && !TWO_WORDS.has(programOf(program))
   const line = `${[tool, ...args].join(' ')} `
+  if (OWN_TASKS.test(tool) && args.some((arg) => !arg.startsWith('-'))) return ruleWithOwnTask([tool], args)
   if (TWO_WORDS.has(tool) && takesAnother) {
     if (third === '' || runsAnything(third) || isGrave(third)) return null
+    if (tool === 'bundle' && OWN_TASKS.test(programOf(third)))
+      return ruleWithOwnTask([tool, second, third], args.slice(2))
     const isProgram = RUNS_PROGRAM.test(line) || (INTERPRETERS.has(tool) && isScript(third))
     return RUNS_OWN.test(line) || (isProgram && isUnknown(third))
       ? ruleWithTask([tool, second, third], args.slice(2))
