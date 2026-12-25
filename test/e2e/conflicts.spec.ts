@@ -144,16 +144,25 @@ test('what the user wrote stays when it can’t be saved, also after a restart',
   await hearthside.page.keyboard.type(' // each')
   await expect(hearthside.page.getByText('is not yours to change')).toBeVisible()
   chmodSync(file, 0o644)
+  // In another line it is merged, and saved like all else here.
   writeFileSync(file, read(hearthside, 'src/prices.ts').replace('1.5', '1.7'))
+  await expect.poll(() => read(hearthside, 'src/prices.ts')).toMatch(/milk = 1\.7.*eggs = 3\.5 \/\/ each/s)
+  await expect(hearthside.page.getByText('is not yours to change')).toBeHidden()
+
+  chmodSync(file, 0o444)
+  await hearthside.page.keyboard.type('!')
+  await expect(hearthside.page.getByText('is not yours to change')).toBeVisible()
+  chmodSync(file, 0o644)
+  writeFileSync(file, read(hearthside, 'src/prices.ts').replace('eggs = 3.5', 'eggs = 3.7'))
   await expect(view.getByRole('alert')).toContainText('The file changed meanwhile')
   await view.getByRole('button', { name: 'Back to the changes' }).click()
   await hearthside.restart()
 
   view = await open()
-  await expect(view).toContainText('eggs = 3.5 // each')
+  await expect(view).toContainText('eggs = 3.5 // each!')
   await view.getByRole('button', { name: 'Keep mine' }).click()
-  await expect.poll(() => read(hearthside, 'src/prices.ts')).toContain('eggs = 3.5 // each')
-  expect(read(hearthside, 'src/prices.ts')).toContain('milk = 1.5')
+  await expect.poll(() => read(hearthside, 'src/prices.ts')).toContain('eggs = 3.5 // each!')
+  expect(read(hearthside, 'src/prices.ts')).toContain('milk = 1.7')
 
   // Somebody else solves it while the user has text that isn't in the file: then the Files panel has that.
   chmodSync(file, 0o444)
@@ -164,7 +173,7 @@ test('what the user wrote stays when it can’t be saved, also after a restart',
   hearthside.git('add', 'src/prices.ts')
   await expect(view).toHaveCount(0)
   await hearthside.panel('Files')
-  await expect(hearthside.page.getByRole('complementary', { name: 'Files' })).toContainText('eggs = 3.5 // each00')
+  await expect(hearthside.page.getByRole('complementary', { name: 'Files' })).toContainText('eggs = 3.5 // each!00')
 })
 
 test('say that there are conflicts where their list is not shown', async ({ hearthside }) => {
