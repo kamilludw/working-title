@@ -162,7 +162,7 @@ export const ModelMenu = (props: {
                 }}
               />
             ))}
-            {note !== null && <p className="max-w-60 px-2 py-1 text-muted">{note}</p>}
+            {note !== null && <p className="max-w-60 px-2 py-1 wrap-anywhere text-muted">{note}</p>}
           </div>
         ))}
       </div>

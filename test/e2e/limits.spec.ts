@@ -379,3 +379,16 @@ test('show the tokens of a chat and of the last days', async ({ hearthside }) =>
   await expect(page.getByRole('row', { name: /shop/ })).toContainText(/11k/i)
   await expect(page.getByRole('list', { name: 'Tokens per day' }).getByRole('listitem')).toHaveCount(30)
 })
+
+test('why an account has no models fits in the menu, whatever its words', async ({ hearthside }) => {
+  writeFileSync(join(hearthside.home, 'signed-out'), '')
+  await hearthside.restart()
+  const { page } = hearthside
+  await page.getByRole('button', { name: /^Model:/ }).click()
+  const menu = page.getByRole('menu', { name: 'Model' })
+  const note = menu.getByText('Claude is not signed in.')
+  await note.evaluate((element) => {
+    element.textContent = `Could not read /${'x'.repeat(80)}`
+  })
+  expect(await menu.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
+})
