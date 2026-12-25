@@ -3,9 +3,9 @@ import { inOrder, score } from '../fuzzy.ts'
 import type { Shown } from '../openFile.ts'
 import { nameOf } from './tabs.ts'
 
-/** `path:12` is line 12 of `path`. A column or the end of a range after it is left out, and so is a `:` without a line yet. */
+/** `path:12` is line 12 of `path`. A column or more lines after it are left out, and so is a `:` without a line yet. */
 export const parseLocation = (text: string): { readonly path: string; readonly line: number | undefined } => {
-  const [, path = text, line] = /^(.*?):(\d+)?(?:[:-]\d+)?:?$/.exec(text.trim()) ?? []
+  const [, path = text, line] = /^(.*?):(\d+)?(?:[:,–-]\d+)*[:,–-]?$/.exec(text.trim()) ?? []
   return { path: path.trim(), line: line === undefined ? undefined : Number(line) }
 }
 

@@ -283,7 +283,11 @@ describe('finding files', () => {
     assert.deepStrictEqual(parseLocation('a/b.ts:12'), { path: 'a/b.ts', line: 12 })
     assert.deepStrictEqual(parseLocation('a/b.ts:12:3'), { path: 'a/b.ts', line: 12 })
     assert.deepStrictEqual(parseLocation('a/b.ts:12-20'), { path: 'a/b.ts', line: 12 })
+    for (const lines of ['12–20', '12,14,20', '12-20,30'])
+      assert.deepStrictEqual(parseLocation(`a/b.ts:${lines}`), { path: 'a/b.ts', line: 12 })
     // On the way to a number.
+    for (const started of ['12,', '12-', '12:'])
+      assert.deepStrictEqual(parseLocation(`a/b.ts:${started}`), { path: 'a/b.ts', line: 12 })
     assert.deepStrictEqual(parseLocation('a/b.ts:'), { path: 'a/b.ts', line: undefined })
     assert.deepStrictEqual(parseLocation('a/b.ts'), { path: 'a/b.ts', line: undefined })
   })
@@ -301,6 +305,10 @@ describe('paths in an agent’s text', () => {
     assert.strictEqual(at('package.json'), 'package.json')
     assert.strictEqual(at('Dockerfile'), 'Dockerfile')
     assert.strictEqual(at('.github/workflows/ci.yml'), '.github/workflows/ci.yml')
+    assert.strictEqual(at('src/a.ts:1,3'), 'src/a.ts:1')
+    assert.strictEqual(at('src/a.ts:12–20'), 'src/a.ts:12')
+    assert.strictEqual(at('.env'), '.env')
+    assert.strictEqual(at('man/shop.1'), 'man/shop.1')
     for (const text of [
       '/etc/hosts',
       '../other/a.ts',
@@ -312,6 +320,12 @@ describe('paths in an agent’s text', () => {
       'https://x.dev/a.ts',
       'src/',
       'a/b.render()',
+      'src/{a,b}.ts:3',
+      '0.5',
+      'v22.6',
+      '10.0.0.1:80',
+      '.ts',
+      '.json',
       '/',
       '',
     ])
