@@ -1,4 +1,5 @@
 import { createContext, memo, type ReactNode, useContext, useMemo, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { errandLine, type ImageId, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
@@ -117,9 +118,11 @@ const OwnText = (props: { readonly id: ItemId; readonly text: string; readonly r
           data-repeated
           aria-expanded={open}
           className="block text-xs text-muted hover:text-text"
-          onClick={() => {
+          onClick={({ currentTarget }) => {
             stay()
-            toggle(!open)
+            flushSync(() => toggle(!open))
+            // What went was above the button, so the reply after it would be in its place.
+            if (open) currentTarget.closest('[data-item]')?.scrollIntoView({ block: 'nearest' })
           }}
         >
           {open ? 'Show less' : 'Show all'}

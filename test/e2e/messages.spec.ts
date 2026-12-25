@@ -119,3 +119,14 @@ test('a long message of yours is folded, and its code keeps its form', async ({ 
   await expect(own.getByText('line 150 of the log')).toBeVisible()
   await expect(own.getByRole('button', { name: 'Show less' })).toBeAttached()
 })
+
+test('a long message of yours stays in sight when it is folded again above a long reply', async ({ hearthside }) => {
+  await say(hearthside, Array.from({ length: 160 }, (_, at) => `Part ${at + 1}.`).join('\n\n'), 'Part 160.')
+  const own = hearthside.transcript().locator('[data-item]').first()
+  await own.getByRole('button', { name: 'Show all' }).click()
+  await own.getByRole('button', { name: 'Show less' }).click()
+  await expect(own).not.toContainText('Part 160.')
+  await hearthside.page.waitForTimeout(300)
+  await expect(own.getByRole('button', { name: 'Show all' })).toBeInViewport()
+  await expect(own.getByText('Part 1.')).toBeInViewport()
+})
