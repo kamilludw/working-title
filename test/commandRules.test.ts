@@ -494,6 +494,10 @@ describe('missingRules', () => {
       ['uv run nose2 tests/test_deploy.py', 'uv run nose2'],
       ['npx vitest run deploy', 'npx vitest'],
       ['uv run git status', 'uv run git'],
+      ['uv run make', 'uv run make'],
+      ['uv run make test -j8', 'uv run make test'],
+      ['npm run make -- --arch arm64', 'npm run make'],
+      ['yarn make --arch arm64', 'yarn make'],
       ['npm run docker', 'npm run docker'],
       ['uv run scripts/x.py', 'uv run scripts/x.py'],
       ['cd packages/a && npx @biomejs/biome check', 'npx @biomejs/biome'],
@@ -649,7 +653,7 @@ describe('missingRules', () => {
       expect(missingRules(line, [rule.split(' ').slice(0, -1).join(' ')], '/repo'), line).toEqual([rule])
     }
   })
-  it('names the task of make, Gradle, Maven, rake and Rails, also by their path or after bundle exec', () => {
+  it('names the task of make, Gradle, Maven, rake and Rails, also by their path or after a runner', () => {
     for (const [test, other] of [
       ['./gradlew test', 'flywayClean'],
       ['./mvnw test', 'flyway:clean'],
@@ -659,6 +663,13 @@ describe('missingRules', () => {
       ['bundle exec rails test', 'db:rollback'],
       ['bundle exec bin/rails test', 'db:rollback'],
       ['bin/rails test', 'db:migrate'],
+      ['uv run make test', 'migrate'],
+      ['uv run ./gradlew test', 'flywayClean'],
+      ['poetry run just test', 'migrate'],
+      ['composer exec make test', 'migrate'],
+      ['npm exec make test', 'migrate'],
+      ['pnpm exec make test', 'migrate'],
+      ['npx just test', 'migrate'],
     ] as const) {
       const start = test.split(' ').slice(0, -1).join(' ')
       expect(missing(test), test).toEqual([test])
@@ -667,7 +678,7 @@ describe('missingRules', () => {
       expect(missing(`${start} ${other}`, test, start), other).toEqual([`${start} ${other}`])
     }
     // What was saved before still covers a call without a task.
-    for (const start of ['./gradlew', './mvnw', 'bin/rails', 'bundle exec rake'])
+    for (const start of ['./gradlew', './mvnw', 'bin/rails', 'bundle exec rake', 'uv run make', 'npx just'])
       expect(missing(`${start} --version`, start), start).toEqual([])
     for (const line of ['bundle exec rake db:purge', 'bin/rails db:truncate_all', 'bin/rails destroy model X'])
       expect(missing(line, 'bin/rails', 'bundle exec rake'), line).toBeNull()
@@ -702,7 +713,7 @@ describe('missingRules', () => {
   it('names what follows a task called run, exec and the like, as that may be what it runs', () => {
     for (const rule of [
       ...['just run web', 'just exec web', 'make compose up', 'gradle run web', './just run web'],
-      ...['bundle exec rake run web', 'make run', 'just run', 'gradle run', './gradlew run'],
+      ...['bundle exec rake run web', 'make run', 'just run', 'gradle run', './gradlew run', 'uv run just run web'],
     ])
       expect(missing(rule), rule).toEqual([rule])
     expect(missing('just run web --port 80', 'just run web')).toEqual([])

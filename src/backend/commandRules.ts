@@ -509,10 +509,11 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   const isUnknown = (program: string) => !ONE_WORD.has(programOf(program)) && !TWO_WORDS.has(programOf(program))
   const line = `${[tool, ...args].join(' ')} `
   if (OWN_TASKS.test(tool) && args.some((arg) => !arg.startsWith('-'))) return ruleWithOwnTask([tool], args)
+  const started = takesAnother ? 2 : 1
+  if (RUNS_PROGRAM.test(line) && OWN_TASKS.test(programOf(args[started - 1] ?? '')))
+    return ruleWithOwnTask([tool, ...args.slice(0, started)], args.slice(started))
   if (TWO_WORDS.has(tool) && takesAnother) {
     if (third === '' || runsAnything(third) || isGrave(third)) return null
-    if (tool === 'bundle' && OWN_TASKS.test(programOf(third)))
-      return ruleWithOwnTask([tool, second, third], args.slice(2))
     const isProgram = RUNS_PROGRAM.test(line) || (INTERPRETERS.has(tool) && isScript(third))
     return RUNS_OWN.test(line) || (isProgram && isUnknown(third))
       ? ruleWithTask([tool, second, third], args.slice(2))
