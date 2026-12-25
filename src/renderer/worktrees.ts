@@ -2,6 +2,7 @@ import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import { type Folders, type Head, lastBranch, type WorktreeState } from '../shared/rpc/worktrees.ts'
+import { ticketIn } from '../shared/ticket.ts'
 import { Backend, workspaceAtom } from './backend.ts'
 
 const foldersAtom = Backend.runtime
@@ -50,5 +51,22 @@ export const statesAtom = Atom.family((projectId: ProjectId) =>
 export const setupAtom = Atom.family((projectId: ProjectId) => Backend.query('ReadSetup', { projectId }))
 
 export { nameOf } from './files/tabs.ts'
+
+const bare = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '')
+/** As much of a long branch as tells which one it is. */
+const TELLING = 24
+/**
+ * Whether the name of a folder only repeats its branch. Those that the app makes have the project's name and then the
+ * ticket, or else the branch, cut off when it is long.
+ */
+export const repeatsBranch = (folder: string, branch: string) => {
+  const [whole, ticket] = [bare(branch), bare(ticketIn(branch) ?? '')]
+  const parts = folder.split(/[^A-Za-z0-9]+/)
+  return parts.some((_, at) => {
+    const name = bare(parts.slice(at).join(''))
+    if (name === '') return false
+    return name === whole || name === ticket || (name.length >= TELLING && whole.startsWith(name))
+  })
+}
 export const branchOf = ({ branch, commit }: { readonly branch: string | null; readonly commit: string }) =>
   branch ?? commit.slice(0, 7)

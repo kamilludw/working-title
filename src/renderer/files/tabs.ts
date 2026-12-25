@@ -104,6 +104,12 @@ export const move = (tabs: Tabs, from: string, to: string): Tabs => {
 
 export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 export const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+/** The nearest folder that none of the `others`, files of the same name, has in that place. All of them when each is shared. */
+export const folderToTell = (path: string, others: ReadonlyArray<string>) => {
+  const above = (of: string) => parentOf(of).split('/').reverse()
+  const theirs = others.filter((other) => other !== path).map(above)
+  return above(path).find((name, at) => theirs.every((folders) => folders[at] !== name)) ?? parentOf(path)
+}
 /** Null outside of one: macOS has `/Users/Shared` for all users. */
 export const homeOf = (path: string) => /^\/(?:Users|home)\/(?!Shared(?:\/|$))[^/]+(?=\/|$)/.exec(path)?.[0] ?? null
 /** An absolute path, from `~` when it is in a home folder. */

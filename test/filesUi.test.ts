@@ -23,6 +23,7 @@ import {
   allOpen,
   close,
   foldersAbove,
+  folderToTell,
   forget,
   halvesOf,
   move,
@@ -168,6 +169,15 @@ it('tabs open, close and follow a rename', () => {
   assert.deepStrictEqual(move(three, 'src', 'lib').open, ['lib/a', 'lib/b', 'c'])
   assert.deepStrictEqual(move(three, 'c', 'src/a').open, ['src/a', 'src/b'])
   assert.deepStrictEqual(foldersAbove('a/b/c.ts'), ['a', 'a/b'])
+})
+
+it('tabs of the same name are told apart by the nearest folder that differs', () => {
+  const told = (...open: ReadonlyArray<string>) => open.map((path) => folderToTell(path, open))
+  assert.deepStrictEqual(told('packages/pricing/src/index.ts', 'apps/gateway/src/index.ts'), ['pricing', 'gateway'])
+  assert.deepStrictEqual(told('src/a.ts', 'test/a.ts', 'a.ts'), ['src', 'test', ''])
+  assert.deepStrictEqual(told('x/src/a.ts', 'src/a.ts'), ['x', 'src'])
+  // No single one will do for the first.
+  assert.deepStrictEqual(told('a/x/i.ts', 'a/y/i.ts', 'b/x/i.ts'), ['a/x', 'y', 'b'])
 })
 
 describe('two halves', () => {

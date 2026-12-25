@@ -13,7 +13,7 @@ import { errorAtom, useCall } from './call.ts'
 import { best } from './fuzzy.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { openedAtom, openedProjectAtom, placeOf } from './ui.ts'
-import { branchOf, headAtom, makingAtom, nameOf, worktreesAtom } from './worktrees.ts'
+import { branchOf, headAtom, makingAtom, nameOf, repeatsBranch, worktreesAtom } from './worktrees.ts'
 
 type CallIt = (request: Call) => Promise<boolean>
 
@@ -39,7 +39,8 @@ const labelOf = (head: Head | null) => {
 const Item = (props: {
   readonly icon: IconName
   readonly name: string
-  readonly detail?: string
+  readonly detail?: string | undefined
+  readonly title?: string
   readonly current?: boolean
   readonly onPick: () => void
 }) => (
@@ -47,6 +48,7 @@ const Item = (props: {
     type="button"
     data-item
     aria-current={props.current}
+    title={props.title}
     className="flex w-full items-center gap-2 rounded px-2 py-1 text-left outline-none! focus:bg-line aria-[current=true]:text-accent"
     onPointerMove={({ currentTarget }) => currentTarget.focus({ preventScroll: true })}
     onClick={props.onPick}
@@ -206,7 +208,8 @@ const Choices = (props: {
             key={it.path}
             icon="branch"
             name={branchOf(it)}
-            detail={nameOf(it.path)}
+            detail={repeatsBranch(nameOf(it.path), branchOf(it)) ? undefined : nameOf(it.path)}
+            title={`${branchOf(it)}\n${it.path}`}
             current={it.path === thread.worktree?.path}
             onPick={() => props.onMove(it.path)}
           />

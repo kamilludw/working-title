@@ -1,9 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import { markedIn, withTemplates } from '../src/renderer/matching.ts'
 import { messageFor, titleFor } from '../src/renderer/tickets.ts'
+import { repeatsBranch } from '../src/renderer/worktrees.ts'
 import { fill, namesIn, nextBlank } from '../src/shared/placeholders.ts'
 import { type Template, TemplateId } from '../src/shared/rpc/start.ts'
 import { BRANCH_PATTERN, branchFor, ticketFrom } from '../src/shared/ticket.ts'
+
+it('the folder of a worktree says no more than its branch when the app named it', () => {
+  const long = 'ORCH-4364-check-market-in-the-gateway-before-it-opens'
+  for (const [folder, branch] of [
+    ['shop-orch4364', long],
+    [long, long],
+    ['feature-new-thing', 'feature/New_Thing'],
+    [
+      'shop-upgrade-all-of-the-packages-that-are-behind',
+      'upgrade-all-of-the-packages-that-are-behind-by-more-than-a-year',
+    ],
+  ] as const)
+    expect(repeatsBranch(folder, branch), folder).toBe(true)
+  for (const [folder, branch] of [
+    ['shop-orch4364-2', long],
+    ['retry', long],
+    ['shop-o', long],
+    ['shop-worktree', '新しい'],
+  ] as const)
+    expect(repeatsBranch(folder, branch), folder).toBe(false)
+})
 
 describe('placeholders', () => {
   it('get their values at once, and stay blank without one', () => {

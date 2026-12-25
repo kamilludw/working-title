@@ -27,7 +27,7 @@ import {
   unsavedAtom,
   writtenAtom,
 } from './files/state.ts'
-import { allOpen, type Half, halvesOf, nameOf, parentOf, show, switchHalf } from './files/tabs.ts'
+import { allOpen, folderToTell, type Half, halvesOf, nameOf, show, switchHalf } from './files/tabs.ts'
 import { type Buffers, useBuffers } from './files/useBuffers.ts'
 import { useFileActions } from './files/useFileActions.ts'
 import { blamingAtom, historyOfAtom, shownCommitAtom } from './history.ts'
@@ -209,7 +209,14 @@ const HalfView = (props: {
               key={path}
               path={path}
               file={`${folder}/${path}`}
-              folder={(names.get(nameOf(path))?.length ?? 0) > 1 ? nameOf(parentOf(path)) || '.' : null}
+              folder={
+                (names.get(nameOf(path))?.length ?? 0) > 1
+                  ? folderToTell(
+                      path,
+                      open.filter((other) => nameOf(other) === nameOf(path)),
+                    ) || '.'
+                  : null
+              }
               shown={path === shown}
               isSplit={isSplit}
               onShow={() => setTabs((tabs) => show(tabs, path))}

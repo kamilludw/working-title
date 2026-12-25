@@ -214,6 +214,10 @@ test('find one of many worktrees, and go on when its folder is gone', async ({ h
   await page.keyboard.press('ArrowDown')
   await expect(page.getByLabel('Search worktrees')).not.toBeFocused()
   await page.keyboard.type('107')
+  const row = menu(hearthside).getByRole('button', { name: 'ADPLAT-107' })
+  // The folder only says the same again.
+  await expect(row).toHaveText('feature.ADPLAT-107.thing')
+  await expect(row).toHaveAttribute('title', /\/shop-adplat107$/)
   await page.keyboard.press('Enter')
   await expect(where(hearthside)).toHaveText('feature.ADPLAT-107.thing')
   await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
