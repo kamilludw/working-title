@@ -38,11 +38,16 @@ export const ownMessage = (rows: ReadonlyArray<Row>, at: number, step: 1 | -1) =
 
 const isReply = (item: Item) =>
   !isSilent(item) && (item.content._tag === 'AgentMessage' || item.content._tag === 'Proposal')
-/** The agent's last words, when nothing that matters came after them. With `from` those of that message's turn. */
+/**
+ * The agent's last words, when nothing that matters came after them. With `from`, the message whose reply was missed,
+ * those of its turn, also when only news such as “Done: pnpm build” came since.
+ */
 export const replyAtEnd = (items: ReadonlyArray<Item>, from: ItemId | null = null) => {
-  const last = items.findLast((item) => !isSilent(item) && (item.content._tag !== 'Check' || item.status === 'failed'))
-  if (!last || !isReply(last)) return null
   const start = items.findIndex(({ id }) => id === from)
+  const matters = ({ content, status }: Item) =>
+    status === 'failed' || (content._tag !== 'Check' && !(start >= 0 && content._tag === 'Notice' && content.news))
+  const last = items.findLast((item) => !isSilent(item) && matters(item))
+  if (!last || !isReply(last)) return null
   if (start < 0) return last
   const next = items.findIndex((item, index) => index > start && beginsTurn(item))
   return items.slice(start, next < 0 ? items.length : next).findLast(isReply) ?? last

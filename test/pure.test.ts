@@ -92,6 +92,16 @@ it('opens an unread chat at its last reply, unless something came after it', () 
   expect(replyAtEnd(all, next.id)?.id).toBe('3')
   expect(replyAtEnd([asked, next, reply('3')], asked.id)?.id).toBe('3')
   expect(replyAtEnd([...all, check('failed')], asked.id)).toBeNull()
+
+  // “Done: pnpm build” below a reply that was missed, but not below one that was read.
+  const notice = { _tag: 'Notice', text: 'Done: x' } as const
+  const news = item('news', { ...notice, news: true })
+  expect(replyAtEnd([asked, said, news], asked.id)?.id).toBe('said')
+  expect(replyAtEnd([...all, news], asked.id)?.id).toBe('2')
+  expect(replyAtEnd([asked, said, news])).toBeNull()
+  expect(replyAtEnd([asked, news], asked.id)).toBeNull()
+  for (const last of [item('told', notice), { ...news, status: 'failed' as const }, check('failed')])
+    expect(replyAtEnd([asked, said, last], asked.id)).toBeNull()
 })
 
 it('has no atoms in a family of families: nothing would hold the inner one, and they would start anew at any time', () => {
