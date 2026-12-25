@@ -79,15 +79,15 @@ test('a new chat from the overview, and a project that is added is shown', async
 test('Changes says that it waits for git', async ({ hearthside }) => {
   await hearthside.app.close()
   const bin = join(hearthside.home, 'bin')
+  const go = join(bin, 'go')
   mkdirSync(bin)
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\nsleep 2\nexec /usr/bin/git "$@"\n`)
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nuntil [ -e '${go}' ]; do sleep 0.1; done\nexec /usr/bin/git "$@"\n`)
   chmodSync(join(bin, 'git'), 0o755)
   await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
   await hearthside.panel('Changes')
   await expect(panel(hearthside, 'Changes').getByRole('status')).toHaveText('Loading…')
-  await expect(panel(hearthside, 'Changes').getByRole('button', { name: 'Uncommitted' })).toBeVisible({
-    timeout: 30_000,
-  })
+  writeFileSync(go, '')
+  await expect(panel(hearthside, 'Changes').getByRole('button', { name: 'Uncommitted' })).toBeVisible()
 })
 
 test('the message box stays where it is when the context bar comes', async ({ hearthside }) => {

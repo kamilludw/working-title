@@ -73,7 +73,9 @@ test('make a worktree for a chat, and send the message when it is ready', async 
     ['Ticket branches', '{{TICKET}}-{{slug}}'],
   ] as const)
     await expect(page.getByLabel(box)).toHaveAttribute('placeholder', words)
-  await page.getByLabel('Setup command').fill('sleep 1; touch ready; echo broken; exit 3')
+  const go = join(hearthside.home, 'go')
+  const setUp = `until [ -e '${go}' ]; do sleep 0.1; done; touch ready; echo broken; exit 3`
+  await page.getByLabel('Setup command').fill(setUp)
   await page.keyboard.press('Enter')
   await page.getByRole('navigation').getByText('New chat', { exact: true }).click()
 
@@ -95,6 +97,7 @@ test('make a worktree for a chat, and send the message when it is ready', async 
   await hearthside.send('buy milk')
   // It waits for the folder.
   await expect(page.getByLabel('Queue', { exact: true })).toContainText('buy milk')
+  writeFileSync(go, '')
   await expect(hearthside.transcript()).toContainText('Echo: buy milk')
   await expect(hearthside.transcript()).toContainText('The setup command failed (3).\nbroken')
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue('')
