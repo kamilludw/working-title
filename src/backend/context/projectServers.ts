@@ -9,11 +9,21 @@ import { gitDirOf, notThere, sharedGitDir } from '../worktrees/head.ts'
 const ServerFile = Schema.fromJsonString(
   Schema.Struct({ mcpServers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }),
 )
+const Denied = Schema.Union([
+  Schema.Struct({ serverName: Schema.String }),
+  Schema.Struct({ serverCommand: Schema.Array(Schema.String) }),
+  Schema.Struct({ serverUrl: Schema.String }),
+])
+type Denied = typeof Denied.Type
 const Refusals = Schema.fromJsonString(
-  Schema.Struct({ disabledMcpjsonServers: Schema.optionalKey(Schema.Array(Schema.String)) }),
+  Schema.Struct({
+    disabledMcpjsonServers: Schema.optionalKey(Schema.Array(Schema.String)),
+    deniedMcpServers: Schema.optionalKey(Schema.Unknown),
+  }),
 )
 const decodeFile = Schema.decodeUnknownOption(ServerFile)
 const decodeRefusals = Schema.decodeUnknownOption(Refusals)
+const decodeDenied = Schema.decodeUnknownOption(Denied)
 const decodeServer = Schema.decodeUnknownOption(McpServer)
 
 /** A worktree lacks what git ignores, so Claude also takes the user's own settings from the root of the main checkout. */
@@ -34,10 +44,36 @@ const refusedIn = async (folders: ReadonlyArray<string>, claudeHome: string) => 
   const lists = await Promise.all(
     files.map(async (file) => {
       const settings = decodeRefusals(await readFile(file, 'utf8').catch(() => ''))
-      return Option.isSome(settings) ? (settings.value.disabledMcpjsonServers ?? []) : []
+      if (Option.isNone(settings)) return []
+      const { deniedMcpServers: denied, disabledMcpjsonServers: disabled = [] } = settings.value
+      // As in Claude, a wrong entry doesn't undo the others.
+      const entries = Array.isArray(denied) ? denied.flatMap((entry) => Option.toArray(decodeDenied(entry))) : []
+      return [...disabled.map((serverName) => ({ serverName })), ...entries]
     }),
   )
-  return new Set(lists.flat())
+  return lists.flat()
+}
+
+/** What Claude compares of an address: not the query, a slash at the end or the capitals of the host. */
+const plainUrl = (url: string) =>
+  url
+    .replace(/[?#].*$/, '')
+    .replace(/\/+$/, '')
+    .replace(/^\w+:\/\/[^/]*/, (origin) => origin.toLowerCase())
+
+const isDenied = (name: string, server: McpServer | null, denied: Denied) => {
+  if ('serverName' in denied) return denied.serverName === name
+  if (server === null) return false
+  if ('serverCommand' in denied)
+    return (
+      'command' in server &&
+      JSON.stringify([server.command, ...(server.args ?? [])]) === JSON.stringify(denied.serverCommand)
+    )
+  if (!('url' in server)) return false
+  const parts = plainUrl(denied.serverUrl).split('*').map(RegExp.escape)
+  const pattern = new RegExp(`^${parts.join('.*')}$`)
+  const url = plainUrl(server.url)
+  return pattern.test(url) || pattern.test(`${url}/`)
 }
 
 /**
@@ -50,7 +86,7 @@ export const projectServers = async (cwd: string, claudeHome = join(homedir(), '
   const refused = await refusedIn(folders, claudeHome)
   const servers: Record<string, McpServer> = {}
   const notices: Array<string> = []
-  const seen = new Set(refused)
+  const seen = new Set<string>()
   for (const folder of folders) {
     const path = join(folder, '.mcp.json')
     const text = await readFile(path, 'utf8')
@@ -66,6 +102,7 @@ export const projectServers = async (cwd: string, claudeHome = join(homedir(), '
       if (seen.has(name)) continue
       seen.add(name)
       const server = decodeServer(entry)
+      if (refused.some((denied) => isDenied(name, Option.getOrNull(server), denied))) continue
       if (/^[\w-]+$/.test(name) && Option.isSome(server)) servers[name] = server.value
       else
         notices.push(`MCP server "${name}" from the project’s .mcp.json skipped: its name or its entry is not valid.`)

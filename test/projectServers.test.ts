@@ -53,6 +53,36 @@ describe('the MCP servers of a project', () => {
     expect(await read('tree/app')).toEqual({ servers: { on: { command: 'b' } }, notices: [] })
   })
 
+  it('are not those that Claude’s settings deny, by name, command or address', async () => {
+    const web = (url: string) => ({ url })
+    const denied = {
+      name: { command: 'x' },
+      command: { command: 'npx', args: ['it'] },
+      host: web('https://A.example.com/mcp?x=1'),
+      root: web('https://b.example.com'),
+      path: web('https://c.example.com/mcp/'),
+    }
+    const servers = {
+      Name: { command: 'x' },
+      more: { command: 'npx', args: ['it', 'too'] },
+      other: web('https://c.example.com/MCP'),
+      dot: web('https://a-example.com/mcp'),
+    }
+    write('repo/.mcp.json', { mcpServers: { ...denied, ...servers } })
+    write('claude/settings.json', {
+      deniedMcpServers: [
+        { odd: 1 },
+        { serverCommand: ['npx', 'it'] },
+        { serverUrl: 'https://*.example.com/mcp' },
+        { serverUrl: 'https://b.example.com/*' },
+      ],
+    })
+    write('repo/.claude/settings.local.json', { deniedMcpServers: [{ serverName: 'name' }] })
+    expect(await read()).toEqual({ servers, notices: [] })
+    write('claude/settings.json', { deniedMcpServers: 'odd', disabledMcpjsonServers: ['more'] })
+    expect((await read()).servers).not.toHaveProperty('more')
+  })
+
   it('go on without what is wrong, which is told but not quoted', async () => {
     write('repo/.mcp.json', {
       mcpServers: { odd: { token: 'hunter2' }, 'a b': { command: 'x' }, fine: { command: 'y' } },
