@@ -256,8 +256,9 @@ describe('saved text and changes on disk in several places', () => {
   })
 
   it('are taken as one when there are too many different lines to compare', () => {
-    const many = (who: string) => Array.from({ length: 30_000 }, (_, nth) => `${who} ${nth}`).join('\n')
-    const start = bufferOf('a', disk(many('old'), '1'))
-    assert.strictEqual(apply(start, meet(start, disk(many('new'), '2'))).doc.toString(), many('new'))
+    const many = Array.from({ length: 60_000 }, (_, nth) => `line ${nth}`)
+    const [old, now] = [many.join('\n'), many.toReversed().join('\n')]
+    const start = bufferOf('a', disk(old, '1'))
+    assert.strictEqual(apply(start, meet(start, disk(now, '2'))).doc.toString(), now)
   })
 })

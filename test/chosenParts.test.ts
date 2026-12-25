@@ -2,13 +2,17 @@ import { unifiedMergeView } from '@codemirror/merge'
 import { EditorState, Text } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
 import { take } from '../src/backend/git/parts.ts'
+import { byLine } from '../src/renderer/files/lineDiff.ts'
 import { chosenOf, partsOf, removedIn, roomAt } from '../src/renderer/parts.ts'
 import type { Part } from '../src/shared/rpc/parts.ts'
 
 const stateOf = (before: string, after: string) =>
   EditorState.create({
     doc: Text.of(after.split('\n')),
-    extensions: unifiedMergeView({ original: Text.of(before.split('\n')) }),
+    extensions: unifiedMergeView({
+      original: Text.of(before.split('\n')),
+      diffConfig: byLine({ scanLimit: 1_000, timeout: 60_000 }),
+    }),
   })
 const stage = (before: string, after: string, parts: ReadonlyArray<Part>) =>
   take(

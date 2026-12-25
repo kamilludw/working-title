@@ -21,9 +21,10 @@ import {
 } from '@codemirror/view'
 import { withKeys } from '../commands.ts'
 import { drawIcon, type IconName } from '../Icon.tsx'
+import { byLine } from './lineDiff.ts'
 
 /** Typing has to stay smooth, also in a file that has little in common with the commit. */
-const EFFORT = { scanLimit: 500, timeout: 100 }
+const EFFORT = byLine({ scanLimit: 500, timeout: 100 })
 
 interface Marks {
   /** Null when the last commit doesn't have the file. */

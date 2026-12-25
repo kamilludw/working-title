@@ -93,3 +93,25 @@ test('discards in a row come back together, and typing a comment takes nothing',
   await expect(discard).toHaveCount(3)
   expect(onDisk()).toBe(changed)
 })
+
+test('a few changes in a long file are shown and staged one by one', async ({ hearthside }) => {
+  const { git } = hearthside
+  const run = git.bind(hearthside)
+  const long = Array.from({ length: 2_500 }, (_, at) => `const value${at} = compute(${at}, 'some text')`)
+  hearthside.write('src/long.ts', `${long.join('\n')}\n`)
+  run('add', '.')
+  run('commit', '-qm', 'Long')
+  hearthside.write(
+    'src/long.ts',
+    `${long.map((line, at) => (at % 300 === 100 ? `${line} // now` : line)).join('\n')}\n`,
+  )
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: 'long.ts', exact: false }).first().click()
+  await expect(panel.locator('.cm-deletedLine').first()).toBeVisible()
+  // Only what is near is drawn, so the changes after the first ones may not be.
+  await expect(panel.locator('.cm-deletedChunk').first().locator('.cm-deletedLine')).toHaveCount(1)
+  await panel.getByRole('button', { name: 'Stage this change', exact: true }).first().click()
+  await expect.poll(() => run('diff', '--cached', '--numstat')).toMatch(/^1\t1\t/)
+  expect(run('diff', '--numstat')).toMatch(/^7\t7\t/)
+})

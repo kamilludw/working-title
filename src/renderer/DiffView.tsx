@@ -16,6 +16,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { codeTheme } from './codeTheme.ts'
 import { isCommand } from './commands.ts'
+import { byLine } from './files/lineDiff.ts'
 import { isFinishKey } from './finishKey.ts'
 import { IconButton } from './Icon.tsx'
 import { languages } from './languages.ts'
@@ -328,7 +329,7 @@ const LoadedDiff = ({
                 original: toText(before),
                 mergeControls: parts || latest.current ? mergeControls : false,
                 collapseUnchanged: { margin: 3, minSize: 5 },
-                diffConfig: { scanLimit: 1_000, timeout: 200 },
+                diffConfig: byLine({ scanLimit: 1_000, timeout: 200 }),
               })
             : EditorView.editorAttributes.of({ class: after === null ? 'only-removed' : 'only-added' }),
           changeButtons,
