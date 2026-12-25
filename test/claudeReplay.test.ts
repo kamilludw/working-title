@@ -977,6 +977,28 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('does not stop the next turn, when this one ends while Stop still takes back a message', () =>
+    Effect.gen(function* () {
+      const claude = scripted({}, 'cancel_async_message')
+      const session = yield* openSession(OPTIONS, claude.launcher, null, [])
+      yield* session.sendTurn('one', UNSET, [])
+      claude.say(running, system('init', { mcp_servers: [], capabilities: ['msg_lifecycle_v1'] }))
+      yield* settle
+      yield* session.steer(QueuedId.make('a'), 'a', [])
+      yield* settle
+      yield* Effect.forkChild(session.interrupt)
+      yield* settle
+      const { request, request_id } = claude.sent.at(-1) ?? {}
+      assert.strictEqual(request?.subtype, 'cancel_async_message')
+      claude.say(says('a', 'cancelled'), idle)
+      yield* settle
+      yield* session.sendTurn('two', UNSET, [])
+      claude.say({ type: 'control_response', response: { subtype: 'success', request_id, response: {} } })
+      yield* settle
+      assert.isFalse(claude.sent.some(({ request }) => request?.subtype === 'interrupt'))
+    }),
+  )
+
   it.effect(
     'takes no message without a turn, as a command, at a question, or when it would not say what becomes of it',
     () =>

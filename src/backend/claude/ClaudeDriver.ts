@@ -236,7 +236,8 @@ export const openSession = Effect.fnUntraced(function* (
   const stop = Effect.tryPromise(async () => {
     // Or it would go on with these.
     for (const id of conversation.unread()) await (claude as Query & Untyped).cancelAsyncMessage(id)
-    await claude.interrupt()
+    // Its turn may have ended meanwhile, and the next one begun.
+    if (stopWanted) await claude.interrupt()
   }).pipe(
     // A Claude that is gone has nothing left to stop, and the event stream reports it.
     Effect.ignore,
