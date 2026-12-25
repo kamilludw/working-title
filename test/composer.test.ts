@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { diffLines } from '../src/renderer/diffLines.ts'
 import { matchesIn } from '../src/renderer/finding.ts'
 import { filesMatching, mentionAt, mentionFile, putFiles } from '../src/renderer/mentions.ts'
-import { summaryOf, toRows } from '../src/renderer/rows.ts'
+import { ownMessage, summaryOf, toRows } from '../src/renderer/rows.ts'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
 
 const item = (id: string, content: ItemContent, status: ItemStatus = 'completed'): Item => ({
@@ -69,6 +69,23 @@ describe('transcript rows', () => {
       ['c', 1],
       ['now', 1],
     ])
+  })
+  it('lead from one of the user’s messages to the next', () => {
+    const asks = (id: string) => item(id, { _tag: 'UserMessage', text: id })
+    const rows = toRows([
+      asks('one'),
+      says('a', 'a'),
+      item('app', { _tag: 'UserMessage', text: 'Fix it', by: 'check' }),
+      says('b', 'b'),
+      asks('two'),
+    ])
+    const from = (at: number) => [ownMessage(rows, at, -1), ownMessage(rows, at, 1)]
+    expect(from(0)).toEqual([null, 'two'])
+    expect(from(0.5)).toEqual(['one', 'two'])
+    expect(from(3)).toEqual(['one', 'two'])
+    expect(from(4)).toEqual(['one', null])
+    expect(from(4.5)).toEqual(['two', null])
+    expect(ownMessage([], -1, 1)).toBeNull()
   })
   it('say what was done', () => {
     const items = [run('a'), run('b'), tool('c', 'Read /x'), tool('d', 'Read /x'), tool('e', 'Grep foo')]

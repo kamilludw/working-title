@@ -682,6 +682,41 @@ test('come back to where you were reading', async ({ hearthside }) => {
   await expect(button(hearthside, 'Allow once')).toBeInViewport()
 })
 
+test('go from one of your messages to the next', async ({ hearthside }) => {
+  await fill(hearthside)
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  const question = (n: number) => log.getByText(`question ${n}`, { exact: true })
+  const isAtTop = (n: number) =>
+    expect
+      .poll(async () => {
+        const [message, area] = [await question(n).boundingBox(), await log.locator('..').boundingBox()]
+        return message && area ? Math.abs(message.y - area.y) < 30 : false
+      })
+      .toBe(true)
+  await box(hearthside).click()
+  await expect(log.getByText('Answer 4999', { exact: true })).toBeInViewport()
+  await expect(question(4_996)).toBeInViewport()
+  // Faster than they are drawn, and far from the end. The newest is in sight already.
+  for (let i = 0; i < 41; i++) await page.keyboard.press('Control+Meta+ArrowUp')
+  await isAtTop(4_996 - 41 * 4)
+  await page.keyboard.press('Control+Meta+ArrowDown')
+  await isAtTop(4_996 - 40 * 4)
+  await expect(box(hearthside)).toBeFocused()
+  // From where the user is by then.
+  await log.hover()
+  await page.waitForTimeout(1_100)
+  await page.mouse.wheel(0, 60)
+  await page.waitForTimeout(200)
+  await page.keyboard.press('Control+Meta+ArrowUp')
+  await isAtTop(4_996 - 40 * 4)
+  for (let i = 0; i < 40; i++) await page.keyboard.press('Control+Meta+ArrowDown')
+  await expect(question(4_996)).toBeInViewport()
+  await page.keyboard.press('Control+Meta+ArrowDown')
+  await expect(button(hearthside, 'Jump to latest')).toBeHidden()
+  await expect(log.getByText('Answer 4999', { exact: true })).toBeInViewport()
+})
+
 test('stay fast with 5,000 items', async ({ hearthside }) => {
   await fill(hearthside)
   const { page } = hearthside

@@ -18,7 +18,7 @@ import { FindBar } from './FindBar.tsx'
 import { matchesIn, rangesIn } from './finding.ts'
 import { Icon } from './Icon.tsx'
 import { RowView } from './ItemView.tsx'
-import { type Row, replyAtEnd, toRows } from './rows.ts'
+import { ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
 import { targetAtom } from './ui.ts'
 
 /** The row at the top, and how far below the top edge it starts. */
@@ -162,6 +162,7 @@ export const Transcript = ({
   }
   const goToEnd = () => scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
   const follow = () => {
+    stepped.current = null
     setFollowing(true)
     goToEnd()
   }
@@ -216,6 +217,8 @@ export const Transcript = ({
   const [at, setAt] = useState(0)
   /** Changes when the user asks for the field again. */
   const [asked, setAsked] = useState(0)
+  /** The message of the user's that was gone to last. `top` is where that led to: near the end it isn't at the top edge. */
+  const stepped = useRef<{ readonly item: ItemId; readonly at: number; readonly top: number } | null>(null)
   const matches = useMemo(() => (query === null ? [] : matchesIn(items, query)), [items, query])
   const match = matches[at]
   useAppCommands([
@@ -239,12 +242,38 @@ export const Transcript = ({
   const rowOfShown = useMemo(() => rowOf(shown?.item), [rows, shown])
   if (target?.threadId === threadId && target.itemId !== shown?.item && rowOf(target.itemId) >= 0)
     setShown({ item: target.itemId })
+  const place = (scroller: Element, log: Element) => {
+    const { current: last } = stepped
+    // Rows get their real height just after they are gone to, which moves what is in sight.
+    if (last && (last.top === scroller.scrollTop || Date.now() - last.at < 1_000)) return rowOf(last.item)
+    const reading = readingIn(scroller, log)
+    const at = rows.findIndex(({ key }) => key === reading?.key)
+    // Its start is out of sight.
+    return reading && reading.offset < -1 ? at + 0.5 : at
+  }
+  const step = (by: 1 | -1) => () => {
+    const [element, content] = [scroller.current, log.current]
+    if (!element || !content) return
+    const itemId = ownMessage(rows, place(element, content), by)
+    if (itemId === null) {
+      if (by === 1) follow()
+      return
+    }
+    stepped.current = { item: itemId, at: Date.now(), top: -1 }
+    setTarget({ threadId, itemId })
+  }
+  useAppCommands([
+    { id: 'next-message', run: step(1) },
+    { id: 'previous-message', run: step(-1) },
+  ])
   useEffect(() => {
     if (target?.threadId !== threadId || target.itemId !== shown?.item) return
     const element = log.current?.querySelector(`[data-item="${CSS.escape(target.itemId)}"]`)
     if (!element) return
     setFollowing(false)
     element.scrollIntoView({ block: 'start' })
+    if (stepped.current?.item === target.itemId && scroller.current)
+      stepped.current = { ...stepped.current, top: scroller.current.scrollTop }
     const outlineOffset = '4px'
     element.firstElementChild?.animate(
       [

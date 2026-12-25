@@ -25,6 +25,16 @@ export const toRows = (items: ReadonlyArray<Item>): ReadonlyArray<Row> => {
   return rows
 }
 
+/** The next message that the user wrote, or the one before, from the row at `at`. That may be between two. */
+export const ownMessage = (rows: ReadonlyArray<Row>, at: number, step: 1 | -1) => {
+  const isOwn = ({ items: [{ content }] }: Row) => content._tag === 'UserMessage' && content.by === undefined
+  const row =
+    step === 1
+      ? rows.find((row, index) => index > at && isOwn(row))
+      : rows.findLast((row, index) => index < at && isOwn(row))
+  return row?.items[0].id ?? null
+}
+
 /** The agent's last words, when nothing that matters came after them. */
 export const replyAtEnd = (items: ReadonlyArray<Item>) => {
   const last = items.findLast((item) => !isSilent(item) && (item.content._tag !== 'Check' || item.status === 'failed'))

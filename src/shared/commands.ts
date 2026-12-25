@@ -30,6 +30,8 @@ const GROUPS = {
     'add-project': { title: 'Add project' },
     'search-chats': { title: 'Search all chats', keys: '⌘⇧K', overDialog: true },
     find: { title: 'Find in chat or terminal', keys: '⌘F' },
+    'next-message': { title: 'Next message of yours', keys: '⌃⌘↓' },
+    'previous-message': { title: 'Previous message of yours', keys: '⌃⌘↑' },
     'next-needing': { title: 'Next chat that needs you', keys: '⌘⇧A', overDialog: true },
     'next-chat': { title: 'Next chat', keys: '⌘⌥↓', overDialog: true },
     'previous-chat': { title: 'Previous chat', keys: '⌘⌥↑', overDialog: true },
