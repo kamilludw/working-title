@@ -1332,7 +1332,7 @@ export class Threads extends Context.Service<
           }),
           Effect.catchCause((cause) => Effect.as(Effect.logWarning('conversation not copied', cause), null)),
         )
-        if (copy !== null) yield* update(thread, { providerThreadId: copy, providerThreadOf: id, copyOf: null })
+        if (copy !== null) yield* update(thread, { providerThreadId: copy, providerThreadOf: id })
       })
 
       const startTurn = Effect.fnUntraced(
@@ -1441,7 +1441,7 @@ export class Threads extends Context.Service<
           if (thread.session?.api !== session) return
           if (isCalledOff()) return yield* endTurn(thread, null)
           const missed = history === null && message ? missedBefore(unknown, message, !goesOn || isBack) : null
-          const isCopy = before === null && (history !== null || goesOn)
+          const isCopy = (before === null || copyOf !== null) && (history !== null || goesOn)
           const told = [
             history?.text ?? null,
             isCopy ? FILES_AS_NOW : null,
@@ -1666,7 +1666,7 @@ export class Threads extends Context.Service<
           thread.row = {
             ...thread.row,
             ...(providerThreadOf === id && gone),
-            ...(copyOf?.account === id && { copyOf: null }),
+            ...(copyOf?.account === id && providerThreadOf === null && { copyOf: null }),
             away: without(away),
           }
         }

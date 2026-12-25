@@ -2976,6 +2976,53 @@ describe('Accounts', () => {
     }),
   )
 
+  /** Sends a message that the agent never begins to work on. */
+  const lose = Effect.fnUntraced(function* (
+    {
+      app,
+      crash,
+      id,
+    }: {
+      readonly app: { readonly threads: Service }
+      readonly crash: () => Effect.Effect<unknown>
+      readonly id: ThreadId
+    },
+    text: string,
+  ) {
+    yield* app.threads.sendTurn(id, text)
+    yield* stateIs(app.threads, id, 'Running')
+    yield* crash()
+    yield* stateIs(app.threads, id, 'Failed')
+  })
+
+  it.live('tells of the files as they are now until the agent has begun, whatever comes in between', () =>
+    Effect.gen(function* () {
+      const all = yield* copied()
+      yield* lose(all, 'first')
+      yield* lose(all, 'second')
+      yield* all.again
+      yield* all.say('third')
+      assert.match(all.did().at(-1) ?? '', /^turn <files>.*User: first\n\nUser: second\n.*third$/s)
+      assert.strictEqual(all.did().filter((call) => call.startsWith('copy')).length, 1)
+      yield* all.say('fourth')
+      assert.strictEqual(all.did().at(-1), 'turn fourth')
+
+      // Its copy is gone with the old sign-in, but not what it has to know.
+      const { accounts, threads } = all.app
+      const { id: work } = yield* accounts.add('codex')
+      yield* threads.configureThread(all.from, work, UNSET)
+      yield* chat(all, threads, all.from, 'four')
+      yield* chat(all, threads, all.from, 'five')
+      const signedOut = { ...all, id: yield* all.fork(all.from, 'five') }
+      yield* lose(signedOut, 'first')
+      yield* threads.signIn(work).pipe(Stream.take(1), Stream.runDrain)
+      yield* all.again
+      yield* chat(all, all.app.threads, signedOut.id, 'second')
+      assert.strictEqual(all.did().at(-2), `in ${work} start null`)
+      assert.match(all.did().at(-1) ?? '', /^turn <earlier_conversation>.*<files>.*second$/s)
+    }),
+  )
+
   it.live('only copies what the conversation had, as the first message of a turn', () =>
     Effect.gen(function* () {
       const { app, did, emit, from, fork } = yield* copied()

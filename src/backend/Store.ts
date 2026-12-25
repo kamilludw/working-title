@@ -64,7 +64,10 @@ const ThreadRow = Schema.Struct({
   upTo: Schema.NullOr(ItemId),
   /** The conversations of the other accounts that the thread had. */
   away: Schema.fromJsonString(Schema.Record(AccountId, Away)),
-  /** Until the first turn: before that the user may still pick another agent or folder, which can't go on from there. */
+  /**
+   * Until the first turn: before that the user may still pick another agent or folder, which can't go on from there.
+   * With a `providerThreadOf` the copy was made, but no agent has begun yet, so it has to be told about the files.
+   */
   copyOf: Schema.NullOr(Schema.fromJsonString(CopyOf)),
 })
 export type ThreadRow = typeof ThreadRow.Type
@@ -588,7 +591,8 @@ export class Store extends Context.Service<
           sql`UPDATE threads SET providerThreadId = NULL, providerThreadOf = ${formerly(id)}, upTo = NULL
             WHERE providerThreadOf = ${id}`.pipe(
             Effect.andThen(sql`UPDATE threads SET away = json_remove(away, ${`$."${id}"`})`),
-            Effect.andThen(sql`UPDATE threads SET copyOf = NULL WHERE copyOf ->> '$.account' = ${id}`),
+            Effect.andThen(sql`UPDATE threads SET copyOf = NULL
+              WHERE copyOf ->> '$.account' = ${id} AND providerThreadOf IS NULL`),
             sql.withTransaction,
             Effect.asVoid,
             Effect.orDie,
