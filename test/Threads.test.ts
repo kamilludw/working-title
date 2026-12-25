@@ -4338,6 +4338,18 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('keeps a question open over a quit, and when the user has the chat go on', () =>
+    Effect.gen(function* () {
+      const { emit, id, launch, quit, threads: before } = yield* atWork
+      yield* emit({ _tag: 'ItemUpdated', item: question('Which database?') })
+      yield* asksIs(before, id, true)
+      yield* quit
+      const { threads } = yield* launch
+      yield* threads.queueMessage(id, GO_ON, 'afterTurn')
+      yield* asksIs(threads, id, true)
+    }),
+  )
+
   it.live('takes the reason for declining a request for no answer to a question', () =>
     Effect.gen(function* () {
       const { emit, id, threads } = yield* atWork

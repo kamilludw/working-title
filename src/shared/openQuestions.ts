@@ -1,4 +1,5 @@
 import type { Answers, Item, Message, Question, Thread } from './domain.ts'
+import { isOwnWords } from './limits.ts'
 
 type Waiting = Pick<Thread, 'handed' | 'queue'>
 
@@ -15,7 +16,7 @@ export const seenIn = (items: ReadonlyArray<Item>) => ({
 
 /**
  * The messages of the agent with a question that the user hasn't answered: with a message in the chat, or with one that
- * the agent has but didn't read yet. What the app sends by itself is no answer.
+ * the agent has but didn't read yet. What the app sends by itself is no answer, nor is Go on.
  */
 export const askingIn = (items: ReadonlyArray<Item>, { handed, queue }: Waiting) => {
   const asking = items.filter(({ content }) => content._tag === 'AgentMessage' && content.asks)
@@ -26,9 +27,11 @@ export const askingIn = (items: ReadonlyArray<Item>, { handed, queue }: Waiting)
   const seen = Math.max(
     -1,
     ...items.flatMap(({ content }, at) =>
-      content._tag === 'UserMessage' && content.by === undefined ? [seenBy(content, at)] : [],
+      content._tag === 'UserMessage' && isOwnWords(content) ? [seenBy(content, at)] : [],
     ),
-    ...queue.flatMap((message) => (handed.includes(message.id) ? [seenBy(message, items.length)] : [])),
+    ...queue.flatMap((message) =>
+      handed.includes(message.id) && isOwnWords(message) ? [seenBy(message, items.length)] : [],
+    ),
   )
   return asking.filter(({ id }) => ids.indexOf(id) > seen)
 }

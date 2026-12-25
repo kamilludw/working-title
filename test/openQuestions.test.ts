@@ -1,5 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
-import { type Item, type ItemContent, ItemId, QueuedId } from '../src/shared/domain.ts'
+import { type Item, type ItemContent, ItemId, type Message, QueuedId } from '../src/shared/domain.ts'
+import { GO_ON } from '../src/shared/limits.ts'
 import { askingIn, seenIn } from '../src/shared/openQuestions.ts'
 
 const item = (content: ItemContent, index: number): Item => ({
@@ -16,7 +17,13 @@ describe('a question that the agent goes on without', () => {
       askingIn([question, ...said].map(item), { queue: [], handed: [] }).length
     assert.strictEqual(openAfter({ _tag: 'AgentMessage', text: 'Going on.' }), 1)
     assert.strictEqual(openAfter({ _tag: 'UserMessage', text: 'Fix what it found.', by: 'check' }), 1)
+    assert.strictEqual(openAfter({ _tag: 'UserMessage', text: GO_ON.text }), 1)
     assert.strictEqual(openAfter({ _tag: 'UserMessage', text: 'SQLite' }), 0)
+    const id = QueuedId.make('q')
+    const openWith = (message: Message) =>
+      askingIn([item(question, 0)], { queue: [{ id, ...message }], handed: [id] }).length
+    assert.strictEqual(openWith(GO_ON), 1)
+    assert.strictEqual(openWith({ text: 'SQLite', images: [] }), 0)
   })
 
   it('is only answered by a message that was written after it', () => {

@@ -1,5 +1,5 @@
 import type { Item } from './domain.ts'
-import { GO_ON } from './limits.ts'
+import { isOwnWords } from './limits.ts'
 import { type Check, linesOf, type PullRequest, type ReviewThread } from './pullRequest.ts'
 
 /** Text of others for an agent. The fence is longer than any in the text, so nothing in it can end the block. */
@@ -47,7 +47,7 @@ export const askedFor = (items: ReadonlyArray<Item>) => {
     .flatMap(({ content }, at) => {
       if (content._tag === 'Answers')
         return content.answers.flatMap(({ answer, question }) => (answer ? [`${oneLine(question)} → ${answer}`] : []))
-      if (content._tag !== 'UserMessage' || content.by !== undefined || content.text === GO_ON.text) return []
+      if (content._tag !== 'UserMessage' || !isOwnWords(content)) return []
       // One that didn't arrive is told with the next that does, unless that repeats it.
       const arrived = items.slice(at).find((item) => item.content._tag === 'UserMessage' && item.status === 'completed')
       if (arrived?.content._tag !== 'UserMessage') return []
