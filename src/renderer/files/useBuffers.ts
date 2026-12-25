@@ -19,6 +19,8 @@ import { allOpen, close, forget, isIn, move, movedPath, nameOf, type Side, show,
 export const views = new Map<string, EditorView>()
 /** Files that are being saved, with what was read from the disk meanwhile. */
 const saving = new Map<string, FileNow | null>()
+/** The last save of each file, and whether it got to the disk. */
+const saves = new Map<string, Promise<boolean>>()
 /** The app's last write to each file that its text here takes into account. */
 const writeNumbers = new Map<string, number>()
 
@@ -61,10 +63,18 @@ export const useBuffers = (place: Place) => {
     }
 
     /** Whether the text as it is now got to the disk. */
-    const save = async (path: string) => {
+    const save = (path: string): Promise<boolean> => {
+      const file = fileOf(path)
+      // What was typed since goes after it. Not when that was refused: the user hasn't seen yet what is there now.
+      const running = saving.has(file) && saves.get(file)
+      if (running) return running.then((isSaved) => isSaved && save(path))
+      const mine = write(path)
+      saves.set(file, mine)
+      return mine
+    }
+    const write = async (path: string) => {
       const file = fileOf(path)
       const buffer = registry.get(bufferAtom(file))
-      if (saving.has(file)) return false
       if (!buffer || !isUnsaved(buffer)) return true
       saving.set(file, null)
       const refused: Array<FileNow> = []
