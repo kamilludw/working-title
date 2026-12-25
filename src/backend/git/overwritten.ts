@@ -101,11 +101,13 @@ export const lostTo = Effect.fnUntraced(function* (root: string, to: string) {
 })
 
 const MAX_NAMED = 3
+export const nameSome = (paths: ReadonlyArray<string>) => {
+  const more = paths.length - MAX_NAMED
+  return `${paths.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+}
 const refuse = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
   if (paths.length === 0) return
-  const more = paths.length - MAX_NAMED
-  const names = `${paths.slice(0, MAX_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
-  return yield* new Rejected({ message: `This would overwrite ${names}. Move your own away first.` })
+  return yield* new Rejected({ message: `This would overwrite ${nameSome(paths)}. Move your own away first.` })
 })
 /** Refuses when git would replace files of the user's without a word on the way to `to`. */
 export const refuseLoss = (root: string, to: string) => Effect.flatMap(lostTo(root, to), ({ paths }) => refuse(paths))

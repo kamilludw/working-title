@@ -8,6 +8,7 @@ import { hasTicket, ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
 import { changedUnseen } from '../git/checkpoints.ts'
 import { git, Hookless, NO_HOOKS, tryGit } from '../git/git.ts'
+import { lostTo, NOTHING, nameSome } from '../git/overwritten.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
 import { gitDirOf, isFromFork, markAsFork, readHead } from './head.ts'
@@ -721,11 +722,15 @@ const update = Effect.fnUntraced(function* (
   if (head === commit) return []
   const isClean = (yield* git(['status', '--porcelain'], { cwd: path, timeout: STATUS_TIMEOUT })) === ''
   const how = head === previous ? ['reset', '--quiet', '--keep'] : ['merge', '--quiet', '--ff-only']
-  const { code } = isClean
-    ? yield* tryGit([...safely, ...how, commit], { cwd: path, timeout: FOLDER_TIMEOUT })
-    : { code: 1 }
+  // Status doesn't tell of what git ignores, and git replaces that without a word.
+  const { paths } = isClean ? yield* lostTo(path, commit) : NOTHING
+  const { code } =
+    isClean && paths.length === 0
+      ? yield* tryGit([...safely, ...how, commit], { cwd: path, timeout: FOLDER_TIMEOUT })
+      : { code: 1 }
   if (code === 0) return []
-  return [`This folder has work of its own, so it is not at the pull request’s latest commit, ${commit.slice(0, 7)}.`]
+  const own = paths.length === 0 ? 'work' : nameSome(paths)
+  return [`This folder has ${own} of its own, so it is not at the pull request’s latest commit, ${commit.slice(0, 7)}.`]
 })
 
 /**

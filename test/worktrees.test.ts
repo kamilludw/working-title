@@ -1022,11 +1022,21 @@ describe('worktrees', () => {
         const rebased = push({ 'b.txt': 'rebased\n' }, 'basket', 7)
         assert.deepStrictEqual((yield* checkOut()).notices, [])
         assert.strictEqual(git(path, 'rev-parse', 'HEAD'), rebased)
-        // But never over what somebody is doing there.
+        // But never over a file of the user's that git ignores.
+        write(shop, { '.git/info/exclude': 'my.log\n' })
+        write(path, { 'my.log': 'mine\n' })
+        const logged = push({ 'my.log': 'theirs\n' }, 'basket', 7)
+        assert.include((yield* checkOut()).notices[0], 'has my.log of its own')
+        assert.strictEqual(readFileSync(join(path, 'my.log'), 'utf8'), 'mine\n')
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD'), rebased)
+        rmSync(join(path, 'my.log'))
+        assert.deepStrictEqual((yield* checkOut()).notices, [])
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD'), logged)
+        // Nor over what somebody is doing there.
         write(path, { 'a.txt': 'mine\n' })
         push({ 'b.txt': '3\n' }, 'basket', 7)
         assert.include((yield* checkOut()).notices[0], 'work of its own')
-        assert.strictEqual(git(path, 'rev-parse', 'HEAD'), rebased)
+        assert.strictEqual(git(path, 'rev-parse', 'HEAD'), logged)
         assert.strictEqual(git(path, 'status', '--porcelain'), 'M a.txt')
         git(path, 'commit', '-qam', 'Mine')
         const mine = git(path, 'rev-parse', 'HEAD')
