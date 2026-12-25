@@ -283,6 +283,24 @@ test('go on with another agent after a quit', async ({ hearthside }) => {
   await expect(hearthside.transcript()).toContainText(/Echo: .*Go on where you stopped\./s)
 })
 
+test('a chat that can’t go on after a limit says why', async ({ hearthside }) => {
+  await hearthside.send('limit 3600')
+  await card(hearthside.page)
+    .getByRole('button', { name: /^Continue at/ })
+    .click()
+  await expect(queue(hearthside.page)).toBeVisible()
+  await hearthside.app.close()
+  const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+  db.prepare("UPDATE threads SET queue = json_set(queue, '$[0].at', ?)").run(Date.now() - 600_000)
+  db.prepare("UPDATE projects SET path = path || '-away'").run()
+  db.close()
+  await hearthside.launch()
+  const { page } = hearthside
+  await expect(hearthside.transcript()).toContainText('This chat could not go on. This project’s folder is gone')
+  await expect(queue(page).getByTitle('Its time has passed. If it stays here, send it yourself')).toBeVisible()
+  await expect(queue(page).getByRole('button', { name: 'Send queued' })).toBeVisible()
+})
+
 test('go on from the overview when the app was closed at the end of a limit', async ({ hearthside }) => {
   await hearthside.send('limit 3600')
   await card(hearthside.page)

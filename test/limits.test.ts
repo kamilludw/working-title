@@ -689,6 +689,46 @@ describe('going on after a limit', () => {
     }),
   )
 
+  it.effect('says once why it can’t, without holding up the next chat', () =>
+    Effect.gen(function* () {
+      const [dir, folder] = [yield* temporary, yield* temporary]
+      yield* TestClock.setTime(Date.now())
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        // The newest is the first in the list.
+        const next = yield* start(dir, 'limit 3600')
+        const stuck = yield* start(folder, 'limit 3600')
+        for (const id of [next, stuck]) {
+          yield* until(id, 'Failed')
+          yield* threads.continueAfterLimit(id)
+        }
+        rmSync(folder, { recursive: true })
+        yield* TestClock.adjust('62 minutes')
+        yield* until(next, 'Idle')
+        yield* TestClock.adjust('1 minute')
+        const told = Effect.map(threads.peek(stuck), (chat) =>
+          (chat?.items ?? []).flatMap(({ content }) =>
+            content._tag === 'Notice' && content.text.startsWith('This chat could not go on.') ? [content.text] : [],
+          ),
+        )
+        assert.deepStrictEqual(yield* told, [
+          `This chat could not go on. This project’s folder is gone: ${folder}. Connect its disk, or choose where it is now.`,
+        ])
+        const { queue, state, unread } = yield* threads.findThread(stuck)
+        assert.lengthOf(queue, 1)
+        assert.strictEqual(state._tag, 'Failed')
+        assert.isNumber(unread)
+        // Nor by itself once the folder is back.
+        mkdirSync(folder)
+        yield* TestClock.adjust('1 minute')
+        assert.lengthOf((yield* threads.findThread(stuck)).queue, 1)
+        yield* threads.sendQueued(stuck)
+        yield* until(stuck, 'Idle')
+        assert.lengthOf(yield* told, 1)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+
   it.effect('does not surprise anyone long after, and is dropped when something else is sent', () =>
     Effect.gen(function* () {
       const dir = yield* temporary

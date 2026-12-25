@@ -6,12 +6,17 @@ import { Icon, IconButton } from './Icon.tsx'
 import { nowAtom } from './now.ts'
 import { once } from './once.ts'
 
+/** After a sleep it first waits a minute, so this has to be true of that too. */
+const OVERDUE = 'Its time has passed. If it stays here, send it yourself'
+
 const Moment = ({ at }: { readonly at: number }) => {
-  const isMissed = useAtomValue(nowAtom) - at > LATE
+  const late = useAtomValue(nowAtom) - at
+  const isMissed = late > LATE
+  const plan = late > 120_000 ? OVERDUE : 'Goes by itself if the app runs then'
   return (
     <span
       className="flex shrink-0 items-center gap-1 pr-1 text-muted"
-      title={isMissed ? 'More than 12 hours late, so it waits for you' : 'Goes by itself if the app runs then'}
+      title={isMissed ? 'More than 12 hours late, so it waits for you' : plan}
     >
       {isMissed ? 'Missed' : <Icon name="history" />} {momentOf(at)}
     </span>

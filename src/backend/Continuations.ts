@@ -1,5 +1,5 @@
 import { Clock, Effect, Layer, Option, Schedule as Repeat, Stream } from 'effect'
-import { isActive, type QueuedId } from '../shared/domain.ts'
+import { isActive, type QueuedId, type ThreadId } from '../shared/domain.ts'
 import { LATE, mayGoOnAlone } from '../shared/limits.ts'
 import { Preferences } from './Preferences.ts'
 import { makeSteady } from './steady.ts'
@@ -15,6 +15,12 @@ export const Continuations = Layer.effectDiscard(
     const preferences = yield* Preferences
     /** One that can't go waits for the user from then on. */
     const tried = new Set<QueuedId>()
+    const tellWhy = Effect.fnUntraced(function* (id: ThreadId, message: QueuedId, why: string) {
+      const { archived, queue, state } = yield* threads.findThread(id)
+      // The user was faster, and has put it away, sent it or taken it back.
+      if (archived || isActive(state) || queue[0]?.id !== message) return
+      yield* threads.tell(id, `This chat could not go on. ${why}`)
+    })
     const isSteady = makeSteady()
     const sendDue = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
@@ -25,9 +31,13 @@ export const Continuations = Layer.effectDiscard(
         if (next?.at === undefined || next.at > now || now - next.at > LATE) continue
         if (archived || isActive(state) || tried.has(next.id)) continue
         tried.add(next.id)
-        yield* threads.sendQueued(id, next.by)
+        yield* threads.sendQueued(id, next.by).pipe(
+          Effect.catch(({ message }) => tellWhy(id, next.id, message)),
+          // The others are due too.
+          Effect.catchCause((cause) => Effect.logWarning('a chat could not go on', cause)),
+        )
       }
-    }).pipe(Effect.catchCause((cause) => Effect.logWarning('a chat could not go on', cause)))
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning('no chat could go on', cause)))
     // Often, because a timer for the exact moment would be late after the computer slept.
     yield* Effect.forkScoped(Effect.repeat(sendDue, Repeat.spaced('5 seconds')))
 
