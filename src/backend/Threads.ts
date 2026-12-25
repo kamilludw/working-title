@@ -1522,7 +1522,8 @@ export class Threads extends Context.Service<
         const thread = live.get(id)
         if (!thread || !isChecking(stateOf(id))) return
         const unread = isMissed(thread) ? Date.now() : isSetUnread(thread.row) ? thread.row.unread : null
-        yield* patchThread(id, { unread, state: { _tag: 'Idle' } })
+        // What a change ended during the check may keep it from going on.
+        yield* patchThread(id, { unread, state: stateAtStart(thread.row, thread.transcript.items) })
         yield* Effect.ignoreCause(saveRow(thread, { unread }), { log: 'Error' })
       })
 
@@ -1660,7 +1661,8 @@ export class Threads extends Context.Service<
           if (!changed || !left) return
           const lost = lostItem(`Changing the ${changed} ended`, left)
           yield* putItem(thread, lost)
-          if (left.isWaiting) yield* setState(old.id, stateAtStart(thread.row, [lost]))
+          // Otherwise `settle` says so.
+          if (left.isWaiting && !isChecking(stateOf(old.id))) yield* setState(old.id, stateAtStart(thread.row, [lost]))
         })
 
       /** Nobody waits for it, and git cleans up nothing before that. */

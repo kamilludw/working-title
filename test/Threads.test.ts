@@ -1155,6 +1155,41 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('is still being checked after a changed permission ended a timer, and only then offers to go on', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { quit, threads } = yield* launch
+      yield* threads.decideBy(() => true)
+      const checked = Effect.gen(function* () {
+        const id = yield* newThread(threads, dir)
+        yield* threads.configureThread(id, CLAUDE, UNSET)
+        yield* threads.sendTurn(id, 'a')
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'TimerChanged', timer: { at: Date.now() + 60_000 } })
+        yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, 'Idle')
+        yield* threads.setPermission(id, 'edit')
+        const { state, unread } = yield* threads.findThread(id)
+        assert.deepStrictEqual({ state, unread }, { state: { _tag: 'Idle', checking: true }, unread: null })
+        return id
+      })
+
+      const passed = yield* checked
+      yield* threads.settle(passed)
+      const { state, unread } = yield* threads.findThread(passed)
+      const reason = 'Changing the permission ended the timer that Claude had set.'
+      assert.deepStrictEqual(state, { _tag: 'Failed', reason, obstacle: { _tag: 'CutOff' } })
+      assert.isNotNull(unread)
+
+      const failed = yield* checked
+      yield* threads.sendTurn(failed, 'Fix it', [], 'check')
+      assert.isFalse(yield* threads.isHalted(failed))
+      yield* quit
+    }),
+  )
+
   it.live('shows the rest of a chat with something a newer version made, and leaves that as it is', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup
