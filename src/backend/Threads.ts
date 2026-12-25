@@ -858,9 +858,13 @@ export class Threads extends Context.Service<
           Effect.flatMap(giveUp(thread, cause), (message) => new Rejected({ message })),
         )
 
-      const endTurn = (thread: Live, reported: Failure | null) =>
-        Effect.ignore(orGiveUp(thread, finishTurn(thread, reported)))
-      const finishTurn = Effect.fnUntraced(function* (thread: Live, reported: Failure | null) {
+      const endTurn = (thread: Live, reported: Failure | null, left: ReadonlyArray<ItemId> = []) =>
+        Effect.ignore(orGiveUp(thread, finishTurn(thread, reported, left)))
+      const finishTurn = Effect.fnUntraced(function* (
+        thread: Live,
+        reported: Failure | null,
+        left: ReadonlyArray<ItemId>,
+      ) {
         const failure = reported && (yield* withLimit(thread.row.account, reported))
         for (const approval of thread.transcript.approvals)
           yield* emit(thread, { _tag: 'ApprovalRemoved', id: approval.id })
@@ -872,7 +876,7 @@ export class Threads extends Context.Service<
           if (item.status === 'running')
             yield* putItem(
               thread,
-              goesOn && item.content._tag === 'Command'
+              item.content._tag === 'Command' && (goesOn || left.includes(item.id))
                 ? { ...item, status: 'completed' }
                 : interruptIfRunning(failure === null ? item : failIfUnsent(item)),
             )
@@ -991,7 +995,7 @@ export class Threads extends Context.Service<
           case 'TurnEnded':
             // The turn may have replaced the conversation.
             yield* saveProviderThread(thread)
-            return yield* endTurn(thread, event.failure)
+            return yield* endTurn(thread, event.failure, event.goesOn)
           case 'Steered': {
             const message = thread.row.queue.find(({ id }) => id === event.id)
             if (!message) return

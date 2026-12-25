@@ -112,7 +112,7 @@ flowchart LR
 
 ## Agent lifecycle and cancellation
 - Spawn via Effect `ChildProcess` in the session `Scope`; own process group (`detached`) so close kills the tree. Codex gives its commands groups of their own and stops them on SIGTERM; after a crash or SIGKILL they survive.
-- Stop button = `interrupt` (Codex `turn/interrupt`, Claude `interrupt()`), then SIGTERM after 5 s without an answer, or when the turn still hasn't started, then SIGKILL 3 s later. Codex rejects an interrupt before `turn/started`, so an earlier Stop waits for it. Claude accepts an interrupt before `system/init` but runs the turn anyway, so Stop is sent again then.
+- Stop button = `interrupt` (Codex `turn/interrupt`, Claude `interrupt()`), then SIGTERM after 5 s without an answer, or when the turn still hasn't started, then SIGKILL 3 s later. Codex rejects an interrupt before `turn/started`, so an earlier Stop waits for it. Claude accepts an interrupt before `system/init` but runs the turn anyway, so Stop is sent again then. `turn/interrupt` leaves the commands and subagents of the turn at work, so once the turn is over the driver ends them too (`codex/running.ts`, ADR 196), and only then passes its end on.
 - PID file per agent; sweep orphans on startup (backend crash, force quit).
 - A thread's process (~230–260 MB for Claude) ends after 30 minutes without a turn; the next message resumes the conversation. Not while the agent has something running: both tell what runs in the background (Codex when asked, `thread/backgroundTerminals/list`; Claude with `background_tasks_changed`), and a Claude that set itself a timer stays too, for as long as it lists one in its `Stop` hook, which the app adds to the user's own.
 

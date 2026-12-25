@@ -602,6 +602,92 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('has Stop end what the turn began, also of its subagents, before the turn is over', () =>
+    Effect.gen(function* () {
+      const item = (threadId: string, id: string, status: string, turnId = threadId === 't' ? '1' : '9') => ({
+        method: status === 'inProgress' ? 'item/started' : 'item/completed',
+        params: { threadId, turnId, item: { type: 'commandExecution', id, command: id, status } },
+      })
+      const interrupted = {
+        method: 'turn/completed',
+        params: { threadId: 't', turn: { id: '1', status: 'interrupted' } },
+      }
+      const terminal = (itemId: string) => ({ itemId, processId: `p-${itemId}`, command: itemId })
+      const ended = (requests: (method: string) => ReadonlyArray<{ params?: Json }>) =>
+        requests('thread/backgroundTerminals/terminate').map(({ params }) => params?.processId)
+      const setUp = Effect.fnUntraced(function* (answers: Record<string, unknown>) {
+        const codex = yield* scripted({
+          ...signedIn,
+          'thread/read': { thread: { parentThreadId: 't' } },
+          'thread/backgroundTerminals/terminate': { terminated: true },
+          ...answers,
+        })
+        const session = yield* openSession(codex.server, PARAMS, null, [])
+        const { events } = yield* listen(session)
+        yield* session.sendTurn('hi', UNSET, [])
+        yield* codex.push(started)
+        return { ...codex, session, events }
+      })
+
+      const { events, push, requests, session } = yield* setUp({
+        'thread/backgroundTerminals/list': ({ threadId }: { threadId: string }) => ({
+          data: threadId === 't' ? [terminal('server'), terminal('slow')] : [terminal('deep')],
+        }),
+      })
+      yield* push(item('t', 'server', 'inProgress'))
+      yield* push(completed)
+      yield* settle
+      yield* session.sendTurn('go on', UNSET, [])
+      yield* push(started)
+      yield* push(item('t', 'slow', 'inProgress'))
+      yield* push({ method: 'turn/started', params: { threadId: 'child', turn: { id: '9' } } })
+      yield* push(item('child', 'deep', 'inProgress'))
+      yield* settle
+      yield* session.interrupt
+      yield* push(interrupted)
+      yield* settle
+      assert.deepStrictEqual(
+        requests('turn/interrupt').map(({ params }) => params),
+        [
+          { threadId: 't', turnId: '1' },
+          { threadId: 'child', turnId: '9' },
+        ],
+      )
+      // Not the server of an earlier turn.
+      assert.sameMembers(ended(requests), ['p-slow', 'p-deep'])
+      assert.deepStrictEqual(events.at(-1), { _tag: 'TurnEnded', failure: null })
+      yield* push(item('t', 'slow', 'failed'))
+      yield* settle
+      assert.deepStrictEqual(summary(events.slice(-1)), ['Command interrupted'])
+
+      // Codex can finish just before it hears of the Stop, and tells nothing of it.
+      const late = yield* setUp({ 'thread/backgroundTerminals/list': { data: [terminal('slow')] } })
+      yield* late.push(item('t', 'slow', 'inProgress'))
+      yield* settle
+      yield* late.session.interrupt
+      yield* late.push(completed)
+      yield* settle
+      assert.deepStrictEqual(ended(late.requests), ['p-slow'])
+
+      const { itemId: _, ...unnamed } = terminal('slow')
+      for (const list of [new Error('unknown method'), { data: [unnamed] }]) {
+        const older = yield* setUp({ 'thread/backgroundTerminals/list': list })
+        yield* older.push(item('t', 'slow', 'inProgress'))
+        yield* settle
+        yield* older.session.interrupt
+        yield* older.push(interrupted)
+        yield* settle
+        assert.lengthOf(ended(older.requests), 0)
+        // It still runs, so nobody may say that it was stopped.
+        assert.deepStrictEqual(older.events.at(-1), {
+          _tag: 'TurnEnded',
+          failure: null,
+          goesOn: [itemId('1', 'slow')],
+        })
+      }
+    }),
+  )
+
   it.effect('gives its own advice about a sign-in only for the MCP servers it knows', () =>
     Effect.gen(function* () {
       const { push, server } = yield* scripted({

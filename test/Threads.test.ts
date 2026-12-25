@@ -1648,18 +1648,23 @@ describe('Threads', () => {
       yield* Deferred.succeed(ready, undefined)
       const { threads } = yield* launch
       const id = yield* newThread(threads, dir)
-      const turn = Effect.fnUntraced(function* (failure: string | null) {
+      const turn = Effect.fnUntraced(function* (failure: string | null, isLeft = false) {
         yield* threads.sendTurn(id, 'a')
         yield* stateIs(threads, id, 'Running')
         const content = { _tag: 'Command', command: 'pnpm dev', output: '' } as const
-        const itemId = ItemId.make(`dev-${failure}`)
+        const itemId = ItemId.make(`dev-${failure}-${isLeft}`)
         yield* emit({ _tag: 'ItemUpdated', item: { id: itemId, status: 'running', content } })
-        yield* emit({ _tag: 'TurnEnded', failure: failure === null ? null : { reason: failure } })
+        yield* emit({
+          _tag: 'TurnEnded',
+          failure: failure === null ? null : { reason: failure },
+          ...(isLeft && { goesOn: [itemId] }),
+        })
         yield* stateIs(threads, id, failure === null ? 'Idle' : 'Failed')
         return (yield* snapshot(threads, id)).items.find((item) => item.id === itemId)?.status
       })
       assert.strictEqual(yield* turn(null), 'completed')
       assert.strictEqual(yield* turn('Gone.'), 'interrupted')
+      assert.strictEqual(yield* turn('Gone.', true), 'completed')
     }).pipe(Effect.scoped),
   )
 

@@ -58,7 +58,12 @@ export interface ShellCommand {
 
 export type ProviderEvent =
   | { readonly _tag: 'TurnStarted' }
-  | { readonly _tag: 'TurnEnded'; readonly failure: Failure | null }
+  | {
+      readonly _tag: 'TurnEnded'
+      readonly failure: Failure | null
+      /** Commands that run on after a turn that was stopped or failed. After any other, all that are open do. */
+      readonly goesOn?: ReadonlyArray<ItemId>
+    }
   /** The agent has read a message that `steer` gave it. One that this isn't said of when the turn ends, it never gets. */
   | { readonly _tag: 'Steered'; readonly id: QueuedId }
   | {

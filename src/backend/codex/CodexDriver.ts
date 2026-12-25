@@ -34,6 +34,7 @@ import { draftParams, introFor, type ThreadParams, threadParams, translateServer
 import { forkConversation, listConversations, readConversation } from './history.ts'
 import { catalogOf, type Runtime } from './localModels.ts'
 import { effortOf, listModels, turnSettings } from './models.ts'
+import { makeRunning } from './running.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
 import { listSkills, messageInput } from './skills.ts'
 import { makeSubagents } from './subagents.ts'
@@ -55,11 +56,9 @@ const ThreadStarted = Schema.Struct({
   model: Schema.String,
   reasoningEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
-const BackgroundTerminals = Schema.Struct({
-  data: Schema.Array(Schema.Struct({ processId: Schema.String, command: Schema.String })),
-})
 const Turn = Schema.Struct({ turn: Schema.Struct({ id: Schema.String }) })
 const isTurn = Schema.is(Turn)
+const isInterrupted = Schema.is(Schema.Struct({ turn: Schema.Struct({ status: Schema.Literal('interrupted') }) }))
 
 const Configured = Schema.Struct({
   config: Schema.Struct({
@@ -147,6 +146,7 @@ export const openSession = Effect.fnUntraced(function* (
   )
   const changes = new Map<ItemId, FileChanges>()
   const subagents = makeSubagents()
+  const running = makeRunning(server, thread.id)
   let turnId: string | null = null
   let stopWanted = false
   let introduced = false
@@ -208,6 +208,7 @@ export const openSession = Effect.fnUntraced(function* (
 
   const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {
     if (message._tag === 'Request') return yield* onRequest(message)
+    running.hear(message)
     const isSignedOut = message.method === MCP_STATUS && JSON.stringify(message.params).includes(SIGNED_OUT)
     const told = translateNotification(message.method, message.params, isSignedOut ? yield* ourServers : [])
     const event = yield* readable(told, !message.subagent)
@@ -234,6 +235,8 @@ export const openSession = Effect.fnUntraced(function* (
       if (stopWanted) yield* Effect.forkIn(Effect.ignore(stop(turnId)), scope)
     }
     if (event?._tag === 'TurnEnded') {
+      // Before anything says that the turn is over. It may have ended by itself just as the user stopped it.
+      const goesOn = yield* running.endTurn(stopWanted || isInterrupted(message.params))
       turnId = null
       open = false
       changes.clear()
@@ -247,7 +250,10 @@ export const openSession = Effect.fnUntraced(function* (
         // This process would keep the login that it started with.
         return yield* new ProviderError({ message: failure.reason, isSignedOut: true })
       }
+      return { ...event, ...(goesOn.length > 0 && { goesOn }) }
     }
+    if (event?._tag === 'ItemUpdated' && event.item.status === 'failed' && running.wasEnded(event.item.id))
+      return { ...event, item: { ...event.item, status: 'interrupted' as const } }
     return event
   })
 
@@ -267,9 +273,9 @@ export const openSession = Effect.fnUntraced(function* (
     }).pipe(Effect.ignore),
   )
 
-  const background = server
-    .request('thread/backgroundTerminals/list', { threadId: thread.id }, BackgroundTerminals)
-    .pipe(Effect.map(({ data }) => data.map(({ command, processId }) => ({ id: processId, name: bare(command) }))))
+  const background = running.list.pipe(
+    Effect.map((all) => all.map(({ command, processId }) => ({ id: processId, name: bare(command) }))),
+  )
   // Codex doesn't say when it changes. An older one doesn't know the question.
   const backgroundChanges = Stream.fromSchedule(Schedule.spaced('5 seconds')).pipe(
     Stream.mapEffect(() => background),
@@ -386,8 +392,8 @@ export const openSession = Effect.fnUntraced(function* (
         )
       }),
     interrupt: Effect.suspend(() => {
-      if (turnId !== null) return stop(turnId)
       stopWanted = true
+      if (turnId !== null) return stop(turnId)
       // One that doesn't even begin is stuck too.
       const giveUp = Effect.suspend(() => (stopWanted && open && turnId === null ? server.kill : Effect.void))
       return Effect.asVoid(Effect.forkIn(Effect.delay(giveUp, '5 seconds'), scope))
@@ -399,10 +405,7 @@ export const openSession = Effect.fnUntraced(function* (
         asks.delete(id)
         return server.reply(waiting.requestId, waiting.ask.answer(answer))
       }),
-    stopTask: (processId) =>
-      Effect.asVoid(
-        server.request('thread/backgroundTerminals/terminate', { threadId: thread.id, processId }, Schema.Unknown),
-      ),
+    stopTask: (processId) => Effect.asVoid(running.terminate(processId)),
     isNeeded: background.pipe(
       Effect.map((tasks) => tasks.length > 0),
       Effect.orElseSucceed(() => true),
