@@ -29,7 +29,7 @@ import {
   QueuedId,
   type Retry,
   type Thread,
-  type ThreadId,
+  ThreadId,
   type ThreadState,
   UNSET,
   type UsageLimit,
@@ -791,6 +791,50 @@ describe('going on by itself after a limit', () => {
 })
 
 describe('counting tokens', () => {
+  it.effect('counts what an agent that wakes by itself uses on the day it does', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* Effect.gen(function* () {
+        const store = yield* Store
+        const count = (moment: string, input: number) =>
+          TestClock.setTime(new Date(moment).getTime()).pipe(
+            Effect.andThen(
+              store.countTokens(
+                {
+                  threadId: ThreadId.make('t'),
+                  turn: ItemId.make('a'),
+                  account: AccountId.make('claude'),
+                  provider: 'claude',
+                  projectId: ProjectId.make('p'),
+                },
+                {
+                  _tag: 'TokensUsed',
+                  conversation: 'c',
+                  total: { input, cached: 0, output: 0, cost: null },
+                  first: { input, cached: 0, output: 0, cost: null },
+                },
+              ),
+            ),
+          )
+        yield* count('2026-12-31T18:00', 1000)
+        yield* count('2026-12-31T18:05', 1500)
+        yield* count('2027-01-01T09:00', 5000)
+        yield* count('2027-01-02T09:00', 9000)
+      }).pipe(Effect.provide(Store.layer(join(dir, 'data.db'))), Effect.scoped)
+      const db = new DatabaseSync(join(dir, 'data.db'), { readOnly: true })
+      const rows = db.prepare('SELECT at, input FROM token_usage ORDER BY at').all()
+      db.close()
+      assert.deepEqual(
+        rows.map(({ at, input }) => [new Date(Number(at)).getDate(), input]),
+        [
+          [31, 1500],
+          [1, 3500],
+          [2, 4000],
+        ],
+      )
+    }),
+  )
+
   it.effect('adds what is new to the turn, and outlives the thread', () =>
     Effect.gen(function* () {
       const dir = yield* temporary

@@ -22,7 +22,7 @@ import {
 } from '../shared/domain.ts'
 import { hasNoRoom } from '../shared/room.ts'
 import { fold, isLong } from '../shared/search.ts'
-import { usedSince } from '../shared/usage.ts'
+import { dayOf, usedSince } from '../shared/usage.ts'
 import { backUpBefore } from './backup.ts'
 import type { ProviderEvent } from './Driver.ts'
 
@@ -709,7 +709,9 @@ export class Store extends Context.Service<
             const used = before ? usedSince(before, total) : first
             if (!used || used.input + used.cached + used.output === 0) return
             const at = yield* Clock.currentTimeMillis
-            yield* sql`INSERT INTO token_usage ${sql.insert({ ...turn, at, ...used })}
+            // A row for each day: an agent that wakes by itself has no message of its own, and may do so for days.
+            const row = { ...turn, turn: `${turn.turn} ${dayOf(new Date(at))}`, at, ...used }
+            yield* sql`INSERT INTO token_usage ${sql.insert(row)}
               ON CONFLICT (threadId, turn, account) DO UPDATE SET input = input + excluded.input,
                 cached = cached + excluded.cached, output = output + excluded.output,
                 cost = CASE WHEN excluded.cost IS NULL THEN cost ELSE coalesce(cost, 0) + excluded.cost END`
