@@ -27,6 +27,8 @@ export const makeRunning = (
   const commands = new Map<string, { readonly threadId: string; readonly step: ItemId; readonly isOld: boolean }>()
   /** The turn that each subagent is at. */
   const subagents = new Map<string, string>()
+  /** Those that Stop could not end. No turn waits for them. */
+  const abandoned = new Set<string>()
   const ended = new Set<ItemId>()
   /** What Codex last said that runs in the background. */
   let terminals: (typeof Terminals.Type)['data'] = []
@@ -52,6 +54,7 @@ export const makeRunning = (
     } else if (subagent && (method === 'turn/started' || method === 'turn/completed')) {
       const at = Option.getOrNull(turnIn(params))
       if (!at) return null
+      abandoned.delete(at.threadId)
       if (method === 'turn/completed') subagents.delete(at.threadId)
       else {
         subagents.set(at.threadId, at.turn.id)
@@ -90,11 +93,11 @@ export const makeRunning = (
       const turnId = subagents.get(threadId)
       const begun = [...commands].flatMap(([id, it]) => (it.threadId === threadId && !it.isOld ? [id] : []))
       // Codex can refuse because it was just done, so what counts is whether it then tells of the end.
-      const check = Effect.suspend(() =>
-        (turnId !== undefined && subagents.get(threadId) === turnId) || begun.some((id) => commands.has(id))
-          ? onUnstopped(threadId)
-          : Effect.void,
-      )
+      const check = Effect.suspend(() => {
+        const isAtWork = turnId !== undefined && subagents.get(threadId) === turnId
+        if (isAtWork) abandoned.add(threadId)
+        return isAtWork || begun.some((id) => commands.has(id)) ? onUnstopped(threadId) : Effect.void
+      })
       // Longer than `endIn` takes, as what Codex says meanwhile can wait for that.
       return Effect.andThen(Effect.forkIn(Effect.delay(check, '10 seconds'), scope), endIn(threadId))
     })
@@ -116,13 +119,18 @@ export const makeRunning = (
     const goesOn = [...commands].flatMap(([id, { isOld, step, threadId }]) =>
       threadId === conversation && (isOld || isLeft(id)) ? [step] : [],
     )
-    for (const [id, command] of now) commands.set(id, { ...command, isOld: true })
+    for (const [id, command] of now) if (!subagents.has(command.threadId)) commands.set(id, { ...command, isOld: true })
     return goesOn
   })
 
   return {
     hear,
     endSubagent,
+    hasSubagents: () => [...subagents.keys()].some((id) => !abandoned.has(id)),
+    /** Nothing that runs now belongs to a later turn. */
+    leave: () => {
+      for (const [id, command] of commands) commands.set(id, { ...command, isOld: true })
+    },
     endTurn,
     /** Asks for all that runs in the background, also what the turn waits for. */
     look: Effect.tap(list(conversation), (all) => Effect.sync(() => (terminals = all))),

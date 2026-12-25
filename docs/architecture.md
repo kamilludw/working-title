@@ -106,7 +106,7 @@ flowchart LR
 - Claude: "Allow for this session" uses the rule Claude suggests, but never saves it to a settings file (Claude's own default is the repo's). For edits Claude suggests `acceptEdits`, which also lets it run `rm` in the project without asking, so we grant an `Edit(//<project>/**)` rule instead; Claude still asks for `.git`, `.claude`, `.mcp.json` and dotfiles such as `.zshrc`. The card says what is covered.
 - Always allowed in a project (`commandRules.ts`) is answered by the app, for both agents. It needs to know which program runs and where (ADR 123): Codex sends the folder with its request, Claude in the `PreToolUse` hook before it.
 - Limit: with Claude's own sandbox on, a command allowed for the session may also run outside it.
-- Codex subagents run in their own threads; `thread/read.parentThreadId` routes their requests to the parent.
+- Codex subagents run in their own threads; `thread/read.parentThreadId` routes their requests to the parent. The turn is held open until they are done (ADR 218).
 - Adding a folder asks whether the user trusts it, and only trusted ones are added: Claude loads a project's hooks and MCP servers without asking. With a fork's code in the folder it gets `settingSources: ['user']` instead (ADR 42, 178).
 - Credentials: owned by each CLI. User signs in via the CLI's own flow (`claude auth login`, Codex login) run unmodified with plain pipes; status via `claude auth status` / Codex `account/read`. App stores no keys or tokens, never reads credential files, never uses `--bare` (breaks OAuth), and sets `CLAUDE_CONFIG_DIR` / `CODEX_HOME` only for an added account (ADR 28).
 

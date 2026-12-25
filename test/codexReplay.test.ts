@@ -1714,6 +1714,208 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('works until the subagents of its turn are done, and takes messages meanwhile', () =>
+    Effect.gen(function* () {
+      const turn = (threadId: string, id: string, status?: string) => ({
+        method: status === undefined ? 'turn/started' : 'turn/completed',
+        params: { threadId, turn: { id, status } },
+      })
+      const item = (threadId: string, turnId: string, it: object) => ({
+        method: 'item/completed',
+        params: { threadId, turnId, item: it },
+      })
+      const read = (id: string) => item('t', '2', { type: 'userMessage', id, clientId: id, content: [] })
+      const setUp = Effect.gen(function* () {
+        const codex = yield* scripted({
+          ...signedIn,
+          'thread/read': { thread: { parentThreadId: 't' } },
+          'thread/backgroundTerminals/list': { data: [] },
+          'turn/start': ({ clientUserMessageId }: { clientUserMessageId?: string }) =>
+            clientUserMessageId === 'refused' ? new Error('no') : {},
+        })
+        const session = yield* openSession(codex.server, PARAMS, null, [])
+        const { cards, events } = yield* listen(session)
+        const say = (...messages: ReadonlyArray<object>) => Effect.andThen(Effect.forEach(messages, codex.push), settle)
+        yield* session.sendTurn('hi', UNSET, [])
+        yield* say(started, turn('child', '9'))
+        return { ...codex, cards, say, session, told: () => summary(events.splice(0)) }
+      })
+      const steer = (id: string) => [QueuedId.make(id), id, []] as const
+
+      const one = yield* setUp
+      yield* one.say(completed)
+      yield* TestClock.adjust('10 minutes')
+      yield* settle
+      yield* one.push({
+        id: 1,
+        method: 'item/fileChange/requestApproval',
+        params: { threadId: 'child', turnId: '9', itemId: 'p' },
+      })
+      yield* settle
+      assert.lengthOf(one.cards(), 1)
+      yield* one.session.respond(ApprovalId.make('1'), 'accept')
+      assert.deepStrictEqual(one.replies(), [{ id: 1, result: { decision: 'accept' } }])
+      yield* one.say(item('child', '9', { type: 'agentMessage', id: 'm', text: 'Done' }))
+      assert.notInclude(one.told(), 'TurnEnded ok')
+      yield* one.say(turn('child', '9', 'completed'))
+      assert.deepStrictEqual(one.told(), ['Subagent completed', 'TurnEnded ok'])
+
+      // A message begins a turn, and what follows is one with the turn before.
+      const two = yield* setUp
+      yield* two.session.steer(...steer('missed'))
+      yield* two.say(completed)
+      yield* two.session.steer(...steer('more'))
+      yield* Effect.flip(two.session.steer(...steer('refused')))
+      assert.deepStrictEqual(
+        two.requests('turn/start').map(({ params }) => params?.clientUserMessageId),
+        [undefined, 'missed', 'more', 'refused'],
+      )
+      yield* two.say(turn('child', '9', 'completed'))
+      assert.notInclude(two.told(), 'TurnEnded ok')
+      yield* two.say(turn('t', '2'), read('missed'), read('more'))
+      assert.deepStrictEqual(two.told(), ['Steered', 'Steered'])
+      yield* two.say(turn('t', '2', 'completed'))
+      assert.deepStrictEqual(two.told(), ['TurnEnded ok'])
+
+      // Stopped while only they work.
+      const three = yield* setUp
+      yield* three.say(completed)
+      yield* three.session.interrupt
+      yield* settle
+      assert.deepStrictEqual(
+        three.requests('turn/interrupt').map(({ params }) => params),
+        [{ threadId: 'child', turnId: '9' }],
+      )
+      yield* three.say(turn('child', '9', 'interrupted'))
+      assert.strictEqual(three.told().at(-1), 'TurnEnded ok')
+      yield* TestClock.adjust('10 seconds')
+      yield* three.session.sendTurn('go on', UNSET, [])
+      yield* three.say(started)
+      assert.deepStrictEqual(three.told(), ['TurnStarted'])
+    }),
+  )
+
+  it.effect('ends a turn once, whatever happens while its subagents work', () =>
+    Effect.gen(function* () {
+      const turn = (threadId: string, id: string, status?: string) => ({
+        method: status === undefined ? 'turn/started' : 'turn/completed',
+        params: { threadId, turn: { id, status } },
+      })
+      const command = (threadId: string, id: string) => ({
+        method: 'item/started',
+        params: { threadId, turnId: '9', item: { type: 'commandExecution', id, command: id, status: 'inProgress' } },
+      })
+      const goal = (status: string) => ({
+        method: 'thread/goal/updated',
+        params: { threadId: 't', turnId: '1', goal: { objective: 'x', status } },
+      })
+      const setUp = Effect.fnUntraced(function* (answers: Record<string, unknown> = {}) {
+        const codex = yield* scripted({
+          ...signedIn,
+          'thread/read': { thread: { parentThreadId: 't' } },
+          'thread/backgroundTerminals/terminate': { terminated: true },
+          'thread/backgroundTerminals/list': ({ threadId }: { threadId: string }) => ({
+            data: threadId === 'child' ? [{ itemId: 'server', processId: 'p', command: 'serve' }] : [],
+          }),
+          ...answers,
+        })
+        const session = yield* openSession(codex.server, PARAMS, null, [])
+        const { events } = yield* listen(session)
+        const say = (...messages: ReadonlyArray<object>) => Effect.andThen(Effect.forEach(messages, codex.push), settle)
+        const count = (method: string) => codex.requests(method).length
+        const ends = () => summary(events).filter((it) => it.startsWith('TurnEnded')).length
+        yield* session.sendTurn('hi', UNSET, [])
+        yield* say(started, turn('child', '9'))
+        const steer = (id: string) => session.steer(QueuedId.make(id), id, [])
+        return { ...codex, say, session, count, ends, steer }
+      })
+      const DONE = turn('child', '9', 'completed')
+
+      // A goal is over, and nobody has read the message.
+      const one = yield* setUp()
+      yield* one.say(goal('active'))
+      yield* one.steer('late')
+      yield* one.say(completed, goal('blocked'))
+      assert.strictEqual(one.count('turn/start'), 2)
+      yield* one.say(turn('t', '2'), turn('t', '2', 'completed'), DONE)
+      assert.strictEqual(one.ends(), 1)
+
+      // One that Stop can't end holds no later turn for long.
+      const two = yield* setUp()
+      yield* two.session.interrupt
+      yield* two.say(turn('t', '1', 'interrupted'))
+      yield* two.session.sendTurn('go on', UNSET, [])
+      yield* two.say(turn('t', '2'), turn('t', '2', 'completed'))
+      yield* TestClock.adjust('10 seconds')
+      yield* settle
+      assert.strictEqual(two.ends(), 2)
+
+      // The last subagent ends with the turn: the message is sent after it, not also before.
+      const three = yield* setUp()
+      yield* three.steer('late')
+      yield* three.push(completed)
+      yield* three.say(DONE)
+      assert.deepStrictEqual([three.ends(), three.count('turn/start')], [1, 1])
+
+      // What a subagent left running in an earlier turn is spared, and what one of this turn left is not.
+      const four = yield* setUp()
+      yield* four.say(command('child', 'server'), completed, DONE)
+      yield* four.session.sendTurn('go on', UNSET, [])
+      yield* four.say(turn('t', '2'))
+      yield* four.session.interrupt
+      yield* four.say(turn('t', '2', 'interrupted'))
+      assert.deepStrictEqual([four.ends(), four.count('thread/backgroundTerminals/terminate')], [2, 0])
+      const five = yield* setUp()
+      yield* five.say(command('child', 'server'), turn('other', '7'), completed, DONE)
+      yield* five.session.interrupt
+      yield* settle
+      assert.deepStrictEqual([five.ends(), five.count('thread/backgroundTerminals/terminate')], [1, 1])
+
+      // Not over before its commands are.
+      const six = yield* setUp({ 'thread/backgroundTerminals/terminate': SILENCE })
+      yield* six.say(command('child', 'server'), completed)
+      yield* six.session.interrupt
+      yield* six.say(turn('child', '9', 'interrupted'))
+      assert.strictEqual(six.ends(), 0)
+      yield* TestClock.adjust('5 seconds')
+      yield* settle
+      assert.strictEqual(six.ends(), 1)
+
+      // The turn ends while it is given a message.
+      const seven = yield* setUp({ 'turn/steer': SILENCE })
+      const giving = yield* Effect.forkChild(seven.steer('late'))
+      yield* settle
+      yield* seven.say(completed)
+      const { id } = seven.sent.find(({ method }) => method === 'turn/steer') ?? assert.fail()
+      yield* seven.say({ id, error: { code: -1, message: 'no active turn to steer' } })
+      yield* Fiber.join(giving)
+      assert.strictEqual(seven.count('turn/start'), 2)
+
+      // Stopped just as a message begins a turn.
+      const eight = yield* setUp()
+      yield* eight.say(completed)
+      yield* eight.steer('more')
+      yield* eight.session.interrupt
+      yield* settle
+      assert.strictEqual(eight.ends(), 0)
+      yield* eight.say(turn('t', '2'))
+      assert.deepStrictEqual(eight.requests('turn/interrupt').at(-1)?.params, { threadId: 't', turnId: '2' })
+      yield* eight.say(turn('t', '2', 'interrupted'))
+      yield* TestClock.adjust('10 seconds')
+      yield* settle
+      assert.strictEqual(eight.ends(), 1)
+
+      // Stopped between two turns of a goal.
+      const nine = yield* setUp()
+      yield* nine.say(goal('active'), completed)
+      yield* nine.session.interrupt
+      yield* settle
+      yield* TestClock.adjust('10 seconds')
+      yield* settle
+      assert.deepStrictEqual([nine.ends(), nine.count('thread/goal/clear')], [1, 1])
+    }),
+  )
+
   it.effect('gives a message that a turn of its goal did not read to the next', () =>
     Effect.gen(function* () {
       const goal = {

@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Context, Effect, Queue, RcMap, Schedule, Schema, Stream } from 'effect'
+import { Context, Effect, Exit, Queue, RcMap, Schedule, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId, QueuedId } from '../../shared/domain.ts'
 import { MAX_KEPT } from '../../shared/images.ts'
@@ -180,7 +180,10 @@ export const openSession = Effect.fnUntraced(function* (
   const changes = new Map<ItemId, FileChanges>()
   const subagents = makeSubagents()
   const running = makeRunning(server, thread.id, scope, (threadId) =>
-    tell(`Codex didn’t stop its subagent “${subagents.nameOf(threadId)}”. It may still be working.`),
+    Effect.andThen(
+      tell(`Codex didn’t stop its subagent “${subagents.nameOf(threadId)}”. It may still be working.`),
+      conclude,
+    ),
   )
   let turnId: string | null = null
   let stopWanted = false
@@ -192,10 +195,20 @@ export const openSession = Effect.fnUntraced(function* (
   let mayPlan = resume !== null
   /** From sending a message, or from a turn that Codex begins by itself, until that ends. */
   let open = false
-  /** The end of a turn that Codex's goal is about to follow with the next. */
+  /** The end of a turn that isn't over yet: a goal is about to begin the next, or subagents still work. */
   let held: ProviderEvent | null = null
-  /** What the turn was given but has not read, or null while Codex has not taken it. */
-  const given = new Map<QueuedId, ReadonlyArray<object> | null>()
+  let awaitsGoal = false
+  /** While Stop ends the subagents after the turn. */
+  let isEnding = false
+  /**
+   * What the turn was given and has not read. `sending`: Codex has not answered yet. `taken`: it goes to the next turn
+   * unless this one still reads it. `beginning`: a turn is about to begin with it.
+   */
+  const given = new Map<
+    QueuedId,
+    { readonly input: ReadonlyArray<object>; readonly at: 'sending' | 'taken' | 'beginning' }
+  >()
+  const withThat = (at: 'taken' | 'beginning') => [...given].filter(([, message]) => message.at === at)
 
   const give = (id: QueuedId, input: ReadonlyArray<object>, expectedTurnId: string) =>
     server.request(
@@ -217,7 +230,7 @@ export const openSession = Effect.fnUntraced(function* (
       yield* server.reply(message.id, outcome.reply)
       return { _tag: 'Notice', text: outcome.notice } satisfies ProviderEvent
     }
-    if (turnId === null) {
+    if (!open) {
       yield* server.reply(message.id, outcome.answer('decline'))
       return {
         _tag: 'Notice',
@@ -261,14 +274,67 @@ export const openSession = Effect.fnUntraced(function* (
       Effect.catch(({ message }) => Effect.logWarning(`Codex did not end its goal: ${message}`)),
     )
   })
-  const release = Effect.suspend(() => {
-    const end = held
-    if (end === null) return Effect.void
+  /** Ends the turn, and what still waits for it. */
+  const over = Effect.suspend(() => {
+    turnId = null
     held = null
+    awaitsGoal = false
     open = false
     given.clear()
-    return Queue.offer(own, end)
+    changes.clear()
+    running.leave()
+    // Only subagents can still be waiting here.
+    const left = [...asks.values()]
+    asks.clear()
+    return Effect.forEach(left, ({ ask, requestId }) => server.reply(requestId, ask.answer('decline')))
   })
+  /** The held end, once nothing is left to wait for. A message that was only taken is sent anew after it. */
+  const due = Effect.suspend(() => {
+    const end = held
+    const isGoing = isEnding || awaitsGoal || running.hasSubagents()
+    if (end === null || isGoing || [...given.values()].some(({ at }) => at !== 'taken')) return Effect.succeed(null)
+    return Effect.as(over, end)
+  })
+  const conclude: Effect.Effect<void> = Effect.flatMap(due, (end) => (end ? Queue.offer(own, end) : Effect.void))
+
+  const isWithSubagents = () => held !== null && !awaitsGoal && !isEnding && running.hasSubagents()
+  /** While only subagents work, no turn can take a message, so it begins one. */
+  const begin = (id: QueuedId, input: ReadonlyArray<object>) =>
+    Effect.suspend(() => {
+      given.set(id, { input, at: 'beginning' })
+      return server.request('turn/start', { threadId: thread.id, clientUserMessageId: id, input }, Schema.Unknown)
+    }).pipe(
+      Effect.tapError(() =>
+        Effect.suspend(() => {
+          given.delete(id)
+          return conclude
+        }),
+      ),
+    )
+  const beginMissed = Effect.suspend(() =>
+    Effect.forEach(withThat('taken'), ([id, { input }]) =>
+      // The first of them may have begun a turn by now, which is given the others.
+      Effect.suspend(() => (isWithSubagents() && given.has(id) ? Effect.ignore(begin(id, input)) : Effect.void)),
+    ),
+  )
+  const withoutGoal = Effect.suspend(() => {
+    awaitsGoal = false
+    return Effect.andThen(Effect.forkIn(beginMissed, scope), conclude)
+  })
+  const hold = (end: ProviderEvent) =>
+    Effect.suspend(() => {
+      turnId = null
+      held = end
+      for (const [id] of withThat('beginning')) given.delete(id)
+      if (!hasGoal) return withoutGoal
+      awaitsGoal = true
+      return Effect.asVoid(
+        Effect.suspend(() => (held === end ? withoutGoal : Effect.void)).pipe(
+          Effect.delay('3 seconds'),
+          Effect.forkIn(scope),
+        ),
+      )
+    })
 
   const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {
     if (message._tag === 'Request') return yield* onRequest(message)
@@ -289,7 +355,7 @@ export const openSession = Effect.fnUntraced(function* (
     }
     if (message.method === GOAL_CHANGED || message.method === 'thread/goal/cleared') {
       hasGoal = isActiveGoal(message.params)
-      if (!hasGoal) yield* release
+      if (!hasGoal) yield* withoutGoal
     }
     const named = subagents.named(message.params)
     if (named) return named
@@ -309,10 +375,10 @@ export const openSession = Effect.fnUntraced(function* (
       if (stopWanted) yield* Effect.forkIn(Effect.ignore(stop(turnId)), scope)
       if (held !== null) {
         held = null
+        awaitsGoal = false
         const next = turnId
-        const missed = [...given].flatMap(([id, input]) => (input ? [{ id, input }] : []))
-        // One that can't be given now goes to the turn after, or is sent once the goal is done.
-        const giveAgain = Effect.forEach(missed, ({ id, input }) => Effect.ignore(give(id, input, next)))
+        // One that can't be given now goes to the turn after, or is sent once this is over.
+        const giveAgain = Effect.forEach(withThat('taken'), ([id, { input }]) => Effect.ignore(give(id, input, next)))
         if (!stopWanted) yield* Effect.forkIn(giveAgain, scope)
         return null
       }
@@ -323,25 +389,12 @@ export const openSession = Effect.fnUntraced(function* (
       const goesOn = yield* running.endTurn(isStopped)
       const end = { ...event, ...(goesOn.length > 0 && { goesOn }) }
       if (isStopped) yield* stopGoal
-      turnId = null
-      changes.clear()
-      // Only subagents can still be waiting here.
-      for (const { ask, requestId } of asks.values()) yield* server.reply(requestId, ask.answer('decline'))
-      asks.clear()
       const { failure } = event
-      if (hasGoal && failure === null && !isStopped) {
-        held = end
-        yield* Effect.forkIn(
-          Effect.delay(
-            Effect.suspend(() => (held === end ? release : Effect.void)),
-            '3 seconds',
-          ),
-          scope,
-        )
+      if ((hasGoal || running.hasSubagents()) && failure === null && !isStopped) {
+        yield* hold(end)
         return null
       }
-      open = false
-      given.clear()
+      yield* over
       if (failure?.obstacle?._tag === 'SignedOut') {
         // The app has no sign-in for these.
         if ('model_provider' in params.config) return { ...event, failure: { reason: failure.reason } }
@@ -447,6 +500,8 @@ export const openSession = Effect.fnUntraced(function* (
               ),
               // A server that the turn began is left behind from now on.
               Effect.sync(() => (message.method === 'turn/completed' ? leftBehind() : null)),
+              // Its step says first that it is done.
+              message.method === 'turn/completed' && message.subagent ? due : Effect.succeed(null),
             ]),
           ),
           Stream.flattenIterable,
@@ -487,19 +542,43 @@ export const openSession = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         // The next turn may begin with this very message.
         const expectedTurnId = turnId
-        if (expectedTurnId === null || isShortening(text))
-          return yield* new ProviderError({ message: 'Codex can’t take a message now.' })
+        const refused = new ProviderError({ message: 'Codex can’t take a message now.' })
+        if ((expectedTurnId === null && !isWithSubagents()) || isShortening(text)) return yield* refused
         const input = yield* inputOf(text, images)
-        given.set(id, null)
-        yield* give(id, input, expectedTurnId).pipe(Effect.tapError(() => Effect.sync(() => given.delete(id))))
-        // The turn may have read it by now.
-        if (given.has(id)) given.set(id, input)
+        if (expectedTurnId === null) return yield* isWithSubagents() ? begin(id, input) : refused
+        given.set(id, { input, at: 'sending' })
+        const answer = yield* Effect.exit(give(id, input, expectedTurnId))
+        // The turn has read it by now, or is over.
+        if (!given.has(id)) return yield* answer
+        // The turn ended without it.
+        if (isWithSubagents()) return yield* begin(id, input)
+        if (Exit.isSuccess(answer)) given.set(id, { input, at: 'taken' })
+        else given.delete(id)
+        yield* conclude
+        return yield* answer
       }),
     interrupt: Effect.suspend(() => {
       stopWanted = true
       if (turnId !== null) return stop(turnId)
       // One that doesn't even begin is stuck too.
       const giveUp = Effect.suspend(() => (stopWanted && open && turnId === null ? server.kill : Effect.void))
+      if (held !== null && running.hasSubagents()) {
+        isEnding = true
+        const end = held
+        return stopGoal.pipe(
+          Effect.andThen(running.endTurn(true)),
+          Effect.andThen(
+            Effect.suspend((): Effect.Effect<unknown> => {
+              isEnding = false
+              // A message has begun a turn meanwhile, which is stopped as it starts.
+              if (held !== end || end === null) return Effect.void
+              if (withThat('beginning').length > 0) return Effect.delay(giveUp, '5 seconds')
+              return Effect.andThen(over, Queue.offer(own, end))
+            }),
+          ),
+          Effect.forkIn(scope),
+        )
+      }
       return Effect.andThen(Effect.forkIn(Effect.delay(giveUp, '5 seconds'), scope), stopGoal)
     }),
     respond: (id, answer) =>
