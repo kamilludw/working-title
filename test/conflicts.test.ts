@@ -218,15 +218,21 @@ describe('updating a branch', () => {
       assert(conflict._tag === 'Text')
       assert.match(conflict.text, /^one\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> /)
       const saved = yield* saveConflict(root, 'a.txt', 'one\nboth\nthree\n', conflict.version, NO_STYLE)
-      assert.strictEqual(saved._tag, 'Saved')
+      assert(saved._tag === 'Saved')
+      // By which the window knows that the text it had is older.
+      const again = yield* readConflict(root, 'a.txt')
+      assert(again._tag === 'Text')
+      assert.deepStrictEqual([again.writeNumber, again.writeNumber > conflict.writeNumber], [saved.writeNumber, true])
       // Not on top of what somebody else made of it.
       const late = yield* saveConflict(root, 'a.txt', 'late\n', conflict.version, NO_STYLE)
       assert.strictEqual(late._tag, 'Changed')
       yield* run({ _tag: 'Stage', paths: ['a.txt'] })
       assert.deepStrictEqual(yield* readConflict(root, 'a.txt'), { _tag: 'Solved' })
       // An agent may stage it while the user is still typing.
-      const solved = saved._tag === 'Saved' ? saved.version : conflict.version
-      assert.strictEqual((yield* saveConflict(root, 'a.txt', 'one\nall\nthree\n', solved, NO_STYLE))._tag, 'Saved')
+      assert.strictEqual(
+        (yield* saveConflict(root, 'a.txt', 'one\nall\nthree\n', saved.version, NO_STYLE))._tag,
+        'Saved',
+      )
       assert.strictEqual(text('a.txt'), 'one\nall\nthree\n')
       yield* run({ _tag: 'Stage', paths: ['a.txt'] })
       assert.strictEqual((yield* read).stopped?.kind, 'merge')

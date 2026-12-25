@@ -61,7 +61,7 @@ export const FileContent = Schema.Union([
 export type FileContent = typeof FileContent.Type
 
 /** Of the app's last write to a file. What was read before that write has a lower one, and says nothing any more. */
-const WriteNumber = Schema.Number
+export const WriteNumber = Schema.Number
 export const FileNow = Schema.Struct({ content: FileContent, writeNumber: WriteNumber })
 export type FileNow = typeof FileNow.Type
 

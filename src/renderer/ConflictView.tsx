@@ -20,7 +20,6 @@ import {
   isUnsaved,
   keepMine,
   meet,
-  type OnDisk,
   saved,
   takeTheirs,
   withHelp,
@@ -34,6 +33,8 @@ import { useGit, useSlowAction } from './useGit.ts'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-40'
 
+type Marked = Omit<Extract<Conflict, { _tag: 'Text' }>, '_tag'>
+
 /** How long the user has to rest before the text is saved. */
 const REST = 400
 
@@ -41,7 +42,7 @@ const REST = 400
  * An editor that keeps its text in the file, marks and all. What somebody else writes there shows up, or waits for the
  * user when both changed it. Its buffer is that of the Files panel, so what can't be saved is still there afterwards.
  */
-const useConflictEditor = (place: Place, prefix: string, path: string, disk: OnDisk, sides: Sides) => {
+const useConflictEditor = (place: Place, prefix: string, path: string, disk: Marked, sides: Sides) => {
   const call = useCall()
   const registry = useContext(RegistryContext)
   const folder = useAtomValue(folderAtom(place))
@@ -53,9 +54,10 @@ const useConflictEditor = (place: Place, prefix: string, path: string, disk: OnD
   const state = useAtomValue(buffer) ?? first
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const lastSave = useRef<Promise<unknown>>(Promise.resolve())
-  /** While saving, what is read may be from before that. */
+  /** While saving, what is read may be from before that. Afterwards its number tells. */
   const isSaving = useRef(false)
-  const readMeanwhile = useRef<OnDisk | null>(null)
+  const readMeanwhile = useRef<Marked | null>(null)
+  const lastWrite = useRef(0)
 
   /** Also works without the view, for a last save after it is closed. */
   const change = (make: (state: EditorState) => TransactionSpec | null) => {
@@ -66,7 +68,8 @@ const useConflictEditor = (place: Place, prefix: string, path: string, disk: OnD
     if (view) view.dispatch(spec)
     else registry.set(buffer, now.update(spec).state)
   }
-  const read = (now: OnDisk) => {
+  const read = (now: Marked) => {
+    if (now.writeNumber < lastWrite.current) return
     if (isSaving.current) readMeanwhile.current = now
     else change((state) => meet(state, now))
   }
@@ -77,18 +80,22 @@ const useConflictEditor = (place: Place, prefix: string, path: string, disk: OnD
     const { style, theirs, version } = baseOf(now)
     if (theirs || version === null) return false
     isSaving.current = true
+    let refused: Marked | null = null
     await call((client) =>
       client('SaveConflict', { place, path, text: now.doc.toString(), version, style }).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
-            if (result._tag === 'Saved') change((state) => saved(state, now, result.version))
-            else if (result.now.content._tag === 'Text') readMeanwhile.current = result.now.content
+            if (result._tag === 'Saved') {
+              lastWrite.current = result.writeNumber
+              change((state) => saved(state, now, result.version))
+            } else if (result.now.content._tag === 'Text')
+              refused = { ...result.now.content, writeNumber: result.now.writeNumber }
           }),
         ),
       ),
     )
     isSaving.current = false
-    if (readMeanwhile.current) read(readMeanwhile.current)
+    for (const now of [refused, readMeanwhile.current]) if (now) read(now)
     readMeanwhile.current = null
     const after = registry.get(buffer)
     return after === null || !isUnsaved(after)
@@ -146,7 +153,7 @@ const TextConflict = (props: {
   readonly place: Place
   readonly prefix: string
   readonly path: string
-  readonly disk: OnDisk
+  readonly disk: Marked
   readonly sides: Sides
   readonly onSolved: () => void
 }) => {

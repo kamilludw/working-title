@@ -7,7 +7,7 @@ import type { Conflict } from '../../shared/rpc/conflicts.ts'
 import type { FileStyle, FileVersion } from '../../shared/rpc/files.ts'
 import type { ConflictSide } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
-import { readContent, rejected, saveText } from '../files/files.ts'
+import { readNow, rejected, saveText } from '../files/files.ts'
 import { isBinary } from './changes.ts'
 import { fileIn } from './diff.ts'
 import { git, onPaths } from './git.ts'
@@ -40,9 +40,9 @@ export const readConflict = Effect.fnUntraced(function* (root: string, path: str
   // The repo can say that git may not merge a file, as is usual for lockfiles. Then nothing is marked in it either.
   const [, , merge = ''] = (yield* git(['check-attr', '-z', 'merge', '--', path], { cwd: root })).split('\0')
   if (['unset', 'binary'].includes(merge)) return sides
-  const content = yield* Effect.tryPromise({ try: () => readContent(root, path), catch: rejected(path) })
+  const { content, writeNumber } = yield* Effect.tryPromise({ try: () => readNow(root, path), catch: rejected(path) })
   // Git can't mark anything in a binary file: it leaves the first side there.
-  return content._tag === 'Text' ? content : sides
+  return content._tag === 'Text' ? { ...content, writeNumber } : sides
 })
 
 /** Also when somebody staged the file meanwhile: what the user typed last has to go somewhere. */
