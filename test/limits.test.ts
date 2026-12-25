@@ -91,7 +91,7 @@ describe('what Claude says about a failed turn', () => {
     assert.deepEqual(obstacle(...failed('unknown', 'x', { api_error_status: 503 })), { _tag: 'Busy' })
     // As without a network.
     const offline = { api_error_status: null, api_error: 'connection_failed' }
-    assert.deepEqual(obstacle(...failed('unknown', 'Connection refused', offline)), { _tag: 'Busy' })
+    assert.deepEqual(obstacle(...failed('unknown', 'Connection refused', offline)), { _tag: 'Offline' })
   })
   it('takes a refusal without a limit or a time for a busy service, unless the text names a limit', () => {
     const bare = limits({ status: 'rejected', isUsingOverage: false })
@@ -474,6 +474,7 @@ describe('going on after a limit', () => {
 
   it.effect.each([
     ['a busy service', 'busy', 'Busy'],
+    ['a missing network', 'offline', 'Offline'],
     ['a login that no longer works', 'expired', 'SignedOut'],
   ] as const)('is no different for a chat that %s stopped', ([, text, _tag]) =>
     Effect.gen(function* () {

@@ -56,6 +56,7 @@ export const limitName = ({ model, period }: Pick<UsageLimit, 'model' | 'period'
   model === null ? period : `${period} · ${model}`
 
 export const BUSY = 'A temporary problem with the agent’s service, or the way to it.'
+export const OFFLINE = 'The agent’s service can’t be reached. Check your connection.'
 export const signedOutText = (provider: Provider) => `${PROVIDER_NAMES[provider]}’s sign-in no longer works.`
 export const limitText = (
   { limit, resetsAt }: Pick<Extract<Obstacle, { _tag: 'Limit' }>, 'limit' | 'resetsAt'>,

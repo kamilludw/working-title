@@ -109,6 +109,8 @@ export const Obstacle = Schema.Union([
   }),
   /** The agent's service has too much to do, or a fault of its own. */
   Schema.TaggedStruct('Busy', {}),
+  /** That service couldn't be reached, for longer than the agent waits. */
+  Schema.TaggedStruct('Offline', {}),
   /** The agent's service no longer takes the login. */
   Schema.TaggedStruct('SignedOut', {}),
   /** The app was quit, or crashed, while the agent worked or waited for the user. */

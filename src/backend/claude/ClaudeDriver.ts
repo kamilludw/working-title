@@ -111,8 +111,13 @@ export const openSession = Effect.fnUntraced(function* (
     prompt: Stream.toAsyncIterable(Stream.fromQueue(input)),
     options: {
       ...options,
-      // Makes Claude say when it is busy and idle.
-      env: { ...options.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
+      env: {
+        ...options.env,
+        // Makes Claude say when it is busy and idle.
+        CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+        // The most it takes. Without a network that is some 6 minutes, not 3.
+        CLAUDE_CODE_MAX_RETRIES: '15',
+      },
       ...(resume === null ? { sessionId } : { resume }),
       spawnClaudeCodeProcess: launcher.spawn,
       hooks: {

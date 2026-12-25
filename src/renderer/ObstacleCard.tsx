@@ -2,7 +2,7 @@ import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type Account, accountLabel, type Obstacle, type Settings, type Thread, UNSET } from '../shared/domain.ts'
 import { continuesAt, limitReached } from '../shared/limits.ts'
-import { BUSY, limitText, momentOf, signedOutText } from './amounts.ts'
+import { BUSY, limitText, momentOf, OFFLINE, signedOutText } from './amounts.ts'
 import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
 import { OwnSignIn } from './Settings.tsx'
 import { settingsAtom } from './ui.ts'
@@ -52,7 +52,7 @@ export const GoOnButton = (props: {
   )
   if (obstacle._tag === 'CutOff') return button(obstacle.unsent ? 'Try again' : 'Go on', onGoOn)
   if (obstacle._tag === 'SignedOut') return button('Go on', onGoOn)
-  if (obstacle._tag === 'Busy') return button('Try again', onGoOn)
+  if (obstacle._tag === 'Busy' || obstacle._tag === 'Offline') return button('Try again', onGoOn)
   if (at === null) return null
   if (isOver) return button('Continue', onGoOn)
   return isTimed(thread) ? null : button(`Continue at ${momentOf(at)}`, onWait)
@@ -80,10 +80,10 @@ export const ObstacleCard = (props: {
   const isOver = useIsOver(resetsAt === null ? null : continuesAt(resetsAt))
   const goOn = <GoOnButton obstacle={obstacle} thread={thread} onGoOn={props.onGoOn} onWait={props.onWait} />
   if (obstacle._tag === 'CutOff') return goOn
-  if (obstacle._tag === 'Busy')
+  if (obstacle._tag === 'Busy' || obstacle._tag === 'Offline')
     return (
       <section aria-label="Temporary problem" className="flex flex-wrap items-center gap-2">
-        <span className="mr-2 text-muted">{BUSY}</span>
+        <span className="mr-2 text-muted">{obstacle._tag === 'Busy' ? BUSY : OFFLINE}</span>
         {goOn}
       </section>
     )

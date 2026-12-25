@@ -527,7 +527,9 @@ export const makeConversation = (
         const reason = reasonOf(message)
         if (reason !== null) {
           const status = message.subtype === 'success' ? (message.api_error_status ?? null) : null
-          const obstacle = isOffline(message) ? { _tag: 'Busy' as const } : obstacleOf(error, status, reason, rejected)
+          const obstacle = isOffline(message)
+            ? { _tag: 'Offline' as const }
+            : obstacleOf(error, status, reason, rejected)
           failure = { reason, ...(obstacle && { obstacle }) }
         }
         size = message.modelUsage?.[model]?.contextWindow ?? size

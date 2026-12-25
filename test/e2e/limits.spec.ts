@@ -93,22 +93,29 @@ test('continue with the other account of the same agent, once it is signed in', 
   await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
 })
 
-test('try again when the service is busy, also after a restart', async ({ hearthside }) => {
-  await hearthside.send('busy')
-  await expect(hearthside.page.getByRole('region', { name: 'Temporary problem' })).toBeVisible()
-  await hearthside.restart()
-  const { page } = hearthside
-  await expect(page.getByRole('region', { name: 'Temporary problem' })).toBeVisible()
-  await expect(hearthside.sidebar()).toContainText('Service was busy')
-  await page.keyboard.press('Meta+Shift+D')
-  const stopped = page.getByRole('main').getByRole('region', { name: 'Stopped' })
-  await expect(stopped).toContainText('A temporary problem with the agent’s service')
-  await expect(stopped).not.toContainText('API Error')
-  await stopped.getByRole('button', { name: 'Try again' }).click()
-  await hearthside.sidebar().getByRole('button', { name: 'Claude busy' }).click()
-  await expect(hearthside.transcript()).toContainText('Resumed echo: Go on where you stopped.')
-  await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden()
-})
+for (const [name, word, dot, why] of [
+  ['busy', 'busy', 'Service was busy', 'A temporary problem with the agent’s service'],
+  ['out of reach', 'offline', 'No connection', 'can’t be reached. Check your connection.'],
+] as const)
+  test(`try again when the service is ${name}, also after a restart`, async ({ hearthside }) => {
+    await hearthside.send(word)
+    await expect(hearthside.page.getByRole('region', { name: 'Temporary problem' })).toBeVisible()
+    await hearthside.restart()
+    const { page } = hearthside
+    await expect(page.getByRole('region', { name: 'Temporary problem' })).toBeVisible()
+    await expect(hearthside.sidebar()).toContainText(dot)
+    await page.keyboard.press('Meta+Shift+D')
+    const stopped = page.getByRole('main').getByRole('region', { name: 'Stopped' })
+    await expect(stopped).toContainText(why)
+    await expect(stopped).not.toContainText('API Error')
+    await stopped.getByRole('button', { name: 'Try again' }).click()
+    await hearthside
+      .sidebar()
+      .getByRole('button', { name: `Claude ${word}` })
+      .click()
+    await expect(hearthside.transcript()).toContainText('Resumed echo: Go on where you stopped.')
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden()
+  })
 
 test('go on once signed in again, also after a restart', async ({ hearthside }) => {
   const card = () => hearthside.page.getByRole('region', { name: 'Signed out' })
