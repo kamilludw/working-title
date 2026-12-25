@@ -141,3 +141,44 @@ test('keeps unsaved instructions while the user looks elsewhere, and after a res
   await expect(button('Save')).toBeHidden()
   await expect(instructions()).toHaveValue('Long instructions')
 })
+
+test('a change that is taken back is no change', async ({ hearthside }) => {
+  const save = () => hearthside.page.getByRole('button', { name: 'Save' })
+  const instructions = () => hearthside.page.getByLabel('Instructions', { exact: true }).getByRole('textbox')
+  const open = async () => {
+    await hearthside.page.keyboard.press('Meta+,')
+    await hearthside.page.getByRole('button', { name: 'Shared context' }).click()
+  }
+  const file = join(hearthside.home, '.agents/AGENTS.md')
+  mkdirSync(join(hearthside.home, '.agents'), { recursive: true })
+  writeFileSync(file, 'Be brief')
+  await open()
+  await expect(instructions()).toHaveValue('Be brief')
+  // Taken back while it is being saved: what was typed last stays, unsaved.
+  await instructions().evaluate((box: HTMLTextAreaElement) => {
+    const type = (text: string) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text)
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    type('Be kind')
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true, cancelable: true }))
+    type('Be brief')
+  })
+  await expect.poll(() => readFileSync(file, 'utf8')).toBe('Be kind')
+  await hearthside.page.waitForTimeout(300)
+  await expect(instructions()).toHaveValue('Be brief')
+  await save().click()
+  await expect(save()).toBeHidden()
+  expect(readFileSync(file, 'utf8')).toBe('Be brief')
+
+  await instructions().press('End')
+  await instructions().press('x')
+  await expect(save()).toBeVisible()
+  await instructions().press('Backspace')
+  await expect(save()).toBeHidden()
+  writeFileSync(file, 'Theirs')
+  await hearthside.restart()
+  await expect(hearthside.page.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
+  await open()
+  await expect(instructions()).toHaveValue('Theirs')
+})

@@ -1,7 +1,7 @@
 import { RegistryContext, useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult, Atom, AtomRegistry } from 'effect/reactivity'
-import { type KeyboardEvent, useContext } from 'react'
+import { type KeyboardEvent, useContext, useRef } from 'react'
 import type { SharedDoc } from '../shared/rpc/context.ts'
 import { docAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
@@ -28,6 +28,7 @@ export const DocEditor = (props: {
   const unsaved = editedAtom(props.doc)
   const [edited, setEdited] = useAtom(unsaved)
   const registry = useContext(RegistryContext)
+  const isSaving = useRef(false)
   if (AsyncResult.isFailure(result)) return <p className="text-bad">{messageOf(result.cause)}</p>
   if (!AsyncResult.isSuccess(result)) return <p className="text-muted">Loading…</p>
   const { text, version } = edited ?? result.value
@@ -35,6 +36,7 @@ export const DocEditor = (props: {
     // Not what was drawn last: keys can come faster than that.
     const sent = registry.get(unsaved)
     if (!sent) return
+    isSaving.current = true
     const isSaved = await call((client) =>
       Effect.gen(function* () {
         const { text, version } = yield* client('SaveDoc', { doc: props.doc, ...sent })
@@ -46,6 +48,7 @@ export const DocEditor = (props: {
         registry.update(unsaved, (now) => (now?.text === text ? null : now))
       }),
     )
+    isSaving.current = false
     if (isSaved) props.onSaved?.()
   }
   const onKeyDown = (event: KeyboardEvent) => {
@@ -61,7 +64,11 @@ export const DocEditor = (props: {
         placeholder={props.placeholder}
         className="field-sizing-content max-h-[60vh] min-h-24 w-full resize-none rounded-lg border border-line bg-panel px-3 py-2 font-mono text-xs"
         value={text}
-        onChange={({ target }) => setEdited({ text: target.value, version })}
+        onChange={({ target }) => {
+          const isAsRead = target.value === result.value.text && version === result.value.version
+          // While it is being saved, what was read is about to be old.
+          setEdited(isAsRead && !isSaving.current ? null : { text: target.value, version })
+        }}
         onKeyDown={onKeyDown}
       />
       {edited && (
