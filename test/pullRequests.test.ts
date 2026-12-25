@@ -62,10 +62,13 @@ describe('what is not in a pull request', () => {
       files: paths.map((path) => ({ path, from: null, status: 'modified' as const, submodule: false, lines: null })),
     })
     const groups = [group('Staged', 'a'), group('Unstaged', 'a', 'b')]
-    assert.strictEqual(notInIt({ unpushed: 1, groups }), 'Not in it: 1 unpushed commit, 2 uncommitted files')
-    assert.strictEqual(notInIt({ unpushed: 2, groups: [] }), 'Not in it: 2 unpushed commits')
+    assert.strictEqual(
+      notInIt({ unpushed: 1, upstream: null, groups }),
+      'Not in it: 1 unpushed commit, 2 uncommitted files',
+    )
+    assert.strictEqual(notInIt({ unpushed: 2, upstream: null, groups: [] }), 'Not in it: 2 unpushed commits')
     // Nobody can tell, as for a fork's branch.
-    assert.isNull(notInIt({ unpushed: null, groups: [] }))
+    assert.isNull(notInIt({ unpushed: null, upstream: null, groups: [] }))
   })
 })
 

@@ -26,6 +26,7 @@ import { slowGitHandlers } from '../src/backend/git/slowHandlers.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { type Errand, type Item, ItemId, type Place, ProjectId, ThreadId } from '../src/shared/domain.ts'
+import { notInIt } from '../src/shared/pullRequest.ts'
 import { type ChangedFile, Commit, type Comparison, type GitAction, type Repository } from '../src/shared/rpc/git.ts'
 
 const trashed: Array<string> = []
@@ -653,7 +654,11 @@ describe('git actions', () => {
       git('push', '-qu', 'origin', 'feature')
       const parted = { from: 'origin/feature', ahead: 1, behind: 1 }
       git('commit', '-q', '--amend', '--allow-empty', '-m', 'Better')
-      assert.deepStrictEqual((yield* read()).upstream, { ...parted, replaced: true })
+      const amended = yield* read()
+      assert.deepStrictEqual(amended.upstream, { ...parted, replaced: true })
+      // A push would be refused, but its pull request lacks the commit all the same.
+      assert.isNull(amended.unpushed)
+      assert.strictEqual(notInIt(amended), 'Not in it: 1 unpushed commit')
       git('push', '-qf')
       const theirs = git('commit-tree', '-p', 'feature', '-m', 'Theirs', 'feature^{tree}').trim()
       git('push', '-q', 'origin', `${theirs}:feature`)
