@@ -229,14 +229,20 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     )
   /** What was left half done may well fail, so it is checked with what comes next. */
   const oweLater = Effect.fnUntraced(
-    function* ({ since, threadId }: Work) {
+    function* (work: Work) {
+      const { since, threadId } = work
       const { projectId } = yield* threads.findThread(threadId)
-      if (store.commandOf(projectId) !== null && store.of(threadId).owedSince === null) yield* owe(threadId, since)
+      if (store.commandOf(projectId) === null || store.of(threadId).owedSince !== null) return
+      // First, as finding out takes a while. It can't wait: later the changes may be somebody else's.
+      yield* owe(threadId, since)
+      if (!(yield* hasChanged(work))) yield* owe(threadId, null)
     },
     Effect.catchCause((cause) => Effect.logWarning('no check later', cause)),
   )
+  // One by one, so that the next turn of a thread finds what the one before it owes.
   yield* threads.finished.pipe(
-    Stream.runForEach((finished: Finished) => (finished.isDone ? Effect.asVoid(start(finished)) : oweLater(finished))),
+    Stream.merge(Stream.fromIterable(threads.unfinished.map((work): Finished => ({ ...work, isDone: false })))),
+    Stream.runForEach((finished) => (finished.isDone ? Effect.asVoid(start(finished)) : oweLater(finished))),
     Effect.forkScoped({ startImmediately: true }),
   )
 
@@ -254,7 +260,6 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   })
   for (const owed of store.owing())
     yield* goOn(owed).pipe(Effect.catchCause((cause) => Effect.logWarning('a check did not go on', cause)))
-  for (const work of threads.unfinished) yield* oweLater(work)
 
   return {
     itemsOf,

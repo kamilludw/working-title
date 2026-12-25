@@ -743,10 +743,11 @@ describe('checks after a turn', () => {
         yield* threads.sendTurn(stopped, 'hello')
         yield* first.lastly(stopped, 'check failed')
         for (const why of ['crash', 'limit']) {
-          const id = yield* first.newThread
-          yield* threads.sendTurn(id, why)
-          yield* tagIs(first, id, 'Failed')
+          const id = yield* waiting(first)
           change(why)
+          yield* threads.queueMessage(id, { text: why, images: [] }, 'afterTurn')
+          yield* threads.queueMessage(id, { text: 'go on', images: [] }, 'now')
+          yield* tagIs(first, id, 'Failed')
           yield* threads.sendTurn(id, 'hello')
           yield* first.lastly(id, 'check failed')
         }
@@ -795,6 +796,42 @@ describe('checks after a turn', () => {
         yield* last.threads.sendTurn(crashed, 'hello')
         yield* last.lastly(crashed, 'check failed')
         yield* last.quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'don’t run for what somebody else changed after a turn that got no further',
+    () =>
+      Effect.gen(function* () {
+        const { folder, launch } = yield* setup
+        const first = yield* launch
+        yield* first.care.SetCheckCommand({ projectId: first.projectId, command: 'exit 1' })
+        const waiting = Effect.gen(function* () {
+          const id = yield* first.newThread
+          yield* first.care.SetFixing({ threadId: id, on: true })
+          yield* first.threads.sendTurn(id, 'wait')
+          yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Running')
+          return id
+        })
+        const goOn = Effect.fnUntraced(function* (app: typeof first, id: ThreadId) {
+          yield* Effect.promise(() => setTimeout(1_000))
+          writeFileSync(join(folder, `${id}.txt`), 'mine')
+          yield* app.threads.sendTurn(id, 'hello')
+          yield* app.idle(id)
+          yield* Effect.promise(() => setTimeout(1_000))
+          return yield* app.story(id)
+        })
+        const stopped = yield* waiting
+        yield* first.threads.interrupt(stopped)
+        yield* first.idle(stopped)
+        assert.deepStrictEqual(yield* goOn(first, stopped), ['user', 'user'])
+        const cutOff = yield* waiting
+        yield* first.quit
+        const next = yield* launch
+        const quit = 'The app was quit while the agent was working.'
+        assert.deepStrictEqual(yield* goOn(next, cutOff), ['user', quit, 'user'])
+        yield* next.quit
       }),
     120_000,
   )
