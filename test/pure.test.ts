@@ -17,6 +17,7 @@ import { markedIn, matching } from '../src/renderer/matching.ts'
 import { aboutPermission, aboutPlanning } from '../src/renderer/permissions.ts'
 import { replyAtEnd } from '../src/renderer/rows.ts'
 import { resolve, withModel } from '../src/renderer/settings.ts'
+import { nextZoom, ZOOMS } from '../src/shared/appearance.ts'
 import {
   type Catalog,
   ImageId,
@@ -604,5 +605,16 @@ describe('what an agent may do', () => {
   ] as const)('is told for %s with %s', (provider, permission, about, planning) => {
     expect(aboutPermission(provider, permission)).toBe(about)
     expect(aboutPlanning(provider, permission)).toBe(planning)
+  })
+})
+
+describe('the size of everything', () => {
+  it('goes along the ones in Settings, also from one that isn’t there', () => {
+    ZOOMS.forEach((zoom, at) => {
+      expect(nextZoom(zoom, 1)).toBe(ZOOMS[at + 1] ?? zoom)
+      expect(nextZoom(zoom, -1)).toBe(ZOOMS[at - 1] ?? zoom)
+    })
+    expect([1, -1, 0].map((by) => nextZoom(1.2, by as -1 | 0 | 1))).toEqual([1.25, 1.1, 1])
+    expect([1, -1].map((by) => nextZoom(3, by as -1 | 1))).toEqual([3, 1.5])
   })
 })

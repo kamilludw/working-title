@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, type BrowserWindow, nativeTheme, type Rectangle, screen } from 'electron'
-import { type Appearance, THEMES } from '../shared/appearance.ts'
+import { type Appearance, nextZoom, THEMES } from '../shared/appearance.ts'
 import { QUICK_ASK_KEYS, type QuickAskKeys } from '../shared/general.ts'
 
 interface State extends Appearance {
@@ -92,7 +92,7 @@ export const makeWindowState = () => {
     setStayAwake: (stayAwake: boolean) => change({ stayAwake }),
     /** `by`: steps up or down, or 0 for the normal size. */
     zoom: (window: BrowserWindow, by: -1 | 0 | 1) => {
-      const zoom = by === 0 ? 1 : Math.min(3, Math.max(0.5, Math.round((state.zoom + by * 0.1) * 100) / 100))
+      const zoom = nextZoom(state.zoom, by)
       window.webContents.setZoomFactor(zoom)
       change({ zoom })
     },

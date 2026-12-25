@@ -30,11 +30,17 @@ test('choose a theme and a size, which stay, like the place of the window', asyn
   await expect.poll(zoom).toBeCloseTo(1.1)
   expect(await bounds()).toEqual(place)
   // The menu works too, and Settings follows.
-  await hearthside.app.evaluate(({ Menu }) => {
-    const view = Menu.getApplicationMenu()?.items.find(({ label }) => label === 'View')
-    view?.submenu?.items.find(({ label }) => label === 'Actual Size')?.click()
-  })
+  const view = (item: string) =>
+    hearthside.app.evaluate(({ Menu }, item) => {
+      const view = Menu.getApplicationMenu()?.items.find(({ label }) => label === 'View')
+      view?.submenu?.items.find(({ label }) => label === item)?.click()
+    }, item)
+  await view('Actual Size')
   await expect(hearthside.page.getByRole('radio', { name: '100%' })).toBeChecked()
+  for (const size of ['110%', '125%']) {
+    await view('Zoom In')
+    await expect(hearthside.page.getByRole('radio', { name: size })).toBeChecked()
+  }
 })
 
 test('a panel leaves room for the window’s buttons when nothing else is on the left', async ({ hearthside }) => {
