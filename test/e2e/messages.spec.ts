@@ -97,6 +97,15 @@ test('the items of a list with blank lines stand apart, those of another one do 
   await expect(tight).toBeVisible()
 })
 
+test('Markdown in a block breaks its long lines, code does not', async ({ hearthside }) => {
+  await resize(hearthside, 1100)
+  const block = (language: string) => `\`\`\`${language}\n${'Words that go on. '.repeat(25)}\n\`\`\``
+  await say(hearthside, `${['markdown', 'md', 'ts', 'text'].map(block).join('\n\n')}\n\nThe end.`, 'The end.')
+  const blocks = reply(hearthside).locator('pre')
+  const wide = [0, 1, 2, 3].map((at) => isWide(blocks.nth(at)))
+  expect(await Promise.all(wide)).toEqual([false, false, true, true])
+})
+
 test('quotes, headings, task lists and rules can be told from the text around them', async ({ hearthside }) => {
   await say(
     hearthside,

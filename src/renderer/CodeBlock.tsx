@@ -6,6 +6,9 @@ import type { Highlighter } from './highlight.ts'
 /** Parsing more than this at each new word would be felt. */
 const MAX_HIGHLIGHTED = 50_000
 
+/** Text for people, with each paragraph on one line. Others may be drawings, which would fall apart. */
+const WRAPPED: ReadonlySet<string> = new Set(['markdown', 'md'])
+
 /** By language. Those that are here colour a block at once, without a moment of plain text. */
 const highlighters = new Map<string, Highlighter | null>()
 const load = async (language: string) => {
@@ -36,7 +39,7 @@ export const CodeBlock = (props: {
       {language === 'diff' ? (
         <Diff kind="update" diff={code} />
       ) : (
-        <pre>
+        <pre className={WRAPPED.has(language) ? 'whitespace-pre-wrap' : undefined}>
           <code>
             {tokens
               ? tokens.map(({ classes, text }, at) =>
