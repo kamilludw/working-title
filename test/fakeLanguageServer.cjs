@@ -1,7 +1,7 @@
 /**
  * A language server in which every word is a symbol, and `def word` its definition. BAD is an error, MEH a warning and
  * CRASH the end. It logs what it is told, one JSON message a line. Uses and moves wait while there is a file with the
- * log's name and `.hold`. Without `formats` it says it can format, and then answers null, as Biome does when that is off.
+ * log's name and `.hold`. As gopls does, it leaves out other Go modules, unless there is a `go.work`. Without `formats` it says it can format, and then answers null, as Biome does when that is off.
  */
 const { appendFileSync, existsSync, readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
@@ -18,7 +18,8 @@ const filesIn = (folder) =>
   readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
     const path = join(folder, entry.name)
     if (entry.name === 'node_modules' || entry.name === '.git') return []
-    return entry.isDirectory() ? filesIn(path) : path.endsWith('.ts') ? [path] : []
+    if (existsSync(join(path, 'go.mod')) && !existsSync(join(root, 'go.work'))) return []
+    return entry.isDirectory() ? filesIn(path) : /\.(ts|go)$/.test(path) ? [path] : []
   })
 const textOf = (uri) => texts.get(uri)?.text ?? readFileSync(fileURLToPath(uri), 'utf8')
 const all = () => filesIn(root).map((path) => pathToFileURL(path).href)

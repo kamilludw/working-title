@@ -27,7 +27,16 @@ import { type FoundServer, findServers, languageOf } from './known.ts'
 import { prettied } from './prettier.ts'
 import * as protocol from './protocol.ts'
 import { type FileEvent, type LanguageServer, startServer } from './server.ts'
-import { filesImporting, filesNaming, hasPackages, isExportedAs, isLocal, nameAt, spread } from './uses.ts'
+import {
+  filesImporting,
+  filesNaming,
+  goFilesNaming,
+  hasPackages,
+  isExportedAs,
+  isLocal,
+  nameAt,
+  spread,
+} from './uses.ts'
 
 /** They can take gigabytes each. More only run while all of them have open files. */
 const MAX_RUNNING = 4
@@ -402,7 +411,19 @@ export const languageHandlers = Effect.gen(function* () {
     const definitions = answers.flatMap(({ answer }) => protocol.readLocations(answer))
     const server = document.servers.find(({ server }) => server.partial)?.server
     const asked = work(definitions)
-    if (!server) return { answer: yield* asked, complete: true }
+    if (!server) {
+      const answer = yield* asked
+      if (document.language !== 'go') return { answer, complete: true }
+      const [definedIn = document.file] = definitions.map(({ uri }) => protocol.pathOf(root, uri))
+      const name = nameAt(document.text ?? '', position)
+      // gopls only knows the module of the file, and those of a go.work, and doesn't say so.
+      const others = yield* goFilesNaming(root, document.file, definedIn ?? document.file, name).pipe(
+        Effect.provideContext(context),
+        Effect.orElseSucceed(() => null),
+      )
+      const answered = new Set(pathsOf(answer))
+      return { answer, complete: others?.every((path) => answered.has(path)) ?? false }
+    }
     const defined = yield* Effect.promise(() =>
       Promise.all(
         definitions.map(async ({ range, uri }) => {

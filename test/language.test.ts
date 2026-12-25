@@ -895,6 +895,35 @@ describe('language servers', () => {
     )
   })
 
+  it.live('say when another Go module may use it too', () => {
+    installLanguageServer(root, { command: 'gopls' })
+    const text = 'def Add def Sub def add\n'
+    write('go.mod', 'module x.dev/money\n')
+    write('money.go', text)
+    write('api/main.go', 'Add add\n')
+    write('other/o.go', 'Sub\n')
+    write('other/go.mod', 'module x.dev/other\n')
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const file = yield* opened(handlers, 'money.go', text)
+        yield* file.until(isReady)
+        const on = (character: number) => ({ place, path: 'money.go', position: at(0, character) })
+        const [Add, Sub, add] = [on(4), on(12), on(20)]
+        const isComplete = (where: typeof Add) => Effect.map(handlers.FindReferences(where), ({ complete }) => complete)
+        assert.isTrue(yield* isComplete(Add))
+        write('api/go.mod', 'module x.dev/api\n\nrequire x.dev/money v0.0.0\n')
+        assert.isFalse(yield* isComplete(Add))
+        assert.isFalse((yield* handlers.RenameSymbol({ ...Add, name: 'Sum' })).complete)
+        // No other package can know it.
+        assert.isTrue(yield* isComplete(add))
+        // That module doesn't know this one.
+        assert.isTrue(yield* isComplete(Sub))
+        write('go.work', '')
+        assert.isTrue(yield* isComplete(Add))
+      }),
+    )
+  })
+
   it.live('say what has to change when a file or folder moves', () => {
     writePackages()
     write('packages/core/package.json', '{ "name": "@m/core", "type": "module", "exports": { "./*": "./src/*.ts" } }')

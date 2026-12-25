@@ -1,4 +1,5 @@
-import { basename, dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Position } from '../../shared/rpc/language.ts'
@@ -6,7 +7,7 @@ import { tryGit } from '../git/git.ts'
 
 /** Many more would take a server minutes, and gigabytes. */
 const MAX_FILES = 300
-const SCRIPTS = ['ts', 'mts', 'cts', 'tsx', 'js', 'mjs', 'cjs', 'jsx']
+const SCRIPTS = ['ts', 'mts', 'cts', 'tsx', 'js', 'mjs', 'cjs', 'jsx'].map((extension) => `*.${extension}`)
 
 export const nameAt = (text: string, { character, line }: Position) => {
   const all = text.split('\n', line + 1)[line] ?? ''
@@ -44,14 +45,14 @@ export const spread = (files: ReadonlyArray<string>, max = MAX_FILES) => {
   return { files: [...first, ...others].slice(0, max), cut: files.length > max }
 }
 
-/** The scripts that git finds something in, but not those it ignores. */
-const scriptsWith = Effect.fnUntraced(function* (cwd: string, find: ReadonlyArray<string>) {
+/** Those of `files` that git finds something in, but not those it ignores. */
+const filesWith = Effect.fnUntraced(function* (cwd: string, find: ReadonlyArray<string>, files: ReadonlyArray<string>) {
   const inGit = (yield* tryGit(['rev-parse', '--is-inside-work-tree'], { cwd })).code === 0
   const { code, stderr, stdout } = yield* tryGit(
     [
       ...['grep', '-l', '-z', '-I', '--no-full-name', '--no-color'],
       ...(inGit ? ['--untracked', '--no-recurse-submodules'] : ['--no-index', '--exclude-standard']),
-      ...[...find, '--', ...SCRIPTS.map((extension) => `*.${extension}`), ':(exclude,glob)**/node_modules/**'],
+      ...[...find, '--', ...files, ':(exclude,glob)**/node_modules/**'],
     ],
     { cwd },
   )
@@ -68,7 +69,7 @@ export const hasPackages = Effect.fnUntraced(function* (cwd: string) {
 })
 
 export const filesNaming = (root: string, names: ReadonlyArray<string>) =>
-  scriptsWith(root, ['-w', '-F', ...names.flatMap((name) => ['-e', name])])
+  filesWith(root, ['-w', '-F', ...names.flatMap((name) => ['-e', name])], SCRIPTS)
 
 /** Those that may import the file or folder at `path`. */
 export const filesImporting = (root: string, path: string) => {
@@ -76,5 +77,30 @@ export const filesImporting = (root: string, path: string) => {
   const names = (name === 'index' ? [name, basename(dirname(path))] : [name]).map((one) =>
     one.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'),
   )
-  return scriptsWith(root, ['-E', '-e', `["'/](${names.join('|')})(\\.[a-z]+)*["'/]`])
+  return filesWith(root, ['-E', '-e', `["'/](${names.join('|')})(\\.[a-z]+)*["'/]`], SCRIPTS)
 }
+
+/**
+ * The Go files that may use a name from `definedIn`, but aren't in the module of `file`: those of modules whose go.mod
+ * names the one it is defined in.
+ */
+export const goFilesNaming = Effect.fnUntraced(function* (root: string, file: string, definedIn: string, name: string) {
+  // Go keeps other names to their package.
+  if (!/^\p{Lu}/u.test(name)) return []
+  const nearestFirst = (yield* filesWith(root, ['-e', '^module '], [':(glob)**/go.mod'])).sort(
+    (a, b) => b.length - a.length,
+  )
+  if (nearestFirst.length < 2) return []
+  const moduleOf = (path: string) =>
+    nearestFirst.find((one) => dirname(one) === '.' || path.startsWith(`${dirname(one)}/`)) ?? null
+  const words = new Map<string | null, ReadonlyArray<string>>()
+  for (const one of nearestFirst) {
+    const text = yield* Effect.promise(() => readFile(join(root, one), 'utf8').catch(() => ''))
+    words.set(one, text.split(/\s+/))
+  }
+  const known = words.get(moduleOf(definedIn)) ?? []
+  const module = known[known.indexOf('module') + 1]
+  if (module === undefined) return []
+  const found = yield* filesWith(root, ['-w', '-F', '-e', name], ['*.go'])
+  return found.filter((path) => moduleOf(path) !== moduleOf(file) && words.get(moduleOf(path))?.includes(module))
+})
