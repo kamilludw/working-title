@@ -108,13 +108,13 @@ const AHEAD = 12 * 3_600_000
 /** What is due goes a little later, as nothing looks all the time, and a follow-up lets others go first. */
 const GRACE = 2 * 60_000
 
-/** Whether any goes on by itself before long: after a limit, or with a follow-up, also one in the archive. */
+/** Whether any goes on by itself before long: after a limit, when the agent wakes itself, or with a follow-up, also one in the archive. */
 export const isExpected = (threads: ReadonlyArray<Thread>, followUps: ReadonlyArray<FollowUp>, now: number) => {
-  const continuing = threads.flatMap(({ archived, queue: [next], state }) => {
+  const continuing = threads.flatMap(({ archived, queue: [next], state, timer }) => {
     if (archived) return []
     // Claude itself waits then.
     if (state._tag === 'Running' && state.retry?._tag === 'Limit') return [state.retry.resetsAt]
-    return next?.at === undefined ? [] : [next.at]
+    return [next?.at, timer?.at].filter((at) => typeof at === 'number')
   })
   return [...continuing, ...followUps.map(({ at }) => at)].some((at) => at - now <= AHEAD && now - at < GRACE)
 }

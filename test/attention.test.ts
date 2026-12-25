@@ -1135,7 +1135,8 @@ it('counts a chat as working unless it waits for the user or for the plan', () =
 
 it('expects a chat to go on when it is due within 12 hours, and for a moment after that', () => {
   const [now, hour] = [1_000_000_000, 3_600_000]
-  const chat = (over: Partial<Thread>) => ({ state: { _tag: 'Idle' }, queue: [], archived: false, ...over }) as Thread
+  const chat = (over: Partial<Thread>) =>
+    ({ state: { _tag: 'Idle' }, queue: [], timer: null, archived: false, ...over }) as Thread
   const queued = (at?: number) => [{ id: QueuedId.make('q'), text: 'x', images: [], ...(at !== undefined && { at }) }]
   const followUp = (at: number) => ({ threadId: ThreadId.make('t'), text: 'x', at })
   const isExpected = (...threads: ReadonlyArray<Thread>) => Announcements.isExpected(threads, [], now)
@@ -1150,8 +1151,10 @@ it('expects a chat to go on when it is due within 12 hours, and for a moment aft
     assert.strictEqual(isExpected(chat({ queue: queued(at) })), is)
     assert.strictEqual(Announcements.isExpected([], [followUp(at)], now), is)
     assert.strictEqual(isExpected(chat({ state: { _tag: 'Running', retry: { _tag: 'Limit', resetsAt: at } } })), is)
+    assert.strictEqual(isExpected(chat({ timer: { at } })), is)
   }
-  assert.isFalse(isExpected(chat({ queue: queued(now + hour), archived: true })))
+  assert.isFalse(isExpected(chat({ queue: queued(now + hour), timer: { at: now + hour }, archived: true })))
+  assert.isFalse(isExpected(chat({ timer: { at: null } })), 'nobody knows when')
 })
 
 it.effect('says that the Mac should stay awake once a follow-up is near, and no longer when it is gone', () =>
