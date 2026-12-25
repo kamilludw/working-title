@@ -9,6 +9,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -645,6 +646,10 @@ describe('worktrees', () => {
         assert.strictEqual(yield* filesOf(hidden), 0)
         write(hidden, { 'b.txt': 'mine\n', 'c d.txt': 'mine\n' })
         assert.strictEqual(yield* filesOf(hidden), 2)
+        // Written again as it was.
+        write(hidden, { 'b.txt': 'b\n' })
+        utimesSync(join(hidden, 'b.txt'), 1, 1)
+        assert.strictEqual(yield* filesOf(hidden), 1)
 
         const sparse = yield* add('sparse')
         git(sparse, 'sparse-checkout', 'set', 'app')

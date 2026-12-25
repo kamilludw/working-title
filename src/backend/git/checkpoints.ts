@@ -235,8 +235,12 @@ const listOverlooked = (root: string, marked = OVERLOOKED) =>
   )
 const overlooks = (root: string) => Effect.map(listOverlooked(root), ({ length }) => length > 0)
 
-/** Which files have changes that git is told not to look at. */
-export const changedUnseen = Effect.fnUntraced(function* (root: string, marked = OVERLOOKED) {
+/** Which files have changes that git is told not to look at. By `stat` also those that were written again as they were. */
+export const changedUnseen = Effect.fnUntraced(function* (
+  root: string,
+  marked = OVERLOOKED,
+  by: 'content' | 'stat' = 'content',
+) {
   const overlooked = yield* listOverlooked(root, marked)
   // Those outside of a sparse checkout aren't there.
   const isThere = yield* Effect.promise(() => Promise.all(overlooked.map((path) => look(join(root, path)))))
@@ -246,6 +250,8 @@ export const changedUnseen = Effect.fnUntraced(function* (root: string, marked =
   const input = there.map((path) => `${path}\0`).join('')
   for (const flag of ['--no-skip-worktree', '--no-assume-unchanged'])
     yield* git([...QUIET, 'update-index', flag, '-z', '--stdin'], { cwd: root, env, input })
+  // It fails when any did change.
+  if (by === 'content') yield* tryGit([...QUIET, 'update-index', '-q', '--refresh'], { cwd: root, env })
   const changed = new Set(paths(yield* git([...QUIET, 'diff-files', '--name-only', '-z'], { cwd: root, env })))
   return there.filter((path) => changed.has(path))
 }, Effect.scoped)

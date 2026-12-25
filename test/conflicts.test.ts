@@ -7,6 +7,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -345,6 +346,25 @@ describe('updating a branch', () => {
       git('update-index', '--skip-worktree', 'gone.txt')
       yield* run({ _tag: 'Abort' })
       assert.strictEqual(text('gone.txt'), 'mine\n')
+    }))
+
+  test('takes no file for changed that was only written again as it was', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, refusal, root, run, text, theirs, write } = repo
+      commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+      theirs({ 'gone.txt': 'theirs\n' })
+      git('update-index', '--assume-unchanged', 'gone.txt', 'other.txt')
+      utimesSync(join(root, 'gone.txt'), 1, 1)
+      write('a.txt', 'more\n')
+      yield* run({ _tag: 'Stash', name: '' })
+      assert.strictEqual(text('a.txt'), 'one\nmine\nthree\n')
+
+      // A merge over one of those still fails in git, which then takes back the changes in all the others.
+      utimesSync(join(root, 'gone.txt'), 1, 1)
+      write('other.txt', 'mine\n')
+      const merge = { _tag: 'Update', base: 'origin/main', how: 'merge' } as const
+      assert.include(yield* refusal(merge), 'gone.txt')
+      assert.strictEqual(text('other.txt'), 'mine\n')
     }))
 
   test('is solved with one side outside of a sparse checkout too', (repo) =>

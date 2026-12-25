@@ -118,8 +118,8 @@ export const refuseLossOfMerge = Effect.fnUntraced(function* (root: string, thei
   if (code > 1) return
   const [tree = ''] = stdout.split('\0')
   yield* refuseLoss(root, tree)
-  // Git refuses these as well, but puts all files back as they were in the last commit.
-  const unseen = yield* changedUnseen(root)
+  // Git refuses these as well, by their `stat`, but puts all files back as they were in the last commit.
+  const unseen = yield* changedUnseen(root, undefined, 'stat')
   if (unseen.length === 0) return
   const names = ['diff-tree', '-r', '--name-only', '--no-renames', '-z', yield* treeHere(root), tree]
   const changing = new Set((yield* git(names, { cwd: root })).split('\0'))
