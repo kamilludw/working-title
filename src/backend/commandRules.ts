@@ -108,7 +108,12 @@ const GRAVE =
 const GRAVE_PART = /^(deploy|publish|unpublish|release|push|drop|destroy|delete|prune|reset|yank)$/i
 /** What other tools call it when they install, or run whatever follows. */
 const GRAVE_COMMAND =
-  /^(pnpm (up|un|it|install-test)|yarn (up|global|workspaces (foreach|focus))|bun a|go get|uv (pip )?sync|poetry sync|composer (require|global)|mix do|(uv|dotnet) tool run)( |$)/
+  /^(pnpm (up|un|it|install-test)|yarn (up|global|workspaces (foreach|focus))|bun a|go get|uv (pip )?sync|poetry sync|mix (do|\w+\.(get|update|install))|(uv|dotnet) tool run)( |$)/
+/** What Composer calls it. It takes any start of these too. */
+const COMPOSER =
+  'require update upgrade install reinstall remove uninstall global config create-project self-update selfupdate'.split(
+    ' ',
+  )
 /** Options with the name of a test or a package after them, not of a task. */
 const NAMED = /^(\S+ --(tests|filter|projects)|turbo -F|nx -p|mvnw? -pl)$/
 /** With these nx takes tasks anywhere. After a task of its own it takes a project. */
@@ -283,6 +288,7 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   if (tool === 'gh') return GH.has(third) ? rule(tool, second, third) : null
   if (tool === 'docker' && [second, third].some((word) => word === 'run' || word === 'exec')) return null
   if (tool === 'npm' && (!NPM.has(second) || (second === 'audit' && args.includes('fix')))) return null
+  if (tool === 'composer' && COMPOSER.some((name) => name.startsWith(second))) return null
   if (tool === 'pnpm' && second === 'audit' && args.includes('--fix')) return null
   if (GRAVE_COMMAND.test([tool, ...args].join(' ')) || startsGrave([tool, ...args])) return null
   if (tool === 'yarn' && /^workspaces?$/.test(second)) {

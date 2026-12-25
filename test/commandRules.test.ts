@@ -269,6 +269,13 @@ describe('missingRules', () => {
       'uv pip sync x',
       'poetry sync',
       'composer require x/y',
+      'composer req x/y',
+      'composer r x/y',
+      'composer u',
+      'composer glob require x/y',
+      'mix deps.get',
+      'mix deps.update --all',
+      'mix archive.install hex x',
     ])
       expect(missing(line), line).toBeNull()
   })
@@ -304,6 +311,10 @@ describe('missingRules', () => {
       ['npm run test:ci', 'npm run test:ci'],
       ['npm run build:clean', 'npm run build:clean'],
       ['npm audit', 'npm audit'],
+      ['composer test', 'composer test'],
+      ['composer run lint', 'composer run lint'],
+      ['composer show', 'composer show'],
+      ['mix deps.tree', 'mix deps.tree'],
       ['gradle :api:test', 'gradle :api:test'],
       ['./gradlew assembleRelease testReleaseUnitTest', './gradlew'],
       ['./gradlew :app:bundleFreeRelease lintVitalRelease', './gradlew'],
