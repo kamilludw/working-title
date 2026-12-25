@@ -414,10 +414,15 @@ const setup = Effect.gen(function* () {
       )
     const state = Effect.map(Stream.runHead(care.WatchCare()), (first): Care => Option.getOrThrow(first))
     const lastly = (id: ThreadId, text: string) => until(story(id), (all) => all.at(-1)?.includes(text) === true)
+    /** Once whatever follows a turn is over, so that what isn't there won't come. Never ends while a check hangs. */
+    const settled = Effect.andThen(
+      Effect.promise(() => setTimeout(500)),
+      until(Effect.map(Stream.runHead(threads.isUnderway), Option.getOrThrow), (is) => !is),
+    )
     /** What macOS was asked to show. */
     const told = () => said.flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
     return {
-      ...{ threads, care, ports, projectId, itemsOf, story, until, state, lastly, told },
+      ...{ threads, care, ports, projectId, itemsOf, story, until, state, lastly, settled, told },
       newThread: Effect.map(threads.createThread(projectId), ({ id }) => id),
       idle: (id: ThreadId) => until(threads.findThread(id), (thread) => thread.state._tag === 'Idle'),
       quit: Scope.close(scope, Exit.void),
@@ -480,7 +485,7 @@ describe('checks after a turn', () => {
     () =>
       Effect.gen(function* () {
         const { folder, launch } = yield* setup
-        const { care, idle, lastly, newThread, projectId, quit, story, threads, until } = yield* launch
+        const { care, idle, lastly, newThread, projectId, quit, settled, story, threads, until } = yield* launch
         const go = join(folder, '..', 'go')
         const unread = (id: ThreadId) => Effect.map(threads.findThread(id), (thread) => thread.unread)
         yield* care.SetCheckCommand({ projectId, command: `${waitFor(go)}; exit 1` })
@@ -502,7 +507,7 @@ describe('checks after a turn', () => {
         yield* threads.look([id], true)
         yield* threads.sendTurn(id, 'write b.txt')
         yield* until(story(id), (all) => all.filter((what) => what === 'check failed').length === 2)
-        yield* Effect.promise(() => setTimeout(200))
+        yield* settled
         assert.isNull(yield* unread(id))
 
         // Queued messages wait for the user, so the agent doesn't get it.
@@ -710,7 +715,7 @@ describe('checks after a turn', () => {
     () =>
       Effect.gen(function* () {
         const { folder, launch } = yield* setup
-        const { care, itemsOf, lastly, newThread, projectId, quit, threads, told, until } = yield* launch
+        const { care, itemsOf, lastly, newThread, projectId, quit, settled, threads, told, until } = yield* launch
         yield* care.SetCheckCommand({ projectId, command: waitFor(join(folder, '..', 'go')) })
         const id = yield* newThread
         yield* care.SetFixing({ threadId: id, on: true })
@@ -721,7 +726,7 @@ describe('checks after a turn', () => {
         yield* threads.restoreFiles(id, message.id)
         yield* until(threads.findThread(id), ({ state }) => state._tag === 'Idle' && !state.checking)
         yield* until(Effect.sync(told), (all) => all.length > 0)
-        yield* Effect.promise(() => setTimeout(500))
+        yield* settled
         assert.lengthOf(told(), 1)
         assert.isNumber((yield* threads.findThread(id)).unread)
         yield* quit
@@ -848,8 +853,8 @@ describe('checks after a turn', () => {
     'run again after a turn that the agent began itself, but only if it did something',
     () =>
       Effect.gen(function* () {
-        const { care, itemsOf, lastly, newThread, projectId, quit, story, threads, until } = yield* (yield* setup)
-          .launch
+        const { care, itemsOf, lastly, newThread, projectId, quit, settled, story, threads, until } =
+          yield* (yield* setup).launch
         const id = yield* newThread
         yield* care.SetCheckCommand({ projectId, command: 'sleep 3; ls' })
         yield* threads.sendTurn(id, 'wake a.txt b.txt')
@@ -862,7 +867,7 @@ describe('checks after a turn', () => {
         yield* lastly(other, 'check completed')
         yield* threads.stopTask(other, 'build')
         yield* until(itemsOf(other), (all) => JSON.stringify(all).includes('Woke up.'))
-        yield* Effect.promise(() => setTimeout(500))
+        yield* settled
         assert.deepStrictEqual(yield* story(other), ['user', 'check completed'])
         const limited = yield* newThread
         yield* threads.sendTurn(limited, 'wake e.txt limit')
@@ -871,7 +876,7 @@ describe('checks after a turn', () => {
         yield* lastly(limited, 'session limit')
         yield* threads.sendTurn(limited, 'hello')
         yield* until(threads.findThread(limited), ({ state }) => state._tag === 'Idle')
-        yield* Effect.promise(() => setTimeout(1_000))
+        yield* settled
         const limit = 'You’ve hit your session limit.'
         assert.deepStrictEqual(yield* story(limited), ['user', 'check completed', limit, 'user'])
         yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
@@ -881,7 +886,7 @@ describe('checks after a turn', () => {
         yield* care.StopCheck({ threadId: third })
         yield* threads.stopTask(third, 'build')
         yield* until(itemsOf(third), (all) => JSON.stringify(all).includes('Woke up.'))
-        yield* Effect.promise(() => setTimeout(500))
+        yield* settled
         assert.deepStrictEqual(yield* story(third), ['user', 'check interrupted'])
         yield* quit
       }),
@@ -892,7 +897,7 @@ describe('checks after a turn', () => {
     'stop when asked, and when the user goes on',
     () =>
       Effect.gen(function* () {
-        const { care, idle, lastly, newThread, projectId, quit, story, threads } = yield* (yield* setup).launch
+        const { care, idle, lastly, newThread, projectId, quit, settled, story, threads } = yield* (yield* setup).launch
         const id = yield* newThread
         yield* care.SetFixing({ threadId: id, on: true })
         yield* care.SetCheckCommand({ projectId, command: 'echo begun; sleep 60' })
@@ -910,7 +915,7 @@ describe('checks after a turn', () => {
         // The user doesn't want this one.
         yield* threads.sendTurn(id, 'hello again')
         yield* idle(id)
-        yield* Effect.promise(() => setTimeout(300))
+        yield* settled
         assert.deepStrictEqual(yield* story(id), [...before, 'check interrupted', 'user'])
         yield* quit
       }),
@@ -952,7 +957,7 @@ describe('checks after a turn', () => {
         const next = yield* launch
         assert.deepStrictEqual(yield* next.lastly(owed, 'check failed'), ['user', 'check interrupted', 'check failed'])
         yield* next.until(next.threads.findThread(owed), ({ unread }) => unread !== null)
-        yield* Effect.promise(() => setTimeout(500))
+        yield* next.settled
         assert.deepStrictEqual(yield* next.story(stopped), ['user', 'check interrupted'])
         const quit = 'The app was quit while the agent was working.'
         assert.deepStrictEqual(yield* next.story(wentOn), ['user', 'check interrupted', 'user', quit])
@@ -967,7 +972,7 @@ describe('checks after a turn', () => {
         yield* next.quit
         // It has run.
         const last = yield* launch
-        yield* Effect.promise(() => setTimeout(500))
+        yield* last.settled
         assert.lengthOf(yield* last.story(owed), 3)
         yield* last.quit
       }),
@@ -995,7 +1000,7 @@ describe('checks after a turn', () => {
         change('stopped')
         yield* threads.interrupt(stopped)
         yield* first.idle(stopped)
-        yield* Effect.promise(() => setTimeout(300))
+        yield* first.settled
         // Not at once: only the user says that it goes on.
         assert.deepStrictEqual(yield* first.story(stopped), ['user'])
         yield* threads.sendTurn(stopped, 'hello')
@@ -1016,7 +1021,7 @@ describe('checks after a turn', () => {
         yield* threads.sendTurn(unchanged, 'hello')
         yield* first.idle(unchanged)
         const isUnchecked = Effect.fnUntraced(function* (id: ThreadId) {
-          yield* Effect.promise(() => setTimeout(500))
+          yield* first.settled
           assert.isFalse((yield* first.story(id)).some((what) => what.startsWith('check')))
         })
         yield* isUnchecked(unchanged)
@@ -1084,7 +1089,7 @@ describe('checks after a turn', () => {
           writeFileSync(join(folder, `${id}.txt`), 'mine')
           yield* app.threads.sendTurn(id, 'hello')
           yield* app.idle(id)
-          yield* Effect.promise(() => setTimeout(1_000))
+          yield* app.settled
           return yield* app.story(id)
         })
         const stopped = yield* waiting
@@ -1125,11 +1130,11 @@ describe('checks after a turn', () => {
 
         const next = yield* launch
         yield* next.care.SetCheckCommand({ projectId: next.projectId, command: 'true' })
-        yield* Effect.promise(() => setTimeout(500))
+        yield* next.settled
         assert.deepStrictEqual(yield* next.story(checked), ['user', 'check interrupted'])
         yield* next.threads.sendTurn(owing, 'hello')
         yield* next.idle(owing)
-        yield* Effect.promise(() => setTimeout(500))
+        yield* next.settled
         assert.notInclude(yield* next.story(owing), 'check completed')
         yield* next.quit
       }),
@@ -1141,7 +1146,7 @@ describe('checks after a turn', () => {
     () =>
       Effect.gen(function* () {
         const { folder, launch } = yield* setup
-        const { care, lastly, newThread, projectId, quit, story, threads, until } = yield* launch
+        const { care, lastly, newThread, projectId, quit, settled, story, threads, until } = yield* launch
         const go = join(folder, '..', 'go')
         yield* care.SetCheckCommand({ projectId, command: waitFor(go) })
         const during = yield* newThread
@@ -1157,7 +1162,7 @@ describe('checks after a turn', () => {
         yield* threads.archive(working, 'leaving')
         yield* threads.archive(working, false)
         writeFileSync(go, '')
-        yield* Effect.promise(() => setTimeout(500))
+        yield* settled
         for (const id of [during, working]) {
           assert.notInclude(yield* story(id), 'check completed')
           yield* threads.sendTurn(id, 'hello')
@@ -1172,7 +1177,7 @@ describe('checks after a turn', () => {
         yield* threads.archive(during, false)
         yield* threads.sendTurn(during, 'hello')
         yield* until(threads.findThread(during), ({ state }) => state._tag === 'Idle')
-        yield* Effect.promise(() => setTimeout(500))
+        yield* settled
         assert.strictEqual((yield* story(during)).at(-1), 'user')
         // One that is gone for good takes along what it owes.
         const gone = yield* newThread
@@ -1208,7 +1213,7 @@ describe('checks after a turn', () => {
         assert.deepStrictEqual(yield* next.lastly(id, told), ['user', 'check interrupted', told])
         yield* next.quit
         const last = yield* launch
-        yield* Effect.promise(() => setTimeout(500))
+        yield* last.settled
         assert.lengthOf(yield* last.story(id), 3)
         yield* last.quit
       }),
