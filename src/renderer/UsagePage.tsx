@@ -12,7 +12,8 @@ import { dailyUsageAtom, workspaceAtom } from './backend.ts'
 const PROVIDERS: ReadonlyArray<Provider> = ['codex', 'claude', 'local']
 const COLOURS: Record<Provider, string> = { codex: 'bg-codex', claude: 'bg-claude', local: 'bg-local' }
 
-const dayName = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
+/** A formatter that is kept would keep its time zone too. */
+const dayName = (day: Date) => day.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
 const Swatch = ({ provider }: { readonly provider: Provider }) => (
   <span aria-hidden className={`inline-block size-2 shrink-0 rounded-sm ${COLOURS[provider]}`} />
@@ -44,7 +45,7 @@ const Bar = (props: {
         className={`pointer-events-none absolute top-0 z-10 rounded-lg border border-line bg-panel px-2 py-1 text-xs whitespace-nowrap tabular-nums opacity-0 shadow-lg group-hover:opacity-100 ${props.side === 'left' ? 'right-full mr-1' : 'left-full ml-1'}`}
       >
         <p className="font-semibold">
-          {dayName.format(props.day)}: {tokens(total)}
+          {dayName(props.day)}: {tokens(total)}
         </p>
         {parts.map(({ provider, used }) => (
           <p key={provider} className="flex items-center gap-1.5">
@@ -78,7 +79,7 @@ const Chart = ({ days, uses }: { readonly days: ReadonlyArray<Date>; readonly us
       </div>
       <div aria-hidden className="flex justify-between pt-1">
         {[days[0], days[Math.floor(days.length / 2)]].map(
-          (day) => day && <span key={day.getTime()}>{dayName.format(day)}</span>,
+          (day) => day && <span key={day.getTime()}>{dayName(day)}</span>,
         )}
         <span>Today</span>
       </div>

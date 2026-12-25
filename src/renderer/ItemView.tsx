@@ -87,9 +87,11 @@ const Pictures = (props: { readonly threadId: ThreadId; readonly ids: ReadonlyAr
   </div>
 )
 
-const today = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
-const earlier = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-const timeOf = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? today : earlier).format(at)
+/** A formatter that is kept would keep its time zone too. */
+const timeOf = (at: number) => {
+  const isToday = new Date(at).toDateString() === new Date().toDateString()
+  return new Date(at).toLocaleString(undefined, { ...(!isToday && { dateStyle: 'medium' }), timeStyle: 'short' })
+}
 
 /** Something that was said, with when that was while the pointer is on it. `reply` can be copied, and passed on to another chat. */
 const Said = (props: {

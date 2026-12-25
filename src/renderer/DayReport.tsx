@@ -22,8 +22,8 @@ const spanIn = (key: string): Span => {
 const workAtom = Atom.family((key: string) => Backend.query('ReadWork', spanIn(key)))
 const workedOnAtom = Atom.family((key: string) => Backend.query('ReadWorkedOn', spanIn(key)))
 
-const dates = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'long' })
-const weekdays = new Intl.DateTimeFormat('en-GB', { weekday: 'long' })
+/** A formatter that is kept would keep its time zone too. */
+const dateOf = (day: Date) => day.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long' })
 const NO_WORK: ReadonlyArray<ProjectWork> = []
 const NOTHING_FOUND: ReadonlyArray<WorkedOn> = []
 
@@ -112,8 +112,8 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
     return [{ id, name, used: own?.tokens ?? null, tickets: byTicket(own ?? { commits: [], chats: [] }, pullRequests) }]
   })
   const isToday = day.getTime() === today.getTime()
-  const name = isToday ? 'Today' : day.getTime() === addDays(today, -1).getTime() ? 'Yesterday' : dates.format(day)
-  const title = longer ? `${dates.format(before)} – ${dates.format(day)}` : dates.format(day)
+  const name = isToday ? 'Today' : day.getTime() === addDays(today, -1).getTime() ? 'Yesterday' : dateOf(day)
+  const title = longer ? `${dateOf(before)} – ${dateOf(day)}` : dateOf(day)
   const markdown = toStandUp(
     title,
     projects
@@ -152,7 +152,7 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
             className="mr-1 rounded px-2 py-0.5 text-xs text-muted hover:text-text aria-pressed:bg-line aria-pressed:text-text"
             onClick={() => setLonger(!longer)}
           >
-            Since {weekdays.format(before)}
+            Since {before.toLocaleDateString('en-GB', { weekday: 'long' })}
           </button>
           <IconButton icon="arrowLeft" label="The day before" onClick={() => go(-1)} />
           <span className="min-w-24 text-center text-xs" title={title} aria-live="polite">

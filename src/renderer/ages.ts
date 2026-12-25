@@ -13,5 +13,5 @@ export const age = (at: number, now = Date.now()) => {
   const [size, unit] = STEPS.find(([size]) => minutes >= size) ?? []
   return size === undefined ? 'now' : `${Math.floor(minutes / size)} ${unit}`
 }
-const dates = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
-export const dateOf = (at: number) => dates.format(at)
+/** A formatter that is kept would keep its time zone too. */
+export const dateOf = (at: number) => new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
