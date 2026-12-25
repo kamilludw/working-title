@@ -4,12 +4,6 @@ import { Clock, Effect, Schedule } from 'effect'
 const GAP = 45_000
 const AWAKE = 60_000
 
-/**
- * Later than 12 hours its moment has passed, and an agent that starts by itself would be a surprise. The two minutes
- * are for the wait after a sleep, which mustn't be what makes it late.
- */
-export const LATE = 12 * 3_600_000 + 2 * 60_000
-
 const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 /** What the chat says then, with the message that the agent didn't get. */
 export const missedText = (what: string, at: number, message: string) =>

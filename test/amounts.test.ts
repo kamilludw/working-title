@@ -18,4 +18,11 @@ describe('a time', () => {
     expect(shown(30 * day)).toMatch(/24/)
     expect(shown(-15 * day)).toMatch(/10/)
   })
+  it('has the weekday once it was on another day, but not when it comes tonight', () => {
+    const [hour, midnight] = [3_600_000, new Date(2026, 11, 25).getTime()]
+    expect(momentOf(midnight + 3 * hour)).toMatch(/^03:00/)
+    expect(momentOf(midnight - hour / 6)).toMatch(/^Thu\D+11:50/)
+    vi.setSystemTime(midnight - hour)
+    expect(momentOf(midnight + 2 * hour)).toMatch(/^02:00/)
+  })
 })

@@ -38,6 +38,12 @@ export const limitNear = (
   return near.toSorted((a, b) => b.percent - a.percent)[0] ?? null
 }
 
+/**
+ * Later than 12 hours its moment has passed, and an agent that starts by itself would be a surprise. The two minutes
+ * are for the wait after a sleep, which mustn't be what makes it late.
+ */
+export const LATE = 12 * 3_600_000 + 2 * 60_000
+
 /** Whether a message waits for the end of a limit. Long after that it only goes when the user sends it. */
 export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at }) => at !== undefined)
 

@@ -288,7 +288,8 @@ test('go on from the overview when the app was closed at the end of a limit', as
   await card(hearthside.page)
     .getByRole('button', { name: /^Continue at/ })
     .click()
-  await expect(queue(hearthside.page)).toBeVisible()
+  await expect(queue(hearthside.page).getByTitle('Goes by itself if the app runs then')).toBeVisible()
+  await expect(queue(hearthside.page)).not.toContainText('Missed')
   await hearthside.app.close()
   const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
   const longAgo = Date.now() - 13 * 3_600_000
@@ -299,7 +300,8 @@ test('go on from the overview when the app was closed at the end of a limit', as
   db.close()
   await hearthside.launch()
   const { page } = hearthside
-  await expect(queue(page)).toBeVisible()
+  await expect(queue(page).getByTitle('More than 12 hours late, so it waits for you')).toHaveText(/^Missed .*\d/)
+  await expect(queue(page).getByTitle('Goes by itself if the app runs then')).toHaveCount(0)
   // The queue has a button of its own.
   await expect(card(page).getByRole('button', { name: 'Continue', exact: true })).toBeHidden()
   await page.keyboard.press('Meta+Shift+d')

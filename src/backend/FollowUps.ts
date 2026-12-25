@@ -14,8 +14,9 @@ import {
 import { SqlClient } from 'effect/sql'
 import { ItemId, isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp, SET_BY_AGENT } from '../shared/followUp.ts'
+import { LATE } from '../shared/limits.ts'
 import { Rejected } from '../shared/rejected.ts'
-import { LATE, makeSteady, missedText } from './steady.ts'
+import { makeSteady, missedText } from './steady.ts'
 import { Threads } from './Threads.ts'
 
 /** `byAgent`: the text is an agent's, which the user agreed to. `upTo`: as in `Message`. */

@@ -1,8 +1,8 @@
 import { Clock, Effect, Layer, Option, Schedule as Repeat, Stream } from 'effect'
 import { isActive, type QueuedId } from '../shared/domain.ts'
-import { mayGoOnAlone } from '../shared/limits.ts'
+import { LATE, mayGoOnAlone } from '../shared/limits.ts'
 import { Preferences } from './Preferences.ts'
-import { LATE, makeSteady } from './steady.ts'
+import { makeSteady } from './steady.ts'
 import { Threads } from './Threads.ts'
 
 /**
