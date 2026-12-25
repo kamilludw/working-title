@@ -46,7 +46,7 @@ import { catalogOf, type Runtime } from './localModels.ts'
 import { effortOf, listModels, turnSettings } from './models.ts'
 import { makeRunning } from './running.ts'
 import { readStatus, requireSignIn } from './signIn.ts'
-import { listSkills, messageInput } from './skills.ts'
+import { listSkills, messageInput, refusedSkills } from './skills.ts'
 import { makeSubagents } from './subagents.ts'
 import {
   type Ask,
@@ -768,7 +768,15 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
         const all = { ...mcp, config: { ...projects.config, ...mcp.config } }
         const params = threadParams(cwd, context, all, permission, grants, runtime, isStrange)
         const intro = introFor(context.memoryDir, permission, grants, tools)
-        return yield* openSession(server, params, resume, [...mcp.notices, ...projects.notices, ...notices], intro)
+        const said = [...mcp.notices, ...projects.notices, ...notices]
+        const session = yield* openSession(server, params, resume, said, intro)
+        // One that goes on said so when it was new.
+        if (resume !== null) return session
+        const refused = Effect.orElseSucceed(refusedSkills(server, cwd), () => [])
+        const told = Stream.fromIterableEffect(refused).pipe(
+          Stream.map((text): ProviderEvent => ({ _tag: 'Notice', text })),
+        )
+        return { ...session, events: Stream.merge(session.events, told, { haltStrategy: 'left' }) }
       },
       orNotRead(login, shellAnswer),
       (session, { home }) => orSignIn(home)(session),

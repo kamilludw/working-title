@@ -30,7 +30,7 @@ import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
 import { afterStartingOver, asFilesAtFirst, Memory, type Seen } from '../src/backend/Memory.ts'
 import { readProjectContext } from '../src/backend/projectContext.ts'
 import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
-import { ItemId } from '../src/shared/domain.ts'
+import { ItemId, UNSET } from '../src/shared/domain.ts'
 import { ConversationId } from '../src/shared/rpc/bringIn.ts'
 import { soon } from './soon.ts'
 
@@ -889,6 +889,41 @@ else require('node:readline').createInterface({ input: process.stdin }).on('line
           { _tag: 'Notice', text: 'MCP server "port" from ~/.agents/mcp.json skipped: its entry is not valid.' },
         ])
       }
+    }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
+  it.live('says in a new chat with Codex, and not in one that goes on, which skill it can’t read', () =>
+    Effect.gen(function* () {
+      const skill = join(homedir(), '.agents/skills/star')
+      mkdirSync(skill, { recursive: true })
+      writeFileSync(join(skill, 'SKILL.md'), '---\ndescription: x\nallowed-tools: *\n---\n')
+      script(
+        'codex',
+        `[ "$1" = --version ] && { echo 99.0.0; exit; }
+while read line; do echo "$line" >> "$0.log"; id=$(echo "$line" | sed 's/.*"id":\\([0-9]*\\).*/\\1/'); case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *account/read*) echo '{"id":'$id',"result":{"account":null,"requiresOpenaiAuth":false}}';;
+  *skills/list*) echo '{"id":'$id',"result":{"data":[{"skills":[],"errors":[{"path":"${skill}/SKILL.md","message":"bad"}]}]}}';;
+  *thread/goal/get*) echo '{"id":'$id',"error":{"message":"unknown"}}';;
+  *turn/start*) echo '{"id":'$id',"result":{}}';;
+  *thread/start*|*thread/resume*) echo '{"id":'$id',"result":{"thread":{"id":"t"},"model":"m"}}';;
+esac; done`,
+      )
+      const codex = yield* CodexDriver.make(null)
+      const config = {
+        ...{ cwd: dir, home: null, isStrange: false, title: 'x' },
+        ...{ permission: 'ask' as const, grants: [], tools: null },
+      }
+      const { events } = yield* codex.start({ ...config, resume: null })
+      assert.deepStrictEqual(yield* events.pipe(Stream.take(1), Stream.runCollect), [
+        { _tag: 'Notice', text: 'Codex can’t use the skill star. It says of its header: bad.' },
+      ])
+      rmSync(join(dir, 'codex.log'))
+      const again = yield* codex.start({ ...config, resume: 't' })
+      const heard = yield* Effect.forkScoped(Stream.runCollect(again.events))
+      yield* again.sendTurn('hello', UNSET, [])
+      assert.isFalse(logOf('codex').some((line) => line.includes('skills/list')))
+      yield* Fiber.interrupt(heard)
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 

@@ -1,16 +1,27 @@
+import { realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { Effect, Schema } from 'effect'
+import { findClaudeSkills, findSkills } from '../claude/skills.ts'
+import { agentsDir, whyCodexLacks } from '../context/sharedDocs.ts'
 import type { AppServer } from './AppServer.ts'
-import { eachOf } from './each.ts'
+import { each, eachOf } from './each.ts'
 
-const SkillList = Schema.Struct({ data: Schema.Array(Schema.Struct({ skills: Schema.Array(Schema.Unknown) })) })
+const SkillList = Schema.Struct({
+  data: Schema.Array(
+    Schema.Struct({ skills: Schema.Array(Schema.Unknown), errors: Schema.optionalKey(Schema.Unknown) }),
+  ),
+})
 const CodexSkill = Schema.Struct({
   name: Schema.String,
   description: Schema.optionalKey(Schema.NullOr(Schema.String)),
   path: Schema.String,
   enabled: Schema.Boolean,
 })
+/** Of a `SKILL.md` that Codex leaves out. */
+const SkillError = Schema.Struct({ path: Schema.String, message: Schema.String })
 
-export const listSkills = Effect.fnUntraced(function* (server: AppServer, cwd: string) {
+const readSkills = Effect.fnUntraced(function* (server: AppServer, cwd: string) {
   // Reloaded, because the user may just have installed one.
   const { data } = yield* server.request('skills/list', { cwds: [cwd], forceReload: true }, SkillList)
   const skills = yield* eachOf(
@@ -18,9 +29,46 @@ export const listSkills = Effect.fnUntraced(function* (server: AppServer, cwd: s
     CodexSkill,
     data.flatMap(({ skills }) => skills),
   )
-  return skills
-    .filter(({ enabled }) => enabled)
-    .map(({ description, ...skill }) => ({ ...skill, description: description ?? '' }))
+  return {
+    skills: skills
+      .filter(({ enabled }) => enabled)
+      .map(({ description, ...skill }) => ({ ...skill, description: description ?? '' })),
+    errors: data.flatMap(({ errors }) => (Array.isArray(errors) ? each(SkillError, errors) : [])),
+  }
+})
+export const listSkills = (server: AppServer, cwd: string) =>
+  Effect.map(readSkills(server, cwd), ({ skills }) => skills)
+
+/** Which of these skills Codex can't read, in words. It names each by its real path. */
+const refusalsOf = async (
+  errors: ReadonlyArray<typeof SkillError.Type>,
+  skills: ReadonlyArray<{ readonly name: string; readonly folder: string }>,
+) => {
+  const real = (path: string) => realpath(path).catch(() => path)
+  const reasons = new Map(await Promise.all(errors.map(async (it) => [await real(it.path), it.message] as const)))
+  const found = await Promise.all(
+    skills.map(async ({ folder, name }) => {
+      const reason = reasons.get(await real(join(folder, name, 'SKILL.md')))
+      // The rest is about how the parser got there. Its lines count from the one after the first `---`.
+      const text = `Codex can’t use the skill ${name}. It says of its header: ${reason?.split(', ')[0]}.`
+      return reason === undefined ? [] : [{ folder, name, text }]
+    }),
+  )
+  return found.flat()
+}
+
+/** What a new chat says of the shared skills and the project's that Codex can't read, unless Settings knows the reason. */
+export const refusedSkills = Effect.fnUntraced(function* (server: AppServer, cwd: string) {
+  const { errors } = yield* readSkills(server, cwd)
+  if (errors.length === 0) return []
+  return yield* Effect.promise(async () => {
+    const skills = [...(await findSkills(cwd, homedir())), ...(await findClaudeSkills(cwd, homedir(), false))]
+    const told = (await refusalsOf(errors, skills)).map(async ({ folder, name, text }) => {
+      const isShown = folder === join(agentsDir(), 'skills') && (await whyCodexLacks(join(folder, name)))
+      return isShown ? [] : [text]
+    })
+    return (await Promise.all(told)).flat()
+  })
 })
 
 const AND = new Intl.ListFormat('en-GB')
@@ -43,13 +91,13 @@ export const messageInput = Effect.fnUntraced(function* (
   const text = (text: string) => ({ type: 'text', text, text_elements: [] })
   const name = /^\/(\S+)/.exec(message)?.[1]
   if (name === undefined && message.search(MENTION) === -1) return [text(message)]
-  const skills = yield* Effect.catchTag(listSkills(server, cwd), 'ProviderError', () =>
+  const { errors, skills } = yield* Effect.catchTag(readSkills(server, cwd), 'ProviderError', () =>
     // One with a slash is a path.
     Effect.as(
       name === undefined || name.includes('/')
         ? Effect.void
         : tell(`The skills could not be read, so /${name} was sent as plain text.`),
-      [],
+      { errors: [], skills: [] },
     ),
   )
   const also = mentionedIn(message, skills).filter((it) => it !== name)
@@ -60,5 +108,14 @@ export const messageInput = Effect.fnUntraced(function* (
     )
   }
   const skill = skills.find((skill) => skill.name === name)
+  if (!skill && errors.length > 0) {
+    const all = yield* Effect.promise(async () => [
+      ...(await findSkills(cwd, homedir())),
+      ...(await findClaudeSkills(cwd, homedir(), true)),
+    ])
+    const named = all.filter((it) => it.name === name)
+    const [refused] = yield* Effect.promise(() => refusalsOf(errors, named))
+    if (refused) yield* tell(`${refused.text} So /${name} was sent as plain text.`)
+  }
   return skill ? [{ type: 'skill', name, path: skill.path }, text(`$${message.slice(1)}`)] : [text(message)]
 })

@@ -1,4 +1,13 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
@@ -9,7 +18,7 @@ import { openSession, writeDraft } from '../src/backend/codex/CodexDriver.ts'
 import { threadParams } from '../src/backend/codex/config.ts'
 import { listModels } from '../src/backend/codex/models.ts'
 import { readStatus } from '../src/backend/codex/signIn.ts'
-import { listSkills } from '../src/backend/codex/skills.ts'
+import { listSkills, refusedSkills } from '../src/backend/codex/skills.ts'
 import { itemId, translateNotification, translateRequest } from '../src/backend/codex/translate.ts'
 import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
@@ -1168,6 +1177,58 @@ describe('Codex edge cases', () => {
         ],
       )
       assert.strictEqual(requests('skills/list').length, 2)
+      yield* crash
+    }),
+  )
+
+  it.effect('says why Codex can’t use a skill, of those that are shared or the project’s', () =>
+    Effect.gen(function* () {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'skills-')))
+      const before = process.env.HOME
+      process.env.HOME = join(dir, 'home')
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          process.env.HOME = before
+          rmSync(dir, { recursive: true })
+        }),
+      )
+      const skill = (folder: string, description = 'Does it') => {
+        mkdirSync(join(dir, folder), { recursive: true })
+        writeFileSync(join(dir, folder, 'SKILL.md'), `---\ndescription: ${description}\nallowed-tools: *\n---\n`)
+        return join(dir, folder, 'SKILL.md')
+      }
+      const reason = 'invalid YAML: found a star at line 2 column 16'
+      const refused = [
+        skill('home/.agents/skills/star'),
+        skill('elsewhere/linked'),
+        // Settings says this of one.
+        skill('home/.agents/skills/bare', ''),
+        skill('repo/.agents/skills/ours', ''),
+        skill('home/.claude/skills/claudes'),
+        skill('home/.codex/skills/.system/theirs'),
+      ]
+      symlinkSync(join(dir, 'elsewhere/linked'), join(dir, 'home/.agents/skills/mine'))
+      mkdirSync(join(dir, 'repo/.git'))
+      const errors = refused.map((path) => ({ path, message: `${reason}, while scanning an alias` }))
+      const cwd = join(dir, 'repo')
+      const { crash, server } = yield* scripted({
+        ...signedIn,
+        'skills/list': { data: [{ skills: [], errors: [...errors, 'odd'] }] },
+      })
+      const why = (name: string) => `Codex can’t use the skill ${name}. It says of its header: ${reason}.`
+      assert.sameMembers(yield* refusedSkills(server, cwd), ['star', 'mine', 'ours'].map(why))
+      const session = yield* openSession(server, { ...PARAMS, cwd }, null, [])
+      const { events } = yield* listen(session)
+      for (const text of ['/star now', '/bare', '/claudes', '/tmp/a.log', '/other'])
+        yield* session.sendTurn(text, UNSET, [])
+      yield* settle
+      assert.deepStrictEqual(
+        events,
+        ['star', 'bare', 'claudes'].map((name) => ({
+          _tag: 'Notice',
+          text: `${why(name)} So /${name} was sent as plain text.`,
+        })),
+      )
       yield* crash
     }),
   )

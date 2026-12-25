@@ -108,12 +108,13 @@ export const listMemory = (dir: string) =>
     return notes.flat().sort((a, b) => b.changedAt - a.changedAt)
   })
 
-/** Seen with Codex, which says nothing of it. */
+/** Seen with Codex. */
 const LONGEST_NAME = 64
-const whyCodexLacks = ({ description, isLink }: { description: string; isLink: boolean }, name: string) => {
+export const whyCodexLacks = async (folder: string) => {
+  const { description, isLink, name } = await readSkill(folder)
   if (isLink) return 'IsLink'
   if (description === '') return 'NoDescription'
-  return [...name].length > LONGEST_NAME ? 'NameTooLong' : null
+  return [...(name || basename(folder))].length > LONGEST_NAME ? 'NameTooLong' : null
 }
 
 export const listSharedSkills = attempt('read the skills', async () => {
@@ -123,8 +124,7 @@ export const listSharedSkills = attempt('read the skills', async () => {
     names.map(async (name): Promise<ReadonlyArray<SharedSkill>> => {
       const folder = join(dir, name)
       if (!(await stat(join(folder, 'SKILL.md')).catch(() => null))) return []
-      const skill = await readSkill(folder)
-      return [{ name, codexLacksIt: whyCodexLacks(skill, skill.name || name) }]
+      return [{ name, codexLacksIt: await whyCodexLacks(folder) }]
     }),
   )
   return found.flat().sort((a, b) => (a.name < b.name ? -1 : 1))
