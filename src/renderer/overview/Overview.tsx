@@ -393,7 +393,8 @@ const GoOnTogether = (props: {
       title={props.threads.map(({ title }) => title).join('\n')}
       aria-disabled={isBusy}
       className={`${BUTTON} aria-disabled:opacity-50`}
-      onClick={() => void goOn()}
+      // As with Archive: the button of another limit may take its place.
+      onClick={({ detail }) => detail < 2 && void goOn()}
     >
       Continue {props.threads.length}
       {account && ` on ${accountLabel(account, props.accounts)}`}
