@@ -331,7 +331,8 @@ export const Transcript = ({
             setQuery(query)
             clearTimeout(typing.current)
             if (query === '') lookFor('')
-            else typing.current = setTimeout(lookFor, 120, query)
+            // Back at what it looked for last, looking again would only undo a step.
+            else if (query !== finder.query) typing.current = setTimeout(lookFor, 120, query)
           }}
           onStep={(step) => {
             if (query !== finder.query) lookFor(query)

@@ -521,6 +521,29 @@ test('still follow the agent after finding something at the end', async ({ heart
   await expect(button(hearthside, 'Jump to latest')).toBeHidden()
 })
 
+test('a step to another match holds after a slip of the finger', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await page.keyboard.press('Meta+f')
+  await page.keyboard.type('hello')
+  const search = page.getByRole('search')
+  await expect(search).toContainText('2 of 2')
+  // In the page, as it has to be quicker than the wait for the last key.
+  await page.evaluate(async () => {
+    const rendered = () => new Promise((resolve) => setTimeout(resolve))
+    document.execCommand('insertText', false, 'x')
+    await rendered()
+    document.execCommand('delete')
+    await rendered()
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  await expect(search).toContainText('1 of 2')
+  await page.waitForTimeout(300)
+  await expect(page.getByRole('textbox', { name: 'Find in chat' })).toHaveValue('hello')
+  await expect(search).toContainText('1 of 2')
+})
+
 /** Puts 5,000 items in the open chat, and starts the app again. */
 const fill = async (hearthside: Hearthside) => {
   await hearthside.send('hello')
