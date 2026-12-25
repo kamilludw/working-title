@@ -539,6 +539,7 @@ export const toPullRequest = (
   isHere: boolean,
 ): PullRequest => {
   const comments = present(raw.comments)
+  const threads = present(raw.reviewThreads)
   return {
     number: raw.number,
     url: raw.url,
@@ -559,9 +560,8 @@ export const toPullRequest = (
     reviewers: reviewersOf(raw),
     labels: present(raw.labels).map(({ name }) => name),
     checks: toChecks(checks),
-    threads: present(raw.reviewThreads)
-      .filter(({ isResolved }) => !isResolved)
-      .map(toThread),
+    threads: threads.filter(({ isResolved }) => !isResolved).map(toThread),
+    resolved: threads.filter(({ isResolved }) => isResolved).map(toThread),
     comments: [
       ...comments
         .filter(({ isMinimized }) => !isMinimized)

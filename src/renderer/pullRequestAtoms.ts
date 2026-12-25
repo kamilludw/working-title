@@ -1,5 +1,6 @@
 import { Atom } from 'effect/reactivity'
 import type { Place, ProjectId } from '../shared/domain.ts'
+import type { ReviewThread } from '../shared/pullRequest.ts'
 import { Backend } from './backend.ts'
 import { folderAtom } from './files/state.ts'
 import { saved } from './ui.ts'
@@ -40,6 +41,9 @@ export const editsAtom = Atom.family(
 export const creatingAtom = Atom.family((_: Place) => Atom.make(false).pipe(Atom.keepAlive))
 /** An answer to a review thread, by its id, that isn't sent yet. Null while the user isn't writing one. */
 export const replyAtom = Atom.family((id: string) => saved<string | null>(`reply-${id}`, null))
+/** Those of some review threads that the user has begun an answer to. */
+export const answeringAtom = (threads: ReadonlyArray<ReviewThread>) =>
+  Atom.make((get) => threads.filter(({ id }) => get(replyAtom(id))?.trim()))
 /** Whether it is being sent, by the same id: the panel may close meanwhile. */
 export const replyingAtom = Atom.family((_: string) => Atom.make(false).pipe(Atom.keepAlive))
 /** What the user thinks of the commit that they saw when they began to write. */

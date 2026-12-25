@@ -41,7 +41,7 @@ export type Comment = typeof Comment.Type
 
 const Verdict = Schema.Literals(['approved', 'changesRequested', 'commented'])
 
-/** An unresolved discussion of a piece of code. */
+/** A discussion of a piece of code. */
 export const ReviewThread = Schema.Struct({
   id: Schema.String,
   path: Schema.String,
@@ -99,7 +99,10 @@ export const PullRequest = Schema.Struct({
   ),
   labels: Schema.Array(Schema.String),
   checks: Schema.Array(Check),
+  /** The open ones. */
   threads: Schema.Array(ReviewThread),
+  /** The others. The user may still be answering in one. */
+  resolved: Schema.Array(ReviewThread),
   /** Oldest first. A review with a text is one too, with its verdict. */
   comments: Schema.Array(Schema.Struct({ ...Comment.fields, verdict: Schema.NullOr(Verdict) })),
   /** How many older comments GitHub has. */

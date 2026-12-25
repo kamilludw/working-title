@@ -1,7 +1,12 @@
 import { Effect, Schema } from 'effect'
 import type { Place, ProjectId } from '../../shared/domain.ts'
 import { seenFrom } from '../../shared/paths.ts'
-import { GitHubError, type PullRequestAction, type PullRequestAnswer } from '../../shared/pullRequest.ts'
+import {
+  GitHubError,
+  type PullRequestAction,
+  type PullRequestAnswer,
+  type ReviewThread,
+} from '../../shared/pullRequest.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { BranchPullRequests } from '../../shared/rpc/overview.ts'
 import type { Span } from '../../shared/rpc/report.ts'
@@ -193,8 +198,10 @@ export const makeGitHub = () => {
     if (answer._tag !== 'Found' || !answer.pullRequest.isHere) return answer
     // GitHub's paths start at the top of the repo, where a project needn't be.
     const prefix = (yield* git(['rev-parse', '--show-prefix'], { cwd })).trim()
-    const threads = answer.pullRequest.threads.map((thread) => ({ ...thread, path: seenFrom(prefix, thread.path) }))
-    return { ...answer, pullRequest: { ...answer.pullRequest, threads } }
+    const seen = (threads: ReadonlyArray<ReviewThread>) =>
+      threads.map((thread) => ({ ...thread, path: seenFrom(prefix, thread.path) }))
+    const { resolved, threads } = answer.pullRequest
+    return { ...answer, pullRequest: { ...answer.pullRequest, threads: seen(threads), resolved: seen(resolved) } }
   })
 
   /** What it takes to check a pull request out. */

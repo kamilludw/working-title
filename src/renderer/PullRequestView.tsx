@@ -1,7 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Fragment, type KeyboardEvent, type ReactNode, useState } from 'react'
+import { Fragment, type KeyboardEvent, type ReactNode, useMemo, useState } from 'react'
 import { askToAddress, askToFix } from '../shared/asks.ts'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import {
@@ -23,7 +23,7 @@ import { FileLink } from './files/FileLink.tsx'
 import { isFinishKey } from './finishKey.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
-import { replyAtom, replyingAtom, reviewAtom, sendingAtom } from './pullRequestAtoms.ts'
+import { answeringAtom, replyAtom, replyingAtom, reviewAtom, sendingAtom } from './pullRequestAtoms.ts'
 import { ago, duration, textOfHtml } from './pullRequests.ts'
 import { forPullRequest, toLineComment, whereIn } from './review.ts'
 import { useReviewInNewChat } from './reviewInNewChat.ts'
@@ -195,6 +195,8 @@ const MoreOnGitHub = (props: { readonly url: string; readonly children: string }
 
 const Thread = (props: {
   readonly thread: ReviewThread
+  /** Then it is only here for the answer that the user has begun. */
+  readonly isResolved: boolean
   /** Of the pull request. */
   readonly url: string
   /** Whether the files of the pull request are those of the chat. */
@@ -248,7 +250,9 @@ const Thread = (props: {
           </code>
           <span className="truncate text-muted">{thread.path.slice(0, Math.max(0, slash - 1))}</span>
         </span>
-        {thread.outdated && <span className="text-muted">outdated</span>}
+        {(props.isResolved || thread.outdated) && (
+          <span className="text-muted">{props.isResolved ? 'resolved' : 'outdated'}</span>
+        )}
         {props.address && <AskButton label="Address" name={`Address ${where}`} ask={props.address} />}
       </div>
       {thread.code !== '' && (
@@ -550,6 +554,7 @@ export const PullRequestView = (props: {
       return true
     })
   const addressAll = address(threads)
+  const answering = useAtomValue(useMemo(() => answeringAtom(pullRequest.resolved), [pullRequest.resolved]))
   const note = mergeNote(pullRequest)
   const canMerge = mergeability === 'ready' || mergeability === 'unstable'
   return (
@@ -721,7 +726,7 @@ export const PullRequestView = (props: {
         fix={askAgent && isOpen ? fix : null}
         runAgain={canUpdate && isOpen ? (runs) => act({ _tag: 'RunAgain', runs }) : null}
       />
-      {(threads.length > 0 || !pullRequest.isComplete) && (
+      {(threads.length > 0 || answering.length > 0 || !pullRequest.isComplete) && (
         <Section
           name="Review comments"
           count={threads.length}
@@ -730,13 +735,14 @@ export const PullRequestView = (props: {
           }
         >
           <ul className="space-y-3">
-            {threads.map((thread) => (
+            {[...threads, ...answering].map((thread) => (
               <Thread
                 key={thread.id}
                 thread={thread}
+                isResolved={answering.includes(thread)}
                 url={pullRequest.url}
                 isHere={pullRequest.isHere}
-                address={address([thread])}
+                address={answering.includes(thread) ? null : address([thread])}
                 act={act}
               />
             ))}

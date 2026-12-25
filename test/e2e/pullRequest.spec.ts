@@ -601,6 +601,43 @@ test('keep a reply that is not sent yet', async ({ gitHub, hearthside }) => {
   await expect(reply()).toBeHidden()
 })
 
+test('go on with a reply when somebody resolves the comment meanwhile', async ({ gitHub, hearthside }) => {
+  const threads = (isResolved: boolean) =>
+    gitHub.set({
+      pullRequests: [
+        rawPullRequest({
+          reviewThreads: {
+            nodes: [
+              reviewThread({ isResolved }),
+              reviewThread({ id: 'other', path: 'a.ts' }),
+              reviewThread({ id: 'old', path: 'b.ts', isResolved: true }),
+            ],
+          },
+        }),
+      ],
+    })
+  threads(false)
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  const thread = panel.getByRole('listitem', { name: 'src/basket.ts:3' })
+  const reply = thread.getByLabel('Your reply')
+  await thread.getByRole('button', { name: 'Reply' }).click()
+  await reply.fill('Because of the end.')
+  await reply.evaluate((box: HTMLTextAreaElement) => box.setSelectionRange(7, 7))
+  threads(true)
+  // As when it asks by itself, without a click that takes the focus.
+  await panel.getByRole('button', { name: 'Refresh' }).evaluate((button: HTMLElement) => button.click())
+  await expect(thread.getByText('resolved', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('listitem')).toHaveCount(2)
+  await expect(reply).toBeFocused()
+  await hearthside.page.keyboard.type(', yes,')
+  await expect(reply).toHaveValue('Because, yes, of the end.')
+  await expect(thread.getByRole('button')).toHaveText(['basket.ts:3', 'Send', 'Cancel'])
+  await thread.getByRole('button', { name: 'Send' }).click()
+  await expect(thread).toBeHidden()
+  expect(gitHub.changes()).toHaveLength(1)
+})
+
 test('go on after the pull request that was chosen is merged', async ({ gitHub, hearthside }) => {
   const summary = {
     number: 12,

@@ -206,6 +206,14 @@ describe('a new pull request', () => {
         })
         assert.deepStrictEqual(yield* paths(join(folder, 'apps', 'shop')), ['a.ts', '../../README.md'])
         assert.deepStrictEqual(yield* paths(folder), ['apps/shop/a.ts', 'README.md'])
+        const resolved = { nodes: threads.map((thread) => ({ ...thread, isResolved: true })) }
+        gh.set({ pullRequests: [rawPullRequest({ headRefName: 'basket', reviewThreads: resolved })] })
+        const answer = yield* makeGitHub().read(join(folder, 'apps', 'shop'), null)
+        assert(answer._tag === 'Found')
+        assert.deepStrictEqual(
+          answer.pullRequest.resolved.map(({ path }) => path),
+          ['a.ts', '../../README.md'],
+        )
       }),
     ),
   )
@@ -432,6 +440,10 @@ describe('the pull request of a branch', () => {
             ['old', 1, 3],
             ['both sides', null, 3],
           ],
+        )
+        assert.deepStrictEqual(
+          it.resolved.map(({ id }) => id),
+          ['PRRT_2'],
         )
         assert.deepStrictEqual(
           it.threads.slice(0, 1).map(({ code, id, line, path }) => [id, path, line, code]),
