@@ -132,10 +132,10 @@ export const FilesRpc = RpcGroup.make(
   Rpc.make('OpenOutside', { payload: at, error: Rejected }),
   /** Every file that git doesn't ignore, separated by `\0`: as one text, tens of thousands arrive at once. */
   Rpc.make('ListFiles', { payload: { place: Place }, success: Schema.String, error: Rejected }),
-  /** What a search finds, now and whenever that changes. */
+  /** What a search finds, now and whenever that changes. One that fails can work after the next change, as when a build makes its folder again. */
   Rpc.make('WatchSearch', {
     payload: { place: Place, folder: SearchFolder, query: Schema.String, options: SearchOptions },
-    success: SearchResult,
+    success: Schema.Result(SearchResult, Rejected),
     error: Rejected,
     stream: true,
   }),

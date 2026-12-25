@@ -205,7 +205,7 @@ export const filesHandlers = Effect.gen(function* () {
       ),
     WatchSearch: ({ folder, options, place, query }) =>
       inFolder(place, (root) => {
-        const read = unhurried(search(root, folder, query, options))
+        const read = unhurried(Effect.result(search(root, folder, query, options)))
         return Effect.succeed(Stream.mapEffect(watch.changes(root), () => read))
       }).pipe(
         Stream.unwrap,

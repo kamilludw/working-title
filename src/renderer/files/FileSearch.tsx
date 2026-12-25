@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue } from '@effect/atom-react'
+import { Result } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type KeyboardEvent, useEffect, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
@@ -162,13 +163,20 @@ export const MatchList = ({
 /** What the search box finds, by file. */
 export const SearchResults = ({ place }: { readonly place: Place }) => {
   const result = useAtomValue(searchAtom(place))
-  if (AsyncResult.isFailure(result) && !result.waiting)
+  const now = AsyncResult.isSuccess(result) ? result.value : null
+  const problem =
+    now && Result.isFailure(now)
+      ? now.failure.message
+      : AsyncResult.isFailure(result) && !result.waiting
+        ? messageOf(result.cause)
+        : null
+  if (problem !== null)
     return (
       <p role="alert" className="px-3 py-2 text-xs text-bad">
-        {messageOf(result.cause)}
+        {problem}
       </p>
     )
-  const found = AsyncResult.isSuccess(result) ? result.value : null
+  const found = now && Result.isSuccess(now) ? now.success : null
   const matches = found?.matches ?? []
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pb-2 text-xs">

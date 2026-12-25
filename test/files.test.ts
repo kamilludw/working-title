@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Effect, Layer, Stream } from 'effect'
+import { Effect, Layer, Result, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { create, filesHandlers, move, readContent, saveText } from '../src/backend/files/files.ts'
@@ -26,7 +26,8 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
-import { WHOLE } from '../src/shared/rpc/files.ts'
+import type { Rejected } from '../src/shared/rejected.ts'
+import { type SearchResult, WHOLE } from '../src/shared/rpc/files.ts'
 import { soon } from './soon.ts'
 
 let home: string
@@ -349,9 +350,12 @@ describe('watching', () => {
       const file = yield* collect(WatchFile(at('src/a.ts')) as Stream.Stream<{ _tag: string; text?: string }>)
       const folder = yield* collect(WatchFolder(at('src')) as Stream.Stream<ReadonlyArray<{ name: string }>>)
       const search = yield* collect(
-        WatchSearch({ ...at(''), folder: WHOLE, query: 'two', options: plain }) as Stream.Stream<{
-          matches: ReadonlyArray<object>
-        }>,
+        WatchSearch({
+          ...at(''),
+          folder: { path: 'src', ignored: false },
+          query: 'two',
+          options: plain,
+        }) as Stream.Stream<Result.Result<SearchResult, Rejected>>,
       )
       const seen = (files: number, folders: number, searches = 1) =>
         Effect.sleep(20).pipe(
@@ -368,7 +372,7 @@ describe('watching', () => {
       yield* seen(3, 2, 3)
       // As a build does.
       write('src/new.ts', '')
-      yield* seen(3, 3)
+      yield* seen(3, 3, 4)
       assert.deepStrictEqual(
         file.map(({ _tag, text }) => text ?? _tag),
         ['one', 'two', 'Missing'],
@@ -378,8 +382,8 @@ describe('watching', () => {
         [['a.ts'], [], ['new.ts']],
       )
       assert.deepStrictEqual(
-        search.map(({ matches }) => matches.length),
-        [0, 1, 0],
+        search.map(Result.match({ onSuccess: ({ matches }) => matches.length, onFailure: ({ message }) => message })),
+        [0, 1, 'src is not there any more.', 0],
       )
     }).pipe(
       Effect.scoped,

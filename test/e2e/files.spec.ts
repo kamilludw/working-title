@@ -362,6 +362,11 @@ test('search in one folder, also one that git ignores', async ({ hearthside }) =
   await page.keyboard.type('price')
   await expect(status).toHaveText('1 in 1 file')
   await expect(panel(hearthside).getByRole('region', { name: 'src/a.ts' })).toBeVisible()
+  // As a build does.
+  rmSync(join(hearthside.project, 'src'), { recursive: true })
+  await expect(panel(hearthside).getByRole('alert')).toHaveText('src is not there any more.')
+  hearthside.write('src/a.ts', 'price\n')
+  await expect(status).toHaveText('1 in 1 file')
   await panel(hearthside).getByRole('button', { name: 'Search everywhere' }).click()
   await expect(status).toHaveText('2 in 2 files')
 
