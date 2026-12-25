@@ -361,7 +361,8 @@ test('a file is moved without the imports in files that changed meanwhile', asyn
   await found.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(tree.getByRole('treeitem', { name: 'price.ts' })).toBeVisible()
   await expect(tree.getByRole('treeitem', { name: 'cost.ts' })).toBeHidden()
-  expect(onDisk('shop.ts')).toBe('from ./price\n')
+  // The imports come after the file itself.
+  await expect.poll(() => onDisk('shop.ts')).toBe('from ./price\n')
 })
 
 test('says below the title that a list may be incomplete', async ({ hearthside }) => {
