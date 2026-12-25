@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { missingRules, partsOf } from '../src/backend/commandRules.ts'
+import { isStillRule, missingRules, partsOf } from '../src/backend/commandRules.ts'
 
-const missing = (line: string, ...allowed: ReadonlyArray<string>) => missingRules(line, allowed, '/repo')
+const missing = (line: string, ...allowed: ReadonlyArray<string>) => {
+  const rules = missingRules(line, allowed, '/repo')
+  // Whatever is offered or counts must still be there after a restart.
+  for (const rule of rules?.length === 0 ? allowed : (rules ?? [])) expect(isStillRule(rule, '/repo'), rule).toBe(true)
+  return rules
+}
 
 describe('partsOf', () => {
   it('splits a line into commands', () => {
@@ -181,6 +186,19 @@ describe('missingRules', () => {
       ['git mv a b', 'git mv'],
     ] as const)
       expect(missing(line, rule), line).toBeNull()
+  })
+  it('knows an old rule that counts no more', () => {
+    const old = [
+      'make test',
+      'pnpm run release',
+      'pnpm up',
+      'deno task',
+      './run.sh',
+      'git mv',
+      'git branch',
+      'git status',
+    ]
+    expect(old.filter((rule) => isStillRule(rule, '/repo'))).toEqual(['make test', './run.sh', 'git status'])
   })
   it('asks for options that run something else, write anywhere or lose something', () => {
     for (const [line, rule] of [

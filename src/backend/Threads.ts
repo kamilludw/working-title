@@ -71,7 +71,7 @@ import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
 import { Accounts } from './Accounts.ts'
 import { AppTools } from './appTools/access.ts'
-import { foldersOf, missingRules } from './commandRules.ts'
+import { foldersOf, isStillRule, missingRules } from './commandRules.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import { findRoot, forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
@@ -491,7 +491,11 @@ export class Threads extends Context.Service<
       const stopped = yield* store.stopped
       const workspace = yield* SubscriptionRef.make<Omit<Workspace, 'accounts'>>({
         grants: yield* store.grants,
-        projects: yield* store.projects,
+        // Not saved: a later version may allow more again.
+        projects: (yield* store.projects).map((project) => ({
+          ...project,
+          allowed: project.allowed.filter((rule) => isStillRule(rule, project.path)),
+        })),
         threads: (yield* store.threads).map((row) => {
           // Of all that can go wrong only this has yet to go on, perhaps the next day.
           const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent))

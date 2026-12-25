@@ -374,3 +374,6 @@ export const missingRules = (
     })
   return rules.every((rule) => rule !== null) ? [...new Set(rules)].filter((rule) => !allowed.includes(rule)) : null
 }
+
+/** Whether a rule from before still counts: one that would not be offered any more never does. */
+export const isStillRule = (rule: string, folder: string) => missingRules(rule, [], folder)?.join() === rule

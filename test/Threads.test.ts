@@ -595,6 +595,21 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('shows no rule of a project that counts no more', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      yield* first.threads.addProject(dir)
+      yield* first.quit
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      db.prepare('UPDATE projects SET allowed = ?').run(JSON.stringify(['git mv', 'npm test']))
+      db.close()
+      const { threads } = yield* launch
+      const { projects } = yield* Stream.runHead(threads.workspace).pipe(Effect.map(Option.getOrThrow))
+      assert.deepStrictEqual(projects[0]?.allowed, ['npm test'])
+    }),
+  )
+
   it.live('asks for an allowed command that goes to a folder that looks like a repository itself', () =>
     Effect.gen(function* () {
       const { calls, dir, emit, launch, ready } = yield* setup
