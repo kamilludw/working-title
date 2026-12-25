@@ -1676,44 +1676,39 @@ describe('a chat that looks after its pull request', () => {
           rawPullRequest({ headRefOid: sha.repeat(40), commits: checksOf([checkRun('unit', null)]) })
         const { care, idle, newThread, quit, threads, until } = yield* launch
         const isUnderway = Effect.map(Stream.runHead(threads.isUnderway), Option.getOrThrow)
-        const awake = until(isUnderway, (is) => is)
-        const asleep = until(isUnderway, (is) => !is)
-        const looks = Effect.sync(() => gitHub.calls().length)
-        /** Lets it look again, and waits until it sleeps after that. */
-        const again = Effect.gen(function* () {
-          const before = yield* looks
-          yield* TestClock.adjust('2 minutes')
-          yield* until(looks, (calls) => calls > before)
-          yield* Effect.promise(() => setTimeout(1_000))
-        })
+        const becomes = (wanted: boolean) => until(isUnderway, (is) => is === wanted)
+        /** Goes on in small steps, as time that passes while it asks GitHub brings no next look. */
+        const inTime = (is: Effect.Effect<boolean>) =>
+          Effect.andThen(
+            TestClock.adjust('30 seconds'),
+            Effect.promise(() => setTimeout(50)),
+          ).pipe(Effect.andThen(is), Effect.repeat({ until: (done) => done }))
         gitHub.set({ pullRequests: [running('a')] })
         const id = yield* newThread
         yield* care.LookAfter({ threadId: id, pullRequest: 12 })
-        yield* awake
+        yield* becomes(true)
         yield* TestClock.adjust('118 minutes')
         assert.isTrue(yield* isUnderway)
         yield* TestClock.adjust('3 minutes')
-        yield* asleep
-        yield* again
+        yield* becomes(false)
+        const before = gitHub.calls().length
+        yield* inTime(Effect.sync(() => gitHub.calls().length > before + 3))
         assert.isFalse(yield* isUnderway)
         // Another commit, until its checks are done.
         gitHub.set({ pullRequests: [running('b')] })
-        yield* again
-        yield* awake
+        yield* inTime(isUnderway)
         gitHub.set({ pullRequests: [rawPullRequest({ headRefOid: 'b'.repeat(40), commits: PASSED })] })
-        yield* again
-        yield* asleep
+        yield* inTime(Effect.map(isUnderway, (is) => !is))
         // The agent may have pushed, and its checks have yet to begin.
         yield* threads.sendTurn(id, 'hello')
         yield* idle(id)
-        yield* awake
+        yield* becomes(true)
         yield* TestClock.adjust('6 minutes')
-        yield* asleep
+        yield* becomes(false)
         gitHub.set({ pullRequests: [running('c')] })
-        yield* again
-        yield* awake
+        yield* inTime(isUnderway)
         yield* care.LookAfter({ threadId: id, pullRequest: null })
-        yield* asleep
+        yield* becomes(false)
         yield* quit
       }),
     120_000,
