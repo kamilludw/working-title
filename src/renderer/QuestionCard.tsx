@@ -2,6 +2,7 @@ import { useAtom } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
 import { useState } from 'react'
 import { type Answer, type Approval, askedBy, type Question, type ThreadId } from '../shared/domain.ts'
+import { once } from './once.ts'
 
 interface Choice {
   readonly labels: ReadonlyArray<string>
@@ -126,6 +127,7 @@ export const QuestionCard = (props: {
           type="submit"
           disabled={busy || !isReady}
           className="rounded bg-accent px-3 py-1 text-bg disabled:opacity-40"
+          onClick={once()}
         >
           Answer
         </button>
@@ -134,7 +136,7 @@ export const QuestionCard = (props: {
           disabled={busy}
           title="The agent decides by itself"
           className="rounded border border-line px-3 py-1 hover:bg-panel disabled:opacity-50"
-          onClick={() => void answer('decline')}
+          onClick={once(() => answer('decline'))}
         >
           Skip
         </button>

@@ -37,6 +37,7 @@ import { PlaceContext, ShortPaths } from '../files/FileLink.tsx'
 import { folderAtom } from '../files/state.ts'
 import { Icon, IconButton } from '../Icon.tsx'
 import { GoOnButton } from '../ObstacleCard.tsx'
+import { once } from '../once.ts'
 import { ProviderIcon } from '../ProviderIcon.tsx'
 import { CHECKS, REVIEWS } from '../PullRequestInbox.tsx'
 import { chosenPullRequestAtom } from '../pullRequestAtoms.ts'
@@ -262,8 +263,7 @@ const Row = memo(
               // A disabled one would lose the focus to a question that is then cancelled.
               aria-disabled={props.isFinishing}
               className={`${BUTTON} aria-disabled:opacity-50`}
-              // As with Archive.
-              onClick={({ detail }) => detail < 2 && act(id, 'finish')}
+              onClick={once(() => act(id, 'finish'))}
             >
               Finish
             </button>
@@ -288,8 +288,7 @@ const Row = memo(
               label={`Archive ${title}`}
               title="⌘⌫"
               tabIndex={tabIndex}
-              // The second half of a double click would hit whatever moved up to take its place.
-              onClick={({ detail }) => detail < 2 && act(id, 'archive')}
+              onClick={once(() => act(id, 'archive'))}
             />
           </div>
         </div>
@@ -400,7 +399,7 @@ const GoOnTogether = (props: {
       aria-disabled={isBusy}
       className={`${BUTTON} aria-disabled:opacity-50`}
       // As with Archive: the button of another limit may take its place.
-      onClick={({ detail }) => detail < 2 && void goOn()}
+      onClick={once(goOn)}
     >
       Continue {props.threads.length}
       {account && ` on ${accountLabel(account, props.accounts)}`}

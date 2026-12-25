@@ -23,7 +23,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, `approve for a subagent` for one), `ask` has questions (`ask otherwise` other ones with the same ids, `ask for a subagent` those of one), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `crash` kills the provider, `settings` shows
+ * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, `approve for a subagent` for one, `approve both` two commands at once, `approve twice` the second one after the first answer), `ask` has questions (`ask otherwise` other ones with the same ids, `ask for a subagent` those of one), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file, `outside /path` to one anywhere, as a change, `say text` replies with only that, `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one (`wake a limit` runs into the plan's limit then), `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, or at a time like `2026-12-31T09:30` (`limit` alone doesn't say when), `busy` into a service that is, `offline` into one that can’t be reached, `expired` into a login that no longer works, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `retry` waits for one, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer, with
@@ -149,6 +149,8 @@ const driver = (provider: Provider): ProviderDriver => ({
       let wakeUp: Effect.Effect<void> = Effect.void
       let isServing = false
       let isWaiting = false
+      /** What comes after the first of two answers. */
+      let afterFirst: Effect.Effect<unknown> | null = null
       let command: Item = {
         id: id('command'),
         status: 'running',
@@ -373,8 +375,8 @@ const driver = (provider: Provider): ProviderDriver => ({
                     approval: {
                       _tag: 'Action',
                       id: ApprovalId.make(`approval-${turn}`),
-                      // That comes while the command runs.
-                      ...(message !== 'approve its network' && { item: command.id }),
+                      // Those come while the command runs, so that nothing moves once they are answered.
+                      ...(!/^approve (its network|both|twice)$/.test(message) && { item: command.id }),
                       title: 'Run this command?',
                       detail: line,
                       reason: 'Needs network access',
@@ -384,6 +386,22 @@ const driver = (provider: Provider): ProviderDriver => ({
                     command: { line, cwd: null },
                   },
                 )
+                const askMore = emit({
+                  _tag: 'ApprovalRequested',
+                  approval: {
+                    _tag: 'Action',
+                    id: ApprovalId.make(`second-${turn}`),
+                    title: 'Run the second command?',
+                    detail: 'git push --force',
+                    reason: 'Needs network access',
+                    options: ['accept', 'acceptForSession', 'decline'],
+                  },
+                })
+                if (message === 'approve twice') afterFirst = askMore
+                if (message === 'approve both') {
+                  yield* askMore
+                  afterFirst = Effect.void
+                }
                 return
               }
               case 'say':
@@ -410,6 +428,12 @@ const driver = (provider: Provider): ProviderDriver => ({
         isNeeded: Effect.sync(() => isServing),
         respond: (_, decision) =>
           Effect.gen(function* () {
+            if (afterFirst) {
+              const next = afterFirst
+              afterFirst = null
+              yield* next
+              return
+            }
             if (command.content._tag === 'Command' && command.content.command === '')
               return yield* finish(`You said ${JSON.stringify(decision)}`)
             const declined = decision === 'decline' || isRefusal(decision)

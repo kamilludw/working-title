@@ -9,6 +9,18 @@ import { expect, type Hearthside, test } from './harness.ts'
 const box = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
 const button = ({ page }: Hearthside, name: string) => page.getByRole('button', { name, exact: true })
 const queue = ({ page }: Hearthside) => page.getByRole('list', { name: 'Queue' }).getByRole('listitem')
+/** As slow as a hand: what the first click does is there before the second one. */
+const doubleClick = async (target: Locator) => {
+  const at = await target.boundingBox()
+  if (!at) throw new Error('It is not there.')
+  const { mouse } = target.page()
+  await mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+  for (const clickCount of [1, 2]) {
+    await mouse.down({ clickCount })
+    await mouse.up({ clickCount })
+    await target.page().waitForTimeout(250)
+  }
+}
 
 test('see what an agent left running, and stop it', async ({ hearthside }) => {
   await hearthside.send('serve')
@@ -103,6 +115,26 @@ test('a message that the agent has but did not read can only be changed after St
   await button(hearthside, 'Stop').click()
   await queue(hearthside).getByRole('button', { name: 'Delete' }).click()
   await expect(queue(hearthside)).toHaveCount(0)
+})
+
+test('a double click on a card answers that one, not the next', async ({ hearthside }) => {
+  const { page } = hearthside
+  const second = page.getByRole('region', { name: 'Run the second command?' })
+  const allow = page.getByRole('button', { name: 'Allow once' })
+  for (const message of ['approve both', 'approve twice']) {
+    await hearthside.send(message)
+    await doubleClick(allow.first())
+    await expect(second).toBeVisible()
+    await expect(allow).toHaveCount(1)
+    // A second click that did count would have arrived by now.
+    await page.waitForTimeout(500)
+    await expect(second).toBeVisible()
+    // One click, or a key, is enough.
+    if (message === 'approve both') await allow.click()
+    else await allow.press('Enter')
+    await expect(second).toBeHidden()
+    await expect(hearthside.transcript().getByText('You chose accept')).toHaveCount(message === 'approve both' ? 1 : 2)
+  }
 })
 
 test('decline and say why, with what is in the message box', async ({ hearthside }) => {

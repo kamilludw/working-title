@@ -36,6 +36,7 @@ import { IconButton } from './Icon.tsx'
 import { AskedContext } from './ItemView.tsx'
 import { MoreBelow } from './MoreBelow.tsx'
 import { ObstacleCard } from './ObstacleCard.tsx'
+import { once } from './once.ts'
 import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
@@ -93,7 +94,7 @@ const DeclineWhy = (props: {
       disabled={props.busy}
       className={CARD_BUTTON}
       title={`Sends what is in the message box${provider === 'claude' ? '' : `. ${PROVIDER_NAMES[provider]} may stop for it`}`}
-      onClick={() => void decline()}
+      onClick={once(decline)}
     >
       Decline and say why
     </button>
@@ -150,7 +151,13 @@ const ApprovalCard = (props: {
       {approval.reason && <p className="text-muted">{approval.reason}</p>}
       <div className="flex flex-wrap gap-2">
         {approval.options.map((option) => (
-          <button key={option} type="button" disabled={busy} className={CARD_BUTTON} onClick={() => decide(option)}>
+          <button
+            key={option}
+            type="button"
+            disabled={busy}
+            className={CARD_BUTTON}
+            onClick={once(() => decide(option))}
+          >
             {option === 'acceptInProject' && approval.rules ? (
               <AlwaysAllow rules={approval.rules} />
             ) : (

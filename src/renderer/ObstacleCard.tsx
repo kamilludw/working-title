@@ -4,6 +4,7 @@ import { type Account, accountLabel, type Obstacle, type Settings, type Thread, 
 import { continuesAt, isTimed, limitReached } from '../shared/limits.ts'
 import { BUSY, limitText, momentOf, OFFLINE, signedOutText } from '../shared/obstacleText.ts'
 import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
+import { once } from './once.ts'
 import { OwnSignIn } from './Settings.tsx'
 import { settingsAtom } from './ui.ts'
 import { useIsOver } from './useIsOver.ts'
@@ -36,13 +37,12 @@ export const GoOnButton = (props: {
   const { inRow, obstacle, onGoOn, onWait, thread } = props
   const at = obstacle._tag === 'Limit' && obstacle.resetsAt !== null ? continuesAt(obstacle.resetsAt) : null
   const isOver = useIsOver(at)
-  // The second half of a double click would send it again, or hit whatever moved up to take its place.
   const button = (label: string, onClick: () => void) => (
     <button
       type="button"
       className={BUTTON}
       {...(inRow && { ...inRow, 'aria-label': `${label}: ${thread.title}` })}
-      onClick={({ detail }) => detail < 2 && onClick()}
+      onClick={once(onClick)}
     >
       {label}
     </button>
