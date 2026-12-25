@@ -1705,10 +1705,13 @@ describe('a chat that looks after its pull request', () => {
         yield* becomes(true)
         yield* TestClock.adjust('6 minutes')
         yield* becomes(false)
-        gitHub.set({ pullRequests: [running('c')] })
+        // The same commit once more: somebody ran them again.
+        gitHub.set({ pullRequests: [running('b')] })
         yield* inTime(isUnderway)
         yield* care.LookAfter({ threadId: id, pullRequest: null })
         yield* becomes(false)
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* inTime(isUnderway)
         yield* quit
       }),
     120_000,
