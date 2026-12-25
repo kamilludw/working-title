@@ -36,6 +36,8 @@ const CAUGHT_UP = 128 * 1024
 const LONGEST_PAUSE = 100
 /** How long after some output the program has usually changed, in milliseconds. */
 const NAME_DELAY = 300
+/** When to look again for a program that starts later and prints nothing, in milliseconds after the look before. */
+const LATER_LOOKS = [700, 1_500, 3_000, 6_000]
 
 /** The user's own environment with all that a folder chooses, but without what is left over from starting this app. */
 export const terminalEnv = (login: Env, folder: EnvChange = {}): Env => ({
@@ -69,6 +71,8 @@ interface Open {
   /** Set while the program has to wait. */
   pause: ReturnType<typeof setTimeout> | null
   nameCheck: ReturnType<typeof setTimeout> | null
+  /** How often its name was looked up after some output. */
+  looks: number
 }
 
 type Id = { readonly terminalId: TerminalId }
@@ -206,13 +210,23 @@ export const terminalHandlers = Effect.gen(function* () {
     },
     Effect.provideService(Exec, exec),
   )
+  const setName = Effect.fnUntraced(function* ({ id }: Open, name: string) {
+    if (SubscriptionRef.getUnsafe(list).some((one) => one.id === id && one.name !== name)) yield* patch(id, { name })
+  })
   const updateName = Effect.fnUntraced(function* (terminal: Open) {
     if (terminal.ended) return
-    const program = yield* programIn(terminal)
+    terminal.looks += 1
+    const look = terminal.looks
+    let program = yield* programIn(terminal)
     if (program === null) yield* updateFolder(terminal)
-    const name = program ?? nameOfFolder(terminal.folder)
-    if (SubscriptionRef.getUnsafe(list).some((one) => one.id === terminal.id && one.name !== name))
-      yield* patch(terminal.id, { name })
+    yield* setName(terminal, program ?? nameOfFolder(terminal.folder))
+    for (const delay of LATER_LOOKS) {
+      if (program !== null) return
+      yield* Effect.sleep(delay)
+      if (terminal.ended || terminal.looks !== look) return
+      program = yield* programIn(terminal)
+      if (program !== null) yield* setName(terminal, program)
+    }
   })
 
   const start = Effect.fnUntraced(function* (
@@ -249,6 +263,7 @@ export const terminalHandlers = Effect.gen(function* () {
       folder: cwd,
       pause: null,
       nameCheck: null,
+      looks: 0,
     }
     open.set(terminal.id, terminal)
     process.onData((data) => {

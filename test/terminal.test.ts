@@ -337,6 +337,11 @@ describe('terminals', () => {
       assert.strictEqual(again.seen.text, seen.text)
       yield* type(id, '\x03')
       yield* until(() => list()[0]?.name === 'src')
+      // It starts long after the shell's last output, and says nothing.
+      yield* type(id, 'read -t 1; sleep 61\r')
+      yield* until(() => list()[0]?.name === 'sleep')
+      yield* type(id, '\x03')
+      yield* until(() => list()[0]?.name === 'src')
       assert.isNull(yield* api.CloseTerminal({ terminalId: id, ask: true }))
       yield* Fiber.join(again.fiber)
       yield* until(() => list().length === 0)
