@@ -62,7 +62,7 @@ export const useBuffers = (place: Place) => {
         client('SaveFile', { place, path, text: buffer.doc.toString(), version }).pipe(
           Effect.tap((result) =>
             Effect.sync(() => {
-              if (result._tag === 'Saved') change(file, () => saved(buffer.doc, result.version))
+              if (result._tag === 'Saved') change(file, (now) => saved(now, buffer, result.version))
               else refused.push(result.now)
             }),
           ),

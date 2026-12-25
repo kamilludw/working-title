@@ -74,7 +74,8 @@ describe('unsaved text', () => {
 
   it('is saved as it was sent, also when the user typed on', () => {
     const sent = typed(start, 'a')
-    const now = apply(typed(sent, 'b'), saved(sent.doc, v('2')))
+    const later = typed(sent, 'b')
+    const now = apply(later, saved(later, sent, v('2')))
     assert.isTrue(isUnsaved(now))
     assert.isNull(meet(now, { text: sent.doc.toString(), version: v('2') }))
     assert.isFalse(isUnsaved(apply(sent, meet(sent, { text: sent.doc.toString(), version: v('2') }))))

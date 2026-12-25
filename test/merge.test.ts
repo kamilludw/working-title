@@ -135,7 +135,7 @@ describe('unsaved text and a change on disk', () => {
 
   it('ask once a merge is undone that was saved, or was followed by another', () => {
     const both = apply(mine, meet(mine, theirs))
-    const kept = apply(both, saved(both.doc, v('3')))
+    const kept = apply(both, saved(both, both, v('3')))
     assert.deepStrictEqual(baseOf(run(undo, kept)).theirs, disk('my a\nb\nC\n', '3'))
 
     const more = disk('a\nb\nC\nd\n', '3')
@@ -150,6 +150,18 @@ describe('unsaved text and a change on disk', () => {
     assert.isNull(baseOf(run(redo, run(redo, none))).theirs)
     // Whoever keeps theirs has seen it.
     assert.isNull(baseOf(apply(once, keepMine(more))).theirs)
+  })
+
+  it('ask when a merge is undone while it is being saved', () => {
+    const both = apply(mine, meet(mine, theirs))
+    const back = run(undo, both)
+    const now = apply(back, saved(back, both, v('3')))
+    assert.strictEqual(now.doc.toString(), 'my a\nb\nc\n')
+    assert.strictEqual(baseOf(now).version, v('1'))
+    assert.deepStrictEqual(baseOf(now).theirs, disk('my a\nb\nC\n', '3'))
+    // Undone and redone, it is what was sent.
+    const again = run(redo, back)
+    assert.isFalse(isUnsaved(apply(again, saved(again, both, v('3')))))
   })
 
   it('ask while there is something to redo, which a merge would end', () => {

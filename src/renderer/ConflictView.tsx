@@ -81,7 +81,7 @@ const useConflictEditor = (place: Place, prefix: string, path: string, disk: Dis
       client('SaveConflict', { place, path, text: now.doc.toString(), version }).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
-            if (result._tag === 'Saved') change(() => saved(now.doc, result.version))
+            if (result._tag === 'Saved') change((state) => saved(state, now, result.version))
             else if (result.now._tag === 'Text') readMeanwhile.current = result.now
           }),
         ),

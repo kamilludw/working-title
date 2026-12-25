@@ -145,10 +145,14 @@ export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null =>
   }
 }
 
-/** `text` was written, and may have been changed since. */
-export const saved = (text: Text, version: FileVersion): TransactionSpec => ({
-  effects: setBase.of({ version, text, theirs: null }),
-})
+/** The text of `sent` was written, and may have been changed since. */
+export const saved = (buffer: EditorState, sent: EditorState, version: FileVersion): TransactionSpec => {
+  const written: Base = { version, text: sent.doc, theirs: null }
+  const base = baseOf(buffer)
+  // A merge was undone meanwhile, so the text lacks what was in it when it was sent.
+  const isOlder = base.version !== baseOf(sent).version
+  return { effects: setBase.of(isOlder ? rebased(written, base) : written) }
+}
 /** The next save replaces what somebody else wrote. */
 export const keepMine = ({ text, version }: Disk): TransactionSpec => ({
   effects: setBase.of({ version, text: textOf(text), theirs: null }),
