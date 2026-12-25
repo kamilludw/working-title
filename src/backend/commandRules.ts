@@ -121,6 +121,10 @@ const SURE_TASK = /^(run|build|seed|snapshot|migrate|load|import|sync|start|up)(
 /** Of tools whose first argument says what they do: those where that has tasks of its own. */
 const HAS_TASKS =
   /^(cargo (?!(b|bench|build|c|check|clippy|d|doc|fetch|fix|fmt|metadata|r|run|rustc|rustdoc|t|test|tree|version) )|dotnet ef |poetry (env|source) )/
+/** What Laravel's artisan calls those that lose data, install, or run any query. */
+const ARTISAN = /^(db|migrate:refresh|queue:clear|install:.*|.*:install)$/
+/** Python's way to start a tool that is judged by itself. Anything else after `-m`, or before it, may be any code. */
+const PYTHON_MODULE = /^((uv|poetry) run )?((\.\/)?\.?venv\/bin\/)?python3? -m (pytest|mypy|ruff)$/
 /** What Rails does with any code, template or query. */
 const RAILS_ANYTHING = /^(runner|r|console|c|dbconsole|db|new|plugin)$/
 /** Its own commands whose options look like those of rake, which gets nearly all the rest. */
@@ -335,18 +339,40 @@ const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>)
   if (!isTask(first))
     return first.startsWith('-') && tasks.some((task) => SURE_TASK.test(task)) ? null : ruleFrom(start)
   // It may hand the rest to that, as Laravel's `sail` does.
-  if (args.length > 1 && (TWO_WORDS.has(first) || ONE_WORD.has(first))) {
+  if (isArtisan(first) || (args.length > 1 && (TWO_WORDS.has(first) || ONE_WORD.has(first)))) {
     const inside = ruleOf(args)
     return inside && ruleFrom([...start, ...inside.split(' ')])
   }
   return runsAnything(first) || (program === 'coverage' && first === 'run') ? null : ruleFrom([...start, first])
 }
 
+/** Whether Python is to find a module, for which it looks in the folder first. */
+const runsModule = ([tool = '', option]: ReadonlyArray<string>) => /^python/.test(programOf(tool)) && option === '-m'
+const isArtisan = (word: string) => programOf(word) === 'artisan'
+
 /** The first words of a command that say what it does, or null when saying yes to those would say yes to anything. */
 const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   const [second = '', third = ''] = args
   const rule = (...words: ReadonlyArray<string>) => ruleFrom(words)
   if (/^\w+\+?=/.test(tool) || isRisky(tool, args)) return null
+  for (const count of [3, 5]) {
+    const start = [tool, ...args].slice(0, count)
+    if (start.every((word) => !word.includes(' ')) && PYTHON_MODULE.test(start.join(' '))) return start.join(' ')
+  }
+  if (isArtisan(tool))
+    return isTask(second) && !isGraveTask(second) && !ARTISAN.test(second) ? rule(tool, second) : null
+  if (tool === 'php' && isArtisan(second)) {
+    const inside = ruleOf(args)
+    return inside && rule(tool, ...inside.split(' '))
+  }
+  if (tool === 'terraform') return /^(validate|fmt)$/.test(second) ? rule(tool, second) : null
+  if (tool === 'cargo' && second === 'run') {
+    // The code that `cargo test` runs too, but with tasks of its own.
+    if (args.some((arg) => arg !== '--release' && isGraveTask(arg))) return null
+    const end = args.indexOf('--')
+    const options = end === -1 ? args.slice(1) : args.slice(1, end)
+    if (options.every((arg) => arg.startsWith('-'))) return rule(tool, second)
+  }
   if (isScript(tool)) {
     const program = programOf(tool)
     if (runsAnything(tool) || isGrave(basename(tool))) return null
@@ -415,7 +441,9 @@ export const missingRules = (
     // `@org/tool` is a package.
     runs.some(
       ([tool = '', second = '']) =>
-        (isScript(tool) && !tool.startsWith('@')) || (INTERPRETERS.has(tool) && isScript(second)),
+        (isScript(tool) && !tool.startsWith('@')) ||
+        (INTERPRETERS.has(tool) && (isScript(second) || isArtisan(second))) ||
+        runsModule([tool, second]),
     )
   )
     return null

@@ -572,6 +572,82 @@ describe('missingRules', () => {
       for (const length of [1, 2, 3])
         expect(missingRules(line, [line.split(' ').slice(0, length).join(' ')], '/repo'), line).toBeNull()
   })
+  it('names the task of artisan, however it is started', () => {
+    for (const tool of ['./artisan', 'php artisan', 'php ./artisan', './vendor/bin/sail artisan']) {
+      expect(missing(`${tool} test --filter=a`), tool).toEqual([`${tool} test`])
+      expect(missing(`${tool} test tests/a.php`, `${tool} test`), tool).toEqual([])
+      expect(missing(`${tool} route:list`, `${tool} test`), tool).toEqual([`${tool} route:list`])
+      expect(missing(`${tool} migrate`), tool).toEqual([`${tool} migrate`])
+      expect(isStillRule(tool, '/repo'), tool).toBe(false)
+      for (const task of [
+        ...['db:wipe', 'migrate:fresh', 'migrate:refresh', 'migrate:reset', 'migrate:rollback', 'queue:clear'],
+        ...['tinker', 'db', 'down', 'vendor:publish', 'install:api', '--env=x test', ''],
+      ])
+        expect(missingRules(`${tool} ${task}`, [tool, `${tool} ${task}`], '/repo'), `${tool} ${task}`).toBeNull()
+    }
+    // There it is another script.
+    for (const tool of ['php artisan', './artisan'])
+      expect(missing(`cd docs && ${tool} test`, `${tool} test`), tool).toBeNull()
+  })
+  it('judges what Python starts with -m as if it stood there by itself', () => {
+    for (const python of ['python', 'python3', '.venv/bin/python', 'uv run python', 'poetry run python3']) {
+      for (const [args, tool] of [
+        ['pytest -q tests/test_deploy.py -k deploy', 'pytest'],
+        ['mypy --strict src', 'mypy'],
+        ['ruff check --fix .', 'ruff'],
+      ] as const) {
+        const rule = `${python} -m ${tool}`
+        expect(missing(`${python} -m ${args}`), rule).toEqual([rule])
+        expect(missing(`${python} -m ${args}`, rule), rule).toEqual([])
+      }
+      for (const args of [
+        '-m pytest -p evil',
+        '-m pytest --rootdir=docs',
+        '-m pytest ../other',
+        '-m ruff check --config docs/x.toml',
+        '-c pytest',
+        '-m pip install x',
+        '-m http.server',
+        '-m pytest_evil',
+        '-X x -m pytest',
+        '-m',
+        '',
+      ])
+        expect(missingRules(`${python} ${args}`, [python, `${python} -m pytest`], '/repo'), args).toBeNull()
+      // Python looks for the module in the folder first.
+      expect(missing(`cd docs && ${python} -m pytest`, `${python} -m pytest`), python).toBeNull()
+    }
+    expect(missing('docs/python -m pytest')).toBeNull()
+    expect(missing('"python -m pytest" x')).toBeNull()
+  })
+  it('allows running the project’s own program, and what only checks Terraform', () => {
+    for (const [line, rule] of [
+      ['cargo run', 'cargo run'],
+      ['cargo run --release', 'cargo run'],
+      ['cargo run --bin=web -- --port 80 src/a.txt', 'cargo run'],
+      ['cargo run -- list', 'cargo run'],
+      ['terraform validate', 'terraform validate'],
+      ['terraform fmt -recursive modules', 'terraform fmt'],
+    ] as const) {
+      expect(missing(line), line).toEqual([rule])
+      expect(missing(line, rule), line).toEqual([])
+    }
+    for (const line of [
+      'cargo run -- drop',
+      'cargo run db drop',
+      'cargo run --bin=reset-db',
+      'cargo run --bin web',
+      'cargo run --manifest-path=docs/Cargo.toml',
+      'cargo run -- ../x',
+      'terraform -chdir=docs validate',
+      'terraform fmt ../x',
+      'terraform',
+      'terraform plan',
+      'terraform apply',
+      'terraform state rm x',
+    ])
+      expect(missingRules(line, ['cargo run', 'terraform', 'terraform fmt'], '/repo'), line).toBeNull()
+  })
   it('lets everyday options through', () => {
     for (const [line, rule] of [
       ['git log --oneline -5 --follow -- src/a.ts', 'git log'],
