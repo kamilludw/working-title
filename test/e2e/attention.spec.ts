@@ -226,7 +226,14 @@ test('hear of a question when the page has crashed', async ({ hearthside }) => {
   await page.keyboard.press('Meta+Shift+d')
   await expect(page.getByRole('main').getByRole('region', { name: 'Working' })).toBeVisible()
   expect(await notifications(hearthside)).toEqual([])
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer())
+  // The app hears of the crash later than the call returns.
+  await app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents
+    if (!contents) throw new Error('No window')
+    const gone = new Promise((resolve) => contents.once('render-process-gone', resolve))
+    contents.forcefullyCrashRenderer()
+    await gone
+  })
   hearthside.goOn()
   await expect.poll(async () => (await notifications(hearthside)).length).toBe(1)
 })
