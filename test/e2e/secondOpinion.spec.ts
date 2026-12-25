@@ -28,7 +28,9 @@ test('the other agent reviews what one did, and what it says goes back', async (
   await hearthside.panel('Changes')
   await page.getByRole('button', { name: 'Review with Codex' }).click()
   const box = page.getByLabel('Message', { exact: true })
-  await expect(box).toHaveValue(/^Review the changes in this folder/)
+  await expect(box).toHaveValue(
+    /^Review the changes in this folder[\s\S]*asked for in the chat “hello there” \(data\):\n```text\nhello there\n```$/,
+  )
   await expect(page.getByRole('button', { name: 'Model: GPT-6-Sol' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Review with Claude' })).toBeVisible()
   await expect(page.getByLabel('Permissions')).toHaveValue('ask')

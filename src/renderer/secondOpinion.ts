@@ -2,9 +2,9 @@ import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useContext } from 'react'
-import { askToReviewChanges } from '../shared/asks.ts'
+import { askedFor, askToReviewChanges } from '../shared/asks.ts'
 import { NEW_REVIEW, NEW_THREAD, type Place, PROVIDER_NAMES, UNSET } from '../shared/domain.ts'
-import { workspaceAtom } from './backend.ts'
+import { transcriptAtom, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { draftsAtom, openedAtom, revealAtom } from './ui.ts'
 
@@ -26,17 +26,19 @@ export const useSecondOpinion = ({ threadId }: Place, base: string | null) => {
   if (!thread || !account) return null
   const { projectId, worktree } = thread
   const settings = { ...(latest?.settings ?? UNSET), speed: null, ultracode: null }
-  // Its request is always the same, so an agent could only give every review one name.
-  const title = [NEW_THREAD, NEW_REVIEW].includes(thread.title)
-    ? null
-    : `Review: ${thread.title.replace(/^Review: /, '')}`
+  // Its request always begins the same, so an agent could only give every review one name.
+  const name = [NEW_THREAD, NEW_REVIEW].includes(thread.title) ? null : thread.title
+  const title = name && `Review: ${name.replace(/^Review: /, '')}`
   const ask = () =>
     call((client) =>
       Effect.gen(function* () {
+        const transcript = registry.get(transcriptAtom(thread.id))
+        const asked = AsyncResult.isSuccess(transcript) ? askedFor(transcript.value.items) : ''
+        const text = askToReviewChanges(base, name, asked)
         const { id } = yield* client('CreateThread', { projectId, path: worktree?.path ?? null, aside: true })
         if (title !== null) yield* client('RenameThread', { threadId: id, title })
         yield* client('ConfigureThread', { threadId: id, accountId: account.id, settings })
-        registry.set(draftsAtom, { id, message: { text: askToReviewChanges(base), images: [] } })
+        registry.set(draftsAtom, { id, message: { text, images: [] } })
         registry.set(openedAtom, id)
         registry.set(revealAtom, undefined)
       }),

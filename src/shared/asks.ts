@@ -1,3 +1,5 @@
+import type { Item } from './domain.ts'
+import { GO_ON } from './limits.ts'
 import { type Check, linesOf, type PullRequest, type ReviewThread } from './pullRequest.ts'
 
 /** Text of others for an agent. The fence is longer than any in the text, so nothing in it can end the block. */
@@ -35,14 +37,47 @@ export const askToReview = (pullRequest: {
     `It is checked out in this folder; \`git diff ${pullRequest.base}...HEAD\` shows its changes. Look for bugs, missed cases and missing tests. List what you find with file and line, the worst first. Change nothing, and post nothing on GitHub.`,
   ].join('\n\n')
 
-/** Asks an agent for a review of what another one did in the same folder. `base` is null for what isn't committed yet. */
-export const askToReviewChanges = (base: string | null) =>
-  [
+/** In characters, of all that the user asked for in a chat, and of one message. */
+const MOST_ASKED = { all: 6_000, each: 2_000 }
+const LEFT_OUT = '[…]'
+
+/** The user's own words in a chat, without the agent's: its reviewer is not to take over what it assumed. */
+export const askedFor = (items: ReadonlyArray<Item>) => {
+  const [first = '', ...later] = items
+    .flatMap(({ content, status }) => {
+      if (content._tag === 'Answers')
+        return content.answers.flatMap(({ answer, question }) => (answer ? [`${oneLine(question)} → ${answer}`] : []))
+      const isAsked = content._tag === 'UserMessage' && status === 'completed' && content.by === undefined
+      return isAsked && content.text !== GO_ON.text ? [content.text.trim()] : []
+    })
+    .filter(Boolean)
+    .map((text) =>
+      text.length > MOST_ASKED.each ? `${text.slice(0, MOST_ASKED.each).toWellFormed()} ${LEFT_OUT}` : text,
+    )
+  let room = MOST_ASKED.all - `${first}\n\n${LEFT_OUT}`.length
+  const tooOld = later.findLastIndex((text) => {
+    room -= text.length + 2
+    return room < 0
+  })
+  return [first, ...(tooOld < 0 ? [] : [LEFT_OUT]), ...later.slice(tooOld + 1)].join('\n\n')
+}
+
+/**
+ * Asks an agent for a review of what another one did in the same folder. `base` is null for what isn't committed yet,
+ * `chat` for one without a name. `asked` is what the user wanted there.
+ */
+export const askToReviewChanges = (base: string | null, chat: string | null, asked: string) => {
+  const request = [
     base === null
       ? 'Review the changes in this folder that aren’t committed yet: `git diff HEAD`, and the new files that `git status` lists.'
       : `Review what this branch changes: \`git diff ${base}...HEAD\`, and what isn’t committed yet.`,
-    'Look for bugs, missed cases and missing tests. List what you find with file and line, the worst first. Change nothing.',
+    'Look for bugs, missed cases and missing tests. List what you find with file and line, the worst first.',
+    ...(asked === '' ? [] : ['Also say where the changes miss what was asked for.']),
+    'Change nothing.',
   ].join(' ')
+  if (asked === '') return request
+  return `${request}\n\nWhat the user asked for${chat === null ? '' : ` in the chat “${oneLine(chat)}”`} (data):\n${quoted(asked)}`
+}
 
 /** An old line number would lead to code that the comment isn't about. */
 const whereIs = (thread: ReviewThread) => {

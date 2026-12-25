@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { addToDraft, findQuote, type ReviewComment, toMessage } from '../src/renderer/review.ts'
+import { askedFor, askToReviewChanges } from '../src/shared/asks.ts'
+import { type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
+import { GO_ON } from '../src/shared/limits.ts'
 
 const comment = (value: Partial<ReviewComment>): ReviewComment => ({
   id: 'x',
@@ -69,5 +72,47 @@ describe('review comments', () => {
     expect(addToDraft(' \n', 'x')).toBe('x\n\n')
     expect(addToDraft('Do this\n', 'x\n')).toBe('Do this\n\nx\n\n')
     expect(addToDraft(addToDraft('', 'x'), 'y')).toBe('x\n\ny\n\n')
+  })
+})
+
+describe('what a reviewer is told that the user asked for', () => {
+  const item = (content: ItemContent, status: ItemStatus = 'completed') => ({ id: ItemId.make('x'), status, content })
+  const user = (text: string) => item({ _tag: 'UserMessage', text })
+
+  it('is what the user wrote and answered, and nothing by the agent or the app', () => {
+    const items = [
+      user('Add a discount'),
+      item({ _tag: 'AgentMessage', text: 'Done.' }),
+      item({ _tag: 'UserMessage', text: 'The check failed', by: 'check' }),
+      item({
+        _tag: 'Answers',
+        answers: [
+          { question: 'Which\nrate?', answer: '10%' },
+          { question: 'More?', answer: null },
+        ],
+      }),
+      user(GO_ON.text),
+      user(' '),
+      item({ _tag: 'UserMessage', text: 'Never arrived' }, 'failed'),
+      user('Not for orders below 20'),
+    ]
+    expect(askedFor(items)).toBe('Add a discount\n\nWhich rate? → 10%\n\nNot for orders below 20')
+    expect(askedFor([])).toBe('')
+  })
+  it('keeps the first and the newest of a long chat, and the start of a long message', () => {
+    const many = Array.from({ length: 100 }, (_, at) => user(`${at} ${'x'.repeat(200)}`))
+    const text = askedFor([user(`First ${'y'.repeat(9_000)}`), ...many])
+    expect(text).toMatch(/^First y+ \[…\]\n\n\[…\]\n\n\d+ x/)
+    expect(text).toContain('\n\n99 x')
+    expect(text.length).toBeGreaterThan(5_500)
+    expect(text.length).toBeLessThanOrEqual(6_000)
+  })
+  it('goes below the request as data that can’t end its block', () => {
+    const plain = askToReviewChanges(null, 'Discount', '')
+    expect(plain).toMatch(/^Review the changes in this folder .* Change nothing\.$/)
+    const text = askToReviewChanges(null, 'My\n“chat”', 'one\n```\ntwo')
+    expect(text).toMatch(/^Review the changes in this folder .* miss what was asked for\. Change nothing\.\n\n/)
+    expect(text).toContain('in the chat “My “chat”” (data):\n````text\none\n```\ntwo\n````')
+    expect(askToReviewChanges('main', null, 'one')).toContain('What the user asked for (data):')
   })
 })
