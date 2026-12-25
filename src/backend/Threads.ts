@@ -1320,6 +1320,8 @@ export class Threads extends Context.Service<
       /** Has the agent of a copied thread copy its conversation too. Without one the thread is handed over. */
       const copyConversation = Effect.fnUntraced(function* (thread: Live, cwd: string) {
         const { account: id, copyOf, providerThreadOf } = thread.row
+        // It began a conversation of its own when there was no copy, and would go on with that one.
+        if (thread.session) return
         if (copyOf === null || providerThreadOf !== null || copyOf.account !== id || copyOf.cwd !== cwd) return
         const account = yield* accounts.find(id)
         const home = yield* accounts.home(account)

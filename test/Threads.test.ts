@@ -2961,6 +2961,21 @@ describe('Accounts', () => {
     }),
   )
 
+  it.live('hands a copied chat over to an agent that started without a copy, even if one could be made now', () =>
+    Effect.gen(function* () {
+      const { app, copying, did, id, say } = yield* copied()
+      copying.fails = true
+      yield* app.threads.sendTurn(id, 'first')
+      yield* app.threads.interrupt(id)
+      yield* stateIs(app.threads, id, 'Idle')
+      assert.deepStrictEqual(did().slice(1), ['start null'])
+      copying.fails = false
+      yield* say('second')
+      assert.strictEqual(did().length, 3)
+      assert.match(did().at(-1) ?? '', /^turn <earlier_conversation>\n.*Codex: re: one\n.*User: first\n.*second$/s)
+    }),
+  )
+
   it.live('only copies what the conversation had, as the first message of a turn', () =>
     Effect.gen(function* () {
       const { app, did, emit, from, fork } = yield* copied()
