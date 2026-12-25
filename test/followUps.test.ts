@@ -50,10 +50,15 @@ const pass = Effect.fnUntraced(function* (time: Duration.Input) {
   const all = Duration.toMillis(time)
   const step = Math.max(5_000, all / 200)
   const realPause = Effect.promise(() => new Promise((done) => setTimeout(done, 5)))
+  // Or what may take 10 seconds, such as saving the files, has none of them.
+  const started = Effect.gen(function* () {
+    while ((yield* Stream.runHead(threads.workspace)).pipe(Option.exists(isAnyStarting))) yield* realPause
+  })
+  yield* started
   for (let left = all; left > 0; left -= step) {
     yield* TestClock.adjust(Math.min(step, left))
     yield* realPause
-    while ((yield* Stream.runHead(threads.workspace)).pipe(Option.exists(isAnyStarting))) yield* realPause
+    yield* started
   }
 })
 const isAnyStarting = ({ threads }: Workspace) => threads.some(({ state }) => state._tag === 'Starting')
