@@ -7,6 +7,8 @@ import { FORMULA, lettersIn, markFormulas } from '../src/renderer/formulas.ts'
 
 const text = (...lines: ReadonlyArray<string>) => lines.join('\n')
 
+const html = (part: string) => renderToStaticMarkup(createElement(Markdown, null, part)).trim()
+
 describe('formulas in a reply', () => {
   it('are marked in a line, a list and a table', () => {
     expect(markFormulas('Let \\(x_i\\) and \\( y \\) be.')).toBe(
@@ -30,6 +32,17 @@ describe('formulas in a reply', () => {
       text('1. ```math', '   \\[', '   x', '   \\]', '   ```', '   So', '> ```math', '> \\[y\\]', '> ```'),
     )
   })
+  it('end at their first closing mark, with or without a full stop', () => {
+    expect(markFormulas(text('\\[ x = 1 \\].', '', 'Then.', '', '\\[', 'y', '\\],', 'So **z**.'))).toBe(
+      text(
+        ...['```math', '\\[ x = 1 \\].', '```', '', 'Then.', ''],
+        ...['```math', '\\[', 'y', '\\],', '```', 'So **z**.'],
+      ),
+    )
+    expect(markFormulas(text('$$x$$ is the sum.', '', '$$y$$'))).toBe(
+      text('$$x$$ is the sum.', '', '```math', '$$y$$', '```'),
+    )
+  })
   it('show what is written of them until they end', () => {
     const [block, ...others] = blocksOf(markFormulas(text('\\[', 'L', '', '=')))
     expect(block).toBe(text('```', '\\[', 'L', '', '='))
@@ -37,7 +50,6 @@ describe('formulas in a reply', () => {
     expect(markFormulas('Let \\(x_')).toBe('Let \\(x_')
   })
   it('are cut into blocks that give the same as the whole, at every letter', () => {
-    const html = (part: string) => renderToStaticMarkup(createElement(Markdown, null, part)).trim()
     const written =
       'So \\(a\\):\n\\[\nL\n\n=\n- b\n\\]\n\n1. \\[ x \\]\n\n   \\[\n\n   y\n   \\]\n\nThen\n\n$$\nz\n$$\n\nEnd'
     for (let length = 1; length <= written.length; length++) {
@@ -51,6 +63,7 @@ describe('formulas in a reply', () => {
     ['in a block of code in a list', text('- ~~~', '  \\[x\\]', '  ~~~')],
     ['in a diff of Markdown', text('```diff', '- ```', '\\[x\\]', '```')],
     ['as brackets in a text', '\\[WIP\\] Done, \\[a\\](b)'],
+    ['as notes', text('\\[1\\] Smith', '\\[2\\] Jones, see \\[1\\]')],
     ['with a backslash of its own', '\\\\(x\\\\)'],
     ['as prices and variables', 'From $5 to $6, `echo $$`, $$ or $$'],
     ['with code before its end', text('\\[ x', '```', '\\]', '```')],

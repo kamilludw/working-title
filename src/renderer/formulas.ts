@@ -7,7 +7,8 @@ const CODE = /^(?:`{3,}(?=[^`]*$)|~{3,})/
 /** Code comes first, as nothing in it is a formula. */
 const IN_LINE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(?<!\\)\\\([^`]+?\\\)/g
 
-const isEnd = (text: string, mark: string) => (mark === '$$' ? /\$\$\s*$/.test(text) : /(?<!\\)\\\]\s*$/.test(text))
+/** What comes after the first closing mark in a line. */
+const afterEnd = (text: string, mark: string) => (mark === '$$' ? /\$\$(.*)$/ : /(?<!\\)\\\](.*)$/).exec(text)?.[1]
 
 /**
  * Markdown takes the backslashes of `\(…\)` and `\[…\]` away. Here those become code, whose text stays as it is, and so
@@ -34,8 +35,10 @@ export const markFormulas = (text: string): string => {
     if (mark !== undefined) {
       let end = at
       let shown = first
-      while (end < lines.length && !isEnd(shown, mark) && !CODE.test(shown.trimStart())) shown = lines[++end] ?? ''
-      const isWhole = end < lines.length && isEnd(shown, mark)
+      while (end < lines.length && afterEnd(shown, mark) === undefined && !CODE.test(shown.trimStart()))
+        shown = lines[++end] ?? ''
+      // A sentence can end with it. `Formula` draws the full stop too.
+      const isWhole = /^[.,;:!?]?\s*$/.test(afterEnd(shown, mark) ?? 'none')
       // One that is still being written. With more in its line it can be something else.
       if (isWhole || (end === lines.length && first.trim() === '')) {
         const next = prefix.replace(/[^>\t]/g, ' ')

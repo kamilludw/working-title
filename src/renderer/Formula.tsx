@@ -23,7 +23,9 @@ let loaded: typeof Katex | null = null
 
 /** A formula in LaTeX, with or without the marks around it. What can't be drawn stays as it was written. */
 export const Formula = ({ code }: { readonly code: string }) => {
-  const [, mark, tex = code] = /^\s*(\\\(|\\\[|\$\$)([\s\S]*)(?:\\\)|\\\]|\$\$)\s*$/.exec(code) ?? []
+  const [, mark, inner = code, stop = ''] =
+    /^\s*(\\\(|\\\[|\$\$)([\s\S]*)(?:\\\)|\\\]|\$\$)([.,;:!?]?)\s*$/.exec(code) ?? []
+  const tex = inner + stop
   const isInLine = mark === '\\('
   const box = useRef<HTMLDivElement & HTMLSpanElement>(null)
   const [katex, setKatex] = useState(() => loaded)
