@@ -76,6 +76,7 @@ const setup = Effect.gen(function* () {
     Layer.mock(Threads, {
       workspace: Stream.make(workspace),
       isLookedAt: () => false,
+      seesQuestions: () => false,
       isSetUnread: () => false,
       cutOff: [],
       unfinished: [],

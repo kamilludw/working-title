@@ -67,6 +67,7 @@ describe('the address of tickets', () => {
           Layer.mock(Threads, {
             findProject: () => Effect.succeed({} as never),
             isLookedAt: () => false,
+            seesQuestions: () => false,
             isSetUnread: () => false,
             cutOff: [],
             unfinished: [],

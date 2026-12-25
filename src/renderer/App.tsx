@@ -32,6 +32,7 @@ import { QuickOpen } from './files/QuickOpen.tsx'
 import { IconButton } from './Icon.tsx'
 import { Farewells, useDeleteThread } from './Leaving.tsx'
 import { Overview } from './overview/Overview.tsx'
+import { topAtom } from './overview/state.ts'
 import { ProjectView } from './ProjectView.tsx'
 import { PullRequestInbox } from './PullRequestInbox.tsx'
 import { Panel } from './panels.tsx'
@@ -136,6 +137,7 @@ export const App = () => {
     settings === null ? `${opened} ${compared === opened}` : 'settings',
     settings === null ? (openedThread?.id ?? null) : null,
     settings === null ? (rival?.id ?? null) : null,
+    useAtomValue(topAtom),
   )
 
   const archiveThread = (threadId: ThreadId, on: boolean) => {

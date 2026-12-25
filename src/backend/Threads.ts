@@ -317,9 +317,13 @@ export class Threads extends Context.Service<
     readonly archive: (id: ThreadId, on: boolean | 'leaving') => Effect.Effect<void, Rejected>
     /** Of one that is archived: whether that is only for as long as its deletion can be undone. */
     readonly isLeaving: (id: ThreadId) => Effect.Effect<boolean>
-    /** Tells which threads the user has in front of them, and whether that is because they went to another one. */
-    readonly look: (ids: ReadonlyArray<ThreadId>, moved: boolean) => Effect.Effect<void, Rejected>
+    /**
+     * Tells which threads the user has in front of them, and whether that is because they went to another one.
+     * `questions`: they see where every question appears.
+     */
+    readonly look: (ids: ReadonlyArray<ThreadId>, moved: boolean, questions?: boolean) => Effect.Effect<void, Rejected>
     readonly isLookedAt: (id: ThreadId) => boolean
+    readonly seesQuestions: () => boolean
     /** For the user, to come back to it. One that is in front of them stays unread until they go elsewhere. */
     readonly setUnread: (id: ThreadId) => Effect.Effect<void, Rejected>
     /** Whether it is unread because of that, which is no news. */
@@ -429,6 +433,7 @@ export class Threads extends Context.Service<
       const refilled = yield* PubSub.unbounded<ThreadId>()
       let isDecided: (thread: Pick<Thread, 'id' | 'projectId'>) => boolean = () => false
       let lookedAt: ReadonlyArray<ThreadId> = []
+      let seesQuestions = false
       /** What `setUnread` gave threads as `unread`, since the user last went to another one. */
       const setByUser = new Map<ThreadId, number>()
       const saveSetByUser = Effect.suspend(() =>
@@ -1695,8 +1700,9 @@ export class Threads extends Context.Service<
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
         }),
 
-        look: Effect.fn('Threads.look')(function* (ids, moved) {
+        look: Effect.fn('Threads.look')(function* (ids, moved, questions = false) {
           lookedAt = ids
+          seesQuestions = questions
           if (moved && setByUser.size > 0) {
             setByUser.clear()
             yield* saveSetByUser
@@ -1710,6 +1716,7 @@ export class Threads extends Context.Service<
           }
         }),
         isLookedAt: (id) => lookedAt.includes(id),
+        seesQuestions: () => seesQuestions,
         setUnread: Effect.fn('Threads.setUnread')(function* (id) {
           const thread = yield* open(id)
           if (thread.row.archived || thread.row.unread !== null) return

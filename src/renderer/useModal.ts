@@ -1,4 +1,9 @@
+import { useAtomSet } from '@effect/atom-react'
+import { Atom } from 'effect/reactivity'
 import { type SyntheticEvent, useEffect, useRef } from 'react'
+
+/** How many dialogs are over the window. */
+export const modalsAtom = Atom.make(0).pipe(Atom.keepAlive)
 
 /**
  * For a `<dialog>` over the window that is there for as long as it is open. `onClose` runs at once: the browser's own
@@ -6,7 +11,12 @@ import { type SyntheticEvent, useEffect, useRef } from 'react'
  */
 export const useModal = (onClose: () => void) => {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => ref.current?.showModal(), [])
+  const count = useAtomSet(modalsAtom)
+  useEffect(() => {
+    ref.current?.showModal()
+    count((open) => open + 1)
+    return () => count((open) => open - 1)
+  }, [])
   /** Whether it was still open. The focus is back where it was afterwards. */
   const close = () => {
     if (!ref.current) return false

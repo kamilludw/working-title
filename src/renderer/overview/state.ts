@@ -34,6 +34,8 @@ export const overviewAtom = Atom.make((get) => {
 })
 /** Where the keys work. */
 export const markedAtom = Atom.make<ThreadId | null>(null).pipe(Atom.keepAlive)
+/** Whether the top of the page is on screen, where chats that need the user are. */
+export const topAtom = Atom.make(false).pipe(Atom.keepAlive)
 /** How the user left the page. */
 export const visitAtom = Atom.make<Visit>({ chosen: false, leftAt: 0 }).pipe(Atom.keepAlive)
 

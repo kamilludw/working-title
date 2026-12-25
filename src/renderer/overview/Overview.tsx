@@ -1,4 +1,4 @@
-import { RegistryContext, useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
+import { RegistryContext, useAtom, useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Cause, Effect, Exit, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import {
@@ -44,6 +44,7 @@ import {
   folderOf,
   markedAtom,
   overviewAtom,
+  topAtom,
   visitAtom,
 } from './state.ts'
 
@@ -402,6 +403,12 @@ export const Overview = (props: {
   const now = useNow()
   const registry = useContext(RegistryContext)
   const page = useRef<HTMLDivElement>(null)
+  const setAtTop = useAtomSet(topAtom)
+  const isLoaded = groups !== null
+  useEffect(() => {
+    setAtTop(isLoaded && page.current?.scrollTop === 0)
+    return () => setAtTop(false)
+  }, [isLoaded])
   const chats = groups?.flatMap((group) => group.chats) ?? []
   const [marked, setMarked] = useAtom(markedAtom)
   const isIn = (id: ThreadId | null) => chats.some(({ thread }) => thread.id === id)
@@ -594,7 +601,13 @@ export const Overview = (props: {
         </span>
       </header>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the keys are those of the rows in it. */}
-      <div ref={page} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3" onKeyDown={onKeyDown} onBlur={onBlur}>
+      <div
+        ref={page}
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3"
+        onKeyDown={onKeyDown}
+        onBlur={onBlur}
+        onScroll={({ currentTarget }) => setAtTop(currentTarget.scrollTop === 0)}
+      >
         {groups?.length === 0 && <p className="px-2 text-muted">No chats yet.</p>}
         {groups?.map((group) => (
           <section key={group.name} aria-label={group.name}>

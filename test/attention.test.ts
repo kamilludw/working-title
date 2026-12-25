@@ -343,6 +343,27 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('is no question while they look at the overview, but still that a chat finished', () =>
+    Effect.gen(function* () {
+      const { news, newThread, threads, until } = yield* (yield* setup).launch
+      const [seen, done, missed] = [yield* newThread, yield* newThread, yield* newThread]
+      yield* threads.look([], true, true)
+      yield* threads.sendTurn(seen, 'approve this')
+      yield* threads.workspace.pipe(
+        Stream.takeUntil((all) => all.threads.some(({ state }) => state._tag === 'AwaitingApproval')),
+        Stream.runDrain,
+      )
+      yield* threads.sendTurn(done, 'hello')
+      yield* until(() => news().length > 0)
+      assert.deepInclude(news()[0], { _tag: 'Notify', threadId: done })
+      // Scrolled away from it, or gone to another app.
+      yield* threads.look([], false, false)
+      yield* threads.sendTurn(missed, 'approve that')
+      yield* until(() => news().length > 1)
+      assert.deepInclude(news()[1], { _tag: 'Notify', threadId: missed })
+    }),
+  )
+
   it.live('is only what they chose, and not a message stopped at once', () =>
     Effect.gen(function* () {
       const { launch } = yield* setup
@@ -419,6 +440,7 @@ describe('what the user hears about', () => {
               unfinished: [],
               workspace: SubscriptionRef.changes(workspace),
               isLookedAt: () => false,
+              seesQuestions: () => false,
               isSetUnread: ({ unread }) => unread === 1,
               watch: () => Stream.succeed({ _tag: 'Snapshot', items: [], approvals: [] }),
             }),

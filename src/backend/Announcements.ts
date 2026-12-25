@@ -184,7 +184,7 @@ export const layer = (main: MainPort) =>
         // What keeps quiet about it. Whatever isn't sure to be known already is announced.
         if (threads.isLookedAt(thread.id)) return
         if (thread.state._tag === 'AwaitingApproval') {
-          if (!needsYou) return
+          if (!needsYou || threads.seesQuestions()) return
         } else {
           // An earlier turn, once it goes on after a question.
           if (!finished || isActive(thread.state)) return

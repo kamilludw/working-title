@@ -161,6 +161,48 @@ test('hear about chats out of sight, and answer from outside the window', async 
     .toEqual([{ title: 'shop · slow one', body: 'You chose decline', silent: true, actions: [] }])
 })
 
+test('hear of no question that the overview shows', async ({ hearthside }) => {
+  const { page } = hearthside
+  const overview = page.getByRole('main')
+  const asked = overview.getByRole('region', { name: 'Needs you' }).getByRole('listitem')
+  /** One that asks after a while. */
+  const ask = async (count: number) => {
+    await hearthside.newThread()
+    await hearthside.send('delegate')
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+    await hearthside.send(`approve ${count}`)
+    await page.keyboard.press('Meta+Shift+d')
+    await expect(overview.getByRole('region', { name: 'Working' })).toBeVisible()
+  }
+  await ask(1)
+  await expect(asked).toHaveCount(1)
+  await page.waitForTimeout(500)
+  expect(await notifications(hearthside)).toEqual([])
+
+  // With something over it, it can't be seen.
+  await ask(2)
+  await page.keyboard.press('Meta+k')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect.poll(async () => (await notifications(hearthside)).length).toBe(1)
+  await page.keyboard.press('Escape')
+  await ask(3)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect.poll(async () => (await notifications(hearthside)).length).toBe(2)
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await ask(4)
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(900, 400))
+  await overview.locator('[data-open]').last().focus()
+  await expect
+    .poll(() =>
+      overview
+        .locator('.overflow-y-auto')
+        .first()
+        .evaluate((it) => it.scrollTop),
+    )
+    .toBeGreaterThan(0)
+  await expect.poll(async () => (await notifications(hearthside)).length).toBe(3)
+})
+
 test('choose what to hear about', async ({ hearthside }) => {
   const switches = () => hearthside.page.getByRole('switch')
   const open = async () => {
