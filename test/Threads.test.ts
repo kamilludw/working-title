@@ -2910,10 +2910,13 @@ describe('an agent that goes to a worktree by itself', () => {
         yield* turn()
         assert.strictEqual(starts(), 1)
         assert.deepStrictEqual((yield* threads.findThread(id)).background, tasks)
-        yield* emit({ _tag: 'BackgroundChanged', tasks: [] })
+        // Codex's list is a few seconds behind that.
         leftRunning.is = false
         yield* turn()
         assert.strictEqual(starts(), 2)
+        const { items } = yield* snapshot(threads, id)
+        assert.isFalse(items.some(({ content }) => content._tag === 'Notice' && content.text.includes('pnpm dev')))
+        assert.deepStrictEqual((yield* threads.findThread(id)).background, [])
       }),
   )
 })

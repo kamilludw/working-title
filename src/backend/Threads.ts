@@ -1321,9 +1321,14 @@ export class Threads extends Context.Service<
         const { session: open } = thread
         // The port can wait: the agent may have gone to another folder itself, and left something running there.
         const fits = open?.grants === grants && open.isStrange === isStrange
-        if (fits && (open.port === port || (yield* open.api.isNeeded)) && thread.session === open) {
-          turn.at = 'connected'
-          return open.api
+        const isKept = fits && (open.port === port || (yield* open.api.isNeeded))
+        if (fits && thread.session === open) {
+          if (isKept) {
+            turn.at = 'connected'
+            return open.api
+          }
+          // The list may be older than that answer.
+          yield* patchThread(thread.row.id, NOTHING_LEFT)
         }
         // It keeps what it was given when it started.
         yield* drop(thread, 'The agent had to start anew, which ended')
