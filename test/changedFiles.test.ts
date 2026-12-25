@@ -53,6 +53,10 @@ describe('a filter on the changed files', () => {
     expect(found('Basket')[0]).toEqual([['src/cart.ts'], 1])
     expect(matching(groups, ' ')).toBe(groups)
   })
+  it('keeps conflicts in every list', () => {
+    const [found] = matching([group(unstaged, file('both.ts', { status: 'conflicted' }), ...many)], 'nowhere')
+    expect(found?.files.map(({ path }) => path)).toEqual(['both.ts'])
+  })
   it('does nothing with few files', () => {
     const groups = [group(staged, moved)]
     expect(matching(groups, 'zzz')).toBe(groups)

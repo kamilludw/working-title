@@ -19,14 +19,14 @@ export type ListedGroup = ChangedGroup & { readonly total?: number }
 
 export const needsFilter = (groups: ReadonlyArray<ChangedGroup>) =>
   groups.reduce((sum, { files, unlisted }) => sum + files.length + unlisted, 0) > 15
-/** The groups with only the files that `filter` finds. */
+/** The groups with only the files that `filter` finds, and those with conflicts. */
 export const matching = (groups: ReadonlyArray<ChangedGroup>, filter: string): ReadonlyArray<ListedGroup> => {
   const wanted = filter.trim().toLowerCase()
   if (wanted === '' || !needsFilter(groups)) return groups
   const isWanted = (path: string | null) => path?.toLowerCase().includes(wanted) ?? false
   return groups.map((group) => ({
     ...group,
-    files: group.files.filter(({ from, path }) => isWanted(path) || isWanted(from)),
+    files: group.files.filter(({ from, path, status }) => status === 'conflicted' || isWanted(path) || isWanted(from)),
     total: group.files.length + group.unlisted,
   }))
 }
