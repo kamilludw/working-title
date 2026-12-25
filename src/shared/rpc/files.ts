@@ -42,8 +42,13 @@ export const FileContent = Schema.Union([
 ])
 export type FileContent = typeof FileContent.Type
 
+/** Of the app's last write to a file. What was read before that write has a lower one, and says nothing any more. */
+const WriteNumber = Schema.Number
+export const FileNow = Schema.Struct({ content: FileContent, writeNumber: WriteNumber })
+export type FileNow = typeof FileNow.Type
+
 export const SaveResult = Schema.Union([
-  Schema.TaggedStruct('Saved', { version: FileVersion }),
+  Schema.TaggedStruct('Saved', { version: FileVersion, writeNumber: WriteNumber }),
   /** Nothing was written: somebody else changed the file first. */
   Schema.TaggedStruct('Changed', { now: FileContent }),
 ])
@@ -117,7 +122,7 @@ export const FileChanges = Schema.Struct({
 export type FileChanges = typeof FileChanges.Type
 export const ReplaceResult = Schema.Struct({
   /** With the versions they have now. */
-  done: Schema.Array(Schema.Struct({ path: Schema.String, version: FileVersion })),
+  done: Schema.Array(Schema.Struct({ path: Schema.String, version: FileVersion, writeNumber: WriteNumber })),
   refused: LeftOut,
 })
 export type ReplaceResult = typeof ReplaceResult.Type
@@ -126,7 +131,8 @@ export type ReplaceResult = typeof ReplaceResult.Type
 export const FilesRpc = RpcGroup.make(
   /** What is in a folder, folders first, now and whenever that changes. */
   Rpc.make('WatchFolder', { payload: at, success: Schema.Array(FolderEntry), error: Rejected, stream: true }),
-  Rpc.make('WatchFile', { payload: at, success: FileContent, error: Rejected, stream: true }),
+  /** Tells again after each write by the app, also what it told before: somebody may have put that back at once. */
+  Rpc.make('WatchFile', { payload: at, success: FileNow, error: Rejected, stream: true }),
   Rpc.make('SaveFile', {
     /** `version`: what the text was made from. Null for a file that isn't there. */
     payload: { ...at, text: Schema.String, version: Schema.NullOr(FileVersion) },

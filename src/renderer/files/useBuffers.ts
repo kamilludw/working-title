@@ -6,7 +6,7 @@ import { Effect } from 'effect'
 import { useContext, useMemo } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { Change } from '../../shared/edits.ts'
-import type { FileContent } from '../../shared/rpc/files.ts'
+import type { FileContent, FileNow } from '../../shared/rpc/files.ts'
 import { errorAtom, useCall } from '../call.ts'
 import { baseOf, bufferOf, type Disk, GONE, isUnsaved, keepMine, meet, renamed, saved, takeTheirs } from './buffer.ts'
 import { bufferAtom, comparedAtom, folderAtom, inHalf, tabsAtom, unsavedAtom } from './state.ts'
@@ -18,7 +18,9 @@ import { allOpen, close, forget, isIn, move, movedPath, nameOf, type Side, show,
  */
 export const views = new Map<string, EditorView>()
 /** Files that are being saved, with what was read from the disk meanwhile. */
-const saving = new Map<string, FileContent | null>()
+const saving = new Map<string, FileNow | null>()
+/** The app's last write to each file that its text here takes into account. */
+const writeNumbers = new Map<string, number>()
 
 const diskOf = (content: FileContent): Disk => {
   if (content._tag === 'Text') return content
@@ -43,16 +45,24 @@ export const useBuffers = (place: Place) => {
       else registry.set(bufferAtom(file), buffer.update(spec).state)
     }
 
-    /** Takes in what the disk has. */
-    const read = (path: string, content: FileContent) => {
+    const take = (path: string, content: FileContent) => {
       const file = fileOf(path)
-      if (saving.has(file)) return void saving.set(file, content)
       const buffer = registry.get(bufferAtom(file))
       const disk = diskOf(content)
       if (!buffer) {
         if (disk.text !== null) registry.set(bufferAtom(file), bufferOf(nameOf(path), disk))
       } else if (disk.text === null && !isUnsaved(buffer)) registry.set(bufferAtom(file), null)
       else change(file, (buffer) => meet(buffer, disk))
+    }
+
+    /** Takes in what the disk has. */
+    const read = (path: string, now: FileNow) => {
+      const file = fileOf(path)
+      // It was on its way when the app wrote something else. As news it would undo that, and take its place in the history.
+      if (now.writeNumber < (writeNumbers.get(file) ?? 0)) return
+      if (saving.has(file)) return void saving.set(file, now)
+      writeNumbers.set(file, now.writeNumber)
+      take(path, now.content)
     }
 
     /** Whether everything is on disk now. */
@@ -68,15 +78,19 @@ export const useBuffers = (place: Place) => {
         client('SaveFile', { place, path, text: buffer.doc.toString(), version }).pipe(
           Effect.tap((result) =>
             Effect.sync(() => {
-              if (result._tag === 'Saved') change(file, (now) => saved(now, buffer, result.version))
-              else refused.push(result.now)
+              if (result._tag === 'Saved') {
+                writeNumbers.set(file, result.writeNumber)
+                change(file, (now) => saved(now, buffer, result.version))
+              } else refused.push(result.now)
             }),
           ),
         ),
       )
       const meanwhile = saving.get(file) ?? null
       saving.delete(file)
-      for (const content of [...refused, meanwhile]) if (content) read(path, content)
+      // What refused it was read last.
+      for (const content of refused) take(path, content)
+      if (meanwhile && refused.length === 0) read(path, meanwhile)
       const left = registry.get(bufferAtom(file))
       if (refused.some(({ _tag }) => _tag !== 'Text' && _tag !== 'Missing'))
         setError(`${path} is no longer a text file, so it was not saved.`)

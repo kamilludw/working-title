@@ -88,7 +88,7 @@ export const replaceIn = async (
       const content = await readContent(root, path)
       const isSame = content._tag === 'Text' && content.version === version
       const result = isSame ? await saveText(root, path, applyChanges(content.text, changes), version) : null
-      if (result?._tag === 'Saved') done.push({ path, version: result.version })
+      if (result?._tag === 'Saved') done.push({ path, version: result.version, writeNumber: result.writeNumber })
       else refused.push({ path, why: `${path} has changed since.` })
     } catch (error) {
       if (isDiskFull(error)) full = error

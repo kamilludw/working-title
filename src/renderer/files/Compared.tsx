@@ -24,7 +24,7 @@ const otherOf = (place: Place, folder: string, against: Against) => {
       return Atom.make((get) => {
         // With what isn't saved, if it is open.
         const open = _tag === 'File' ? get(bufferAtom(`${folder}/${path}`)) : null
-        return AsyncResult.map(get(onDisk), (content) => ({
+        return AsyncResult.map(get(onDisk), ({ content }) => ({
           name: _tag === 'File' ? path : 'On disk',
           text: open?.doc.toString() ?? (content._tag === 'Text' ? content.text : null),
         }))

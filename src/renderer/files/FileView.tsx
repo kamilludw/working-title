@@ -395,15 +395,16 @@ export const FileView = (props: {
       [place, path],
     ),
   )
-  const content = AsyncResult.isSuccess(disk) ? disk.value : null
+  const now = AsyncResult.isSuccess(disk) ? disk.value : null
+  const content = now?.content
   const isOpen = useAtomValue(isOpenAtom(file))
   const theirs = useAtomValue(theirsAtom(file))
   const preview = useAtomValue(previewAtom(inHalf(side, file)))
   const [against, setAgainst] = useAtom(comparedAtom(inHalf(side, file)))
   const blaming = useAtomValue(blamingAtom)
   useEffect(() => {
-    if (content) buffers.read(path, content)
-  }, [content, buffers, path])
+    if (now) buffers.read(path, now)
+  }, [now, buffers, path])
   const [outside, setOutside] = useState<OutsideFile | null>(null)
   const [goTo, setGoTo] = useAtom(goToAtom)
   // Somebody wants to see this file itself.

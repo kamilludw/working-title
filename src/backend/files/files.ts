@@ -1,11 +1,12 @@
 import { lstat, mkdir, readFile, rename, stat, statfs, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { Effect, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import {
   type FileContent,
   type FileKind,
+  type FileNow,
   FilesRpc,
   type FileVersion,
   opensOutside,
@@ -69,6 +70,21 @@ const contentAt = async (path: string, find: () => Promise<string>): Promise<Fil
 
 export const readContent = (root: string, path: string) => contentAt(path, () => toRead(root, path))
 
+/** By the path that the window has for the file. They go on from the clock, so none is lower after a restart. */
+const writeNumbers = new Map<string, number>()
+const FIRST = Date.now()
+let latest = FIRST
+const noteWrite = (root: string, path: string) => {
+  latest++
+  writeNumbers.set(join(root, path), latest)
+  return latest
+}
+export const readNow = async (root: string, path: string): Promise<FileNow> => {
+  // Before it is read, so that this is never too high.
+  const writeNumber = writeNumbers.get(join(root, path)) ?? FIRST
+  return { content: await readContent(root, path), writeNumber }
+}
+
 export const isDiskFull = (error: unknown) => codeOf(error) === 'ENOSPC'
 /** What the disk may need for itself when a file changes. */
 const SPARE = 64 * 1024
@@ -104,7 +120,7 @@ export const saveText = async (
       if (codeOf(error) === 'EEXIST') return changed()
       throw error
     }
-    return { _tag: 'Saved', version: versionOf(bytes) }
+    return { _tag: 'Saved', version: versionOf(bytes), writeNumber: noteWrite(root, path) }
   }
   const old = await readFile(file).catch((error) => {
     if (codeOf(error) === 'ENOENT') return null
@@ -113,7 +129,7 @@ export const saveText = async (
   if (old === null || versionOf(old) !== version) return changed()
   const bytes = encode(text, old)
   await overwrite(file, bytes, old)
-  return { _tag: 'Saved', version: versionOf(bytes) }
+  return { _tag: 'Saved', version: versionOf(bytes), writeNumber: noteWrite(root, path) }
 }
 
 export const create = async (root: string, path: string, kind: FileKind) => {
@@ -195,8 +211,7 @@ export const filesHandlers = Effect.gen(function* () {
             ),
           ),
       ),
-    WatchFile: ({ path, place }) =>
-      watching({ path, place }, concerns, (root) => io(path, () => readContent(root, path))),
+    WatchFile: ({ path, place }) => watching({ path, place }, concerns, (root) => io(path, () => readNow(root, path))),
     SaveFile: ({ path, place, text, version }) =>
       inFolder(place, (root) => io(path, () => saveText(root, path, text, version))),
     CreateFile: ({ kind, path, place }) => inFolder(place, (root) => io(path, () => create(root, path, kind))),

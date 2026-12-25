@@ -156,14 +156,17 @@ export const useReplace = (place: Place, buffers: Buffers) => {
       const answered = await call((client) =>
         Effect.map(client('ReplaceInFiles', { place, files }), (result) => {
           refused.push(...result.refused)
-          for (const { path, version } of result.done) {
+          for (const { path, version, writeNumber } of result.done) {
             const step = onDisk.find(({ file }) => file.path === path)?.step
             if (!step) continue
-            // The backend tells nothing of a file that had another text only for a moment, as when this is undone.
+            // At once: this may be undone before the backend tells.
             const buffer = registry.get(bufferAtom(fileOf(path)))
             const base = buffer && baseOf(buffer)
             if (base?.text && step.source._tag === 'Disk' && base.version === step.source.version)
-              buffers.read(path, { _tag: 'Text', version, text: applyChanges(base.text.toString(), step.changes) })
+              buffers.read(path, {
+                content: { _tag: 'Text', version, text: applyChanges(base.text.toString(), step.changes) },
+                writeNumber,
+              })
             finish(step, { _tag: 'Disk', version })
           }
         }),

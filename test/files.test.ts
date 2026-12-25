@@ -30,7 +30,7 @@ import { unreadable } from '../src/backend/unreadable.ts'
 import { Watch } from '../src/backend/Watch.ts'
 import { type Item, ItemId, type Place, ProjectId, ThreadId } from '../src/shared/domain.ts'
 import type { Rejected } from '../src/shared/rejected.ts'
-import { type SearchResult, WHOLE } from '../src/shared/rpc/files.ts'
+import { type FileNow, type SaveResult, type SearchResult, WHOLE } from '../src/shared/rpc/files.ts'
 import { soon } from './soon.ts'
 
 let home: string
@@ -119,7 +119,7 @@ describe('text files', () => {
     const result = await saveText(root, 'dos.txt', 'a\nnew\nb', version)
     assert.strictEqual(read('dos.txt'), '\uFEFFa\r\nnew\r\nb')
     assert.strictEqual(statSync(join(root, 'dos.txt')).mode & 0o777, 0o755)
-    assert.deepStrictEqual(result, { _tag: 'Saved', version: (await textOf('dos.txt')).version })
+    assert.strictEqual(result._tag === 'Saved' && result.version, (await textOf('dos.txt')).version)
 
     write('mixed.txt', 'a\r\nb\nc\rd\n')
     const mixed = await textOf('mixed.txt')
@@ -511,7 +511,7 @@ describe('watching', () => {
       })
       // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
       const { WatchFile, WatchFolder, WatchSearch } = handlers as any
-      const file = yield* collect(WatchFile(at('src/a.ts')) as Stream.Stream<{ _tag: string; text?: string }>)
+      const file = yield* collect(WatchFile(at('src/a.ts')) as Stream.Stream<FileNow>)
       const folder = yield* collect(WatchFolder(at('src')) as Stream.Stream<ReadonlyArray<{ name: string }>>)
       const search = yield* collect(
         WatchSearch({
@@ -538,7 +538,7 @@ describe('watching', () => {
       write('src/new.ts', '')
       yield* seen(3, 3, 4)
       assert.deepStrictEqual(
-        file.map(({ _tag, text }) => text ?? _tag),
+        file.map(({ content }) => ('text' in content ? content.text : content._tag)),
         ['one', 'two', 'Missing'],
       )
       assert.deepStrictEqual(
@@ -549,6 +549,33 @@ describe('watching', () => {
         search.map(Result.match({ onSuccess: ({ matches }) => matches.length, onFailure: ({ message }) => message })),
         [0, 1, 'src is not there any more.', 0],
       )
+    }).pipe(provided),
+  )
+
+  it.live('tells what was put back right after a save, with what was read before it told apart', () =>
+    Effect.gen(function* () {
+      write('a.ts', 'one')
+      const place = { projectId: ProjectId.make('p'), threadId: null } satisfies Place
+      // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
+      const { SaveFile, WatchFile } = (yield* filesHandlers) as any
+      const save = SaveFile as (of: unknown) => Effect.Effect<SaveResult, Rejected>
+      const seen: Array<FileNow> = []
+      yield* Effect.forkChild(
+        Stream.runForEach(WatchFile({ place, path: 'a.ts' }) as Stream.Stream<FileNow>, (it) =>
+          Effect.sync(() => seen.push(it)),
+        ),
+      )
+      const until = (count: number) => Effect.sleep(20).pipe(Effect.repeat({ until: () => seen.length >= count }), soon)
+      yield* until(1)
+      const { version } = yield* Effect.promise(() => textOf('a.ts'))
+      const saved = yield* save({ place, path: 'a.ts', text: 'my one', version })
+      write('a.ts', 'one')
+      yield* until(2)
+      const [first, last] = [seen[0], seen.at(-1)]
+      if (saved._tag !== 'Saved' || !first || !last) return assert.fail()
+      assert.deepStrictEqual(last.content, first.content)
+      assert.isBelow(first.writeNumber, saved.writeNumber)
+      assert.strictEqual(last.writeNumber, saved.writeNumber)
     }).pipe(provided),
   )
 
@@ -570,12 +597,14 @@ describe('watching', () => {
       const watched = Effect.fnUntraced(function* (path: string, isFolder = false) {
         const seen: Array<string> = []
         const at = { place: { projectId: ProjectId.make('p'), threadId: null } satisfies Place, path }
-        const stream: Stream.Stream<{ text?: string } | ReadonlyArray<{ name: string }>> = (
+        const stream: Stream.Stream<{ content: { text?: string } } | ReadonlyArray<{ name: string }>> = (
           isFolder ? WatchFolder : WatchFile
         )(at)
         yield* Effect.forkChild(
           Stream.runForEach(stream, (it) =>
-            Effect.sync(() => seen.push('map' in it ? it.map(({ name }) => name).join(' ') : (it.text ?? 'none'))),
+            Effect.sync(() =>
+              seen.push('map' in it ? it.map(({ name }) => name).join(' ') : (it.content.text ?? 'none')),
+            ),
           ),
         )
         const is = (...wanted: ReadonlyArray<string>) =>
