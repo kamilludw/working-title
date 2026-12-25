@@ -55,11 +55,18 @@ test('queue messages while the agent works, and change or drop them', async ({ h
   await queue(hearthside).nth(1).getByRole('button', { name: 'Delete' }).click()
   await expect(queue(hearthside)).toHaveText(['one'])
 
-  // Once does nothing.
-  await message.press('Escape')
-  await hearthside.page.waitForTimeout(1_100)
-  await message.press('Escape')
+  // Once does nothing, however often.
+  for (let i = 0; i < 3; i++) {
+    await message.press('Escape')
+    await hearthside.page.waitForTimeout(1_100)
+  }
+  // By the time the queue has changed, a Stop would have ended it.
+  await hearthside.send('late')
+  await expect(queue(hearthside)).toHaveText(['one', 'late'])
+  await queue(hearthside).nth(1).getByRole('button', { name: 'Delete' }).click()
+  await expect(queue(hearthside)).toHaveText(['one'])
   await expect(button(hearthside, 'Stop')).toBeVisible()
+  await message.press('Escape')
   await message.press('Escape')
   await expect(button(hearthside, 'Stop')).toBeHidden()
   await expect(queue(hearthside)).toHaveText(['oneSend queued'])

@@ -154,9 +154,14 @@ test('unsaved text survives other chats, panels and a restart, and closing asks'
   expect(read(hearthside, 'README.md')).toBe('# Shop\n')
   await expect(panel(hearthside).getByRole('alert')).toBeHidden()
 
-  await hearthside.answer(1)
-  await hearthside.page.keyboard.press('Meta+Alt+w')
+  // It only asks again about what the first answer left as it was.
+  for (let i = 0; i < 2; i++) {
+    await hearthside.answer(1)
+    await hearthside.page.keyboard.press('Meta+Alt+w')
+    await hearthside.asked()
+  }
   await expect(tab(hearthside, 'README.md, not saved')).toBeVisible()
+  expect(read(hearthside, 'README.md')).toBe('# Shop\n')
   await hearthside.answer(0)
   await hearthside.page.keyboard.press('Meta+Alt+w')
   await expect(tab(hearthside, /README/)).toBeHidden()

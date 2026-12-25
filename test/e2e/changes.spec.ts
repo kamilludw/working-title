@@ -7,6 +7,13 @@ import { expect, type Hearthside, test } from './harness.ts'
 const file = (page: Page, name: string) => page.getByRole('button', { name, expanded: false })
 const lines = (count: number, change: (line: number) => string = String) =>
   `${Array.from({ length: count }, (_, index) => change(index + 1)).join('\n')}\n`
+const isRunning = (pid: number) => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
 /** With something of every kind to see. */
 const prepare = (hearthside: Hearthside) => {
   hearthside.write(
@@ -672,7 +679,8 @@ test('a commit goes on while the window is loaded again, which then tells how it
   prepare(hearthside)
   const goOn = join(hearthside.project, '.git/go-on')
   const hook = join(hearthside.project, '.git/hooks/pre-commit')
-  const waits = `#!/bin/sh\necho checking\nwhile [ ! -e '${goOn}' ]; do sleep 0.1; done\nrm '${goOn}'\n`
+  const pid = join(hearthside.project, '.git/pid')
+  const waits = `#!/bin/sh\necho $$ > '${pid}'\necho checking\nwhile [ ! -e '${goOn}' ]; do sleep 0.1; done\nrm '${goOn}'\n`
   writeFileSync(hook, `${waits}echo "too expensive"\nexit 1\n`)
   chmodSync(hook, 0o755)
   await hearthside.panel('Changes')
@@ -715,6 +723,8 @@ test('a commit goes on while the window is loaded again, which then tells how it
   await bar.getByRole('button', { name: 'Stop' }).click()
   await expect(bar).toBeHidden()
   await expect(panel.getByRole('button', { name: 'Stage more.txt' })).toBeEnabled()
+  // Before it may go on, or it would seem stopped for as long as it takes.
+  await expect.poll(() => isRunning(Number(readFileSync(pid, 'utf8')))).toBe(false)
   writeFileSync(goOn, '')
   expect(hearthside.git('log', '-1', '--format=%s')).toBe('Sum the cart')
 })
