@@ -39,5 +39,12 @@ export const editsAtom = Atom.family((_: { readonly place: Place; readonly branc
 export const creatingAtom = Atom.family((_: Place) => Atom.make(false).pipe(Atom.keepAlive))
 /** An answer to a review thread, by its id, that isn't sent yet. Null while the user isn't writing one. */
 export const replyAtom = Atom.family((_: string) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
+/** What the user thinks of the commit that they saw when they began to write. */
+interface ReviewDraft {
+  readonly body: string
+  readonly headSha: string
+}
+/** A review that isn't sent yet, by the address of its pull request. Null while the user isn't writing one. */
+export const reviewAtom = Atom.family((url: string) => saved<ReviewDraft | null>(`review-${url}`, null))
 /** Whether new pull requests start as a draft, as the user had it last. */
 export const startAsDraftAtom = Atom.family((projectId: ProjectId) => saved(`pr-draft-${projectId}`, true))

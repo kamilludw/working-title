@@ -11,6 +11,7 @@ import { problemOf } from '../src/backend/github/gh.ts'
 import { makeGitHub } from '../src/backend/github/handlers.ts'
 import { type RawCheck, toChecks } from '../src/backend/github/queries.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import type { PullRequestAction } from '../src/shared/pullRequest.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
 
 let dir: string
@@ -423,6 +424,33 @@ describe('the pull request of a branch', () => {
         ])
         assert.deepStrictEqual(yield* askable, ['cat'])
         assert.strictEqual((yield* reviewers).find(({ name }) => name === 'ben')?.state, 'requested')
+      }),
+    ),
+  )
+
+  it.live('reviews the commit that the user saw, and nothing newer', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        const headSha = 'a'.repeat(40)
+        gh.set({ pullRequests: [rawPullRequest()] })
+        const review = (changes: Partial<Extract<PullRequestAction, { _tag: 'Review' }>>) =>
+          gitHub.change(folder, 12, { _tag: 'Review', verdict: 'approve', body: '', headSha, ...changes })
+        assert.include((yield* Effect.flip(review({ headSha: 'b'.repeat(40) }))).message, 'newer commits')
+        for (const verdict of ['requestChanges', 'comment'] as const)
+          assert.include((yield* Effect.flip(review({ verdict, body: ' \n' }))).message, 'Say what')
+        assert.deepStrictEqual(gh.changes(), [])
+        yield* review({})
+        yield* review({ verdict: 'requestChanges', body: 'Loses "one".' })
+        yield* review({ verdict: 'comment', body: 'Nice.' })
+        assert.deepStrictEqual(
+          gh.changes().map(({ input }) => JSON.parse(input).variables),
+          [
+            { id: 'PR_1', commit: headSha, event: 'APPROVE', body: '' },
+            { id: 'PR_1', commit: headSha, event: 'REQUEST_CHANGES', body: 'Loses "one".' },
+            { id: 'PR_1', commit: headSha, event: 'COMMENT', body: 'Nice.' },
+          ],
+        )
       }),
     ),
   )

@@ -65,6 +65,8 @@ export const PullRequest = Schema.Struct({
   body: Schema.String,
   state: Schema.Literals(['draft', 'open', 'merged', 'closed']),
   author: Schema.String,
+  /** Whether the user opened it. GitHub doesn't let them approve it then. */
+  isMine: Schema.Boolean,
   base: Schema.String,
   head: Schema.String,
   headSha: Schema.String,
@@ -128,6 +130,12 @@ export const PullRequestAction = Schema.Union([
   Schema.TaggedStruct('CancelAutoMerge', {}),
   Schema.TaggedStruct('Reply', { reviewThread: Schema.String, body: Schema.String }),
   Schema.TaggedStruct('Resolve', { reviewThread: Schema.String }),
+  /** Of the commit `headSha`, which the user saw. With newer ones nothing is sent. Only an approval can go without words. */
+  Schema.TaggedStruct('Review', {
+    verdict: Schema.Literals(['approve', 'requestChanges', 'comment']),
+    body: Schema.String,
+    headSha: Schema.String,
+  }),
   /** Requests another review of somebody who gave one. */
   Schema.TaggedStruct('AskAgain', { reviewer: Schema.String }),
   /** The failed jobs of these runs. */

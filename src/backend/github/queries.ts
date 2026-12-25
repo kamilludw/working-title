@@ -22,7 +22,7 @@ const CONTEXTS = `totalCount pageInfo { hasNextPage endCursor } nodes {
 const PULL_REQUEST = `fragment All on PullRequest {
   id number url title body state isDraft author { login }
   baseRefName headRefName headRefOid headRepository { nameWithOwner }
-  mergeable mergeStateStatus isInMergeQueue viewerCanUpdate viewerCanEnableAutoMerge autoMergeRequest { mergeMethod }
+  mergeable mergeStateStatus isInMergeQueue viewerDidAuthor viewerCanUpdate viewerCanEnableAutoMerge autoMergeRequest { mergeMethod }
   reviewDecision
   reviewRequests(first: 20) { nodes { requestedReviewer {
     ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name }
@@ -113,8 +113,18 @@ export const REPLY = `mutation($thread: ID!, $body: String!) {
 export const RESOLVE = `mutation($thread: ID!) {
   resolveReviewThread(input: { threadId: $thread }) { thread { id } }
 }`
+export const NEWEST_COMMIT = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id headRefOid } }
+}`
+export const REVIEW_COMMIT = `mutation($id: ID!, $commit: GitObjectID!, $event: PullRequestReviewEvent!, $body: String!) {
+  addPullRequestReview(input: { pullRequestId: $id, commitOID: $commit, event: $event, body: $body }) {
+    pullRequestReview { id }
+  }
+}`
+export const EVENT = { approve: 'APPROVE', requestChanges: 'REQUEST_CHANGES', comment: 'COMMENT' } as const
 export const Replied = Schema.Struct({ addPullRequestReviewThreadReply: Schema.Struct({}) })
 export const Resolved = Schema.Struct({ resolveReviewThread: Schema.Struct({}) })
+export const Reviewed = Schema.Struct({ addPullRequestReview: Schema.Struct({}) })
 
 const { Array: List, Boolean: Flag, Int, NullOr, String: Text, Struct } = Schema
 
@@ -188,6 +198,7 @@ const RawPullRequest = Struct({
   mergeable: Text,
   mergeStateStatus: Text,
   isInMergeQueue: Flag,
+  viewerDidAuthor: Flag,
   viewerCanUpdate: Flag,
   viewerCanEnableAutoMerge: Flag,
   autoMergeRequest: NullOr(Struct({})),
@@ -240,6 +251,9 @@ export type RawRepo = typeof RawRepo.Type
 
 export const ByNumber = Struct({ repository: Struct({ ...RawRepo.fields, pullRequest: NullOr(RawPullRequest) }) })
 export const ByBranch = Struct({ repository: Struct({ ...RawRepo.fields, pullRequests: nodes(RawPullRequest) }) })
+export const NewestCommit = Struct({
+  repository: Struct({ pullRequest: Struct({ id: Text, headRefOid: Text }) }),
+})
 export const MoreChecks = Struct({ node: Struct({ commits: Commits }) })
 
 const RawSummary = Struct({
@@ -438,6 +452,7 @@ export const toPullRequest = (
     body: raw.body,
     state: stateOf(raw),
     author: nameOf(raw.author),
+    isMine: raw.viewerDidAuthor,
     base: raw.baseRefName,
     head: raw.headRefName,
     headSha: raw.headRefOid,

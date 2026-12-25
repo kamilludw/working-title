@@ -184,6 +184,61 @@ test('ask a reviewer to look again', async ({ gitHub, hearthside }) => {
   expect(gitHub.changes()).toHaveLength(1)
 })
 
+test('give a review, of the commit that was seen', async ({ gitHub, hearthside }) => {
+  const at = (sha: string) => gitHub.set({ pullRequests: [rawPullRequest({ headRefOid: sha.repeat(40) })] })
+  at('a')
+  await hearthside.panel('Pull request')
+  // The window is another one after the restart.
+  const panel = () => panelOf(hearthside)
+  const button = (name: string) => panel().getByRole('button', { name, exact: true })
+  const box = () => panel().getByLabel('Your review')
+  await button('Review…').click()
+  await expect(button('Approve')).toBeEnabled()
+  await expect(button('Request changes')).toBeDisabled()
+  await expect(button('Comment')).toBeDisabled()
+  await expect(box()).toBeFocused()
+  await box().fill('This loses one.')
+
+  // It fails, and the text stays, also after a restart.
+  gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+  await button('Request changes').click()
+  await expect(hearthside.page.getByRole('alert')).toContainText('GitHub can’t be reached.')
+  await expect(box()).toHaveValue('This loses one.')
+  gitHub.set({ fail: null })
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  await expect(box()).toHaveValue('This loses one.')
+
+  await expect(box()).not.toBeFocused()
+
+  // Somebody pushes, which the panel doesn't know yet.
+  at('b')
+  await button('Request changes').click()
+  await expect(panel().getByText('Newer commits came since you began.')).toBeVisible()
+  await expect(button('Request changes')).toBeDisabled()
+  await expect(box()).toHaveValue('This loses one.')
+  expect(gitHub.changes()).toEqual([])
+  await button('I saw them').click()
+  await expect(box()).toBeFocused()
+  await button('Request changes').click()
+  await expect(panel().getByText('me wants changes')).toHaveCount(2)
+  await expect(box()).toBeHidden()
+  await expect(button('Review…')).toBeVisible()
+  expect(gitHub.changes()).toHaveLength(1)
+})
+
+test('only comment on your own pull request', async ({ gitHub, hearthside }) => {
+  gitHub.set({ pullRequests: [rawPullRequest({ viewerDidAuthor: true })] })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByRole('button', { name: 'Comment…' }).click()
+  await panel.getByLabel('Your comment').fill('Ready for a look.')
+  await expect(panel.getByRole('button', { name: 'Approve' })).toBeHidden()
+  await expect(panel.getByRole('button', { name: 'Request changes' })).toBeHidden()
+  await panel.getByRole('button', { name: 'Comment', exact: true }).click()
+  await expect(panel.getByRole('region', { name: 'Conversation' })).toContainText('Ready for a look.')
+})
+
 test('find a pull request and look at it from another branch', async ({ gitHub, hearthside }) => {
   const { page } = hearthside
   const summary = (number: number, title: string, state: string, login = 'ben') => ({

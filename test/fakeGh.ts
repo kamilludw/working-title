@@ -18,6 +18,7 @@ export const rawPullRequest = (changes: Record<string, unknown> = {}) => ({
   mergeable: 'MERGEABLE',
   mergeStateStatus: 'CLEAN',
   isInMergeQueue: false,
+  viewerDidAuthor: false,
   viewerCanUpdate: true,
   viewerCanEnableAutoMerge: false,
   autoMergeRequest: null,
@@ -192,6 +193,21 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
       const lists = Object.entries(state.workedOn ?? { opened: [], merged: [], reviewed: [] })
       const answers = lists.map(([name, nodes]) => [name, { nodes }])
       return say({ data: { viewer: { login: state.login ?? 'ana' }, ...Object.fromEntries(answers) } })
+    }
+    if (query.includes('addPullRequestReview(')) {
+      const one = state.pullRequests.find(({ id }: { id: string }) => id === variables.id)
+      const author = { __typename: 'User', login: 'me' }
+      const now = { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' }[
+        variables.event as string
+      ]
+      const review = { id: 'mine', author, viewerDidAuthor: true, body: variables.body, state: now }
+      one.reviews.nodes.push({ ...review, submittedAt: '2026-12-23T16:00:00Z' })
+      if (now !== 'COMMENTED') {
+        one.latestOpinionatedReviews.nodes.push(review)
+        one.reviewDecision = now
+      }
+      save()
+      return say({ data: { addPullRequestReview: { pullRequestReview: { id: 'mine' } } } })
     }
     if (query.includes('toReview: search')) {
       const lists = Object.entries(state.inbox as NonNullable<GitHubState['inbox']>).map(([name, nodes]) => [

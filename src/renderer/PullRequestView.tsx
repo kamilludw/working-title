@@ -19,7 +19,7 @@ import { FinishChat } from './FinishChat.tsx'
 import { FileLink } from './files/FileLink.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
-import { replyAtom } from './pullRequestAtoms.ts'
+import { replyAtom, reviewAtom } from './pullRequestAtoms.ts'
 import { ago, duration, textOfHtml } from './pullRequests.ts'
 import { useReviewInNewChat } from './reviewInNewChat.ts'
 import { TicketLink } from './TicketLink.tsx'
@@ -275,6 +275,69 @@ const Thread = (props: {
   )
 }
 
+/** The user's own review. Only their click sends it. */
+const ReviewBox = (props: {
+  readonly pullRequest: PullRequest
+  readonly busy: boolean
+  /** Whether the user has just asked for it. One from before must not take the focus. */
+  readonly isNew: boolean
+  readonly act: (action: PullRequestAction) => Promise<boolean>
+}) => {
+  const { act, busy, isNew, pullRequest } = props
+  const { headSha, isMine, state, url } = pullRequest
+  const [draft, setDraft] = useAtom(reviewAtom(url))
+  if (draft === null) return null
+  const isOpen = state === 'open' || state === 'draft'
+  const isEmpty = draft.body.trim() === ''
+  const isOld = draft.headSha !== headSha
+  const send = async (verdict: Extract<PullRequestAction, { _tag: 'Review' }>['verdict']) => {
+    if (await act({ _tag: 'Review', verdict, ...draft })) setDraft(null)
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.key !== 'Escape' || !isEmpty) return
+    event.preventDefault()
+    setDraft(null)
+  }
+  const button = (name: string, disabled: boolean, onClick: () => void) => (
+    <button type="button" className={BUTTON} disabled={busy || disabled} onClick={onClick}>
+      {name}
+    </button>
+  )
+  return (
+    <div data-keep className="space-y-2">
+      <textarea
+        data-otherwise
+        // biome-ignore lint/a11y/noAutofocus: only when the user has just asked for it.
+        autoFocus={isNew}
+        aria-label={isMine ? 'Your comment' : 'Your review'}
+        // Not disabled, which would lose the focus.
+        readOnly={busy}
+        className="field-sizing-content max-h-60 min-h-16 w-full resize-none rounded-lg border border-line bg-panel px-3 py-2"
+        value={draft.body}
+        onChange={({ target }) => setDraft({ ...draft, body: target.value })}
+        onKeyDown={onKeyDown}
+      />
+      <div className="flex flex-wrap gap-2">
+        {!isMine && isOpen && (
+          <>
+            {button('Approve', isOld, () => send('approve'))}
+            {button('Request changes', isOld || isEmpty, () => send('requestChanges'))}
+          </>
+        )}
+        {button('Comment', isOld || isEmpty, () => send('comment'))}
+        {button('Cancel', false, () => setDraft(null))}
+      </div>
+      {/* Below them, so that a second click on it can't send anything. */}
+      {isOld && (
+        <p className="flex flex-wrap items-center gap-2 text-xs text-warn">
+          Newer commits came since you began.
+          {button('I saw them', false, () => setDraft({ ...draft, headSha }))}
+        </p>
+      )}
+    </div>
+  )
+}
+
 const Checks = (props: {
   readonly checks: ReadonlyArray<Check>
   readonly fix: ((check: Check) => Promise<boolean>) | null
@@ -352,6 +415,8 @@ export const PullRequestView = (props: {
   const thread = useAtomValue(openedThreadAtom)
   const reviewInNewChat = useReviewInNewChat(place.projectId)
   const [busy, setBusy] = useState(false)
+  const [draft, setDraft] = useAtom(reviewAtom(pullRequest.url))
+  const [isNewDraft, setNewDraft] = useState(false)
   const [picked, setPicked] = useState<MergeMethod | null>(null)
   const method = methods.find((one) => one === picked) ?? methods[0]
   const isOpen = state === 'open' || state === 'draft'
@@ -506,12 +571,26 @@ export const PullRequestView = (props: {
             <button type="button" className={BUTTON} disabled={busy} onClick={review}>
               Review in a new chat
             </button>
+            {draft === null && (
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={() => {
+                  setNewDraft(true)
+                  setDraft({ body: '', headSha: pullRequest.headSha })
+                }}
+              >
+                {pullRequest.isMine ? 'Comment…' : 'Review…'}
+              </button>
+            )}
             {note !== null && <span className={mergeability === 'conflicts' ? 'text-bad' : 'text-muted'}>{note}</span>}
             {props.isOwn && (mergeability === 'behind' || mergeability === 'conflicts') && (
               <UpdateButton place={place} into={pullRequest.base} />
             )}
           </div>
         )}
+        <ReviewBox pullRequest={pullRequest} busy={busy} isNew={isNewDraft} act={act} />
         {state === 'merged' && props.isOwn && thread && <FinishChat className={BUTTON} thread={thread} />}
         {isOpen && askAgent && place.threadId !== null && <LookAfter number={number} threadId={place.threadId} />}
       </div>

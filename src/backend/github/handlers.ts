@@ -204,6 +204,19 @@ export const makeGitHub = () => {
       }
       case 'Resolve':
         return yield* graphql(Q.Resolved)(repo, Q.RESOLVE, { thread: action.reviewThread }, { cwd })
+      case 'Review': {
+        const { body, headSha: commit, verdict } = action
+        if (verdict !== 'approve' && body.trim() === '')
+          return yield* new Rejected({ message: 'Say what you think first.' })
+        const { name, owner } = repo
+        const { repository } = yield* graphql(Q.NewestCommit)(repo, Q.NEWEST_COMMIT, { owner, name, number }, { cwd })
+        const { headRefOid, id } = repository.pullRequest
+        // GitHub takes a review of an older commit too.
+        if (headRefOid !== commit)
+          return yield* new Rejected({ message: 'There are newer commits than you saw. Nothing was sent.' })
+        const review = { id, commit, event: Q.EVENT[verdict], body }
+        return yield* graphql(Q.Reviewed)(repo, Q.REVIEW_COMMIT, review, { cwd })
+      }
       case 'AskAgain': {
         const path = `repos/${repo.owner}/${repo.name}/pulls/${number}/requested_reviewers`
         const input = JSON.stringify({ reviewers: [action.reviewer] })
