@@ -1985,6 +1985,36 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('gives no turn a message that was for the one before, when that took long to prepare', () =>
+    Effect.gen(function* () {
+      const { push, requests, server } = yield* scripted({
+        ...signedIn,
+        'skills/list': SILENCE,
+        'thread/read': { thread: { parentThreadId: 't' } },
+      })
+      const session = yield* openSession(server, PARAMS, null, [])
+      yield* listen(session)
+      const say = (...messages: ReadonlyArray<object>) => Effect.andThen(Effect.forEach(messages, push), settle)
+      yield* session.sendTurn('hi', UNSET, [])
+      yield* say(started)
+      const late = yield* Effect.forkChild(Effect.flip(session.steer(QueuedId.make('a'), '/a', [])))
+      yield* settle
+      const failed = { threadId: 't', turn: { id: '1', status: 'failed', error: { message: 'Broke.' } } }
+      yield* say({ method: 'turn/completed', params: failed })
+      // The chat sends what it was not told of anew. Then only a subagent works, so that a message would begin a turn.
+      yield* session.sendTurn('a', UNSET, [])
+      const next = { threadId: 't', turn: { id: '2', status: 'completed' } }
+      yield* say(
+        { method: 'turn/started', params: next },
+        { method: 'turn/started', params: { threadId: 'child', turn: { id: '9' } } },
+        { method: 'turn/completed', params: next },
+        { id: requests('skills/list')[0]?.id, result: { data: [] } },
+      )
+      yield* Fiber.join(late)
+      assert.deepStrictEqual([requests('turn/steer').length, requests('turn/start').length], [0, 2])
+    }),
+  )
+
   it.effect('gives a message that a turn of its goal did not read to the next', () =>
     Effect.gen(function* () {
       const goal = {

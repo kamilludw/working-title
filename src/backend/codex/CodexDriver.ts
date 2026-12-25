@@ -201,6 +201,8 @@ export const openSession = Effect.fnUntraced(function* (
   let mayPlan = resume !== null
   /** From sending a message, or from a turn that Codex begins by itself, until that ends. */
   let open = false
+  /** How many of these are over. */
+  let ended = 0
   /** The end of a turn that isn't over yet: a goal is about to begin the next, or subagents still work. */
   let held: ProviderEvent | null = null
   let awaitsGoal = false
@@ -286,6 +288,7 @@ export const openSession = Effect.fnUntraced(function* (
     held = null
     awaitsGoal = false
     open = false
+    ended++
     given.clear()
     changes.clear()
     running.leave()
@@ -552,9 +555,12 @@ export const openSession = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         // The next turn may begin with this very message.
         const expectedTurnId = turnId
+        const before = ended
         const refused = new ProviderError({ message: 'Codex can’t take a message now.' })
         if ((expectedTurnId === null && !isWithSubagents()) || isOwnCommand(text)) return yield* refused
         const input = yield* inputOf(text, images)
+        // Who sent it knows that the turn is over, and sends it anew.
+        if (ended !== before) return yield* refused
         if (expectedTurnId === null) return yield* isWithSubagents() ? begin(id, input) : refused
         given.set(id, { input, at: 'sending' })
         const answer = yield* Effect.exit(give(id, input, expectedTurnId))
