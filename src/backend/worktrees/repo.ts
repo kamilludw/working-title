@@ -111,6 +111,7 @@ export const listWorktrees = Effect.fnUntraced(function* (cwd: string, projects:
         async (it): Promise<ListedWorktree> => ({
           path: it.path,
           branch: it.branch,
+          rebasing: it.branch === null ? branchIn(await readHead(it.path)) : null,
           commit: it.commit,
           usedAt: await usedAt(it.path),
           gone: !existsSync(it.path),
@@ -284,10 +285,7 @@ export const findTickets = Effect.fnUntraced(function* (
   unfinished: ReadonlySet<string>,
   keys: ReadonlyArray<string>,
 ) {
-  const open = yield* Effect.forEach(worktrees, (worktree) =>
-    // While it is rebased, git doesn't list the branch.
-    Effect.promise(async () => ({ worktree, branch: worktree.branch ?? branchIn(await readHead(worktree.path)) })),
-  )
+  const open = worktrees.map((worktree) => ({ worktree, branch: worktree.branch ?? worktree.rebasing }))
   const taken = new Set(open.map(({ branch }) => branch))
   const refs = yield* git(['for-each-ref', '--sort=-committerdate', '--format=%(objectname) %(refname)', LOCAL], {
     cwd,
@@ -296,7 +294,15 @@ export const findTickets = Effect.fnUntraced(function* (
     const [commit = '', ref = ''] = line.split(' ')
     const branch = ref.slice(LOCAL.length)
     if (branch === '' || taken.has(branch)) return []
-    const worktree: ListedWorktree = { path: cwd, branch, commit, usedAt: null, gone: true, fixed: null }
+    const worktree: ListedWorktree = {
+      path: cwd,
+      branch,
+      rebasing: null,
+      commit,
+      usedAt: null,
+      gone: true,
+      fixed: null,
+    }
     return [{ worktree, branch }]
   })
   const base = yield* defaultBranch(cwd)

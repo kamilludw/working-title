@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { markedIn, withTemplates } from '../src/renderer/matching.ts'
 import { messageFor, titleFor } from '../src/renderer/tickets.ts'
-import { repeatsBranch } from '../src/renderer/worktrees.ts'
+import { branchOf, repeatsBranch } from '../src/renderer/worktrees.ts'
 import { fill, namesIn, nextBlank } from '../src/shared/placeholders.ts'
 import { type Template, TemplateId } from '../src/shared/rpc/start.ts'
 import { BRANCH_PATTERN, branchFor, ticketFrom } from '../src/shared/ticket.ts'
@@ -25,6 +25,13 @@ it('the folder of a worktree says no more than its branch when the app named it'
     ['shop-worktree', '新しい'],
   ] as const)
     expect(repeatsBranch(folder, branch), folder).toBe(false)
+})
+
+it('names a worktree by its branch, also while that is rebased', () => {
+  const [commit, name] = ['0123456789', 'ORCH-1-prices']
+  expect(branchOf({ branch: name, rebasing: null, commit })).toBe(name)
+  expect(branchOf({ branch: null, rebasing: name, commit })).toBe(name)
+  expect(branchOf({ branch: null, rebasing: null, commit })).toBe('0123456')
 })
 
 describe('placeholders', () => {

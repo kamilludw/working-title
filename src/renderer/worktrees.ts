@@ -1,7 +1,13 @@
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
-import { type Folders, type Head, lastBranch, type WorktreeState } from '../shared/rpc/worktrees.ts'
+import {
+  type Folders,
+  type Head,
+  type ListedWorktree,
+  lastBranch,
+  type WorktreeState,
+} from '../shared/rpc/worktrees.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import { Backend, workspaceAtom } from './backend.ts'
 import { shownProjects } from './chats.ts'
@@ -93,5 +99,5 @@ export const repeatsBranch = (folder: string, branch: string) => {
     return name === whole || name === ticket || (name.length >= TELLING && whole.startsWith(name))
   })
 }
-export const branchOf = ({ branch, commit }: { readonly branch: string | null; readonly commit: string }) =>
-  branch ?? commit.slice(0, 7)
+export const branchOf = ({ branch, commit, rebasing }: Pick<ListedWorktree, 'branch' | 'commit' | 'rebasing'>) =>
+  branch ?? rebasing ?? commit.slice(0, 7)

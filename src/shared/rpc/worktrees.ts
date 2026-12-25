@@ -48,6 +48,8 @@ export const ListedWorktree = Schema.Struct({
   path: Schema.String,
   /** Null when it has a commit checked out instead. */
   branch: Schema.NullOr(Schema.String),
+  /** The branch that a rebase, which has stopped, is about. It isn't checked out, so it only tells what this is. */
+  rebasing: Schema.NullOr(Schema.String),
   commit: Schema.String,
   /** In milliseconds, as `Date.now()`. Null when unknown. */
   usedAt: Schema.NullOr(Schema.Number),

@@ -813,15 +813,25 @@ describe('worktrees', () => {
       const stopped = (folder: string, ...args: ReadonlyArray<string>) => assert.throws(() => git(folder, ...args))
       const read = (folder: string) => Effect.promise(() => readHead(folder))
       const onMain = { _tag: 'Detached' as const, commit: git(shop, 'rev-parse', 'main'), rebasing: 'ORCH-1-prices' }
+      const listed = Repo.listWorktrees(shop, []).pipe(
+        Effect.provide(tools),
+        Effect.map((all) => all.flatMap((it) => (it.path === path ? [it.branch, it.rebasing] : []))),
+      )
       for (const how of ['--merge', '--apply']) {
         stopped(path, 'rebase', how, 'main')
         assert.deepStrictEqual(yield* read(path), onMain, how)
         assert.strictEqual(branchIn(yield* read(path)), 'ORCH-1-prices')
+        assert.deepStrictEqual(yield* listed, [null, 'ORCH-1-prices'], how)
+        const all = yield* Repo.listWorktrees(shop, []).pipe(Effect.provide(tools))
+        const [found] = yield* Repo.findTickets(shop, all, new Set(), ['ORCH-1']).pipe(Effect.provide(tools))
+        assert.strictEqual(found?.path, path)
         git(path, 'rebase', '--abort')
+        assert.deepStrictEqual(yield* listed, ['ORCH-1-prices', null])
         assert.deepStrictEqual(yield* read(path), { _tag: 'Branch', name: 'ORCH-1-prices' })
       }
       // In the project's own folder too.
       git(path, 'checkout', '-q', '--detach')
+      assert.deepStrictEqual(yield* listed, [null, null])
       git(shop, 'checkout', '-q', 'ORCH-1-prices')
       stopped(shop, 'rebase', 'main')
       assert.deepStrictEqual(yield* read(shop), onMain)
@@ -977,6 +987,7 @@ describe('worktrees', () => {
           path: fork.worktree.path,
           branch: 'pr-8-main',
           commit: theirs,
+          rebasing: null,
           usedAt: null,
           gone: false,
           fixed: null,
