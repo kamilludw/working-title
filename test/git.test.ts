@@ -573,6 +573,29 @@ describe('git actions', () => {
       assert.strictEqual(git('diff', '--cached', '--name-only'), 'y/new\ny/newer')
     }))
 
+  test('commit all that changed outside of a sparse checkout too, but nothing that is only missing there', ({
+    git,
+    root,
+    run,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      write('lib/l.txt', 'l\n')
+      write('lib/other.txt', 'o\n')
+      git('add', '.')
+      git('commit', '-qm', 'Lib')
+      git('sparse-checkout', 'set', 'app')
+      assert.isFalse(existsSync(join(root, 'lib')))
+      write('lib/l.txt', 'mine\n')
+      yield* run({ _tag: 'Commit', message: 'All', amend: null, all: ALL })
+      assert.strictEqual(git('status', '--porcelain'), '')
+      assert.strictEqual(git('show', '--name-status', '--format=', 'HEAD'), 'M\tlib/l.txt')
+      write('a.txt', 'mine\n')
+      write('lib/l.txt', 'more\n')
+      yield* run({ _tag: 'Commit', message: 'All', amend: null, all: ALL })
+      assert.strictEqual(git('show', '--name-only', '--format=', 'HEAD'), 'a.txt\nlib/l.txt')
+    }))
+
   test('commit no more than the user saw', ({ git, read, refusal, root, run, write }) =>
     Effect.gen(function* () {
       write('a.txt', 'seen\n')

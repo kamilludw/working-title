@@ -24,7 +24,7 @@ const stagingAll = Effect.fnUntraced(function* (root: string) {
   yield* refuseConflicts(conflicted)
   return Effect.gen(function* () {
     // With a path, git refuses while it has no files yet.
-    yield* git(['add', '-u'], { cwd: root, timeout: 5 * 60_000 })
+    yield* git(['add', '-u', '--sparse'], { cwd: root, timeout: 5 * 60_000 })
     // Not `git add -A`, which also takes repos inside this one, such as other worktrees.
     if (untracked.length > 0) yield* onPaths(root, ['add', '--sparse'], untracked)
   })
