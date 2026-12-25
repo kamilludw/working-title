@@ -82,7 +82,7 @@ export const planAtom = Atom.family((place: Place) =>
 )
 
 /** A file to change, first to last, and how it was before that. */
-interface Step {
+export interface Step {
   readonly path: string
   readonly source: Source
   readonly changes: ReadonlyArray<Change>
@@ -118,6 +118,14 @@ export const stepFor = (
   }
 }
 
+/** What takes back a step that was taken. `source` is what the file is now. */
+export const backFrom = ({ changes, olds, path }: Omit<Step, 'source'>, source: Source): Step => ({
+  path,
+  source,
+  changes: inverseOf(changes, olds),
+  olds: changes.map(({ insert }) => insert),
+})
+
 /** Replaces, and undoes that, on disk and in the editors with unsaved text alike. */
 export const useReplace = (place: Place, buffers: Buffers) => {
   const registry = useContext(RegistryContext)
@@ -129,9 +137,9 @@ export const useReplace = (place: Place, buffers: Buffers) => {
     const refused: Array<ReplaceResult['refused'][number]> = []
     const undo: Array<Step> = []
     let count = 0
-    const finish = ({ changes, olds, path }: Step, source: Source) => {
-      count += changes.length
-      undo.push({ path, source, changes: inverseOf(changes, olds), olds: changes.map(({ insert }) => insert) })
+    const finish = (step: Step, source: Source) => {
+      count += step.changes.length
+      undo.push(backFrom(step, source))
     }
 
     const onDisk = steps.flatMap((step) => {

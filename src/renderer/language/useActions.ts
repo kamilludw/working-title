@@ -2,23 +2,20 @@ import { indentUnit } from '@codemirror/language'
 import type { EditorState } from '@codemirror/state'
 import { EditorView, showDialog } from '@codemirror/view'
 import { RegistryContext } from '@effect/atom-react'
-import { Effect } from 'effect'
 import { useContext, useMemo } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import { applyChanges, changedLines, toChanges } from '../../shared/edits.ts'
+import { toChanges } from '../../shared/edits.ts'
 import { inCodeBlock } from '../../shared/failure.ts'
-import type { SearchMatch } from '../../shared/rpc/files.ts'
-import type { Edits } from '../../shared/rpc/language.ts'
-import { errorAtom, useCall } from '../call.ts'
-import { countOf } from '../files/FileSearch.tsx'
-import { browsingAtom, bufferAtom, folderAtom, formatOnSaveAtom, queryAtom, unsavedAtom } from '../files/state.ts'
+import { useCall } from '../call.ts'
+import { bufferAtom, folderAtom, formatOnSaveAtom, unsavedAtom } from '../files/state.ts'
 import { type Buffers, views } from '../files/useBuffers.ts'
 import { openFile } from '../openFile.ts'
 import { addToDraft } from '../review.ts'
 import { draftAtom, revealAtom } from '../ui.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
 import { problemsIn } from './extension.ts'
-import { fixesAtom, foundAtom, noteAtom, startsAtom } from './state.ts'
+import { fixesAtom, startsAtom } from './state.ts'
+import { useApply } from './useApply.ts'
 
 /** The agent reads longer ones itself. */
 const MAX_LINES = 60
@@ -49,10 +46,11 @@ export const problemsAsText = (path: string, state: EditorState) =>
 export const useActions = (place: Place, path: string, buffers: Buffers) => {
   const registry = useContext(RegistryContext)
   const call = useCall()
+  const applying = useApply(place, buffers)
   return useMemo(() => {
+    const { apply, list, openTexts, say } = applying
     const folder = registry.get(folderAtom(place))
     const file = `${folder}/${path}`
-    const say = (note: string | null) => registry.set(noteAtom, note)
     /** The answer, unless the text is another one now. Says what went wrong. */
     const current = <A>(answer: Answer<A>, view: EditorView): { readonly value: A } | null => {
       if (answer._tag === 'Failed') {
@@ -63,68 +61,6 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
       say('The text changed meanwhile. Try again.')
       return null
     }
-    const list = (title: string, matches: ReadonlyArray<SearchMatch>, complete: boolean) => {
-      registry.set(foundAtom(folder), {
-        title: `${title}: ${countOf(matches)}${complete ? '' : INCOMPLETE}`,
-        matches,
-        query: registry.get(queryAtom),
-      })
-      registry.set(browsingAtom, true)
-    }
-
-    /** What the servers are asked about, besides the files on disk. */
-    const openTexts = () =>
-      new Map([...openDocuments.keys()].map((file) => [file, registry.get(bufferAtom(file))?.doc]))
-    /** Changes open files in their editors and the others on disk. `asked` has the texts that the edits are for. */
-    const apply = async (
-      { askedAt, files }: Edits,
-      title: string,
-      asked: ReturnType<typeof openTexts>,
-      complete = true,
-    ) => {
-      const plans = files.map(({ edits, path }) => {
-        const file = `${folder}/${path}`
-        const doc = registry.get(bufferAtom(file))?.doc
-        const isOpen = openDocuments.has(file)
-        const changes = isOpen && doc ? toChanges(doc.toString(), edits) : []
-        const isOther = isOpen ? asked.get(file) !== doc : registry.get(unsavedAtom(file))
-        return {
-          path,
-          file,
-          edits,
-          doc,
-          isOpen,
-          changes: isOther ? null : changes,
-          wasSaved: !registry.get(unsavedAtom(file)),
-        }
-      })
-      const other = plans.find(({ changes }) => changes === null)
-      if (other) return say(`${other.path} has changed, so nothing was done. Try again.`)
-      const [here, onDisk] = [plans.filter(({ isOpen }) => isOpen), plans.filter(({ isOpen }) => !isOpen)]
-      let written: ReadonlyArray<SearchMatch> = []
-      if (onDisk.length > 0) {
-        const edits = { askedAt, files: onDisk.map(({ edits, path }) => ({ edits, path })) }
-        const done = await call((client) =>
-          Effect.tap(client('ApplyEdits', { place, edits }), (lines) => Effect.sync(() => (written = lines))),
-        )
-        if (!done) return
-      }
-      const lines: Array<SearchMatch> = [...written]
-      for (const { changes, doc, file, path, wasSaved } of here) {
-        if (!changes || !doc) continue
-        if (registry.get(bufferAtom(file))?.doc !== doc) {
-          registry.set(errorAtom, `${path} changed meanwhile, so it was left as it is.`)
-          continue
-        }
-        buffers.edit(path, [...changes])
-        lines.push(...changedLines(path, applyChanges(doc.toString(), changes), changes))
-        // The others are on disk too.
-        if (wasSaved) void buffers.save(path)
-      }
-      if (files.length > 1) list(title, lines, complete)
-      say(files.length > 1 ? null : `${title}${complete ? '' : INCOMPLETE}`)
-    }
-
     const goToDefinition = async (view: EditorView, at: number) => {
       const answer = current(
         await (openDocuments
@@ -281,9 +217,8 @@ export const useActions = (place: Place, path: string, buffers: Buffers) => {
           registry.update(startsAtom(folder), (starts) => starts + 1)
       },
     }
-  }, [registry, call, place, path, buffers])
+  }, [registry, call, applying, place, path, buffers])
 }
 export type Actions = ReturnType<typeof useActions>
 
-const INCOMPLETE = ', may be incomplete'
 const NOT_KNOWN: Answer<never> = { _tag: 'Failed', why: 'No language server for this file.' }

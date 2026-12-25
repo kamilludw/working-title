@@ -297,6 +297,11 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
                 <p role="status" className="min-w-0 flex-1 truncate text-muted" title={found.title}>
                   {found.title}
                 </p>
+                {found.undo && (
+                  <button type="button" className="px-1.5 py-1 text-accent hover:underline" onClick={found.undo}>
+                    Undo
+                  </button>
+                )}
                 <IconButton icon="close" label="Close the list" onClick={() => setFound(null)} />
               </div>
               <MatchList place={place} matches={found.matches} />

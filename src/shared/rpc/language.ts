@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { Place } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
-import { SearchMatch } from './files.ts'
+import { FileChanges, SearchMatch } from './files.ts'
 
 /** Both count from 0; `character` in UTF-16 units, as in a JavaScript string. */
 export const Position = Schema.Struct({ line: Schema.Number, character: Schema.Number })
@@ -52,6 +52,15 @@ export const Edits = Schema.Struct({
   askedAt: Schema.Number,
 })
 export type Edits = typeof Edits.Type
+/** What was done to a file, with the version that it has since. */
+export const Applied = Schema.Struct({
+  ...FileChanges.fields,
+  /** What each of the changes replaced. */
+  olds: Schema.Array(Schema.String),
+  /** The lines that are different now. */
+  lines: Schema.Array(SearchMatch),
+})
+export type Applied = typeof Applied.Type
 
 export const CodeLocation = Schema.Struct({
   /** Absolute when it is outside the place's folder. */
@@ -161,10 +170,10 @@ export const LanguageRpc = RpcGroup.make(
     success: Schema.Array(Schema.Struct({ title: Schema.String, edits: Edits })),
     error: Rejected,
   }),
-  /** Changes files on disk: all, or none when one of them isn't as it was. Gives the lines that are different now. */
+  /** Changes files on disk: all, or none when one of them isn't as it was. */
   Rpc.make('ApplyEdits', {
     payload: { place: Place, edits: Edits },
-    success: Schema.Array(SearchMatch),
+    success: Schema.Array(Applied),
     error: Rejected,
   }),
 )

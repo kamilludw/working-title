@@ -7,6 +7,8 @@ export const foundAtom = Atom.family((_folder: string) =>
     readonly title: string
     readonly matches: ReadonlyArray<SearchMatch>
     readonly query: string
+    /** Takes back what is listed. */
+    readonly undo?: () => void
   } | null>(null).pipe(Atom.keepAlive),
 )
 

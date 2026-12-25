@@ -5,7 +5,7 @@ import type { Place } from '../../shared/domain.ts'
 import { applyChanges, changedLines, linesWith, partsAt, toChanges } from '../../shared/edits.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { SearchMatch } from '../../shared/rpc/files.ts'
-import type { Completions, DocumentState, FileEdits, Position, Range } from '../../shared/rpc/language.ts'
+import type { Applied, Completions, DocumentState, FileEdits, Position, Range } from '../../shared/rpc/language.ts'
 import type { Exec } from '../Exec.ts'
 import { readContent, saveText } from '../files/files.ts'
 import { toWrite } from '../files/paths.ts'
@@ -94,16 +94,17 @@ export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, 
       const changes = content && toChanges(content.text, edits)
       if (!content || !changes || mtimeMs > askedAt - NEWS_DELAY)
         throw new Rejected({ message: `${path} has just changed, so nothing was done. Try again.` })
-      return { path, version: content.version, text: applyChanges(content.text, changes), changes }
+      return { path, content, text: applyChanges(content.text, changes), changes }
     }),
   )
-  const lines: Array<SearchMatch> = []
-  for (const { changes, path, text, version } of planned) {
-    const result = await saveText(root, path, text, version)
+  const applied: Array<Applied> = []
+  for (const { changes, content, path, text } of planned) {
+    const result = await saveText(root, path, text, content.version)
     if (result._tag !== 'Saved') throw new Rejected({ message: `${path} has just changed, so it was left as it is.` })
-    lines.push(...changedLines(path, text, changes))
+    const olds = changes.map(({ from, to }) => content.text.slice(from, to))
+    applied.push({ path, version: result.version, changes, olds, lines: changedLines(path, text, changes) })
   }
-  return lines
+  return applied
 }
 
 /** Handles `LanguageRpc`. Servers start with the first file they are for, and end with the scope at the latest. */

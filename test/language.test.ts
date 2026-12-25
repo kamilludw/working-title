@@ -16,6 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Layer, Stream } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
+import { replaceIn } from '../src/backend/files/replace.ts'
 import { Watcher } from '../src/backend/files/Watcher.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { bestOf } from '../src/backend/language/completions.ts'
@@ -29,6 +30,7 @@ import { Threads } from '../src/backend/Threads.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
 import { applyChanges, changedLines, linesWith, toChanges } from '../src/shared/edits.ts'
+import { inverseOf } from '../src/shared/replace.ts'
 import type { DocumentState, Edit } from '../src/shared/rpc/language.ts'
 import { installLanguageServer } from './languageServer.ts'
 
@@ -335,13 +337,27 @@ describe('changing files', () => {
     assert.match(await refused(applyEdits(root, files('b.ts'), Date.now() - 1_000)), /just changed/)
     assert.match(await refused(applyEdits(root, files('../b.ts'), later)), /outside/)
     assert.strictEqual(read('a.ts'), 'one\r\none\r\n')
-    const lines = await applyEdits(root, files('b.ts'), later)
+    const applied = await applyEdits(root, files('b.ts'), later)
     assert.strictEqual(read('a.ts'), 'one\r\ntwo\r\nand\r\n')
     assert.strictEqual(read('b.ts'), 'two\n')
     assert.deepStrictEqual(
-      lines.map(({ line, path }) => `${path}:${line}`),
+      applied.flatMap(({ lines }) => lines.map(({ line, path }) => `${path}:${line}`)),
       ['a.ts:2', 'b.ts:1'],
     )
+    // Enough to go back, as Replace in files does.
+    const back = applied.map(({ changes, olds, path, version }) => ({
+      path,
+      version,
+      changes: inverseOf(changes, olds),
+    }))
+    write('b.ts', 'three\n')
+    const { refused: left } = await replaceIn(root, back, String)
+    assert.deepStrictEqual(
+      left.map(({ path }) => path),
+      ['b.ts'],
+    )
+    assert.strictEqual(read('a.ts'), 'one\r\none\r\n')
+    assert.strictEqual(read('b.ts'), 'three\n')
   })
 })
 

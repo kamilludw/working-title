@@ -203,6 +203,36 @@ test('a new name everywhere, in saved and unsaved files', async ({ hearthside })
   await expect(editor.locator('.cm-line').nth(1)).toHaveText('price and price')
 })
 
+test('takes a new name back everywhere, but not where something changed since', async ({ hearthside }) => {
+  const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
+  hearthside.write('cart.ts', 'price in cart\n')
+  hearthside.write('late.ts', 'price is late\n')
+  for (const path of ['cart.ts', 'late.ts']) utimesSync(join(hearthside.project, path), 1, 1)
+  await open('price.ts')
+  await expect(bar).toHaveText('TypeScript')
+  const rename = async () => {
+    await goTo(1, 5)
+    await page.keyboard.press('F2')
+    await page.keyboard.type('cost')
+    await page.keyboard.press('Enter')
+    await expect(panel.getByRole('region', { name: 'Found' }).getByRole('status')).toHaveText(
+      'Renamed to cost: 5 in 4 files',
+    )
+  }
+  await rename()
+  expect(onDisk('price.ts')).toBe('def cost\nuse cost\n')
+  hearthside.write('late.ts', 'cost is later\n')
+  await panel.getByRole('button', { name: 'Undo', exact: true }).click()
+  const outcome = panel.getByRole('region', { name: 'Replaced' })
+  await expect(outcome.getByRole('status')).toHaveText('Put back 5 in 3 files')
+  await expect(outcome.getByRole('alert')).toHaveText('Left as they were: late.ts')
+  await expect(editor.locator('.cm-line')).toHaveText(['def price', 'use price', ''])
+  expect(onDisk('price.ts')).toBe('def price\nuse price\n')
+  expect(onDisk('total.ts')).toContain('price and price')
+  expect(onDisk('cart.ts')).toBe('price in cart\n')
+  expect(onDisk('late.ts')).toBe('cost is later\n')
+})
+
 test('a new name in files that are saved, but not in packages', async ({ hearthside }) => {
   const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
   hearthside.write('node_modules/shop/index.ts', 'def shop  \n')
