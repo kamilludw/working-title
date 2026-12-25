@@ -1139,6 +1139,10 @@ describe('a draft of Codex', () => {
       const [thread] = requests('thread/start')
       assert.include(thread?.params, { ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never', cwd: '/tmp' })
       assert.deepInclude(thread?.params?.config, { mcp_servers: { mail: { enabled: false } }, web_search: 'disabled' })
+      // Instead of what Codex tells an agent that works in a project, and without the skills that could be of use there.
+      assert.include(thread?.params, { baseInstructions: 'Be short.' })
+      assert.notProperty(thread?.params, 'developerInstructions')
+      assert.deepInclude(thread?.params?.config, { skills: { include_instructions: false } })
       assert.include(requests('turn/start')[0]?.params, { model: 'luna' })
     }),
   )

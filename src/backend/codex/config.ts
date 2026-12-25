@@ -185,10 +185,13 @@ export const draftParams = (
   sandbox: 'read-only',
   cwd,
   ephemeral: true,
-  developerInstructions: instructions,
+  // In the place of Codex's own, which are for work in a project and longer than most of what is asked here.
+  baseInstructions: instructions,
   config: {
     mcp_servers: Object.fromEntries(ownServers.map((name) => [name, { enabled: false }])),
     features: { shell_tool: false, unified_exec: false },
+    skills: { include_instructions: false },
+    include_permissions_instructions: false,
     web_search: 'disabled',
     ...(runtime && runtimeConfig(runtime)),
     projects: { [cwd]: { trust_level: 'trusted' } },
