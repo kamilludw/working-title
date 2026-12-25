@@ -24,6 +24,7 @@ import { Threads } from '../Threads.ts'
 import { isFromFork } from '../worktrees/head.ts'
 import { bestOf } from './completions.ts'
 import { type FoundServer, findServers, languageOf } from './known.ts'
+import { prettied } from './prettier.ts'
 import * as protocol from './protocol.ts'
 import { type FileEvent, type LanguageServer, startServer } from './server.ts'
 import { filesImporting, filesNaming, hasPackages, isExportedAs, isLocal, nameAt, spread } from './uses.ts'
@@ -36,6 +37,8 @@ const MAX_REFERENCES = 2_000
 const MAX_FIXES = 20
 /** How long a move may wait for what has to change with it. */
 const MOVE_TIMEOUT = '20 seconds'
+/** The window saves without it by then, in milliseconds. */
+const ON_SAVE = 1_500
 /** How long a server may take to hear of a change on disk, in milliseconds. */
 const NEWS_DELAY = 300
 
@@ -656,19 +659,30 @@ export const languageHandlers = Effect.gen(function* () {
 
     FormatDocument: Effect.fnUntraced(function* ({
       insertSpaces,
+      onSave,
       tabSize,
       ...at
-    }: At & { readonly tabSize: number; readonly insertSpaces: boolean }) {
+    }: At & { readonly tabSize: number; readonly insertSpaces: boolean; readonly onSave: boolean }) {
       const document = yield* documentAt(at)
       const { file, root } = document
-      const answers = yield* ask(
-        document,
-        'textDocument/formatting',
-        () => ({ textDocument: { uri: uriIn(root, file) }, options: { tabSize, insertSpaces } }),
-        (able) => able.slice(-1),
-      )
-      if (answers.length === 0) return yield* new Rejected({ message: 'No language server formats this file.' })
-      return answers.flatMap(({ answer }) => protocol.readTextEdits(answer))
+      const text = document.text ?? ''
+      const askThose = (withOwnStyle: boolean) =>
+        ask(
+          document,
+          'textDocument/formatting',
+          () => ({ textDocument: { uri: uriIn(root, file) }, options: { tabSize, insertSpaces } }),
+          (able) => able.filter(({ ownStyle }) => ownStyle === withOwnStyle).slice(-1),
+        ).pipe(Effect.map((answers) => (answers[0] ? { edits: protocol.readTextEdits(answers[0].answer) } : null)))
+      const chosen = yield* askThose(false)
+      if (chosen) return chosen.edits
+      const pretty = yield* prettied(root, file, text, onSave ? ON_SAVE : 30_000).pipe(Effect.provideContext(context))
+      if (pretty !== null) {
+        const end = { line: text.split('\n').length, character: 0 }
+        return pretty === text ? [] : [{ range: { start: { line: 0, character: 0 }, end }, text: pretty }]
+      }
+      if (onSave) return []
+      const other = yield* askThose(true)
+      return other ? other.edits : yield* new Rejected({ message: 'No formatter for this file.' })
     }),
 
     QuickFixes: Effect.fnUntraced(function* ({ range, ...at }: At & { readonly range: Range }) {

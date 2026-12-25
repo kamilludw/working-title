@@ -429,9 +429,10 @@ test('formats, and fixes', async ({ hearthside }) => {
 
 test('formats when it saves, once that is on', async ({ hearthside }) => {
   const { bar, editor, onDisk, open, page } = await setUp(hearthside)
+  installLanguageServer(hearthside.project, { command: 'biome' })
   hearthside.write('tidy.ts', 'one\n')
   await open('tidy.ts')
-  await expect(bar).toHaveText('TypeScript')
+  await expect(bar).toHaveText('TypeScriptBiome')
   await editor.locator('.cm-line').first().click()
   await page.keyboard.press('End')
   await page.keyboard.type('   ')
@@ -447,6 +448,34 @@ test('formats when it saves, once that is on', async ({ hearthside }) => {
   await page.keyboard.type('two  ')
   await page.keyboard.press('Meta+s')
   await expect.poll(() => onDisk('tidy.ts')).toBe('one   two\n')
+})
+
+test('formats with the project’s Prettier, and says once why it couldn’t', async ({ hearthside }) => {
+  const { editor, onDisk, open, page, panel } = await setUp(hearthside)
+  const bar = panel.getByRole('region', { name: 'Language' })
+  const prettier = join(hearthside.project, 'node_modules/.bin/prettier')
+  hearthside.write('package.json', '{ "devDependencies": { "prettier": "3" } }')
+  const script = (body: string) => writeFileSync(prettier, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  script(`sed -e 's/  */ /g'`)
+  hearthside.write('tidy.css', 'a   {}\nb {}\nc   {}\n')
+  await open('tidy.css')
+  await editor.locator('.cm-line').nth(1).click()
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('Format on save')
+  await page.keyboard.press('Enter')
+  await editor.locator('.cm-line').nth(1).click()
+  await page.keyboard.press('Home')
+  await page.keyboard.type('b1,  ')
+  await page.keyboard.press('Meta+s')
+  await expect.poll(() => onDisk('tidy.css')).toBe('a {}\nb1, b {}\nc {}\n')
+  // The cursor is where it was.
+  await page.keyboard.type('b2, ')
+  await expect(editor.locator('.cm-line').nth(1)).toHaveText('b1, b2, b {}')
+
+  script('echo "[error] no idea" >&2; exit 2')
+  await page.keyboard.press('Meta+s')
+  await expect(bar.getByRole('status')).toHaveText('Saved, but not formatted. Prettier: no idea')
+  expect(onDisk('tidy.css')).toBe('a {}\nb1, b2, b {}\nc {}\n')
 })
 
 test('leaves a file alone that changed while its fixes were listed', async ({ hearthside }) => {

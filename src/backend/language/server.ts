@@ -36,6 +36,8 @@ export interface LanguageServer {
   readonly name: string
   /** It only knows the packages of files that are open. */
   readonly partial: boolean
+  /** It formats in a style that no project chose. */
+  readonly ownStyle: boolean
   readonly state: () => ServerState
   /** Once it has started, or failed to. */
   readonly settled: Promise<void>
@@ -154,7 +156,7 @@ const run = (file: string, args: ReadonlyArray<string>, options: SpawnOptionsWit
 
 /** Starts a server for a folder. `onNews` is called when its state or what it knows of an open file is different. */
 export const startServer = (
-  { args, file, name, options, partial = false, settings, env: extra }: FoundServer,
+  { args, file, name, options, ownStyle = false, partial = false, settings, env: extra }: FoundServer,
   root: string,
   env: Env,
   onNews: () => void,
@@ -381,6 +383,7 @@ export const startServer = (
   return {
     name,
     partial,
+    ownStyle,
     state: () => state,
     settled,
     supports,

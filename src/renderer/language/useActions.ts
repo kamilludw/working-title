@@ -1,10 +1,11 @@
 import { indentUnit } from '@codemirror/language'
+import { diff } from '@codemirror/merge'
 import type { EditorState } from '@codemirror/state'
 import { EditorView, showDialog } from '@codemirror/view'
 import { RegistryContext } from '@effect/atom-react'
 import { useContext, useMemo } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import { toChanges } from '../../shared/edits.ts'
+import { type Change, toChanges } from '../../shared/edits.ts'
 import { inCodeBlock } from '../../shared/failure.ts'
 import { useCall } from '../call.ts'
 import { bufferAtom, folderAtom, formatOnSaveAtom, unsavedAtom } from '../files/state.ts'
@@ -33,6 +34,14 @@ export const selectionAsText = (path: string, { doc, selection }: EditorState, i
   return `${at}\n${inCodeBlock(doc.sliceString(first.from, last.to))}`
 }
 
+/** Only what is different in a change, so that the cursor stays where it is when all of the text comes anew. */
+const finer = (text: string, { from, insert, to }: Change): ReadonlyArray<Change> =>
+  diff(text.slice(from, to), insert, { scanLimit: 500, timeout: 100 }).map(({ fromA, fromB, toA, toB }) => ({
+    from: from + fromA,
+    to: from + toA,
+    insert: insert.slice(fromB, toB),
+  }))
+
 /** The problems of a file as text for an agent. */
 export const problemsAsText = (path: string, state: EditorState) =>
   [
@@ -56,6 +65,7 @@ export const useActions = (
   const applying = useApply(place, buffers)
   return useMemo(() => {
     const { apply, list, openTexts, say } = applying
+    let hasFailed = false
     const folder = registry.get(folderAtom(place))
     const file = `${folder}/${path}`
     /** The answer, unless the text is another one now. Says what went wrong. */
@@ -82,11 +92,16 @@ export const useActions = (
       else if (answer) say('No definition found.')
     }
     const withView =
-      (work: (view: EditorView, known: NonNullable<ReturnType<typeof openDocuments.get>>) => unknown) => () => {
+      (
+        work: (view: EditorView, known: NonNullable<ReturnType<typeof openDocuments.get>>) => unknown,
+        needsServer = true,
+      ) =>
+      () => {
         const view = views.get(file)
         const known = openDocuments.get(file)
         if (!view) return
-        if (!known?.state()?.servers.length) return say('No language server for this file.')
+        const servers = known?.state()?.servers
+        if (!known || !servers || (needsServer && servers.length === 0)) return say('No language server for this file.')
         say(null)
         void work(view, known)
       }
@@ -111,10 +126,14 @@ export const useActions = (
     const formatting = async (
       view: EditorView,
       known: NonNullable<ReturnType<typeof openDocuments.get>>,
+      onSave: boolean,
     ): Promise<Answer<ReturnType<typeof toChanges>>> => {
-      const options = { insertSpaces: view.state.facet(indentUnit) !== '\t', tabSize: view.state.tabSize }
+      const options = { insertSpaces: view.state.facet(indentUnit) !== '\t', tabSize: view.state.tabSize, onSave }
       const answer = await known.ask((client, open) => client('FormatDocument', { ...open, ...options }))
-      return answer._tag === 'Failed' ? answer : { ...answer, value: toChanges(answer.doc.toString(), answer.value) }
+      if (answer._tag === 'Failed') return answer
+      const text = answer.doc.toString()
+      const changes = toChanges(text, answer.value)
+      return { ...answer, value: changes?.flatMap((change) => finer(text, change)) ?? null }
     }
 
     const toChat = (text: string) => {
@@ -172,23 +191,31 @@ export const useActions = (
       }),
       format: withView(async (view, known) => {
         if (view.state.readOnly) return say('This file is read-only.')
-        const answer = current(await formatting(view, known), view)
+        const answer = current(await formatting(view, known, false), view)
         if (!answer) return
         if (!answer.value?.length) return say('Nothing to format.')
         buffers.edit(path, [...answer.value])
-      }),
+      }, false),
       /** Saves, formatted first when the user wants that and it doesn't take long. */
       save: async () => {
         const view = views.get(file)
         const known = openDocuments.get(file)
-        const isReady = known?.state()?.servers.some(({ state }) => state._tag === 'Ready')
+        const servers = known?.state()?.servers
+        const isReady = servers && (servers.length === 0 || servers.some(({ state }) => state._tag === 'Ready'))
         if (registry.get(formatOnSaveAtom) && view && known && isReady && registry.get(unsavedAtom(file))) {
           const answer = await Promise.race([
-            formatting(view, known),
+            formatting(view, known, true),
             new Promise<null>((late) => setTimeout(late, 1_500, null)),
           ])
           if (answer?._tag === 'Answer' && answer.value?.length && answer.doc.eq(view.state.doc))
             buffers.edit(path, [...answer.value])
+          const isSaved = await buffers.save(path)
+          // Once: it often says no more than that the code isn't finished.
+          if (isSaved && answer?._tag === 'Failed' && !hasFailed) {
+            hasFailed = true
+            say(`Saved, but not formatted. ${answer.why}`)
+          }
+          return
         }
         await buffers.save(path)
       },

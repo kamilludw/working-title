@@ -177,7 +177,8 @@ export const LanguageRpc = RpcGroup.make(
     error: Rejected,
   }),
   Rpc.make('FormatDocument', {
-    payload: { ...at, tabSize: Schema.Number, insertSpaces: Schema.Boolean },
+    /** `onSave`: only in a style that the project chose, so nothing when there is none. */
+    payload: { ...at, tabSize: Schema.Number, insertSpaces: Schema.Boolean, onSave: Schema.Boolean },
     success: Schema.Array(Edit),
     error: Rejected,
   }),

@@ -48,6 +48,8 @@ interface Candidate {
   readonly projectOnly?: boolean
   /** It only knows the packages of files that are open, and doesn't say so. */
   readonly partial?: boolean
+  /** It formats in a style that no project chose. */
+  readonly ownStyle?: boolean
   readonly env?: Readonly<Record<string, string>>
   readonly options?: unknown
   /** Its settings, by section. */
@@ -75,6 +77,7 @@ const KNOWN: ReadonlyArray<{
         args: ['--lsp', '--stdio'],
         version: /^Version ([7-9]|\d\d)\./,
         partial: true,
+        ownStyle: true,
         settings: { typescript: NO_DOWNLOADS, javascript: NO_DOWNLOADS, 'js/ts': NO_DOWNLOADS },
       },
       {
@@ -82,6 +85,7 @@ const KNOWN: ReadonlyArray<{
         command: 'typescript-language-server',
         args: ['--stdio'],
         partial: true,
+        ownStyle: true,
         options: { disableAutomaticTypingAcquisition: true },
       },
     ],
@@ -135,7 +139,7 @@ export const toolFolders = (root: string, path: string) => {
   return folders
 }
 
-const isExecutable = (file: string) =>
+export const isExecutable = (file: string) =>
   access(file, constants.X_OK)
     .then(() => stat(file))
     .then(

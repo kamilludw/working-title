@@ -489,6 +489,47 @@ describe('language servers', () => {
     ),
   )
 
+  it.live('format on save only as the project wants it', () => {
+    installLanguageServer(root)
+    const format = (handlers: Handlers, path: string, onSave = true) =>
+      handlers.FormatDocument({ place, path, tabSize: 2, insertSpaces: true, onSave })
+    const prettier = join(root, 'node_modules/.bin/prettier')
+    const all = [{ range: { start: at(0, 0), end: at(2, 0) }, text: 'pretty\n' }]
+    return live((handlers) =>
+      Effect.gen(function* () {
+        write('a.ts', '')
+        write('a.css', '')
+        const ts = yield* opened(handlers, 'a.ts', 'one  \n')
+        yield* ts.until(isReady)
+        yield* opened(handlers, 'a.css', 'one  \n')
+        assert.deepStrictEqual(yield* format(handlers, 'a.ts'), [])
+        assert.deepStrictEqual(yield* format(handlers, 'a.ts', false), [edit(0, 3, 5, '')])
+        assert.strictEqual(
+          (yield* Effect.flip(format(handlers, 'a.css', false))).message,
+          'No formatter for this file.',
+        )
+
+        script(prettier, `pwd > said; echo "$@" >> said; cat >> said; printf 'pretty\\r\\n'`)
+        // Of a package that the project has, not its own.
+        assert.deepStrictEqual(yield* format(handlers, 'a.ts'), [])
+        write('package.json', '{ "devDependencies": { "prettier": "3" } }')
+        assert.deepStrictEqual(yield* format(handlers, 'a.ts'), all)
+        assert.strictEqual(read('said'), `${root}\n--stdin-filepath ${join(root, 'a.ts')}\none  \n`)
+        assert.deepStrictEqual(yield* format(handlers, 'a.ts', false), all)
+        assert.deepStrictEqual(yield* format(handlers, 'a.css'), all)
+
+        script(prettier, `echo "[error] ${root}/a.ts: SyntaxError: no" >&2; exit 2`)
+        assert.strictEqual((yield* Effect.flip(format(handlers, 'a.ts'))).message, 'Prettier: a.ts: SyntaxError: no')
+        script(prettier, 'sleep 30')
+        assert.match((yield* Effect.flip(format(handlers, 'a.ts'))).message, /^Prettier took too long/)
+
+        write('.git/commondir', '..')
+        yield* Effect.promise(() => markAsFork(root))
+        assert.deepStrictEqual(yield* format(handlers, 'a.ts'), [])
+      }),
+    )
+  })
+
   it.live('answer about unsaved text and other files', () => {
     installLanguageServer(root)
     write('a.ts', 'old\n')
@@ -512,9 +553,10 @@ describe('language servers', () => {
             ['b.ts', 2],
           ],
         )
-        assert.deepStrictEqual(yield* handlers.FormatDocument({ ...on, tabSize: 2, insertSpaces: true }), [
-          edit(0, 9, 11, ''),
-        ])
+        assert.deepStrictEqual(
+          yield* handlers.FormatDocument({ ...on, tabSize: 2, insertSpaces: true, onSave: false }),
+          [edit(0, 9, 11, '')],
+        )
         const end = { ...on, position: at(1, 14) }
         assert.deepStrictEqual(yield* handlers.SignatureHelp(end), {
           label: 'priceOf(cents: number, currency: string)',
