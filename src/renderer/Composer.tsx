@@ -21,6 +21,7 @@ import {
 } from '../shared/domain.ts'
 import { fill, namesIn, nextBlank, type Range } from '../shared/placeholders.ts'
 import { ticketIn } from '../shared/ticket.ts'
+import { isAct } from './areas.ts'
 import type { Call } from './backend.ts'
 import { CompletionMenu } from './CompletionMenu.tsx'
 import { report } from './call.ts'
@@ -256,7 +257,7 @@ export const Composer = (props: {
   }
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const { key, metaKey } = event
-    if (!event.repeat) setPicking(null)
+    if (isAct(event)) setPicking(null)
     if (!metaKey && inMenu(event)) return event.preventDefault()
     // `isComposing`: Enter also confirms a word in Japanese, Chinese and Korean input.
     if (event.nativeEvent.isComposing) return
@@ -380,7 +381,9 @@ export const Composer = (props: {
             }}
             onKeyDown={onKeyDown}
             onPointerDown={() => setPicking(null)}
-            onBlur={() => {
+            onBlur={({ currentTarget }) => {
+              // Only the window lost it, to another app.
+              if (document.activeElement === currentTarget) return
               setPicking(null)
               setClosed(true)
             }}

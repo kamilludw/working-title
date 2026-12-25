@@ -361,6 +361,15 @@ test('Enter waits for the list of skills or files, and then picks from it', asyn
   await enterEarly('/nothing', () => expect(box(hearthside)).toHaveValue('/nothing'))
   await expect(hearthside.transcript()).toContainText('Echo: /nothing')
 
+  // Whoever goes to another app still wants it sent. The box keeps the focus in the window then.
+  await hearthside.restart()
+  await enterEarly('/find', () => hearthside.page.keyboard.press('Meta'))
+  await expect(box(hearthside)).toHaveValue('/find-skills ')
+  await enterEarly('see @READ', () =>
+    box(hearthside).evaluate((field) => void field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))),
+  )
+  await expect(box(hearthside)).toHaveValue('see README.md ')
+
   // Whoever goes on typing isn't done.
   await hearthside.restart()
   await enterEarly('/find', () => hearthside.page.keyboard.type('-'))
