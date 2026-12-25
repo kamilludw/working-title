@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { finderFor, termFor } from '../src/renderer/finding.ts'
 import { partsOf } from '../src/renderer/imageFile.ts'
 import { filesMatching, mentionAt, mentionFile, putFiles } from '../src/renderer/mentions.ts'
-import { lineOf, ownMessage, summaryOf, toRows } from '../src/renderer/rows.ts'
+import { lineOf, onlyStep, ownMessage, summaryOf, toRows } from '../src/renderer/rows.ts'
 import { diffLines } from '../src/shared/diffLines.ts'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
 
@@ -148,8 +148,13 @@ describe('transcript rows', () => {
     const items = [run('a'), run('b'), tool('c', 'Read /x'), tool('d', 'Read /x'), tool('e', 'Grep foo')]
     expect(summaryOf(items)).toBe('Ran 2 commands, read 1 file, searched once')
     expect(summaryOf([tool('a', 'jira · search'), tool('b', 'Skill pdf')])).toBe('Used 2 tools')
-    expect(summaryOf([thinks('a'), run('b')])).toBe('Ran 1 command')
     expect(summaryOf([thinks('a'), thinks('b')])).toBe('Thought')
+  })
+  it('name a step that only has thoughts around it', () => {
+    expect(onlyStep([thinks('a'), run('b'), thinks('c')])).toEqual(run('b').content)
+    expect(onlyStep([thinks('a'), tool('b', 'Read /x')])).toEqual(tool('b', 'Read /x').content)
+    expect(onlyStep([thinks('a'), run('b'), run('c')])).toBeUndefined()
+    expect(onlyStep([thinks('a'), thinks('b')])).toBeUndefined()
   })
   it('have one line of a thought: the newest, then the first', () => {
     const text = '\n**Looking at `rows.ts`**\n\nIt has __all__ of them.\n\n- Now the *tests*\n\n'

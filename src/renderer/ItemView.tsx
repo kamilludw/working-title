@@ -25,7 +25,7 @@ import { PassOn } from './PassOn.tsx'
 import { Picture } from './Picture.tsx'
 import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
-import { lineOf, type Row, summaryOf } from './rows.ts'
+import { lineOf, onlyStep, type Row, summaryOf } from './rows.ts'
 import { StayContext } from './stay.ts'
 
 const STATUS: Record<ItemStatus, string | null> = {
@@ -109,6 +109,15 @@ const Code = ({ children, repeated }: { readonly children: ReactNode; readonly r
     {children}
   </code>
 )
+
+const StepLine = ({ content }: { readonly content: Extract<Item['content'], { _tag: 'Command' | 'Tool' }> }) =>
+  content._tag === 'Command' ? (
+    <Code repeated>{content.command}</Code>
+  ) : (
+    <Code>
+      <ShortPaths>{content.name}</ShortPaths>
+    </Code>
+  )
 
 const Output = ({ children }: { readonly children: string }) => (
   <pre className="max-h-96 overflow-auto font-mono text-xs whitespace-pre-wrap">{children}</pre>
@@ -354,7 +363,7 @@ const ItemView = ({
       return <CheckView item={item} content={content} revealed={revealed} threadId={threadId} />
     case 'Command':
       return (
-        <Details {...details} summary={<Code repeated>{content.command}</Code>}>
+        <Details {...details} summary={<StepLine content={content} />}>
           <Output>{`$ ${content.command}\n${content.output}`}</Output>
         </Details>
       )
@@ -403,14 +412,7 @@ const ItemView = ({
     }
     case 'Tool':
       return (
-        <Details
-          {...details}
-          summary={
-            <Code>
-              <ShortPaths>{content.name}</ShortPaths>
-            </Code>
-          }
-        >
+        <Details {...details} summary={<StepLine content={content} />}>
           {content.input && <Output>{content.input}</Output>}
           {content.output && <Output>{content.output}</Output>}
           {content.images && <Pictures threadId={threadId} ids={content.images} />}
@@ -439,9 +441,10 @@ export const RowView = memo(
       </div>
     ))
     if (items.length === 1) return views
+    const step = onlyStep(items)
     return (
       <Details
-        summary={summaryOf(items)}
+        summary={step ? <StepLine content={step} /> : summaryOf(items)}
         of={items.map(({ id }) => id)}
         revealed={revealed !== null}
         className="space-y-2 p-2"

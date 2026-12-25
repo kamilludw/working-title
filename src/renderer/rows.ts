@@ -61,6 +61,14 @@ export const lineOf = (text: string, status: ItemStatus) =>
     .replace(/^\s*(?:#+|>|[-*+]|\d+\.)\s+/, '')
     .replace(/\*\*|`/g, '')
 
+/** The command or tool of a row in which everything else is a thought. */
+export const onlyStep = (items: ReadonlyArray<Item>) => {
+  const [step, another] = items
+    .map(({ content }) => content)
+    .filter((content) => content._tag === 'Command' || content._tag === 'Tool')
+  return another ? undefined : step
+}
+
 /** Like "Ran 6 commands, read 3 files". Thoughts only count when there is nothing else. */
 export const summaryOf = (items: ReadonlyArray<Item>) => {
   let [commands, searches, others] = [0, 0, 0]
