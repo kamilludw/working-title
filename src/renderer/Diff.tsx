@@ -1,6 +1,9 @@
+import { useAtomValue } from '@effect/atom-react'
 import type { FileChange } from '../shared/domain.ts'
+import type { Written } from '../shared/rpc/files.ts'
 import { type DiffLine, diffLines } from './diffLines.ts'
-import { FileLink, ShortPaths } from './files/FileLink.tsx'
+import { FileLink, ShortPaths, WrittenLink } from './files/FileLink.tsx'
+import { placeAtom } from './ui.ts'
 
 const COLOURS: Readonly<Record<DiffLine['kind'], string>> = {
   added: 'bg-good/10 text-good',
@@ -25,16 +28,27 @@ export const Diff = (props: {
   </pre>
 )
 
-/** What happens to a file, and how. */
-export const FileDiff = (props: { readonly change: FileChange; readonly className?: string }) => {
+/** What happens to a file, and how. `written`: where the chat says so, once it has happened. */
+export const FileDiff = (props: {
+  readonly change: FileChange
+  readonly written?: Written | null
+  readonly className?: string
+}) => {
   const { diff, kind, path } = props.change
+  const { written } = props
+  const place = useAtomValue(placeAtom)
+  const name = <ShortPaths>{path}</ShortPaths>
   return (
     <div>
       <p className="text-xs wrap-anywhere text-muted">
         {kind}{' '}
-        <FileLink text={path}>
-          <ShortPaths>{path}</ShortPaths>
-        </FileLink>
+        {written && place && kind !== 'delete' ? (
+          <WrittenLink path={path} of={written} place={place}>
+            {name}
+          </WrittenLink>
+        ) : (
+          <FileLink text={path}>{name}</FileLink>
+        )}
         {/* The app's word, which the search in a chat must not find. */}
         {diff === '' && <span data-repeated> (empty)</span>}
       </p>

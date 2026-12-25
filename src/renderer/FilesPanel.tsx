@@ -1,9 +1,10 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
 import { keepFocus } from './areas.ts'
 import { walkTabs } from './arrows.ts'
 import { Boundary, NotShown } from './Boundary.tsx'
+import { useCall } from './call.ts'
 import { scopeAtom } from './changes.ts'
 import { MatchList, SearchBox, SearchResults, walkResults } from './files/FileSearch.tsx'
 import { FileTree } from './files/FileTree.tsx'
@@ -24,6 +25,7 @@ import {
   searchFolderAtom,
   tabsAtom,
   unsavedAtom,
+  writtenAtom,
 } from './files/state.ts'
 import { allOpen, type Half, halvesOf, nameOf, parentOf, show, switchHalf } from './files/tabs.ts'
 import { type Buffers, useBuffers } from './files/useBuffers.ts'
@@ -32,6 +34,7 @@ import { blamingAtom, historyOfAtom, shownCommitAtom } from './history.ts'
 import { IconButton } from './Icon.tsx'
 import { documentStateAtom } from './language/documents.ts'
 import { OpenDocuments } from './language/OpenDocuments.tsx'
+import { Outside } from './language/Outside.tsx'
 import { foundAtom } from './language/state.ts'
 import { panelAtom } from './ui.ts'
 
@@ -258,6 +261,24 @@ const OpenFiles = ({ buffers, place }: { readonly place: Place; readonly buffers
   )
 }
 
+const TOP = { line: 0, character: 0 }
+/** What an agent wrote outside the folder. */
+const WrittenFile = ({ place }: { readonly place: Place }) => {
+  const [written, setWritten] = useAtom(writtenAtom)
+  const call = useCall()
+  const file = useMemo(() => written && { ...written, position: TOP }, [written])
+  if (!file) return null
+  return (
+    <Outside
+      label="File"
+      place={place}
+      file={file}
+      onClose={() => setWritten(null)}
+      onReveal={() => void call((client) => client('RevealWritten', file.of))}
+    />
+  )
+}
+
 /** The tree is next to the files where there is room for both: two files need more of it. */
 const LAYOUTS = {
   one: {
@@ -276,6 +297,8 @@ const layoutOf = (isSplit: boolean) => LAYOUTS[isSplit ? 'two' : 'one']
 export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const folder = useAtomValue(folderAtom(place))
   const { other, shown } = useAtomValue(tabsAtom(folder))
+  const written = useAtomValue(writtenAtom)?.folder === folder
+  const isShown = shown !== null || written
   const layout = layoutOf(other !== undefined)
   const browsing = useAtomValue(browsingAtom)
   const query = useAtomValue(queryAtom)
@@ -285,19 +308,19 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const [listed, setFound] = useAtom(foundAtom(folder))
   const found = listed?.query === query ? listed : null
   // A closed file may have had the focus, or the tree or list that the other took the place of.
-  useEffect(() => keepFocus('aside'), [shown, found])
+  useEffect(() => keepFocus('aside'), [shown, found, written])
   return (
     <div className="@container/files min-h-0 flex-1">
       <div className="flex h-full">
         {/* biome-ignore lint/a11y/noStaticElementInteractions: only moves the focus between what is in it. */}
         <div
           className={`flex min-w-0 flex-col ${
-            shown === null ? 'flex-1' : `border-line ${layout.tree} ${browsing ? '' : layout.hidden}`
+            !isShown ? 'flex-1' : `border-line ${layout.tree} ${browsing ? '' : layout.hidden}`
           }`}
           onKeyDown={walkResults}
         >
           <div className="flex min-h-9 shrink-0 items-center gap-1 px-2 py-0.5">
-            {shown !== null && <TreeToggle isSplit={other !== undefined} />}
+            {isShown && <TreeToggle isSplit={other !== undefined} />}
             <SearchBox place={place} onQuery={() => setFound(null)} />
           </div>
           <ReplaceOutcome place={place} buffers={buffers} />
@@ -333,9 +356,9 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
             <SearchResults place={place} />
           )}
         </div>
-        {shown !== null && (
+        {isShown && (
           <div className={`flex min-w-0 flex-1 flex-col ${browsing ? layout.hidden : ''}`}>
-            <OpenFiles place={place} buffers={buffers} />
+            {written ? <WrittenFile place={place} /> : <OpenFiles place={place} buffers={buffers} />}
           </div>
         )}
       </div>

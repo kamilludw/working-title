@@ -2,7 +2,7 @@ import type { EditorState } from '@codemirror/state'
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom, type AtomRegistry } from 'effect/reactivity'
 import type { Place, Workspace } from '../../shared/domain.ts'
-import { type FileKind, type SearchOptions, WHOLE } from '../../shared/rpc/files.ts'
+import { type FileKind, type SearchOptions, WHOLE, type Written } from '../../shared/rpc/files.ts'
 import type { VersionOf } from '../../shared/rpc/versions.ts'
 import { askForFocus } from '../areas.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
@@ -135,10 +135,21 @@ interface GoTo {
   /** The line as it was in a list, to find it where it is now. */
   readonly shown?: Shown | undefined
 }
+/** A file outside a folder, shown over the open ones there. */
+export const writtenAtom = Atom.make<{
+  readonly folder: string
+  readonly of: Written
+  readonly path: string
+  readonly text: string
+} | null>(null).pipe(Atom.keepAlive)
+
 /** Where to go in a file, once that is shown. */
 export const goToAtom = Atom.writable<(GoTo & { readonly mayFocus: () => boolean }) | null, GoTo | null>(
   () => null,
-  (context, goTo) => context.setSelf(goTo && { ...goTo, mayFocus: askForFocus() }),
+  (context, goTo) => {
+    if (goTo) context.set(writtenAtom, null)
+    context.setSelf(goTo && { ...goTo, mayFocus: askForFocus() })
+  },
 ).pipe(Atom.keepAlive)
 
 /** A place in a file: its line as it was then, and the cursor in it. Without a line, the file as it was left. */

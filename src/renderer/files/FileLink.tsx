@@ -2,11 +2,12 @@ import { RegistryContext, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { createContext, type ReactNode, useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
+import type { Written } from '../../shared/rpc/files.ts'
 import { useCall } from '../call.ts'
 import { openFile } from '../openFile.ts'
-import { placeAtom } from '../ui.ts'
-import { candidates, fileIn, type Location, shorten } from './links.ts'
-import { folderAtom, quickOpenAtom } from './state.ts'
+import { panelAtom, placeAtom, terminalTallAtom } from '../ui.ts'
+import { candidates, fileIn, type Location, relativeTo, shorten } from './links.ts'
+import { browsingAtom, folderAtom, quickOpenAtom, writtenAtom } from './state.ts'
 
 /** The folder that links in a text start from, when that isn't the place's. */
 export const LinkBase = createContext('')
@@ -20,6 +21,22 @@ interface LinkTo {
   readonly className?: string
   readonly children: ReactNode
 }
+
+const LinkButton = (props: {
+  readonly path: string
+  readonly className?: string | undefined
+  readonly onOpen: () => void
+  readonly children: ReactNode
+}) => (
+  <button
+    type="button"
+    title={`Open ${props.path}`}
+    className={`cursor-pointer text-left text-accent hover:underline ${props.className ?? ''}`}
+    onClick={props.onOpen}
+  >
+    <InLink value>{props.children}</InLink>
+  </button>
+)
 
 const PlaceLink = (props: LinkTo & { readonly place: Place }) => {
   const { place } = props
@@ -43,14 +60,9 @@ const PlaceLink = (props: LinkTo & { readonly place: Place }) => {
       ),
     )
   return (
-    <button
-      type="button"
-      title={`Open ${location.path}`}
-      className={`cursor-pointer text-left text-accent hover:underline ${props.className ?? ''}`}
-      onClick={() => open(location)}
-    >
-      <InLink value>{props.children}</InLink>
-    </button>
+    <LinkButton path={location.path} className={props.className} onOpen={() => open(location)}>
+      {props.children}
+    </LinkButton>
   )
 }
 
@@ -72,4 +84,38 @@ export const FileLink = (props: LinkTo) => {
   const place = useAtomValue(placeAtom)
   const inLink = useContext(InLink)
   return place === null || inLink ? props.children : <PlaceLink place={place} {...props} />
+}
+
+/** The same for the file of a change that an agent made, which can also be outside that folder. */
+export const WrittenLink = (props: {
+  readonly path: string
+  readonly of: Written
+  readonly place: Place
+  readonly children: ReactNode
+}) => {
+  const { children, of, path, place } = props
+  const registry = useContext(RegistryContext)
+  const call = useCall()
+  const folder = useAtomValue(folderAtom(place))
+  if (folder === '' || !path.startsWith('/') || relativeTo(folder, path) !== null)
+    return <FileLink text={path}>{children}</FileLink>
+  const open = () =>
+    call((client) =>
+      client('ReadWritten', of).pipe(
+        Effect.tap((file) =>
+          Effect.sync(() => {
+            registry.set(writtenAtom, { ...file, folder, of })
+            registry.set(browsingAtom, false)
+            registry.set(panelAtom, 'files')
+            // It would hide the file.
+            registry.set(terminalTallAtom, false)
+          }),
+        ),
+      ),
+    )
+  return (
+    <LinkButton path={path} onOpen={open}>
+      {children}
+    </LinkButton>
+  )
 }

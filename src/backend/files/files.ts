@@ -1,5 +1,5 @@
 import { lstat, mkdir, readFile, rename, stat, statfs, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, isAbsolute } from 'node:path'
 import { Effect, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
@@ -10,6 +10,7 @@ import {
   type FileVersion,
   opensOutside,
   type SaveResult,
+  type Written,
 } from '../../shared/rpc/files.ts'
 import { Desktop } from '../Desktop.ts'
 import type { Exec } from '../Exec.ts'
@@ -20,7 +21,7 @@ import { Threads } from '../Threads.ts'
 import { Watch } from '../Watch.ts'
 import { contentOf, encode, tooLarge, versionOf } from './content.ts'
 import { listFiles, listFolder } from './list.ts'
-import { toChange, toRead, toWrite } from './paths.ts'
+import { toChange, toRead, toReadAnywhere, toWrite } from './paths.ts'
 import { findInText, findReplaceable, replaceIn } from './replace.ts'
 import { search } from './search.ts'
 import { concerns, following, Watcher } from './Watcher.ts'
@@ -45,9 +46,9 @@ export const rejected = (path: string) => (error: unknown) => {
 /** File system work on `path`. */
 const io = <A>(path: string, run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: rejected(path) })
 
-export const readContent = async (root: string, path: string): Promise<FileContent> => {
+const contentAt = async (path: string, find: () => Promise<string>): Promise<FileContent> => {
   try {
-    const real = await toRead(root, path)
+    const real = await find()
     const info = await stat(real)
     if (info.isDirectory()) return { _tag: 'Unreadable', why: 'This is a folder.' }
     // Reading a pipe would wait for ever.
@@ -59,6 +60,8 @@ export const readContent = async (root: string, path: string): Promise<FileConte
     throw error
   }
 }
+
+export const readContent = (root: string, path: string) => contentAt(path, () => toRead(root, path))
 
 export const isDiskFull = (error: unknown) => codeOf(error) === 'ENOSPC'
 /** What the disk may need for itself when a file changes. */
@@ -162,6 +165,17 @@ export const filesHandlers = Effect.gen(function* () {
   const inFolder = <A, R>(place: Place, work: (root: string) => Effect.Effect<A, Rejected, R>) =>
     Effect.flatMap(threads.folderOf(place), work)
 
+  /** The path is the agent's: the window only says which change it means. */
+  const writtenPath = Effect.fnUntraced(function* ({ index, itemId, threadId }: Written) {
+    const item = (yield* threads.peek(threadId))?.items.find(({ id }) => id === itemId)
+    const changes = item?.status === 'completed' && item.content._tag === 'FileChange' ? item.content.changes : []
+    const path = changes[index]?.path
+    if (path === undefined || !isAbsolute(path))
+      return yield* new Rejected({ message: 'No change to a file outside this chat’s folder.' })
+    return path
+  })
+  const noLonger = (path: string) => new Rejected({ message: `${path} is no longer there.` })
+
   return FilesRpc.of({
     WatchFolder: ({ path, place }) =>
       watching(
@@ -211,6 +225,18 @@ export const filesHandlers = Effect.gen(function* () {
           Effect.flatMap(desktop.open),
         ),
       ),
+    ReadWritten: Effect.fnUntraced(function* (of) {
+      const path = yield* writtenPath(of)
+      const content = yield* io(path, () => contentAt(path, () => toReadAnywhere(path)))
+      if ('text' in content) return { path, text: content.text }
+      if (content._tag === 'Missing') return yield* noLonger(path)
+      return yield* new Rejected({ message: `${path}: ${content._tag === 'Image' ? 'Not a text file.' : content.why}` })
+    }),
+    RevealWritten: Effect.fnUntraced(function* (of) {
+      const path = yield* writtenPath(of)
+      const find = () => toReadAnywhere(path).catch((error) => Promise.reject(isGone(error) ? noLonger(path) : error))
+      yield* Effect.flatMap(io(path, find), desktop.reveal)
+    }),
     ListFiles: ({ place }) =>
       inFolder(place, listFiles).pipe(
         Effect.map((files) => files.join('\0')),

@@ -436,7 +436,12 @@ export const FileView = (props: {
         {against ? (
           <Compared place={place} path={path} against={against} onClose={() => setAgainst(null)} />
         ) : outside ? (
-          <Outside place={place} file={outside} onClose={() => setGoTo({ file, line: undefined, column: undefined })} />
+          <Outside
+            label="Definition"
+            place={place}
+            file={outside}
+            onClose={() => setGoTo({ file, line: undefined, column: undefined })}
+          />
         ) : preview ? (
           <Preview file={file} path={path} />
         ) : (

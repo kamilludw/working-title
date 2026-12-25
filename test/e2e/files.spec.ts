@@ -535,3 +535,35 @@ test('a file that opens late leaves the keyboard where the user went', async ({ 
   await expect(page.getByRole('textbox', { name: 'Search in files' })).toHaveValue('quantity')
   await expect(editor(hearthside)).toHaveText('export const quantity = 1')
 })
+
+test('a file that an agent wrote outside the project opens from its change, to read', async ({ hearthside }) => {
+  const { page } = hearthside
+  const path = join(hearthside.home, 'report.md')
+  const link = page.getByRole('button', { name: path, exact: true })
+  hearthside.write('own.ts', 'own\n')
+  await hearthside.send(`outside ${path}`)
+  await page.getByText(`Changed ${path}`).click()
+  await link.click()
+  const file = panel(hearthside).getByRole('region', { name: 'File', exact: true })
+  await expect(file).toContainText(`${path}Read-only`)
+  await expect(editor(hearthside)).toHaveText(`outside ${path}`)
+  await expect(file.getByRole('button', { name: 'Reveal in Finder' })).toBeVisible()
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(file).toBeHidden()
+  await expect(panel(hearthside).getByRole('tree')).toBeVisible()
+
+  // Another file takes its place.
+  await link.click()
+  await expect(file).toBeVisible()
+  await page.keyboard.press('Meta+p')
+  await page.keyboard.type('own.ts')
+  await expect(page.getByRole('dialog').getByRole('option', { name: 'own.ts' })).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(file).toBeHidden()
+  await expect(editor(hearthside)).toHaveText('own')
+
+  rmSync(path)
+  await link.click()
+  await expect(page.getByRole('alert')).toContainText('report.md is no longer there.')
+})

@@ -27,7 +27,7 @@ import { recase } from '../src/backend/git/recase.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { Watch } from '../src/backend/Watch.ts'
-import { type Place, ProjectId } from '../src/shared/domain.ts'
+import { type Item, ItemId, type Place, ProjectId, ThreadId } from '../src/shared/domain.ts'
 import type { Rejected } from '../src/shared/rejected.ts'
 import { type SearchResult, WHOLE } from '../src/shared/rpc/files.ts'
 import { soon } from './soon.ts'
@@ -599,5 +599,69 @@ describe('watching', () => {
       yield* Effect.sleep(500)
       assert.strictEqual(watchers(), 0)
     }),
+  )
+})
+
+describe('a file that an agent changed outside the folder', () => {
+  const at = (status: Item['status'], ...paths: ReadonlyArray<string>): Item => ({
+    id: ItemId.make(status),
+    status,
+    content: { _tag: 'FileChange', changes: paths.map((path) => ({ path, kind: 'update', diff: '' })) },
+  })
+  const threadId = ThreadId.make('t')
+
+  it.live('is read by the change that names it, never by a path', () =>
+    Effect.gen(function* () {
+      const outside = (name: string) => join(home, name)
+      writeFileSync(outside('report.md'), '# All good\r\n')
+      writeFileSync(outside('photo.bin'), Buffer.from([0, 1, 2]))
+      mkdirSync(outside('other/.git'), { recursive: true })
+      writeFileSync(outside('other/.git/config'), 'secret')
+      symlinkSync(outside('other/.git/config'), outside('innocent.txt'))
+      const items = [
+        at(
+          'completed',
+          'src/a.ts',
+          ...['report.md', 'gone.md', 'photo.bin', 'other/.git/config', 'innocent.txt'].map(outside),
+        ),
+        at('failed', outside('report.md')),
+        at('interrupted', outside('report.md')),
+        { ...at('completed'), id: ItemId.make('said'), content: { _tag: 'AgentMessage', text: outside('report.md') } },
+      ]
+      const revealed: Array<string> = []
+      const { ReadWritten, RevealWritten } = yield* filesHandlers.pipe(
+        Effect.provideService(Threads, {
+          peek: () => Effect.succeed({ items, approvals: [] }),
+        } as unknown as Threads['Service']),
+        Effect.provideService(Desktop, {
+          trash: () => Effect.void,
+          reveal: (path) => Effect.sync(() => void revealed.push(path)),
+          open: () => Effect.void,
+        }),
+      )
+      const of = (index: number, item = 'completed') => ({ threadId, itemId: ItemId.make(item), index })
+      const read = (index: number, item?: string) => ReadWritten(of(index, item))
+      const why = (index: number, item?: string) => Effect.map(Effect.flip(read(index, item)), ({ message }) => message)
+      assert.deepStrictEqual(yield* read(1), { path: outside('report.md'), text: '# All good\n' })
+      yield* RevealWritten(of(1))
+      assert.deepStrictEqual(revealed, [outside('report.md')])
+      assert.strictEqual(yield* why(2), `${outside('gone.md')} is no longer there.`)
+      assert.strictEqual(
+        (yield* Effect.flip(RevealWritten(of(2)))).message,
+        `${outside('gone.md')} is no longer there.`,
+      )
+      assert.strictEqual(yield* why(3), `${outside('photo.bin')}: Not a text file.`)
+      for (const index of [4, 5]) assert.include(yield* why(index), 'belongs to git itself')
+      for (const [index, item] of [
+        [0, 'completed'],
+        [6, 'completed'],
+        [-1, 'completed'],
+        [0, 'failed'],
+        [0, 'interrupted'],
+        [0, 'said'],
+        [0, 'unknown'],
+      ] as const)
+        assert.strictEqual(yield* why(index, item), 'No change to a file outside this chat’s folder.')
+    }).pipe(provided),
   )
 })

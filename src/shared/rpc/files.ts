@@ -1,10 +1,14 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { Place } from '../domain.ts'
+import { ItemId, Place, ThreadId } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
 
 /** Every `path` is relative to the folder of its place, which is itself `''`. */
 const at = { place: Place, path: Schema.String }
+
+/** A file that an agent changed, by the change in the chat that names it. */
+const Written = Schema.Struct({ threadId: ThreadId, itemId: ItemId, index: Schema.Number })
+export type Written = typeof Written.Type
 
 export const FileKind = Schema.Literals(['file', 'folder'])
 export type FileKind = typeof FileKind.Type
@@ -141,6 +145,13 @@ export const FilesRpc = RpcGroup.make(
   Rpc.make('RevealFile', { payload: at, error: Rejected }),
   /** In the app that the system has for it. Only for `opensOutside`. */
   Rpc.make('OpenOutside', { payload: at, error: Rejected }),
+  /** For what an agent wrote outside the place's folder, where nothing can be opened by its path. */
+  Rpc.make('ReadWritten', {
+    payload: Written,
+    success: Schema.Struct({ path: Schema.String, text: Schema.String }),
+    error: Rejected,
+  }),
+  Rpc.make('RevealWritten', { payload: Written, error: Rejected }),
   /** Every file that git doesn't ignore, separated by `\0`: as one text, tens of thousands arrive at once. */
   Rpc.make('ListFiles', { payload: { place: Place }, success: Schema.String, error: Rejected }),
   /** What a search finds, now and whenever that changes. One that fails can work after the next change, as when a build makes its folder again. */

@@ -25,6 +25,13 @@ export const toRead = async (root: string, path: string) => {
   return real
 }
 
+/** Where to read a file by its absolute path. Not for one that the window names. */
+export const toReadAnywhere = async (path: string) => {
+  const real = await realpath(path)
+  if (isGits(path) || isGits(real)) throw gits()
+  return real
+}
+
 /** The real path of something that may not be there yet, in folders that may not be there yet. */
 const realOf = async (path: string): Promise<string> => {
   try {

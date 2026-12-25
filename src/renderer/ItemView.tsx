@@ -328,8 +328,12 @@ const ItemView = ({
             </Code>
           }
         >
-          {content.changes.map((change) => (
-            <FileDiff key={change.path} change={change} />
+          {content.changes.map((change, index) => (
+            <FileDiff
+              key={change.path}
+              change={change}
+              written={status === 'completed' ? { threadId, itemId: item.id, index } : null}
+            />
           ))}
         </Details>
       )

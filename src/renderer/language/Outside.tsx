@@ -11,9 +11,15 @@ import { offsetIn } from './documents.ts'
 
 export type OutsideFile = Extract<Definition, { readonly _tag: 'Outside' }>
 
-/** A definition in a file outside the place's folder, to read. It is over the file that led there, not a file of its own. */
-export const Outside = (props: { readonly place: Place; readonly file: OutsideFile; readonly onClose: () => void }) => {
-  const { file, onClose, place } = props
+/** A file outside the place's folder, to read. It is over the open ones, not one of them. */
+export const Outside = (props: {
+  readonly place: Place
+  readonly label: 'Definition' | 'File'
+  readonly file: Pick<OutsideFile, 'path' | 'position' | 'text'>
+  readonly onClose: () => void
+  readonly onReveal?: () => void
+}) => {
+  const { file, label, onClose, onReveal, place } = props
   const folder = useAtomValue(folderAtom(place))
   const parent = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -27,7 +33,7 @@ export const Outside = (props: { readonly place: Place; readonly file: OutsideFi
   }, [file])
   return (
     <section
-      aria-label="Definition"
+      aria-label={label}
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(event) => {
         // The editor's own search takes it first.
@@ -41,7 +47,10 @@ export const Outside = (props: { readonly place: Place; readonly file: OutsideFi
           {shorten(folder, file.path)}
         </span>
         <span className="flex-1 text-muted">Read-only</span>
-        <IconButton icon="close" label="Close the definition" onClick={onClose} />
+        {onReveal && (
+          <IconButton icon="external" label="Reveal in Finder" title="Reveal in Finder" onClick={onReveal} />
+        )}
+        <IconButton icon="close" label={`Close the ${label.toLowerCase()}`} onClick={onClose} />
       </div>
       <div ref={parent} className="min-h-0 flex-1" />
     </section>
