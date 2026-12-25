@@ -6,7 +6,7 @@ import { isActive, type Project, type ProjectId, SCRATCH, type Thread } from '..
 import type { Branch } from '../shared/rpc/branches.ts'
 import { type Head, mayHang } from '../shared/rpc/worktrees.ts'
 import { age } from './ages.ts'
-import { onMenuKey } from './BranchMenu.tsx'
+import { MenuSearch, onMenuKey } from './BranchMenu.tsx'
 import type { Call } from './backend.ts'
 import { branchesAtom } from './branches.ts'
 import { errorAtom, useCall } from './call.ts'
@@ -66,23 +66,12 @@ const PickBranch = (props: { readonly branches: ReadonlyArray<Branch>; readonly 
   const found = best(props.branches, query, ({ name }) => name, MAX_SHOWN)
   return (
     <>
-      <input
+      <MenuSearch
         ref={search}
-        type="search"
-        data-item
-        aria-label="Search branches"
-        placeholder="Search"
-        spellCheck={false}
-        value={query}
-        className={`mb-1 ${FIELD}`}
-        onChange={({ target }) => setQuery(target.value)}
-        onKeyDown={(event) => {
-          const [first] = found
-          if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing || query === '' || !first) return
-          // Or it would also press what gets the focus next.
-          event.preventDefault()
-          props.onPick(first)
-        }}
+        label="Search branches"
+        query={query}
+        onQuery={setQuery}
+        onEnter={() => found[0] && props.onPick(found[0])}
       />
       <div className="max-h-72 overflow-y-auto">
         {found.map((branch) => (
@@ -195,22 +184,11 @@ const Choices = (props: {
   return (
     <div ref={content}>
       {many && !naming && (
-        <input
-          type="search"
-          data-item
-          aria-label="Search worktrees"
-          placeholder="Search"
-          spellCheck={false}
-          value={query}
-          className={`mb-1 ${FIELD}`}
-          onChange={({ target }) => setQuery(target.value)}
-          onKeyDown={(event) => {
-            const [first] = found
-            if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing || query === '' || !first) return
-            // Or it would also press the button that gets the focus when the menu closes, and open it again.
-            event.preventDefault()
-            props.onMove(first.path)
-          }}
+        <MenuSearch
+          label="Search worktrees"
+          query={query}
+          onQuery={setQuery}
+          onEnter={() => found[0] && props.onMove(found[0].path)}
         />
       )}
       <div className="max-h-72 overflow-y-auto">

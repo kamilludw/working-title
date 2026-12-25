@@ -1,7 +1,7 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type FormEvent, type KeyboardEvent, type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 import type { Place } from '../shared/domain.ts'
 import type { Branch, BranchAction, Start } from '../shared/rpc/branches.ts'
 import type { Repository } from '../shared/rpc/git.ts'
@@ -37,6 +37,33 @@ export const onMenuKey = (event: KeyboardEvent<HTMLElement>) => {
   const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-item]')]
   items.at((items.indexOf(event.target as HTMLElement) + step) % items.length)?.focus()
 }
+
+/** The search box above the list of a menu. Enter is for its first result, once something is typed. */
+export const MenuSearch = (props: {
+  readonly ref?: Ref<HTMLInputElement>
+  readonly label: string
+  readonly query: string
+  readonly onQuery: (query: string) => void
+  readonly onEnter: () => void
+}) => (
+  <input
+    ref={props.ref}
+    type="search"
+    data-item
+    aria-label={props.label}
+    placeholder="Search"
+    spellCheck={false}
+    value={props.query}
+    className={`mb-1 w-full ${FIELD}`}
+    onChange={({ target }) => props.onQuery(target.value)}
+    onKeyDown={(event) => {
+      if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing || props.query === '') return
+      // Or it would also press the button that gets the focus when the menu closes, and open it again.
+      event.preventDefault()
+      props.onEnter()
+    }}
+  />
+)
 
 export const Item = (props: {
   readonly icon: IconName
@@ -228,23 +255,12 @@ const Branches = (props: {
     )
   return (
     <>
-      <input
+      <MenuSearch
         ref={search}
-        data-item
-        type="search"
-        aria-label="Search branches"
-        placeholder="Search"
-        spellCheck={false}
-        value={query}
-        className={`mb-1 w-full ${FIELD}`}
-        onChange={({ target }) => setQuery(target.value)}
-        onKeyDown={(event) => {
-          const [first] = found
-          if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing || query === '' || !first) return
-          // Or it would also press the button that gets the focus when the menu closes, and open it again.
-          event.preventDefault()
-          pick(first)
-        }}
+        label="Search branches"
+        query={query}
+        onQuery={setQuery}
+        onEnter={() => found[0] && pick(found[0])}
       />
       <ul aria-label="Branches" className="max-h-80 overflow-y-auto">
         {found.map((branch) => {
