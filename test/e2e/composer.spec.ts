@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Locator } from '@playwright/test'
@@ -1316,7 +1316,11 @@ test('after a crash, what you typed is there and what you sent is not', async ({
   await expect(hearthside.transcript()).toContainText('Echo: sent')
   await hearthside.newThread()
   await box(hearthside).fill('typed')
-  await hearthside.page.waitForTimeout(3_000)
+  // The window asks for it a second later. By itself it would take longer than this waits.
+  const storage = join(hearthside.home, 'data', 'Local Storage', 'leveldb')
+  const isOnDisk = () =>
+    readdirSync(storage).some((name) => name.endsWith('.log') && readFileSync(join(storage, name)).includes('typed'))
+  await expect.poll(isOnDisk).toBe(true)
 
   await hearthside.crash()
   await expect(box(hearthside)).toHaveValue('typed')
