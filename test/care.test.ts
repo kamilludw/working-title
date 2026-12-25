@@ -1103,7 +1103,8 @@ describe('checks after a turn', () => {
           return id
         })
         const goOn = Effect.fnUntraced(function* (app: typeof first, id: ThreadId) {
-          yield* Effect.promise(() => setTimeout(1_000))
+          // The files are compared by then.
+          yield* app.settled
           writeFileSync(join(folder, `${id}.txt`), 'mine')
           yield* app.threads.sendTurn(id, 'hello')
           yield* app.idle(id)

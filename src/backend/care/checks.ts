@@ -296,6 +296,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       if (!(yield* hasChanged(work))) yield* owe(threadId, null)
     },
     Effect.catchCause((cause) => Effect.logWarning('no check later', cause)),
+    threads.underway,
   )
   // Before what an unfinished turn owes joins it: that is for after the next turn.
   const due = store.owing()
