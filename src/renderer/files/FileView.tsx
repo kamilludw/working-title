@@ -33,7 +33,7 @@ import { testGutter } from '../tests/gutter.ts'
 import { allTests, isTestFile, testAt } from '../tests/testsIn.ts'
 import { useRunTests } from '../tests/useRunTests.ts'
 import { type Blaming, commitAt, withBlame } from './blame.ts'
-import { baseOf, textOf, withHelp, withLanguage, withWrap } from './buffer.ts'
+import { baseOf, changeTo, textOf, withHelp, withLanguage, withWrap } from './buffer.ts'
 import { Compared } from './Compared.tsx'
 import { stepChange, toggleChange, withCommitted } from './changeMarks.ts'
 import { EditBar } from './EditBar.tsx'
@@ -42,6 +42,7 @@ import { LinkBase } from './FileLink.tsx'
 import { partShown } from './find.ts'
 import { ActiveHalf, useHalfCommands } from './half.ts'
 import { headingsIn, isMarkdown } from './headings.ts'
+import { openReadOnly } from './readOnly.ts'
 import {
   bufferAtom,
   comparedAtom,
@@ -63,6 +64,57 @@ import { type Buffers, views } from './useBuffers.ts'
 /** Where each file was scrolled to when it was last on screen. By `inHalf`. */
 const scrolled = new Map<string, ReturnType<EditorView['scrollSnapshot']>>()
 
+/** Goes to the line that somebody wants to see. */
+const useGoTo = (file: string, own: RefObject<EditorView | null>) => {
+  const isActive = useContext(ActiveHalf)
+  const [goTo, setGoTo] = useAtom(goToAtom)
+  useEffect(() => {
+    const view = own.current
+    if (goTo?.file !== file || !isActive || !view) return
+    setGoTo(null)
+    if (goTo.line !== undefined) {
+      const { from, to } = view.state.doc.line(Math.max(1, Math.min(goTo.line, view.state.doc.lines)))
+      const at = Math.min(from + (goTo.column ?? 1) - 1, to)
+      const part = (goTo.shown && partShown(view.state.doc, goTo.line, goTo.shown)) ?? { from: at, to: at }
+      view.dispatch({
+        selection: { anchor: part.from, head: part.to },
+        effects: EditorView.scrollIntoView(part.from, { y: 'center' }),
+      })
+    }
+    if (goTo.mayFocus()) view.focus()
+  }, [file, isActive, own, goTo, setGoTo])
+}
+
+/** A text that can't be changed here. It follows the disk. */
+const ReadOnlyText = ({
+  file,
+  path,
+  text,
+}: {
+  readonly file: string
+  readonly path: string
+  readonly text: string
+}) => {
+  const parent = useRef<HTMLDivElement>(null)
+  const own = useRef<EditorView>(null)
+  const first = useRef(text)
+  useLayoutEffect(() => {
+    if (!parent.current) return
+    const { close, view } = openReadOnly(parent.current, path, first.current)
+    own.current = view
+    return () => {
+      own.current = null
+      close()
+    }
+  }, [path])
+  useEffect(() => {
+    const view = own.current
+    if (view) view.dispatch({ changes: changeTo(view.state.doc, text) })
+  }, [text])
+  useGoTo(file, own)
+  return <div ref={parent} className="min-h-0 flex-1" />
+}
+
 /** The editor of an open file. Its text lives in the file's buffer, so that nothing is lost when this goes away. */
 const CodeEditor = (props: {
   readonly file: string
@@ -78,8 +130,6 @@ const CodeEditor = (props: {
   const isActive = useContext(ActiveHalf)
   const parent = useRef<HTMLDivElement>(null)
   const buffer = useAtomValue(bufferAtom(file))
-  const goTo = useAtomValue(goToAtom)
-  const setGoTo = useAtomSet(goToAtom)
   const first = useRef(buffer)
   first.current = buffer
   const { prose, showProse } = useProse(useCallback(() => own.current ?? undefined, [own]))
@@ -127,21 +177,7 @@ const CodeEditor = (props: {
     own.current?.dispatch(withWrap(wraps[kind]))
   }, [own, wraps, kind])
 
-  useEffect(() => {
-    const view = own.current
-    if (goTo?.file !== file || !isActive || !view) return
-    setGoTo(null)
-    if (goTo.line !== undefined) {
-      const { from, to } = view.state.doc.line(Math.max(1, Math.min(goTo.line, view.state.doc.lines)))
-      const at = Math.min(from + (goTo.column ?? 1) - 1, to)
-      const part = (goTo.shown && partShown(view.state.doc, goTo.line, goTo.shown)) ?? { from: at, to: at }
-      view.dispatch({
-        selection: { anchor: part.from, head: part.to },
-        effects: EditorView.scrollIntoView(part.from, { y: 'center' }),
-      })
-    }
-    if (goTo.mayFocus()) view.focus()
-  }, [file, isActive, own, goTo, setGoTo])
+  useGoTo(file, own)
 
   const inView = (work: (view: EditorView) => unknown) => () => void (own.current && work(own.current))
   useHalfCommands([
@@ -257,7 +293,10 @@ const Blame = ({ file, own, path, place }: InEditor & { readonly file: string })
 const Preview = ({ file, path }: { readonly file: string; readonly path: string }) => {
   // Later than the keys that are typed in the other half, and not again when only the cursor moves there.
   const doc = useDeferredValue(useAtomValue(bufferAtom(file))?.doc)
-  const text = useMemo(() => doc?.toString() ?? '', [doc])
+  return <Drawn file={file} path={path} text={useMemo(() => doc?.toString() ?? '', [doc])} />
+}
+
+const Drawn = ({ file, path, text }: { readonly file: string; readonly path: string; readonly text: string }) => {
   const prose = useMemo(() => <Prose text={text} />, [text])
   const box = useRef<HTMLDivElement>(null)
   const isActive = useContext(ActiveHalf)
@@ -412,6 +451,17 @@ export const FileView = (props: {
   switch (content?._tag) {
     case 'Image':
       return <Picture url={content.url} name={nameOf(path)} />
+    case 'ReadOnly': {
+      const View = preview ? Drawn : ReadOnlyText
+      return (
+        <>
+          <p role="status" className="border-b border-line px-3 py-1 text-xs text-muted">
+            {content.why}
+          </p>
+          <View key={file} file={file} path={path} text={content.text} />
+        </>
+      )
+    }
     case 'Unreadable':
       return <Elsewhere place={place} path={path} why={content.why} />
     case 'Missing':

@@ -62,7 +62,7 @@ export const findReplaceable = Effect.fn('files.findReplaceable')(function* (
     const content = yield* Effect.promise(() =>
       readContent(root, path).catch((error: Error) => ({ _tag: 'Unreadable', why: error.message }) as const),
     )
-    if (content._tag === 'Unreadable') skip(content.why)
+    if (content._tag === 'Unreadable' || content._tag === 'ReadOnly') skip(content.why)
     if (content._tag !== 'Text') continue
     const found = (yield* find(content.text, new Set(lines.map(({ line }) => line)))).slice(0, left)
     if (found.length > 0) files.push({ path, version: content.version, matches: found })

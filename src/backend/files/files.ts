@@ -52,7 +52,7 @@ export const readContent = async (root: string, path: string): Promise<FileConte
     if (info.isDirectory()) return { _tag: 'Unreadable', why: 'This is a folder.' }
     // Reading a pipe would wait for ever.
     if (!info.isFile()) return { _tag: 'Unreadable', why: 'Not a text file.' }
-    return tooLarge(path, info.size) ?? contentOf(path, await readFile(real))
+    return tooLarge(info.size) ?? contentOf(path, await readFile(real))
   } catch (error) {
     if (isGone(error)) return { _tag: 'Missing' }
     if (codeOf(error) === 'EACCES') return { _tag: 'Unreadable', why: 'You may not read this file.' }

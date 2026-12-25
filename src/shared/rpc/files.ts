@@ -30,6 +30,8 @@ export type FileVersion = typeof FileVersion.Type
 export const FileContent = Schema.Union([
   /** Lines end with `\n` when they all end the same way in the file. */
   Schema.TaggedStruct('Text', { text: Schema.String, version: FileVersion }),
+  /** To look at only: without a version, so nothing can be written in its place. */
+  Schema.TaggedStruct('ReadOnly', { text: Schema.String, why: Schema.String }),
   Schema.TaggedStruct('Image', { url: Schema.String }),
   Schema.TaggedStruct('Unreadable', { why: Schema.String }),
   Schema.TaggedStruct('Missing', {}),

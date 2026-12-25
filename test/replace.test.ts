@@ -111,8 +111,8 @@ describe('replacing in files', () => {
         ['a.ts'],
       )
       assert.deepStrictEqual(found.skipped, [
-        { path: 'big.json', why: 'big.json: Larger than 2 MB.' },
-        { path: 'excel.csv', why: 'excel.csv: Not a text file.' },
+        { path: 'big.json', why: 'big.json: Larger than 2 MB, so only to read.' },
+        { path: 'excel.csv', why: 'excel.csv: Not UTF-8, so only to read.' },
       ])
       const other = yield* findReplaceable(root, WHOLE, '(?=cost)', { ...PLAIN, regex: true })
       assert.deepStrictEqual(other, {

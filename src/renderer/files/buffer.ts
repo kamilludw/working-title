@@ -106,7 +106,7 @@ export const renamed = (buffer: EditorState, name: string) =>
   buffer.update({ effects: [nameSlot.reconfigure(forName(name)), languageSlot.reconfigure([])] }).state
 
 /** Only what is different, so that the cursor and the rest of the text stay where they are. */
-const changeTo = (doc: Text, text: string): ChangeSpec => {
+export const changeTo = (doc: Text, text: string): ChangeSpec => {
   const old = doc.toString()
   const shortest = Math.min(old.length, text.length)
   let start = 0
@@ -116,6 +116,7 @@ const changeTo = (doc: Text, text: string): ChangeSpec => {
   const [gone, insert] = [old.slice(start, old.length - end), textOf(text.slice(start, text.length - end))]
   const one = { from: start, to: old.length - end, insert }
   // In several places, each by itself. A merge replaces whole lines, which would move a cursor in the only one.
+  if (gone === '' || insert.length === 0) return one
   return gone.includes('\n') || insert.lines > 1 ? (merge(doc, doc, textOf(text)) ?? one) : one
 }
 

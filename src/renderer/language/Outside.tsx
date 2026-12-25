@@ -1,14 +1,11 @@
-import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { useAtomValue } from '@effect/atom-react'
 import { useLayoutEffect, useRef } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { Definition } from '../../shared/rpc/language.ts'
-import { loadLanguage } from '../editor.ts'
-import { bufferOf, withHelp, withLanguage } from '../files/buffer.ts'
 import { shorten } from '../files/links.ts'
+import { openReadOnly } from '../files/readOnly.ts'
 import { folderAtom } from '../files/state.ts'
-import { nameOf } from '../files/tabs.ts'
 import { IconButton } from '../Icon.tsx'
 import { offsetIn } from './documents.ts'
 
@@ -22,21 +19,11 @@ export const Outside = (props: { readonly place: Place; readonly file: OutsideFi
   useLayoutEffect(() => {
     if (!parent.current) return
     const { path, position, text } = file
-    const { state } = bufferOf(nameOf(path), { text, version: null }).update(withHelp(EditorState.readOnly.of(true)))
-    const at = offsetIn(state.doc, position)
-    const view = new EditorView({ state, parent: parent.current })
+    const { close, view } = openReadOnly(parent.current, path, text)
+    const at = offsetIn(view.state.doc, position)
     view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
     view.focus()
-    let isShown = true
-    void loadLanguage(path).then(
-      (language) => isShown && view.dispatch(withLanguage(language)),
-      // Plain text will do.
-      () => {},
-    )
-    return () => {
-      isShown = false
-      view.destroy()
-    }
+    return close
   }, [file])
   return (
     <section

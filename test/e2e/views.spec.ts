@@ -465,6 +465,36 @@ test('a table of a CSV file, and what only another app can show', async ({ heart
     .toBe(join(hearthside.project, 'plan.pdf'))
 })
 
+test('large files and those of Excel can be read, not changed', async ({ hearthside }) => {
+  const { page } = hearthside
+  const latin = Buffer.from('ville;prix\nOrléans;5 \x80\n', 'latin1')
+  writeFileSync(join(hearthside.project, 'villes.csv'), latin)
+  const lines = Array.from({ length: 150_000 }, (_, n) => `line ${n + 1} of it`)
+  hearthside.write('big.log', lines.join('\n'))
+  await openWide(hearthside)
+  await item(hearthside, 'villes.csv').click()
+  await expect(panel(hearthside).getByText('Not UTF-8, so only to read.')).toBeVisible()
+  await expect(panel(hearthside).getByRole('cell')).toHaveText(['Orléans', '5 €'])
+  await panel(hearthside).getByRole('button', { name: 'Table' }).click()
+  const text = panel(hearthside).locator('.cm-content')
+  await expect(text).toContainText('Orléans;5 €')
+  await text.click()
+  await page.keyboard.type('mine')
+  await page.keyboard.press('Meta+s')
+  await expect(text).not.toContainText('mine')
+  expect(readFileSync(join(hearthside.project, 'villes.csv')).equals(latin)).toBe(true)
+
+  // From a search to the line, and it follows the disk there.
+  await page.keyboard.press('Meta+Shift+f')
+  await page.keyboard.type('line 140000 of')
+  await panel(hearthside).locator('[data-result]').click()
+  await expect(panel(hearthside).getByText('Larger than 2 MB, so only to read.')).toBeVisible()
+  await expect(text.locator('.cm-line', { hasText: 'line 140000 of it' })).toBeInViewport()
+  lines[139_999] = 'line 140000 of the agent'
+  hearthside.write('big.log', lines.join('\n'))
+  await expect(text.locator('.cm-line', { hasText: 'line 140000 of the agent' })).toBeInViewport()
+})
+
 test('a chat says which project it is in, also in a small window', async ({ hearthside }) => {
   const { app, page } = hearthside
   await page.keyboard.press('Meta+b')

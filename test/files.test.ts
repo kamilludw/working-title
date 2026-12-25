@@ -149,14 +149,34 @@ describe('text files', () => {
   it('are told from images, other data and files that are too large', async () => {
     write('dot.PNG', new Uint8Array([1, 2]))
     write('data', new Uint8Array([65, 0, 66]))
-    write('latin', new Uint8Array([0xe9, 0x74, 0xe9]))
-    write('big.log', 'x'.repeat(2 * 1024 * 1024 + 1))
+    write('packed', new Uint8Array([0xe9, 1, 0xe9]))
+    write('huge.log', 'x'.repeat(20 * 1024 * 1024 + 1))
     assert.deepStrictEqual(await readContent(root, 'dot.PNG'), { _tag: 'Image', url: 'data:image/png;base64,AQI=' })
-    for (const path of ['data', 'latin'])
+    for (const path of ['data', 'packed'])
       assert.deepStrictEqual(await readContent(root, path), { _tag: 'Unreadable', why: 'Not a text file.' })
-    assert.deepStrictEqual(await readContent(root, 'big.log'), { _tag: 'Unreadable', why: 'Larger than 2 MB.' })
+    assert.deepStrictEqual(await readContent(root, 'huge.log'), { _tag: 'Unreadable', why: 'Larger than 20 MB.' })
     assert.strictEqual((await readContent(root, ''))._tag, 'Unreadable')
     assert.strictEqual((await readContent(root, 'data/x'))._tag, 'Missing')
+  })
+
+  it('are only to read when saving would change more than was typed', async () => {
+    const latin = Buffer.from('Größe;5 \x80\r\n', 'latin1')
+    write('excel.csv', latin)
+    const text = `é${'x'.repeat(2 * 1024 * 1024)}`
+    write('big.log', text)
+    assert.deepStrictEqual(await readContent(root, 'excel.csv'), {
+      _tag: 'ReadOnly',
+      text: 'Größe;5 €\n',
+      why: 'Not UTF-8, so only to read.',
+    })
+    const big = await readContent(root, 'big.log')
+    assert.deepStrictEqual(big, { _tag: 'ReadOnly', text, why: 'Larger than 2 MB, so only to read.' })
+    // Whoever had it open when it was still UTF-8.
+    write('excel.csv', 'old')
+    const { version } = await textOf('excel.csv')
+    write('excel.csv', latin)
+    assert.strictEqual((await saveText(root, 'excel.csv', 'mine', version))._tag, 'Changed')
+    assert.isTrue(readFileSync(join(root, 'excel.csv')).equals(latin))
   })
 })
 
