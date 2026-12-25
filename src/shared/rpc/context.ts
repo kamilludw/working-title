@@ -38,7 +38,7 @@ export type McpServerInfo = typeof McpServerInfo.Type
 export const SharedSkill = Schema.Struct({
   name: Schema.String,
   /** Why Codex leaves it out, as far as that shows without asking it. */
-  codexLacksIt: Schema.NullOr(Schema.Literals(['NoDescription', 'IsLink', 'NameTooLong'])),
+  codexLacksIt: Schema.NullOr(Schema.Literals(['NoDescription', 'IsLink', 'NameTooLong', 'IsHidden', 'OtherCase'])),
 })
 export type SharedSkill = typeof SharedSkill.Type
 

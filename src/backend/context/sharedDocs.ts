@@ -120,6 +120,8 @@ export const listMemory = (dir: string) =>
 const LONGEST_NAME = 64
 export const whyCodexLacks = async (folder: string) => {
   const { description, isLink, name } = await readSkill(folder)
+  if (basename(folder).startsWith('.')) return 'IsHidden'
+  if (!(await readdir(folder)).includes('SKILL.md')) return 'OtherCase'
   if (isLink) return 'IsLink'
   if (description === '') return 'NoDescription'
   return [...(name || basename(folder))].length > LONGEST_NAME ? 'NameTooLong' : null

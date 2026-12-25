@@ -222,6 +222,8 @@ const LACKS = {
   NoDescription: 'Codex can’t use it: no description',
   IsLink: 'Codex can’t use it: SKILL.md is a link',
   NameTooLong: 'Codex can’t use it: its name is over 64 characters',
+  IsHidden: 'Codex can’t use it: the folder’s name begins with a dot',
+  OtherCase: 'Codex can’t use it: SKILL.md has to be in capitals',
 } satisfies Record<NonNullable<SharedSkill['codexLacksIt']>, string>
 
 const Skills = () => {

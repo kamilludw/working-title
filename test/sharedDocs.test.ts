@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -138,15 +139,19 @@ describe('shared docs', () => {
       symlinkSync(join(dir, 'elsewhere'), join(dir, '.agents/skills/linked-folder'))
       mkdirSync(join(dir, '.agents/skills/linked-file'))
       symlinkSync(join(dir, 'elsewhere/SKILL.md'), join(dir, '.agents/skills/linked-file/SKILL.md'))
+      skill('.hidden', good)
+      // macOS finds it by either name, and so does Claude.
+      write('.agents/skills/lower/skill.md', good)
       const lacking = (yield* listSharedSkills).filter(({ codexLacksIt }) => codexLacksIt !== null)
       assert.deepStrictEqual(
         lacking.map(({ codexLacksIt, name }) => `${name} ${codexLacksIt}`),
         [
-          'bare NoDescription',
+          ...['.hidden IsHidden', 'bare NoDescription'],
           'empty NoDescription',
           `${'f'.repeat(65)} NameTooLong`,
           'late NoDescription',
           'linked-file IsLink',
+          ...(existsSync(join(dir, '.agents/skills/lower/SKILL.md')) ? ['lower OtherCase'] : []),
           'named-65 NameTooLong',
           'quoted NoDescription',
           'unclosed NoDescription',
