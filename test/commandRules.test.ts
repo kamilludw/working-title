@@ -373,6 +373,10 @@ describe('missingRules', () => {
       ['npx nx --verbose run-many -t deploy-prod', 'npx nx'],
       ['make test -p deploy-prod', 'make test'],
       ['rails db:migrate db:drop', 'rails db:migrate'],
+      ['rails db:migrate db:truncate_all', 'rails db:migrate'],
+      ['rails db:truncate_all', 'rails db:truncate_all'],
+      ['make db purge', 'make db'],
+      ['npm run db:truncate', 'npm run db:truncate'],
       ['bin/rails db:drop', 'bin/rails'],
       ['npm run-script deploy', 'npm run-script'],
       ['deno task deploy', 'deno task'],
@@ -411,6 +415,9 @@ describe('missingRules', () => {
       ['yarn workspace @org/deploy test', 'yarn workspace @org/deploy test'],
       ['rails test test/models/release_test.rb:12', 'rails test'],
       ['yarn test deploy', 'yarn test'],
+      ['cargo test truncate', 'cargo test'],
+      ['yarn test purge', 'yarn test'],
+      ['turbo test --filter truncate', 'turbo test'],
     ] as const)
       expect(missing(line, rule), line).toEqual([])
   })
@@ -684,6 +691,10 @@ describe('missingRules', () => {
       ['uv run tool', '--wipe'],
       ['node scripts/seed.mjs', '--wipeDb'],
       ['node scripts/seed.mjs', '--flushAll=true'],
+      ['node scripts/seed.mjs', '--purge'],
+      ['node scripts/seed.mjs', '--truncate'],
+      ['node scripts/seed.mjs', '--eraseAll'],
+      ['node scripts/seed.mjs', '--nuke'],
       ['node scripts/seed.mjs', 'wipeDb'],
       ['node scripts/seed.mjs', '--drop-db-and-cache'],
       ['node scripts/seed.mjs', '--push-cache'],
@@ -710,6 +721,8 @@ describe('missingRules', () => {
       ['npx esbuild', '--bundle --drop:console --drop-labels=DEV'],
       ['npx react-native start', '--reset-cache'],
       ['npx react-native start', '--resetCache'],
+      ['node scripts/seed.mjs', '--purge-cache --no-truncate'],
+      ['pnpm build', '--purge-cache'],
       ['go run ./cmd/x', '-port=8080 --debug'],
     ] as const)
       expect(missing(`${rule} ${options}`, rule), `${rule} ${options}`).toEqual([])

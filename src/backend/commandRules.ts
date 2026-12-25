@@ -109,7 +109,8 @@ const ENDS_OPTIONS = new Set(['git', 'npm', 'pnpm', 'yarn', 'bun', 'turbo', 'nx'
 const GRAVE =
   /^(publish|push|reset|clean|config|merge|delete|remove|rm|api|auth|login|logout|secret|deploy|upload|destroy|prune|checkout|restore|rebase|stash|create|comment|edit|review|close|reopen|install|uninstall|i|ci|update|upgrade)$/
 /** The same as a part of a name, as in `db:drop`. Fewer, as `test:ci` and `build:clean` are harmless. */
-const GRAVE_PART = /^(deploy|publish|unpublish|release|push|drop|destroy|delete|prune|reset|yank)$/i
+const GRAVE_PART =
+  /^(deploy|publish|unpublish|release|push|drop|destroy|delete|erase|nuke|prune|purge|reset|truncate|yank)$/i
 /** What other tools call it when they install, or run whatever follows. */
 const GRAVE_COMMAND =
   /^(pnpm (up|un|it|install-test)|yarn (up|global|workspaces (foreach|focus))|bun a|go get|uv (pip )?sync|poetry (self )?sync|mix (do|\w+\.(get|update|install))|(uv|dotnet) tool run)( |$)/
@@ -369,7 +370,7 @@ const isGraveTask = (task: string, between = BETWEEN) =>
   isGrave(task) || GRAVE_TASK.test(task) || task.split(between).some((part) => GRAVE_TASK_PART.test(part))
 /** `--release` is how something is built, `--push-state` a browser's history, and a cache fills itself again. */
 const HARMLESS_OPTION =
-  /^(no-|drop[:-](console|debugger|labels)$|(release|push-state)$|(delete|drop|flush|prune|reset|wipe)(-c|C)ache$)/
+  /^(no-|drop[:-](console|debugger|labels)$|(release|push-state)$|(delete|drop|flush|prune|purge|reset|wipe)(-c|C)ache$)/
 /** The same for an option by its name. */
 const isGraveOption = (arg: string) => {
   const [, name = ''] = /^--?([^-=][^=]+)/.exec(arg) ?? []
