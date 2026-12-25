@@ -55,7 +55,14 @@ const CodexItem = Schema.Union([
     result: nullable(Struct({ content: Schema.Array(Schema.Unknown) })),
     error: nullable(Struct({ message: Str })),
   }),
-  Struct({ type: Literal('webSearch'), id: Str, query: Str }),
+  Struct({
+    type: Literal('webSearch'),
+    id: Str,
+    query: Str,
+    // Read apart, so that something new in them costs no more than itself.
+    action: optionalKey(Schema.Unknown),
+    results: optionalKey(Schema.Unknown),
+  }),
   Struct({
     type: Literal('imageGeneration'),
     id: Str,
@@ -130,6 +137,25 @@ const endOf = (item: CodexItem): ItemStatus => {
   return 'status' in item ? statusOf(item.status) : 'completed'
 }
 
+const pageIn = Schema.decodeUnknownOption(Struct({ url: Str, title: nullable(Str) }))
+const actionIn = Schema.decodeUnknownOption(
+  Schema.Union([
+    Struct({ type: Literal('openPage'), url: Str }),
+    Struct({ type: Literal('findInPage'), pattern: Str }),
+  ]),
+)
+const searchOf = ({ action, query, results }: Extract<CodexItem, { type: 'webSearch' }>) => {
+  const pages = new Map(
+    (Array.isArray(results) ? results : []).flatMap((result) =>
+      Option.toArray(pageIn(result)).map(({ title, url }) => [url, title ? `${title} — ${url}` : url] as const),
+    ),
+  )
+  const did = Option.getOrNull(actionIn(action))
+  const [page] = pages.values()
+  const input = did?.type === 'openPage' ? did.url : did && page !== undefined ? `“${did.pattern}” in ${page}` : query
+  return { input, output: [...pages.values()].join('\n') }
+}
+
 /** `90_000` is `1 minute 30 seconds`. */
 const lasting = (milliseconds: number) => {
   const seconds = Math.round(milliseconds / 1000)
@@ -178,7 +204,7 @@ const contentOf = (item: CodexItem): ItemContent => {
         output: item.error?.message ?? blocksToText(item.result?.content ?? []),
       }
     case 'webSearch':
-      return { _tag: 'Tool', name: 'Web search', input: item.query, output: '' }
+      return { _tag: 'Tool', name: 'Web search', ...searchOf(item) }
     case 'sleep':
       return { _tag: 'Tool', name: `Wait ${lasting(item.durationMs ?? 0)}`.trim(), input: '', output: '' }
     case 'imageView':

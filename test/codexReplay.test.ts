@@ -1399,6 +1399,45 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it('shows what a web search found or looked at', () => {
+    const page = (url: string, title: string | null = 'Release 3.0.0') => ({
+      type: 'text_result',
+      snippet: 'x',
+      title,
+      url,
+    })
+    const release = 'https://sqlite.org/3_0_0.html'
+    const search = { type: 'search', query: 'sqlite 3', queries: null }
+    for (const [action, results, input, output] of [
+      [
+        search,
+        [page(release), page('https://sqlite.org/news.html', null), page(release), { type: 'new' }],
+        'sqlite 3',
+        `Release 3.0.0 — ${release}\nhttps://sqlite.org/news.html`,
+      ],
+      [
+        { type: 'findInPage', url: null, pattern: '2004' },
+        [page(release), page(release)],
+        `“2004” in Release 3.0.0 — ${release}`,
+        `Release 3.0.0 — ${release}`,
+      ],
+      [{ type: 'openPage', url: release }, null, release, ''],
+      [{ type: 'openPage', url: null }, null, 'sqlite 3', ''],
+      [{ type: 'findInPage', url: null, pattern: '2004' }, null, 'sqlite 3', ''],
+      [{ type: 'new' }, 'odd', 'sqlite 3', ''],
+      [null, null, 'sqlite 3', ''],
+    ] as const) {
+      const item = { type: 'webSearch', id: 'w', query: 'sqlite 3', action, results }
+      const told = translateNotification('item/completed', { turnId: '1', item })
+      assert.deepStrictEqual(told?._tag === 'ItemUpdated' && told.item.content, {
+        _tag: 'Tool',
+        name: 'Web search',
+        input,
+        output,
+      })
+    }
+  })
+
   it('shows that Codex waits, and how long', () => {
     const shown = (method: string, item: object) =>
       translateNotification(method, { turnId: '1', item: { type: 'sleep', id: 's', ...item } })
