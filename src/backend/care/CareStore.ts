@@ -1,6 +1,6 @@
 import { Effect, Schema, Semaphore, Stream, SubscriptionRef } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { ProjectId, ThreadId } from '../../shared/domain.ts'
+import { ItemId, ProjectId, ThreadId } from '../../shared/domain.ts'
 import type { Care } from '../../shared/rpc/care.ts'
 
 const LookedAfter = Schema.Struct({
@@ -17,6 +17,8 @@ const Row = Schema.Struct({
   /** When the user switched it on. */
   fixingSince: Schema.NullOr(Schema.Number),
   pullRequest: Schema.NullOr(Schema.fromJsonString(LookedAfter)),
+  /** Since which message its changes are unchecked: a check gives way to the next turn, and to a quit. */
+  owedSince: Schema.NullOr(ItemId),
 })
 type Row = typeof Row.Type
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row))
@@ -40,7 +42,12 @@ export const makeCareStore = Effect.gen(function* () {
   /** So that two changes of one thread never undo each other. */
   const saving = yield* Semaphore.make(1)
   const of = (threadId: ThreadId): Row =>
-    SubscriptionRef.getUnsafe(all).rows.get(threadId) ?? { threadId, fixingSince: null, pullRequest: null }
+    SubscriptionRef.getUnsafe(all).rows.get(threadId) ?? {
+      threadId,
+      fixingSince: null,
+      pullRequest: null,
+      owedSince: null,
+    }
 
   return {
     changes: SubscriptionRef.changes(all).pipe(
@@ -59,6 +66,10 @@ export const makeCareStore = Effect.gen(function* () {
     of,
     lookedAfter: () =>
       [...SubscriptionRef.getUnsafe(all).rows.values()].filter((row) => row.pullRequest?.since != null),
+    owing: () =>
+      [...SubscriptionRef.getUnsafe(all).rows.values()].flatMap(({ owedSince, threadId }) =>
+        owedSince === null ? [] : [{ since: owedSince, threadId }],
+      ),
     commandOf: (id: ProjectId) => SubscriptionRef.getUnsafe(all).commands.get(id) ?? null,
     setCommand: Effect.fnUntraced(function* (id: ProjectId, command: string | null) {
       yield* sql`UPDATE projects SET checkCommand = ${command} WHERE id = ${id}`.pipe(Effect.orDie)

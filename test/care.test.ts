@@ -656,6 +656,83 @@ describe('checks after a turn', () => {
     120_000,
   )
 
+  it.live(
+    'run again after a quit, unless the user stopped them or what came next',
+    () =>
+      Effect.gen(function* () {
+        const { folder, launch } = yield* setup
+        const go = join(folder, '..', 'go')
+        const first = yield* launch
+        yield* first.care.SetCheckCommand({ projectId: first.projectId, command: `${waitFor(go)}; exit 1` })
+        const checked = Effect.fnUntraced(function* (name: string) {
+          const id = yield* first.newThread
+          yield* first.threads.sendTurn(id, `write ${name}.txt`)
+          yield* first.lastly(id, 'check running')
+          return id
+        })
+        const stopped = yield* checked('a')
+        yield* first.care.StopCheck({ threadId: stopped })
+        const goOn = Effect.fnUntraced(function* (id: ThreadId) {
+          yield* first.threads.sendTurn(id, 'wait')
+          yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Running')
+          return id
+        })
+        const wentOn = yield* goOn(yield* checked('b'))
+        const halted = yield* goOn(yield* checked('c'))
+        yield* first.threads.interrupt(halted)
+        yield* first.idle(halted)
+        const owed = yield* checked('d')
+        yield* first.quit
+
+        writeFileSync(go, '')
+        const next = yield* launch
+        assert.deepStrictEqual(yield* next.lastly(owed, 'check failed'), ['user', 'check interrupted', 'check failed'])
+        yield* next.until(next.threads.findThread(owed), ({ unread }) => unread !== null)
+        yield* Effect.promise(() => setTimeout(500))
+        assert.deepStrictEqual(yield* next.story(stopped), ['user', 'check interrupted'])
+        const quit = 'The app was quit while the agent was working.'
+        assert.deepStrictEqual(yield* next.story(wentOn), ['user', 'check interrupted', 'user', quit])
+        assert.deepStrictEqual(yield* next.story(halted), ['user', 'check interrupted', 'user'])
+        // What they left unchecked is still due after their next turn.
+        for (const id of [wentOn, halted]) {
+          yield* next.threads.sendTurn(id, 'hello')
+          yield* next.lastly(id, 'check failed')
+        }
+        yield* next.quit
+        // It has run.
+        const last = yield* launch
+        yield* Effect.promise(() => setTimeout(500))
+        assert.lengthOf(yield* last.story(owed), 3)
+        yield* last.quit
+      }),
+    120_000,
+  )
+
+  it.effect(
+    'are only told of when the quit was long ago',
+    () =>
+      Effect.gen(function* () {
+        const { launch } = yield* setup
+        yield* TestClock.setTime(Date.now())
+        const first = yield* launch
+        yield* first.care.SetCheckCommand({ projectId: first.projectId, command: 'sleep 60' })
+        const id = yield* first.newThread
+        yield* first.threads.sendTurn(id, 'write a.txt')
+        yield* first.lastly(id, 'check running')
+        yield* first.quit
+        yield* TestClock.adjust('13 hours')
+        const next = yield* launch
+        const told = 'The app was quit during the check, more than 12 hours ago, so it didn’t run again.'
+        assert.deepStrictEqual(yield* next.lastly(id, told), ['user', 'check interrupted', told])
+        yield* next.quit
+        const last = yield* launch
+        yield* Effect.promise(() => setTimeout(500))
+        assert.lengthOf(yield* last.story(id), 3)
+        yield* last.quit
+      }),
+    120_000,
+  )
+
   it.effect(
     'stop after a quarter of an hour',
     () =>

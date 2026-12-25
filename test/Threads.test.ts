@@ -1538,8 +1538,9 @@ describe('Threads', () => {
       const db = new DatabaseSync(join(dir, 'data.db'))
       withoutCare(db)
       db.exec('ALTER TABLE threads DROP COLUMN queue; DELETE FROM effect_sql_migrations WHERE migration_id IN (9, 17)')
+      const newest = db.prepare('SELECT max(migration_id) AS id FROM effect_sql_migrations').get()?.id
       yield* (yield* launch).quit
-      assert.isTrue(existsSync(join(dir, 'data.db.27')))
+      assert.isTrue(existsSync(join(dir, `data.db.${newest}`)))
       db.exec('SELECT queue FROM threads; SELECT * FROM care; SELECT checkCommand FROM projects')
       db.close()
       yield* (yield* launch).quit

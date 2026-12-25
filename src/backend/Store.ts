@@ -292,6 +292,10 @@ const MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE follow_ups ADD COLUMN byAgent INTEGER NOT NULL DEFAULT 0`
   }),
+  '0029_owed_checks': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE care ADD COLUMN owedSince TEXT`
+  }),
 }
 
 /**

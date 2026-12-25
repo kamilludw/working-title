@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { Cause, Effect, FiberMap, Option, Queue, Semaphore, Stream } from 'effect'
+import { Cause, Clock, Effect, FiberMap, Option, Queue, Semaphore, Stream } from 'effect'
 import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
 import { readBranch, readRemotes } from '../github/branch.ts'
 import { type Env, LoginEnv } from '../LoginEnv.ts'
+import { LATE } from '../steady.ts'
 import { type Finished, Threads } from '../Threads.ts'
 import { isFromFork } from '../worktrees/head.ts'
 import { Ports } from '../worktrees/Ports.ts'
@@ -15,6 +16,7 @@ import { afterFailure, wasFixing } from './fixing.ts'
 const MINUTES = 15
 /** Of what it prints. The transcript keeps less. */
 const MAX_OUTPUT = 200_000
+const LONG_AGO = 'The app was quit during the check, more than 12 hours ago, so it didn’t run again.'
 const STRANGE = 'From a fork: the check doesn’t run by itself.'
 // biome-ignore lint/suspicious/noControlCharactersInRegex: that is what colours are made of.
 const plain = (text: string) => text.replace(/\u001B\[[\d;?]*[A-Za-z]/g, '')
@@ -26,8 +28,11 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   const login = yield* LoginEnv
   const ports = yield* Ports
   const running = yield* FiberMap.make<ThreadId>()
-  /** Since which message a thread's changes are unchecked: a check gives way to the next turn. */
-  const owed = new Map<ThreadId, ItemId>()
+  /** Null once there is nothing left to check. */
+  const owe = (id: ThreadId, owedSince: ItemId | null) =>
+    Effect.suspend(() => (store.of(id).owedSince === owedSince ? Effect.void : store.save(id, { owedSince }))).pipe(
+      Effect.uninterruptible,
+    )
   /** So that two chats in one folder never check it at the same time. */
   const folders = new Map<string, Semaphore.Semaphore>()
   const turnOf = (folder: string) => {
@@ -50,7 +55,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
    * stopped.
    */
   const isChecked = Effect.fnUntraced(function* ({ since, threadId }: Finished) {
-    if (owed.has(threadId)) return false
+    if (store.of(threadId).owedSince !== null) return false
     const items = yield* itemsOf(threadId)
     const last = items.findLastIndex(({ content }) => content._tag === 'Check')
     if (last <= items.findIndex(({ id }) => id === since)) return false
@@ -166,9 +171,9 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     if (command === null || (yield* isChecked(finished))) return
     const cwd = yield* threads.folderOf({ projectId, threadId })
     const outcome = yield* Effect.gen(function* () {
-      const since = owed.get(threadId) ?? finished.since
+      const since = store.of(threadId).owedSince ?? finished.since
       // First, as finding out takes a while too.
-      owed.set(threadId, since)
+      yield* owe(threadId, since)
       // The earlier message may be gone since, with what came after it.
       const changed =
         (yield* hasChanged({ threadId, since })) || (since !== finished.since && (yield* hasChanged(finished)))
@@ -176,10 +181,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         if (!(yield* isStrange(cwd))) {
           const env = yield* ports.envOf(projectId, cwd)
           const outcome = yield* threads.workIn(cwd, turnOf(cwd).withPermit(check(threadId, cwd, command, env)))
-          owed.delete(threadId)
+          yield* owe(threadId, null)
           return outcome
         }
-        owed.delete(threadId)
+        yield* owe(threadId, null)
         const isSaid = ({ content }: Item) => content._tag === 'Notice' && content.text === STRANGE
         if (!(yield* itemsOf(threadId)).some(isSaid))
           yield* threads.putItem(threadId, {
@@ -189,7 +194,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
           })
         return null
       }
-      owed.delete(threadId)
+      yield* owe(threadId, null)
       if (store.of(threadId).fixingSince !== null && wasFixing(yield* itemsOf(threadId)))
         yield* giveUp(threadId, 'the agent changed nothing')
       return null
@@ -202,30 +207,36 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     if (!isDealtWith) yield* threads.markUnread(threadId)
   })
 
-  yield* threads.finished.pipe(
-    Stream.runForEach((finished) =>
-      FiberMap.run(
-        running,
-        finished.threadId,
-        afterTurn(finished).pipe(
-          Effect.catchCause((cause) =>
-            // Its folder goes.
-            Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning('no check', cause),
-          ),
-          threads.underway,
+  const start = (finished: Finished) =>
+    FiberMap.run(
+      running,
+      finished.threadId,
+      afterTurn(finished).pipe(
+        Effect.catchCause((cause) =>
+          // Its folder goes.
+          Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning('no check', cause),
         ),
+        threads.underway,
       ),
-    ),
-    Effect.forkScoped({ startImmediately: true }),
-  )
+    )
+  yield* threads.finished.pipe(Stream.runForEach(start), Effect.forkScoped({ startImmediately: true }))
+
+  /** What a quit cut off. Not in the middle of a turn that has yet to go on: then it runs after that. */
+  const goOn = Effect.fnUntraced(function* ({ since, threadId }: Finished) {
+    const { archived, state } = yield* threads.findThread(threadId)
+    if (archived || state._tag !== 'Idle' || (yield* threads.isHalted(threadId))) return
+    const begun = (yield* itemsOf(threadId)).findLast(({ content }) => /^(UserMessage|Check)$/.test(content._tag))
+    if ((yield* Clock.currentTimeMillis) - (begun?.at ?? 0) <= LATE) return yield* start({ threadId, since })
+    yield* owe(threadId, null)
+    yield* threads.tell(threadId, LONG_AGO)
+  })
+  for (const owed of store.owing())
+    yield* goOn(owed).pipe(Effect.catchCause((cause) => Effect.logWarning('a check did not go on', cause)))
 
   return {
     itemsOf,
     isChecking: (id: ThreadId) => FiberMap.hasUnsafe(running, id),
-    stop: (id: ThreadId) => {
-      owed.delete(id)
-      return FiberMap.remove(running, id)
-    },
+    stop: (id: ThreadId) => Effect.andThen(FiberMap.remove(running, id), owe(id, null)),
     fix,
   }
 })
