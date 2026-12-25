@@ -157,6 +157,18 @@ describe('Claude turns', () => {
     expect(tags(conversation.receive(start))).toEqual(['Notice'])
     expect(conversation.receive(start)).toEqual([])
   })
+  it('names a server of the project that fails too, without advice that is only right for ours', () => {
+    const conversation = makeConversation('s', [], '/home/plans')
+    const servers = [
+      { name: 'ghost', status: 'failed', source: 'project' },
+      { name: 'locked', status: 'needs-auth', source: 'project' },
+      { name: 'theirs', status: 'failed', source: 'plugin' },
+      { name: 'cloud', status: 'failed', source: 'claudeai' },
+    ]
+    const start = message({ type: 'system', subtype: 'init', mcp_servers: servers })
+    expect(conversation.receive(start)).toEqual([{ _tag: 'Notice', text: 'MCP server "ghost" failed to start.' }])
+    expect(conversation.receive(start)).toEqual([])
+  })
   it('says once which of our MCP servers needs a sign-in, also when that takes a turn to find out', () => {
     const conversation = makeConversation('s', ['ours', 'fine'], '/home/plans')
     const start = (status: string) => {

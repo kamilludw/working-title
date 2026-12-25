@@ -459,8 +459,12 @@ export const makeConversation = (
         // How much fits in the new one is only known when its first turn ends.
         if (switched) size = null
         const failed = message.mcp_servers.filter(
-          ({ name, status }) =>
-            (status === 'failed' || status === 'needs-auth') && ourServers.includes(name) && !failedServers.has(name),
+          ({ name, source, status }) =>
+            !failedServers.has(name) &&
+            // Those of plugins and of the account say nothing about the project, and fail in every chat.
+            ((status === 'failed' && (source === 'project' || ourServers.includes(name))) ||
+              // The advice on a sign-in is only right for ours.
+              (status === 'needs-auth' && ourServers.includes(name))),
         )
         for (const { name } of failed) failedServers.add(name)
         return [
