@@ -1105,7 +1105,8 @@ test('bring back a crashed page when the window is opened again', async () => {
   const contents = () =>
     app.evaluate(async ({ BrowserWindow }) => {
       const page = BrowserWindow.getAllWindows()[0]?.webContents
-      return !page || page.isCrashed() ? 'crashed' : await page.executeJavaScript('document.body.innerText')
+      if (!page || page.isCrashed()) return 'crashed'
+      return page.executeJavaScript('document.body.innerText').catch(() => 'crashing')
     })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer())
   await expect.poll(contents).toBe('crashed')
