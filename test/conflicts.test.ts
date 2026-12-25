@@ -304,6 +304,17 @@ describe('updating a branch', () => {
       assert.strictEqual(text('.env'), 'mine\n')
       assert.deepStrictEqual((yield* read).stopped?.step, { at: 1, of: 2 })
       rmSync(join(root, '.env'))
+
+      // One that git itself refuses to replace, but only after others went to the stashes.
+      rmSync(join(root, 'other.txt'))
+      mkdirSync(join(root, 'other.txt'))
+      write('other.txt/mine', 'mine\n')
+      write('gone.txt', 'edited\n')
+      const status = () => repo.git('status', '--porcelain') + repo.git('stash', 'list')
+      const before = status()
+      assert.include(yield* refusal({ _tag: 'Abort' }), 'overwrite other.txt/mine')
+      assert.strictEqual(status(), before)
+      rmSync(join(root, 'other.txt'), { recursive: true })
       yield* run({ _tag: 'Abort' })
       assert.strictEqual(text('.env'), 'example\n')
     }))

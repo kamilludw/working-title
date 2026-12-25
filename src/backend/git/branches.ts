@@ -19,7 +19,7 @@ import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
 import { commitAt, git, Hookless, loudGit, setting, tryGit } from './git.ts'
 import { findBranch, untilConflicts } from './operations.ts'
-import { emptyTree, lostTo, lostToReset, NOTHING, refuseLoss, refuseLossOfMerge } from './overwritten.ts'
+import { emptyTree, lostTo, lostToStash, NOTHING, refuseLoss, refuseLossOfMerge } from './overwritten.ts'
 import { readStopped } from './stopped.ts'
 
 type Events = Stream.Stream<BranchEvent, Rejected, Exec>
@@ -238,7 +238,7 @@ const switchTo = Effect.fnUntraced(function* (
   const old = yield* commitAt(root, 'HEAD')
   const lost = to === null ? NOTHING : yield* lostTo(root, to)
   // A stash leaves those that git ignores, or deletes them itself.
-  const ignored = [...lost.ignored, ...(stash && old !== null ? yield* lostToReset(root, old) : [])]
+  const ignored = [...lost.ignored, ...(stash && old !== null ? yield* lostToStash(root) : [])]
   if (ignored.length > 0) return Stream.succeed<BranchEvent>({ _tag: 'Blocked', paths: ignored, ignored: true })
   if (lost.paths.length > 0 && !stash)
     return Stream.succeed<BranchEvent>({ _tag: 'Blocked', paths: lost.paths, ignored: false })

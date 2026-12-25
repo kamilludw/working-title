@@ -8,7 +8,7 @@ import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn, makeVersionsReader } from './diff.ts'
 import { commitAt, git, Hookless, loudGit, onPaths, setting } from './git.ts'
 import { abort, findDropped, goOn, update } from './operations.ts'
-import { refuseLossOfMerge, refuseLossOfReset } from './overwritten.ts'
+import { refuseLossOfMerge, refuseLossOfStash } from './overwritten.ts'
 import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
 const quiet = <E, R>(effect: Effect.Effect<unknown, E, R>) => Stream.drain(Stream.fromEffect(effect))
@@ -174,7 +174,7 @@ const run = (root: string, action: Exclude<GitAction, { _tag: 'Update' }>): Emit
       const name = action.name.trim()
       const args = ['stash', 'push', '--include-untracked', ...(name === '' ? [] : [`--message=${name}`])]
       const check = Effect.gen(function* () {
-        if ((yield* commitAt(root, 'HEAD')) !== null) yield* refuseLossOfReset(root, 'HEAD')
+        if ((yield* commitAt(root, 'HEAD')) !== null) yield* refuseLossOfStash(root)
       })
       return Stream.unwrap(Effect.as(check, loudGit(args, { cwd: root })))
     }

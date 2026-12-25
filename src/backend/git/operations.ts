@@ -7,7 +7,7 @@ import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
 import { isReplaced, ownIndex, QUIET } from './checkpoints.ts'
 import { commitAt, git, loudGit, setting, tryGit } from './git.ts'
-import { refuseLoss, refuseLossOfMerge, refuseLossOfRepeat, refuseLossOfReset } from './overwritten.ts'
+import { refuseLoss, refuseLossOfAbort, refuseLossOfMerge, refuseLossOfRepeat } from './overwritten.ts'
 import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
 const COMMANDS = { merge: 'merge', rebase: 'rebase', cherryPick: 'cherry-pick', revert: 'revert' } as const
@@ -243,7 +243,7 @@ export const findDropped = Effect.fnUntraced(function* (root: string) {
 
 export const abort = Effect.fnUntraced(function* (root: string) {
   const { before, conflicted, kind } = yield* stoppedAt(root)
-  yield* refuseLossOfReset(root, before)
+  yield* refuseLossOfAbort(root, before)
   yield* stashOthers(root, kind, conflicted)
   return loudGit([COMMANDS[kind], '--abort'], { cwd: root })
 })

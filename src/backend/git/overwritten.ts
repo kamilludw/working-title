@@ -65,10 +65,14 @@ const sameAs = Effect.fnUntraced(function* (root: string, files: ReadonlyArray<W
   return new Set(plain.flatMap(({ id, path }, index) => (ids[index] === id ? [path] : [])))
 })
 
-export const NOTHING: { readonly paths: ReadonlyArray<string>; readonly ignored: ReadonlyArray<string> } = {
-  paths: [],
-  ignored: [],
+interface Lost {
+  readonly paths: ReadonlyArray<string>
+  /** Those of them that git ignores. */
+  readonly ignored: ReadonlyArray<string>
+  /** All that is there and isn't in the last commit, also what git would refuse to replace. */
+  readonly all: ReadonlyArray<string>
 }
+export const NOTHING: Lost = { paths: [], ignored: [], all: [] }
 /**
  * Which of the user's own files git would replace with `written`, without a word: those that it ignores, and staged ones
  * whose name is a folder there, or the other way round. Any others it refuses by itself, and names them all.
@@ -102,9 +106,11 @@ const findLost = Effect.fnUntraced(function* (root: string, written: ReadonlyArr
     root,
     files.filter(({ isReplaced }) => !isReplaced),
   )
-  const lost = files.filter(({ isReplaced, path }) => isReplaced || (isIgnored.has(path) && !same.has(path)))
-  const names = [...new Set(lost.map(({ path }) => path))]
-  return { paths: names, ignored: names.filter((path) => isIgnored.has(path)) }
+  const others = files.filter(({ path }) => !same.has(path))
+  const all = [...new Set(others.map(({ path }) => path))]
+  const replaced = new Set(others.flatMap(({ isReplaced, path }) => (isReplaced ? [path] : [])))
+  const names = all.filter((path) => replaced.has(path) || isIgnored.has(path))
+  return { paths: names, ignored: names.filter((path) => isIgnored.has(path)), all } satisfies Lost
 })
 
 /** What going from the last commit to `to` would replace, of all files or of those that git ignores. */
@@ -132,15 +138,21 @@ export const refuseLossOfMerge = Effect.fnUntraced(function* (root: string, thei
   if (code <= 1) yield* refuseLoss(root, stdout.split('\0')[0] ?? '')
 })
 
-/**
- * What setting all files to those of `to` would replace, of those that git ignores. Not for the others: a stash has them
- * all, and is made first.
- */
-export const lostToReset = Effect.fnUntraced(function* (root: string, to: string) {
+/** What setting all files to those of `to` would replace. */
+const lostToReset = Effect.fnUntraced(function* (root: string, to: string) {
   const args = ['diff', '--diff-filter=D', '--ignore-submodules=all', ...RAW, to, '--']
-  return (yield* findLost(root, readRaw(yield* git(args, { cwd: root })))).ignored
+  return yield* findLost(root, readRaw(yield* git(args, { cwd: root })))
 })
-export const refuseLossOfReset = (root: string, to: string) => Effect.flatMap(lostToReset(root, to), refuse)
+/** Of those that a stash would replace, it only leaves out what git ignores. */
+export const lostToStash = (root: string) => Effect.map(lostToReset(root, 'HEAD'), ({ ignored }) => ignored)
+export const refuseLossOfStash = (root: string) => Effect.flatMap(lostToStash(root), refuse)
+/** Before what is staged is put in a stash for an abort: git refuses that because of a file that it doesn't know. */
+export const refuseLossOfAbort = Effect.fnUntraced(function* (root: string, to: string) {
+  const { all } = yield* lostToReset(root, to)
+  if (all.length === 0) return
+  const staged = new Set((yield* git(['ls-files', '-z'], { cwd: root })).split('\0'))
+  yield* refuse(all.filter((path) => !staged.has(path)))
+})
 
 /** The same for repeating these commits: each writes what it had, if only for a while. */
 export const refuseLossOfRepeat = Effect.fnUntraced(function* (root: string, commits: string) {
