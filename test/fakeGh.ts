@@ -125,6 +125,8 @@ export interface GitHubState {
   readonly diff?: string
   /** Those that a branch can start from. */
   readonly branches?: ReadonlyArray<string>
+  /** What `gh run rerun` says of these runs, by their number. */
+  readonly noRerun?: Readonly<Record<string, string>>
   readonly moreChecks?: ReturnType<typeof checksOf>
   readonly login?: string
   readonly workedOn?: Record<'opened' | 'merged' | 'reviewed', ReadonlyArray<unknown>>
@@ -179,6 +181,8 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
     else if (args.includes('--auto')) pullRequest.autoMergeRequest = { mergeMethod: 'SQUASH' }
     else pullRequest.state = 'MERGED'
   } else if (command === 'run rerun') {
+    const why = state.noRerun?.[args[2] ?? '']
+    if (why) return refuse(`run ${args[2]} cannot be rerun; ${why}`)
     for (const { commits } of state.pullRequests)
       for (const check of commits.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [])
         if (check.conclusion === 'FAILURE') Object.assign(check, { status: 'QUEUED', conclusion: null })

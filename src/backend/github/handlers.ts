@@ -323,10 +323,25 @@ export const makeGitHub = () => {
         const input = JSON.stringify({ reviewers: [action.reviewer] })
         return yield* gh(['api', `--hostname=${repo.host}`, '--method=POST', path, '--input', '-'], { cwd, input })
       }
-      case 'RunAgain':
-        return yield* Effect.forEach(new Set(action.runs), (run) =>
-          gh(['run', 'rerun', `${run}`, '--failed', repoArg(repo)], { cwd }),
-        )
+      case 'RunAgain': {
+        const refused: Array<GitHubError> = []
+        for (const run of new Set(action.runs))
+          yield* gh(['run', 'rerun', `${run}`, '--failed', repoArg(repo)], { cwd }).pipe(
+            // The rest can still go. With no way to GitHub, none can.
+            Effect.catchIf(
+              ({ reason }) => reason === 'other',
+              (error) => Effect.sync(() => refused.push(error)),
+            ),
+          )
+        const isRunning = ({ message }: GitHubError) => /already running/i.test(message)
+        const problem = refused.find((error) => !isRunning(error))
+        if (problem) return yield* problem
+        if (refused.length > 0)
+          return yield* new Rejected({
+            message: 'A workflow is still running, so its failed jobs can’t run again yet.',
+          })
+        return
+      }
     }
   })
 

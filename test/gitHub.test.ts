@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Result } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
 import { describe as describeCommits, repoIn, titleFrom } from '../src/backend/github/branch.ts'
 import { endOfFailure } from '../src/backend/github/failedLog.ts'
@@ -582,6 +582,33 @@ describe('the pull request of a branch', () => {
         gh.set({ fail: null, pullRequests: [rawPullRequest({ baseRefName: 'parent' })] })
         yield* merge(false)
         assert.lengthOf(gh.changes(), 1)
+      }),
+    ),
+  )
+
+  it.live('runs again what can, and says why the rest can’t', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        const again = Effect.fnUntraced(function* (noRerun: Readonly<Record<string, string>>) {
+          gh.set({ pullRequests: [rawPullRequest()], noRerun })
+          const before = gh.changes().length
+          const result = yield* Effect.result(gitHub.change(folder, 12, { _tag: 'RunAgain', runs: [5, 6] }))
+          const asked = gh
+            .changes()
+            .slice(before)
+            .map(({ args }) => args[2])
+          return [asked, Result.isFailure(result) ? result.failure.message : null]
+        })
+        const running = 'A workflow is still running, so its failed jobs can’t run again yet.'
+        const isRunning = 'This workflow is already running'
+        assert.deepStrictEqual(yield* again({}), [['5', '6'], null])
+        assert.deepStrictEqual(yield* again({ 5: isRunning }), [['5', '6'], running])
+        assert.deepStrictEqual(yield* again({ 5: isRunning, 6: isRunning }), [['5', '6'], running])
+        const old = 'run 6 cannot be rerun; it is over a month old'
+        assert.deepStrictEqual(yield* again({ 5: isRunning, 6: 'it is over a month old' }), [['5', '6'], old])
+        gh.set({ fail: { code: 4, stderr: 'gh auth login' } })
+        assert.deepStrictEqual((yield* again({}))[0], ['5'])
       }),
     ),
   )
