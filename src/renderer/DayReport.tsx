@@ -191,7 +191,6 @@ const Sheet = (props: { readonly onOpen: (id: ThreadId) => void; readonly onClos
       {...dialog}
       aria-label="What I did"
       className="mx-auto mt-[12vh] w-[min(40rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
-      onPointerDown={(event) => event.target === event.currentTarget && close()}
     >
       <div className="flex max-h-[76vh] flex-col">
         <header className="flex shrink-0 items-center gap-1 border-b border-line py-2 pr-2 pl-4">

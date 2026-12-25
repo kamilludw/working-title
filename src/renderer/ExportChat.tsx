@@ -37,7 +37,6 @@ export const ExportChat = ({ onClose, thread }: { readonly thread: Thread; reado
       {...dialog}
       aria-label="Export this chat"
       className="mx-auto mt-[12vh] w-[min(24rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
-      onPointerDown={(event) => event.target === event.currentTarget && close()}
     >
       <div className="space-y-4 p-4">
         <h2 className="truncate font-semibold">Export “{thread.title}”</h2>

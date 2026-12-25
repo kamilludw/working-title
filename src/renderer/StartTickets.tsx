@@ -168,8 +168,6 @@ export const StartTickets = (props: {
       {...dialog}
       aria-label="Start from a ticket"
       className="mx-auto mt-[12vh] w-[min(40rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
-      // A click beside it.
-      onPointerDown={(event) => event.target === event.currentTarget && close()}
     >
       <form
         className="space-y-3 p-4"

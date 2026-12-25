@@ -37,8 +37,6 @@ export const Shortcuts = (props: { readonly onChange: () => void; readonly onClo
       {...dialog}
       aria-label="Keyboard shortcuts"
       className="m-auto max-h-[85vh] w-[min(56rem,92vw)] overflow-y-auto rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
-      // A click beside it.
-      onPointerDown={(event) => event.target === event.currentTarget && close()}
     >
       <header className="sticky top-0 flex items-center border-b border-line bg-panel py-2 pr-3 pl-5">
         <h2 className="flex-1 font-semibold">Keyboard shortcuts</h2>

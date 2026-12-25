@@ -477,6 +477,26 @@ test('see what a tool returned', async ({ hearthside }) => {
   await expect(hearthside.page.getByRole('dialog', { name: 'Image' }).locator('img')).toBeVisible()
 })
 
+test('a click beside a dialog closes it, and does nothing to what is behind', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('screenshot please')
+  await hearthside.transcript().getByText('web · screenshot').click()
+  const behind = await hearthside.sidebar().getByRole('button', { name: 'New chat in' }).boundingBox()
+  if (!behind) throw new Error('The button behind was not found.')
+  for (const [open, name] of [
+    [() => hearthside.transcript().getByRole('button', { name: 'Enlarge image' }).click(), 'Image'],
+    [() => page.keyboard.press('Meta+k'), 'Commands and chats'],
+  ] as const) {
+    await open()
+    const dialog = page.getByRole('dialog', { name })
+    await expect(dialog).toBeVisible()
+    await page.mouse.click(behind.x + behind.width / 2, behind.y + behind.height / 2)
+    await expect(dialog).toHaveCount(0)
+    // A new chat would have none.
+    await expect(hearthside.transcript()).toContainText('I saw it.')
+  }
+})
+
 test('drop files to name them', async ({ hearthside }) => {
   const { page } = hearthside
   hearthside.write('src/price.ts', '')

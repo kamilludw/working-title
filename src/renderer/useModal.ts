@@ -36,6 +36,8 @@ export const useModal = (onClose: () => void) => {
         event.preventDefault()
         close()
       },
+      // A click beside it.
+      onPointerDown: (event: SyntheticEvent) => event.target === event.currentTarget && close(),
       // When the browser closes it anyway.
       onClose,
     },

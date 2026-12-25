@@ -80,8 +80,6 @@ export const Palette = (props: {
       {...dialog}
       aria-label={props.label}
       className="mx-auto mt-[12vh] w-[min(40rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
-      // A click beside it.
-      onPointerDown={(event) => event.target === event.currentTarget && close()}
     >
       <input
         // biome-ignore lint/a11y/noAutofocus: the whole point of the dialog.

@@ -54,7 +54,6 @@ export const FollowUpForm = ({ onClose, thread }: { readonly thread: Thread; rea
       {...dialog}
       aria-label="Follow up"
       className="mx-auto mt-[12vh] w-[min(28rem,90vw)] rounded-xl border border-line bg-panel p-0 text-text shadow-2xl backdrop:bg-black/20"
-      onPointerDown={(event) => event.target === event.currentTarget && close()}
     >
       <form ref={form} className="space-y-3 p-4" onSubmit={submit} onKeyDown={submitOnKey}>
         <h2 className="truncate font-semibold">Follow up in “{thread.title}”</h2>
