@@ -61,6 +61,7 @@ const CodexItem = Schema.Union([
     result: nullable(Str),
     failure: nullable(Struct({ type: Str })),
   }),
+  Struct({ type: Literal('imageView'), id: Str, path: Str }),
   Struct({ type: Literal('contextCompaction'), id: Str }),
 ])
 type CodexItem = typeof CodexItem.Type
@@ -143,6 +144,9 @@ const contentOf = (item: CodexItem): ItemContent => {
       }
     case 'webSearch':
       return { _tag: 'Tool', name: 'Web search', input: item.query, output: '' }
+    case 'imageView':
+      // As Claude's own tool is shown.
+      return { _tag: 'Tool', name: `Read ${item.path}`, input: '', output: '' }
     case 'imageGeneration': {
       const { failure, revisedPrompt, savedPath } = item
       const why =

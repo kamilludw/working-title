@@ -1,8 +1,10 @@
+import { readFile, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Effect, Queue, RcMap, Schedule, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId, QueuedId } from '../../shared/domain.ts'
+import { MAX_KEPT } from '../../shared/images.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { askedOnlyInClaude, findClaudeSkills } from '../claude/skills.ts'
@@ -69,6 +71,16 @@ const Steered = Schema.Struct({
 })
 const isSteered = Schema.is(Steered)
 const isCompaction = Schema.is(Schema.Struct({ item: Schema.Struct({ type: Schema.Literal('contextCompaction') }) }))
+
+const Viewed = Schema.Struct({ item: Schema.Struct({ type: Schema.Literal('imageView'), path: Schema.String }) })
+const isViewed = Schema.is(Viewed)
+/** Codex only names the file. Nothing when that is gone by now, or too large to keep. */
+const pictureAt = (path: string) =>
+  Effect.tryPromise(async () => {
+    const file = await stat(path)
+    // Anything else, such as a pipe, could keep the chat waiting.
+    return file.isFile() && file.size <= MAX_KEPT ? [await readFile(path, 'base64')] : []
+  }).pipe(Effect.orElseSucceed(() => []))
 
 const isShortening = (text: string) => /^\/compact(\s|$)/.test(text)
 
@@ -192,6 +204,10 @@ export const openSession = Effect.fnUntraced(function* (
     const named = subagents.named(message.params)
     if (named) return named
 
+    if (event?._tag === 'ItemUpdated' && message.method === 'item/completed' && isViewed(message.params)) {
+      const seen = yield* pictureAt(message.params.item.path)
+      return { ...event, ...(seen.length > 0 && { seen }) }
+    }
     if (event?._tag === 'Notice' && message.method === REROUTED) {
       if (rerouted.has(event.text)) return null
       rerouted.add(event.text)

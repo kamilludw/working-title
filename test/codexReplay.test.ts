@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Fiber, Logger, Option, Queue, Schema, Scope, Stream } from 'effect'
@@ -16,7 +17,9 @@ import { missingFrom, ProviderError, type Session } from '../src/backend/Driver.
 import { makeLogger } from '../src/backend/log.ts'
 import { askedIn } from '../src/backend/questions.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
+import { summaryOf } from '../src/renderer/rows.ts'
 import { ApprovalId, ItemId, QueuedId, UNSET } from '../src/shared/domain.ts'
+import { MAX_KEPT } from '../src/shared/images.ts'
 import { SUMMARISED } from '../src/shared/transcript.ts'
 import { runTurn, scenario } from './scenario.ts'
 
@@ -1117,6 +1120,41 @@ describe('Codex edge cases', () => {
           steps: [{ text: 'Look', status }],
         })),
       )
+    }),
+  )
+
+  it.effect('shows a picture that Codex looks at, as long as it is there', () =>
+    Effect.gen(function* () {
+      const folder = mkdtempSync(join(tmpdir(), 'seen-'))
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(folder, { recursive: true })))
+      const [shot, large, gone] = ['shot.png', 'large.png', 'gone.png'].map((name) => join(folder, name)) as [
+        string,
+        string,
+        string,
+      ]
+      writeFileSync(shot, 'picture')
+      writeFileSync(large, Buffer.alloc(MAX_KEPT + 1))
+      const { push, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      for (const path of [shot, large, gone, folder]) {
+        const before = events.length
+        const params = { threadId: 't', turnId: '1', item: { type: 'imageView', id: path, path } }
+        yield* push({ method: 'item/started', params })
+        yield* push({ method: 'item/completed', params })
+        while (events.length < before + 2) yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)))
+        const content = { _tag: 'Tool', name: `Read ${path}`, input: '', output: '' } as const
+        const item = { id: itemId('1', path), content }
+        assert.deepStrictEqual(events.slice(before), [
+          { _tag: 'ItemUpdated', item: { ...item, status: 'running' } },
+          {
+            _tag: 'ItemUpdated',
+            item: { ...item, status: 'completed' },
+            ...(path === shot && { seen: [Buffer.from('picture').toString('base64')] }),
+          },
+        ])
+        assert.strictEqual(summaryOf([{ ...item, status: 'completed' }]), 'Read 1 file')
+      }
     }),
   )
 
