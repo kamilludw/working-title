@@ -70,9 +70,13 @@ const isGood = ({ checks, mergeability }: PullRequest) =>
 
 /** What to tell the user when there is nothing left for the agent. */
 const goodNews = (pullRequest: PullRequest, seen: ReadonlySet<string>): Step => {
-  const { base, mergeability, review, reviewers, threads } = pullRequest
+  const { base, checks, mergeability, review, reviewers, threads } = pullRequest
   const wait: Step = { _tag: 'Wait' }
-  if (!isGood(pullRequest)) return wait
+  const good = isGood(pullRequest)
+  const isApproved = review === 'approved'
+  const canMerge = mergeability === 'ready' || mergeability === 'unstable'
+  // There may be no checks, or only ones that GitHub doesn't ask for.
+  if (!good && !(isApproved && canMerge && !checks.some(({ state }) => state === 'running'))) return wait
   const key = (what: string) => keyOf(pullRequest, what)
   if (review === 'changesRequested') {
     // Nobody is left once they were asked to look again.
@@ -83,23 +87,22 @@ const goodNews = (pullRequest: PullRequest, seen: ReadonlySet<string>): Step => 
   }
   // Those that the agent has had or doesn't get.
   const open = threads.length
-  const [good, goodOpen, approved] = [key('good'), key('good but open'), key('approved')]
+  const [settled, goodOpen, approved] = [key('good'), key('good but open'), key('approved')]
   // Comments that come after it are news, settling them is not.
-  const isTold = seen.has(goodOpen) || (open === 0 && seen.has(good))
-  const isApproved = review === 'approved'
+  const isTold = !good || seen.has(goodOpen) || (open === 0 && seen.has(settled))
   if (isTold && (!isApproved || seen.has(approved))) return wait
   const more = [
+    ...(good || checks.length === 0 ? [] : ['Not all checks passed.']),
     ...(mergeability === 'behind' ? [`It is behind ${base}.`] : []),
     ...(open > 0 ? [open === 1 ? '1 comment is still open.' : `${open} comments are still open.`] : []),
   ]
-  const canMerge = mergeability === 'ready' || mergeability === 'unstable'
   const what = isApproved
     ? `approved, and ${canMerge ? 'can be merged' : 'all checks passed'}`
     : `all checks passed${more.length === 0 ? ' and nothing is open' : ''}`
   return {
     _tag: 'Tell',
     text: [`${what}.`, ...more].join(' '),
-    keys: [open === 0 ? good : goodOpen, ...(isApproved ? [approved] : [])],
+    keys: [...(good ? [open === 0 ? settled : goodOpen] : []), ...(isApproved ? [approved] : [])],
   }
 }
 

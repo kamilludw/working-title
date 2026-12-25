@@ -276,6 +276,24 @@ describe('looking after a pull request', () => {
     assert.strictEqual(told({ mergeStateStatus: 'BEHIND' }).text, 'all checks passed. It is behind main.')
   })
 
+  it('tells of an approval when GitHub lets it be merged, whatever its checks say', () => {
+    const approved = (mergeStateStatus: string, ...checks: ReadonlyArray<unknown>) =>
+      pullRequestOf({ reviewDecision: 'APPROVED', mergeStateStatus, commits: checksOf(checks) })
+    const bare = stepFor(approved('CLEAN'))
+    assert(bare._tag === 'Tell')
+    assert.strictEqual(bare.text, 'approved, and can be merged.')
+    assert.strictEqual(stepFor(approved('CLEAN'), bare.keys)._tag, 'Wait')
+    const [passed, stopped] = [checkRun('unit', 'SUCCESS'), checkRun('optional', 'CANCELLED')]
+    const step = stepFor(approved('UNSTABLE', passed, stopped))
+    assert(step._tag === 'Tell')
+    assert.strictEqual(step.text, 'approved, and can be merged. Not all checks passed.')
+    assert.strictEqual(stepFor(approved('UNSTABLE', passed, stopped), step.keys)._tag, 'Wait')
+    // That they pass after all is news.
+    assert.strictEqual(stepFor(approved('CLEAN', passed), step.keys)._tag, 'Tell')
+    assert.strictEqual(stepFor(approved('UNSTABLE', passed, checkRun('optional', null)))._tag, 'Wait')
+    assert.strictEqual(stepFor(approved('BLOCKED', stopped))._tag, 'Wait')
+  })
+
   it('tells once for each commit who still wants changes, after the agent has had them', () => {
     const wanted = (...names: ReadonlyArray<string>) =>
       pullRequestOf({
