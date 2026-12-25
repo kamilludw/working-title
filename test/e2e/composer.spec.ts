@@ -1140,3 +1140,32 @@ test('after a crash, what you typed is there and what you sent is not', async ({
   await expect(hearthside.transcript()).toContainText('Echo: sent')
   await expect(box(hearthside)).toHaveValue('')
 })
+
+test('go on with an unsent message where it ended, and below what was passed on to it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const chat = (name: string) => hearthside.sidebar().getByText(name, { exact: true })
+  await hearthside.send('say Use a map.')
+  await expect(hearthside.transcript()).toContainText('Use a map.')
+  await hearthside.send('/rename one')
+  await hearthside.newThread()
+  await hearthside.send('/rename other')
+  await box(hearthside).fill(`${'line\n'.repeat(30)}Only do`)
+  await chat('one').click()
+  await expect(box(hearthside)).toHaveValue('')
+  await chat('other').click()
+  await expect(box(hearthside)).toBeFocused()
+  // As far down as it goes, so that the cursor is in sight.
+  expect(await box(hearthside).evaluate((it) => it.scrollHeight - it.scrollTop - it.clientHeight)).toBeLessThan(2)
+  await page.keyboard.type(' the test')
+  await expect(box(hearthside)).toHaveValue(/line\nOnly do the test$/)
+
+  await box(hearthside).fill('Look')
+  await chat('one').click()
+  await page.getByRole('button', { name: 'Pass on to another chat' }).click()
+  await page.getByRole('dialog', { name: 'Pass on to' }).getByRole('option', { name: 'other' }).click()
+  await expect(box(hearthside)).toBeFocused()
+  await page.keyboard.type('Is that right?')
+  await expect(box(hearthside)).toHaveValue(
+    /^Look\n\nFrom the chat “.*”:\n[\s\S]*Use a map\.[\s\S]*\n\nIs that right\?$/,
+  )
+})

@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 import { assert, describe, it } from '@effect/vitest'
 import { AtomRegistry } from 'effect/reactivity'
 import { editsAtom } from '../src/renderer/pullRequestAtoms.ts'
-import { ago, duration, textOfHtml, withMore } from '../src/renderer/pullRequests.ts'
+import { ago, duration, textOfHtml } from '../src/renderer/pullRequests.ts'
 import { placeOf } from '../src/renderer/ui.ts'
 import { askToAddress, askToFix, askToReview } from '../src/shared/asks.ts'
 import type { ProjectId } from '../src/shared/domain.ts'
@@ -115,10 +115,6 @@ describe('what an agent is asked', () => {
     assert.match(asked({ line: null }), /^`src\/a\.ts`\n/)
     assert.match(asked({ line: null, outdated: true }), /^`src\/a\.ts` \(the code has changed since\)\n/)
     assert.match(asked({ code: '+```' }), /\n````text\n[\s\S]*\n````$/)
-  })
-  it('comes after what the user had typed', () => {
-    assert.strictEqual(withMore(' ', 'Fix it'), 'Fix it\n')
-    assert.strictEqual(withMore('Hello\n', 'Fix it'), 'Hello\n\nFix it\n')
   })
 })
 

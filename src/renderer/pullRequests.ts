@@ -25,10 +25,6 @@ export const ago = (at: number, now = Date.now()) => {
   return relative.format(-Math.round(minutes / 60 / 24), 'day')
 }
 
-/** A message with more at its end. */
-export const withMore = (draft: string, more: string) =>
-  draft.trim() === '' ? `${more}\n` : `${draft.trimEnd()}\n\n${more}\n`
-
 interface MarkdownNode {
   type: string
   value?: string

@@ -76,14 +76,14 @@ test('problems follow the text, and go to the chat', async ({ hearthside }) => {
   await bar.getByRole('button', { name: 'Send problems to chat' }).click()
   const message = page.getByLabel('Message', { exact: true })
   await expect(message).toHaveValue(
-    'Problems:\n- total.ts:1 error: BAD is not good (fake 7)\n- total.ts:3 warning: MEH is not good (fake 7)\n- total.ts:3 error: BAD is not good (fake 7)',
+    'Problems:\n- total.ts:1 error: BAD is not good (fake 7)\n- total.ts:3 warning: MEH is not good (fake 7)\n- total.ts:3 error: BAD is not good (fake 7)\n\n',
   )
   await expect(message).toBeFocused()
 
   await message.fill('Why?')
   await editor.locator('.cm-line').first().click()
   await page.keyboard.press('Meta+l')
-  await expect(message).toHaveValue('Why?\n\n`total.ts:1`')
+  await expect(message).toHaveValue('Why?\n\n`total.ts:1`\n\n')
   await expect(message).toBeFocused()
 })
 

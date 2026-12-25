@@ -10,7 +10,7 @@ import { Icon, IconButton } from './Icon.tsx'
 import { NewPullRequest } from './NewPullRequest.tsx'
 import { PullRequestView } from './PullRequestView.tsx'
 import { chosenPullRequestAtom, numberedPullRequestAtom, pullRequestAtom } from './pullRequestAtoms.ts'
-import { withMore } from './pullRequests.ts'
+import { addToDraft } from './review.ts'
 import { draftAtom, revealAtom, terminalAtom } from './ui.ts'
 import { useFresh } from './useFresh.ts'
 
@@ -24,7 +24,7 @@ const useAskAgent = ({ threadId }: Place) => {
   const reveal = useAtomSet(revealAtom)
   if (threadId === null) return null
   return (text: string) => {
-    setDraft((draft) => withMore(draft, text))
+    setDraft((draft) => addToDraft(draft, text))
     reveal(undefined)
   }
 }

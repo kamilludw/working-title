@@ -189,7 +189,7 @@ test('hand failing checks and review comments to the agent', async ({ gitHub, he
   await message(hearthside).fill('Hello')
   await panel.getByRole('button', { name: 'Fix CI / unit' }).click()
   await expect(message(hearthside)).toHaveValue(
-    /^Hello\n\nFix the failing check “CI \/ unit”[\s\S]*```text\nexpected 2 items\n##\[error\]Exit code 1\n```\n$/,
+    /^Hello\n\nFix the failing check “CI \/ unit”[\s\S]*```text\nexpected 2 items\n##\[error\]Exit code 1\n```\n\n$/,
   )
   await message(hearthside).fill('')
   await panel.getByRole('button', { name: 'Address src/basket.ts:3' }).click()

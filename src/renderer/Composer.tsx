@@ -99,12 +99,16 @@ export const Composer = (props: {
   const [closed, setClosed] = useState(false)
   const [moved, setMoved] = useState<string | null>(null)
   const [caret, setCaret] = useState(text.length)
-  /** What is selected once the text that was put there is shown. */
-  const nextSelection = useRef<Range | null>(null)
+  /** What is selected once the text that was put there is shown. At first the end: a draft is there to go on with. */
+  const nextSelection = useRef<Range | null>({ from: text.length, to: text.length })
   useLayoutEffect(() => {
     const next = nextSelection.current
     nextSelection.current = null
-    if (next) input.current?.setSelectionRange(next.from, next.to)
+    const box = input.current
+    if (!box) return
+    if (next) box.setSelectionRange(next.from, next.to)
+    // Only typing brings the cursor in sight by itself.
+    if (box.selectionStart === text.length) box.scrollTop = box.scrollHeight
   }, [text, input])
 
   const query = closed ? null : (/^\/(\S*)$/.exec(text)?.[1] ?? null)
@@ -182,7 +186,7 @@ export const Composer = (props: {
     // At once, or what is typed next would go too.
     change('')
     setImages([])
-    if (await deliver({ text, images })) return forgetSelection()
+    if (await deliver({ text: text.trimEnd(), images })) return forgetSelection()
     setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
     setImages((added) => [...images, ...added])
   }

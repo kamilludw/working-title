@@ -160,7 +160,7 @@ test('copy, paste, clear, links and sending to the chat', async ({ hearthside })
   expect(await copied(hearthside)).toContain('nope/app.ts')
   await send.click()
   const message = page.getByLabel('Message', { exact: true })
-  await expect(message).toHaveValue(/^```\nnope\/app.ts\S*\n```\n$/)
+  await expect(message).toHaveValue(/^```\nnope\/app.ts\S*\n```\n\n$/)
   await expect(message).toBeFocused()
 
   await click(hearthside)
@@ -314,7 +314,7 @@ test('send what was selected while finding', async ({ hearthside }) => {
   // A match alone goes with the bar, but not what the user selected before it.
   await page.keyboard.press('Meta+f')
   await send.click()
-  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(/^```\nstack\n```\n$/)
+  await expect(page.getByLabel('Message', { exact: true })).toHaveValue(/^```\nstack\n```\n\n$/)
 })
 
 test('run what the project offers', async ({ hearthside }) => {

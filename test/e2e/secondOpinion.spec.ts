@@ -44,6 +44,6 @@ test('the other agent reviews what one did, and what it says goes back', async (
   await page.getByRole('option', { name: 'hello there' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'hello there' })).toBeVisible()
   await expect(box).toHaveValue(
-    'From the chat “Review: hello there”:\n```text\nEcho: one bug, and look at the names of the tests as well\n```',
+    'From the chat “Review: hello there”:\n```text\nEcho: one bug, and look at the names of the tests as well\n```\n\n',
   )
 })

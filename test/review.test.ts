@@ -66,7 +66,8 @@ describe('review comments', () => {
     expect(findQuote(lines, { line: 1, quote: 'gone' })).toBeNull()
   })
   it('go after what is in the message box already', () => {
-    expect(addToDraft(' \n', 'x')).toBe('x')
-    expect(addToDraft('Do this\n', 'x')).toBe('Do this\n\nx')
+    expect(addToDraft(' \n', 'x')).toBe('x\n\n')
+    expect(addToDraft('Do this\n', 'x\n')).toBe('Do this\n\nx\n\n')
+    expect(addToDraft(addToDraft('', 'x'), 'y')).toBe('x\n\ny\n\n')
   })
 })
