@@ -383,11 +383,11 @@ test('formulas are drawn, and one that is broken shows its source', async ({ hea
   const { page } = hearthside
   await say(
     hearthside,
-    `Let \\(x_i\\) be \`\\(y\\)\`.\n\n\\[\n\\sum_{i=1}^{n} x_i\n=\n1\n\\].\n\nNot \\(\\frac{a\\).\n\nThe x end.`,
+    `Let \\(x_i\\) be \`\\(y\\)\`.\n\n\\[\n\\sum_{i=1}^{n} x_i\n=\n1\n\\].\n\nSo \\(${'a \\implies '.repeat(40)}b\\).\n\nNot \\(\\frac{a\\).\n\nThe x end.`,
     'The x end.',
   )
   const said = reply(hearthside)
-  await expect(said.locator('math')).toHaveCount(2)
+  await expect(said.locator('math')).toHaveCount(3)
   await expect(said.locator('math[display=block]')).toBeVisible()
   await expect(said.locator('code')).toHaveText(['\\(y\\)', '\\(\\frac{a\\)'])
   // Found where it is, though a formula is there twice: drawn, and as its source.

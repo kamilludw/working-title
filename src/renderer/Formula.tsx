@@ -55,7 +55,6 @@ export const Formula = ({ code }: { readonly code: string }) => {
         throwOnError: true,
         strict: false,
         trust: false,
-        maxExpand: 100,
         maxSize: 20,
       })
       complete(box.current)
