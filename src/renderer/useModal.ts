@@ -51,8 +51,10 @@ export const useModal = (onClose: () => void) => {
       },
       // A click beside it.
       onPointerDown: (event: SyntheticEvent) => event.target === event.currentTarget && close(),
-      // When the browser closes it anyway.
-      onClose,
+      // When the browser closes it anyway. It says so a moment later, and React's StrictMode has it open again by then.
+      onClose: () => {
+        if (!ref.current?.open) onClose()
+      },
     },
   }
 }

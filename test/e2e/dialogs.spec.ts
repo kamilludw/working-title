@@ -1,3 +1,7 @@
+import { join } from 'node:path'
+import tailwindcss from '@tailwindcss/vite'
+import react from '@vitejs/plugin-react'
+import { build, type InlineConfig, preview } from 'vite'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const message = ({ page }: Hearthside) => page.getByLabel('Message', { exact: true })
@@ -73,4 +77,33 @@ test('one dialog at a time, about what is behind it', async ({ hearthside }) => 
   await page.keyboard.type('typed at once')
   await expect(title(hearthside)).toHaveText('New chat')
   await expect(message(hearthside)).toHaveValue('typed at once')
+})
+
+test('a dialog stays open under `pnpm dev`, where React runs each effect twice', async ({ hearthside }) => {
+  const { home } = hearthside
+  await hearthside.app.close()
+  const vite: InlineConfig = {
+    configFile: false,
+    logLevel: 'error',
+    root: 'src/renderer',
+    plugins: [react(), tailwindcss()],
+    define: { 'process.env.NODE_ENV': '"development"' },
+    build: { outDir: join(home, 'ui'), minify: false },
+    preview: { host: '127.0.0.1', port: 0 },
+  }
+  await build(vite)
+  const server = await preview(vite)
+  await hearthside.launch({ ELECTRON_RENDERER_URL: server.resolvedUrls?.local[0]?.replace(/\/$/, '') ?? '' })
+  const { page } = hearthside
+  await expect(title(hearthside)).toHaveText('Overview')
+  await page.keyboard.press('Meta+1')
+  await expect(message(hearthside)).toBeFocused()
+  await page.keyboard.press('Meta+k')
+  // The browser says that a dialog was closed a moment later.
+  await page.waitForTimeout(500)
+  await expect(page.locator('dialog:modal')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('dialog')).toHaveCount(0)
+  await expect(message(hearthside)).toBeFocused()
+  await server.close()
 })
