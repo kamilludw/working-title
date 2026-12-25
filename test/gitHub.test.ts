@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
@@ -219,6 +219,14 @@ describe('a new pull request', () => {
         git('push', '-q', 'origin', 'basket')
         git('commit', '--amend', '-qm', 'Changed')
         assert.include((yield* Effect.flip(gitHub.create(folder, wanted))).message, 'Not pushed.')
+        // Of a long story it has the end, from the start of a line.
+        const hook = join(folder, '.git', 'hooks', 'pre-push')
+        writeFileSync(hook, '#!/bin/sh\nseq -f "line %g of the checks" 1 100 >&2\nexit 1\n')
+        chmodSync(hook, 0o755)
+        const { message } = yield* Effect.flip(gitHub.create(folder, wanted))
+        assert.match(message, /^Not pushed\. line \d+ of the checks\n/)
+        assert.include(message, 'line 100 of the checks')
+        assert.isBelow(message.length, 700)
         assert.deepStrictEqual(gh.changes(), [])
       }),
     ),

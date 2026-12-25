@@ -171,6 +171,14 @@ export const propose = Effect.fnUntraced(function* (
   }
 })
 
+const MAX_REASON = 600
+/** The last lines of a long text, whole ones unless it is all in one. */
+const endOf = (text: string) => {
+  if (text.length <= MAX_REASON) return text
+  const end = text.slice(-MAX_REASON)
+  return end.slice(end.indexOf('\n') + 1)
+}
+
 /** Never forces: when GitHub has other commits, git says so and nothing happens. */
 export const push = Effect.fnUntraced(function* (branch: Branch, cwd: string) {
   if (yield* isPushed(branch, cwd)) return
@@ -180,5 +188,5 @@ export const push = Effect.fnUntraced(function* (branch: Branch, cwd: string) {
     timeout: 15 * 60_000,
   })
   // The end says why. Before it can be everything those checks print.
-  if (code !== 0) yield* new Rejected({ message: `Not pushed. ${stderr.trim().slice(-600)}`.trim() })
+  if (code !== 0) yield* new Rejected({ message: `Not pushed. ${endOf(stderr.trim())}`.trim() })
 })

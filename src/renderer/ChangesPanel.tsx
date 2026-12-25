@@ -13,6 +13,7 @@ import {
   useState,
 } from 'react'
 import { isActive, type Place, type ThreadId } from '../shared/domain.ts'
+import { failureAsText } from '../shared/failure.ts'
 import {
   type ChangedFile,
   Commit,
@@ -521,6 +522,19 @@ const DOING = {
   ...BRANCH_DOING,
 } as const
 
+const SendFailure = ({ text, threadId }: { readonly text: string; readonly threadId: ThreadId }) => {
+  const hand = useHandToChat(threadId)
+  return (
+    <button
+      type="button"
+      className="rounded border border-line px-2 text-xs leading-6 hover:bg-panel"
+      onClick={() => hand(text)}
+    >
+      Send to chat
+    </button>
+  )
+}
+
 /** What git says while it works, and why it failed. */
 const Progress = ({ place }: { readonly place: Place }) => {
   const { busy, result, run } = useSlowAction(place)
@@ -528,6 +542,9 @@ const Progress = ({ place }: { readonly place: Place }) => {
   const failure =
     !busy && AsyncResult.isFailure(result) && !AsyncResult.isInterrupted(result) ? messageOf(result.cause) : null
   const said = failure ?? (AsyncResult.isSuccess(result) ? result.value.said.trim() : '')
+  // A failure keeps what came before it.
+  const last = Option.getOrNull(AsyncResult.value(result))
+  const hasOutput = last !== null && last.said.trim() !== ''
   useEffect(() => {
     output.current?.scrollTo({ top: output.current.scrollHeight })
   }, [said])
@@ -552,7 +569,12 @@ const Progress = ({ place }: { readonly place: Place }) => {
             Stop
           </button>
         ) : (
-          <IconButton icon="close" label="Dismiss" onClick={() => run(Atom.Reset)} />
+          <>
+            {failure !== null && hasOutput && place.threadId && (
+              <SendFailure text={failureAsText(DOING[last.action], failure)} threadId={place.threadId} />
+            )}
+            <IconButton icon="close" label="Dismiss" onClick={() => run(Atom.Reset)} />
+          </>
         )}
       </div>
       {said !== '' && (
