@@ -596,3 +596,27 @@ test('a file outside the project takes the keyboard only when it is opened', asy
   await page.keyboard.type('three')
   await expect(message).toHaveValue('one two three')
 })
+
+test('a file that keeps tests from running comes before one from outside the project', async ({ hearthside }) => {
+  const { page } = hearthside
+  const path = join(hearthside.home, 'report.md')
+  hearthside.write('.gitignore', 'node_modules\n')
+  hearthside.write('package.json', '{"devDependencies":{"vitest":"1"}}')
+  hearthside.write('node_modules/.bin/vitest', '#!/bin/sh\necho ran\n')
+  chmodSync(join(hearthside.project, 'node_modules/.bin/vitest'), 0o755)
+  hearthside.write('a.test.ts', "it('adds', () => {})\n")
+  await hearthside.panel('Files')
+  await item(hearthside, 'a.test.ts').click()
+  await panel(hearthside).getByTitle('Run this test').click()
+  await expect(page.locator('.xterm-rows')).toContainText('ran')
+  await editor(hearthside).click()
+  await page.keyboard.type('mine ')
+
+  await hearthside.send(`outside ${path}`)
+  await page.getByText(`Changed ${path}`).click()
+  await page.getByRole('button', { name: path, exact: true }).click()
+  await expect(panel(hearthside).getByRole('region', { name: 'File', exact: true })).toBeVisible()
+  hearthside.write('a.test.ts', "it('subtracts', () => {})\n")
+  await page.keyboard.press('Meta+Alt+r')
+  await expect(panel(hearthside).getByRole('alert')).toContainText('Changed on disk')
+})

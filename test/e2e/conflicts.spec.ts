@@ -168,6 +168,14 @@ test('what the user wrote stays when it can’t be saved, also after a restart',
   await view.getByRole('button', { name: 'Back to the changes' }).click()
   await hearthside.restart()
 
+  // Over the open files, until one of them has something to say.
+  const report = join(hearthside.home, 'report.md')
+  await hearthside.send(`outside ${report}`)
+  await hearthside.page.getByText(`Changed ${report}`).click()
+  await hearthside.page.getByRole('button', { name: report, exact: true }).click()
+  await expect(hearthside.page.getByRole('region', { name: 'File', exact: true })).toBeVisible()
+  await hearthside.panel('Changes')
+
   view = await open()
   await expect(view).toContainText('eggs = 3.5 // each!')
   await view.getByRole('button', { name: 'Keep mine' }).click()

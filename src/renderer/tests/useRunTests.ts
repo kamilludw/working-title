@@ -3,8 +3,7 @@ import { Atom } from 'effect/reactivity'
 import { useCallback, useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { TestRun } from '../../shared/rpc/terminal.ts'
-import { folderAtom, tabsAtom, unsavedIn } from '../files/state.ts'
-import { show } from '../files/tabs.ts'
+import { bringUp, folderAtom, unsavedIn } from '../files/state.ts'
 import { useBuffers } from '../files/useBuffers.ts'
 import { useOpenTerminal } from '../terminal/state.ts'
 
@@ -25,7 +24,7 @@ export const useRunTests = (place: Place) => {
       )
       if (kept.every(Boolean)) await open(tests, 'keepFocus')
       // What is in the way is told there.
-      else registry.update(tabsAtom(folder), (tabs) => show(tabs, tests.path))
+      else bringUp(registry, folder, tests.path)
     },
     [registry, place, buffers, open],
   )

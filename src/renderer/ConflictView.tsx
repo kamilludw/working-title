@@ -26,8 +26,8 @@ import {
   withHelp,
   withLanguage,
 } from './files/buffer.ts'
-import { bufferAtom, folderAtom, tabsAtom } from './files/state.ts'
-import { allOpen, show } from './files/tabs.ts'
+import { bringUp, bufferAtom, folderAtom, tabsAtom } from './files/state.ts'
+import { allOpen } from './files/tabs.ts'
 import { views } from './files/useBuffers.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { useGit, useSlowAction } from './useGit.ts'
@@ -102,11 +102,10 @@ const useConflictEditor = (place: Place, prefix: string, path: string, disk: Dis
   const leave = async () => {
     const isSaved = await save()
     if (views.has(file)) return
-    const tabs = tabsAtom(folder)
     if (!isSaved) {
       // The conflict may be gone by now, so the Files panel has to show the text. It only has what is in its folder.
-      if (!local.startsWith('../')) registry.update(tabs, (tabs) => show(tabs, local))
-    } else if (!allOpen(registry.get(tabs)).includes(local)) registry.set(buffer, null)
+      if (!local.startsWith('../')) bringUp(registry, folder, local)
+    } else if (!allOpen(registry.get(tabsAtom(folder))).includes(local)) registry.set(buffer, null)
   }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: made once for each file, and `read` follows the disk.

@@ -12,7 +12,7 @@ import type { Trail } from '../trail.ts'
 import { saved } from '../ui.ts'
 import { whileVisible } from '../visible.ts'
 import { baseOf, type Disk, isUnsaved, restored } from './buffer.ts'
-import { allOpen, NO_TABS, nameOf, type Side, type Tabs, within } from './tabs.ts'
+import { allOpen, NO_TABS, nameOf, type Side, show, type Tabs, within } from './tabs.ts'
 
 /** What a file can be compared with. */
 export type Against =
@@ -143,6 +143,12 @@ export const writtenAtom = Atom.make<{
   readonly text: string
   readonly mayFocus: () => boolean
 } | null>(null).pipe(Atom.keepAlive)
+
+/** Shows a file that has something to say, also when one from outside the folder is over it. */
+export const bringUp = (registry: AtomRegistry.AtomRegistry, folder: string, path: string) => {
+  registry.update(tabsAtom(folder), (tabs) => show(tabs, path))
+  registry.update(writtenAtom, (written) => (written?.folder === folder ? null : written))
+}
 
 /** Where to go in a file, once that is shown. */
 export const goToAtom = Atom.writable<(GoTo & { readonly mayFocus: () => boolean }) | null, GoTo | null>(
