@@ -243,6 +243,16 @@ body {
     /* With `anywhere` a column could get as narrow as a letter. */
     overflow-wrap: break-word;
   }
+  /* Many columns would get as narrow as their longest word before the table scrolls. */
+  table:has(th:nth-child(5)) {
+    width: max-content;
+    min-width: 100%;
+
+    th,
+    td {
+      max-width: 16em;
+    }
+  }
 }
 
 .tok-comment,

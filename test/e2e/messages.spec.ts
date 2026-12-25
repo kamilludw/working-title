@@ -51,6 +51,25 @@ test('a table keeps its words whole, and scrolls when it is wide', async ({ hear
   expect(await isWide(hearthside.transcript().locator('..'))).toBe(false)
 })
 
+test('a table with many columns scrolls instead of squeezing them, one with a few does not', async ({ hearthside }) => {
+  await resize(hearthside, 1100)
+  const table = (columns: number) => {
+    const row = (cell: string) => `|${` ${cell} |`.repeat(columns)}`
+    return [row('Name'), row('---'), row('It keeps what the user wrote until the message is sent')].join('\n')
+  }
+  const said = reply(hearthside)
+  const many = said.getByRole('table').first()
+  const few = said.getByRole('table').last()
+  await say(hearthside, `${table(6)}\n\n${table(3)}\n\nThe end.`, 'The end.')
+  expect(await isWide(many.locator('..'))).toBe(true)
+  expect((await box(many.getByRole('row').last())).height).toBeLessThan(80)
+  expect(await isWide(few.locator('..'))).toBe(false)
+  expect(await isWide(hearthside.transcript().locator('..'))).toBe(false)
+  // Few words take no more room for being in many columns.
+  await say(hearthside, `|${' a |'.repeat(6)}\n|${' --- |'.repeat(6)}\n\nNo more.`, 'No more.')
+  expect(await isWide(said.getByRole('table').locator('..'))).toBe(false)
+})
+
 test('quotes, headings, task lists and rules can be told from the text around them', async ({ hearthside }) => {
   await say(
     hearthside,
