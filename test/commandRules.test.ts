@@ -155,7 +155,7 @@ describe('missingRules', () => {
     expect(missing('cd src && npm test -- a 2>&1 | grep -c ok', 'npm test')).toEqual([])
     expect(missing('npm test && git commit -m x', 'npm test')).toEqual(['git commit'])
     // The first words, not the first letters.
-    expect(missing('npm test-all', 'npm test')).toEqual(['npm test-all'])
+    expect(missing('yarn test-all', 'yarn test')).toEqual(['yarn test-all'])
     expect(missing('npm test && rm -rf x', 'npm test')).toBeNull()
     expect(missing('cd src && ./run.sh', './run.sh')).toBeNull()
     expect(missingRules('npm test', ['npm test'], '/repo', '/repo/src')).toEqual([])
@@ -232,6 +232,78 @@ describe('missingRules', () => {
       ['rake test --rakefile docs/evil.rake', 'rake test'],
     ] as const)
       expect(missing(line, rule), line).toBeNull()
+  })
+  it('has none for a name that says it reaches others, deletes or installs', () => {
+    for (const line of [
+      'npm run deploy:prod',
+      'npm run db-reset',
+      'npm run deploy/prod',
+      './scripts/deploy.sh',
+      'node scripts/deploy-prod.mjs',
+      'gradle :api:publishToMavenCentral',
+      'make iOSDeploy',
+      'make drop_db',
+      'rails db:drop',
+      'mix ecto.drop',
+      'cargo yank',
+      'npm unpublish',
+      'npm publi',
+      'npm in',
+      'npm it',
+      'npm isntall',
+      'npm install-test',
+      'npm audit fix',
+      'pnpm audit --fix',
+      'pnpm up',
+      'pnpm uninstall x',
+      'yarn up',
+      'yarn workspace web up',
+      'go get x',
+      'uv sync',
+      'uv pip sync x',
+      'poetry sync',
+      'composer require x/y',
+    ])
+      expect(missing(line), line).toBeNull()
+  })
+  it('asks when a grave task follows one that is allowed', () => {
+    for (const [line, rule] of [
+      ['make test deploy-prod', 'make test'],
+      ['make test drop-db', 'make test'],
+      ['make test deploy/prod', 'make test'],
+      ['just test deploy-prod', 'just test'],
+      ['turbo test deploy:prod', 'turbo test'],
+      ['./gradlew test publishToMavenCentral', './gradlew'],
+      ['mvn test release:perform', 'mvn test'],
+      ['nx run-many --target=deploy', 'nx run-many'],
+      ['rails db:migrate db:drop', 'rails db:migrate'],
+      ['bin/rails db:drop', 'bin/rails'],
+      ['npm run-script deploy', 'npm run-script'],
+      ['deno task deploy', 'deno task'],
+    ] as const)
+      expect(missing(line, rule), line).toBeNull()
+  })
+  it('goes on allowing names that only look grave', () => {
+    for (const [line, rule] of [
+      ['npm run test:ci', 'npm run test:ci'],
+      ['npm run build:clean', 'npm run build:clean'],
+      ['npm audit', 'npm audit'],
+      ['gradle :api:test', 'gradle :api:test'],
+      ['./gradlew assembleRelease testReleaseUnitTest', './gradlew'],
+      ['./gradlew test --tests com.example.DeployTest', './gradlew'],
+      ['turbo test --filter=@org/deploy', 'turbo test'],
+      ['turbo test --filter @org/deploy', 'turbo test'],
+      ['turbo test -- src/deploy.test.ts', 'turbo test'],
+      ['docker compose down', 'docker compose down'],
+      ['gh release view 1.2', 'gh release view'],
+      ['./scripts/create-x.sh', './scripts/create-x.sh'],
+      ['./release/build.sh', './release/build.sh'],
+      ['bun run deploy/test.ts', 'bun run deploy/test.ts'],
+      ['yarn workspace @org/deploy test', 'yarn workspace @org/deploy test'],
+      ['rails test test/models/release_test.rb:12', 'rails test'],
+      ['yarn test deploy', 'yarn test'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
   })
   it('lets everyday options through', () => {
     for (const [line, rule] of [

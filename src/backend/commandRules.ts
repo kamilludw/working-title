@@ -7,7 +7,7 @@ const TWO_WORDS = new Set(
   ),
 )
 /** Arguments of those that only say that something else follows. */
-const WRAPPERS = new Set(['run', 'exec', 'x', 'dlx', 'tool', 'compose', 'workspace', 'pip', 'nuget', 'cache'])
+const WRAPPERS = new Set('run run-script exec x dlx tool compose workspace pip nuget cache'.split(' '))
 /** Tools that do one thing. */
 const ONE_WORD = new Set(
   'pytest vitest jest tsc eslint biome prettier ruff mypy pyright rspec rubocop phpunit xcodebuild swiftlint golangci-lint shellcheck gofmt rustfmt playwright'.split(
@@ -22,6 +22,12 @@ const RUNS_ANYTHING = new Set([
     ' ',
   ),
 ])
+/** What npm does that neither installs nor publishes. It also takes shortened and misspelt names for those. */
+const NPM = new Set(
+  'run run-script test t tst start stop restart exec x ls list la ll outdated view info show why explain query audit fund doctor ping root prefix pack cache help search'.split(
+    ' ',
+  ),
+)
 /** What git does that no argument turns into something else. Not `branch` or `tag`, say, which delete too. */
 const GIT = new Set(
   'add blame cat-file cherry-pick commit describe diff fetch grep log ls-files ls-tree merge-base mv pull rev-list rev-parse revert shortlog show status'.split(
@@ -89,10 +95,17 @@ const USUAL =
 /** Where caches go. Anywhere else one could replace a file. */
 const CACHES = /^(\.\/)?(node_modules\/|\.(eslint|prettier)cache$)/
 /** After `--` they have paths, or what goes to the script. */
-const ENDS_OPTIONS = new Set(['git', 'npm', 'pnpm', 'yarn', 'bun'])
+const ENDS_OPTIONS = new Set(['git', 'npm', 'pnpm', 'yarn', 'bun', 'turbo', 'nx'])
 /** What can't be taken back, reaches others or brings in code of others: those are asked each time. */
 const GRAVE =
-  /^(publish|push|reset|clean|config|merge|delete|remove|rm|api|auth|login|logout|secret|deploy|upload|destroy|prune|checkout|restore|rebase|stash|create|comment|edit|review|close|reopen|install|i|ci|update|upgrade)$/
+  /^(publish|push|reset|clean|config|merge|delete|remove|rm|api|auth|login|logout|secret|deploy|upload|destroy|prune|checkout|restore|rebase|stash|create|comment|edit|review|close|reopen|install|uninstall|i|ci|update|upgrade)$/
+/** The same as a part of a name, as in `db:drop`. Fewer, as `test:ci` and `build:clean` are harmless. */
+const GRAVE_PART = /^(deploy|publish|unpublish|release|push|drop|destroy|delete|prune|reset|yank)$/i
+/** What other tools call it when they install, or run whatever follows. */
+const GRAVE_COMMAND =
+  /^(pnpm (up|un|it|install-test)|yarn up|bun a|go get|uv (pip )?sync|poetry sync|composer (require|global)|mix do)( |$)/
+/** Options with the name of a test or a package after them, not of a task. */
+const NAMED = /^--(tests|filter|projects)$/
 
 /** Nothing in it means anything to a shell, a pattern or a path outside. */
 const isPlain = (word: string) =>
@@ -173,13 +186,28 @@ const isForeign = ([command = '', ...args]: ReadonlyArray<string>) => {
   )
 }
 
-const runsAnything = (word: string) => RUNS_ANYTHING.has(basename(word).replace(/(?<=.)@.*/, ''))
+/** The name of a program, without its folder and version. */
+const programOf = (word: string) => basename(word).replace(/(?<=.)@.*/, '')
+const runsAnything = (word: string) => RUNS_ANYTHING.has(programOf(word))
+/** Whether a name says that it does something grave. Of a file only its own name counts, not that of its folder. */
+const isGrave = (name: string) =>
+  (/\.\w+$/.test(name) ? basename(name) : name)
+    .split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/)
+    // Gradle's `assembleRelease` only builds one.
+    .some((part) => part !== 'Release' && GRAVE_PART.test(part))
 const isRisky = (tool: string, args: ReadonlyArray<string>) => {
-  const name = basename(tool)
+  const name = programOf(tool)
   if (name === 'git' && isForeign(args)) return true
-  if (TASKS.has(name) && args.some((arg) => GRAVE.test(arg))) return true
   const end = ENDS_OPTIONS.has(name) ? endOfOptions(args) : -1
   const options = end === -1 ? args : args.slice(0, end)
+  if (TASKS.has(name)) {
+    if (args.some((arg) => GRAVE.test(arg))) return true
+    const tasks = options.map((arg) => arg.replace(/^--targets?=/, ''))
+    if (tasks.some((task, index) => !task.startsWith('-') && !NAMED.test(tasks[index - 1] ?? '') && isGrave(task)))
+      return true
+  }
+  // Its other arguments are files and names.
+  if (name === 'rails' && args.some((arg) => /^\w+:\w/.test(arg) && isGrave(arg))) return true
   return options.some((arg) => RISKY.get(name)?.test(arg))
 }
 
@@ -190,7 +218,7 @@ const spelling = (arg: string) => {
 }
 /** Whether a tool gets an option of `LOOSE` with anything but a usual settings file or the name of something installed. */
 const isLoose = (tool: string, args: ReadonlyArray<string>) => {
-  const loose = LOOSE.get(basename(tool).replace(/(?<=.)@.*/, ''))
+  const loose = LOOSE.get(programOf(tool))
   return args.some((arg, index) => {
     if (!loose || !/^[-@]|^\w+=/.test(arg)) return false
     if (!loose.test(arg.startsWith('--') ? '' : arg) && !loose.test(spelling(arg))) return false
@@ -219,18 +247,23 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
       ? words.join(' ')
       : null
   if (/^\w+\+?=/.test(tool) || isRisky(tool, args)) return null
-  if (isScript(tool)) return runsAnything(tool) ? null : rule(tool)
+  if (isScript(tool)) return runsAnything(tool) || isGrave(basename(tool)) ? null : rule(tool)
   if (tool === 'git') return GIT.has(second) ? rule(tool, second) : null
   if (tool === 'gh') return GH.has(third) ? rule(tool, second, third) : null
   if (tool === 'docker' && [second, third].some((word) => word === 'run' || word === 'exec')) return null
+  if (tool === 'npm' && (!NPM.has(second) || (second === 'audit' && args.includes('fix')))) return null
+  if (tool === 'pnpm' && second === 'audit' && args.includes('--fix')) return null
+  if (GRAVE_COMMAND.test([tool, ...args].join(' '))) return null
   if (tool === 'yarn' && second === 'workspace') {
     const inside = ruleOf([tool, ...more])
     return inside && rule(tool, second, third, ...inside.split(' ').slice(1))
   }
-  if (TWO_WORDS.has(tool) && (WRAPPERS.has(second) || (tool === 'docker' && DOCKER.has(second))))
-    return third === '' || runsAnything(third) ? null : rule(tool, second, third)
-  if (INTERPRETERS.has(tool) && isScript(second)) return rule(tool, second)
-  if (TWO_WORDS.has(tool)) return second === '' || runsAnything(second) ? null : rule(tool, second)
+  const takesAnother =
+    WRAPPERS.has(second) || (tool === 'docker' && DOCKER.has(second)) || (tool === 'deno' && second === 'task')
+  if (TWO_WORDS.has(tool) && takesAnother)
+    return third === '' || runsAnything(third) || isGrave(third) ? null : rule(tool, second, third)
+  if (INTERPRETERS.has(tool) && isScript(second)) return isGrave(basename(second)) ? null : rule(tool, second)
+  if (TWO_WORDS.has(tool)) return second === '' || runsAnything(second) || isGrave(second) ? null : rule(tool, second)
   return ONE_WORD.has(tool) ? rule(tool) : null
 }
 
