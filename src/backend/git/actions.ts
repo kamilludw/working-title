@@ -7,7 +7,7 @@ import { findTarget, readGroup, readStatus } from './changes.ts'
 import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn, makeVersionsReader } from './diff.ts'
 import { git, Hookless, loudGit, onPaths, setting } from './git.ts'
-import { abort, goOn, update } from './operations.ts'
+import { abort, findDropped, goOn, update } from './operations.ts'
 import { refuseLossOfMerge } from './overwritten.ts'
 import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
@@ -242,6 +242,15 @@ const runAny = (root: string, action: GitAction): Emits<GitEvent> => {
       ),
     )
   const step = run(root, action)
+  if (action._tag === 'Abort')
+    return Stream.unwrap(
+      Effect.map(findDropped(root), (way) =>
+        Stream.concat(
+          saying(step),
+          way === null ? Stream.empty : Stream.succeed<GitEvent>({ _tag: 'Moved', way, finished: null }),
+        ),
+      ),
+    )
   return isMove(action) ? withWayBack(root, step, action._tag !== 'Commit') : saying(step)
 }
 

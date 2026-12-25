@@ -83,6 +83,7 @@ export const BRANCH_DOING: Readonly<Record<BranchAction['_tag'], string>> = {
 }
 
 const short = (commit: Commit) => commit.slice(0, 7)
+export const leftText = (commit: Commit) => `Left ${short(commit)}, which no branch has`
 const didOf = (action: BranchAction, way: WayBack) => {
   switch (action._tag) {
     case 'DeleteBranch':
@@ -98,7 +99,7 @@ const didOf = (action: BranchAction, way: WayBack) => {
     case 'Squash':
       return 'Squashed'
     default:
-      return way._tag === 'Loose' ? `Left ${short(way.commit)}, which no branch has` : ''
+      return way._tag === 'Loose' ? leftText(way.commit) : ''
   }
 }
 

@@ -2,13 +2,13 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { Effect, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import type { GitAction, Stopped } from '../../shared/rpc/git.ts'
+import { Commit, type GitAction, type Stopped, type WayBack } from '../../shared/rpc/git.ts'
 import { addsNothing, PARENT } from '../worktrees/repo.ts'
 import { readStatus } from './changes.ts'
 import { isReplaced, ownIndex, QUIET } from './checkpoints.ts'
 import { git, loudGit, setting, tryGit } from './git.ts'
 import { refuseLossOfMerge, refuseLossOfRebase } from './overwritten.ts'
-import { gitDirAt, readNote, readStopped } from './stopped.ts'
+import { gitDirAt, readBefore, readNote, readStopped } from './stopped.ts'
 
 const COMMANDS = { merge: 'merge', rebase: 'rebase', cherryPick: 'cherry-pick', revert: 'revert' } as const
 
@@ -41,9 +41,9 @@ export const findBranch = Effect.fnUntraced(function* (root: string, base: strin
 })
 
 /** By what the commits of a range are known again after an amend or a rebase. */
-const marksOf = (root: string, range: string) =>
+const marksOf = (root: string, ...range: ReadonlyArray<string>) =>
   Effect.map(
-    git(['log', '--no-merges', '--date=raw', '--format=%an <%ae> %ad %s', range, '--'], { cwd: root }),
+    git(['log', '--no-merges', '--date=raw', '--format=%an <%ae> %ad %s', ...range, '--'], { cwd: root }),
     (said) => said.split('\n').filter(Boolean),
   )
 /** Whether `ref` has all that led to `point` in another form, as after a squash, an amend or a rebase. */
@@ -212,6 +212,17 @@ const stashOthers = Effect.fnUntraced(function* (
   // Git won't abort when a file is not as it is staged.
   for (const { args, input } of take) yield* git([...QUIET, ...args], { cwd: root, input })
 }, Effect.scoped)
+
+/** The way back to what somebody committed while a rebase waits, besides what that repeats. Aborting drops it. */
+export const findDropped = Effect.fnUntraced(function* (root: string) {
+  const status = yield* readStatus(root)
+  if (status.commit === null || (yield* readStopped(root, status))?.kind !== 'rebase') return null
+  const { commit: before } = yield* readBefore(root, 'rebase', status)
+  const loose = yield* marksOf(root, status.commit, '--not', '--branches', '--tags', '--remotes')
+  const repeated = before === null ? [] : yield* marksOf(root, before, `^${status.commit}`)
+  if (loose.every((mark) => repeated.includes(mark))) return null
+  return { _tag: 'Loose', commit: Commit.make(status.commit) } satisfies WayBack
+})
 
 export const abort = Effect.fnUntraced(function* (root: string) {
   const { conflicted, kind } = yield* stoppedAt(root)

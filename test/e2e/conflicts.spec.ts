@@ -132,6 +132,24 @@ test('a rebase from elsewhere is seen, handed to the agent and taken back', asyn
   await expect(panel.getByRole('radio', { name: 'Rebase' })).toBeChecked()
 })
 
+test('what was committed during a rebase can be gone back to after an abort', async ({ hearthside }) => {
+  const { page } = hearthside
+  disagree(hearthside)
+  expect(() => hearthside.git('rebase', 'origin/main')).toThrow()
+  hearthside.write('new.txt', 'new\n')
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'More')
+  const work = hearthside.git('rev-parse', 'HEAD')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await hearthside.answer(0)
+  await panel.getByRole('button', { name: 'Abort…' }).click()
+  const undo = panel.getByRole('region', { name: 'Undo' })
+  await expect(undo).toContainText(`Left ${work.slice(0, 7)}, which no branch has`)
+  await undo.getByRole('button', { name: 'Undo' }).click()
+  await expect.poll(() => hearthside.git('rev-parse', 'HEAD')).toBe(work)
+})
+
 test('a chat keeps its branch and ticket while a rebase waits', async ({ hearthside }) => {
   const { page } = hearthside
   disagree(hearthside)

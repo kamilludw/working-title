@@ -3,10 +3,10 @@ import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import { isBranchAction } from '../shared/rpc/branches.ts'
-import type { DiffOf, Repository, SlowGitAction, Stopped } from '../shared/rpc/git.ts'
+import type { DiffOf, GitEvent, Repository, SlowGitAction } from '../shared/rpc/git.ts'
 import { MAX_SAID, type SlowAction } from '../shared/rpc/slowGit.ts'
 import { Backend } from './backend.ts'
-import { blockedAtom, noteBranchEvent, undoAtom } from './branches.ts'
+import { blockedAtom, leftText, noteBranchEvent, undoAtom } from './branches.ts'
 import { countComments, type Spot } from './changedFiles.ts'
 import { OPERATIONS } from './conflicts.ts'
 import { folderAtom, type PlaceIn, placeInAtom } from './files/state.ts'
@@ -98,7 +98,8 @@ export const amendAtom = Atom.family((_: PlaceIn) =>
   Atom.make<Pick<Repository, 'commit' | 'message'> | null>(null).pipe(Atom.keepAlive),
 )
 
-const didOf = (action: SlowGitAction, finished: Stopped['kind'] | null) => {
+const didOf = (action: SlowGitAction, { finished, way }: Extract<GitEvent, { _tag: 'Moved' }>) => {
+  if (way._tag === 'Loose') return leftText(way.commit)
   if (action._tag === 'Update') return `Updated from ${action.base}`
   return finished === null || finished === 'apply' ? 'Amended' : `Finished the ${OPERATIONS[finished]}`
 }
@@ -133,8 +134,7 @@ export const slowActionAtom = Atom.family((place: Place) =>
           if (event._tag === 'Said') return event.text
           if (isBranchAction(action)) {
             if (event._tag !== 'Moved') noteBranchEvent({ place, here, action }, event, get)
-          } else if (event._tag === 'Moved')
-            get.set(undoAtom(here), { text: didOf(action, event.finished), way: event.way })
+          } else if (event._tag === 'Moved') get.set(undoAtom(here), { text: didOf(action, event), way: event.way })
           return ''
         }),
         Stream.concat(Stream.drain(Stream.fromEffect(forget))),

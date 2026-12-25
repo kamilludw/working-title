@@ -198,7 +198,7 @@ export type WayBack = typeof WayBack.Type
 export const Said = Schema.TaggedStruct('Said', { text: Schema.String })
 export const GitEvent = Schema.Union([
   Said,
-  /** A step that replaced or added commits is done. `finished` is what it brought to its end. */
+  /** A step that replaced, added or dropped commits is done. `finished` is what it brought to its end. */
   Schema.TaggedStruct('Moved', { way: WayBack, finished: Schema.NullOr(Stopped.fields.kind) }),
 ])
 export type GitEvent = typeof GitEvent.Type

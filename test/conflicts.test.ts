@@ -21,7 +21,7 @@ import { readChanges } from '../src/backend/git/changes.ts'
 import { readConflict, saveConflict } from '../src/backend/git/conflicts.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
-import type { GitAction, Repository, Shown, WayBack } from '../src/shared/rpc/git.ts'
+import { Commit, type GitAction, type Repository, type Shown, type WayBack } from '../src/shared/rpc/git.ts'
 
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
@@ -255,6 +255,38 @@ describe('updating a branch', () => {
       assert.strictEqual((yield* read).stopped, null)
       assert.strictEqual(git('rev-parse', 'feature'), last)
       assert.strictEqual(text('a.txt'), 'one\nmine too\nthree\n')
+    }))
+
+  test('offers the way back to what was committed during a rebase that is aborted', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, goBack, moved, read, root, run, text, theirs, write } = repo
+      commit('Mine', { 'mine.txt': 'm\n' })
+      const last = commit('Mine too', { 'a.txt': 'one\nmine\nthree\n' })
+      theirs({ 'a.txt': 'one\ntheirs\nthree\n' })
+      const begin = run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      yield* begin
+      // Nothing but what git repeated.
+      assert.isUndefined(yield* moved({ _tag: 'Abort' }))
+
+      yield* begin
+      commit('Solved', { 'a.txt': 'one\nsolved\nthree\n' })
+      const work = commit('More', { 'new.txt': 'new\n' })
+      const event = yield* moved({ _tag: 'Abort' })
+      assert.strictEqual(git('rev-parse', 'feature'), last)
+      assert.isFalse(existsSync(join(root, 'new.txt')))
+      assert(event?._tag === 'Moved')
+      assert.deepStrictEqual(event.way, { _tag: 'Loose', commit: Commit.make(work) })
+      yield* goBack(event.way)
+      assert.deepStrictEqual([git('rev-parse', 'HEAD'), text('new.txt')], [work, 'new\n'])
+
+      // Not when a branch has it.
+      git('switch', '-q', 'feature')
+      yield* begin
+      write('a.txt', 'one\nsolved\nthree\n')
+      commit('More', {})
+      git('branch', 'kept')
+      assert.isUndefined(yield* moved({ _tag: 'Abort' }))
+      assert.isNull((yield* read).stopped)
     }))
 
   test('keeps lines that start with # in the messages of a rebase and a cherry-pick', (repo) =>
