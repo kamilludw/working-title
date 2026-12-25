@@ -273,6 +273,62 @@ describe('updating a branch', () => {
         ['an agent’s\n', 'new\n', 'new\n', 'one\nmine\nthree\n'],
       )
     }))
+
+  /** All four bring the commit `theirs` to `feature`. */
+  const BEGIN = {
+    merge: [['merge', 'theirs']],
+    'cherry-pick': [['cherry-pick', 'theirs']],
+    revert: [['revert', '--no-edit', 'reverse']],
+    rebase: [
+      ['checkout', '-q', 'theirs'],
+      ['rebase', 'feature'],
+    ],
+  }
+  for (const [kind, commands] of Object.entries(BEGIN))
+    test(`puts in a stash what aborting a ${kind} would lose`, ({ commit, git, read, root, run, text, tryTo, write }) =>
+      Effect.gen(function* () {
+        const lines = 'one\n2\n3\n4\n5\n'
+        const before = { 'a.txt': 'a\n', 'b.txt': 'b\n', 'brought.txt': 'x\n', 'edited.txt': lines.replace('one', '1') }
+        commit('Start', { ...before, 'own.txt': 'x\n', 'dropped.txt': 'x\n', 'loose.txt': 'x\n' })
+        git('checkout', '-qb', 'theirs')
+        commit('Theirs', { 'a.txt': 'theirs\n', 'b.txt': 'theirs\n', 'brought.txt': 'y\n', 'edited.txt': lines })
+        git('checkout', '-qb', 'reverse')
+        commit('Reverse', before)
+        git('checkout', '-q', 'feature')
+        commit('Mine', { 'a.txt': 'mine\n', 'b.txt': 'mine\n', 'own.txt': 'mine\n' })
+        const begin = () => {
+          for (const command of commands) tryTo(...command)
+        }
+        begin()
+        assert.deepStrictEqual((yield* read).conflicts, ['a.txt', 'b.txt'])
+        write('a.txt', 'solved\n')
+        yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+        write('own.txt', 'staged\n')
+        write('new.txt', 'new\n')
+        git('add', 'own.txt', 'new.txt')
+        git('rm', '-q', 'dropped.txt')
+        write('own.txt', 'later\n')
+        write('edited.txt', lines.replace('5', 'five'))
+        write('loose.txt', 'loose\n')
+        yield* run({ _tag: 'Abort' })
+        assert.strictEqual((yield* read).stopped, null)
+        assert.strictEqual(git('stash', 'list'), `stash@{0}: Before aborting the ${kind}`)
+        // Git itself only leaves alone what was never staged, and not in a rebase.
+        const isRebase = kind === 'rebase'
+        assert.deepStrictEqual(git('diff', '--name-only', '--no-renames', 'stash^', 'stash').split('\n'), [
+          ...['dropped.txt', 'edited.txt', ...(isRebase ? ['loose.txt'] : []), 'new.txt', 'own.txt'],
+        ])
+        assert.strictEqual(git('show', 'stash:own.txt', 'stash^2:own.txt', 'stash:new.txt'), 'later\nstaged\nnew')
+        assert.include(git('show', 'stash:edited.txt'), 'five')
+        assert.strictEqual(git('status', '--porcelain'), isRebase ? '' : 'M loose.txt')
+        assert.isFalse(existsSync(join(root, 'new.txt')))
+        assert.strictEqual(text('loose.txt'), isRebase ? 'x\n' : 'loose\n')
+
+        begin()
+        assert.notStrictEqual((yield* read).stopped, null)
+        yield* run({ _tag: 'Abort' })
+        assert.strictEqual(git('stash', 'list').split('\n').length, 1)
+      }))
 })
 
 describe('what stopped halfway', () => {

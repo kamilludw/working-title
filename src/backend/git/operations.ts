@@ -102,30 +102,57 @@ export const goOn = Effect.fnUntraced(function* (root: string) {
   )
 })
 
-/** Aborting a rebase also resets files it has nothing to do with. What was changed in those goes to the stashes. */
-const stashOthers = Effect.fnUntraced(function* (root: string, conflicted: ReadonlyArray<string>) {
-  const names = ['--name-only', '--no-renames', '-z']
-  const changed = yield* git(['diff', ...names, '--ignore-submodules=all', 'HEAD', '--'], { cwd: root })
-  const picked = yield* tryGit(['diff-tree', '-r', '--root', '--no-commit-id', ...names, 'REBASE_HEAD', '--'], {
-    cwd: root,
-  })
-  const own = new Set([...conflicted, ...picked.stdout.split('\0')])
-  const others = changed.split('\0').filter((path) => path !== '' && !own.has(path))
+/** For `git merge-tree`: what repeats by itself what git did before it stopped. */
+const BROUGHT = {
+  merge: ['HEAD', 'MERGE_HEAD'],
+  rebase: ['--merge-base=REBASE_HEAD^', 'HEAD', 'REBASE_HEAD'],
+  cherryPick: ['--merge-base=CHERRY_PICK_HEAD^', 'HEAD', 'CHERRY_PICK_HEAD'],
+  revert: ['--merge-base=REVERT_HEAD', 'HEAD', 'REVERT_HEAD^'],
+} as const
+
+/** Aborting also resets files it has nothing to do with. What somebody changed in those goes to the stashes. */
+const stashOthers = Effect.fnUntraced(function* (
+  root: string,
+  kind: keyof typeof COMMANDS,
+  conflicted: ReadonlyArray<string>,
+) {
+  const names = ['--name-only', '--no-renames', '-z', '--ignore-submodules=all']
+  const differing = (...from: ReadonlyArray<string>) =>
+    Effect.map(git(['diff', ...names, ...from, '--'], { cwd: root }), (said) => said.split('\0').filter(Boolean))
+  const options = ['--write-tree', '--no-messages', '--name-only', '-z']
+  const brought = yield* tryGit(['merge-tree', ...options, ...BROUGHT[kind]], { cwd: root })
+  // Without an answer, too much goes to the stashes, which loses nothing.
+  const [tree = '', ...stoppedAt] = brought.code > 1 ? ['HEAD'] : brought.stdout.split('\0').filter(Boolean)
+  const staged = yield* differing('--cached', 'HEAD')
+  // Except in a rebase, git leaves alone what isn't staged.
+  const lost = new Set(kind === 'rebase' ? [...staged, ...(yield* differing('HEAD'))] : staged)
+  const edited = new Set([...(yield* differing('--cached', tree)), ...(yield* differing(tree))])
+  const solved = new Set([...conflicted, ...stoppedAt])
+  const others = [...lost].filter((path) => edited.has(path) && !solved.has(path))
   if (others.length === 0) return
+  const rest = [...new Set([...solved, ...staged])].filter((path) => !others.includes(path))
   // `git stash` refuses while there are conflicts.
   const env = { ...(yield* ownIndex(root)), GIT_LITERAL_PATHSPECS: '1' }
   const run = (args: ReadonlyArray<string>, input = '') =>
     Effect.map(git([...QUIET, ...args], { cwd: root, env, input }), (said) => said.trim())
-  yield* run(['read-tree', 'HEAD'])
-  yield* run(['add', '-A', '--force', '--sparse', '--pathspec-from-file=-', '--pathspec-file-nul'], others.join('\0'))
-  const message = 'Before aborting the rebase'
-  const commit = ['commit-tree', yield* run(['write-tree']), '-m', message, '-p', 'HEAD']
+  const nul = (paths: ReadonlyArray<string>) => paths.map((path) => `${path}\0`).join('')
+  // Without a path it would reset all.
+  if (rest.length > 0) yield* run(['reset', '-q', '--pathspec-from-file=-', '--pathspec-file-nul'], nul(rest))
+  const message = `Before aborting the ${COMMANDS[kind]}`
+  const commit = Effect.fnUntraced(function* (...more: ReadonlyArray<string>) {
+    return yield* run(['commit-tree', yield* run(['write-tree']), '-m', message, '-p', 'HEAD', ...more])
+  })
   // A stash has what was staged as its second parent.
-  yield* run(['stash', 'store', `--message=${message}`, yield* run([...commit, '-p', yield* run(commit)])])
+  const index = yield* commit()
+  const take = ['update-index', '--add', '--remove', '-z', '--stdin']
+  yield* run(take, nul(others))
+  yield* run(['stash', 'store', `--message=${message}`, yield* commit('-p', index)])
+  // Git won't abort when a file is not as it is staged.
+  if (kind !== 'rebase') yield* git([...QUIET, ...take], { cwd: root, input: nul(others) })
 }, Effect.scoped)
 
 export const abort = Effect.fnUntraced(function* (root: string) {
   const { conflicted, kind } = yield* stoppedAt(root)
-  if (kind === 'rebase') yield* stashOthers(root, conflicted)
+  yield* stashOthers(root, kind, conflicted)
   return loudGit([COMMANDS[kind], '--abort'], { cwd: root })
 })

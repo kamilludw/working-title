@@ -517,7 +517,8 @@ ipcMain.handle('confirm-abort', async (event, operation: string) => {
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
     message: `Abort the ${operation}?`,
-    detail: `Everything goes back to how it was before. What was solved so far can’t be brought back.${operation === 'rebase' ? ' Changes to other files go to the stashes.' : ''}`,
+    detail:
+      'Everything goes back to how it was before. What was solved so far can’t be brought back. Changes to other files that would be lost go to the stashes.',
     buttons: ['Abort', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
