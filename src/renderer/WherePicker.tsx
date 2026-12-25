@@ -270,10 +270,9 @@ export const WherePicker = ({
   const newChat = () => {
     close()
     void call((client) =>
-      (worktree
-        ? client('CreateThreadIn', { projectId: project.id, path: worktree.path })
-        : client('CreateThread', { projectId: project.id })
-      ).pipe(Effect.tap((created) => Effect.sync(() => setOpened(created.id)))),
+      client('CreateThread', { projectId: project.id, path: worktree?.path ?? null }).pipe(
+        Effect.tap((created) => Effect.sync(() => setOpened(created.id))),
+      ),
     )
   }
   const inside: ReactNode = free ? (

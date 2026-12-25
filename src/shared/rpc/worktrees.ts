@@ -135,8 +135,16 @@ export const WorktreesRpc = RpcGroup.make(
     }),
     error: Schema.Union([Rejected, GitHubError]),
   }),
-  Rpc.make('CreateThreadIn', {
-    payload: { ...ofWorktree, aside: Schema.optional(Schema.Boolean) },
+  /**
+   * In a worktree, or in the project's folder without a `path`. `aside`: to ask another agent something, which says
+   * nothing about what the user works with.
+   */
+  Rpc.make('CreateThread', {
+    payload: {
+      projectId: ProjectId,
+      path: Schema.optional(Schema.NullOr(Schema.String)),
+      aside: Schema.optional(Schema.Boolean),
+    },
     success: Thread,
     error: Rejected,
   }),

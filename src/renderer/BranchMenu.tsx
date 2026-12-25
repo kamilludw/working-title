@@ -172,7 +172,7 @@ const useOpenChatIn = ({ projectId }: Place) => {
     )
     if (chat) return setOpened(chat.id)
     void call((client) =>
-      (isProject ? client('CreateThread', { projectId }) : client('CreateThreadIn', { projectId, path })).pipe(
+      client('CreateThread', { projectId, path: isProject ? null : path }).pipe(
         Effect.tap(({ id }) => Effect.sync(() => setOpened(id))),
       ),
     )

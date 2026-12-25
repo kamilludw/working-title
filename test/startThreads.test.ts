@@ -175,8 +175,10 @@ describe('worktrees', () => {
       git(shop, 'worktree', 'add', '-qb', 'child', path)
       git(shop, 'config', 'branch.child.gh-merge-base', 'parent')
       const worktree = { path, base: 'origin/parent' }
-      const { id } = yield* worktrees.CreateThreadIn({ projectId, path })
+      const { id } = yield* worktrees.CreateThread({ projectId, path })
       assert.deepStrictEqual((yield* threads.findThread(id)).worktree, worktree)
+      for (const none of [{}, { path: null }])
+        assert.isNull((yield* worktrees.CreateThread({ projectId, ...none })).worktree)
       const moved = yield* threads.createThread(projectId)
       yield* worktrees.MoveThread({ threadId: moved.id, path })
       assert.deepStrictEqual((yield* until(moved.id, (thread) => thread.worktree !== null)).worktree, worktree)

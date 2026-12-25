@@ -148,10 +148,9 @@ export const WorktreeList = ({
     )
   const newChat = (path: string) =>
     call((client) =>
-      (path === project.path
-        ? client('CreateThread', { projectId })
-        : client('CreateThreadIn', { projectId, path })
-      ).pipe(Effect.tap((created) => Effect.sync(() => setOpened(created.id)))),
+      client('CreateThread', { projectId, path: path === project.path ? null : path }).pipe(
+        Effect.tap((created) => Effect.sync(() => setOpened(created.id))),
+      ),
     )
   const tick = (path: string, on: boolean) => {
     const next = new Set(ticked)

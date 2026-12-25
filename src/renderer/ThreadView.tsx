@@ -338,10 +338,7 @@ export const ThreadView = ({
   }
   const buildElsewhere = (proposal: string) =>
     call((client) =>
-      (thread.worktree
-        ? client('CreateThreadIn', { projectId: thread.projectId, path: thread.worktree.path })
-        : client('CreateThread', { projectId: thread.projectId })
-      ).pipe(
+      client('CreateThread', { projectId: thread.projectId, path: thread.worktree?.path ?? null }).pipe(
         Effect.tap(({ id }) =>
           Effect.sync(() => {
             setDraft({ id, message: { text: `Carry out this plan:\n\n${proposal}`, images: [] } })
