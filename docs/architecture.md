@@ -65,7 +65,7 @@ flowchart LR
 - Merged = in the default branch's history, or merging would change nothing (`git merge-tree`), or a merged pull request has the commit (`gh`). A branch without commits of its own is new, not merged.
 - Checkpoint per message (`src/backend/git/checkpoints.ts`): a copy of the index as `GIT_INDEX_FILE` → `write-tree` → `commit-tree` → `refs/hearthside/<thread>/<message>`. The user's index, branch and hooks are never touched. New files over 10 MB, those that can't be read and repos inside are left out. A restore never writes over a file that the snapshot before it left out. The commit's message has what was left out and the folder it is of: worktrees share their refs.
 - Undo puts the files back, after showing what it would change, and is itself undoable. The conversation stays, and the agent is told with the next message.
-- A message is `running` until the agent has it. One that it never got is told with the next, like an undo.
+- A message is `running` until the agent has begun a turn with it (ADR 228). One that it never got is told with the next, like an undo.
 - Git runs in the top folder of a project, worktree or repo. A call in any other folder takes `-c safe.bareRepository=explicit`: a commit can bring a folder that looks like a repository, whose config runs programs.
 - Diffs come from git and are shown with CodeMirror (ADR 32).
 

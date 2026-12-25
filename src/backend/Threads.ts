@@ -268,8 +268,6 @@ interface Live {
   held: boolean
   /** When the agent began the turn by itself, in milliseconds. Null for one that a message began. */
   wokenAt: number | null
-  /** The agent has begun the turn for the newest message, so that is in its conversation. */
-  begun: boolean
   /** How many of the first queued messages can't wait for the end of the turn. */
   steering: number
   /** Those of them that the turn may get as it goes. It is stopped for the others. */
@@ -783,7 +781,6 @@ export class Threads extends Context.Service<
           stopped: false,
           held: false,
           wokenAt: null,
-          begun: false,
           steering: 0,
           handed: new Set(),
           startedAt: 0,
@@ -972,7 +969,9 @@ export class Threads extends Context.Service<
           if (item.status === 'running')
             yield* putItem(
               thread,
-              item.content._tag === 'Command' && (goesOn || left.includes(item.id))
+              (item.content._tag === 'Command' && (goesOn || left.includes(item.id))) ||
+                // Not every turn says that it begins: Codex's `/compact` doesn't.
+                (isOnItsWay(item) && goesOn)
                 ? { ...item, status: 'completed' }
                 : interruptIfRunning(failure === null ? item : failIfUnsent(item)),
             )
@@ -1129,7 +1128,8 @@ export class Threads extends Context.Service<
             thread.turn ??= { at: 'sent' }
             // The agent's own, just before it gets the message.
             if (thread.turn.at !== 'sent') return
-            thread.begun = true
+            for (const item of thread.transcript.items.filter(isOnItsWay))
+              yield* putItem(thread, { ...item, status: 'completed' })
             // Something the agent left running can wake it.
             if (thread.workingSince === null) {
               const message = thread.transcript.items.findLast(Transcript.beginsTurn)
@@ -1314,17 +1314,12 @@ export class Threads extends Context.Service<
             thread.session = null
             // A message that is still on its way goes to a new one too.
             if (thread.turn?.at === 'starting' || !isActive(stateOf(thread.row.id))) return Effect.void
-            const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
-            // Taken but never begun, so the next agent has to be told.
-            const lost = message && !thread.begun ? putItem(thread, { ...message, status: 'failed' }) : Effect.void
-            return Effect.andThen(
-              Effect.ignoreCause(lost, { log: 'Error' }),
-              // Without a beginning the message can be sent again, which is better.
-              endTurn(thread, {
-                reason: error.message,
-                ...(error.isSignedOut && thread.begun && { obstacle: { _tag: 'SignedOut' } }),
-              }),
-            )
+            // Without a beginning the message can be sent again, which is better.
+            const isUnsent = thread.transcript.items.some(isOnItsWay)
+            return endTurn(thread, {
+              reason: error.message,
+              ...(error.isSignedOut && !isUnsent && { obstacle: { _tag: 'SignedOut' } }),
+            })
           }),
           Effect.catchCauseIf(Cause.hasDies, (cause) =>
             isCurrent() && isActive(stateOf(thread.row.id))
@@ -1514,7 +1509,6 @@ export class Threads extends Context.Service<
           )
           turn.at = 'sent'
           yield* session.sendTurn(text, settings, told, files, thread.row.planning, message?.id)
-          if (message) yield* putItem(thread, { ...message, status: 'completed' })
           // The agent may have started over meanwhile, and forgotten what came before this.
           if (thread.row.sharedSeen === seenBefore) yield* saveRow(thread, { sharedSeen: seen })
           if (thread.turn !== turn) return
@@ -1581,7 +1575,7 @@ export class Threads extends Context.Service<
         const turn: Turn = { at: 'starting' }
         thread.turn = turn
         thread.held = !isAttended && thread.row.queue.length > 0
-        thread.stopRequested = thread.stopped = thread.begun = false
+        thread.stopRequested = thread.stopped = false
         thread.wokenAt = null
         if (isAttended) yield* setHalted(thread.row.id, false)
         thread.steering = 0
@@ -1600,7 +1594,7 @@ export class Threads extends Context.Service<
           ...(by && by !== 'later' && { by }),
           ...(upTo !== undefined && { upTo }),
         } as const
-        // Until the agent has it. One that never gets it is told with the next.
+        // Until the agent has begun with it. One that never gets it is told with the next.
         yield* putItem(thread, { id, status: 'running', content })
         // The thread goes on now, so nothing has to do that later.
         const untimed = thread.row.queue.filter(({ at }) => at === undefined)
@@ -2504,12 +2498,10 @@ export class Threads extends Context.Service<
   ).pipe(Layer.provideMerge(Ports.layer))
 }
 
-/**
- * The agent has a message once that is completed. Not for one that can't be saved: that is still in the queue or the
- * message box.
- */
-const failIfUnsent = (item: Item): Item =>
-  item.status === 'running' && item.content._tag === 'UserMessage' ? { ...item, status: 'failed' } : item
+/** The agent has a message once that is completed: a turn began with it, so it is in the agent's conversation. */
+const isOnItsWay = ({ content, status }: Item) => status === 'running' && content._tag === 'UserMessage'
+/** Not for one that can't be saved: that is still in the queue or the message box. */
+const failIfUnsent = (item: Item): Item => (isOnItsWay(item) ? { ...item, status: 'failed' } : item)
 
 /** In a fork: what stopped the first chat doesn't stop this one. Not failed either, or it would turn red. */
 const asHistory = (item: Item): Item => {

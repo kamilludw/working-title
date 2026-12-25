@@ -966,6 +966,7 @@ describe('Threads', () => {
       const id = yield* newThread(first.threads, dir)
       yield* first.threads.sendTurn(id, 'a title\nand more')
       yield* stateIs(first.threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
       yield* emit({ _tag: 'ItemUpdated', item: reply('running', '') })
       yield* emit({ _tag: 'ItemDelta', itemId: ItemId.make('r'), text: 'half a sen' })
       yield* snapshotIs(first.threads, id, ({ items }) => JSON.stringify(items).includes('half a sen'))
@@ -976,7 +977,7 @@ describe('Threads', () => {
       const [workspace] = yield* threads.workspace.pipe(Stream.take(1), Stream.runCollect)
       assert.deepStrictEqual(
         workspace?.threads.map(({ title, state }) => [title, state._tag]),
-        [['a title', 'Idle']],
+        [['a title', 'Failed']],
       )
       const [last, notice] = (yield* snapshot(threads, id)).items.slice(-2)
       assert.include(JSON.stringify(notice?.content), 'was quit while the agent was working')
@@ -2292,6 +2293,8 @@ describe('Threads', () => {
       yield* threads.sendTurn(id, 'a')
       disk.fail('items')
       yield* Deferred.succeed(ready, undefined)
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
       yield* stateIs(threads, id, 'Failed')
       disk.mend()
 
@@ -2390,6 +2393,8 @@ describe('Threads', () => {
       yield* Effect.flip(threads.sendAgain(id))
       yield* stateIs(threads, id, 'Running')
       assert.strictEqual(calls.at(-1), `turn ${text}`)
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* snapshotIs(threads, id, ({ items }) => items.at(-1)?.status === 'completed')
       const sent = (yield* snapshot(threads, id)).items.flatMap(({ content, status }) =>
         content._tag === 'UserMessage' && content.by ? [[content.by, content.text, status]] : [],
       )
@@ -2397,7 +2402,6 @@ describe('Threads', () => {
         ['followUp', text, 'failed'],
         ['followUp', text, 'completed'],
       ])
-      yield* emit({ _tag: 'TurnStarted' })
       yield* emit({ _tag: 'TurnEnded', failure: null })
       // The user is there, so what they queued follows.
       yield* Effect.suspend(() => (calls.at(-1) === 'turn queued' ? Effect.void : Effect.fail('not yet'))).pipe(
@@ -2455,6 +2459,58 @@ describe('Threads', () => {
       yield* first.quit
       const { threads } = yield* launch
       assert.deepStrictEqual(unsentIn((yield* snapshot(threads, id)).items), { text: 'a', images: [] })
+    }),
+  )
+
+  for (const how of ['quit', 'crash', 'archive'] as const)
+    it.live(`leaves a message to send again that the agent took but had not begun: ${how}`, () =>
+      Effect.gen(function* () {
+        const { calls, dir, emit, launch, ready } = yield* setup
+        yield* Deferred.succeed(ready, undefined)
+        const first = yield* launch
+        const id = yield* newThread(first.threads, dir)
+        const cutOff = Effect.fnUntraced(function* (app: Effect.Success<typeof launch>) {
+          if (how === 'archive') {
+            yield* app.threads.archive(id, true)
+            yield* app.threads.archive(id, false)
+            return app
+          }
+          // After a crash the first app is still there, as one can't be had in one process.
+          if (how === 'quit') yield* app.quit
+          return yield* launch
+        })
+        yield* first.threads.sendTurn(id, 'a')
+        yield* stateIs(first.threads, id, 'Running')
+        const second = yield* cutOff(first)
+        assert.deepStrictEqual(unsentIn((yield* snapshot(second.threads, id)).items), { text: 'a', images: [] })
+
+        yield* second.threads.sendTurn(id, 'b')
+        yield* stateIs(second.threads, id, 'Running')
+        assert.match(calls.at(-1) ?? '', /<not_received>.*User: a\n<\/not_received> b$/s)
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'ItemUpdated', item: reply('completed', 'Looking.') })
+        yield* snapshotIs(second.threads, id, ({ items }) => items.at(-1)?.content._tag === 'AgentMessage')
+        const third = yield* cutOff(second)
+        // It may have done something for this one.
+        assert.isNull(unsentIn((yield* snapshot(third.threads, id)).items))
+        yield* third.quit
+      }),
+    )
+
+  it.live('takes a message for received when its turn ends well without a beginning, as after /compact', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, '/compact')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(threads, id, 'Idle')
+      assert.deepStrictEqual(
+        (yield* snapshot(threads, id)).items.map(({ status }) => status),
+        ['completed'],
+      )
     }),
   )
 
@@ -3575,7 +3631,7 @@ describe('Accounts', () => {
       yield* next.threads.configureThread(id, work, UNSET)
       yield* next.threads.sendTurn(id, GO_ON.text)
       // It may be somebody else's login, so the refused message goes along.
-      yield* snapshotIs(next.threads, id, ({ items }) => items.at(-1)?.status === 'completed')
+      yield* stateIs(next.threads, id, 'Running')
       assert.match(calls.findLast((call) => call.startsWith('turn')) ?? '', /never reached you:\n\nUser: a\n.*Go on/s)
     }),
   )
@@ -4107,6 +4163,7 @@ describe('Messages', () => {
       const id = yield* newThread(first.threads, dir)
       yield* first.threads.sendTurn(id, 'a')
       yield* stateIs(first.threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
       for (const text of ['b', 'c', 'd']) yield* first.threads.queueMessage(id, say(text), 'afterTurn')
       yield* first.threads.interrupt(id)
       yield* emit(ended)
@@ -4515,6 +4572,7 @@ describe('Messages', () => {
       const id = yield* newThread(threads, dir)
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
       yield* threads.interrupt(id)
       yield* emit(ended)
       yield* stateIs(threads, id, 'Idle')
