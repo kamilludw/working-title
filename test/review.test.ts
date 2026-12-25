@@ -140,6 +140,9 @@ describe('what a reviewer is told that the user asked for', () => {
     ]
     expect(askedFor(items)).toBe('Add a discount\n\nWhich rate? → 10%\n\nNot for orders below 20')
     expect(askedFor([])).toBe('')
+    expect(askedFor([user('Add tests'), user('/compact'), user('/clear'), user('And docs')])).toBe(
+      'Add tests\n\nAnd docs',
+    )
   })
   it('has a message that only reached the agent with the next one, but none that it never got', () => {
     const unsent = (text: string, status: ItemStatus) => item({ _tag: 'UserMessage', text }, status)

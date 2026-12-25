@@ -41,13 +41,16 @@ export const askToReview = (pullRequest: {
 const MOST_ASKED = { all: 6_000, each: 2_000 }
 const LEFT_OUT = '[…]'
 
+/** These are about the conversation, not the work. */
+const TO_THE_AGENT = new Set(['/clear', '/compact'])
+
 /** The user's own words in a chat, without the agent's: its reviewer is not to take over what it assumed. */
 export const askedFor = (items: ReadonlyArray<Item>) => {
   const [first = '', ...later] = items
     .flatMap(({ content }, at) => {
       if (content._tag === 'Answers')
         return content.answers.flatMap(({ answer, question }) => (answer ? [`${oneLine(question)} → ${answer}`] : []))
-      if (content._tag !== 'UserMessage' || !isOwnWords(content)) return []
+      if (content._tag !== 'UserMessage' || !isOwnWords(content) || TO_THE_AGENT.has(content.text.trim())) return []
       // One that didn't arrive is told with the next that does, unless that repeats it.
       const arrived = items.slice(at).find((item) => item.content._tag === 'UserMessage' && item.status === 'completed')
       if (arrived?.content._tag !== 'UserMessage') return []
