@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
+import { afterEach, assert, beforeEach, describe, it, vi } from '@effect/vitest'
 import { Effect, Fiber, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Exec } from '../src/backend/Exec.ts'
@@ -24,7 +24,7 @@ import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { bestOf } from '../src/backend/language/completions.ts'
 import { connect } from '../src/backend/language/connection.ts'
 import { applyEdits, languageHandlers } from '../src/backend/language/handlers.ts'
-import { findServers, toolFolders } from '../src/backend/language/known.ts'
+import { findServers, installedServers, toolFolders } from '../src/backend/language/known.ts'
 import * as protocol from '../src/backend/language/protocol.ts'
 import { isExportedAs, isLocal, nameAt, spread } from '../src/backend/language/uses.ts'
 import { globToRegExp } from '../src/backend/language/watched.ts'
@@ -293,6 +293,16 @@ describe('finding servers', () => {
       ])
       assert.deepStrictEqual(yield* names('api/a.ts', path), [])
     }),
+  )
+  it.effect('in Health only on the PATH, not in a virtual environment at home', () =>
+    Effect.gen(function* () {
+      vi.stubEnv('HOME', home)
+      script(join(home, '.venv/bin/ruff'), '')
+      const python = Effect.map(installedServers(), (all) => all.find(({ name }) => name === 'Python')?.server)
+      assert.isNull(yield* python.pipe(Effect.provide(services())))
+      const path = [join(home, '.venv/bin'), '/usr/bin', '/bin'].join(delimiter)
+      assert.strictEqual(yield* python.pipe(Effect.provide(services(path))), 'Ruff')
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs()))),
   )
 })
 
