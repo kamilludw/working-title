@@ -101,7 +101,7 @@ export const listBranches = Effect.fnUntraced(function* (root: string) {
       isRemote,
       commit: Commit.make(commit),
       at: Math.max(Number(committed) * 1000, isRemote ? 0 : (switches.get(name) ?? 0)),
-      worktree: path === '' ? null : { path, gone: !existsSync(path) },
+      worktree: path === '' || path === root ? null : { path, gone: !existsSync(path) },
       isDefault: short === main,
     })
   }

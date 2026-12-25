@@ -112,7 +112,8 @@ describe('branches', () => {
         ['main', 'both', 'mine', 'elsewhere', 'lost', 'origin/theirs there'],
       )
       const find = (name: string) => listed.find((it) => it.name === name)
-      assert.deepStrictEqual(find('main')?.worktree, { path: root, gone: false })
+      // Or going back to it, right after leaving it, would open this folder instead.
+      assert.isNull(find('main')?.worktree)
       assert.isTrue(find('main')?.isDefault)
       assert.strictEqual(find('main')?.commit, tip())
       assert.deepStrictEqual(find('elsewhere')?.worktree, { path: join(folder, 'shop-2'), gone: false })

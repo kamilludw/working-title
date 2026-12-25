@@ -11,7 +11,7 @@ export const Branch = Schema.Struct({
   commit: Commit,
   /** When it was last committed to or switched to here, in milliseconds. */
   at: Schema.Number,
-  /** The folder that has it checked out, if any. `gone` when that no longer exists. */
+  /** Which other folder has it checked out, if any. `gone` when that no longer exists. */
   worktree: Schema.NullOr(Schema.Struct({ path: Schema.String, gone: Schema.Boolean })),
   /** The one that work ends up in. */
   isDefault: Schema.Boolean,

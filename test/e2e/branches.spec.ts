@@ -87,7 +87,7 @@ test('switch, make, rename and delete branches', async ({ hearthside }) => {
 test('not without asking while an agent works there', async ({ hearthside }) => {
   hearthside.git('branch', 'basket')
   await hearthside.panel('Changes')
-  await hearthside.send('/wait')
+  await hearthside.send('wait for it')
   await expect(hearthside.page.getByRole('button', { name: 'Stop' }).first()).toBeVisible()
   await hearthside.answer(1)
   const name = changes(hearthside).getByRole('button', { name: 'Branch: ' })
@@ -268,7 +268,7 @@ test('changes are not stashed under an agent without asking', async ({ hearthsid
     .click()
   const stash = panel.getByRole('button', { name: 'Stash and switch' })
   await expect(stash).toBeEnabled()
-  await hearthside.send('/wait')
+  await hearthside.send('wait for it')
   await expect(hearthside.page.getByRole('button', { name: 'Stop' }).first()).toBeVisible()
   const asked = () =>
     hearthside.app.evaluate(({ dialog }) => {
