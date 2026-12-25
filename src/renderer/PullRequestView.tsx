@@ -326,19 +326,23 @@ const ReviewBox = (props: {
   const hasNoText = draft.body.trim() === ''
   const isEmpty = hasNoText && chosen.length === 0
   const isOld = draft.headSha !== headSha
+  const finish = () => {
+    setDraft(null)
+    setWithComments(false)
+  }
   const send = async (verdict: Extract<PullRequestAction, { _tag: 'Review' }>['verdict']) => {
     setSending(true)
     const done = await act({ _tag: 'Review', verdict, ...draft, comments: chosen.map(toLineComment) })
     setSending(false)
     if (!done) return
-    setDraft(null)
+    finish()
     // Not one that was changed meanwhile: that isn't what was sent.
     setAll((now) => now.filter(({ id, text }) => !chosen.some((it) => it.id === id && it.text === text)))
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.key !== 'Escape' || !hasNoText) return
     event.preventDefault()
-    setDraft(null)
+    finish()
   }
   const button = (name: string, disabled: boolean, onClick: () => void) => (
     <button type="button" className={BUTTON} disabled={busy || disabled} onClick={onClick}>
@@ -389,7 +393,7 @@ const ReviewBox = (props: {
           </>
         )}
         {button('Comment', isOld || isEmpty, () => send('comment'))}
-        {button('Cancel', false, () => setDraft(null))}
+        {button('Cancel', false, finish)}
       </div>
       {/* Below them, so that a second click on it can't send anything. */}
       {isOld && (

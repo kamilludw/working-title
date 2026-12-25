@@ -312,6 +312,11 @@ test('comments on lines go with a review, once you say so', async ({ gitHub, hea
   await expect(request).toBeDisabled()
   await panel.getByLabel('With your comment on lines').check()
   await expect(list).toContainText('basket.ts:1Nothing in it?\nReally?')
+  // Said for that review only.
+  await panel.getByRole('button', { name: 'Cancel' }).click()
+  await panel.getByRole('button', { name: 'Review…' }).click()
+  await expect(panel.getByLabel('With your comment on lines')).not.toBeChecked()
+  await panel.getByLabel('With your comment on lines').check()
 
   // The branch there has another file than this one.
   hearthside.write('basket.ts', 'export {}\nmore\n')
