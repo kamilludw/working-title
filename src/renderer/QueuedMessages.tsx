@@ -1,6 +1,7 @@
 import type { QueuedId, QueuedMessage } from '../shared/domain.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { once } from './once.ts'
 
 /** What goes to the agent next. Waits for the user when the agent isn't working. */
 export const QueuedMessages = (props: {
@@ -41,7 +42,7 @@ export const QueuedMessages = (props: {
           </span>
         )}
         {props.waiting && at === 0 && (
-          <button type="button" className="rounded px-2 py-1 text-accent hover:bg-panel" onClick={props.onSend}>
+          <button type="button" className="rounded px-2 py-1 text-accent hover:bg-panel" onClick={once(props.onSend)}>
             Send<span className="sr-only"> queued</span>
           </button>
         )}
@@ -54,8 +55,8 @@ export const QueuedMessages = (props: {
           </span>
         ) : (
           <>
-            <IconButton icon="pencil" label="Edit queued" onClick={() => props.onEdit(message)} />
-            <IconButton icon="trash" label="Delete queued" onClick={() => props.onDelete(message)} />
+            <IconButton icon="pencil" label="Edit queued" onClick={once(() => props.onEdit(message))} />
+            <IconButton icon="trash" label="Delete queued" onClick={once(() => props.onDelete(message))} />
           </>
         )}
       </li>

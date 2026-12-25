@@ -158,6 +158,15 @@ test('a double click on Send or Queue does not stop the agent', async ({ hearths
   await expect(stop).toBeHidden()
 })
 
+test('a double click on the bin of a queued message deletes that one only', async ({ hearthside }) => {
+  await hearthside.send('wait for it')
+  for (const text of ['one', 'two', 'three']) await hearthside.send(text)
+  await expect(queue(hearthside)).toHaveCount(3)
+  await doubleClick(queue(hearthside).nth(2).getByRole('button', { name: 'Delete' }))
+  await hearthside.page.waitForTimeout(500)
+  await expect(queue(hearthside)).toHaveText(['one', 'two'])
+})
+
 test('decline and say why, with what is in the message box', async ({ hearthside }) => {
   const why = button(hearthside, 'Decline and say why')
   const message = box(hearthside)
