@@ -221,6 +221,9 @@ test('a step that you open at the end of a chat stays under the pointer', async 
 
   // What comes meanwhile doesn't move it either.
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await latest.click()
+  await opens('2 of 3:')
+  await latest.click()
   await hearthside.send('hold')
   await expect(log.getByText('Working…')).toBeInViewport()
   await opens('make lint')

@@ -1,5 +1,7 @@
+import { useContext } from 'react'
 import type { PlanStep } from '../shared/domain.ts'
 import { Icon, type IconName } from './Icon.tsx'
+import { StayContext } from './stay.ts'
 
 const LOOKS: Readonly<Record<PlanStep['status'], { readonly icon: IconName; readonly text: string }>> = {
   completed: { icon: 'check', text: 'text-muted' },
@@ -9,11 +11,17 @@ const LOOKS: Readonly<Record<PlanStep['status'], { readonly icon: IconName; read
 
 /** One line that says where the agent is, and opens to the whole list. */
 export const PlanView = ({ steps }: { readonly steps: ReadonlyArray<PlanStep> }) => {
+  const stay = useContext(StayContext)
   const done = steps.filter(({ status }) => status === 'completed').length
   const now = steps.find(({ status }) => status === 'running') ?? steps.find(({ status }) => status === 'pending')
   return (
     <details aria-label="Plan" className="rounded-lg border border-line text-xs">
-      <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a summary is a button, also for the keyboard. */}
+      <summary
+        className="flex cursor-pointer items-center gap-2 px-3 py-1.5"
+        // It opens just after this.
+        onClick={({ currentTarget }) => stay(!currentTarget.closest('details')?.open)}
+      >
         <Icon name={now ? 'chevron' : 'check'} className="text-muted in-open:rotate-90" />
         <span className="shrink-0 text-muted tabular-nums">
           {now ? `${done + 1} of ${steps.length}:` : `${steps.length} of ${steps.length} done`}

@@ -26,6 +26,7 @@ import { Picture } from './Picture.tsx'
 import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
 import { type Row, summaryOf } from './rows.ts'
+import { StayContext } from './stay.ts'
 
 const STATUS: Record<ItemStatus, string | null> = {
   running: 'running',
@@ -58,12 +59,6 @@ const useOpen = (of: ReadonlyArray<ItemId>, isRevealed: boolean) => {
   }
   return [open, toggle] as const
 }
-
-/**
- * Keeps what is in sight where it is when something in it `opens`: at the end, the transcript would go on to the new end.
- * Once that is closed again at the end, it does.
- */
-export const StayContext = createContext((_opens: boolean) => {})
 
 /** One line that opens. What is in it only exists while it is open: a long chat has megabytes of output. */
 const Details = (props: {

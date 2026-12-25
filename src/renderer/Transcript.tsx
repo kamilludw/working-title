@@ -17,8 +17,9 @@ import { useAppCommands } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
 import { finderFor, rangesIn, termFor } from './finding.ts'
 import { Icon } from './Icon.tsx'
-import { RowView, StayContext } from './ItemView.tsx'
+import { RowView } from './ItemView.tsx'
 import { ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
+import { StayContext } from './stay.ts'
 import { type Target, targetAtom } from './ui.ts'
 
 /** The row at the top, and how far below the top edge it starts. */
