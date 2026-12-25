@@ -1,11 +1,11 @@
 /**
  * The words of a search. What stands between quotation marks is one, with its spaces. A mark without its partner is a
- * letter like any other.
+ * letter like any other. Nothing of what is only accents: the index has none.
  */
 export const wordsIn = (query: string): ReadonlyArray<string> =>
-  [...query.normalize('NFC').matchAll(/"([^"]*[^\s"][^"]*)"|“([^”]*[^\s”][^”]*)”|\S+/g)].map(
-    ([all, plain, curly]) => plain ?? curly ?? all,
-  )
+  [...query.normalize('NFC').matchAll(/"([^"]*[^\s"][^"]*)"|“([^”]*[^\s”][^”]*)”|\S+/g)]
+    .map(([all, plain, curly]) => plain ?? curly ?? all)
+    .filter((word) => fold(word).trim() !== '')
 
 /** Whether the index knows it: that is made of runs of three letters. */
 export const isLong = (word: string) => [...word].length >= 3

@@ -932,6 +932,8 @@ describe('search', () => {
   it('takes what is between quotation marks as one word', () => {
     assert.deepStrictEqual(wordsIn(' "pnpm test"  “a b” x'), ['pnpm test', 'a b', 'x'])
     assert.deepStrictEqual(wordsIn('5" usecall “it "" "'), ['5"', 'usecall', '“it', '""', '"'])
+    // An accent of its own is nowhere, as the index has none.
+    assert.deepStrictEqual(wordsIn('foo \u0301 "\u0301 \u0301"'), ['foo'])
   })
 
   it('knows where the words are, whatever accents they have', () => {
