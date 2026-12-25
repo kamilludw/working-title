@@ -306,6 +306,21 @@ const realThreads = (root: string) =>
   )
 
 describe('terminals', () => {
+  live('leave nothing behind when they end', () =>
+    Effect.gen(function* () {
+      const { api, open } = yield* setup()
+      // The Mac has 511 of these for all apps together.
+      const count = () =>
+        execFileSync('lsof', ['-p', `${process.pid}`], { encoding: 'utf8' }).match(/\/dev\/ptmx/g)?.length ?? 0
+      const before = count()
+      for (let i = 0; i < 5; i++) {
+        const terminalId = yield* open()
+        yield* api.CloseTerminal({ terminalId, ask: false })
+      }
+      yield* until(() => count() === before)
+    }),
+  )
+
   live('run the shell in the folder, named after what runs in it, and replay for a new page', () =>
     Effect.gen(function* () {
       const { api, list, open, root, type, watch } = yield* setup()
