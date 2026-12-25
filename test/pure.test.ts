@@ -26,7 +26,7 @@ import {
   UNSET,
 } from '../src/shared/domain.ts'
 import * as Transcript from '../src/shared/transcript.ts'
-import { CLEARED, handOver, imagesToHandOver } from '../src/shared/transcript.ts'
+import { CLEARED, handOver as handOverAll, imagesToHandOver } from '../src/shared/transcript.ts'
 
 describe('a choice that is shown before it is saved', () => {
   const before = { permission: 'ask', planning: false, settings: UNSET } as const
@@ -466,6 +466,7 @@ describe('handing a thread over', () => {
     contents.map((content, i): Item => ({ id: ItemId.make(`${i}`), status: 'completed', content }))
   const user = (text: string): ItemContent => ({ _tag: 'UserMessage', text })
   const agent = (text: string): ItemContent => ({ _tag: 'AgentMessage', text })
+  const handOver = (...args: Parameters<typeof handOverAll>) => handOverAll(...args)?.text
 
   it('tells what was said and done, without the new message', () => {
     const text = handOver(
@@ -481,11 +482,22 @@ describe('handing a thread over', () => {
     expect(text).toContain('User: fix it\n\nAgent ran: make\n\nAgent changed: a.ts\n\nAgent: done')
     expect(text).not.toMatch(/new message|secret|long output/)
   })
-  it('says nothing when no agent answered, and keeps the end when there is too much', () => {
-    expect(handOver(items(user('a'), user('b')))).toBeNull()
-    const text = handOver(items(user('x'.repeat(100_000)), agent('the end'), user('b')))
-    expect(text?.length).toBeLessThan(61_000)
-    expect(text).toContain('the end')
+  it('says nothing when no agent answered', () => {
+    expect(handOver(items(user('a'), user('b')))).toBeUndefined()
+  })
+  it('keeps the first message and the end when there is too much, and tells so', () => {
+    const rounds = Array.from({ length: 40 }, (_, at) => [user(`question ${at}.`), agent('x'.repeat(3_000))]).flat()
+    const long = items(...rounds, user('b'))
+    const text = handOver(long)
+    expect(handOverAll(long)?.isWhole).toBe(false)
+    expect(text?.length).toBeLessThan(60_200)
+    expect(text).toMatch(/For context:\n\nUser: question 0\.\n\n\[…\]\nx+\n\nUser: question 21\./)
+    expect(text).toContain('User: question 39.')
+    expect(handOverAll(items(user('a'), agent('ok'), user('b')))?.isWhole).toBe(true)
+
+    const huge = handOver(items(user(`begin ${'y'.repeat(100_000)}`), agent('the end'), user('b')))
+    expect(huge?.length).toBeLessThan(60_200)
+    expect(huge).toMatch(/User: begin y{9000,}\n\n\[…\]\ny+\n\nAgent: the end/)
   })
   it('hands over work without words, says how it went, and respects /clear', () => {
     const run: ItemContent = { _tag: 'Command', command: 'rm x', output: '' }
@@ -495,7 +507,7 @@ describe('handing a thread over', () => {
       'User: task\n\nAgent ran (declined): rm x',
     )
     const notice: ItemContent = { _tag: 'Notice', text: CLEARED }
-    expect(handOver(items(user('old'), agent('old'), notice, user('b')))).toBeNull()
+    expect(handOver(items(user('old'), agent('old'), notice, user('b')))).toBeUndefined()
     expect(handOver(items(user('old'), agent('old'), notice, user('a'), agent('new'), user('b')))).not.toContain('old')
   })
   it('names an image that was sent again only once, among the newest', () => {
@@ -509,13 +521,22 @@ describe('handing a thread over', () => {
   })
   it('only takes images along whose message is not cut off', () => {
     const image = ImageId.make(`${'a'.repeat(36)}.png`)
-    const isTold = [100, 59_700, 59_900, 59_960, 60_000, 70_000].map((length) => {
-      const chat = items({ _tag: 'UserMessage', text: 'look', images: [image] }, agent('x'.repeat(length)), user('b'))
+    const look = (text: string): ItemContent => ({ _tag: 'UserMessage', text, images: [image] })
+    const isTold = (...contents: ReadonlyArray<ItemContent>) => {
+      const chat = items(...contents, user('b'))
       const [shown] = imagesToHandOver(chat)
       if (shown?.isTold) expect(handOver(chat, [image])).toContain('[images: 1, attached as number 1]')
       return shown?.isTold
-    })
-    expect(isTold).toEqual([true, true, false, false, false, false])
+    }
+    const lengths = [100, 59_600, 59_900, 59_960, 60_000, 70_000]
+    expect(lengths.map((length) => isTold(user('first'), look('look'), agent('x'.repeat(length))))).toEqual([
+      ...[true, true],
+      ...[false, false, false, false],
+    ])
+    // The first message always goes along, but for the end of a long one.
+    expect(lengths.map((length) => isTold(look('look'), agent('x'.repeat(length))))).not.toContain(false)
+    expect(isTold(look('y'.repeat(9_990)), agent('x'.repeat(60_000)))).toBe(false)
+    expect(isTold(look('y'.repeat(9_990)), agent('x'.repeat(100)))).toBe(true)
   })
   it('never cuts a character in half', () => {
     const text = handOver(items(user('😀'.repeat(50_000)), agent('.'), user('b')))

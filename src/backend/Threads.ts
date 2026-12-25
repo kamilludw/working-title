@@ -1110,6 +1110,7 @@ export class Threads extends Context.Service<
               _tag: 'Notice',
               text: `${accountLabel(account, yield* accounts.all)} ${Transcript.TAKES_OVER}`,
             })
+            if (!history.isWhole) yield* addItem(thread, { _tag: 'Notice', text: Transcript.LEFT_OUT })
             const left = shown.length - attached.length
             if (left > 0) yield* addItem(thread, { _tag: 'Notice', text: `It doesn’t get ${left} of the images.` })
           }
@@ -1138,7 +1139,9 @@ export class Threads extends Context.Service<
           if (thread.session?.api !== session) return
           if (isCalledOff()) return yield* endTurn(thread, null)
           const missed = history === null && message ? missedBefore(thread.transcript.items, message, !goesOn) : null
-          const before = [history, ...(missed?.texts ?? []), isNew ? null : news].filter((text) => text !== null)
+          const before = [history?.text ?? null, ...(missed?.texts ?? []), isNew ? null : news].filter(
+            (text) => text !== null,
+          )
           const files = [...new Set([...attached, ...(missed?.images ?? []), ...added])].map((image) =>
             images.pathOf(row.id, image),
           )

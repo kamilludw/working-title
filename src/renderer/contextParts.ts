@@ -45,7 +45,7 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
     total += tokens
   }
   for (const { content } of items.slice(start)) count(...(partOf(content) ?? ['', 0]))
-  if (joined > forgotten) count('Conversation before it took over', handOver(items.slice(0, joined))?.length ?? 0)
+  if (joined > forgotten) count('Conversation before it took over', handOver(items.slice(0, joined))?.text.length ?? 0)
   const scale = Math.min(1, used / total)
   return [...counted, ['Instructions, tools and thinking', Math.max(0, used - total)] as const]
     .map(([name, tokens]) => ({ name, tokens: Math.round(tokens * scale), inside: [] }))

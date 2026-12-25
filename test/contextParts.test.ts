@@ -104,7 +104,7 @@ describe('what probably fills the context of Codex', () => {
       { _tag: 'Notice', text: `Codex ${TAKES_OVER}` },
       { _tag: 'AgentMessage', text: text(10) },
     )
-    const told = Math.round((handOver(chat.slice(0, 4))?.length ?? 0) / 4)
+    const told = Math.round((handOver(chat.slice(0, 4))?.text.length ?? 0) / 4)
     expect(told).toBeGreaterThan(300)
     expect(told).toBeLessThan(400)
     expect(estimateParts(chat, 5_000).map(({ name, tokens }) => [name, tokens])).toEqual([

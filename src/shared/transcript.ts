@@ -77,6 +77,10 @@ export const TAKES_OVER = 'takes over. It gets the messages above, but not what 
 export const STARTED = 'Started in the background.'
 /** Most of a conversation that is handed over, in characters: about 15,000 tokens. */
 const MAX_HANDED_OVER = 60_000
+/** Of that for the user's first message, which mostly says what it is all about. */
+const MAX_FIRST = 10_000
+/** After the notice above when that was too much. */
+export const LEFT_OUT = 'It gets your first message and the latest ones, not all in between.'
 /** The lines that number the images. They get longer once it is known which ones go along. */
 const ROOM_FOR_IMAGE_LINES = 200
 /** The notices after which an agent only has a summary of what was before. */
@@ -144,16 +148,26 @@ const textOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>) =>
     .filter(Boolean)
     .join('\n\n')
 
+const firstOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>) =>
+  textOf(items.slice(0, items.findIndex(({ content }) => content._tag === 'UserMessage') + 1), attached)
+
 /**
  * The user's images before the new message, the oldest first, and whether `handOver` still tells which message each
  * belongs to. A message that was sent again has the same ones.
  */
 export const imagesToHandOver = (items: ReadonlyArray<Item>) => {
   const earlier = toHandOver(items.slice(0, -1))
+  const first = firstOf(earlier, []).length
+  const isShort = textOf(earlier, []).length < MAX_HANDED_OVER - ROOM_FOR_IMAGE_LINES
+  const room = MAX_HANDED_OVER - Math.min(first, MAX_FIRST) - ROOM_FOR_IMAGE_LINES
+  const firstAt = earlier.findIndex(({ content }) => content._tag === 'UserMessage')
   const all = earlier.flatMap((item, at) => {
     const images = imagesIn(item)
     const isTold =
-      images.length > 0 && textOf(earlier.slice(at + 1), []).length < MAX_HANDED_OVER - ROOM_FOR_IMAGE_LINES
+      images.length > 0 &&
+      (isShort ||
+        (at === firstAt && first < MAX_FIRST - ROOM_FOR_IMAGE_LINES) ||
+        textOf(earlier.slice(at + 1), []).length < room)
     return images.map((image) => ({ image, isTold }))
   })
   return all.filter(({ image }, at) => all.findLastIndex((other) => other.image === image) === at)
@@ -166,7 +180,12 @@ export const imagesToHandOver = (items: ReadonlyArray<Item>) => {
 export const handOver = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId> = []) => {
   const earlier = toHandOver(items.slice(0, -1))
   if (earlier.length === 0) return null
-  const text = textOf(earlier, attached)
-  const kept = text.length <= MAX_HANDED_OVER ? text : `[…]\n${text.slice(-MAX_HANDED_OVER).toWellFormed()}`
-  return `<earlier_conversation>\nAnother agent worked on this until now. For context:\n\n${kept}\n</earlier_conversation>`
+  const all = textOf(earlier, attached)
+  const isWhole = all.length <= MAX_HANDED_OVER
+  const first = firstOf(earlier, attached).slice(0, MAX_FIRST)
+  const kept = isWhole
+    ? all
+    : `${first.toWellFormed()}\n\n[…]\n${all.slice(first.length - MAX_HANDED_OVER).toWellFormed()}`
+  const text = `<earlier_conversation>\nAnother agent worked on this until now. For context:\n\n${kept}\n</earlier_conversation>`
+  return { text, isWhole }
 }

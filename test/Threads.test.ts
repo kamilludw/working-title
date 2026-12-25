@@ -2159,6 +2159,23 @@ describe('Accounts', () => {
     }),
   )
 
+  it.live('says so when another agent only gets a part of a long chat', () =>
+    Effect.gen(function* () {
+      const { calls, dir, launch, ready, ...rest } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* chat(rest, threads, id, 'the goal')
+      yield* chat(rest, threads, id, 'x'.repeat(40_000))
+      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* chat(rest, threads, id, 'b')
+      const { items } = yield* snapshot(threads, id)
+      const notices = items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : []))
+      assert.deepStrictEqual(notices.slice(1), [Transcript.LEFT_OUT])
+      assert.match(calls.findLast((call) => call.startsWith('turn')) ?? '', /User: the goal\n\n\[…\]\nx/)
+    }),
+  )
+
   it.live('starts a thread with the account last used in its project', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup
@@ -3338,12 +3355,12 @@ describe('Messages', () => {
       assert.isTrue(local.endsWith('four'))
       assert.include((yield* notices).at(-1), 'It doesn’t get 7 of the images.')
 
-      // The text that names the images is cut off.
+      // The text that names the images is cut off, but for the first message.
       yield* say('long '.repeat(12_100), [])
       yield* threads.configureThread(id, CLAUDE, UNSET)
       const cut = yield* say('five', [own])
-      assert.isTrue(cut.endsWith(`five ${paths([own])}`))
-      assert.include((yield* notices).at(-1), 'It doesn’t get 6 of the images.')
+      assert.isTrue(cut.endsWith(`five ${paths([first, own])}`))
+      assert.include((yield* notices).at(-1), 'It doesn’t get 5 of the images.')
     }),
   )
 
