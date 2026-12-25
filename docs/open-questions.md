@@ -23,7 +23,6 @@
 - **Memory:** ~230–260 MB per Claude process; one Codex app-server per session. Cap concurrency.
 - **Shared-context churn:** Claude AGENTS.md plugin ID renamed at 2.1.285; user can disable it (`managed-only`) silently; `.agents/skills` support ([#31005](https://github.com/anthropics/claude-code/issues/31005)) would double-load bridged skills (dedupe); `--bare` may become `-p` default (no OAuth, no discovery).
 - **Managed settings** (`disableSideloadFlags`, `strictPluginOnlyCustomization`, `allowManagedMcpServersOnly`) can block injection: detect from `system/init` / exit error.
-- **Stale instructions:** Claude system-prompt snapshot freezes appended text until compaction.
 - **Token cost:** injected instructions + memory on every thread; Codex 32 KiB project-doc budget.
 - **Prompt injection** via memory or repo AGENTS.md: treat as data; trust gate.
 - **Product risk:** first-party apps free; market churn (shutdowns, acquisitions). Case rests on multi-provider + local + minimal.
