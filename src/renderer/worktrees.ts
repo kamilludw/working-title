@@ -38,7 +38,10 @@ export const branchesOfChatsAtom = Atom.make((get): ReadonlyMap<string, string> 
 export const worktreesAtom = Atom.family((projectId: ProjectId) =>
   Backend.query('ListWorktrees', { projectId }).pipe(Atom.setIdleTTL(0)),
 )
-/** Those of all projects that no chat works in, archived ones included. A project that can't be read has none. */
+/**
+ * Those of all projects that no chat works in, archived ones included, or is going to. A project that can't be read
+ * has none.
+ */
 export const unusedWorktreesAtom = Atom.make((get) => {
   const workspace = get(workspaceAtom)
   if (!AsyncResult.isSuccess(workspace)) return []
@@ -47,10 +50,15 @@ export const unusedWorktreesAtom = Atom.make((get) => {
     ...projects.map(({ path }) => path),
     ...threads.flatMap(({ worktree }) => worktree?.path ?? []),
   ])
+  // By branch: the folder is only known once it is checked out.
+  const unfinished = new Set(get(makingsAtom)?.map(({ branch }) => branch))
   return shownProjects(projects, threads).flatMap((project) =>
     AsyncResult.getOrElse(get(worktreesAtom(project.id)), () => [])
       // Two projects can be in one repo.
-      .filter(({ gone, path }) => !gone && !taken.has(path) && taken.add(path))
+      .filter(
+        ({ branch, gone, path }) =>
+          !gone && !(branch !== null && unfinished.has(branch)) && !taken.has(path) && taken.add(path),
+      )
       .map((worktree) => ({ project, worktree })),
   )
 }).pipe(Atom.setIdleTTL(0))

@@ -376,6 +376,7 @@ test('see the worktrees of a project, and clean them up', async ({ hearthside })
 
 test('keep a worktree that is still being made', async ({ hearthside }) => {
   const { page } = hearthside
+  hearthside.git('worktree', 'add', '-q', '-b', 'two-lamps', '../lamps')
   await openProject(hearthside)
   const ready = join(hearthside.home, 'ready')
   await page.getByLabel('Setup command').fill(`while [ ! -e '${ready}' ]; do sleep 0.1; done`)
@@ -387,6 +388,15 @@ test('keep a worktree that is still being made', async ({ hearthside }) => {
   const bin = page.getByRole('button', { name: 'Remove shop-two' })
   await expect(bin).toBeDisabled()
   await expect(bin).toHaveAttribute('title', 'Still being made')
+  // Nor does ⌘K offer it for another chat.
+  const places = page
+    .getByRole('dialog', { name: 'Commands and chats' })
+    .getByRole('option')
+    .filter({ hasText: /^two/ })
+  await page.keyboard.press('ControlOrMeta+K')
+  await page.keyboard.type('two')
+  await expect(places).toHaveText(['two-lampsshop'])
+  await page.keyboard.press('Escape')
   writeFileSync(ready, '')
   await expect(bin).toBeEnabled()
 })
