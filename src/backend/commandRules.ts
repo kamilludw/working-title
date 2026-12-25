@@ -188,13 +188,13 @@ const isWild = (written: string, word: string) =>
   /^[=^]/.test(written) || (isPattern(written) && /^([-@*?[]|\w+=)|(^|\/)\.{1,2}[*?[]/.test(word))
 const isPattern = (written: string) => /[*?[^]/.test(written.replace(/'[^']*'|"[^"]*"/g, ''))
 
-/** Whether a pattern could stand for a file called `deploy`, where that is one more thing to do. */
+/** Whether a pattern could stand for a file called `deploy` or `x:main`, where that is one more thing to do. */
 const mayNameTask = (words: ReadonlyArray<string>, written: string) => {
   const isKnown = [words, startedBy(words)].some(
     ([tool = '']) => HARMLESS.test(tool) || tool === 'git' || ONE_WORD.has(programOf(tool)),
   )
-  const isTasks = words.some((word) => TASKS.has(programOf(word)))
-  return !isKnown && isPattern(written) && (isTasks || !written.includes('/'))
+  const isTasks = words.some((word) => TASKS.has(programOf(word))) || /^git (fetch|pull) /.test(`${words.join(' ')} `)
+  return isPattern(written) && (isTasks || (!isKnown && !written.includes('/')))
 }
 
 interface Part {

@@ -396,6 +396,8 @@ describe('missingRules', () => {
       ['./run.sh d*', './run.sh'],
       ['npm run db d*', 'npm run db'],
       ['git diff ^x', 'git diff'],
+      ['git pull origin x*', 'git pull'],
+      ['git fetch origin a/x*', 'git fetch'],
       ['eslint ^x', 'eslint'],
       ['make test d^x', 'make test'],
     ] as const)
