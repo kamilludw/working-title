@@ -1,5 +1,5 @@
 import { useAtomValue } from '@effect/atom-react'
-import { createContext, memo, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, memo, type ReactNode, type RefCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
   changeLine,
@@ -424,6 +424,7 @@ const ItemView = ({
 /** Memoised: while one item streams, the rest of the transcript keeps its identity and skips rendering. */
 export const RowView = memo(
   ({
+    keep,
     revealed,
     row: { items },
     threadId,
@@ -434,9 +435,11 @@ export const RowView = memo(
     readonly working: boolean
     /** The item in it that has to be in sight, also when it is folded away. */
     readonly revealed: string | null
+    /** Told of the element of each item. */
+    readonly keep: RefCallback<HTMLElement>
   }) => {
     const views = items.map((item) => (
-      <div key={item.id} data-item={item.id}>
+      <div key={item.id} ref={keep} data-item={item.id}>
         <ItemView item={item} threadId={threadId} revealed={revealed === item.id} working={working} />
       </div>
     ))

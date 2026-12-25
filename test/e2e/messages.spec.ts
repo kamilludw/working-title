@@ -437,3 +437,19 @@ test('a thought is one line, until you open it or look for something in it', asy
     .click()
   await expect(line.locator('xpath=..')).toHaveAttribute('open', '')
 })
+
+test('a thought that you read stays in place once it joins the steps before it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  const parts = Array.from({ length: 60 }, (_, at) => `Reason ${at + 1}, and more.`)
+  await hearthside.send(`rethink ${parts.join('\n\n')}`)
+  await log.locator('summary', { hasText: 'Thinking' }).click()
+  const line = log.getByText('Reason 30, and more.')
+  await line.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(300)
+  const { y } = await box(line)
+  hearthside.goOn()
+  await expect(log).toContainText('Done at last.')
+  await expect(log.getByText('ls 10', { exact: true })).toHaveCount(1)
+  expect(Math.abs((await box(line)).y - y)).toBeLessThan(2)
+})

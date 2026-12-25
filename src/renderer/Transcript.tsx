@@ -2,6 +2,7 @@ import { useAtom } from '@effect/atom-react'
 import {
   type ReactNode,
   type Ref,
+  type RefCallback,
   type RefObject,
   startTransition,
   useCallback,
@@ -91,6 +92,7 @@ const LazyRow = (props: {
   readonly eager: boolean
   readonly working: boolean
   readonly whenNear: WhenNear
+  readonly keep: RefCallback<HTMLElement>
 }) => {
   const { revealed, row, threadId, whenNear, working } = props
   const [near, setNear] = useState(props.eager)
@@ -102,7 +104,7 @@ const LazyRow = (props: {
   if (props.eager && !near) setNear(true)
   return (
     <div ref={element} data-key={row.key} style={near ? undefined : { height: heightOf(row) }}>
-      {near && <RowView row={row} threadId={threadId} revealed={revealed} working={working} />}
+      {near && <RowView row={row} threadId={threadId} revealed={revealed} working={working} keep={props.keep} />}
     </div>
   )
 }
@@ -211,7 +213,10 @@ export const Transcript = ({
   const onScroll = () => {
     const element = scroller.current ?? document.documentElement
     const { scrollTop } = element
-    if (held.current?.top === scrollTop) return
+    const wasKept = kept.current === scrollTop
+    kept.current = null
+    if (wasKept) lastTop.current = scrollTop
+    if (wasKept || held.current?.top === scrollTop) return
     if (isAtEnd(element)) setFollowing(true)
     // Only the user goes up. Rows that grow leave the end further down.
     else if (held.current || scrollTop < lastTop.current) setFollowing(false)
@@ -222,6 +227,32 @@ export const Transcript = ({
     if (opens) return
     // This may be the end again. Not when only nearly: following would move it by the rest.
     requestAnimationFrame(() => scroller.current && below(scroller.current) < 1 && setFollowing(true))
+  }, [])
+
+  /** The open item that this commit takes out, as it joins a row that draws it anew, and where it was. */
+  const gone = useRef<{ readonly id: string | undefined; readonly top: number } | null>(null)
+  /** Where putting one back led to: that isn't the user who scrolls. */
+  const kept = useRef<number | null>(null)
+  const keep = useCallback((element: HTMLElement | null) => {
+    const view = scroller.current
+    if (!element || !view) return
+    const id = element.dataset.item
+    const { current: was } = gone
+    if (was && was.id === id && !following.current && !held.current) {
+      const { scrollTop } = view
+      view.scrollTop += element.getBoundingClientRect().top - was.top
+      if (view.scrollTop !== scrollTop) kept.current = view.scrollTop
+    }
+    return () => {
+      if (following.current || !element.querySelector('details[open]')) return
+      const [{ bottom, top }, seen] = [element.getBoundingClientRect(), view.getBoundingClientRect()]
+      if (bottom <= seen.top || top >= seen.bottom) return
+      gone.current = { id, top }
+      // Only for this commit: later the user may have scrolled.
+      queueMicrotask(() => {
+        gone.current = null
+      })
+    }
   }, [])
 
   /** What the user looks for. Null while they don't. */
@@ -412,6 +443,7 @@ export const Transcript = ({
                       : null
                 }
                 whenNear={whenNear}
+                keep={keep}
                 working={working}
               />
             ))}
