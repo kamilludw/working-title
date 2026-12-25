@@ -18,6 +18,7 @@ import { scopeAtom, useChangesAtom } from './changes.ts'
 import { Diff } from './Diff.tsx'
 import { FinishChat } from './FinishChat.tsx'
 import { FileLink } from './files/FileLink.tsx'
+import { isFinishKey } from './finishKey.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
 import { replyAtom, reviewAtom, sendingAtom } from './pullRequestAtoms.ts'
@@ -209,7 +210,7 @@ const Thread = (props: {
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return
-    if (event.key === 'Enter' && event.metaKey) void send()
+    if (isFinishKey(event)) void send()
     else if (event.key === 'Escape' && reply?.trim() === '') setReply(null)
     else return
     event.preventDefault()

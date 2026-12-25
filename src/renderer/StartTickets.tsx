@@ -20,6 +20,7 @@ import { BRANCH_PATTERN, branchFor, type Ticket, ticketFrom } from '../shared/ti
 import { PermissionSelect } from './AgentPicker.tsx'
 import { catalogsAtom } from './backend.ts'
 import { useCall } from './call.ts'
+import { isFinishKey } from './finishKey.ts'
 import { ModelMenu } from './ModelMenu.tsx'
 import { modelLists } from './modelLists.ts'
 import { PlainSelect } from './PlainSelect.tsx'
@@ -153,7 +154,7 @@ export const StartTickets = (props: {
     if (first) props.onOpen(first)
   }
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.repeat) return
+    if (!isFinishKey(event) || event.repeat) return
     event.preventDefault()
     void start(true)
   }

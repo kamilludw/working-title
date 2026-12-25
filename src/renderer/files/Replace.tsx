@@ -5,6 +5,7 @@ import type { Place } from '../../shared/domain.ts'
 import { replacementFor } from '../../shared/replace.ts'
 import type { Replaceable } from '../../shared/rpc/files.ts'
 import { messageOf } from '../call.ts'
+import { isFinishKey } from '../finishKey.ts'
 import { Icon, IconButton } from '../Icon.tsx'
 import { openFile, type Shown } from '../openFile.ts'
 import {
@@ -134,7 +135,7 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
           value={replacement}
           onChange={({ target }) => setReplacement(target.value)}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
+            if (!isFinishKey(event)) return
             event.preventDefault()
             if (!event.repeat) void run()
           }}

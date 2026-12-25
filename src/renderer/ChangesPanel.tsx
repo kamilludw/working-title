@@ -54,6 +54,7 @@ import { DiffView, type Review } from './DiffView.tsx'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { commitDraftAtom } from './drafts.ts'
 import { folderAtom, placeInAtom } from './files/state.ts'
+import { isFinishKey } from './finishKey.ts'
 import { CommitList, CommitView, Stashes } from './History.tsx'
 import { commitAtom, type ShownCommit, shownCommitAtom, stashesAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
@@ -612,7 +613,7 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
           value={message}
           onChange={(event) => setMessage(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return
+            if (!isFinishKey(event)) return
             event.preventDefault()
             if (!event.repeat) commit()
           }}

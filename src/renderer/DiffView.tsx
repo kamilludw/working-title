@@ -17,6 +17,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { codeTheme } from './codeTheme.ts'
 import { isCommand } from './commands.ts'
+import { isFinishKey } from './finishKey.ts'
 import { IconButton } from './Icon.tsx'
 import { changeButton, changeButtons, makePartControls, type PartActions } from './partControls.ts'
 import { removedIn, roomAt } from './parts.ts'
@@ -166,7 +167,7 @@ const CommentBox = ({
       onChange={(event) => review.change(comment.id, { text: event.target.value })}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return
-        if (event.key !== 'Escape' && !(event.key === 'Enter' && (event.metaKey || event.ctrlKey))) return
+        if (event.key !== 'Escape' && !isFinishKey(event)) return
         event.preventDefault()
         onDone()
       }}

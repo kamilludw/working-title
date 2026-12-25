@@ -6,6 +6,7 @@ import type { UnpushedCommit } from '../shared/rpc/branches.ts'
 import type { Repository } from '../shared/rpc/git.ts'
 import { squashingAtom, unpushedAtom, useUndisturbed } from './branches.ts'
 import { useAppCommands } from './commands.ts'
+import { isFinishKey } from './finishKey.ts'
 import { useSlowAction } from './useGit.ts'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 text-xs hover:bg-panel disabled:opacity-40'
@@ -98,7 +99,7 @@ export const Squash = ({ place, repository }: { readonly place: Place; readonly 
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return
             if (event.key === 'Escape') setSquashing(null)
-            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
+            if (!isFinishKey(event)) return
             event.preventDefault()
             if (!event.repeat) void squash()
           }}
