@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { Locator } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
 
 const uuid = (number: number) => `00000000-0000-4000-8000-${String(number).padStart(12, '0')}`
@@ -117,4 +118,35 @@ test('a conversation that takes a while to bring in does not take you from what 
   // A key that does nothing by itself is no reason to stay.
   await bringIn('Paint it red', () => page.keyboard.press('Meta'))
   await expect(heading).toHaveText('Paint it red')
+})
+
+test('a second press on a conversation still opens it', async ({ hearthside }) => {
+  await withConversations(hearthside, {
+    claude: ['Paint it blue', 'Paint it red'].map((title, at) => ({
+      ...{ id: uuid(at + 1), title, cwd: hearthside.project, at: Date.now() - HOUR },
+    })),
+  })
+  const { page } = hearthside
+  const bringIn = async (title: string, press: (one: Locator) => Promise<void>) => {
+    await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+    await page.getByRole('button', { name: 'Show conversations' }).click()
+    const one = page.getByRole('button', { name: title })
+    await expect(one).toBeVisible()
+    await hearthside.beforeAnswers(() => press(one))
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(title)
+  }
+  // An impatient one, on what is disabled by then.
+  await bringIn('Paint it blue', async (one) => {
+    await one.click()
+    await expect(one).toBeDisabled()
+    await page.waitForTimeout(700)
+    await one.click({ force: true })
+  })
+  // A key held too long.
+  await bringIn('Paint it red', async (one) => {
+    await one.focus()
+    await page.keyboard.down('Enter')
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+  })
 })

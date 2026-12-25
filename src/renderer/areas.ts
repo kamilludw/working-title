@@ -22,6 +22,8 @@ const last = new WeakMap<Element, HTMLElement>()
 let latest: { readonly area: HTMLElement; readonly target: HTMLElement; readonly top: number } | null = null
 /** Held for another key, or on the way to another app. */
 const MODIFIERS = ['Meta', 'Control', 'Alt', 'Shift']
+/** Whether a key press does something new: not when it is only held, or a modifier alone. */
+export const isAct = ({ key, repeat }: Pick<KeyboardEvent, 'key' | 'repeat'>) => !repeat && !MODIFIERS.includes(key)
 /** How often the user did something. */
 let acts = 0
 /** How often that was a click, which is a choice also where the focus already is. */
@@ -38,13 +40,26 @@ if (typeof window !== 'undefined') {
     latest = { area, target, top: target.getBoundingClientRect().top }
   })
   // Before a shortcut that asks for the focus is heard.
-  window.addEventListener('keydown', ({ key }) => !MODIFIERS.includes(key) && acts++, { capture: true })
+  window.addEventListener('keydown', (event) => isAct(event) && acts++, { capture: true })
+  let before = { acts, clicks }
   window.addEventListener(
     'pointerdown',
-    () => {
+    ({ target }) => {
+      before = { acts, clicks }
+      // An impatient press on the button that is at it already.
+      if (target instanceof Element && target.closest(':disabled')) return
       kept = null
       acts++
       clicks++
+    },
+    { capture: true },
+  )
+  // The second half of a double click belongs to the first. The event before this one can't tell, and this one isn't
+  // sent where that was prevented.
+  window.addEventListener(
+    'mousedown',
+    ({ detail }) => {
+      if (detail > 1) ({ acts, clicks } = before)
     },
     { capture: true },
   )
