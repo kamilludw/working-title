@@ -2,11 +2,12 @@ import { type Obstacle, PROVIDER_NAMES, type Provider, type ThreadState, type Us
 
 const DAY = 24 * 3_600_000
 
-/** The time, with the day when that isn't obvious. */
+/** The time, with the day when that isn't obvious, and the date when the weekday could be another week's. */
 export const momentOf = (at: number) => {
-  const isNear = Math.abs(at - Date.now()) < DAY
+  const away = Math.abs(at - Date.now())
   return new Date(at).toLocaleString(undefined, {
-    ...(!isNear && { weekday: 'short' }),
+    ...(away >= DAY && { weekday: 'short' }),
+    ...(away >= 6 * DAY && { day: 'numeric', month: 'short' }),
     hour: '2-digit',
     minute: '2-digit',
   })

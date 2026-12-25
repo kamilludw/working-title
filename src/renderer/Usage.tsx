@@ -133,7 +133,9 @@ export const UsageDetails = ({ account }: { readonly account: Account }) => {
           <span className="w-28 shrink-0 truncate">{limitName(limit)}</span>
           <Meter label={describe(limit)} percent={limit.percent} className="min-w-0 flex-1" />
           <span className="w-10 text-right tabular-nums">{Math.round(limit.percent)}%</span>
-          <span className="w-32 text-right">{limit.resetsAt !== null && `resets ${momentOf(limit.resetsAt)}`}</span>
+          <span className="w-44 whitespace-nowrap text-right">
+            {limit.resetsAt !== null && `resets ${momentOf(limit.resetsAt)}`}
+          </span>
         </li>
       ))}
     </ul>
