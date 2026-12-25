@@ -153,7 +153,7 @@ export const openSession = Effect.fnUntraced(function* (
   let isBlank = resume === null
   /** Codex keeps the mode for later turns. That of an old conversation is unknown. */
   let mayPlan = resume !== null
-  /** From sending a message until its turn ends. */
+  /** From sending a message, or from a turn that Codex begins by itself, until that ends. */
   let open = false
 
   const stop = (id: string) =>
@@ -231,6 +231,7 @@ export const openSession = Effect.fnUntraced(function* (
     if (event?._tag === 'TurnStarted' && isTurn(message.params)) {
       // Only now: `turn/interrupt` fails between the answer to `turn/start` and this message.
       turnId = message.params.turn.id
+      open = true
       if (stopWanted) yield* Effect.forkIn(Effect.ignore(stop(turnId)), scope)
     }
     if (event?._tag === 'TurnEnded') {

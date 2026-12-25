@@ -1001,6 +1001,18 @@ describe('Codex edge cases', () => {
       yield* of('one', 'turn/started', { turn: { id: 'one-2' } })
       yield* settle
       assert.lengthOf(events, before)
+
+      // Codex can go on by itself.
+      yield* push(started)
+      yield* of('three', 'turn/started', { turn: { id: 'three-1' } })
+      yield* of('three', 'item/completed', item({ type: 'agentMessage', id: 'm', text: 'Done' }))
+      yield* of('three', 'turn/completed', { turn: { id: 'three-1', status: 'completed' } })
+      yield* settle
+      const { content, id, status } = shown().at(-1) ?? assert.fail()
+      assert.deepStrictEqual(
+        [id, status, content._tag === 'Subagent' && content.result],
+        ['three', 'completed', 'Done'],
+      )
     }),
   )
 
