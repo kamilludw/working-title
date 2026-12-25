@@ -35,7 +35,7 @@ import * as SharedContext from '../SharedContext.ts'
 import { isFromFork } from '../worktrees/head.ts'
 import { askClaude } from './ask.ts'
 import * as History from './askHistory.ts'
-import { queryOptions, resolveServers } from './config.ts'
+import { instructHelper, queryOptions, resolveServers } from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
 import { flagSettings, listModels } from './models.ts'
@@ -115,6 +115,7 @@ export const openSession = Effect.fnUntraced(function* (
       ...(resume === null ? { sessionId } : { resume }),
       spawnClaudeCodeProcess: launcher.spawn,
       hooks: {
+        ...options.hooks,
         PreToolUse: [
           {
             matcher: 'Bash',
@@ -382,6 +383,7 @@ export const make = (bridges: string) =>
           isFork,
           tools,
         }),
+        hooks: { SubagentStart: [{ hooks: [instructHelper] }] },
         env: { ...envOf(env, home), ...extra, ...(tools && pastProxies(env)) },
         pathToClaudeCodeExecutable: binary,
       }

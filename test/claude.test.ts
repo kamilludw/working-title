@@ -10,10 +10,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { PermissionUpdate, SDKMessage } from '@anthropic-ai/claude-agent-sdk/core'
+import type { PermissionUpdate, SDKMessage, SubagentStartHookInput } from '@anthropic-ai/claude-agent-sdk/core'
 import { Schema } from 'effect'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { queryOptions, resolveServers } from '../src/backend/claude/config.ts'
+import { instructHelper, queryOptions, resolveServers } from '../src/backend/claude/config.ts'
 import { findClaudeSkills, linkSkills } from '../src/backend/claude/skills.ts'
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
@@ -594,6 +594,29 @@ describe('Claude set-up', () => {
         permissions: { allow: ['Read(//home/.agents/skills/**)', 'Read(//b/**)'] },
       },
     })
+  })
+  it('gives helpers the user’s instructions as they are now, but not those that only look around', async () => {
+    const home = process.env.HOME
+    const dir = mkdtempSync(join(tmpdir(), 'helpers-'))
+    process.env.HOME = dir
+    const told = (agent_type: string) =>
+      instructHelper({ hook_event_name: 'SubagentStart', agent_type, agent_id: 'a' } as SubagentStartHookInput)
+    try {
+      expect(await told('general-purpose')).toEqual({})
+      mkdirSync(join(dir, '.agents'))
+      writeFileSync(join(dir, '.agents/AGENTS.md'), 'Be brief.\n')
+      for (const type of ['general-purpose', 'reviewer'])
+        expect(await told(type)).toEqual({
+          hookSpecificOutput: {
+            hookEventName: 'SubagentStart',
+            additionalContext: 'The user’s instructions for all agents:\nBe brief.',
+          },
+        })
+      for (const type of ['Explore', 'Plan']) expect(await told(type)).toEqual({})
+    } finally {
+      process.env.HOME = home
+      rmSync(dir, { recursive: true })
+    }
   })
   it('leaves the settings, hooks and MCP servers of a stranger’s code out', () => {
     const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }

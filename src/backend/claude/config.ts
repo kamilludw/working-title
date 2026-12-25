@@ -1,8 +1,8 @@
-import type { McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk/core'
+import type { HookInput, HookJSONOutput, McpServerConfig, Options } from '@anthropic-ai/claude-agent-sdk/core'
 import type { Grant, Permission } from '../../shared/domain.ts'
 import { APP_INTRO, APP_SERVER, type AppAccess } from '../appTools/access.ts'
 import type { Env } from '../LoginEnv.ts'
-import type { SharedContext } from '../SharedContext.ts'
+import { readInstructions, type SharedContext } from '../SharedContext.ts'
 
 const REFERENCE = /\$\{(\w+)\}/g
 
@@ -45,6 +45,17 @@ const appServer = ({ token, url }: AppAccess): McpServerConfig => ({
   // The user may take long to answer.
   timeout: DAY,
 })
+
+/** Claude's helpers don't get what is appended to the system prompt. These two leave out a project's CLAUDE.md too. */
+const LOOKS_AROUND = ['Explore', 'Plan']
+export const instructHelper = async (told: HookInput): Promise<HookJSONOutput> => {
+  if (told.hook_event_name !== 'SubagentStart' || LOOKS_AROUND.includes(told.agent_type)) return {}
+  // As they are now: the chat was told of changes too.
+  const instructions = await readInstructions()
+  if (instructions === '') return {}
+  const additionalContext = `The user’s instructions for all agents:\n${instructions}`
+  return { hookSpecificOutput: { hookEventName: told.hook_event_name, additionalContext } }
+}
 
 export const queryOptions = (input: {
   readonly cwd: string
