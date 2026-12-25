@@ -275,10 +275,11 @@ test('run what the project offers', async ({ hearthside }) => {
   await expect(dialog.getByRole('option')).toHaveText(['dev', 'buildmake', 'testapps/web'])
   await page.keyboard.type('web')
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('tab', { name: 'Succeeded web test' })).toBeVisible()
+  // On a busy Mac npm alone takes seconds to start.
+  await expect(page.getByRole('tab', { name: 'Succeeded web test' })).toBeVisible({ timeout: 60_000 })
   hearthside.write('apps/web/bad', '')
   await page.getByRole('button', { name: 'Run again' }).click()
-  await expect(page.getByRole('tab', { name: 'Failed web test' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Failed web test' })).toBeVisible({ timeout: 60_000 })
   await expect(tabs(hearthside)).toHaveCount(1)
   await page.getByRole('button', { name: 'Run a project command' }).click()
   await page.keyboard.type('dev')
