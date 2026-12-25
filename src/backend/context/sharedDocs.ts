@@ -4,7 +4,8 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Effect, Semaphore } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import type { MemoryNote, SharedDoc } from '../../shared/rpc/context.ts'
+import type { MemoryNote, SharedDoc, SharedSkill } from '../../shared/rpc/context.ts'
+import { readSkill } from '../skillFile.ts'
 
 export const agentsDir = () => join(homedir(), '.agents')
 /** An empty one is like none: the app makes one itself when it starts. */
@@ -111,7 +112,12 @@ export const listSharedSkills = attempt('read the skills', async () => {
   const dir = join(agentsDir(), 'skills')
   const names = (await readdir(dir).catch(missing)) ?? []
   const found = await Promise.all(
-    names.map(async (name) => ((await stat(join(dir, name, 'SKILL.md')).catch(() => null)) ? [name] : [])),
+    names.map(async (name): Promise<ReadonlyArray<SharedSkill>> => {
+      const folder = join(dir, name)
+      if (!(await stat(join(folder, 'SKILL.md')).catch(() => null))) return []
+      const { description, isLink } = await readSkill(folder)
+      return [{ name, codexLacksIt: isLink ? 'IsLink' : description === '' ? 'NoDescription' : null }]
+    }),
   )
-  return found.flat().sort()
+  return found.flat().sort((a, b) => (a.name < b.name ? -1 : 1))
 })

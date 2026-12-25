@@ -2,7 +2,7 @@ import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import type { ProjectId } from '../shared/domain.ts'
-import type { SharedDoc } from '../shared/rpc/context.ts'
+import type { SharedDoc, SharedSkill } from '../shared/rpc/context.ts'
 import { About } from './About.tsx'
 import { claudeNotesAtom, mcpServersAtom, memoryAtom, sharedSkillsAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
@@ -17,6 +17,7 @@ const FIELD = 'min-w-0 rounded border border-line bg-panel px-2 py-1'
 const Foldable = (props: {
   readonly title: string
   readonly detail?: string
+  readonly warning?: string | null
   readonly at?: string
   readonly children: () => ReactNode
 }) => {
@@ -31,7 +32,9 @@ const Foldable = (props: {
       >
         <Icon name="chevron" className={`text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
         <span className="shrink-0">{props.title}</span>
-        <span className="min-w-0 flex-1 truncate text-muted">{props.detail}</span>
+        <span className={`min-w-0 flex-1 truncate ${props.warning ? 'text-warn' : 'text-muted'}`}>
+          {props.warning ?? props.detail}
+        </span>
         <span className="shrink-0 text-muted">{props.at}</span>
       </button>
       {open && <div className="py-1 pl-5.5">{props.children()}</div>}
@@ -214,16 +217,22 @@ const McpServers = () => {
   )
 }
 
+const LACKS = {
+  NoDescription: 'Codex can’t use it: no description',
+  IsLink: 'Codex can’t use it: SKILL.md is a link',
+} satisfies Record<NonNullable<SharedSkill['codexLacksIt']>, string>
+
 const Skills = () => {
   const skills = useAtomValue(sharedSkillsAtom)
+  const refresh = useAtomRefresh(sharedSkillsAtom)
   if (AsyncResult.isFailure(skills)) return <p className="text-bad">{messageOf(skills.cause)}</p>
-  const names = AsyncResult.getOrElse(skills, () => [])
-  if (names.length === 0) return <p className="text-muted">None in ~/.agents/skills.</p>
+  const found = AsyncResult.getOrElse(skills, () => [])
+  if (found.length === 0) return <p className="text-muted">None in ~/.agents/skills.</p>
   return (
     <ul>
-      {names.map((name) => (
-        <Foldable key={name} title={name}>
-          {() => <DocEditor doc={same({ _tag: 'Skill', name })} label={`SKILL.md of ${name}`} />}
+      {found.map(({ codexLacksIt, name }) => (
+        <Foldable key={name} title={name} warning={codexLacksIt && LACKS[codexLacksIt]}>
+          {() => <DocEditor doc={same({ _tag: 'Skill', name })} label={`SKILL.md of ${name}`} onSaved={refresh} />}
         </Foldable>
       ))}
     </ul>
@@ -257,7 +266,7 @@ export const SharedContext = () => (
     </Block>
     <Block
       title="Skills"
-      about="Ways of working that agents look up when they need them, or that you choose by starting a message with /. Kept in ~/.agents/skills."
+      about="Ways of working that agents look up when they need them, or that you choose by starting a message with /. The description at the top of each says when to use it. Kept in ~/.agents/skills."
     >
       <Skills />
     </Block>

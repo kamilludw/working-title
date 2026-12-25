@@ -7,6 +7,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -77,11 +78,45 @@ describe('shared docs', () => {
         notes.map(({ changedAt: _, ...note }) => note),
         [{ file: 'a.md', name: 'tea', description: 'How to make it' }],
       )
-      assert.deepStrictEqual(yield* listSharedSkills, ['pdf'])
+      assert.deepStrictEqual(yield* listSharedSkills, [{ name: 'pdf', codexLacksIt: 'NoDescription' }])
       const memory = Effect.succeed(join(dir, 'memory'))
       for (const file of ['../.agents/mcp.json', '../x.md', '.hidden.md', 'notes.txt'])
         yield* Effect.flip(readDoc({ _tag: 'Memory', projectId, file }, memory))
       yield* Effect.flip(readDoc({ _tag: 'Skill', name: '..' }, none))
+    }).pipe(Effect.scoped),
+  )
+
+  // As seen with Codex 0.171.0-alpha.13.
+  it.effect('say which skills Codex leaves out', () =>
+    Effect.gen(function* () {
+      const { dir, write } = yield* home
+      const skill = (name: string, text: string) => write(`.agents/skills/${name}/SKILL.md`, text)
+      const good = '---\nname: x\ndescription: Does it\n---\n'
+      skill('good', good)
+      skill('windows', good.replaceAll('\n', '\r\n'))
+      skill('folded', '---\ndescription: >\n  Does it\n---\n')
+      skill('below', '---\ndescription:\n  Does it\n---\n')
+      skill('bare', 'Does it')
+      skill('empty', '---\ndescription:\nname: empty\n---\n')
+      skill('quoted', '---\ndescription: ""\n---\n')
+      skill('late', `\n${good}`)
+      skill('unclosed', '---\ndescription: Does it\n')
+      write('elsewhere/SKILL.md', good)
+      symlinkSync(join(dir, 'elsewhere'), join(dir, '.agents/skills/linked-folder'))
+      mkdirSync(join(dir, '.agents/skills/linked-file'))
+      symlinkSync(join(dir, 'elsewhere/SKILL.md'), join(dir, '.agents/skills/linked-file/SKILL.md'))
+      const lacking = (yield* listSharedSkills).filter(({ codexLacksIt }) => codexLacksIt !== null)
+      assert.deepStrictEqual(
+        lacking.map(({ codexLacksIt, name }) => `${name} ${codexLacksIt}`),
+        [
+          'bare NoDescription',
+          'empty NoDescription',
+          'late NoDescription',
+          'linked-file IsLink',
+          'quoted NoDescription',
+          'unclosed NoDescription',
+        ],
+      )
     }).pipe(Effect.scoped),
   )
 

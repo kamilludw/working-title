@@ -151,7 +151,7 @@ flowchart LR
 
 ### Canonical layout
 - `~/.agents/AGENTS.md`: user-global instructions.
-- `~/.agents/skills/<name>/SKILL.md`: user skills; Codex reads natively (works outside the app). Frontmatter: `name` + `description` (required by Codex); Other Claude-only keys and `$ARGUMENTS` do nothing in Codex.
+- `~/.agents/skills/<name>/SKILL.md`: user skills; Codex reads natively (works outside the app). Frontmatter: `name` + `description` (required by Codex, which leaves out a skill without one, or whose `SKILL.md` is a link, without a word: Settings says it); Other Claude-only keys and `$ARGUMENTS` do nothing in Codex.
 - `~/.agents/memory/<repo-key>/`: `MEMORY.md` index + typed topic files (Claude auto-memory format). `<repo-key>` from git common dir, so all thread worktrees share it. Read from git's files, never asked from git: a slow answer would lead to another folder. After a project moved, the old folder is a link to the new one (ADR 116).
 - `~/.agents/mcp.json`: `{ mcpServers: { <name>: { command, args, env } | { url, headers } } }` (Claude shape); stdio + streamable HTTP only (Codex has no SSE); secrets as env var names, never values; translated for Codex.
 - `<appData>/bridge/<repo-key>/.claude/skills/<name>` → per-skill symlinks (never the whole dir: [#109687](https://github.com/anthropics/claude-code/issues/109687)).

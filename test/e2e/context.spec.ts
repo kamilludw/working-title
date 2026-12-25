@@ -71,7 +71,12 @@ test('edit what both agents know: instructions, MCP servers, skills and memory',
   await expect(servers).not.toContainText('github')
 
   await page.getByRole('button', { name: 'pdf' }).click()
-  await expect(page.getByLabel('SKILL.md of pdf')).toHaveValue('Read PDFs')
+  const skill = page.getByLabel('SKILL.md of pdf')
+  await expect(skill).toHaveValue('Read PDFs')
+  await expect(page.getByRole('button', { name: 'pdf' })).toContainText('Codex can’t use it: no description')
+  await skill.fill('---\ndescription: Read PDFs\n---\n')
+  await skill.press('Meta+s')
+  await expect(page.getByRole('button', { name: 'pdf' })).not.toContainText('Codex')
 
   await page.getByRole('button', { name: 'Back' }).click()
   await hearthside.send('hello')

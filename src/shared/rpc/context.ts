@@ -33,6 +33,13 @@ export const McpServerInfo = Schema.Struct({
 })
 export type McpServerInfo = typeof McpServerInfo.Type
 
+export const SharedSkill = Schema.Struct({
+  name: Schema.String,
+  /** Why Codex leaves it out, which it doesn't say itself. */
+  codexLacksIt: Schema.NullOr(Schema.Literals(['NoDescription', 'IsLink'])),
+})
+export type SharedSkill = typeof SharedSkill.Type
+
 /** What is in `~/.agents`. */
 export const ContextRpc = RpcGroup.make(
   Rpc.make('ReadDoc', { payload: { doc: SharedDoc }, success: DocText, error: Rejected }),
@@ -43,7 +50,7 @@ export const ContextRpc = RpcGroup.make(
   Rpc.make('CountClaudeNotes', { payload: { projectId: ProjectId }, success: Schema.Number, error: Rejected }),
   /** Copies them. */
   Rpc.make('BringClaudeNotes', { payload: { projectId: ProjectId }, error: Rejected }),
-  Rpc.make('ListSharedSkills', { success: Schema.Array(Schema.String), error: Rejected }),
+  Rpc.make('ListSharedSkills', { success: Schema.Array(SharedSkill), error: Rejected }),
   Rpc.make('ListMcpServers', { success: Schema.Array(McpServerInfo), error: Rejected }),
   Rpc.make('AddMcpServer', {
     payload: { name: Schema.String, runs: Schema.String, needs: Schema.Array(Schema.String) },
