@@ -347,10 +347,19 @@ const ruleFrom = (words: ReadonlyArray<string>) =>
 const isTask = (arg: string) => /^[a-z][\w:+-]*$/i.test(arg)
 const isGraveTask = (task: string, between = /[^a-zA-Z]+/) =>
   isGrave(task) || GRAVE_TASK.test(task) || task.split(between).some((part) => GRAVE_TASK_PART.test(part))
+/**
+ * The same for an option by its name. `--release` is how something is built, `--push-state` a browser's history, and
+ * `--drop:console` what esbuild leaves out.
+ */
+const isGraveOption = (arg: string) => {
+  const [, name = ''] = /^--?([^-=][^=]+)/.exec(arg) ?? []
+  return !/^(no-|drop:|(release|push-state)$)/.test(name) && isGraveTask(name)
+}
 /** The rule for a script or program that nobody knows, `start`, which goes with the task it is given. */
 const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>): string | null => {
   const program = programOf(start.at(-1) ?? '')
-  if (args.some((arg) => GRAVE_OPTION.test(arg) || (program === 'dbt' && /^-[a-z]*f/.test(arg)))) return null
+  if (args.some((arg) => GRAVE_OPTION.test(arg) || isGraveOption(arg) || (program === 'dbt' && /^-[a-z]*f/.test(arg))))
+    return null
   const [first = ''] = args
   // As with `cargo test`, the rest are names of tests.
   if (program === 'nextest' && first === 'run') return ruleFrom([...start, first])

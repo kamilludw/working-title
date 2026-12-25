@@ -621,6 +621,37 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
   })
+  it('asks for an option with the name of something grave, but not for its opposite or a release build', () => {
+    for (const [rule, options] of [
+      ['node scripts/seed.mjs', '--reset --env=production'],
+      ['node scripts/seed.mjs', '--env=production --dropDb=true'],
+      ['python scripts/import.py', '--delete-existing'],
+      ['./scripts/db.sh', '--drop'],
+      ['uv run tool', '--wipe'],
+      ['uv run tool sync', '--apply'],
+      // Go's programs take one dash too.
+      ['go run ./cmd/x', '-wipe'],
+      ['go run ./cmd/x', '--wipe'],
+    ] as const) {
+      expect(missing(rule, rule), rule).toEqual([])
+      expect(missing(`${rule} ${options}`, rule), `${rule} ${options}`).toBeNull()
+    }
+    for (const [rule, options] of [
+      ['node scripts/seed.mjs', '--no-reset --env=production --verbose'],
+      ['node scripts/seed.mjs', '--config=scripts/reset.json --only=drop'],
+      ['./build.sh', '--release'],
+      ['./build.sh', '-r -d -v --force'],
+      ['cargo nextest run', '--release --no-fail-fast'],
+      ['uv run pytest', '--no-reset'],
+      ['uv run dbt run', '--select orders --threads 4'],
+      ['./manage.py test', '--keepdb --parallel --noinput'],
+      ['npx cypress run', '--headless --browser=chrome'],
+      ['npx tsup', '--clean --watch --minify'],
+      ['npx esbuild', '--bundle --drop:console'],
+      ['go run ./cmd/x', '-port=8080 --debug'],
+    ] as const)
+      expect(missing(`${rule} ${options}`, rule), `${rule} ${options}`).toEqual([])
+  })
   it('takes the name of a test or a model after a task for what it is', () => {
     for (const [rule, args] of [
       ['uv run dbt test', '--select fresh_orders'],
