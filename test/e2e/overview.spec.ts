@@ -397,3 +397,42 @@ test('find a pull request from there', async ({ hearthside }) => {
   const panel = hearthside.page.getByRole('complementary', { name: 'Pull request' })
   await expect(panel.getByRole('heading', { name: 'Add a basket #12' })).toBeVisible()
 })
+
+test('a small window leaves titles their room beside pull requests', async ({ hearthside }) => {
+  const titles = ['ADPLAT-1852 Keep the search', 'ADPLAT-1853 Sort prices']
+  const branches = ['adplat-1852-keep-search', 'adplat-1853-sort-prices']
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'), {
+    pullRequests: branches.map((headRefName, at) =>
+      rawPullRequest({
+        headRefName,
+        number: 466 + at,
+        state: at === 0 ? 'OPEN' : 'MERGED',
+        commits: checksOf([checkRun('unit', 'FAILURE')]),
+      }),
+    ),
+  })
+  hearthside.git('remote', 'add', 'origin', 'git@github.com:acme/shop.git')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  await expect(hearthside.page.getByRole('toolbar', { name: 'Panels' })).toBeVisible()
+  for (const [at, title] of titles.entries()) {
+    if (at > 0) await hearthside.newThread()
+    await hearthside.page.getByRole('button', { name: /^Works in/ }).click()
+    await hearthside.page.getByRole('button', { name: 'New worktree…' }).click()
+    await hearthside.page.keyboard.type(branches[at] ?? '')
+    await hearthside.page.keyboard.press('Enter')
+    await hearthside.send(`write ${title}`)
+    await expect(hearthside.transcript()).toContainText('Wrote it.')
+  }
+  await show(hearthside)
+  const finish = page(hearthside).getByRole('button', { name: `Finish write ${titles[1]}` })
+  await expect(finish).toBeVisible()
+  await expect(chat(hearthside, titles[0] ?? '')).toContainText('1 file')
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(760, 800))
+  const title = open(hearthside, titles[0] ?? '').getByText(titles[0] ?? '')
+  await expect.poll(async () => (await title.boundingBox())?.width).toBeGreaterThan(150)
+  await expect(title).toHaveAttribute('title', /\nshop · adplat-/)
+  // Finish says as much.
+  await expect(page(hearthside).getByText('merged', { exact: true })).toBeHidden()
+  await expect(finish).toBeVisible()
+})

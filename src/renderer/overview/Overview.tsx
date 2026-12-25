@@ -99,7 +99,10 @@ const Totals = (props: { readonly place: Place; readonly working: boolean; reado
   if (!totals?.files) return null
   const { added, files, removed } = totals
   return (
-    <span className="flex shrink-0 gap-1.5 text-muted tabular-nums" title="Changes in its folder">
+    <span
+      className="flex shrink-0 gap-1.5 text-muted tabular-nums @max-[600px]/chat:hidden"
+      title="Changes in its folder"
+    >
       {files} {files === 1 ? 'file' : 'files'}
       <span className="text-good">+{added}</span>
       <span className="text-bad">−{removed}</span>
@@ -109,6 +112,8 @@ const Totals = (props: { readonly place: Place; readonly working: boolean; reado
 
 const PullRequestButton = (props: {
   readonly pullRequest: BranchPullRequest
+  /** Finish is next to it. */
+  readonly canFinish: boolean
   readonly tabIndex: number
   readonly onClick: () => void
 }) => {
@@ -128,7 +133,7 @@ const PullRequestButton = (props: {
     >
       <Icon name={look?.icon ?? 'pullRequest'} className={look?.className ?? ''} />
       <span className="tabular-nums">#{number}</span>
-      {state !== 'open' && state}
+      {state !== 'open' && <span className={props.canFinish ? '@max-[600px]/chat:hidden' : ''}>{state}</span>}
       {/* A small window has no room for more than the chat's title. */}
       {reviewed && <span className={`@max-[600px]/chat:hidden ${reviewed.className}`}>{reviewed.name}</span>}
     </button>
@@ -172,6 +177,7 @@ const Row = memo(
     const line = making ? `${making.step}…` : unsent !== null && isQuiet ? `Unsent: ${unsent}` : props.line
     // One stop for Tab per page, not three for each chat.
     const tabIndex = props.marked ? 0 : -1
+    const where = branch === null ? props.project : `${props.project} · ${branch}`
     const finishing = pullRequest?.state === 'merged' && !making ? props.finishing : null
     useAppCommands(
       props.marked && finishing !== null && !props.isFinishing
@@ -195,11 +201,10 @@ const Row = memo(
           >
             <span className="flex items-center gap-2">
               <ProviderIcon provider={props.provider} />
-              <span className={`truncate text-sm ${props.unread ? 'font-semibold' : ''}`}>{title}</span>
-              <span className="min-w-12 flex-1 truncate text-muted">
-                {props.project}
-                {branch !== null && ` · ${branch}`}
+              <span className={`truncate text-sm ${props.unread ? 'font-semibold' : ''}`} title={`${title}\n${where}`}>
+                {title}
               </span>
+              <span className="min-w-12 flex-1 truncate text-muted @max-[600px]/chat:min-w-0">{where}</span>
             </span>
             {line !== '' && (
               <span className={`block truncate pl-5.5 ${props.failed ? 'text-bad' : 'text-muted'}`} title={line}>
@@ -212,6 +217,7 @@ const Row = memo(
           {pullRequest && (
             <PullRequestButton
               pullRequest={pullRequest}
+              canFinish={finishing !== null}
               tabIndex={tabIndex}
               onClick={() => act(id, 'openPullRequest')}
             />
