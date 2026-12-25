@@ -59,8 +59,11 @@ const useOpen = (of: ReadonlyArray<ItemId>, isRevealed: boolean) => {
   return [open, toggle] as const
 }
 
-/** Keeps what is in sight where it is, though more of it comes: at the end, the transcript would go on to the new end. */
-export const StayContext = createContext(() => {})
+/**
+ * Keeps what is in sight where it is when something in it `opens`: at the end, the transcript would go on to the new end.
+ * Once that is closed again at the end, it does.
+ */
+export const StayContext = createContext((_opens: boolean) => {})
 
 /** One line that opens. What is in it only exists while it is open: a long chat has megabytes of output. */
 const Details = (props: {
@@ -86,7 +89,7 @@ const Details = (props: {
         // Not `onToggle`: that comes later, and also when it is drawn open.
         onClick={(event) => {
           event.preventDefault()
-          stay()
+          stay(!open)
           flushSync(() => toggle(!open))
         }}
       >
@@ -136,7 +139,7 @@ const OwnText = (props: { readonly id: ItemId; readonly text: string; readonly r
           aria-expanded={open}
           className="block text-xs text-muted hover:text-text"
           onClick={({ currentTarget }) => {
-            stay()
+            stay(!open)
             flushSync(() => toggle(!open))
             // What went was above the button, so the reply after it would be in its place.
             if (open) currentTarget.closest('[data-item]')?.scrollIntoView({ block: 'nearest' })

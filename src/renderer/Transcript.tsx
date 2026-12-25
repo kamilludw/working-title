@@ -190,7 +190,11 @@ export const Transcript = ({
     const [element, content] = [scroller.current, log.current]
     if (!element || !content) return
     goBack()
-    const observer = new ResizeObserver(() => (following.current ? goToEnd() : goBack()))
+    const observer = new ResizeObserver(() => {
+      if (following.current) return goToEnd()
+      goBack()
+      if (!following.current) setAway(below(element) >= 1)
+    })
     observer.observe(element)
     observer.observe(content)
     return () => {
@@ -210,9 +214,10 @@ export const Transcript = ({
     else if (held.current || scrollTop < lastTop.current) setFollowing(false)
     lastTop.current = scrollTop
   }
-  const stay = useCallback(() => {
+  const stay = useCallback((opens: boolean) => {
     setFollowing(false)
-    // It may all fit, and then this is still the end. Not when only nearly: following would move it by the rest.
+    if (opens) return
+    // This may be the end again. Not when only nearly: following would move it by the rest.
     requestAnimationFrame(() => scroller.current && below(scroller.current) < 1 && setFollowing(true))
   }, [])
 

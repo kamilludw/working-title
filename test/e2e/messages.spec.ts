@@ -254,3 +254,23 @@ test('the lines of a reply stay lines, and those of a file you look at do not', 
   await expect(files.locator('.prose p')).toHaveText('Wrapped here')
   await expect(files.locator('.prose br')).toHaveCount(0)
 })
+
+test('a step that you open stays under the pointer once the chat no longer fits', async ({ hearthside }) => {
+  const { page } = hearthside
+  const latest = page.getByRole('button', { name: 'Jump to latest' })
+  const line = hearthside.transcript().locator('summary', { hasText: 'make lint' })
+  await hearthside.send('work')
+  await expect(line).toBeVisible()
+  await line.click()
+  await expect(line.locator('xpath=..')).toHaveAttribute('open', '')
+  await page.waitForTimeout(300)
+  await expect(latest).toBeHidden()
+  const { y } = await box(line)
+  // The same as more text, which the fake agent has no way to add here.
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 480))
+  await expect(latest).toBeVisible()
+  expect((await box(line)).y).toBe(y)
+  await latest.click()
+  await expect(latest).toBeHidden()
+  expect((await box(line)).y).toBeLessThan(y)
+})
