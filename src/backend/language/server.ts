@@ -1,5 +1,6 @@
 import { type SpawnOptionsWithoutStdio, spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { Semaphore } from 'effect'
 import type { ServerState } from '../../shared/rpc/language.ts'
 import { signalGroup } from '../AgentProcesses.ts'
 import type { Env } from '../LoginEnv.ts'
@@ -48,10 +49,11 @@ export interface LanguageServer {
   readonly sync: (text: OpenText) => void
   readonly close: (file: string) => void
   /**
-   * Opens files as they are on disk, so that it loads their packages, until the returned function is called. One
-   * visit at a time: the next would lose what this one closes.
+   * Opens files as they are on disk, so that it loads their packages, until the returned function is called. Only
+   * with `turn`: the next visit would lose what this one closes.
    */
-  readonly visit: (texts: ReadonlyArray<Omit<OpenText, 'version'>>) => Promise<() => void>
+  readonly visit: (texts: ReadonlyArray<Omit<OpenText, 'version'>>) => () => void
+  readonly turn: Semaphore.Semaphore
   readonly problems: (file: string) => ReadonlyArray<Problems>
   readonly filesChanged: (events: ReadonlyArray<FileEvent>) => void
   /** Politely first, then for certain. */
@@ -162,7 +164,6 @@ export const startServer = (
   const held = new Map<string, Held>()
   /** Open only for a visit. */
   const visited = new Set<string>()
-  let lastVisit = Promise.resolve()
   const pulls = new Map<string, Request>()
   const unsure = new Map<string, NodeJS.Timeout>()
   /** By id, what the server asked for after it had started. */
@@ -418,22 +419,17 @@ export const startServer = (
       if (state._tag === 'Ready') tellClosed(file)
     },
     visit: (texts) => {
-      const before = lastVisit
-      const { promise, resolve } = Promise.withResolvers<void>()
-      lastVisit = promise
-      return Promise.all([before, settled]).then(() => {
-        for (const text of texts) {
-          if (state._tag !== 'Ready' || held.has(text.file)) continue
-          visited.add(text.file)
-          tellOpen({ ...text, version: 0 })
-        }
-        return () => {
-          for (const file of visited) tellClosed(file)
-          visited.clear()
-          resolve()
-        }
-      })
+      for (const text of texts) {
+        if (state._tag !== 'Ready' || held.has(text.file)) continue
+        visited.add(text.file)
+        tellOpen({ ...text, version: 0 })
+      }
+      return () => {
+        for (const file of visited) tellClosed(file)
+        visited.clear()
+      }
     },
+    turn: Semaphore.makeUnsafe(1),
     problems: (file) => {
       // Nobody would take them back.
       if (state._tag === 'Failed') return []

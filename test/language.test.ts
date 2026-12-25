@@ -15,6 +15,7 @@ import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Layer, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 import { Exec } from '../src/backend/Exec.ts'
 import { replaceIn } from '../src/backend/files/replace.ts'
 import { Watcher } from '../src/backend/files/Watcher.ts'
@@ -817,6 +818,44 @@ describe('language servers', () => {
           edits.files.map(({ edits, path }) => `${path} ${edits.length}`),
           ['a/index.ts 1', 'b/index.ts 1'],
         )
+      }),
+    )
+  })
+
+  it.effect('let a move wait no longer because of another question', () => {
+    const told = installLanguageServer(root)
+    const hold = join(home, 'typescript-language-server.log.hold')
+    writeFileSync(hold, '')
+    write('price.ts', 'def price\n')
+    write('cart.ts', 'from ./price\n')
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const file = yield* opened(handlers, 'price.ts', 'def price\n')
+        yield* file.until(isReady)
+        const on = { place, path: 'price.ts', position: at(0, 5) }
+        const asked = (count: number) =>
+          Effect.promise(() =>
+            until(() => told().filter(({ method }) => method === 'textDocument/references').length === count),
+          )
+        const first = yield* Effect.forkScoped(handlers.FindReferences(on))
+        yield* asked(1)
+        let why = ''
+        yield* Effect.forkScoped(
+          Effect.tapError(handlers.EditsForMove({ place, path: 'price.ts', to: 'cost.ts' }), ({ message }) =>
+            Effect.sync(() => (why = message)),
+          ),
+        )
+        const later = yield* Effect.forkScoped(handlers.FindReferences(on))
+        for (let tries = 0; why === '' && tries < 100; tries++) {
+          yield* TestClock.adjust('20 seconds')
+          yield* Effect.promise(() => sleep(50))
+        }
+        assert.strictEqual(why, 'The language server took too long.')
+        // It gave up its turn, but not that of the first.
+        assert.strictEqual(told().filter(({ method }) => method === 'textDocument/didClose').length, 0)
+        rmSync(hold)
+        for (const fiber of [first, later]) assert.strictEqual((yield* Fiber.join(fiber)).matches.length, 2)
+        yield* asked(2)
       }),
     )
   })

@@ -349,11 +349,13 @@ export const languageHandlers = Effect.gen(function* () {
         }),
       ),
     )
+    yield* Effect.promise(() => server.settled)
     return yield* Effect.acquireUseRelease(
-      Effect.promise(() => server.visit(texts.flat())),
+      Effect.sync(() => server.visit(texts.flat())),
       () => work,
       (leave) => Effect.sync(leave),
     ).pipe(
+      server.turn.withPermits(1),
       Effect.map((answer) => ({ answer, complete: !chosen.cut })),
       Effect.catch(() => Effect.map(work, (answer) => ({ answer, complete: false }))),
     )

@@ -1,8 +1,9 @@
 /**
  * A language server in which every word is a symbol, and `def word` its definition. BAD is an error, MEH a warning and
- * CRASH the end. It logs what it is told, one JSON message a line.
+ * CRASH the end. It logs what it is told, one JSON message a line. Uses and moves wait while there is a file with the
+ * log's name and `.hold`.
  */
-const { appendFileSync, readdirSync, readFileSync } = require('node:fs')
+const { appendFileSync, existsSync, readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { fileURLToPath, pathToFileURL } = require('node:url')
 const { log, pull, versions } = JSON.parse(process.argv[2])
@@ -216,12 +217,15 @@ process.stdin.on('data', (piece) => {
     const { id, method, params } = JSON.parse(buffer.subarray(end + 4, end + 4 + length))
     buffer = buffer.subarray(end + 4 + length)
     if (method) appendFileSync(log, JSON.stringify({ pid: process.pid, method, params }) + '\n')
-    if (method && id !== undefined)
+    const answer = () => {
+      if (/references|willRename/.test(method) && existsSync(`${log}.hold`)) return setTimeout(answer, 20)
       send(
         answers[method]
           ? { id, result: answers[method](params) }
           : { id, error: { code: -32601, message: 'No ' + method } },
       )
+    }
+    if (method && id !== undefined) answer()
     else notifications[method]?.(params)
   }
 })
