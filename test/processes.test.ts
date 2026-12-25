@@ -393,16 +393,17 @@ describe('Memory', () => {
       const second = yield* memory.check(dir, first.seen)
       assert.match(
         second.news ?? '',
-        /^<instructions_changed>\n[^\n]*replace[^\n]*\nBe kind\.\n<\/instructions_changed>$/,
+        /^<instructions_changed>\n[^\n]*AGENTS\.md now\. They replace what you were given from that file, and nothing else\.\nBe kind\.\n<\/instructions_changed>$/,
       )
       write('')
       writeFileSync(join(memoryDir, 'MEMORY.md'), '- a')
       const third = yield* memory.check(dir, second.seen)
-      assert.include(third.news, 'no longer count')
+      const gone = 'given from that file no longer counts; everything else you were told still does.'
+      assert.include(third.news, gone)
       // It went back to the ones it began with, which may be those that were removed.
       for (const readsMemory of [true, false]) {
         const again = yield* memory.check(dir, afterStartingOver(third.seen, readsMemory))
-        assert.include(again.news, 'no longer count')
+        assert.include(again.news, gone)
         assert.strictEqual(again.news?.includes('as it is now.\n'), !readsMemory)
         assert.notInclude(again.news, 'another chat')
         assert.isNull((yield* memory.check(dir, again.seen)).news)

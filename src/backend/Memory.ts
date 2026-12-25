@@ -62,12 +62,13 @@ const memoryNews = (dir: string, seen: Seen | null, now: Seen) => {
   return `<shared_memory_changed>\n${withoutOurTags(parts.filter(Boolean).join('\n'))}\n</shared_memory_changed>`
 }
 
+/** Names the file: the agent has other instructions too, of the app and of the project, that go on. */
 const instructionsNews = (before: string | number | undefined, text: string | number | undefined) => {
   if (text === undefined || text === (before ?? '')) return null
   const told =
     text === ''
-      ? 'The user has no instructions for all agents now. Any that you were given before no longer count.'
-      : `These are the user’s instructions for all agents now. They replace the ones you were given before.\n${text}`
+      ? `The user’s own instructions in ${INSTRUCTIONS} are empty now. What you were given from that file no longer counts; everything else you were told still does.`
+      : `These are the user’s own instructions in ${INSTRUCTIONS} now. They replace what you were given from that file, and nothing else.\n${text}`
   return `<instructions_changed>\n${told}\n</instructions_changed>`
 }
 
