@@ -155,12 +155,14 @@ const CommentBox = ({
   isChanged,
   review,
   onDone,
+  onLeave,
 }: {
   readonly comment: ReviewComment
   /** Whether its lines are no longer there, so that it says which they were. */
   readonly isChanged: boolean
   readonly review: Review
   readonly onDone: () => void
+  readonly onLeave: () => void
 }) => (
   <div className="border-y border-line bg-panel py-1 pr-1 pl-2 font-sans">
     {isChanged && (
@@ -182,7 +184,7 @@ const CommentBox = ({
           event.preventDefault()
           onDone()
         }}
-        onBlur={() => !isWritten(comment) && review.remove(comment.id)}
+        onBlur={onLeave}
       />
       <IconButton icon="trash" label="Delete comment" onClick={() => review.remove(comment.id)} />
     </div>
@@ -221,6 +223,10 @@ const LoadedDiff = ({
   const elements = useRef(new Map<string, HTMLElement>())
   /** Whether the newest comment was made here. The same file can be open twice, staged and not. */
   const made = useRef(false)
+  /** The comments that were at their lines while this was open. */
+  const placedBefore = useRef(new Set<string>())
+  /** Whether the boxes are being put in their places. One that loses the focus by that wasn't left by the user. */
+  const isPlacing = useRef(false)
   const latest = useRef(review)
   latest.current = review
   const latestActions = useRef(actions)
@@ -365,19 +371,24 @@ const LoadedDiff = ({
     const isOld = isBoth && comment.removed === true
     const found = findQuote(isOld ? oldLines : lines, comment)
     const isChanged = isFile && !comment.removed && found === null
+    if (found !== null) placedBefore.current.add(comment.id)
     return {
       comment,
       element,
       found,
       isChanged,
       isOld: isOld && found !== null,
-      // Above the first one when no line is what it is about.
-      line: isChanged ? 0 : (found ?? Math.min(comment.line, text.lines)),
+      // Above the first one when no line is what it is about, but not out from under the user's hands.
+      line: isChanged && !placedBefore.current.has(comment.id) ? 0 : (found ?? Math.min(comment.line, text.lines)),
     }
   })
 
+  const places = placed?.map(({ comment, isChanged, line }) => `${comment.id} ${line} ${isChanged}`).join()
   useLayoutEffect(() => {
     if (!view) return
+    const active = document.activeElement
+    isPlacing.current = placed !== undefined
+    const writing = placed?.some(({ element }) => element.contains(active)) ? (active as HTMLElement) : null
     const changes = changeFrom(view.state.doc, text)
     const original = isBoth ? changeFrom(getOriginalDoc(view.state), toText(before)) : null
     if (changes || original)
@@ -385,19 +396,7 @@ const LoadedDiff = ({
         ...(changes && { changes }),
         effects: original ? [originalDocChangeEffect(view.state, original)] : [],
       })
-  }, [view, before, after])
-
-  const entering = steps?.entering ?? null
-  useLayoutEffect(() => {
-    if (!view || entering === null) return
-    const change = enterIn(view.state, entering)
-    if (change) goToChange(view, change)
-    latestSteps.current?.onEntered()
-  }, [view, entering])
-
-  const places = placed?.map(({ comment, line }) => `${comment.id} ${line}`).join()
-  useLayoutEffect(() => {
-    if (!view || !placed) return
+    if (!placed) return
     const rooms = placed.map(({ comment, element, isOld, line }): Room => {
       if (isOld) return { ...roomAt(view.state, line), element }
       if (line === 0) return { at: 0, side: -1, element }
@@ -410,11 +409,22 @@ const LoadedDiff = ({
     view.dispatch({ effects: setBelow.of(rooms) })
     const sizes = new ResizeObserver(() => view.requestMeasure())
     for (const { element } of placed) sizes.observe(element)
+    // A box that moves with its line, or whose line is written anew, is taken out for a moment.
+    if (writing?.isConnected && writing !== document.activeElement) writing.focus({ preventScroll: true })
+    isPlacing.current = false
     if (made.current) placed.at(-1)?.element.querySelector('textarea')?.focus()
     made.current = false
     return () => sizes.disconnect()
     // What is gone moves with the changes and not with its lines.
   }, [view, places, before, after])
+
+  const entering = steps?.entering ?? null
+  useLayoutEffect(() => {
+    if (!view || entering === null) return
+    const change = enterIn(view.state, entering)
+    if (change) goToChange(view, change)
+    latestSteps.current?.onEntered()
+  }, [view, entering])
 
   // The agent may have moved the lines since, or changed them.
   useEffect(() => {
@@ -432,7 +442,13 @@ const LoadedDiff = ({
       {review &&
         placed?.map(({ comment, element, isChanged }) =>
           createPortal(
-            <CommentBox comment={comment} isChanged={isChanged} review={review} onDone={() => view?.focus()} />,
+            <CommentBox
+              comment={comment}
+              isChanged={isChanged}
+              review={review}
+              onDone={() => view?.focus()}
+              onLeave={() => !isPlacing.current && !isWritten(comment) && review.remove(comment.id)}
+            />,
             element,
             comment.id,
           ),

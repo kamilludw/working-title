@@ -92,7 +92,9 @@ test('a comment whose lines were changed says so', async ({ hearthside }) => {
   hearthside.write('src/cart.ts', cart.replace('export const total', 'export const sum'))
   await expect(diff).toContainText('These lines have changed since:export const total')
   await expect(diff).toContainText('26 unchanged lines')
-  // Above the first line, not at one that it isn't about.
+  // Opened again it is above the first line, not at one that it isn't about.
+  await page.getByRole('button', { name: 'cart.ts', expanded: true }).click()
+  await file(page, 'cart.ts').click()
   const [box, first] = [diff.getByText('These lines have changed since'), diff.getByText('26 unchanged lines')]
   expect((await box.boundingBox())?.y).toBeLessThan((await first.boundingBox())?.y ?? 0)
   await panel.getByRole('button', { name: '1 comment' }).last().click()
@@ -101,6 +103,42 @@ test('a comment whose lines were changed says so', async ({ hearthside }) => {
   hearthside.write('src/cart.ts', `// Prices\n${cart}`)
   await expect(diff).not.toContainText('These lines have changed since')
   await expect(panel.getByRole('list', { name: 'Comments' })).toContainText('cart.ts:31')
+})
+
+test('a comment stays in view while its lines are changed', async ({ hearthside }) => {
+  const { page } = hearthside
+  const long = (every10th: string, middle: string) =>
+    lines(400, (n) => (n >= 198 && n <= 202 ? `${middle} ${n}` : `${n % 10 === 0 ? every10th : 'same'} ${n}`))
+  hearthside.write('long.txt', long('old', 'old'))
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Long')
+  hearthside.write('long.txt', long('new', 'new'))
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'long.txt').click()
+  const diff = panel.getByLabel('Diff of long.txt')
+  const number = (line: number) =>
+    panel.locator('.cm-lineNumbers .cm-gutterElement', { hasText: new RegExp(`^${line}$`) })
+  await expect(async () => {
+    await diff.hover()
+    await page.mouse.wheel(0, 400)
+    await expect(number(210)).toBeInViewport({ timeout: 100 })
+  }).toPass()
+  await number(200).click()
+  // Nothing is typed yet, so it would go if it lost the focus.
+  hearthside.write('long.txt', long('new', 'other'))
+  await expect(diff).toContainText('These lines have changed since:new 200')
+  const comment = panel.getByRole('textbox', { name: 'Comment', exact: true })
+  await expect(comment).toBeInViewport()
+  await page.keyboard.type('Why ')
+  // Its line further down, with those lines back in their place, and then gone again.
+  hearthside.write('long.txt', `top\n${long('new', 'new')}`)
+  await expect(diff).not.toContainText('These lines have changed since')
+  await page.keyboard.type('this')
+  hearthside.write('long.txt', long('new', 'other').replace(/^(.*\n){5}/, ''))
+  await expect(diff).toContainText('These lines have changed since:new 200')
+  await page.keyboard.type('?')
+  await expect(comment).toHaveValue('Why this?')
 })
 
 test('a picture is shown as it was and as it is', async ({ hearthside }) => {
