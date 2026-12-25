@@ -598,6 +598,14 @@ describe('language servers', () => {
         yield* again.until(isOff)
         git('update-ref', 'refs/remotes/origin/main', 'theirs')
         yield* again.until(isReady)
+
+        // The same for a branch that git made of it.
+        git('update-ref', 'refs/remotes/origin/main', 'main')
+        git('fetch', '-q', '.', 'theirs')
+        git('switch', '-qc', 'pr-7', 'FETCH_HEAD')
+        yield* again.until(isOff)
+        git('update-ref', 'refs/remotes/origin/main', 'theirs')
+        yield* again.until(isReady)
       }),
     )
   })

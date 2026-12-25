@@ -265,7 +265,7 @@ export const languageHandlers = Effect.gen(function* () {
   const judge = Effect.fnUntraced(function* (root: string) {
     const stamp = yield* Effect.promise(() => headStamp(root))
     const now = yield* isStrange(root).pipe(
-      Effect.map((isStrange) => ({ stamp: isStrange && !stamp.includes(' ref: ') ? null : stamp, isStrange })),
+      Effect.map((isStrange) => ({ stamp: isStrange ? null : stamp, isStrange })),
       Effect.orElseSucceed(() => ({ stamp: null, isStrange: whose.get(root)?.isStrange ?? true })),
     )
     const before = whose.get(root)?.isStrange

@@ -351,8 +351,17 @@ const loose = (cwd: string, moves: ReadonlyArray<string>) =>
     : Effect.map(git(['rev-list', ...new Set(moves.map(commitOf)), '--not', '--remotes', '--'], { cwd }), (list) =>
         list.split('\n').filter(Boolean),
       )
-/** As `git fetch origin pull/7/head:pr-7` and `git branch pr-7 FETCH_HEAD` write it. */
-const isFetchedBranch = (move: string) => /^\w+ (?:fetch |branch: Created from FETCH_HEAD$)/.test(move)
+/**
+ * Whether git made or moved a branch to what it fetched by itself, as `git fetch origin pull/7/head:pr-7` and
+ * `git branch pr-7 FETCH_HEAD` write it. A branch of a remote is one's own. Only an address can be anybody's.
+ */
+const isFetchedBranch = (move: string) => {
+  if (/^\w+ branch: Created from FETCH_HEAD$/.test(move)) return true
+  const [, what] = /^\w+ fetch (.*)$/.exec(move) ?? []
+  if (what === undefined) return false
+  const [from = ''] = what.split(' ').filter((arg) => !/^(?:-|\d+$)/.test(arg))
+  return /[:/]/.test(from) || /(?:^|[\s+/])(?:pull|merge-requests)\/\d+\//.test(what)
+}
 
 /**
  * Whether a branch came from a stranger. Git's configuration says so when `noteFork` was there, when it follows a pull request, as
@@ -373,7 +382,12 @@ const isStrangers = Effect.fnUntraced(function* (cwd: string, branch: string) {
   })
   if (isElsewhere) return true
   const moves = yield* movesOf(cwd, `${LOCAL}${branch}`)
-  return (yield* loose(cwd, moves.filter(isFetchedBranch))).length > 0
+  const theirs = new Set(yield* loose(cwd, moves.filter(isFetchedBranch)))
+  if (theirs.size === 0) return false
+  // Since it was last at a commit that a server's branch has, it holds nothing from before that.
+  const unpushed = new Set(yield* loose(cwd, moves))
+  const start = moves.findIndex((move) => !unpushed.has(commitOf(move)))
+  return moves.slice(0, start < 0 ? undefined : start).some((move) => theirs.has(commitOf(move)))
 })
 
 /**

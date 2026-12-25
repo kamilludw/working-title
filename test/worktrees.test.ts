@@ -228,6 +228,36 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('takes no branch of one’s own for a stranger’s because git fetched it by itself', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      const areStrange = (...branches: ReadonlyArray<string>) =>
+        Effect.forEach(branches, (branch) => Repo.hasForksCode(shop, branch)).pipe(Effect.provide(tools))
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      const theirs = join(dir, 'colleague')
+      git(theirs, 'switch', '-qc', 'patch')
+      commit(theirs, { 'a.txt': 'theirs\n' })
+      git(theirs, 'push', '-q', 'origin', 'HEAD:refs/pull/7/head', 'HEAD:feature')
+      // As in a clone of a single branch, where no `origin/feature` ever comes.
+      git(shop, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main')
+      git(shop, 'fetch', '-q', '--no-tags', 'origin', 'feature:feature')
+      assert.deepStrictEqual(yield* areStrange('feature'), [false])
+
+      git(shop, 'fetch', '-q', 'origin', '+pull/7/head:pr-7', 'pull/7/head:amended')
+      git(shop, 'fetch', '-q', theirs, 'patch:by-address')
+      git(shop, 'switch', '-q', 'amended')
+      git(shop, 'commit', '-q', '--amend', '-m', 'Other words')
+      git(shop, 'switch', '-q', 'pr-7')
+      assert.deepStrictEqual(yield* areStrange('pr-7', 'amended', 'by-address'), [true, true, true])
+      // Used for something else, and then back again.
+      git(shop, 'reset', '-q', '--hard', 'origin/main')
+      commit(shop, { 'b.txt': 'mine\n' })
+      assert.deepStrictEqual(yield* areStrange('pr-7'), [false])
+      git(shop, 'reset', '-q', '--hard', 'pr-7@{2}')
+      assert.deepStrictEqual(yield* areStrange('pr-7'), [true])
+    }),
+  )
+
   it.live('tells a fork’s commit without a branch also once it was written anew', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools } = yield* setup
