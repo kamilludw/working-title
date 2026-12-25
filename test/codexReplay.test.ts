@@ -1714,6 +1714,56 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('gives a message that a turn of its goal did not read to the next', () =>
+    Effect.gen(function* () {
+      const goal = {
+        method: 'thread/goal/updated',
+        params: { threadId: 't', goal: { objective: 'x', status: 'active' } },
+      }
+      const turn = (method: string, id: string) => ({
+        method,
+        params: { threadId: 't', turn: { id, status: 'completed' } },
+      })
+      const { push, requests, server } = yield* scripted({
+        ...signedIn,
+        'turn/steer': ({ input: [{ text }] }: { input: [{ text: string }] }) =>
+          text === 'refused' ? new Error('no') : {},
+      })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const say = (...messages: ReadonlyArray<object>) => Effect.andThen(Effect.forEach(messages, push), settle)
+      const read = (clientId: string) => ({
+        method: 'item/completed',
+        params: { threadId: 't', turnId: '1', item: { type: 'userMessage', id: clientId, clientId, content: [] } },
+      })
+      const given = () =>
+        requests('turn/steer').map(({ params }) => [params?.clientUserMessageId, params?.expectedTurnId])
+
+      yield* session.sendTurn('hi', UNSET, [])
+      yield* say(started, goal)
+      yield* session.steer(QueuedId.make('read'), 'read', [])
+      yield* session.steer(QueuedId.make('missed'), 'missed', [])
+      yield* Effect.flip(session.steer(QueuedId.make('refused'), 'refused', []))
+      yield* say(read('read'), completed, turn('turn/started', '2'))
+      const twice = [
+        ['read', '1'],
+        ['missed', '1'],
+        ['refused', '1'],
+        ['missed', '2'],
+      ]
+      assert.deepStrictEqual(given(), twice)
+      yield* say(read('missed'), turn('turn/completed', '2'), turn('turn/started', '3'))
+      assert.deepStrictEqual(given(), twice)
+      assert.deepStrictEqual(summary(events), ['TurnStarted', 'Steered', 'Steered'])
+
+      // Once the end is told, the message is sent as one of its own.
+      yield* session.steer(QueuedId.make('late'), 'late', [])
+      yield* say(turn('turn/completed', '3'))
+      yield* TestClock.adjust('3 seconds')
+      yield* say(turn('turn/started', '4'), turn('turn/completed', '4'), turn('turn/started', '5'))
+      assert.deepStrictEqual(given(), [...twice, ['late', '3']])
+    }),
+  )
   it.effect('says when it made the conversation shorter', () =>
     Effect.gen(function* () {
       const { push, server } = yield* scripted(signedIn)

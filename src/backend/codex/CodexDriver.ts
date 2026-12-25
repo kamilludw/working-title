@@ -181,6 +181,15 @@ export const openSession = Effect.fnUntraced(function* (
   let open = false
   /** The end of a turn that Codex's goal is about to follow with the next. */
   let held: ProviderEvent | null = null
+  /** What the turn was given but has not read, or null while Codex has not taken it. */
+  const given = new Map<QueuedId, ReadonlyArray<object> | null>()
+
+  const give = (id: QueuedId, input: ReadonlyArray<object>, expectedTurnId: string) =>
+    server.request(
+      'turn/steer',
+      { threadId: thread.id, clientUserMessageId: id, input, expectedTurnId },
+      Schema.Unknown,
+    )
 
   const stop = (id: string) =>
     server.request('turn/interrupt', { threadId: thread.id, turnId: id }, Schema.Unknown).pipe(
@@ -244,6 +253,7 @@ export const openSession = Effect.fnUntraced(function* (
     if (end === null) return Effect.void
     held = null
     open = false
+    given.clear()
     return Queue.offer(own, end)
   })
 
@@ -259,8 +269,11 @@ export const openSession = Effect.fnUntraced(function* (
       changes.set(event.item.id, event.item.content.changes)
     if (event?._tag === 'ApprovalResolved') asks.delete(event.id)
     else if (message.subagent) return open ? subagents.did(message.params, event) : null
-    if (message.method === 'item/completed' && isSteered(message.params))
-      return { _tag: 'Steered', id: message.params.item.clientId as QueuedId } satisfies ProviderEvent
+    if (message.method === 'item/completed' && isSteered(message.params)) {
+      const id = message.params.item.clientId as QueuedId
+      given.delete(id)
+      return { _tag: 'Steered', id } satisfies ProviderEvent
+    }
     if (message.method === GOAL_CHANGED || message.method === 'thread/goal/cleared') {
       hasGoal = isActiveGoal(message.params)
       if (!hasGoal) yield* release
@@ -283,6 +296,11 @@ export const openSession = Effect.fnUntraced(function* (
       if (stopWanted) yield* Effect.forkIn(Effect.ignore(stop(turnId)), scope)
       if (held !== null) {
         held = null
+        const next = turnId
+        const missed = [...given].flatMap(([id, input]) => (input ? [{ id, input }] : []))
+        // One that can't be given now goes to the turn after, or is sent once the goal is done.
+        const giveAgain = Effect.forEach(missed, ({ id, input }) => Effect.ignore(give(id, input, next)))
+        if (!stopWanted) yield* Effect.forkIn(giveAgain, scope)
         return null
       }
     }
@@ -310,6 +328,7 @@ export const openSession = Effect.fnUntraced(function* (
         return null
       }
       open = false
+      given.clear()
       if (failure?.obstacle?._tag === 'SignedOut') {
         // The app has no sign-in for these.
         if ('model_provider' in params.config) return { ...event, failure: { reason: failure.reason } }
@@ -458,11 +477,10 @@ export const openSession = Effect.fnUntraced(function* (
         if (expectedTurnId === null || isShortening(text))
           return yield* new ProviderError({ message: 'Codex can’t take a message now.' })
         const input = yield* inputOf(text, images)
-        yield* server.request(
-          'turn/steer',
-          { threadId: thread.id, clientUserMessageId: id, input, expectedTurnId },
-          Schema.Unknown,
-        )
+        given.set(id, null)
+        yield* give(id, input, expectedTurnId).pipe(Effect.tapError(() => Effect.sync(() => given.delete(id))))
+        // The turn may have read it by now.
+        if (given.has(id)) given.set(id, input)
       }),
     interrupt: Effect.suspend(() => {
       stopWanted = true
