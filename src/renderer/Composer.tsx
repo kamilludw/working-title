@@ -94,6 +94,7 @@ export const Composer = (props: {
   const registry = useContext(RegistryContext)
   /** Images on their way to the app's folder. */
   const [adding, setAdding] = useState(0)
+  const [hardToRead, setHardToRead] = useState<ReadonlyArray<ImageId>>([])
   const [over, setOver] = useState(false)
   const escaped = useRef(Number.NEGATIVE_INFINITY)
   const isEmpty = text.trim() === '' && images.length === 0
@@ -210,9 +211,16 @@ export const Composer = (props: {
     // In one request: the next image that works would take away what was wrong with this one.
     await call((client) =>
       Effect.forEach(
-        read.filter((image) => image.status === 'fulfilled'),
-        ({ value: base64 }) =>
-          Effect.exit(Effect.map(client('AddImage', { threadId, base64 }), (id) => void added.push(id))),
+        read.flatMap((image) =>
+          image.status === 'fulfilled' ? image.value.parts.map((base64) => ({ ...image.value, base64 })) : [],
+        ),
+        ({ base64, isHardToRead }) =>
+          Effect.exit(
+            Effect.map(client('AddImage', { threadId, base64 }), (id) => {
+              added.push(id)
+              if (isHardToRead) setHardToRead((before) => [...before, id])
+            }),
+          ),
       ).pipe(Effect.flatMap((exits) => Exit.asVoidAll(exits))),
     )
     const unread = read.find((image) => image.status === 'rejected')
@@ -369,6 +377,11 @@ export const Composer = (props: {
               {adding > 0 && (
                 <li role="status" className="grid size-16 place-items-center text-xs text-muted">
                   Adding…
+                </li>
+              )}
+              {images.some((id) => hardToRead.includes(id)) && (
+                <li role="status" className="w-full text-xs text-muted">
+                  Made much smaller: its text may not be readable.
                 </li>
               )}
             </ul>

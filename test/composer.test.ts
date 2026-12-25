@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { finderFor, termFor } from '../src/renderer/finding.ts'
+import { partsOf } from '../src/renderer/imageFile.ts'
 import { filesMatching, mentionAt, mentionFile, putFiles } from '../src/renderer/mentions.ts'
 import { lineOf, ownMessage, summaryOf, toRows } from '../src/renderer/rows.ts'
 import { diffLines } from '../src/shared/diffLines.ts'
@@ -49,6 +50,54 @@ describe('@ mentions', () => {
     filesMatching(all, 'handler', 8)
     // Generous, and in processor time, for a busy machine: it takes about 15 ms each.
     expect(process.cpuUsage(start).user / 1000).toBeLessThan(300)
+  })
+})
+
+describe('a picture for the agents', () => {
+  const sizes = (width: number, height: number) => {
+    const { parts, width: to } = partsOf(width, height)
+    return parts.map((part) => [to, part.height])
+  }
+  it('stays whole while it is no long strip', () => {
+    expect(sizes(400, 200)).toEqual([[400, 200]])
+    expect(sizes(100, 2_000)).toEqual([[100, 2_000]])
+    expect(sizes(1_290, 2_796)).toEqual([[923, 2_000]])
+    expect(sizes(1_000, 2_500)).toEqual([[800, 2_000]])
+    expect(sizes(5_120, 2_880)).toEqual([[2_000, 1_125]])
+    expect(sizes(1, 1)).toEqual([[1, 1]])
+    expect(sizes(9_000, 1)).toEqual([[2_000, 1]])
+  })
+  it('is cut when it is a tall one, with nothing left out and each edge in both parts', () => {
+    expect(sizes(1_000, 2_501)).toHaveLength(2)
+    expect(sizes(2_880, 14_400)).toHaveLength(5)
+    for (const [width, height] of [
+      [1_000, 2_501],
+      [1_200, 9_000],
+      [1_200, 9_600],
+      [1_200, 9_601],
+      [2_880, 14_400],
+      [799, 23_457],
+    ] as const) {
+      const { height: tall, parts, width: to } = partsOf(width, height)
+      expect(to / tall).toBeCloseTo(width / height, 2)
+      expect(parts.length).toBeLessThanOrEqual(5)
+      expect(parts[0]?.top).toBe(0)
+      const last = parts.at(-1)
+      expect(last && last.top + last.height).toBe(tall)
+      for (const [at, part] of parts.entries()) {
+        expect(part.height).toBeLessThanOrEqual(2_000)
+        const before = parts[at - 1]
+        if (before) expect(before.top + before.height - part.top).toBeGreaterThanOrEqual(100)
+      }
+    }
+    expect(partsOf(1_200, 9_600).width).toBe(1_200)
+  })
+  it('is said to be hard to read only when a long one became much smaller', () => {
+    const isHard = (width: number, height: number) => partsOf(width, height).isHardToRead
+    expect([isHard(1_200, 9_000), isHard(1_200, 24_000), isHard(5_712, 4_284), isHard(5_120, 2_880)]).toEqual(
+      Array(4).fill(false),
+    )
+    expect([isHard(2_880, 30_000), isHard(8_000, 400)]).toEqual([true, true])
   })
 })
 

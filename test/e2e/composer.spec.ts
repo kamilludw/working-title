@@ -372,16 +372,25 @@ test('name a file with @', async ({ hearthside }) => {
 })
 
 /** Pastes or drops a picture that the page draws. */
-const give = ({ page }: Hearthside, how: 'paste' | 'drop', width: number, type = 'image/png') =>
+const give = (
+  { page }: Hearthside,
+  how: 'paste' | 'drop',
+  width: number,
+  type = 'image/png',
+  height = Math.round(width / 2),
+) =>
   box({ page } as Hearthside).evaluate(
-    async (element, { how, type, width }) => {
-      const canvas = new OffscreenCanvas(width, width / 2)
+    async (element, { height, how, type, width }) => {
+      const canvas = new OffscreenCanvas(width, height)
       const context = canvas.getContext('2d')
       if (!context) return
       context.fillStyle = 'teal'
-      context.fillRect(0, 0, width, width)
+      context.fillRect(0, 0, width, height)
       context.fillStyle = 'gold'
-      context.fillRect(width / 4, width / 8, width / 2, width / 4)
+      context.fillRect(width / 4, height / 4, width / 2, height / 2)
+      context.fillStyle = 'black'
+      context.font = '40px sans-serif'
+      for (let y = 1_000; y < height; y += 1_000) context.fillText(`row ${y}`, 20, y)
       const data = new DataTransfer()
       data.items.add(new File([await canvas.convertToBlob({ type: 'image/png' })], 'a.png', { type }))
       const options = { bubbles: true, cancelable: true }
@@ -391,7 +400,7 @@ const give = ({ page }: Hearthside, how: 'paste' | 'drop', width: number, type =
           : new DragEvent('drop', { ...options, dataTransfer: data }),
       )
     },
-    { how, type, width },
+    { height, how, type, width },
   )
 
 test('Enter waits for the list of skills or files, and then picks from it', async ({ hearthside }) => {
@@ -511,6 +520,27 @@ test('send images', async ({ hearthside }) => {
   await expect(large.locator('img')).toBeVisible()
   await hearthside.page.keyboard.press('Escape')
   await expect(large).toBeHidden()
+})
+
+test('a tall picture comes in parts that can be read', async ({ hearthside }) => {
+  const images = () => hearthside.page.getByRole('list', { name: 'Images' }).locator('img')
+  const sizes = () =>
+    images().evaluateAll((all) =>
+      (all as Array<HTMLImageElement>).map(({ naturalHeight, naturalWidth }) => [naturalWidth, naturalHeight]),
+    )
+  const hint = hearthside.page.getByText('its text may not be readable')
+  await give(hearthside, 'paste', 1_200, 'image/png', 9_000)
+  await expect.poll(sizes).toEqual(Array(5).fill([1_200, 1_880]))
+  await expect(hint).toBeHidden()
+  for (let left = 5; left > 0; left--) {
+    await expect(images()).toHaveCount(left)
+    await hearthside.page.getByRole('button', { name: 'Remove image' }).first().click()
+  }
+  await give(hearthside, 'paste', 9_000, 'image/png', 300)
+  await expect.poll(sizes).toEqual([[2_000, 67]])
+  await expect(hint).toBeVisible()
+  await hearthside.page.getByRole('button', { name: 'Remove image' }).click()
+  await expect(hint).toBeHidden()
 })
 
 test('see what a tool returned', async ({ hearthside }) => {
