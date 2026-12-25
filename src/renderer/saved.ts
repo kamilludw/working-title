@@ -18,6 +18,7 @@ export const saved = <A>(key: string, otherwise: A, isKnown: (value: A) => boole
     },
     (context, value: A) => {
       context.setSelf(value)
-      keep(key, value === otherwise ? null : JSON.stringify(value))
+      const text = JSON.stringify(value)
+      keep(key, text === JSON.stringify(otherwise) ? null : text)
     },
   ).pipe(Atom.keepAlive)

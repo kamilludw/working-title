@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { keep } from '../src/renderer/storage.ts'
+import { forget, keep } from '../src/renderer/storage.ts'
 
 const flushStorage = vi.fn()
 const setItem = vi.fn()
@@ -34,4 +34,19 @@ it('has nothing to write when the storage is full', () => {
   keep('draft', 'long')
   vi.advanceTimersByTime(60_000)
   expect(flushStorage).not.toHaveBeenCalled()
+})
+
+it('forgets everything of a chat, and nothing of another one', () => {
+  const kept = new Map(
+    ['draft-a1', 'draft-images-a1', 'commit-p/a1', 'pr-p/a1/main', 'draft-b2', 'panel'].map((key) => [key, 'x']),
+  )
+  vi.stubGlobal('localStorage', {
+    get length() {
+      return kept.size
+    },
+    key: (index: number) => [...kept.keys()][index] ?? null,
+    removeItem: (key: string) => kept.delete(key),
+  })
+  forget('a1')
+  expect([...kept.keys()]).toEqual(['draft-b2', 'panel'])
 })

@@ -19,3 +19,9 @@ export const keep = (key: string, text: string | null) => {
     window.bridge.flushStorage()
   }, PATIENCE)
 }
+
+/** Removes all that is kept for a chat or project that is gone, by its id. */
+export const forget = (id: string) => {
+  const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '')
+  for (const key of keys) if (key.includes(id)) keep(key, null)
+}

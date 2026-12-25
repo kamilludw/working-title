@@ -25,15 +25,22 @@ test('a deleted chat can come back for a moment, and then is gone', async ({ hea
   await hearthside.restart()
   await expect(sidebar().getByRole('button', { name: /^Chats of/ })).toBeVisible()
   await expect(row()).toHaveCount(0)
-  await expect.poll(() => hearthside.page.evaluate(() => localStorage.getItem('leaving'))).toBe('[]')
+  await expect.poll(() => hearthside.page.evaluate(() => localStorage.getItem('leaving'))).toBeNull()
   await expect(sidebar()).not.toContainText('Archived')
 })
 
 test('a deleted chat goes by itself', async ({ hearthside }) => {
+  await hearthside.page.getByRole('textbox', { name: 'Message' }).fill('half a thought')
+  const drafts = () =>
+    hearthside.page.evaluate(() => Object.values(localStorage).filter((text) => text.includes('half a thought')).length)
+  await expect.poll(drafts).toBe(1)
   await hearthside.sidebar().getByRole('button', { name: 'Delete New chat' }).click()
   await expect(hearthside.sidebar()).toContainText('Deleted New chat')
+  // It could still come back.
+  expect(await drafts()).toBe(1)
   await expect(hearthside.sidebar()).not.toContainText('Deleted New chat')
   await expect(hearthside.sidebar()).not.toContainText('Archived')
+  expect(await drafts()).toBe(0)
 })
 
 test('a deleted chat from the archive goes back there', async ({ hearthside }) => {

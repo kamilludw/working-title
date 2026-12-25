@@ -41,6 +41,7 @@ import { Shortcuts } from './Shortcuts.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { StartTickets } from './StartTickets.tsx'
 import { comparedAtom, twinAtom } from './startAtoms.ts'
+import { forget } from './storage.ts'
 import { focusMessage, TerminalPanel } from './TerminalPanel.tsx'
 import { ThreadView } from './ThreadView.tsx'
 import { TicketCommands } from './TicketLink.tsx'
@@ -326,9 +327,13 @@ export const App = () => {
   const toExport = threads.find(({ id }) => id === exported)
   const toFollowUp = threads.find(({ id }) => id === followingUp)
 
-  const deleteProject = async ({ id, name, path }: Project) =>
-    (await window.bridge.confirmDelete(name, path)) &&
-    (await call((client) => client('DeleteProject', { projectId: id })))
+  const deleteProject = async ({ id, name, path }: Project) => {
+    if (!(await window.bridge.confirmDelete(name, path))) return false
+    const chats = threads.filter(({ projectId }) => projectId === id)
+    if (!(await call((client) => client('DeleteProject', { projectId: id })))) return false
+    for (const gone of [id, ...chats.map((chat) => chat.id)]) forget(gone)
+    return true
+  }
 
   const renameProject = (projectId: ProjectId, name: string) =>
     void call((client) => client('RenameProject', { projectId, name }))
