@@ -48,6 +48,7 @@ export const progressOf = (agent: string, state: ThreadState) => {
 export const limitName = ({ model, period }: Pick<UsageLimit, 'model' | 'period'>) =>
   model === null ? period : `${period} · ${model}`
 
+export const BUSY = 'A temporary problem with the agent’s service, or the way to it.'
 export const limitText = (
   { limit, resetsAt }: Pick<Extract<Obstacle, { _tag: 'Limit' }>, 'limit' | 'resetsAt'>,
   isOver: boolean,

@@ -439,6 +439,26 @@ describe('going on after a limit', () => {
     }),
   )
 
+  it.effect('is no different for a chat that a busy service stopped', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      const id = yield* Effect.gen(function* () {
+        const id = yield* start(dir, 'busy')
+        yield* until(id, 'Failed')
+        return id
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+      yield* Effect.gen(function* () {
+        const { state } = (yield* threadOf(id)) ?? {}
+        assert.deepStrictEqual(state?._tag === 'Failed' ? state.obstacle : state, { _tag: 'Busy' })
+        yield* (yield* Threads).sendTurn(id, GO_ON.text)
+        yield* until(id, 'Idle')
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+      yield* Effect.gen(function* () {
+        assert.strictEqual((yield* threadOf(id))?.state._tag, 'Idle')
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+
   it.effect('is no different for a chat that a quit cut off: looking at it is not going on', () =>
     Effect.gen(function* () {
       const dir = yield* temporary

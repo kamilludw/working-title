@@ -15,7 +15,7 @@ import { activityOf } from '../src/backend/overview/activity.ts'
 import { overviewHandlers } from '../src/backend/overview/handlers.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { limitText, momentOf } from '../src/renderer/amounts.ts'
+import { BUSY, limitText, momentOf } from '../src/renderer/amounts.ts'
 import { groupsOf, lineOf } from '../src/renderer/overview/groups.ts'
 import {
   AccountId,
@@ -198,6 +198,8 @@ describe('the overview', () => {
       line: 'The app was quit.',
       failed: false,
     })
+    const busy: ThreadState = { _tag: 'Failed', reason: 'API Error: 529 Overloaded.', obstacle: { _tag: 'Busy' } }
+    assert.deepStrictEqual(lineFor(busy, 0, { line: 'API Error: 529', failed: true }), { line: BUSY, failed: false })
     const broken: ThreadState = { _tag: 'Failed', reason: 'No network' }
     assert.deepStrictEqual(lineFor(broken), { line: 'No network', failed: true })
     assert.deepStrictEqual(lineFor(broken, 0, { line: 'Check failed', failed: true }).line, 'Check failed')

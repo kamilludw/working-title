@@ -93,12 +93,20 @@ test('continue with the other account of the same agent, once it is signed in', 
   await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
 })
 
-test('try again when the service is busy', async ({ hearthside }) => {
-  const { page } = hearthside
+test('try again when the service is busy, also after a restart', async ({ hearthside }) => {
   await hearthside.send('busy')
+  await expect(hearthside.page.getByRole('region', { name: 'Temporary problem' })).toBeVisible()
+  await hearthside.restart()
+  const { page } = hearthside
   await expect(page.getByRole('region', { name: 'Temporary problem' })).toBeVisible()
-  await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(hearthside.transcript()).toContainText('Echo: Go on where you stopped.')
+  await expect(hearthside.sidebar()).toContainText('Service was busy')
+  await page.keyboard.press('Meta+Shift+D')
+  const stopped = page.getByRole('main').getByRole('region', { name: 'Stopped' })
+  await expect(stopped).toContainText('A temporary problem with the agent’s service')
+  await expect(stopped).not.toContainText('API Error')
+  await stopped.getByRole('button', { name: 'Try again' }).click()
+  await hearthside.sidebar().getByRole('button', { name: 'Claude busy' }).click()
+  await expect(hearthside.transcript()).toContainText('Resumed echo: Go on where you stopped.')
   await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden()
 })
 

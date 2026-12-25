@@ -1,7 +1,7 @@
 import { PROVIDER_NAMES, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { continuesAt, stoppedBy } from '../../shared/limits.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
-import { limitText, progressOf } from '../amounts.ts'
+import { BUSY, limitText, progressOf } from '../amounts.ts'
 
 export interface Chat {
   readonly thread: Thread
@@ -20,6 +20,7 @@ export const lineOf = ({ activity, thread: { provider, state } }: Chat, now: num
   if (state._tag === 'Running' && state.retry) return { line: progressOf(PROVIDER_NAMES[provider], state), failed }
   if (state._tag !== 'Failed' || state.obstacle?._tag === 'CutOff') return { line, failed }
   const { obstacle, reason } = state
+  if (obstacle?._tag === 'Busy') return { line: BUSY, failed: false }
   if (obstacle?._tag !== 'Limit') return { line: failed ? line : reason, failed: true }
   const isOver = obstacle.resetsAt !== null && continuesAt(obstacle.resetsAt) <= now
   return { line: limitText(obstacle, isOver), failed: false }

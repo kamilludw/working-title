@@ -2,7 +2,7 @@ import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type Account, accountLabel, type Obstacle, type Settings, type Thread, UNSET } from '../shared/domain.ts'
 import { continuesAt, limitReached } from '../shared/limits.ts'
-import { limitText, momentOf } from './amounts.ts'
+import { BUSY, limitText, momentOf } from './amounts.ts'
 import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
 import { useIsOver } from './useIsOver.ts'
 
@@ -66,7 +66,7 @@ export const ObstacleCard = (props: {
   if (obstacle._tag === 'Busy')
     return (
       <section aria-label="Temporary problem" className="flex flex-wrap items-center gap-2">
-        <span className="mr-2 text-muted">A temporary problem with the agent’s service, or the way to it.</span>
+        <span className="mr-2 text-muted">{BUSY}</span>
         {goOn}
       </section>
     )

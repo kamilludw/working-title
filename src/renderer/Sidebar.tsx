@@ -37,11 +37,13 @@ const STATUS: Record<ThreadState['_tag'], Status | null> = {
 const UNREAD: Status = { label: 'Unread', className: 'bg-text' }
 const UNSENT: Status = { label: 'Unsent message', className: 'border border-muted' }
 const LIMITED: Status = { label: 'Plan limit reached', className: 'bg-muted' }
+const BUSY: Status = { label: 'Service was busy', className: 'bg-muted' }
 const CUT_OFF: Status = { label: 'Cut off', className: 'bg-muted' }
 const statusOf = ({ archived, queue: [next], state, unread }: Thread): Status | null => {
   if (!archived && next?.at !== undefined && next.at > Date.now())
     return { label: `Goes on at ${momentOf(next.at)}`, className: 'bg-muted' }
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Limit') return LIMITED
+  if (state._tag === 'Failed' && state.obstacle?._tag === 'Busy') return BUSY
   if (state._tag === 'Failed' && state.obstacle?._tag === 'CutOff')
     return unread !== null ? UNREAD : archived ? null : CUT_OFF
   return STATUS[state._tag] ?? (unread === null ? null : UNREAD)
