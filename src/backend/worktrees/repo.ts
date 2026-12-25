@@ -451,21 +451,40 @@ const branchIn = Effect.fnUntraced(function* (folder: string) {
  * `git checkout FETCH_HEAD`, and that no server's branch has. Git's log of the folder tells.
  */
 const isFetched = Effect.fnUntraced(function* (cwd: string) {
-  const { stdout } = yield* tryGit(['log', '--walk-reflogs', '--format=%H %gs', 'HEAD', '--'], { cwd })
+  const { stdout } = yield* tryGit(['log', '--walk-reflogs', '--no-show-signature', '--format=%H %gs', 'HEAD', '--'], {
+    cwd,
+  })
   // The newest first.
   const moves = stdout.split('\n').filter(Boolean)
-  const fetched = moves.filter((move) => /^\w+ (?:checkout: moving from \S+|reset: moving) to FETCH_HEAD\b/.test(move))
+  const isFetch = (move: string) => /^\w+ (?:checkout: moving from \S+|reset: moving) to FETCH_HEAD\b/.test(move)
+  const fetched = moves.filter(isFetch)
   if (fetched.length === 0) return false
+  const commitOf = (move: string) => move.slice(0, move.indexOf(' '))
+  const loose = (some: ReadonlyArray<string>) =>
+    Effect.map(git(['rev-list', ...new Set(some.map(commitOf)), '--not', '--remotes', '--'], { cwd }), (list) =>
+      list.split('\n').filter(Boolean),
+    )
+  const theirs = new Set(yield* loose(fetched))
+  if (theirs.size === 0) return false
+  const since = moves.slice(0, moves.findLastIndex(isFetch) + 1)
+  const unpushed = new Set(yield* loose(since))
+  // What an amend or a rebase makes of a stranger's commit has another number, and is still theirs.
+  let isTheirs = false
+  for (const move of since.reverse()) {
+    const commit = commitOf(move)
+    if (/^\w+ [^:]*\(start\): /.test(move)) {
+      // A rebase first goes to what it puts the commits on, which can be one's own.
+      isTheirs ||= theirs.has(commit)
+      continue
+    }
+    const isElsewhere = /^\w+ (?:checkout|reset|undo|[^:]*\(abort\)): /.test(move)
+    isTheirs = theirs.has(commit) || (isTheirs && !isElsewhere && unpushed.has(commit))
+    if (isTheirs) theirs.add(commit)
+  }
   const last = moves.findIndex((move) => /^\w+ checkout: /.test(move))
   // Also what was here before an amend or a rebase.
   const here = last < 0 ? moves : moves.slice(0, last + 1)
-  const loose = (some: ReadonlyArray<string>) =>
-    Effect.map(
-      git(['rev-list', ...some.map((move) => move.slice(0, move.indexOf(' '))), '--not', '--remotes', '--'], { cwd }),
-      (list) => list.split('\n').filter(Boolean),
-    )
-  const theirs = new Set(yield* loose(fetched))
-  return theirs.size > 0 && (yield* loose(here)).some((commit) => theirs.has(commit))
+  return (yield* loose(here)).some((commit) => theirs.has(commit))
 })
 
 /**

@@ -204,6 +204,48 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('tells a fork’s commit without a branch also once it was written anew', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      const theirs = join(dir, 'colleague')
+      git(theirs, 'switch', '-qc', 'patch')
+      commit(theirs, { 'a.txt': 'theirs\n' })
+      git(theirs, 'push', '-q', 'origin', 'HEAD:refs/pull/7/head')
+      yield* Effect.gen(function* () {
+        const isStrange = Repo.isStrange(shop)
+        const comeBack = Effect.suspend(() => {
+          git(shop, 'switch', '-q', 'main')
+          git(shop, 'switch', '-q', '--detach', '@{-1}')
+          return isStrange
+        })
+        commit(shop, { 'c.txt': 'not pushed\n' })
+
+        git(shop, 'fetch', '-q', 'origin', 'refs/pull/7/head')
+        git(shop, 'checkout', '-q', 'FETCH_HEAD')
+        git(shop, 'commit', '-q', '--amend', '-m', 'Again')
+        assert.isTrue(yield* comeBack)
+        git(shop, 'rebase', '-q', 'main')
+        assert.isTrue(yield* comeBack)
+
+        // What it was put on is still one's own.
+        git(shop, 'checkout', '-q', '--detach', 'main')
+        commit(shop, { 'd.txt': 'mine\n' })
+        assert.isFalse(yield* isStrange)
+
+        // Taken in under its new number, and gone on from.
+        git(shop, 'switch', '-q', '--detach', '@{-1}')
+        assert.isTrue(yield* isStrange)
+        git(shop, 'push', '-q', 'origin', 'HEAD:main')
+        git(shop, 'switch', '-q', 'main')
+        git(shop, 'merge', '-q', '--ff-only', 'origin/main')
+        commit(shop, { 'd.txt': 'mine too\n' })
+        git(shop, 'checkout', '-q', '--detach')
+        assert.isFalse(yield* isStrange)
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('takes a folder for a stranger’s when git can’t say, unless it was known before', () =>
     Effect.gen(function* () {
       const { commit, dir, git, shop, tools } = yield* setup
