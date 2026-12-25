@@ -1,17 +1,19 @@
-import { useAtom, useAtomSet } from '@effect/atom-react'
-import { Stream } from 'effect'
+import { RegistryContext, useAtom, useAtomMount, useAtomSet } from '@effect/atom-react'
+import { Atom } from 'effect/reactivity'
+import { useContext } from 'react'
 import type { Place, ThreadId } from '../shared/domain.ts'
-import type { GitAction } from '../shared/rpc/git.ts'
+import type { QuickAction } from '../shared/rpc/git.ts'
+import type { SlowAction } from '../shared/rpc/slowGit.ts'
 import { useUndisturbed } from './branches.ts'
 import { useCall } from './call.ts'
-import { type SlowAction, slowActionAtom } from './changes.ts'
+import { joiningAtom, slowActionAtom } from './changes.ts'
 import { addToDraft } from './review.ts'
 import { draftAtom, revealAtom } from './ui.ts'
 
 /** Runs git for something quick. */
 export const useGit = (place: Place) => {
   const call = useCall()
-  return (action: GitAction) => call((client) => client('RunGit', { place, action }).pipe(Stream.runDrain))
+  return (action: QuickAction) => call((client) => client('RunGit', { place, action }))
 }
 
 /** Those that change files under an agent's hands. Steps with a branch ask by themselves. */
@@ -19,13 +21,21 @@ const CHANGE_FILES: ReadonlySet<string> = new Set<SlowAction['_tag']>(['Stash', 
 
 export const useSlowAction = (place: Place) => {
   const [result, start] = useAtom(slowActionAtom(place))
+  useAtomMount(joiningAtom(place))
+  const call = useCall()
+  const registry = useContext(RegistryContext)
   const undisturbed = useUndisturbed(place)
-  const run = async (action: Parameters<typeof start>[0]) => {
-    if (typeof action === 'object' && '_tag' in action && CHANGE_FILES.has(action._tag) && !(await undisturbed()))
-      return
+  const run = async (action: SlowAction) => {
+    if (CHANGE_FILES.has(action._tag) && !(await undisturbed())) return
+    // By now, another one may have begun: only one at a time is listened to.
+    if (registry.get(slowActionAtom(place)).waiting) return
     start(action)
   }
-  return { result, run, busy: result.waiting }
+  const stop = () => {
+    start(Atom.Interrupt)
+    void call((client) => client('StopRunning', { place }))
+  }
+  return { result, run, stop, dismiss: () => start(Atom.Reset), busy: result.waiting }
 }
 
 /** Puts something from a panel in the message box, and shows that. */

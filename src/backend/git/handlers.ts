@@ -2,7 +2,7 @@ import { Effect, Option, Semaphore, Stream } from 'effect'
 import type { Item, ItemId, Place, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { FileVersion } from '../../shared/rpc/files.ts'
-import type { DiffOf, GitAction } from '../../shared/rpc/git.ts'
+import type { DiffOf, QuickAction } from '../../shared/rpc/git.ts'
 import type { Desktop } from '../Desktop.ts'
 import type { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
@@ -130,11 +130,10 @@ export const gitHandlers = Effect.gen(function* () {
         const root = yield* rootOf(it.place)
         return yield* saveConflict(root, it.path, it.text, it.version).pipe(Semaphore.withPermit(turnOf(root)))
       }).pipe(Effect.provideContext(services)),
-    RunGit: ({ place, action }: { readonly place: Place; readonly action: GitAction }) =>
+    RunGit: ({ place, action }: { readonly place: Place; readonly action: QuickAction }) =>
       Effect.gen(function* () {
         const root = yield* rootOf(place)
-        yield* Semaphore.takeScoped(turnOf(root), 1)
-        return runAction(root, action)
-      }).pipe(Stream.unwrap, Stream.provideContext(services)),
+        yield* Stream.runDrain(runAction(root, action)).pipe(Semaphore.withPermit(turnOf(root)))
+      }).pipe(Effect.provideContext(services)),
   }
 })

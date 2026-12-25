@@ -1,8 +1,8 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
-import { Effect, Stream } from 'effect'
+import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { isActive, type Place } from '../shared/domain.ts'
-import type { BranchAction } from '../shared/rpc/branches.ts'
+import type { BranchAction, BranchEvent } from '../shared/rpc/branches.ts'
 import type { Commit, Repository, WayBack } from '../shared/rpc/git.ts'
 import type { Discarded } from '../shared/rpc/parts.ts'
 import { Backend, workspaceAtom } from './backend.ts'
@@ -80,7 +80,6 @@ export const BRANCH_DOING: Readonly<Record<BranchAction['_tag'], string>> = {
   Squash: 'Squashing',
   GoBack: 'Undoing',
 }
-export const isBranchAction = (action: { readonly _tag: string }): action is BranchAction => action._tag in BRANCH_DOING
 
 const short = (commit: Commit) => commit.slice(0, 7)
 const didOf = (action: BranchAction, way: WayBack) => {
@@ -102,26 +101,21 @@ const didOf = (action: BranchAction, way: WayBack) => {
   }
 }
 
-/** What git prints while it runs. What came of it is remembered for the panel. */
-export const runBranchAction = (place: Place, action: BranchAction, get: Atom.FnContext) => {
-  // Where it began, also when the chat moves meanwhile.
-  const here = get.registry.get(placeInAtom(place))
-  get.set(blockedAtom(here), null)
-  return Stream.unwrap(Backend.use((client) => Effect.succeed(client('RunBranchAction', { place, action })))).pipe(
-    Stream.map((event) => {
-      if (event._tag === 'Said') return event.text
-      if (event._tag === 'Blocked') {
-        if (action._tag === 'Switch' || action._tag === 'NewBranch')
-          get.set(blockedAtom(here), { action, paths: event.paths })
-        return ''
-      }
-      // Without a way back of its own, what was done before can still be taken back.
-      if (event.way !== null) get.set(undoAtom(here), { text: didOf(action, event.way), way: event.way })
-      else if (action._tag === 'GoBack') get.set(undoAtom(here), null)
-      if (action._tag === 'Squash') get.set(squashingAtom(place), null)
-      return ''
-    }),
-  )
+/** Remembers for the panel what came of a step with a branch, which began at `here`. */
+export const noteBranchEvent = (
+  { action, here, place }: { readonly place: Place; readonly here: PlaceIn; readonly action: BranchAction },
+  event: Exclude<BranchEvent, { _tag: 'Said' }>,
+  get: Atom.FnContext,
+) => {
+  if (event._tag === 'Blocked') {
+    if (action._tag === 'Switch' || action._tag === 'NewBranch')
+      get.set(blockedAtom(here), { action, paths: event.paths })
+    return
+  }
+  // Without a way back of its own, what was done before can still be taken back.
+  if (event.way !== null) get.set(undoAtom(here), { text: didOf(action, event.way), way: event.way })
+  else if (action._tag === 'GoBack') get.set(undoAtom(here), null)
+  if (action._tag === 'Squash') get.set(squashingAtom(place), null)
 }
 
 /** Whether it may go on: not when an agent works in the same folder, unless the user agrees. */

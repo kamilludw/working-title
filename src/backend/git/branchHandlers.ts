@@ -1,20 +1,11 @@
-import { Effect, Semaphore, Stream } from 'effect'
+import { Effect, Semaphore } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import type { Rejected } from '../../shared/rejected.ts'
-import type { BranchAction } from '../../shared/rpc/branches.ts'
 import type { Commit, DiffOf } from '../../shared/rpc/git.ts'
 import type { Discarded, Part } from '../../shared/rpc/parts.ts'
 import { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
-import {
-  countLater,
-  findCommit,
-  inspectBranch,
-  listBranches,
-  listUnpushed,
-  readReplaced,
-  runBranchAction,
-} from './branches.ts'
+import { countLater, findCommit, inspectBranch, listBranches, listUnpushed, readReplaced } from './branches.ts'
 import { requireRoot } from './changes.ts'
 import { applyParts, putBack } from './parts.ts'
 import { turnOf } from './turns.ts'
@@ -40,12 +31,6 @@ export const branchHandlers = Effect.gen(function* () {
     ListUnpushed: ({ place, tip }: { readonly place: Place; readonly tip: Commit }) =>
       look(place, (root) => listUnpushed(root, tip)),
     ReadReplaced: ({ place }: { readonly place: Place }) => look(place, readReplaced),
-    RunBranchAction: ({ action, place }: { readonly place: Place; readonly action: BranchAction }) =>
-      Effect.gen(function* () {
-        const root = yield* find(place)
-        yield* Semaphore.takeScoped(turnOf(root), 1)
-        return runBranchAction(root, action)
-      }).pipe(Stream.unwrap, Stream.provideService(Exec, exec)),
     ApplyParts: ({
       place,
       ...of

@@ -66,6 +66,7 @@ test('switch, make, rename and delete branches', async ({ hearthside }) => {
   await name.click()
   await menu.getByRole('button', { name: 'Delete basket' }).click()
   await expect(menu).toBeHidden()
+  await hearthside.asked()
   expect(hearthside.git('branch', '--list', 'basket')).toContain('basket')
   await hearthside.answer(0)
   await name.click()

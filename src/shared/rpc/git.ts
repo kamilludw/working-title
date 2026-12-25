@@ -116,7 +116,8 @@ export const DiffOf = Schema.Struct({
 })
 export type DiffOf = typeof DiffOf.Type
 
-export const GitAction = Schema.Union([
+/** Done at once, unless it waits for its turn. */
+export const QuickAction = Schema.Union([
   /** Null for all. */
   Schema.TaggedStruct('Stage', { paths: Schema.NullOr(Schema.Array(Schema.String)) }),
   Schema.TaggedStruct('Unstage', { paths: Schema.Array(Schema.String) }),
@@ -126,6 +127,12 @@ export const GitAction = Schema.Union([
   Schema.TaggedStruct('Restore', { path: Schema.String }),
   /** Moves an untracked file to the Trash. */
   Schema.TaggedStruct('Trash', { path: Schema.String }),
+  /** Solves the conflict in a whole file, which may mean that it goes. */
+  Schema.TaggedStruct('TakeSide', { path: Schema.String, side: ConflictSide }),
+])
+export type QuickAction = typeof QuickAction.Type
+/** What talks to a server or runs the repo's hooks, which can take minutes. */
+export const SlowGitAction = Schema.Union([
   /** `all` stages everything first. `amend` is the commit to replace, if it is still the last one. */
   Schema.TaggedStruct('Commit', { message: Schema.String, amend: Schema.NullOr(Commit), all: Schema.Boolean }),
   /** Puts all changes away, new files too. The name may be empty. */
@@ -142,10 +149,9 @@ export const GitAction = Schema.Union([
   /** Goes on with what is stopped, or takes all of it back. */
   Schema.TaggedStruct('Continue', {}),
   Schema.TaggedStruct('Abort', {}),
-  /** Solves the conflict in a whole file, which may mean that it goes. */
-  Schema.TaggedStruct('TakeSide', { path: Schema.String, side: ConflictSide }),
 ])
-export type GitAction = typeof GitAction.Type
+export type SlowGitAction = typeof SlowGitAction.Type
+export type GitAction = QuickAction | SlowGitAction
 
 /** What takes a step back, as long as nothing came after it. */
 export const WayBack = Schema.Union([
@@ -193,11 +199,5 @@ export const GitRpc = RpcGroup.make(
     error: Rejected,
     stream: true,
   }),
-  /** Closing it stops git and its hooks. */
-  Rpc.make('RunGit', {
-    payload: { place: Place, action: GitAction },
-    success: GitEvent,
-    error: Rejected,
-    stream: true,
-  }),
+  Rpc.make('RunGit', { payload: { place: Place, action: QuickAction }, error: Rejected }),
 )

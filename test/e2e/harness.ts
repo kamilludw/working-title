@@ -39,8 +39,16 @@ export class Hearthside {
   /** What the next native dialogs answer: the button's number. */
   async answer(response: number) {
     await this.app.evaluate(({ dialog }, response) => {
-      dialog.showMessageBox = async () => ({ response, checkboxChecked: false })
+      Object.assign(globalThis, { asked: false })
+      dialog.showMessageBox = async () => {
+        Object.assign(globalThis, { asked: true })
+        return { response, checkboxChecked: false }
+      }
     }, response)
+  }
+  /** Until one of them was there. */
+  async asked() {
+    await expect.poll(() => this.app.evaluate(() => (globalThis as { asked?: boolean }).asked)).toBe(true)
   }
   async addProject() {
     await this.app.evaluate(({ dialog }, folder) => {

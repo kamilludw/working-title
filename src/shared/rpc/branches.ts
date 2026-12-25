@@ -45,6 +45,7 @@ export const BranchAction = Schema.Union([
   Schema.TaggedStruct('GoBack', { way: WayBack }),
 ])
 export type BranchAction = typeof BranchAction.Type
+export const isBranchAction = Schema.is(BranchAction)
 
 export const BranchEvent = Schema.Union([
   Said,
@@ -108,11 +109,4 @@ export const BranchRpc = RpcGroup.make(
   }),
   /** Fails when there is no reason to force a push. */
   Rpc.make('ReadReplaced', { payload: { place: Place }, success: Replaced, error: Rejected }),
-  /** Closing it stops git and its hooks. */
-  Rpc.make('RunBranchAction', {
-    payload: { place: Place, action: BranchAction },
-    success: BranchEvent,
-    error: Rejected,
-    stream: true,
-  }),
 )

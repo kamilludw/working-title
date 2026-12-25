@@ -1,11 +1,12 @@
 import { useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
-import { Atom } from 'effect/reactivity'
+import { AsyncResult, Atom } from 'effect/reactivity'
 import type { Place, ThreadId } from '../shared/domain.ts'
-import type { BranchAction } from '../shared/rpc/branches.ts'
-import type { DiffOf, GitAction, Repository, Stopped } from '../shared/rpc/git.ts'
+import { isBranchAction } from '../shared/rpc/branches.ts'
+import type { DiffOf, Repository, SlowGitAction, Stopped } from '../shared/rpc/git.ts'
+import { MAX_SAID, type SlowAction } from '../shared/rpc/slowGit.ts'
 import { Backend } from './backend.ts'
-import { isBranchAction, runBranchAction, undoAtom } from './branches.ts'
+import { blockedAtom, noteBranchEvent, undoAtom } from './branches.ts'
 import { countComments, type Spot } from './changedFiles.ts'
 import { OPERATIONS } from './conflicts.ts'
 import { folderAtom, type PlaceIn, placeInAtom } from './files/state.ts'
@@ -81,39 +82,46 @@ export const amendAtom = Atom.family((_: PlaceIn) =>
   Atom.make<Pick<Repository, 'commit' | 'message'> | null>(null).pipe(Atom.keepAlive),
 )
 
-/** Not longer than anybody reads. */
-const MAX_SAID = 20_000
-export type SlowAction = Extract<
-  GitAction,
-  {
-    _tag: 'Commit' | 'Push' | 'Pull' | 'Fetch' | 'Stash' | 'Unstash' | 'DropStash' | 'Update' | 'Continue' | 'Abort'
-  }
->
-const didOf = (action: SlowAction, finished: Stopped['kind'] | null) => {
+const didOf = (action: SlowGitAction, finished: Stopped['kind'] | null) => {
   if (action._tag === 'Update') return `Updated from ${action.base}`
   return finished === null || finished === 'apply' ? 'Amended' : `Finished the ${OPERATIONS[finished]}`
+}
+/** Goes on with what the backend does already, or has done. */
+interface Join {
+  readonly _tag: 'Join'
+  readonly action: SlowAction
 }
 /** Runs what can take minutes, also while the panel is closed. Its value is what is running and what that printed. */
 export const slowActionAtom = Atom.family((place: Place) =>
   Backend.runtime
-    .fn((action: SlowAction | BranchAction, get: Atom.FnContext) => {
+    .fn((asked: SlowAction | Join, get: Atom.FnContext) => {
+      const action = asked._tag === 'Join' ? asked.action : asked
+      // Where it began, also when the chat moves meanwhile.
       const here = get.registry.get(placeInAtom(place))
+      if (isBranchAction(action)) get.set(blockedAtom(here), null)
       const forget = Effect.sync(() => {
-        if (action._tag !== 'Commit' && action._tag !== 'Stash') return
+        const used = action._tag === 'Commit' ? action.message : action._tag === 'Stash' ? action.name : null
+        // After a reload there may be another one by now.
+        if (used === null || get.registry.get(messageAtom(place)) !== used) return
         get.set(messageAtom(place), '')
         get.set(amendAtom(here), null)
       })
-      const texts = isBranchAction(action)
-        ? runBranchAction(place, action, get)
-        : Stream.unwrap(Backend.use((client) => Effect.succeed(client('RunGit', { place, action })))).pipe(
-            Stream.map((event) => {
-              if (event._tag === 'Said') return event.text
-              get.set(undoAtom(here), { text: didOf(action, event.finished), way: event.way })
-              return ''
-            }),
-            Stream.concat(Stream.drain(Stream.fromEffect(forget))),
-          )
-      return texts.pipe(
+      return Stream.unwrap(
+        Backend.use((client) =>
+          Effect.succeed(
+            asked._tag === 'Join' ? client('FollowRunning', { place }) : client('RunSlowly', { place, action: asked }),
+          ),
+        ),
+      ).pipe(
+        Stream.map((event) => {
+          if (event._tag === 'Said') return event.text
+          if (isBranchAction(action)) {
+            if (event._tag !== 'Moved') noteBranchEvent({ place, here, action }, event, get)
+          } else if (event._tag === 'Moved')
+            get.set(undoAtom(here), { text: didOf(action, event.finished), way: event.way })
+          return ''
+        }),
+        Stream.concat(Stream.drain(Stream.fromEffect(forget))),
         Stream.scan(
           () => '',
           (said, text) => (said + text).slice(-MAX_SAID),
@@ -121,6 +129,19 @@ export const slowActionAtom = Atom.family((place: Place) =>
         Stream.map((said) => ({ action: action._tag, said })),
       )
     })
+    .pipe(Atom.keepAlive),
+)
+/** Once for each place: joins what was begun there before the window was loaded again. */
+export const joiningAtom = Atom.family((place: Place) =>
+  Backend.runtime
+    .atom((get) =>
+      Backend.use((client) => client('ReadRunning', { place })).pipe(
+        Effect.map((action) => {
+          const slow = slowActionAtom(place)
+          if (action !== null && AsyncResult.isInitial(get.registry.get(slow))) get.set(slow, { _tag: 'Join', action })
+        }),
+      ),
+    )
     .pipe(Atom.keepAlive),
 )
 

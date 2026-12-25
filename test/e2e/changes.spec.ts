@@ -493,6 +493,58 @@ test('in a low window the panel scrolls above the terminal, not under it', async
   }
 })
 
+test('a commit goes on while the window is loaded again, which then tells how it ended', async ({ hearthside }) => {
+  const { page } = hearthside
+  prepare(hearthside)
+  const goOn = join(hearthside.project, '.git/go-on')
+  const hook = join(hearthside.project, '.git/hooks/pre-commit')
+  const waits = `#!/bin/sh\necho checking\nwhile [ ! -e '${goOn}' ]; do sleep 0.1; done\nrm '${goOn}'\n`
+  writeFileSync(hook, `${waits}echo "too expensive"\nexit 1\n`)
+  chmodSync(hook, 0o755)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  const bar = panel.getByRole('region', { name: 'Git' })
+  const message = panel.getByLabel('Commit message')
+  await message.fill('Sum the cart')
+  await message.press('Meta+Enter')
+  await expect(bar).toContainText('checking')
+  await page.reload()
+  await expect(bar).toContainText('Committing…')
+  await expect(bar).toContainText('checking')
+  writeFileSync(goOn, '')
+  await expect(bar).toContainText('Git refused')
+  await expect(bar).toContainText('too expensive')
+  await expect(message).toHaveValue('Sum the cart')
+  // Told once.
+  await page.reload()
+  await expect(message).toHaveValue('Sum the cart')
+  await expect(bar).toBeHidden()
+
+  writeFileSync(hook, waits)
+  await message.press('Meta+Enter')
+  await expect(bar).toContainText('checking')
+  await page.reload()
+  await expect(bar).toContainText('Committing…')
+  writeFileSync(goOn, '')
+  await expect(panel).toContainText('No changes')
+  await expect(message).toHaveValue('')
+  await expect(bar).toBeHidden()
+  expect(hearthside.git('log', '-1', '--format=%s')).toBe('Sum the cart')
+
+  // It can be stopped from there too.
+  hearthside.write('more.txt', 'x\n')
+  await expect(panel.getByRole('button', { name: 'Commit all 1' })).toBeVisible()
+  await message.fill('More')
+  await message.press('Meta+Enter')
+  await expect(bar).toContainText('checking')
+  await page.reload()
+  await bar.getByRole('button', { name: 'Stop' }).click()
+  await expect(bar).toBeHidden()
+  await expect(panel.getByRole('button', { name: 'Stage more.txt' })).toBeEnabled()
+  writeFileSync(goOn, '')
+  expect(hearthside.git('log', '-1', '--format=%s')).toBe('Sum the cart')
+})
+
 test('git leaves no empty space while it says nothing', async ({ hearthside }) => {
   const { page } = hearthside
   prepare(hearthside)

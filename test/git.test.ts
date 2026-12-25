@@ -22,8 +22,10 @@ import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
 import { saveCheckpoint } from '../src/backend/git/checkpoints.ts'
 import { fileIn, makeDiffReader } from '../src/backend/git/diff.ts'
 import { newestAsked } from '../src/backend/git/handlers.ts'
+import { slowGitHandlers } from '../src/backend/git/slowHandlers.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { type Errand, type Item, ItemId, ThreadId } from '../src/shared/domain.ts'
+import { Threads } from '../src/backend/Threads.ts'
+import { type Errand, type Item, ItemId, type Place, ProjectId, ThreadId } from '../src/shared/domain.ts'
 import type { ChangedFile, Comparison, GitAction, Repository } from '../src/shared/rpc/git.ts'
 
 const trashed: Array<string> = []
@@ -111,6 +113,79 @@ describe('the last turn', () => {
       )
     }),
   )
+})
+
+describe('a slow step', () => {
+  const place: Place = { projectId: ProjectId.make('p'), threadId: null }
+  const all = { _tag: 'Commit', message: 'Second', amend: null, all: true } as const
+  /** With a hook that speaks, waits for the file `go-on`, and ends with `code`. */
+  const slowly = Effect.fnUntraced(function* ({ git, root, write }: Effect.Success<typeof setup>, code: number) {
+    writeFileSync(
+      join(root, '.git/hooks/pre-commit'),
+      `#!/bin/sh\necho checking\nwhile [ ! -e .git/go-on ]; do sleep 0.05; done\necho checked\nexit ${code}\n`,
+    )
+    chmodSync(join(root, '.git/hooks/pre-commit'), 0o755)
+    write('a.txt', 'new\n')
+    const handlers = yield* slowGitHandlers.pipe(
+      Effect.provideService(Threads, { folderOf: () => Effect.succeed(root) } as unknown as Threads['Service']),
+    )
+    // The window begins it, and is gone once the hook has said something.
+    yield* handlers.RunSlowly({ place, action: all }).pipe(Stream.take(1), Stream.runDrain)
+    const heard = handlers.FollowRunning({ place }).pipe(
+      Stream.runFold(
+        () => '',
+        (said, event) => said + (event._tag === 'Said' ? event.text : event._tag),
+      ),
+    )
+    return {
+      ...{ ...handlers, heard },
+      running: handlers.ReadRunning({ place }),
+      goOn: Effect.sync(() => write('.git/go-on', '')),
+      last: () => git('log', '-1', '--format=%s'),
+      status: () => git('status', '--porcelain'),
+    }
+  })
+  const soon = (is: () => boolean) =>
+    Effect.sync(is).pipe(
+      Effect.tap((done) => (done ? Effect.void : Effect.sleep('50 millis'))),
+      Effect.repeat({ until: (done) => done }),
+    )
+
+  test('goes on without the window, and is joined with what it said so far', (repo) =>
+    Effect.gen(function* () {
+      const { goOn, heard, last, running } = yield* slowly(repo, 0)
+      assert.deepStrictEqual(yield* running, all)
+      const joined = yield* Effect.forkChild(heard, { startImmediately: true })
+      yield* goOn
+      const said = yield* Fiber.join(joined)
+      assert.match(said, /^checking\nchecked\n[\s\S]*Second/)
+      assert.strictEqual(last(), 'Second')
+      assert.isNull(yield* running)
+    }))
+
+  test('that failed with nobody there says so once', (repo) =>
+    Effect.gen(function* () {
+      const { goOn, heard, last, running, status } = yield* slowly(repo, 1)
+      yield* goOn
+      // Unstaged again, as the last thing it does.
+      yield* soon(() => status() === 'M a.txt')
+      const failure = yield* Effect.flip(heard)
+      assert.include(failure.message, 'checked')
+      assert.strictEqual(last(), 'First')
+      assert.isNull(yield* running)
+      assert.strictEqual(yield* heard, '')
+    }))
+
+  test('ends when it is stopped, and the next one gets its turn', (repo) =>
+    Effect.gen(function* () {
+      const { RunSlowly, StopRunning, goOn, last, running, status } = yield* slowly(repo, 0)
+      yield* StopRunning({ place })
+      assert.isNull(yield* running)
+      assert.deepStrictEqual([last(), status()], ['First', 'M a.txt'])
+      yield* goOn
+      yield* Stream.runDrain(RunSlowly({ place, action: all }))
+      assert.strictEqual(last(), 'Second')
+    }))
 })
 
 describe('changes', () => {
