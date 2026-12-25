@@ -3,20 +3,12 @@ import { AsyncResult } from 'effect/reactivity'
 import { useState } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import { replacementFor } from '../../shared/replace.ts'
-import type { Replaceable } from '../../shared/rpc/files.ts'
+import type { LeftOut, Replaceable } from '../../shared/rpc/files.ts'
 import { messageOf } from '../call.ts'
 import { isFinishKey } from '../finishKey.ts'
 import { Icon, IconButton } from '../Icon.tsx'
 import { openFile, type Shown } from '../openFile.ts'
-import {
-  type Outcome,
-  outcomeAtom,
-  type PlannedFile,
-  planAtom,
-  replacementAtom,
-  stepFor,
-  useReplace,
-} from './replacing.ts'
+import { outcomeAtom, type PlannedFile, planAtom, replacementAtom, stepFor, useReplace } from './replacing.ts'
 import { folderAtom, optionsAtom } from './state.ts'
 import { nameOf, parentOf } from './tabs.ts'
 import type { Buffers } from './useBuffers.ts'
@@ -112,6 +104,8 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
     setChoice({ of: plan?.found, out })
   }
 
+  const skipped = plan?.skipped ?? []
+  const nothing = skipped.length > 0 ? 'Nothing to replace.' : 'Nothing found.'
   const files = (plan?.files ?? []).map((file) => ({ ...file, keys: keysOf(file) }))
   const all = files.reduce((sum, { matches }) => sum + matches.length, 0)
   const steps = files
@@ -157,8 +151,11 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto pb-2 text-xs" aria-busy={result.waiting}>
           <p role="status" className="px-3 py-1 text-muted">
-            {plan === null ? 'Searching…' : all === 0 ? 'Nothing found.' : inFiles(all, files.length, plan.capped)}
+            {plan === null ? 'Searching…' : all === 0 ? nothing : inFiles(all, files.length, plan.capped)}
           </p>
+          <div className="px-3">
+            <Refused refused={skipped} said="Can’t be changed" />
+          </div>
           {files.map(({ keys, matches, path, source }) => {
             const out = keys.filter((key) => leftOut.has(key)).length
             return (
@@ -206,12 +203,13 @@ export const Replace = ({ buffers, place }: { readonly place: Place; readonly bu
   )
 }
 
-export const Refused = ({ refused }: Pick<Outcome, 'refused'>) => {
+export const Refused = (props: { readonly refused: LeftOut; readonly said?: string }) => {
+  const { refused, said = 'Left as they were' } = props
   const [first, ...others] = refused
   if (!first) return null
   return (
     <p role="alert" className="text-warn" title={refused.map(({ why }) => why).join('\n')}>
-      Left as they were: {first.path}
+      {said}: {first.path}
       {others.length > 0 && ` and ${others.length} more`}
     </p>
   )

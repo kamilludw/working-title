@@ -55,16 +55,22 @@ export const findReplaceable = Effect.fn('files.findReplaceable')(function* (
   const { capped, matches } = yield* search(root, folder, query, options)
   const find = makeFinder(query, options)
   const files: Array<ReplaceableFiles['files'][number]> = []
+  const skipped: Array<ReplaceableFiles['skipped'][number]> = []
   let left = MAX_MATCHES
   for (const [path, lines] of Map.groupBy(matches, ({ path }) => path)) {
-    const content = yield* Effect.promise(() => readContent(root, path).catch(() => null))
-    if (content?._tag !== 'Text') continue
+    const skip = (why: string) => skipped.push({ path, why: `${path}: ${why}` })
+    const content = yield* Effect.promise(() =>
+      readContent(root, path).catch((error: Error) => ({ _tag: 'Unreadable', why: error.message }) as const),
+    )
+    if (content._tag === 'Unreadable') skip(content.why)
+    if (content._tag !== 'Text') continue
     const found = (yield* find(content.text, new Set(lines.map(({ line }) => line)))).slice(0, left)
     if (found.length > 0) files.push({ path, version: content.version, matches: found })
+    else skip('Its matches can’t be replaced.')
     left -= found.length
     if (left === 0) break
   }
-  return { files, capped: capped || left === 0 } satisfies ReplaceableFiles
+  return { files, skipped, capped: capped || left === 0 } satisfies ReplaceableFiles
 })
 
 /** Changes each file that is still as it was. The others stay as they are, as do all after the disk is full. */

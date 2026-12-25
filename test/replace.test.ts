@@ -97,6 +97,32 @@ describe('replacing in files', () => {
     }).pipe(Effect.scoped, Effect.provide(Tools)),
   )
 
+  it.live('names the files that it has to leave out', () =>
+    Effect.gen(function* () {
+      const root = yield* setup
+      const write = (path: string, text: string | Uint8Array) => writeFileSync(join(root, path), text)
+      write('a.ts', 'price\n')
+      write('big.json', `price\n${'x'.repeat(2 * 1024 * 1024)}`)
+      write('excel.csv', Buffer.from('caf\u00e9;price\n', 'latin1'))
+      write('b.ts', 'the cost\n')
+      const found = yield* findReplaceable(root, WHOLE, 'price', PLAIN)
+      assert.deepStrictEqual(
+        found.files.map(({ path }) => path),
+        ['a.ts'],
+      )
+      assert.deepStrictEqual(found.skipped, [
+        { path: 'big.json', why: 'big.json: Larger than 2 MB.' },
+        { path: 'excel.csv', why: 'excel.csv: Not a text file.' },
+      ])
+      const other = yield* findReplaceable(root, WHOLE, '(?=cost)', { ...PLAIN, regex: true })
+      assert.deepStrictEqual(other, {
+        files: [],
+        skipped: [{ path: 'b.ts', why: 'b.ts: Its matches can’t be replaced.' }],
+        capped: false,
+      })
+    }).pipe(Effect.scoped, Effect.provide(Tools)),
+  )
+
   it.live('changes those that are as they were found', () =>
     Effect.gen(function* () {
       const root = yield* setup

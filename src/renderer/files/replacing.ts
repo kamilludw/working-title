@@ -77,7 +77,8 @@ export const planAtom = Atom.family((place: Place) =>
         .filter(({ path }) => !unsaved.includes(path))
         .map(({ matches, path, version }): PlannedFile => ({ path, source: { _tag: 'Disk', version }, matches }))
       const capped = found.capped || inEditors.some(({ matches }) => matches.length === MAX_MATCHES)
-      return { found, capped, files: [...inEditors, ...onDisk] }
+      const skipped = found.skipped.filter(({ path }) => !unsaved.includes(path))
+      return { found, capped, skipped, files: [...inEditors, ...onDisk] }
     })
   }),
 )

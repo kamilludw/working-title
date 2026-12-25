@@ -91,8 +91,12 @@ export const Replaceable = Schema.Struct({
   after: Schema.String,
 })
 export type Replaceable = typeof Replaceable.Type
+const LeftOut = Schema.Array(Schema.Struct({ path: Schema.String, why: Schema.String }))
+export type LeftOut = typeof LeftOut.Type
 export const ReplaceableFiles = Schema.Struct({
   files: Schema.Array(Schema.Struct({ path: Schema.String, version: FileVersion, matches: Schema.Array(Replaceable) })),
+  /** The search finds something in these too, but they can't be changed. */
+  skipped: LeftOut,
   /** There are more. */
   capped: Schema.Boolean,
 })
@@ -108,7 +112,7 @@ export type FileChanges = typeof FileChanges.Type
 export const ReplaceResult = Schema.Struct({
   /** With the versions they have now. */
   done: Schema.Array(Schema.Struct({ path: Schema.String, version: FileVersion })),
-  refused: Schema.Array(Schema.Struct({ path: Schema.String, why: Schema.String })),
+  refused: LeftOut,
 })
 export type ReplaceResult = typeof ReplaceResult.Type
 
