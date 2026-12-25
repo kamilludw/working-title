@@ -806,6 +806,34 @@ describe('search', () => {
     }),
   )
 
+  it.live('goes by when something was said, not by when it came into the app', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const { newThread, store } = yield* launch
+      const said = (id: string, text: string, at: number) => ({ ...item(id, { _tag: 'UserMessage', text }), at })
+      const [today, first, second] = [yield* newThread, yield* newThread, yield* newThread]
+      const broughtIn = yield* newThread
+      yield* store.saveItems(today, [said('new', 'needle, thread', 9_000), said('older', 'needle, thread', 8_000)])
+      yield* store.saveItems(broughtIn, [said('old', 'needle', 1_000), said('newer', 'needle', 2_000)])
+      yield* store.saveItems(broughtIn, [said('oldest', 'thread', 500)])
+      for (const id of [first, second]) yield* store.saveItems(id, [said('untimed', 'needle, thread', 0)])
+      const db = new DatabaseSync(join((yield* store.projects)[0]?.path ?? '', 'data.db'))
+      db.exec("UPDATE items SET at = NULL WHERE id = 'untimed'")
+      db.close()
+      const find = (...words: ReadonlyArray<string>) =>
+        Effect.map(store.search(words), ({ found }) =>
+          found.map(({ itemId, threadId }): [ThreadId, string | null] => [threadId, itemId]),
+        )
+      assert.deepStrictEqual(yield* find('needle'), [
+        [today, 'new'],
+        [broughtIn, 'newer'],
+        [second, 'untimed'],
+        [first, 'untimed'],
+      ])
+      assert.deepStrictEqual((yield* find('needle', 'thread')).at(-1), [broughtIn, 'newer'])
+    }),
+  )
+
   it.live('says when there are more chats than it lists', () =>
     Effect.gen(function* () {
       const { launch } = yield* setup

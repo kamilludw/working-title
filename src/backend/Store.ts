@@ -65,8 +65,9 @@ const Found = Schema.Struct({
 /** How many chats a search lists. */
 const LISTED = 50
 /**
- * How many matches a search groups, the newest: that holds up everything else. 5,000 of 10 KB take 0.05 s. Words too
- * short for the index are looked for in every match of the others, or older chats would be missing: 120,000 take 0.4 s.
+ * How many matches a search groups, those that were saved last: that holds up everything else. 5,000 of 10 KB take
+ * 0.05 s. Words too short for the index are looked for in every match of the others, or older chats would be missing:
+ * 120,000 take 0.4 s.
  */
 const GROUPED = 5_000
 const Setting = Schema.Struct({ key: Schema.String, value: Schema.String })
@@ -434,7 +435,7 @@ export class Store extends Context.Service<
         return yield* decodeFound(
           yield* sql`WITH
             hits AS MATERIALIZED (
-              SELECT items.seq, threadId
+              SELECT items.seq, threadId, at
               FROM item_search JOIN items ON items.seq = item_search.rowid JOIN item_texts ON item_texts.seq = items.seq
               WHERE ${sql.and([
                 sql`item_search MATCH ${long.map(quoted).join(' ')}`,
@@ -443,19 +444,19 @@ export class Store extends Context.Service<
               ORDER BY item_search.rowid DESC LIMIT ${GROUPED}
             ),
             chats AS MATERIALIZED (
-              SELECT threadId, max(seq) AS newest, count(*) - 1 AS more FROM hits
-              GROUP BY threadId ORDER BY newest DESC LIMIT ${LISTED + 1}
+              SELECT threadId, max(at) AS newest, max(seq) AS latest, count(*) - 1 AS more FROM hits
+              GROUP BY threadId ORDER BY newest DESC, latest DESC LIMIT ${LISTED + 1}
             ),
-            shown AS MATERIALIZED (
-              SELECT newest, more, coalesce(
-                max(CASE WHEN json ->> '$.content._tag' IN ('UserMessage', 'AgentMessage', 'Proposal', 'Answers')
-                  THEN seq END),
-                newest
-              ) AS seq
-              FROM chats JOIN hits USING (threadId) JOIN items USING (seq) GROUP BY chats.threadId
+            ranked AS (
+              SELECT chats.*, seq, row_number() OVER (PARTITION BY threadId ORDER BY
+                json ->> '$.content._tag' IN ('UserMessage', 'AgentMessage', 'Proposal', 'Answers') DESC,
+                hits.at DESC, seq DESC
+              ) AS nth
+              FROM chats JOIN hits USING (threadId) JOIN items USING (threadId, seq)
             )
-            SELECT items.threadId, items.id AS itemId, items.at, item_texts.text, more
-            FROM shown JOIN items USING (seq) JOIN item_texts USING (seq) ORDER BY newest DESC`,
+            SELECT threadId, items.id AS itemId, items.at, item_texts.text, more
+            FROM ranked JOIN items USING (threadId, seq) JOIN item_texts USING (seq)
+            WHERE nth = 1 ORDER BY newest DESC, latest DESC`,
         )
       })
       /** The other chats that have each of the words somewhere, with the item that has the most of them. */
@@ -490,7 +491,7 @@ export class Store extends Context.Service<
         const found = yield* decodeFound(
           yield* sql`WITH best AS (
               SELECT items.seq, row_number() OVER (
-                PARTITION BY threadId ORDER BY count(*) DESC, items.seq DESC
+                PARTITION BY threadId ORDER BY count(*) DESC, at DESC, items.seq DESC
               ) AS nth
               FROM json_each(${JSON.stringify(long.map(quoted))}) AS word
                 CROSS JOIN item_search JOIN items ON items.seq = item_search.rowid
@@ -500,7 +501,7 @@ export class Store extends Context.Service<
             )
             SELECT threadId, items.id AS itemId, at, text, 0 AS more
             FROM best JOIN items USING (seq) JOIN item_texts USING (seq)
-            WHERE nth = 1 ORDER BY seq DESC LIMIT ${LISTED + 1}`,
+            WHERE nth = 1 ORDER BY at DESC, seq DESC LIMIT ${LISTED + 1}`,
         )
         const inItems = new Set(found.map(({ threadId }) => threadId))
         const byName = left.flatMap(({ id }) =>
