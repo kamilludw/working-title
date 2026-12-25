@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -35,6 +35,7 @@ import {
 import type { ToMain } from '../src/shared/host.ts'
 import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
 import type { Care } from '../src/shared/rpc/care.ts'
+import { WAITING } from '../src/shared/transcript.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
 import { asBefore } from './oldDatabase.ts'
 import { sleepingMac } from './sleeping.ts'
@@ -719,6 +720,59 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'run two at a time, and the others say that they wait',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, launch } = yield* setup
+        const { care, itemsOf, lastly, projectId, quit, story, threads, until } = yield* launch
+        const [log, go] = [join(folder, '..', 'log'), join(folder, '..', 'go')]
+        yield* care.SetCheckCommand({ projectId, command: `echo + >> '${log}'; ${waitFor(go)}; echo - >> '${log}'` })
+        const begin = Effect.fnUntraced(function* (name: string) {
+          const path = join(folder, '..', name)
+          git('worktree', 'add', '-qb', name, path)
+          const { id } = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
+          yield* threads.sendTurn(id, 'write a.txt')
+          yield* lastly(id, 'check running')
+          return id
+        })
+        const outputOf = (id: ThreadId) =>
+          Effect.map(itemsOf(id), (all) => {
+            const { content } = all.at(-1) ?? {}
+            return content?._tag === 'Check' ? content.output : null
+          })
+        const logged = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [])
+        const [one, two] = [yield* begin('one'), yield* begin('two')]
+        yield* until(Effect.sync(logged), (all) => all.length === 2)
+        const waiting: Array<ThreadId> = []
+        for (const name of ['three', 'four', 'five', 'six', 'seven']) {
+          const id = yield* begin(name)
+          assert.strictEqual(yield* outputOf(id), WAITING)
+          waiting.push(id)
+        }
+        const [stopped, wentOn, ...others] = waiting as [ThreadId, ThreadId, ...Array<ThreadId>]
+        yield* care.StopCheck({ threadId: stopped })
+        assert.deepStrictEqual(yield* story(stopped), ['user', 'check interrupted'])
+        assert.strictEqual(yield* outputOf(stopped), '')
+        yield* threads.sendTurn(wentOn, 'wait')
+        yield* until(story(wentOn), (all) => all.includes('check interrupted'))
+        assert.notInclude(yield* story(wentOn), 'check running')
+        yield* Effect.promise(() => setTimeout(500))
+        assert.deepStrictEqual(logged(), ['+', '+'])
+
+        writeFileSync(go, '')
+        for (const id of [one, two, ...others]) yield* lastly(id, 'check completed')
+        assert.strictEqual(yield* outputOf(one), '')
+        const running = logged().map((_, at, all) =>
+          all.slice(0, at + 1).reduce((n, it) => n + (it === '+' ? 1 : -1), 0),
+        )
+        assert.lengthOf(running, 10)
+        assert.isAtMost(Math.max(...running), 2)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'don’t keep the news back without the switch',
     () =>
       Effect.gen(function* () {
@@ -1166,7 +1220,7 @@ describe('checks after a turn', () => {
     'stop after a quarter of an hour',
     () =>
       Effect.gen(function* () {
-        const { care, lastly, newThread, projectId, quit, threads } = yield* (yield* setup).launch
+        const { care, lastly, newThread, projectId, quit, threads, told, until } = yield* (yield* setup).launch
         const id = yield* newThread
         yield* care.SetFixing({ threadId: id, on: true })
         yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
@@ -1175,6 +1229,39 @@ describe('checks after a turn', () => {
         yield* TestClock.adjust('15 minutes')
         const story = yield* lastly(id, 'Stopped fixing: the check took more than 15 minutes.')
         assert.deepStrictEqual(story.slice(0, 2), ['user', 'check interrupted'])
+        yield* until(Effect.sync(told), (all) => all.length > 0)
+        assert.deepStrictEqual(told(), ['Stopped fixing: the check took more than 15 minutes.'])
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.effect(
+    'have that long from when they start, not while they wait for others',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, launch } = yield* setup
+        const { care, itemsOf, lastly, projectId, quit, story, threads, until } = yield* launch
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
+        const ids: Array<ThreadId> = []
+        for (const name of ['one', 'two', 'three']) {
+          const path = join(folder, '..', name)
+          git('worktree', 'add', '-qb', name, path)
+          const { id } = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
+          yield* threads.sendTurn(id, 'write a.txt')
+          yield* lastly(id, 'check running')
+          ids.push(id)
+        }
+        const [one, two, last] = ids as [ThreadId, ThreadId, ThreadId]
+        yield* TestClock.adjust('15 minutes')
+        const over = 'The check took more than 15 minutes.'
+        for (const id of [one, two]) yield* lastly(id, over)
+        yield* until(itemsOf(last), (all) => !JSON.stringify(all).includes(WAITING))
+        yield* TestClock.adjust('14 minutes')
+        yield* Effect.promise(() => setTimeout(300))
+        assert.deepStrictEqual(yield* story(last), ['user', 'check running'])
+        yield* TestClock.adjust('1 minute')
+        yield* lastly(last, over)
         yield* quit
       }),
     120_000,

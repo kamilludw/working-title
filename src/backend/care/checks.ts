@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Cause, Clock, Effect, FiberMap, Option, Queue, Semaphore, Stream } from 'effect'
 import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
+import { WAITING } from '../../shared/transcript.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
 import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
@@ -13,6 +14,8 @@ import type { CareStore } from './CareStore.ts'
 import { afterFailure, wasFixing } from './fixing.ts'
 
 const MINUTES = 15
+/** So many run at once: ten chats that finish together would only slow each other down, until the time is up. */
+const AT_ONCE = 2
 /** Of what it prints. The transcript keeps less. */
 const MAX_OUTPUT = 200_000
 const LONG_AGO = 'The last changes are unchecked. That was more than 12 hours ago, so the check didn’t run by itself.'
@@ -33,6 +36,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     Effect.suspend(() => (store.of(id).owedSince === owedSince ? Effect.void : store.save(id, { owedSince }))).pipe(
       Effect.uninterruptible,
     )
+  const slots = Semaphore.makeUnsafe(AT_ONCE)
   /** So that two chats in one folder never check it at the same time. */
   const folders = new Map<string, Semaphore.Semaphore>()
   const turnOf = (folder: string) => {
@@ -101,8 +105,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         status,
         content: { _tag: 'Check', command, output: `${plain(said)}${more}` },
       })
-    yield* put('running')
-    const result = yield* Effect.gen(function* () {
+    const run = Effect.gen(function* () {
+      yield* put('running')
       const heard = yield* Queue.make<string>()
       yield* Stream.fromQueue(heard).pipe(
         Stream.runForEach((text) => threads.appendText(threadId, id, plain(text))),
@@ -129,8 +133,18 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         return Effect.succeed('failed' as const)
       }),
       (checking) => within(Effect.asSome(checking), MINUTES * 60_000, () => Effect.succeedNone),
-      Effect.onInterrupt(() => Effect.ignore(put('interrupted'))),
     )
+    const result = yield* slots
+      .withPermitsIfAvailable(1)(run)
+      .pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.andThen(put('running', WAITING), slots.withPermit(run)),
+            onSome: Effect.succeed,
+          }),
+        ),
+        Effect.onInterrupt(() => Effect.ignore(put('interrupted'))),
+      )
     if (Option.isSome(result)) {
       yield* put(result.value)
       return result.value

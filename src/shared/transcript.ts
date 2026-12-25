@@ -69,6 +69,9 @@ export const checkIn = (items: ReadonlyArray<Item>) => {
   return last?.content._tag === 'Check' ? { ...last, content: last.content } : null
 }
 
+/** The output of a check that has yet to start, as too many others run. */
+export const WAITING = 'Waiting for other checks…'
+
 /** The notice after which an agent has forgotten the messages before it, because the user asked for that. */
 export const CLEARED = 'Claude no longer sees the messages above.'
 /** The end of the notice after which an agent only knows what `handOver` told it of what was before. */
