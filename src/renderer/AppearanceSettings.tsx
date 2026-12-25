@@ -21,7 +21,7 @@ export const AppearanceSettings = () => {
     void window.bridge.setAppearance(next)
   }
   return (
-    <div className="grid w-fit grid-cols-[auto_auto] items-center justify-items-start gap-x-4 gap-y-1">
+    <div className="grid w-fit grid-cols-[auto_auto] items-center justify-items-start gap-x-4 gap-y-1 @max-[400px]:grid-cols-1">
       <span>Theme</span>
       <Segments
         label="Theme"
@@ -30,7 +30,7 @@ export const AppearanceSettings = () => {
         disabled={false}
         onChange={(id) => set({ theme: THEMES.find((theme) => theme === id) ?? 'system' })}
       />
-      <span />
+      <span className="@max-[400px]:hidden" />
       <div className="pb-2">
         <About>System follows macOS.</About>
       </div>
@@ -42,7 +42,7 @@ export const AppearanceSettings = () => {
         disabled={false}
         onChange={(id) => set({ zoom: Number(id) })}
       />
-      <span />
+      <span className="@max-[400px]:hidden" />
       <About>How large text and everything else is. The same as ⌘+ and ⌘−; ⌘0 goes back to 100%.</About>
     </div>
   )

@@ -31,7 +31,11 @@ export const Segments = (props: {
 }) => {
   const name = useId()
   return (
-    <fieldset disabled={props.disabled} className="flex rounded-full bg-line p-0.5 disabled:opacity-50">
+    <fieldset
+      disabled={props.disabled}
+      // As round as one line can be, also with two.
+      className="flex flex-wrap rounded-[14px] bg-line p-0.5 disabled:opacity-50"
+    >
       <legend className="sr-only">{props.label}</legend>
       {props.options.map((option) => (
         <label

@@ -91,7 +91,8 @@ const Table = (props: {
   readonly of: string
   readonly rows: ReadonlyArray<{ readonly key: string; readonly name: ReactNode; readonly use: TokenUse }>
 }) => (
-  <table className="w-full table-fixed tabular-nums">
+  // Where that is too narrow, the numbers are below the name.
+  <table className="w-full table-fixed tabular-nums @max-[400px]:[&_th]:w-auto @max-[400px]:[&_th:first-child]:col-span-3 @max-[400px]:[&_tr]:grid @max-[400px]:[&_tr]:grid-cols-3">
     <thead className="text-xs text-muted">
       <tr className="[&>th]:py-1 [&>th]:font-normal">
         <th scope="col" className="text-left">

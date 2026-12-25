@@ -99,3 +99,28 @@ test('settings stay in place when a page of them gets a scroll bar', async ({ he
     expect(long.width).toBe(short.width)
   }
 })
+
+test('no page of the settings is wider than a narrow window with large text', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(640, 760)
+    BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1.25)
+  })
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(512)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  for (const [section, shows] of [
+    ['General', 'Quick ask'],
+    ['Usage', 'Last 30 days, in this app'],
+    ['Appearance', 'Size'],
+  ] as const) {
+    await page.getByRole('button', { name: section, exact: true }).click()
+    const region = page.getByRole('region', { name: section, exact: true })
+    await expect(region.getByText(shows, { exact: true }).last()).toBeVisible()
+    const over = await region
+      .locator('header + div')
+      .evaluate((scroller) => scroller.scrollWidth - scroller.clientWidth)
+    expect(over, section).toBe(0)
+  }
+})

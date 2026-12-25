@@ -21,7 +21,7 @@ export const GeneralSettings = ({ call }: { readonly call: (request: Call) => Pr
   return (
     <div className="space-y-4">
       <div>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span>Quick ask</span>
           <Segments
             label="Quick ask"
