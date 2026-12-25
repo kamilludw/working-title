@@ -6,7 +6,7 @@ import { Deferred, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Exec } from '../src/backend/Exec.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Schedules } from '../src/backend/Schedules.ts'
+import { type NewSchedule, Schedules } from '../src/backend/Schedules.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { AccountId, isActive } from '../src/shared/domain.ts'
@@ -258,6 +258,104 @@ describe('Schedules', () => {
         yield* TestClock.adjust('1 minute')
         yield* untilCount(1)
       }).pipe(Effect.provide(layerOn(dir).pipe(Layer.provide(mac.layer))), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('still start with their new text when they are corrected just after their time', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      yield* TestClock.setTime(at('2026-12-23T07:00'))
+      const mac = yield* sleepingMac
+      yield* Effect.gen(function* () {
+        const [schedules, threads] = [yield* Schedules, yield* Threads]
+        // By the clock of the Mac, as in the app.
+        const save = (schedule: NewSchedule) => Effect.provide(schedules.save(schedule), mac.layer)
+        const { id: projectId } = yield* threads.addProject(dir)
+        const account = AccountId.make('codex')
+        const look = { projectId, message: 'look', account, permission: 'ask', on: true } as const
+        const daily = (time: string, days: readonly [0 | 3, ...ReadonlyArray<0 | 3>] = [0, 3]) =>
+          ({ ...look, when: { _tag: 'Weekly', days, time } }) as const
+        const once = { ...look, name: 'Once', when: { _tag: 'Once', at: '2026-12-23T08:03' } } as const
+        for (const name of ['Text', 'Moved', 'Paused'])
+          yield* save({ ...daily('08:03'), id: ScheduleId.make(name), name })
+        yield* save({ ...once, id: ScheduleId.make('Once') })
+        yield* mac.sleep(4_200_000)
+        yield* TestClock.adjust('25 seconds')
+        // It is 08:10, and nothing starts yet. A Wednesday.
+        const [text, moved, paused, single] = ['Text', 'Moved', 'Paused', 'Once'].map((id) => ScheduleId.make(id))
+        if (!text || !moved || !paused || !single) return assert.fail('no ids')
+        yield* save({ ...daily('08:03', [3, 0]), id: text, name: 'Text', message: 'look closely' })
+        yield* save({ ...once, id: single, message: 'look once' })
+        yield* save({ ...daily('08:04'), id: moved, name: 'Moved' })
+        yield* save({ ...daily('08:03'), id: paused, name: 'Paused', on: false })
+        yield* save({ ...daily('08:03'), id: paused, name: 'Paused' })
+        yield* TestClock.adjust('1 minute')
+        yield* untilCount(2)
+        yield* save({ ...daily('08:03'), id: text, name: 'Text', message: 'again' })
+        assert.match((yield* Effect.flip(save({ ...once, id: single }))).message, /passed/)
+        yield* TestClock.adjust('10 minutes')
+        const { threads: chats } = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
+        const said = yield* Effect.forEach(chats, ({ id }) => threads.peek(id))
+        assert.deepStrictEqual(
+          said
+            .flatMap((chat) => chat?.items ?? [])
+            .flatMap(({ content }) => (content._tag === 'UserMessage' ? [content.text] : []))
+            .toSorted(),
+          ['look closely', 'look once'],
+        )
+      }).pipe(Effect.provide(layerOn(dir).pipe(Layer.provide(mac.layer))), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('go by what they are when their turn comes, also when the one before takes a while', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      const [starting, go] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+      const slow = Layer.effect(
+        Threads,
+        Effect.map(Threads, (threads) =>
+          Threads.of({
+            ...threads,
+            renameThread: (id, title) =>
+              Deferred.succeed(starting, undefined).pipe(
+                Effect.andThen(Deferred.await(go)),
+                Effect.andThen(threads.renameThread(id, title)),
+              ),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(Threads.layer))
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const schedules = yield* Schedules
+        const { id: projectId } = yield* (yield* Threads).addProject(dir)
+        const when = { _tag: 'Weekly', days: [3], time: '08:10' } as const
+        const account = AccountId.make('codex')
+        const look = { projectId, message: 'look', account, permission: 'ask', on: true, when } as const
+        for (const name of ['First', 'Deleted', 'Paused', 'Last'])
+          yield* schedules.save({ ...look, id: ScheduleId.make(name), name })
+        yield* TestClock.adjust('11 minutes')
+        yield* Deferred.await(starting)
+        yield* schedules.remove(ScheduleId.make('Deleted'))
+        yield* schedules.save({ ...look, id: ScheduleId.make('Paused'), name: 'Paused', on: false })
+        yield* Deferred.succeed(go, undefined)
+        yield* untilTitles((all) => all.some((title) => title.startsWith('Last')))
+        assert.deepStrictEqual((yield* titles)?.map((title) => title.split(' ')[0]).toSorted(), ['First', 'Last'])
+        const [all] = yield* Stream.runCollect(Stream.take(schedules.all, 1))
+        assert.deepStrictEqual(
+          all?.map(({ name, on }) => [name, on]),
+          [
+            ['First', true],
+            ['Paused', false],
+            ['Last', true],
+          ],
+        )
+      }).pipe(Effect.provide(layerOn(dir, slow)), Effect.scoped)
     }).pipe(Effect.scoped),
   )
 

@@ -8,6 +8,7 @@ import {
   Option,
   Schedule as Repeat,
   Schema,
+  Semaphore,
   type Stream,
   SubscriptionRef,
 } from 'effect'
@@ -31,6 +32,11 @@ const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
 const encode = Schema.encodeEffect(Row)
 
 const day = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+
+const isSame = (a: When, b: When) =>
+  a._tag === 'Weekly'
+    ? b._tag === 'Weekly' && a.time === b.time && a.days.toSorted().join() === b.days.toSorted().join()
+    : b._tag === 'Once' && a.at === b.at
 
 export type NewSchedule = Omit<Schedule, 'id' | 'since'> & { readonly id: ScheduleId | null }
 
@@ -90,13 +96,35 @@ export class Schedules extends Context.Service<
       /** The day each last ran for: on a journey west, its time comes twice on one day. */
       const ran = new Map<ScheduleId, string>()
 
-      const runOne = Effect.fnUntraced(function* (schedule: Schedule, due: number, now: number) {
-        // First, so that one that can't start doesn't try again every time.
+      /** One is changed in one step, or a run that begins meanwhile would undo what the user did. */
+      const changing = yield* Semaphore.make(1)
+      const find = (id: ScheduleId) => SubscriptionRef.getUnsafe(all).find((other) => other.id === id)
+
+      /** Notes that the time of one has come, if it has. Then `recent` is its moment, or null when that is too long ago. */
+      const take = Effect.fnUntraced(function* (id: ScheduleId, now: number) {
+        // The one before it may have taken a while to start.
+        const schedule = find(id)
+        const due = schedule?.on ? nextRun(schedule.when, schedule.since) : null
+        if (!schedule || due === null) return null
+        // Left out ahead of its time, so that the page doesn't promise it.
+        if (dayOf(new Date(due)) <= (ran.get(id) ?? '')) {
+          yield* write({ ...schedule, since: due })
+          return null
+        }
+        if (due > now) return null
         yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly' })
         const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
         // Another one comes, so nobody needs to know.
-        if (recent !== null && recent > now) return
-        if (recent !== null) ran.set(schedule.id, dayOf(new Date(recent)))
+        if (recent !== null && recent > now) return null
+        if (recent !== null) ran.set(id, dayOf(new Date(recent)))
+        return { schedule, due, recent }
+      }, changing.withPermit)
+
+      const runOne = Effect.fnUntraced(function* (id: ScheduleId, now: number) {
+        // First, so that one that can't start doesn't try again every time.
+        const taken = yield* take(id, now)
+        if (taken === null) return
+        const { due, recent, schedule } = taken
         const tell = (id: ThreadId) => threads.tell(id, missedText('schedule was not started', due, schedule.message))
         yield* start(schedule, true, recent === null ? tell : undefined).pipe(
           Effect.catchCause((cause) => Effect.logError('a schedule could not start', cause)),
@@ -110,13 +138,7 @@ export class Schedules extends Context.Service<
         if (!isSteady(now)) return
         // Those of a deleted project are gone.
         yield* reload
-        for (const schedule of SubscriptionRef.getUnsafe(all)) {
-          const due = schedule.on ? nextRun(schedule.when, schedule.since) : null
-          if (due === null) continue
-          // Left out ahead of its time, so that the page doesn't promise it.
-          if (dayOf(new Date(due)) <= (ran.get(schedule.id) ?? '')) yield* write({ ...schedule, since: due })
-          else if (due <= now) yield* runOne(schedule, due, now)
-        }
+        for (const { id } of SubscriptionRef.getUnsafe(all)) yield* runOne(id, now)
       }).pipe(Effect.catchCause((cause) => Effect.logError('schedules could not run', cause)))
       // Often, because a timer for the exact moment would be late after the computer slept.
       yield* Effect.forkScoped(Effect.repeat(runDue, Repeat.spaced('20 seconds')))
@@ -127,16 +149,21 @@ export class Schedules extends Context.Service<
           const name = yield* nameFrom(schedule.name)
           if (schedule.message.trim() === '') return yield* new Rejected({ message: 'Write a message first.' })
           yield* threads.folderOf({ projectId: schedule.projectId, threadId: null })
-          const since = yield* Clock.currentTimeMillis
+          const current = id ? find(id) : undefined
+          const isSameTime = current !== undefined && isSame(current.when, schedule.when)
+          // One that is due but waits, say as the Mac has just woken, can still be corrected.
+          const isKept = isSameTime && current.on && schedule.on
+          const since = isKept ? current.since : yield* Clock.currentTimeMillis
           if (schedule.on && nextRun(schedule.when, since) === null)
             return yield* new Rejected({ message: 'That time has passed. Choose a later one.' })
           yield* write({ ...schedule, name, id: id ?? ScheduleId.make(randomUUID()), since })
           // It may be for later today.
-          if (id) ran.delete(id)
-        }),
-        remove: (id) => sql`DELETE FROM schedules WHERE id = ${id}`.pipe(Effect.orDie, Effect.andThen(reload)),
+          if (id && !isSameTime) ran.delete(id)
+        }, changing.withPermit),
+        remove: (id) =>
+          sql`DELETE FROM schedules WHERE id = ${id}`.pipe(Effect.orDie, Effect.andThen(reload), changing.withPermit),
         run: Effect.fn('Schedules.run')(function* (id) {
-          const schedule = SubscriptionRef.getUnsafe(all).find((other) => other.id === id)
+          const schedule = find(id)
           if (!schedule) return yield* new Rejected({ message: 'This schedule no longer exists.' })
           return yield* start(schedule, false)
         }),
