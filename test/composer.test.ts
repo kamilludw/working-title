@@ -137,4 +137,8 @@ describe('finding', () => {
     expect(matchesIn(items, 'bold.ts')).toHaveLength(1)
     expect(matchesIn(items, ' ')).toEqual([])
   })
+  it('counts what a message of the user’s shows, not how its code is marked', () => {
+    const items = [item('a', { _tag: 'UserMessage', text: 'see tests\n```ts\ntsc()\n```' })]
+    expect(matchesIn(items, 'ts')).toHaveLength(2)
+  })
 })

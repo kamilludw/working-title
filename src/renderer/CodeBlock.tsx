@@ -14,7 +14,13 @@ const load = async (language: string) => {
   highlighters.set(language, await highlighterFor(language).catch(() => null))
 }
 
-export const CodeBlock = ({ code, language }: { readonly code: string; readonly language: string }) => {
+export const CodeBlock = (props: {
+  readonly language: string
+  readonly code: string
+  /** When only its start is in sight. What is copied is still all of it. */
+  readonly shown?: string
+}) => {
+  const { language, shown: code = props.code } = props
   const [, setLoaded] = useState(0)
   const highlight = highlighters.get(language)
   useEffect(() => {
@@ -48,7 +54,7 @@ export const CodeBlock = ({ code, language }: { readonly code: string; readonly 
       )}
       {/* Beside the code, or it would cover the end of a long line. */}
       <span className="flex p-1.5">
-        <CopyButton label="Copy code" text={code} />
+        <CopyButton label="Copy code" text={props.code} />
       </span>
     </div>
   )

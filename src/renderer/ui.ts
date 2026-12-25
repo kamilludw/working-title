@@ -53,10 +53,14 @@ export const draftsAtom = Atom.writable(
   },
 )
 
+export interface Target {
+  readonly threadId: ThreadId
+  readonly itemId: ItemId
+  /** On the way to another one: what is folded in it stays that way. */
+  readonly passing?: true
+}
 /** The item that the open thread has yet to scroll to. */
-export const targetAtom = Atom.make<{ readonly threadId: ThreadId; readonly itemId: ItemId } | null>(null).pipe(
-  Atom.keepAlive,
-)
+export const targetAtom = Atom.make<Target | null>(null).pipe(Atom.keepAlive)
 
 /** The chat whose question gets the focus as soon as it is there, instead of the message box. */
 export const answeringAtom = Atom.make<ThreadId | null>(null).pipe(Atom.keepAlive)

@@ -1,4 +1,5 @@
 import type { Item, ItemId } from '../shared/domain.ts'
+import { partsOf } from './ownText.ts'
 
 /** What Markdown writes differently from how it looks. Without it, the same text is found in both. */
 const LEFT_OUT = /[\s*_`~#]/
@@ -21,6 +22,13 @@ const textOf = ({ content }: Item): string => {
       return content.answers.map(({ answer, question }) => `${question}\n${answer ?? ''}`).join('\n')
     case 'FilesRestored':
       return content.to ?? ''
+    case 'UserMessage':
+      // Without the language of a block, which isn't shown.
+      return content.by === undefined
+        ? partsOf(content.text)
+            .map((part) => (part._tag === 'Text' ? part.text : part.code))
+            .join('\n')
+        : content.text
     default:
       return content.text
   }

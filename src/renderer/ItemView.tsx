@@ -1,11 +1,13 @@
-import { createContext, memo, type ReactNode, useContext, useState } from 'react'
+import { createContext, memo, type ReactNode, useContext, useMemo, useState } from 'react'
 import { errandLine, type ImageId, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
+import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
 import { FileDiff } from './Diff.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { Icon, IconButton } from './Icon.tsx'
 import { MessageActions } from './MessageActions.tsx'
+import { partsOf, startOf } from './ownText.ts'
 import { PassOn } from './PassOn.tsx'
 import { Picture } from './Picture.tsx'
 import { PlanView } from './PlanView.tsx'
@@ -26,18 +28,9 @@ export const AskedContext = createContext<ReadonlyArray<ItemId>>([])
 /** Items that are open, also once they join a row, which draws them anew. */
 const opened = new Set<ItemId>()
 
-/** One line that opens. What is in it only exists while it is open: a long chat has megabytes of output. */
-const Details = (props: {
-  readonly summary: ReactNode
-  readonly status?: ItemStatus
-  /** What it shows: one item, or several that each open by themselves. */
-  readonly of: ReadonlyArray<ItemId>
-  /** Opens it. The user can still close it. */
-  readonly revealed: boolean
-  readonly className: string
-  readonly children: ReactNode
-}) => {
-  const wanted = props.revealed || props.of.some((id) => opened.has(id))
+/** `revealed` opens it. The user can still close it. */
+const useOpen = (of: ReadonlyArray<ItemId>, isRevealed: boolean) => {
+  const wanted = isRevealed || of.some((id) => opened.has(id))
   const [open, setOpen] = useState(wanted)
   const [revealed, setRevealed] = useState(wanted)
   // Not in an effect: what is in here has to be there before the transcript looks for the text in it.
@@ -47,9 +40,23 @@ const Details = (props: {
   }
   const toggle = (open: boolean) => {
     setOpen(open)
-    if (!open) for (const id of props.of) opened.delete(id)
-    else if (props.of.length === 1) for (const id of props.of) opened.add(id)
+    if (!open) for (const id of of) opened.delete(id)
+    else if (of.length === 1) for (const id of of) opened.add(id)
   }
+  return [open, toggle] as const
+}
+
+/** One line that opens. What is in it only exists while it is open: a long chat has megabytes of output. */
+const Details = (props: {
+  readonly summary: ReactNode
+  readonly status?: ItemStatus
+  /** What it shows: one item, or several that each open by themselves. */
+  readonly of: ReadonlyArray<ItemId>
+  readonly revealed: boolean
+  readonly className: string
+  readonly children: ReactNode
+}) => {
+  const [open, toggle] = useOpen(props.of, props.revealed)
   const asked = useContext(AskedContext)
   const isWaiting = props.status === 'running' && props.of.some((id) => asked.includes(id))
   const status = isWaiting ? 'waiting' : props.status && STATUS[props.status]
@@ -80,6 +87,47 @@ const Code = ({ children, repeated }: { readonly children: ReactNode; readonly r
 const Output = ({ children }: { readonly children: string }) => (
   <pre className="max-h-96 overflow-auto font-mono text-xs whitespace-pre-wrap">{children}</pre>
 )
+
+/** Keeps what is in sight where it is, though more of it comes: at the end, the transcript would go on to the new end. */
+export const StayContext = createContext(() => {})
+
+/** What the user wrote, with only its start in sight when it is long. */
+const OwnText = (props: { readonly id: ItemId; readonly text: string; readonly revealed: boolean }) => {
+  const parts = useMemo(() => partsOf(props.text), [props.text])
+  const start = useMemo(() => startOf(parts), [parts])
+  const [open, toggle] = useOpen([props.id], props.revealed)
+  const stay = useContext(StayContext)
+  return (
+    <>
+      {(open ? parts : (start ?? parts)).map((part, at) =>
+        part._tag === 'Text' ? (
+          <p key={at} className="wrap-anywhere whitespace-pre-wrap">
+            {part.text}
+          </p>
+        ) : (
+          <div key={at} className="prose">
+            <CodeBlock {...part} />
+          </div>
+        ),
+      )}
+      {start && (
+        <button
+          type="button"
+          // The app's word, which the search in a chat must not find.
+          data-repeated
+          aria-expanded={open}
+          className="block text-xs text-muted hover:text-text"
+          onClick={() => {
+            stay()
+            toggle(!open)
+          }}
+        >
+          {open ? 'Show less' : 'Show all'}
+        </button>
+      )}
+    </>
+  )
+}
 
 const Pictures = (props: { readonly threadId: ThreadId; readonly ids: ReadonlyArray<ImageId> }) => (
   <div className="flex flex-wrap gap-2">
@@ -196,7 +244,7 @@ const ItemView = ({
           <div className="flex flex-row-reverse flex-wrap items-center gap-x-1 gap-y-2">
             <div className="w-fit max-w-[85%] space-y-2 rounded-lg bg-panel px-3 py-2">
               {content.images && <Pictures threadId={threadId} ids={content.images} />}
-              {content.text !== '' && <p className="wrap-anywhere whitespace-pre-wrap">{content.text}</p>}
+              {content.text !== '' && <OwnText id={item.id} text={content.text} revealed={revealed} />}
             </div>
             <MessageActions
               threadId={threadId}

@@ -83,3 +83,39 @@ test('the button of a code block covers none of its code', async ({ hearthside }
   expect(code.x + code.width).toBeLessThanOrEqual(button.x)
   expect(button.y).toBeLessThan(code.y + 10)
 })
+
+test('a long message of yours is folded, and its code keeps its form', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  const lines = Array.from({ length: 160 }, (_, at) => `line ${at + 1} of the log`)
+  await resize(hearthside, 1100)
+  await hearthside.send(`slow make test failed:\n\n\`\`\`\n${lines.join('\n')}\n\`\`\`\n\nWhy?`)
+  await expect(reply(hearthside)).toContainText('Done at last.')
+  const own = log.locator('[data-item]').first()
+  await expect(own.locator('pre')).toContainText('line 14 of the log')
+  await expect(own).not.toContainText('line 20 of the log')
+  await expect(own).not.toContainText('```')
+  await expect(own).not.toContainText('Why?')
+
+  // It stays where it is, though it was at the end.
+  const start = own.getByText('slow make test failed:')
+  await own.getByRole('button', { name: 'Show all' }).click()
+  await expect(own).toContainText('Why?')
+  await page.waitForTimeout(300)
+  await expect(start).toBeInViewport()
+  await own.getByRole('button', { name: 'Show less' }).click()
+  await expect(own).not.toContainText('Why?')
+
+  // Going through your messages leaves it folded, finding something in it doesn't.
+  await hearthside.send('say short')
+  await expect(reply(hearthside)).toContainText('short')
+  await page.keyboard.press('Control+Meta+ArrowUp')
+  await page.keyboard.press('Control+Meta+ArrowUp')
+  await expect(start).toBeInViewport()
+  await expect(own.getByRole('button', { name: 'Show all' })).toBeVisible()
+  await page.keyboard.press('Meta+f')
+  await page.keyboard.type('line 150 of')
+  await expect(page.getByRole('search')).toContainText('1 of 1')
+  await expect(own.getByText('line 150 of the log')).toBeVisible()
+  await expect(own.getByRole('button', { name: 'Show less' })).toBeAttached()
+})

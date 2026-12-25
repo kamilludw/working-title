@@ -227,7 +227,8 @@ test('keep drafts, the focus and the end of the transcript', async () => {
   await message.fill('half a thought')
   await newThread()
   await expect(message).toHaveValue('')
-  await send(`long\n${'line\n'.repeat(200)}`)
+  // A paragraph each: the message itself is folded, and the reply has to be long.
+  await send(`long\n\n${'line\n\n'.repeat(200)}`)
   await expect(transcript()).toContainText('Echo: long')
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
   // Done once the page has noticed, as it always has when a person scrolls.

@@ -17,9 +17,9 @@ import { useAppCommands } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
 import { matchesIn, rangesIn } from './finding.ts'
 import { Icon } from './Icon.tsx'
-import { RowView } from './ItemView.tsx'
+import { RowView, StayContext } from './ItemView.tsx'
 import { ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
-import { targetAtom } from './ui.ts'
+import { type Target, targetAtom } from './ui.ts'
 
 /** The row at the top, and how far below the top edge it starts. */
 interface Reading {
@@ -206,6 +206,11 @@ export const Transcript = ({
     else if (held.current || scrollTop < lastTop.current) setFollowing(false)
     lastTop.current = scrollTop
   }
+  const stay = useCallback(() => {
+    setFollowing(false)
+    // It may all fit, and then this is still the end.
+    requestAnimationFrame(onScroll)
+  }, [])
 
   /** What the user looks for. Null while they don't. */
   const [query, setQuery] = useState<string | null>(null)
@@ -234,10 +239,9 @@ export const Transcript = ({
 
   /** What the user chose elsewhere, such as in the search of all chats. */
   const [target, setTarget] = useAtom(targetAtom)
-  const [shown, setShown] = useState<{ readonly item: ItemId } | null>(null)
-  const rowOfShown = useMemo(() => rowOf(shown?.item), [rows, shown])
-  if (target?.threadId === threadId && target.itemId !== shown?.item && rowOf(target.itemId) >= 0)
-    setShown({ item: target.itemId })
+  const [shown, setShown] = useState<Target | null>(null)
+  const rowOfShown = useMemo(() => rowOf(shown?.itemId), [rows, shown])
+  if (target?.threadId === threadId && target !== shown && rowOf(target.itemId) >= 0) setShown(target)
   const place = (scroller: Element, log: Element) => {
     const { current: last } = stepped
     // Rows get their real height just after they are gone to, which moves what is in sight.
@@ -256,14 +260,14 @@ export const Transcript = ({
       return
     }
     stepped.current = { item: itemId, at: Date.now(), top: -1 }
-    setTarget({ threadId, itemId })
+    setTarget({ threadId, itemId, passing: true })
   }
   useAppCommands([
     { id: 'next-message', run: step(1) },
     { id: 'previous-message', run: step(-1) },
   ])
   useEffect(() => {
-    if (target?.threadId !== threadId || target.itemId !== shown?.item) return
+    if (target?.threadId !== threadId || target !== shown) return
     const element = log.current?.querySelector(`[data-item="${CSS.escape(target.itemId)}"]`)
     if (!element) return
     setFollowing(false)
@@ -337,20 +341,28 @@ export const Transcript = ({
           // The room for a scroll bar comes off the edges, so that the text is as wide as the message box.
           className="mx-auto max-w-[calc(48rem-var(--bars))] space-y-4 px-[calc((2.5rem-var(--bars))/2)] py-6"
         >
-          {rows.map((row, at) => (
-            <LazyRow
-              key={row.key}
-              row={row}
-              threadId={threadId}
-              eager={
-                at >= rows.length - EAGER ||
-                [rowOfMatch, rowOfShown, rowOfReading].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
-              }
-              revealed={at === rowOfMatch && match ? match.item : at === rowOfShown && shown ? shown.item : null}
-              whenNear={whenNear}
-              working={working}
-            />
-          ))}
+          <StayContext value={stay}>
+            {rows.map((row, at) => (
+              <LazyRow
+                key={row.key}
+                row={row}
+                threadId={threadId}
+                eager={
+                  at >= rows.length - EAGER ||
+                  [rowOfMatch, rowOfShown, rowOfReading].some((row) => row >= 0 && Math.abs(at - row) < EAGER)
+                }
+                revealed={
+                  at === rowOfMatch && match
+                    ? match.item
+                    : at === rowOfShown && shown && !shown.passing
+                      ? shown.itemId
+                      : null
+                }
+                whenNear={whenNear}
+                working={working}
+              />
+            ))}
+          </StayContext>
           {children}
         </div>
       </div>
