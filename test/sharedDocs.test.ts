@@ -356,6 +356,32 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect(
+    'are one for all old places of a project that was back at one of them, but leave a folder of the user’s',
+    () =>
+      Effect.gen(function* () {
+        const { dir, read, write } = yield* home
+        const [first, second, third] = ['first', 'second', 'third'].map((name) => join(dir, name)) as [
+          string,
+          string,
+          string,
+        ]
+        write(`.agents/memory/${memoryKey(first)}/tea.md`, 'tea')
+        yield* moveMemory(first, second)
+        yield* moveMemory(second, first)
+        yield* moveMemory(first, third)
+        const memory = yield* findMemory(third)
+        for (const place of [first, second]) assert.strictEqual(yield* findMemory(place), memory)
+
+        write('dot/milk.md', 'milk')
+        const [linked, fourth] = [join(dir, 'linked'), join(dir, 'fourth')]
+        symlinkSync('../../dot', join(dir, `.agents/memory/${memoryKey(linked)}`))
+        yield* moveMemory(linked, fourth)
+        assert.strictEqual(yield* findMemory(linked), yield* findMemory(fourth))
+        assert.strictEqual(read('dot/milk.md'), 'milk')
+      }).pipe(Effect.scoped),
+  )
+
   it.effect('stay those of a repo that is still there when only a project in it moves to another', () =>
     Effect.gen(function* () {
       const { dir, read, write } = yield* home

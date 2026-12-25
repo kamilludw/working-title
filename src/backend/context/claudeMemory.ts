@@ -115,9 +115,13 @@ const joinMemory = async (from: string, to: string) => {
  */
 const leadTo = (before: string, root: string, to: string) =>
   attempt('bring the notes along', async () => {
-    const from = memoryDirOf(before)
+    const named = memoryDirOf(before)
+    const real = await realpath(named).catch(missing)
     // Another project in the same repo moved already.
-    if ((await realpath(from).catch(missing)) === to) return
+    if (real === to) return
+    // A link from an earlier move leads to the folder that the others know. One of the user's own leads elsewhere.
+    const isOurs = real !== null && dirname(real) === (await realpath(dirname(named)))
+    const from = isOurs ? real : named
     await joinMemory(from, to)
     const still = await realpath(before).catch(notThere)
     // The same one when only its capitals changed.
