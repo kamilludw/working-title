@@ -319,6 +319,34 @@ describe('updating a branch', () => {
       assert.strictEqual(text('.env'), 'example\n')
     }))
 
+  test('is neither merged, stashed nor aborted over changes that git is told not to look at', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, read, refusal, run, text, theirs, write } = repo
+      commit('Mine', { 'a.txt': 'one\nmine\nthree\n' })
+      theirs({ 'gone.txt': 'theirs\n' })
+      git('update-index', '--assume-unchanged', 'gone.txt')
+      write('gone.txt', 'mine\n')
+      const merge = { _tag: 'Update', base: 'origin/main', how: 'merge' } as const
+      assert.include(yield* refusal(merge), 'overwrite gone.txt')
+      write('new.txt', 'new\n')
+      assert.include(yield* refusal({ _tag: 'Stash', name: '' }), 'overwrite gone.txt')
+      assert.strictEqual(git('stash', 'list'), '')
+      git('add', '.')
+      git('commit', '-qm', 'New')
+      git('switch', '-qc', 'base', 'HEAD~2')
+      commit('Base', { 'a.txt': 'one\nbase\nthree\n' })
+      git('switch', '-q', 'feature')
+      yield* run({ _tag: 'Update', base: 'base', how: 'rebase' })
+      assert.include(yield* refusal({ _tag: 'Abort' }), 'overwrite gone.txt')
+      assert.strictEqual((yield* read).stopped?.kind, 'rebase')
+      assert.strictEqual(text('gone.txt'), 'mine\n')
+      // Git itself leaves these alone.
+      git('update-index', '--no-assume-unchanged', 'gone.txt')
+      git('update-index', '--skip-worktree', 'gone.txt')
+      yield* run({ _tag: 'Abort' })
+      assert.strictEqual(text('gone.txt'), 'mine\n')
+    }))
+
   test('is solved with one side outside of a sparse checkout too', (repo) =>
     Effect.gen(function* () {
       const { commit, git, read, run, text, theirs } = repo

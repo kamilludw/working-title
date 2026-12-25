@@ -6,7 +6,7 @@ import type { ItemId, PathChange, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { gitDirOf, sharedGitDir } from '../worktrees/head.ts'
 import { git, NO_HOOKS, tryGit } from './git.ts'
-import { look, standingAt } from './overwritten.ts'
+import { look, standingAt } from './standing.ts'
 import { turnOf } from './turns.ts'
 
 const refsOf = (thread: ThreadId) => `refs/hearthside/${thread}`
@@ -228,15 +228,16 @@ const knowsAll = (root: string, env: Record<string, string>) =>
   Effect.map(git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }), (others) => others === '')
 
 /** The files that git is told not to look at: `skip-worktree` shows as S, `assume-unchanged` as a small letter. */
-const listOverlooked = (root: string) =>
+const OVERLOOKED = /^[Sa-z]/
+const listOverlooked = (root: string, marked = OVERLOOKED) =>
   Effect.map(git(['ls-files', '-vz'], { cwd: root }), (files) =>
-    paths(files).flatMap((file) => (/^[Sa-z]/.test(file) ? [file.slice(2)] : [])),
+    paths(files).flatMap((file) => (marked.test(file) ? [file.slice(2)] : [])),
   )
 const overlooks = (root: string) => Effect.map(listOverlooked(root), ({ length }) => length > 0)
 
 /** Which files have changes that git is told not to look at. */
-export const changedUnseen = Effect.fnUntraced(function* (root: string) {
-  const overlooked = yield* listOverlooked(root)
+export const changedUnseen = Effect.fnUntraced(function* (root: string, marked = OVERLOOKED) {
+  const overlooked = yield* listOverlooked(root, marked)
   // Those outside of a sparse checkout aren't there.
   const isThere = yield* Effect.promise(() => Promise.all(overlooked.map((path) => look(join(root, path)))))
   const there = overlooked.filter((_, index) => isThere[index] !== null)

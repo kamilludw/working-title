@@ -243,7 +243,7 @@ export const findDropped = Effect.fnUntraced(function* (root: string) {
 
 export const abort = Effect.fnUntraced(function* (root: string) {
   const { before, conflicted, kind } = yield* stoppedAt(root)
-  yield* refuseLossOfAbort(root, before)
+  yield* refuseLossOfAbort(root, before, kind === 'rebase')
   yield* stashOthers(root, kind, conflicted)
   return loudGit([COMMANDS[kind], '--abort'], { cwd: root })
 })

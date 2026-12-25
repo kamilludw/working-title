@@ -1,32 +1,8 @@
-import type { Stats } from 'node:fs'
-import { lstat, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
+import { changedUnseen } from './checkpoints.ts'
 import { commitAt, git, tryGit } from './git.ts'
-
-export const look = (path: string) => lstat(path).catch(() => null)
-
-interface Standing {
-  readonly path: string
-  readonly info: Stats
-}
-async function* filesIn(root: string, path: string): AsyncGenerator<Standing> {
-  const info = await look(join(root, path))
-  if (!info?.isDirectory()) return info === null ? undefined : yield { path, info }
-  for (const name of await readdir(join(root, path))) yield* filesIn(root, `${path}/${name}`)
-}
-/** The files that writing one at `path` would replace: there, in a folder there, or in place of a folder above it. */
-export async function* standingAt(root: string, path: string): AsyncGenerator<Standing> {
-  // From the top, as a link to another folder would show what is there.
-  for (let end = path.indexOf('/'); end !== -1; end = path.indexOf('/', end + 1)) {
-    const above = path.slice(0, end)
-    const info = await look(join(root, above))
-    if (info === null) return
-    if (!info.isDirectory()) return yield { path: above, info }
-  }
-  yield* filesIn(root, path)
-}
+import { standingAt } from './standing.ts'
 
 /** What there is before the first commit. */
 export const emptyTree = (root: string) =>
@@ -135,19 +111,32 @@ export const refuseLossOfMerge = Effect.fnUntraced(function* (root: string, thei
   const from = base === null ? [] : [`--merge-base=${base}`]
   const { code, stdout } = yield* tryGit(['merge-tree', '--write-tree', '-z', ...from, 'HEAD', theirs], { cwd: root })
   // Conflicts are in there too. Without an answer git won't do the merge either.
-  if (code <= 1) yield* refuseLoss(root, stdout.split('\0')[0] ?? '')
+  if (code > 1) return
+  const [tree = ''] = stdout.split('\0')
+  yield* refuseLoss(root, tree)
+  // Git refuses these as well, but puts all files back as they were in the last commit.
+  const unseen = yield* changedUnseen(root)
+  if (unseen.length === 0) return
+  const names = ['diff-tree', '-r', '--name-only', '--no-renames', '-z', yield* treeHere(root), tree]
+  const changing = new Set((yield* git(names, { cwd: root })).split('\0'))
+  yield* refuse(unseen.filter((path) => changing.has(path)))
 })
 
+/** Those marked `assume-unchanged`. Git leaves alone the ones marked `skip-worktree`. */
+const ASSUMED = /^[a-z]/
 /** What setting all files to those of `to` would replace. */
 const lostToReset = Effect.fnUntraced(function* (root: string, to: string) {
   const args = ['diff', '--diff-filter=D', '--ignore-submodules=all', ...RAW, to, '--']
   return yield* findLost(root, readRaw(yield* git(args, { cwd: root })))
 })
-/** Of those that a stash would replace, it only leaves out what git ignores. */
-export const lostToStash = (root: string) => Effect.map(lostToReset(root, 'HEAD'), ({ ignored }) => ignored)
+/** Of those that a stash would replace, it only leaves out what git ignores or takes for unchanged. */
+export const lostToStash = Effect.fnUntraced(function* (root: string) {
+  return [...(yield* lostToReset(root, 'HEAD')).ignored, ...(yield* changedUnseen(root, ASSUMED))]
+})
 export const refuseLossOfStash = (root: string) => Effect.flatMap(lostToStash(root), refuse)
 /** Before what is staged is put in a stash for an abort: git refuses that because of a file that it doesn't know. */
-export const refuseLossOfAbort = Effect.fnUntraced(function* (root: string, to: string) {
+export const refuseLossOfAbort = Effect.fnUntraced(function* (root: string, to: string, isRebase: boolean) {
+  if (isRebase) yield* refuse(yield* changedUnseen(root, ASSUMED))
   const { all } = yield* lostToReset(root, to)
   if (all.length === 0) return
   const staged = new Set((yield* git(['ls-files', '-z'], { cwd: root })).split('\0'))
