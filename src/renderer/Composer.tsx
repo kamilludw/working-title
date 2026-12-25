@@ -205,7 +205,7 @@ export const Composer = (props: {
     if (early === null || completing.isLoading || adding > 0) return
     setEarly(null)
     if (early.text !== text) return
-    if (choice && choice.id !== query) choose(choice.id)
+    if (!early.now && choice && choice.id !== query) choose(choice.id)
     else void send((message) => props.onSend(message, early.now))
   }, [early, completing.isLoading, adding])
   const addImages = async (files: ReadonlyArray<File>) => {

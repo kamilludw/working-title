@@ -534,6 +534,18 @@ test('Enter waits for a picture that is still being added', async ({ hearthside 
   await expect(hearthside.transcript()).toContainText('[images: 1]')
   await expect(box(hearthside)).toHaveValue('')
 
+  // ⌘⏎ sends what is typed, whatever the menu marks.
+  await box(hearthside).pressSequentially('see @READ')
+  await expect(hearthside.page.getByRole('listbox', { name: 'Files' }).getByRole('option')).toHaveCount(1)
+  await hearthside.beforeAnswers(async () => {
+    await give(hearthside, 'paste', 100)
+    await expect(adding).toBeVisible()
+    await box(hearthside).press('Meta+Enter')
+  })
+  await expect(box(hearthside)).toHaveValue('')
+  await expect(hearthside.transcript()).toContainText('see @READ')
+  await expect(hearthside.page.getByRole('button', { name: 'Remove image' })).toHaveCount(0)
+
   // Whoever goes on typing isn't done.
   await hearthside.beforeAnswers(async () => {
     await give(hearthside, 'paste', 100)
