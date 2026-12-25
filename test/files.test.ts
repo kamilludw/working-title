@@ -342,6 +342,25 @@ describe('listing', () => {
       assert.deepStrictEqual((yield* listFiles(root)).sort(), ['.gitignore', 'a.ts', 'new.ts', 'src/é.ts'])
     }).pipe(Effect.provide(tools)),
   )
+
+  it.effect('leaves out what the search does in a folder without git, also in repositories in it', () =>
+    Effect.gen(function* () {
+      const kept = [':a.ts', 'src/deep/a b.ts', 'sub/é.ts', 'vendor/v.go']
+      const ignored = ['.venv/lib/x.py', 'src/deep/a.log', 'sub/.env', 'sub/dist/a.js']
+      for (const path of [...kept, ...ignored, 'sub/node_modules/x/i.js']) write(path, 'text')
+      git('init', '-q', 'sub')
+      const both = Effect.gen(function* () {
+        const { matches } = yield* search(root, WHOLE, 'text', plain)
+        const files = (yield* listFiles(root)).filter((path) => !path.endsWith('.gitignore')).sort()
+        assert.deepStrictEqual(files, matches.map(({ path }) => path).sort())
+        return files
+      })
+      assert.deepStrictEqual(yield* both, [...kept, ...ignored].sort())
+      write('.gitignore', '.venv\n*.log\n')
+      write('sub/.gitignore', '.env\n/dist/\n')
+      assert.deepStrictEqual(yield* both, kept)
+    }).pipe(Effect.provide(tools)),
+  )
 })
 
 describe('search', () => {
