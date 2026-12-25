@@ -87,6 +87,28 @@ test('see which chats have a message that was never sent', async ({ hearthside }
   await expect(hearthside.sidebar()).not.toContainText('Unsent message')
 })
 
+test('see which chats have queued messages that wait for you', async ({ hearthside }) => {
+  const { page: window } = hearthside
+  const row = hearthside.sidebar().getByRole('button', { name: 'Claude hold' })
+  await hearthside.send('hold')
+  await expect(window.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await hearthside.send('First of all\nthis')
+  await hearthside.send('Second')
+  await window.getByRole('button', { name: 'Stop', exact: true }).click()
+  const send = window.getByRole('button', { name: 'Send queued' })
+  await expect(hearthside.transcript()).toContainText('Stopped.')
+  await expect(row).not.toContainText('wait for you')
+  await show(hearthside)
+  await expect(row).toContainText('2 messages wait for you')
+  await expect(group(hearthside, 'Earlier')).toContainText('2 messages wait: First of all')
+  await open(hearthside, 'hold').click()
+  await send.click()
+  await expect(hearthside.transcript()).toContainText('Echo: Second')
+  await show(hearthside)
+  await expect(row).not.toContainText('wait for you')
+  await expect(chat(hearthside, 'hold')).toContainText('Echo: Second')
+})
+
 test('questions with the same id in two chats have their own answers', async ({ hearthside }) => {
   await hearthside.send('ask one')
   await expect(heading(hearthside, 'ask one')).toBeVisible()

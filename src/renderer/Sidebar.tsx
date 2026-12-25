@@ -12,6 +12,7 @@ import {
   type ThreadId,
   type ThreadState,
 } from '../shared/domain.ts'
+import { waitingIn } from '../shared/limits.ts'
 import type { ItemAction } from '../shared/menu.ts'
 import { momentOf } from '../shared/obstacleText.ts'
 import { ticketIn } from '../shared/ticket.ts'
@@ -24,7 +25,7 @@ import { RenameInput } from './RenameInput.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
 import { UsageList } from './Usage.tsx'
 import { closedProjectsAtom, filterAtom, groupsAtom, openArchivesAtom, unsentAtom } from './ui.ts'
-import { headAtom } from './worktrees.ts'
+import { headAtom, makingAtom } from './worktrees.ts'
 
 interface Status {
   readonly label: string
@@ -81,7 +82,11 @@ const StatusDot = ({ status }: { readonly status: Status | null }) => (
 /** Apart from its row, which then stays as it is while the user types. */
 const ThreadDot = ({ selected, thread }: { readonly thread: Thread; readonly selected: boolean }) => {
   const unsent = useAtomValue(unsentAtom(thread.id))
-  return <StatusDot status={statusOf(thread) ?? (unsent === null || selected ? null : UNSENT)} />
+  const making = useAtomValue(makingAtom(thread.id))
+  const { length } = making ? [] : waitingIn(thread)
+  const label = length === 1 ? 'A message waits for you' : `${length} messages wait for you`
+  const own = length > 0 ? { ...UNSENT, label } : unsent === null ? null : UNSENT
+  return <StatusDot status={statusOf(thread) ?? (selected ? null : own)} />
 }
 
 const DeleteButton = (props: { readonly name: string; readonly onClick: (event: MouseEvent<HTMLElement>) => void }) => (

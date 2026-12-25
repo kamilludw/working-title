@@ -11,7 +11,7 @@ import { activityOf } from '../src/backend/overview/activity.ts'
 import { overviewHandlers } from '../src/backend/overview/handlers.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { groupsOf, lineOf, startOf, togetherIn } from '../src/renderer/overview/groups.ts'
+import { groupsOf, lineOf, queuedIn, startOf, togetherIn } from '../src/renderer/overview/groups.ts'
 import {
   AccountId,
   ApprovalId,
@@ -264,6 +264,32 @@ describe('the overview', () => {
     assert.deepStrictEqual(lineFor(broken), { line: 'No network', failed: true })
     assert.deepStrictEqual(lineFor(broken, 0, { line: 'Check failed', failed: true }).line, 'Check failed')
     assert.deepStrictEqual(lineFor(idle, 0, { line: 'Done.' }), { line: 'Done.', failed: false })
+  })
+  it('says what waits in a queue until the user sends it, but not what goes by itself', () => {
+    const message = (text: string, at?: number) => ({
+      ...{ id: QueuedId.make(text), text, images: [] },
+      ...(at !== undefined && { at }),
+    })
+    const queue = [message('\nThen write\na file'), message('b')]
+    assert.strictEqual(queuedIn(chat('t', idle, { queue })), '2 messages wait: Then write')
+    assert.strictEqual(queuedIn(chat('t', idle, { queue: [message('b')] })), 'Waiting: b')
+    assert.strictEqual(queuedIn(chat('t', idle, { queue: [message('')] })), 'Waiting: images')
+    for (const none of [
+      chat('t', idle),
+      chat('t', running, { queue }),
+      chat('t', idle, { queue, archived: true }),
+      chat('t', limited, { queue: [message('x', 1), ...queue] }),
+    ])
+      assert.isNull(queuedIn(none))
+
+    const lineFor = (state: ThreadState, queue: Thread['queue']) =>
+      lineOf({ thread: chat('t', state, { queue }), activity: activity('t', { line: 'Quit.' })[1], since: null }, 0)
+        .line
+    assert.strictEqual(lineFor(cutOff, queue), 'Quit. · 2 messages wait')
+    assert.strictEqual(lineFor(cutOff, queue.slice(1)), 'Quit. · A message waits')
+    assert.strictEqual(lineFor(limited, queue), 'Plan limit reached. · 2 messages wait')
+    assert.notInclude(lineFor(limited, [message('x', 1), ...queue]), 'wait')
+    assert.strictEqual(lineFor(idle, queue), 'Quit.')
   })
   it('says when a plan limit ends, as far as that is known', () => {
     const resetsAt = Date.now()

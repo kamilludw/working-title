@@ -49,7 +49,7 @@ import { placeOf, unsentAtom } from '../ui.ts'
 import { useFresh } from '../useFresh.ts'
 import { useIsOver } from '../useIsOver.ts'
 import { headAtom, makingAtom } from '../worktrees.ts'
-import { type Group, lineOf, startOf, togetherIn } from './groups.ts'
+import { type Group, lineOf, queuedIn, startOf, togetherIn } from './groups.ts'
 import {
   branchesAtom,
   branchPullRequestsAtom,
@@ -172,6 +172,7 @@ const Row = memo(
     readonly working: boolean
     readonly state: string
     readonly line: string
+    readonly queued: string | null
     readonly failed: boolean
     readonly time: string
     readonly since: number | null
@@ -192,7 +193,8 @@ const Row = memo(
     const pullRequest = props.pullRequests.find((it) => it.branch === branch && it.projectId === place.projectId)
     const unsent = useAtomValue(unsentAtom(id))
     const isQuiet = props.state === 'Idle' && !props.unread && !props.failed
-    const line = making ? `${making.step}…` : unsent !== null && isQuiet ? `Unsent: ${unsent}` : props.line
+    const own = props.queued ?? (unsent === null ? null : `Unsent: ${unsent}`)
+    const line = making ? `${making.step}…` : (isQuiet && own) || props.line
     // One stop for Tab per page, not three for each chat.
     const tabIndex = props.marked ? 0 : -1
     const where = branch === null ? props.project : `${props.project} · ${branch}`
@@ -586,6 +588,7 @@ export const Overview = (props: {
           working={name === 'Working'}
           state={state._tag}
           {...lineOf(chat, now)}
+          queued={queuedIn(thread)}
           time={since === null ? '' : age(since, now)}
           since={since}
           marked={id === current}

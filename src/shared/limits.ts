@@ -2,6 +2,7 @@ import {
   type Errand,
   formerly,
   type Item,
+  isActive,
   type Message,
   type Obstacle,
   type Thread,
@@ -39,6 +40,10 @@ export const limitNear = (
 
 /** Whether a message waits for the end of a limit. Long after that it only goes when the user sends it. */
 export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at }) => at !== undefined)
+
+/** What waits in the queue until the user sends it. */
+export const waitingIn = ({ archived, queue, state }: Pick<Thread, 'archived' | 'queue' | 'state'>) =>
+  archived || isActive(state) || queue[0]?.at !== undefined ? [] : queue
 
 /** Why the last turn failed. Null once there is a newer message. */
 const failureIn = (items: ReadonlyArray<Item>) => {

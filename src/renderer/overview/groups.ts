@@ -1,5 +1,5 @@
 import { askedAt, isChecking, needsModel, type Thread, type ThreadId } from '../../shared/domain.ts'
-import { continuesAt, isTimed, limitOf, stoppedBy } from '../../shared/limits.ts'
+import { continuesAt, isTimed, limitOf, stoppedBy, waitingIn } from '../../shared/limits.ts'
 import { BUSY, limitText, OFFLINE, progressOf, signedOutText } from '../../shared/obstacleText.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 
@@ -14,8 +14,15 @@ export interface Group {
   readonly chats: ReadonlyArray<Chat>
 }
 
-/** What a chat's row says, and whether something went wrong. Why it got no further says more than its last step. */
-export const lineOf = ({ activity, thread: { provider, queue, state } }: Chat, now: number) => {
+/** What waits in a chat until the user sends it. Null for nothing. */
+export const queuedIn = (thread: Thread) => {
+  const [first, ...others] = waitingIn(thread)
+  if (!first) return null
+  const line = first.text.trim().split('\n', 1)[0] || 'images'
+  return `${others.length > 0 ? `${others.length + 1} messages wait` : 'Waiting'}: ${line}`
+}
+
+const wordsOf = ({ activity, thread: { provider, queue, state } }: Chat, now: number) => {
   const { failed = false, line = '' } = activity ?? {}
   if (isChecking(state)) return { line: 'Checking…', failed: false }
   if (state._tag === 'Running' && state.retry) return { line: progressOf(provider, state), failed }
@@ -27,6 +34,14 @@ export const lineOf = ({ activity, thread: { provider, queue, state } }: Chat, n
   if (obstacle?._tag !== 'Limit') return { line: failed ? line : reason, failed: true }
   const isOver = obstacle.resetsAt !== null && continuesAt(obstacle.resetsAt) <= now
   return { line: limitText(obstacle, isOver, isOver ? undefined : queue[0]?.at), failed: false }
+}
+
+/** What a chat's row says, and whether something went wrong. Why it got no further says more than its last step. */
+export const lineOf = (chat: Chat, now: number) => {
+  const words = wordsOf(chat, now)
+  const { length } = chat.thread.state._tag === 'Failed' ? waitingIn(chat.thread) : []
+  if (length === 0) return words
+  return { ...words, line: `${words.line} · ${length === 1 ? 'A message waits' : `${length} messages wait`}` }
 }
 
 const NAMES: ReadonlyArray<Group['name']> = ['Needs you', 'Stopped', 'Working', 'Unread', 'Earlier']
