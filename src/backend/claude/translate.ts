@@ -340,6 +340,13 @@ export const makeConversation = (
     return text === null ? [] : [notice(text)]
   }
 
+  /** The same for a request that failed: the report of a background subagent can have it go on. */
+  const pastFailure = (): ReadonlyArray<ProviderEvent> => {
+    const text = failure?.reason
+    failure = null
+    return text === undefined ? [] : [notice(text)]
+  }
+
   const onLifecycle = (id: QueuedId, state: string): ReadonlyArray<ProviderEvent> => {
     if (!steered.has(id) || state === 'queued') return []
     steered.delete(id)
@@ -387,7 +394,7 @@ export const makeConversation = (
         used = usage
           ? usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
           : null
-        const news = [...half, ...pastRefusal(), ...plansWith(event.message.model ?? '')]
+        const news = [...half, ...pastRefusal(), ...pastFailure(), ...plansWith(event.message.model ?? '')]
         if (!isRetrying) return news
         isRetrying = false
         return [{ _tag: 'Retrying', retry: null }, ...news]
@@ -616,6 +623,7 @@ export const makeConversation = (
       case 'result': {
         // Nobody says anew what is only half there now.
         block = null
+        let past: ReadonlyArray<ProviderEvent> = []
         const reason = reasonOf(message)
         if (reason !== null) {
           const status = message.subtype === 'success' ? (message.api_error_status ?? null) : null
@@ -626,12 +634,18 @@ export const makeConversation = (
         }
         // For Claude that is no error, but the work isn't done.
         else if (message.terminal_reason === 'hook_stopped') failure = { reason: 'A hook stopped Claude.' }
+        // How the newest one ended counts.
+        else past = pastFailure()
         // This is all the model could take. Claude may shorten earlier, which only `sized` hears of.
         size ??= message.modelUsage?.[model]?.contextWindow ?? null
         const total = tokensOf(message)
-        if (!total) return contextUsed()
+        if (!total) return [...past, ...contextUsed()]
         const isOld = isResumed && sessionId === initialSessionId
-        return [...contextUsed(), { _tag: 'TokensUsed', conversation: sessionId, total, first: isOld ? null : total }]
+        return [
+          ...past,
+          ...contextUsed(),
+          { _tag: 'TokensUsed', conversation: sessionId, total, first: isOld ? null : total },
+        ]
       }
       default:
         return []

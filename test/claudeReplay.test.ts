@@ -901,6 +901,44 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('ends as the newest result says, as Claude may go on after a failure', () =>
+    Effect.gen(function* () {
+      const { events, say } = yield* atWork
+      const ending = Effect.fnUntraced(function* (...lines: ReadonlyArray<object>) {
+        events.length = 0
+        say(...lines, idle)
+        yield* settle
+        const told = events.flatMap(
+          (event): ReadonlyArray<unknown> =>
+            event._tag === 'Notice' ? [event.text] : event._tag === 'TurnEnded' ? [event.failure] : [],
+        )
+        say(running)
+        yield* settle
+        return told
+      })
+      const result = (rest: object) => ({ type: 'result', subtype: 'success', session_id: 's', result: '', ...rest })
+      const good = result({ is_error: false })
+      const failed = result({ is_error: true, api_error_status: 529, result: 'Overloaded.' })
+      const aborted = result({ is_error: true, terminal_reason: 'aborted_streaming' })
+      const failure = { reason: 'Overloaded.', obstacle: { _tag: 'Busy' } }
+      // A subagent in the background reported after it.
+      assert.deepStrictEqual(yield* ending(failed, good), ['Overloaded.', null])
+      assert.deepStrictEqual(yield* ending(failed, aborted), ['Overloaded.', null])
+      // Above what Claude then says.
+      const start = { type: 'stream_event', event: { type: 'message_start', message: { id: 'm' } } }
+      const answer = { type: 'assistant', message: { id: 'm', content: [{ type: 'text', text: 'Done.' }] } }
+      yield* ending(failed, ...[start, answer].map((it) => ({ ...it, parent_tool_use_id: null, uuid: 'a' })), good)
+      assert.deepStrictEqual(
+        events.slice(0, -1).map(({ _tag }) => _tag),
+        ['Notice', 'ItemUpdated', 'TurnEnded'],
+      )
+      assert.deepStrictEqual(yield* ending(good, failed), [failure])
+      assert.deepStrictEqual(yield* ending(failed, failed), [failure])
+      const limited = result({ is_error: true, api_error_status: 429, result: 'You’ve hit your weekly limit.' })
+      assert.deepStrictEqual(yield* ending(limited, good), ['You’ve hit your weekly limit.', null])
+    }),
+  )
+
   it.effect('does not give the next turn a message that was for the one before', () =>
     Effect.gen(function* () {
       const { say, sent, session } = yield* atWork
