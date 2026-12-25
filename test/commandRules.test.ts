@@ -331,6 +331,10 @@ describe('missingRules', () => {
       ['npx cdk deploy', 'npx cdk'],
       ['npx prisma migrate reset', 'npx prisma'],
       ['pnpm exec wrangler pages deploy', 'pnpm exec wrangler'],
+      ['npx sequelize-cli db:drop', 'npx sequelize-cli'],
+      ['npx gulp deploy:prod', 'npx gulp'],
+      ['uv run manage.py reset_db', 'uv run manage.py'],
+      ['npx hardhat run scripts/deploy.ts', 'npx hardhat'],
       ['cd src && uv run scripts/x.py', 'uv run scripts/x.py'],
     ] as const)
       expect(missing(line, rule), line).toBeNull()
@@ -344,6 +348,9 @@ describe('missingRules', () => {
       ['bundle exec rails test', 'bundle exec rails'],
       ['npx turbo --filter=web test', 'npx turbo'],
       ['npx cdk diff', 'npx cdk'],
+      ['npx sequelize-cli db:migrate', 'npx sequelize-cli'],
+      ['npx mocha test/deploy.test.js src/release/a.js --push-state', 'npx mocha'],
+      ['uv run nose2 tests/test_deploy.py', 'uv run nose2'],
       ['npx vitest run deploy', 'npx vitest'],
       ['uv run git status', 'uv run git'],
       ['npm run docker', 'npm run docker'],

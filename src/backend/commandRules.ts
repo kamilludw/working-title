@@ -190,8 +190,11 @@ const isForeign = ([command = '', ...args]: ReadonlyArray<string>) => {
 /** The name of a program, without its folder and version. */
 const programOf = (word: string) => basename(word).replace(/(?<=.)@.*/, '')
 const runsAnything = (word: string) => RUNS_ANYTHING.has(programOf(word))
+/** A file of tests: what it is about says nothing of what it does. */
+const TESTS = /(^|\/)test_\w+\.\w+$|[._-](test|spec)\.\w+$/
 /** Whether a name says that it does something grave. Of a file only its own name counts, not that of its folder. */
 const isGrave = (name: string) =>
+  !TESTS.test(name) &&
   (/\.\w+$/.test(name) ? basename(name) : name)
     .split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/)
     // Gradle's `assembleRelease` only builds one.
@@ -251,7 +254,11 @@ const startsGrave = (words: ReadonlyArray<string>) => {
   const program = programOf(started)
   if (TASKS.has(program)) return isRisky(started, args)
   if (TWO_WORDS.has(program)) return args.length > 0 && ruleOf([program, ...args]) === null
-  return RUNS_PROGRAM.test(words.join(' ')) && !ONE_WORD.has(program) && args.some((arg) => GRAVE_PART.test(arg))
+  return (
+    RUNS_PROGRAM.test(words.join(' ')) &&
+    !ONE_WORD.has(program) &&
+    args.some((arg) => !arg.startsWith('-') && isGrave(arg))
+  )
 }
 
 /** The first words of a command that say what it does, or null when saying yes to those would say yes to anything. */
