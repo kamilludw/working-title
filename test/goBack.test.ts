@@ -41,7 +41,8 @@ const killedApp = () => {
   db.exec("PRAGMA journal_mode = WAL; CREATE TABLE chat (name TEXT); INSERT INTO chat VALUES ('old')")
   db.exec(`CREATE TABLE schedules (since INTEGER NOT NULL); INSERT INTO schedules VALUES (1);
     CREATE TABLE threads (queue TEXT NOT NULL);
-    INSERT INTO threads VALUES ('[]'), ('[{"id":"a","text":"Go on, “now”","at":5},{"id":"b","text":"Then this"}]')`)
+    INSERT INTO threads VALUES ('[]'), ('[{"id":"a","text":"Go on, “now”","at":5},{"id":"b","text":"Then this"}]');
+    CREATE TABLE care (pullRequest TEXT); INSERT INTO care VALUES (NULL), ('{"number":12,"since":5,"seen":["a"]}')`)
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   copyFileSync(live, join(data, steps?.[2] ?? ''))
   db.exec("INSERT INTO chat VALUES ('later')")
@@ -76,8 +77,13 @@ describe('the steps in the README to go back to an older build', () => {
     const db = new DatabaseSync(join(data, 'data.db'))
     const [schedule] = db.prepare('SELECT since FROM schedules').all()
     const queues = db.prepare('SELECT queue FROM threads').all()
+    const care = db.prepare('SELECT pullRequest FROM care').all()
     db.close()
     assert.closeTo(Number(schedule?.since), before, 60_000)
+    assert.deepStrictEqual(
+      care.map(({ pullRequest }) => JSON.parse(String(pullRequest))),
+      [null, { number: 12, since: null, seen: ['a'] }],
+    )
     assert.deepStrictEqual(
       queues.map(({ queue }) => JSON.parse(String(queue))),
       [

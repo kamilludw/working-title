@@ -15,7 +15,7 @@ pnpm dev
 
 `pnpm run install-app` builds the app and puts it in Applications; run it again after a `git pull` to update. It is signed for this Mac only, and uses the same data as `pnpm dev`, so run one at a time.
 
-To go back to an older build, copy these steps first, as its own README may lack them. Quit the app and install that build (`git checkout 6217ac8 && pnpm install && pnpm run install-app`), but don't open it yet. If the newer one changed the database, which it also does under `pnpm dev`, it first copied it to `data.db.<number>`; the highest number is the newest copy. For 6217ac8 it is `data.db.24`. Without any such file it was never changed: just open the older build. Otherwise put that back first. Later chats and messages are then only in a new folder, `newer-<date>`. Schedules go on from now, and what a chat had waiting for a set time waits for you, so nothing runs a second time:
+To go back to an older build, copy these steps first, as its own README may lack them. Quit the app and install that build (`git checkout 6217ac8 && pnpm install && pnpm run install-app`), but don't open it yet. If the newer one changed the database, which it also does under `pnpm dev`, it first copied it to `data.db.<number>`; the highest number is the newest copy. For 6217ac8 it is `data.db.24`. Without any such file it was never changed: just open the older build. Otherwise put that back first. Later chats and messages are then only in a new folder, `newer-<date>`. Schedules go on from now, what a chat had waiting for a set time waits for you, and Look after is off until you switch it on again, so nothing runs a second time:
 
 ```sh
 cd ~/Library/Application\ Support/Hearthside &&
@@ -25,7 +25,8 @@ mkdir $newer &&
 for file in data.db data.db-wal data.db-shm; do [ ! -e $file ] || mv $file $newer; done &&
 cp data.db.24 data.db &&
 sqlite3 data.db "UPDATE schedules SET since = $(date +%s)000;
-  UPDATE threads SET queue = (SELECT json_group_array(json_remove(value, '$.at')) FROM json_each(queue))"
+  UPDATE threads SET queue = (SELECT json_group_array(json_remove(value, '$.at')) FROM json_each(queue));
+  UPDATE care SET pullRequest = json_set(pullRequest, '$.since', NULL) WHERE pullRequest IS NOT NULL"
 ```
 
 Checks: `pnpm check`, then `pnpm test:e2e`. `HEARTHSIDE_DRIVER=fake pnpm dev` uses a fake agent. The app creates `~/.agents/` for shared context and never overwrites what is there.
