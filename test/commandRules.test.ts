@@ -628,6 +628,9 @@ describe('missingRules', () => {
       ['python scripts/import.py', '--delete-existing'],
       ['./scripts/db.sh', '--drop'],
       ['uv run tool', '--wipe'],
+      ['node scripts/seed.mjs', '--wipeDb'],
+      ['node scripts/seed.mjs', '--flushAll=true'],
+      ['node scripts/seed.mjs', 'wipeDb'],
       ['uv run tool sync', '--apply'],
       // Go's programs take one dash too.
       ['go run ./cmd/x', '-wipe'],

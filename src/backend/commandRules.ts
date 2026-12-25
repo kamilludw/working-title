@@ -259,12 +259,14 @@ const TESTS = /(^|\/)test_\w+\.\w+$|[._-](test|spec)\.\w+$/
 /** Gradle's `assembleRelease` only builds one, but `buildAndRelease` does more. */
 const BUILDS_RELEASE =
   /((?:^|:)(?:assemble|build|bundle|compile|connected|install|lint|package|test)\w*)(?<!And)Release/
+/** Between the words of a name, also of one like `dropDb`. */
+const BETWEEN = /[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/
 /** Whether a name says that it does something grave. Of a file only its own name counts, not that of its folder. */
 const isGrave = (name: string) =>
   !TESTS.test(name) &&
   (/\.\w+$/.test(name) ? basename(name) : name)
     .replace(BUILDS_RELEASE, '$1')
-    .split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/)
+    .split(BETWEEN)
     .some((part) => GRAVE_PART.test(part))
 const isRisky = (tool: string, written: ReadonlyArray<string>) => {
   const name = programOf(tool)
@@ -345,7 +347,7 @@ const ruleFrom = (words: ReadonlyArray<string>) =>
 
 /** Not a file, a number or an option. */
 const isTask = (arg: string) => /^[a-z][\w:+-]*$/i.test(arg)
-const isGraveTask = (task: string, between = /[^a-zA-Z]+/) =>
+const isGraveTask = (task: string, between = BETWEEN) =>
   isGrave(task) || GRAVE_TASK.test(task) || task.split(between).some((part) => GRAVE_TASK_PART.test(part))
 /**
  * The same for an option by its name. `--release` is how something is built, `--push-state` a browser's history, and
