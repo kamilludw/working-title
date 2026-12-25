@@ -4,13 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
 import { Context, Effect, Fiber, Layer, Option, Stream } from 'effect'
-import { Accounts } from '../src/backend/Accounts.ts'
 import { Exec } from '../src/backend/Exec.ts'
-import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { makeGitHub } from '../src/backend/github/handlers.ts'
-import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Memory } from '../src/backend/Memory.ts'
 import { activityOf } from '../src/backend/overview/activity.ts'
 import { overviewHandlers } from '../src/backend/overview/handlers.ts'
 import { Store } from '../src/backend/Store.ts'
@@ -31,6 +27,7 @@ import {
 import { BUSY, limitText, momentOf, OFFLINE } from '../src/shared/obstacleText.ts'
 import type { Activity } from '../src/shared/rpc/overview.ts'
 import { checkIn, isLastWord } from '../src/shared/transcript.ts'
+import { pretending } from './agents.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest } from './fakeGh.ts'
 
 const id = ThreadId.make('t')
@@ -341,12 +338,7 @@ describe('asked of the backend', () => {
     Layer.build(
       Layer.fresh(
         Threads.layer.pipe(
-          Layer.provide(Accounts.layer(join(dir, 'accounts'))),
-          Layer.provide(fakeDriver.layer),
-          Layer.provide(
-            Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
-          ),
-          Layer.provide(Images.layer(join(dir, 'images'))),
+          Layer.provide(pretending(dir)),
           Layer.provideMerge(execLayer()),
           Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
         ),

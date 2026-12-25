@@ -13,18 +13,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Layer, Option, Schedule, Stream } from 'effect'
-import { Accounts } from '../src/backend/Accounts.ts'
 import { Exec } from '../src/backend/Exec.ts'
-import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
 import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { startHandlers } from '../src/backend/start/handlers.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { worktreeHandlers } from '../src/backend/worktrees/handlers.ts'
 import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
 import { AccountId, PROVIDER_NAMES, type Thread, type ThreadId, UNSET } from '../src/shared/domain.ts'
+import { pretending } from './agents.ts'
 
 const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
 /** Only so that a wait for ever says where. One may take 37 starts of git, each of which can take a second on a busy Mac. */
@@ -51,12 +49,7 @@ const setup = Effect.gen(function* () {
   }
   const context = yield* Layer.build(
     Threads.layer.pipe(
-      Layer.provideMerge(Accounts.layer(join(dir, 'accounts'))),
-      Layer.provideMerge(fakeDriver.layer),
-      Layer.provide(
-        Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
-      ),
-      Layer.provideMerge(Images.layer(join(dir, 'images'))),
+      Layer.provideMerge(pretending(dir)),
       Layer.provideMerge(Exec.layer),
       Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed(env))),
       Layer.provideMerge(Layer.succeed(FolderEnv, (cwd) => Effect.succeed({ NODE_FOR: cwd }))),

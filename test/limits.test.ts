@@ -6,15 +6,11 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk/core'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import { Accounts } from '../src/backend/Accounts.ts'
 import { Continuations } from '../src/backend/Continuations.ts'
 import { makeConversation } from '../src/backend/claude/translate.ts'
 import { tokensUsed, translateNotification } from '../src/backend/codex/translate.ts'
 import { Exec } from '../src/backend/Exec.ts'
-import * as fakeDriver from '../src/backend/fakeDriver.ts'
-import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Memory } from '../src/backend/Memory.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -45,6 +41,7 @@ import {
   unsentIn,
 } from '../src/shared/limits.ts'
 import { dayOf, lastDays, totalOf, usedSince } from '../src/shared/usage.ts'
+import { pretending } from './agents.ts'
 import { asBefore } from './oldDatabase.ts'
 
 const HOUR = 3_600_000
@@ -354,12 +351,7 @@ const layerOn = (dir: string, store = Store.layer(join(dir, 'data.db'))) =>
   Continuations.pipe(
     Layer.provideMerge(Threads.layer),
     Layer.provideMerge(Preferences.layer),
-    Layer.provide(Accounts.layer(join(dir, 'accounts'))),
-    Layer.provide(fakeDriver.layer),
-    Layer.provide(
-      Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
-    ),
-    Layer.provide(Images.layer(join(dir, 'images'))),
+    Layer.provide(pretending(dir)),
     Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
     Layer.provideMerge(store),
     Layer.fresh,

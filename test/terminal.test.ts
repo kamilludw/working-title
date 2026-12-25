@@ -15,13 +15,9 @@ import { basename, dirname, join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Fiber, Layer, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
-import { Accounts } from '../src/backend/Accounts.ts'
 import { signalGroup } from '../src/backend/AgentProcesses.ts'
 import { Exec } from '../src/backend/Exec.ts'
-import * as fakeDriver from '../src/backend/fakeDriver.ts'
-import { Images } from '../src/backend/Images.ts'
 import { type EnvChange, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { makeOutputLog } from '../src/backend/terminal/outputLog.ts'
@@ -33,6 +29,7 @@ import { pathsIn, placesIn } from '../src/renderer/terminal/text.ts'
 import { type Place, ProjectId, ThreadId, type Workspace } from '../src/shared/domain.ts'
 import { inCodeBlock } from '../src/shared/failure.ts'
 import type { ProjectCommand, Terminal, TerminalEvent, TerminalId } from '../src/shared/rpc/terminal.ts'
+import { pretending } from './agents.ts'
 
 const SIZE = { cols: 80, rows: 24 }
 const output = (data: string) => ({ _tag: 'Output', data }) as const
@@ -300,12 +297,7 @@ const live = (name: string, test: () => Effect.Effect<void, unknown, Scope.Scope
 
 const realThreads = (root: string) =>
   Threads.layer.pipe(
-    Layer.provide(Accounts.layer(join(root, 'accounts'))),
-    Layer.provide(fakeDriver.layer),
-    Layer.provide(
-      Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
-    ),
-    Layer.provide(Images.layer(join(root, 'images'))),
+    Layer.provide(pretending(root)),
     Layer.provideMerge(Exec.layer),
     Layer.provideMerge(
       Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin', HOME: root, SHELL: '/bin/sh' })),

@@ -7,18 +7,14 @@ import { setTimeout } from 'node:timers/promises'
 import { assert, describe, it } from '@effect/vitest'
 import { Clock, Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import { Accounts } from '../src/backend/Accounts.ts'
 import * as Announcements from '../src/backend/Announcements.ts'
 import { afterFailure, isForPullRequest } from '../src/backend/care/fixing.ts'
 import { careHandlers } from '../src/backend/care/handlers.ts'
 import { MESSAGES, messageAbout, nextStep, sentTo } from '../src/backend/care/looking.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
-import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { type RawPullRequest, toPullRequest } from '../src/backend/github/queries.ts'
-import { Images } from '../src/backend/Images.ts'
 import { type Env, FolderEnv, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Memory } from '../src/backend/Memory.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -38,6 +34,7 @@ import type { ToMain } from '../src/shared/host.ts'
 import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
 import type { Care } from '../src/shared/rpc/care.ts'
 import { WAITING, WAITING_FOR_CHAT } from '../src/shared/transcript.ts'
+import { pretending } from './agents.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
 import { asBefore } from './oldDatabase.ts'
 import { sleepingMac } from './sleeping.ts'
@@ -366,12 +363,7 @@ const setup = Effect.gen(function* () {
           Layer.provide(FollowUps.layer),
           Layer.provideMerge(Threads.layer),
           Layer.provideMerge(Preferences.layer),
-          Layer.provide(Accounts.layer(join(dir, 'accounts'))),
-          Layer.provide(fakeDriver.layer),
-          Layer.provide(
-            Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
-          ),
-          Layer.provide(Images.layer(join(dir, 'images'))),
+          Layer.provide(pretending(dir)),
           Layer.provideMerge(Exec.layer),
           Layer.provideMerge(Watch.layer),
           Layer.provideMerge(

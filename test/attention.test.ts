@@ -18,14 +18,10 @@ import {
   SubscriptionRef,
 } from 'effect'
 import { TestClock } from 'effect/testing'
-import { Accounts } from '../src/backend/Accounts.ts'
 import * as Announcements from '../src/backend/Announcements.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
-import * as fakeDriver from '../src/backend/fakeDriver.ts'
-import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Memory } from '../src/backend/Memory.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -48,6 +44,7 @@ import { type Answer, fullTitle, PAGE_GONE, type ToMain } from '../src/shared/ho
 import { momentOf } from '../src/shared/obstacleText.ts'
 import { DEFAULT_PREFERENCES } from '../src/shared/preferences.ts'
 import { placesOf, snippetOf, wordsIn } from '../src/shared/search.ts'
+import { pretending } from './agents.ts'
 import { soon } from './soon.ts'
 
 const NONE: Thread['queue'] = []
@@ -72,12 +69,7 @@ const setup = Effect.gen(function* () {
           Layer.provide(FollowUps.layer),
           Layer.provideMerge(Threads.layer),
           Layer.provideMerge(Preferences.layer),
-          Layer.provide(Accounts.layer(join(dir, 'accounts'))),
-          Layer.provide(fakeDriver.layer),
-          Layer.provide(
-            Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
-          ),
-          Layer.provide(Images.layer(join(dir, 'images'))),
+          Layer.provide(pretending(dir)),
           Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
           Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
         ),

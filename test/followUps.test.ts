@@ -5,13 +5,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import { Accounts } from '../src/backend/Accounts.ts'
 import { Continuations } from '../src/backend/Continuations.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
-import * as fakeDriver from '../src/backend/fakeDriver.ts'
-import { Images } from '../src/backend/Images.ts'
-import { Memory } from '../src/backend/Memory.ts'
 import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -19,6 +15,7 @@ import { AccountId, ItemId, type ThreadId, type ThreadState, type Workspace } fr
 import type { FollowUp } from '../src/shared/followUp.ts'
 import { GO_ON } from '../src/shared/limits.ts'
 import { Rejected } from '../src/shared/rejected.ts'
+import { pretending } from './agents.ts'
 import { sleepingMac } from './sleeping.ts'
 
 const at = (text: string) => new Date(text).getTime()
@@ -29,12 +26,7 @@ const layerOn = (dir: string, threads = Threads.layer) =>
     Layer.provideMerge(FollowUps.layer),
     Layer.provideMerge(threads),
     Layer.provide(Preferences.layer),
-    Layer.provide(Accounts.layer(join(dir, 'accounts'))),
-    Layer.provide(fakeDriver.layer),
-    Layer.provide(
-      Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
-    ),
-    Layer.provide(Images.layer(join(dir, 'images'))),
+    Layer.provide(pretending(dir)),
     // Not in a git repo. The real one takes real time, which the clock of the test would run ahead of.
     Layer.provide(Layer.succeed(Exec, { run: () => Effect.succeed({ code: 128, stdout: '', stderr: '' }) })),
     Layer.provide(Store.layer(join(dir, 'data.db'))),

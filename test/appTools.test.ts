@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { assert, it as effectIt } from '@effect/vitest'
 import { Effect, Layer, Option, Stream } from 'effect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Accounts } from '../src/backend/Accounts.ts'
 import { APP_SERVER, AppTools, pastProxies } from '../src/backend/appTools/access.ts'
 import { distance, FOLLOW_UP, followUpTool, timeOf } from '../src/backend/appTools/followUp.ts'
 import { layer as appTools } from '../src/backend/appTools/layer.ts'
@@ -15,12 +14,11 @@ import { introFor, threadParams, withAppTools } from '../src/backend/codex/confi
 import { Exec } from '../src/backend/Exec.ts'
 import { FollowUps } from '../src/backend/FollowUps.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
-import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { type Answer, ThreadId, type ThreadState } from '../src/shared/domain.ts'
+import { pretending } from './agents.ts'
 
 const done = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: false })
 
@@ -211,12 +209,7 @@ describe('follow_up', () => {
       Layer.provideMerge(FollowUps.layer),
       Layer.provideMerge(Threads.layer),
       Layer.provideMerge(appTools()),
-      Layer.provide(Accounts.layer(join(dir, 'accounts'))),
-      Layer.provide(fakeDriver.layer),
-      Layer.provide(
-        Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
-      ),
-      Layer.provide(Images.layer(join(dir, 'images'))),
+      Layer.provide(pretending(dir)),
       Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
       Layer.provide(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,

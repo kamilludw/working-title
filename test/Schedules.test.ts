@@ -4,17 +4,14 @@ import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
-import { Accounts } from '../src/backend/Accounts.ts'
 import { Exec } from '../src/backend/Exec.ts'
-import * as fakeDriver from '../src/backend/fakeDriver.ts'
-import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Memory } from '../src/backend/Memory.ts'
 import { Schedules } from '../src/backend/Schedules.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { AccountId, isActive } from '../src/shared/domain.ts'
 import { nextRun, ScheduleId, type When } from '../src/shared/schedule.ts'
+import { pretending } from './agents.ts'
 import { sleepingMac } from './sleeping.ts'
 
 const at = (text: string) => new Date(text).getTime()
@@ -48,12 +45,7 @@ describe('Schedules', () => {
   const layerOn = (dir: string, threads = Threads.layer) =>
     Schedules.layer.pipe(
       Layer.provideMerge(threads),
-      Layer.provide(Accounts.layer(join(dir, 'accounts'))),
-      Layer.provide(fakeDriver.layer),
-      Layer.provide(
-        Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
-      ),
-      Layer.provide(Images.layer(join(dir, 'images'))),
+      Layer.provide(pretending(dir)),
       Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
       Layer.provide(Store.layer(join(dir, 'data.db'))),
       Layer.fresh,

@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer, Queue, Stream } from 'effect'
-import { Accounts } from '../src/backend/Accounts.ts'
 import { bringInHandlers } from '../src/backend/bringIn/handlers.ts'
 import { shorten } from '../src/backend/bringIn/shorten.ts'
 import { listConversations as askForConversations } from '../src/backend/claude/askHistory.ts'
@@ -13,14 +12,12 @@ import * as AppServer from '../src/backend/codex/AppServer.ts'
 import * as Codex from '../src/backend/codex/history.ts'
 import type { ProviderError } from '../src/backend/Driver.ts'
 import { Exec } from '../src/backend/Exec.ts'
-import * as fakeDriver from '../src/backend/fakeDriver.ts'
-import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { Memory } from '../src/backend/Memory.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { AccountId, type Item, ItemId, type ThreadId } from '../src/shared/domain.ts'
 import { ConversationId } from '../src/shared/rpc/bringIn.ts'
+import { pretending } from './agents.ts'
 
 const folder = Effect.acquireRelease(
   Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'bring-')))),
@@ -317,12 +314,7 @@ it.live(
       )
       const context = yield* Layer.build(
         Threads.layer.pipe(
-          Layer.provideMerge(Accounts.layer(join(dir, 'accounts'))),
-          Layer.provideMerge(fakeDriver.layer),
-          Layer.provide(
-            Layer.succeed(Memory, { check: () => Effect.succeed({ seen: {}, news: null }), move: () => Effect.void }),
-          ),
-          Layer.provideMerge(Images.layer(join(dir, 'images'))),
+          Layer.provideMerge(pretending(dir)),
           Layer.provideMerge(Exec.layer),
           Layer.provideMerge(Layer.succeed(LoginEnv, Effect.succeed({ ...process.env, HOME: dir } as Env))),
           Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
