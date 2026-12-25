@@ -206,8 +206,6 @@ export const openSession = Effect.fnUntraced(function* (
     Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => launcher.kill }),
   )
 
-  /** Claude tells this from what it has at hand, without a request to its service. */
-  let context: ContextFill | null = null
   let parts: ContextFill['parts']
   /** Keeps the last known ones until Claude tells the new, or the list would go away and come back at every step. */
   const withParts = (event: ProviderEvent): ProviderEvent => {
@@ -215,15 +213,21 @@ export const openSession = Effect.fnUntraced(function* (
     if (event.context === null) parts = undefined
     return event.context && parts ? { ...event, context: { ...event.context, parts } } : event
   }
-  const tellParts = (asked: ContextFill) =>
+  /**
+   * How much fits and what takes it. Without this the first is only known when a turn ends. Claude tells it from what it
+   * has at hand, without a request to its service.
+   */
+  const tellContext = (asked: object) =>
     Effect.tryPromise(() => claude.getContextUsage({ detail: 'summary' })).pipe(
       Effect.timeout('5 seconds'),
       Effect.tap((usage) =>
         Effect.sync(() => {
           // Cleared or used further meanwhile.
-          if (context !== asked) return
+          if (conversation.filled() !== asked) return
+          const size = conversation.sized(usage.rawMaxTokens)
+          if (size === null) return
           parts = partsOf(usage)
-          emit([{ _tag: 'ContextUsed', context: { used: usage.totalTokens, size: asked.size, parts } }])
+          emit([{ _tag: 'ContextUsed', context: { used: usage.totalTokens, size, parts } }])
         }),
       ),
       Effect.ignore,
@@ -245,12 +249,12 @@ export const openSession = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         // The old ones don't fit into what is left.
         if (message.type === 'system' && message.subtype === 'compact_boundary') parts = undefined
+        const before = conversation.filled()
         const received: ReadonlyArray<ProviderEvent> = yield* receive(message, yield* endOfOutput(message))
         hasTimer ||= received.some(setsTimer)
         emit(received)
-        const told = received.findLast((event) => event._tag === 'ContextUsed')
-        if (told) context = told.context
-        if (told?.context) yield* Effect.forkIn(tellParts(told.context), scope)
+        const filled = conversation.filled()
+        if (filled !== null && filled !== before) yield* Effect.forkIn(tellContext(filled), scope)
         if (received.some((event) => event._tag === 'TurnEnded')) {
           sent = stopWanted = false
           folders.clear()

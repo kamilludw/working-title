@@ -212,7 +212,7 @@ flowchart LR
 
 ## Cost and usage
 - Claude: `result.total_cost_usd` / `modelUsage` are client-side estimates and running totals: only what a total grew by is counted (`Store.countTokens`).
-- Context bar: Codex `thread/tokenUsage/updated` (`last.totalTokens` of `modelContextWindow`); Claude the usage of its newest request, of `modelUsage.contextWindow` in the result. Nothing extra is asked.
+- Context bar: Codex `thread/tokenUsage/updated` (`last.totalTokens` of `modelContextWindow`); Claude the usage of its newest request, of `rawMaxTokens` in `getContextUsage`, which it is asked for after each request (ADR 59). That is the window Claude shortens by, which can be smaller than the model's: the user's `autoCompactWindow`, or one that Claude picks (400,000 of 1,000,000 for Haiku 5.5, sometimes only from the second request on). `modelUsage.contextWindow` in the result is the model's, and only counts when Claude doesn't answer.
 - Plan usage: Codex `account/rateLimits/read`; Claude the SDK's experimental usage call, on a process started for it. Asked at start, after an account's turns, and on focus after 5 minutes.
 - A used-up plan: Claude's `rate_limit_event` (`rejected`) with an assistant error `rate_limit`; Codex' `usageLimitExceeded`, without when it resets, so the account's plan usage is read then. Other `rate_limit`, overloaded and 5xx errors are the service's own.
 - Codex: `thread/tokenUsage/updated` tokens only, also of subagents, whose threads count apart; no $ (subscription or unknown price).

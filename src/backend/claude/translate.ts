@@ -303,6 +303,8 @@ export const makeConversation = (
   let planner: string | null = null
   /** Everything the newest request and its answer had in them. */
   let used: number | null = null
+  /** Another one each time that `used` is final for a request, so that what is asked about it can come too late. */
+  let filled: object | null = null
   /** Until a request gets through. */
   let isRetrying = false
 
@@ -354,8 +356,15 @@ export const makeConversation = (
   const notice = (text: string): ProviderEvent => ({ _tag: 'Notice', text })
   const STARTED_OVER = { _tag: 'StartedOver', readsMemory: true } as const
 
-  const contextUsed = (): ReadonlyArray<ProviderEvent> =>
-    used === null || size === null ? [] : [{ _tag: 'ContextUsed', context: { used, size } }]
+  const contextUsed = (): ReadonlyArray<ProviderEvent> => {
+    if (used === null) return []
+    filled = {}
+    return size === null ? [] : [{ _tag: 'ContextUsed', context: { used, size } }]
+  }
+  const contextUnknown = (): ProviderEvent => {
+    filled = null
+    return { _tag: 'ContextUsed', context: null }
+  }
 
   /** For planning, Claude may pick a dearer model than the user did. */
   const plansWith = (id: string): ReadonlyArray<ProviderEvent> => {
@@ -482,7 +491,7 @@ export const makeConversation = (
         const switched = model !== '' && model !== message.model
         model = message.model
         isPlanning = message.permissionMode === 'plan'
-        // How much fits in the new one is only known when its first turn ends.
+        // How much fits in the new one is not known yet.
         if (switched) size = null
         const failed = message.mcp_servers.filter(
           ({ name, source, status }) =>
@@ -497,7 +506,7 @@ export const makeConversation = (
         isWhereUnknown = false
         return [
           ...(path ? [{ _tag: 'Moved', path } as const] : []),
-          ...(switched ? [{ _tag: 'ContextUsed', context: null } as const] : []),
+          ...(switched ? [contextUnknown()] : []),
           ...failed.map(({ name, status }) =>
             notice(status === 'failed' ? `MCP server "${name}" failed to start.` : signInNotice(name)),
           ),
@@ -537,11 +546,7 @@ export const makeConversation = (
         return message.compact_result === undefined ? [] : [{ _tag: 'Retrying', retry: null }]
       case 'compact_boundary':
         used = message.compact_metadata.post_tokens ?? null
-        return [
-          notice(SUMMARISED.claude),
-          STARTED_OVER,
-          ...(used === null ? [{ _tag: 'ContextUsed', context: null } as const] : contextUsed()),
-        ]
+        return [notice(SUMMARISED.claude), STARTED_OVER, ...(used === null ? [contextUnknown()] : contextUsed())]
       case 'api_retry': {
         const { attempt, error_status, max_retries: of, no_response, retry_delay_ms, usage_limit } = message
         const retrying = (retry: Retry) => {
@@ -596,7 +601,7 @@ export const makeConversation = (
         return onUser(message, end)
       case 'conversation_reset':
         used = null
-        return [notice(CLEARED), STARTED_OVER, { _tag: 'ContextUsed', context: null }]
+        return [notice(CLEARED), STARTED_OVER, contextUnknown()]
       case 'rate_limit_event': {
         const { isUsingOverage, status } = message.rate_limit_info
         // With extra usage, Claude goes on after the plan is used up.
@@ -614,7 +619,8 @@ export const makeConversation = (
         }
         // For Claude that is no error, but the work isn't done.
         else if (message.terminal_reason === 'hook_stopped') failure = { reason: 'A hook stopped Claude.' }
-        size = message.modelUsage?.[model]?.contextWindow ?? size
+        // This is all the model could take. Claude may shorten earlier, which only `sized` hears of.
+        size ??= message.modelUsage?.[model]?.contextWindow ?? null
         const total = tokensOf(message)
         if (!total) return contextUsed()
         const isOld = isResumed && sessionId === initialSessionId
@@ -629,6 +635,12 @@ export const makeConversation = (
     /** Changes when the user clears the conversation. */
     sessionId: () => sessionId,
     isOpen: () => open,
+    filled: () => filled,
+    /** Takes how much Claude says that fits, and gives what is known then. An older one may not say. */
+    sized: (tokens: number | undefined) => {
+      size = tokens || size
+      return size
+    },
     hasBackground: () => background.length > 0,
     /** The turn that can be given a message. */
     steerable: () => (open && tellsOfMessages ? turns : null),

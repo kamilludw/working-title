@@ -610,6 +610,93 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  /** What it answers changes with the test. */
+  const measured = Effect.fnUntraced(function* (resume: string | null = null) {
+    const answer = { totalTokens: 12, rawMaxTokens: 200, categories: [], mcpTools: [], memoryFiles: [] }
+    let asked = 0
+    let answers = true
+    const claude = scripted(undefined, '', {
+      get_context_usage: () => {
+        asked++
+        return answers ? { ...answer } : new Error('Unknown')
+      },
+    })
+    const events = yield* listen(yield* openSession(OPTIONS, claude.launcher, resume, []))
+    const contexts = () => events.flatMap((event) => (event._tag === 'ContextUsed' ? [event.context] : []))
+    const says = (event: object) => ({ type: 'stream_event', session_id: 's', uuid: 'u', event })
+    const request = (input_tokens: number) => [
+      says({ type: 'message_start', message: { id: 'm', usage: { input_tokens } } }),
+      says({ type: 'message_delta', usage: { output_tokens: 1 } }),
+    ]
+    const setAnswers = (value: boolean) => {
+      answers = value
+    }
+    return { answer, asked: () => asked, contexts, request, say: claude.say, setAnswers }
+  })
+  const using = (model: string) => system('init', { mcp_servers: [], model })
+
+  it.effect('tells how full the context is from the first request on, also with another model', () =>
+    Effect.gen(function* () {
+      const { answer, contexts, request, say } = yield* measured()
+      say(using('big'), ...request(11))
+      yield* settle
+      assert.deepStrictEqual(contexts(), [{ used: 12, size: 200, parts: [] }])
+      Object.assign(answer, { totalTokens: 21, rawMaxTokens: 100 })
+      say(using('small'), ...request(20))
+      yield* settle
+      assert.deepStrictEqual(contexts().slice(1), [null, { used: 21, size: 100, parts: [] }])
+    }),
+  )
+
+  it.effect('keeps to the window that Claude shortens by, which can be smaller than the model’s', () =>
+    Effect.gen(function* () {
+      const { contexts, request, say } = yield* measured()
+      say(using('big'), ...request(11))
+      yield* settle
+      say({ type: 'result', subtype: 'success', session_id: 's', modelUsage: { big: { contextWindow: 1000 } } })
+      yield* settle
+      assert.deepStrictEqual([...new Set(contexts().map((context) => context?.size))], [200])
+    }),
+  )
+
+  it.effect('tells at once how much is left in a conversation that is made shorter just after a restart', () =>
+    Effect.gen(function* () {
+      const { contexts, say } = yield* measured('old')
+      say(
+        using('big'),
+        system('compact_boundary', { compact_metadata: { trigger: 'auto', pre_tokens: 90, post_tokens: 12 } }),
+      )
+      yield* settle
+      assert.deepStrictEqual(contexts(), [{ used: 12, size: 200, parts: [] }])
+    }),
+  )
+
+  it.effect('waits for the end of the turn when Claude doesn’t say how much fits, and asks once per request', () =>
+    Effect.gen(function* () {
+      const { asked, contexts, request, say, setAnswers } = yield* measured()
+      setAnswers(false)
+      say(using('big'), ...request(11), system('status', { status: null }), system('status', { status: null }))
+      yield* settle
+      assert.deepStrictEqual([contexts(), asked()], [[], 1])
+      setAnswers(true)
+      say(...request(11))
+      yield* settle
+      assert.deepStrictEqual([contexts(), asked()], [[{ used: 12, size: 200, parts: [] }], 2])
+    }),
+  )
+
+  it.effect('drops what Claude says of a conversation that was cleared, or of another model', () =>
+    Effect.gen(function* () {
+      const { contexts, request, say } = yield* measured()
+      say(using('big'), ...request(11), { type: 'conversation_reset', session_id: 's' })
+      yield* settle
+      assert.deepStrictEqual(contexts(), [null])
+      say(...request(11), using('small'))
+      yield* settle
+      assert.isNull(contexts().at(-1))
+    }),
+  )
+
   it.effect('changes the model and effort only when they are different from the last turn', () =>
     Effect.gen(function* () {
       const { launcher, sent } = scripted()
