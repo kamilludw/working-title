@@ -233,8 +233,10 @@ const isGrave = (name: string) =>
     .replace(BUILDS_RELEASE, '$1')
     .split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/)
     .some((part) => GRAVE_PART.test(part))
-const isRisky = (tool: string, args: ReadonlyArray<string>) => {
+const isRisky = (tool: string, written: ReadonlyArray<string>) => {
   const name = programOf(tool)
+  // To npm `--no-package=x` is `--package=x`.
+  const args = name === 'npm' ? written.map((arg) => arg.replace(/^-+(no-)+(?=.)/i, '--')) : written
   if ((name === 'git' && isForeign(args)) || (name === 'npm' && isStrangers(args))) return true
   const end = ENDS_OPTIONS.has(name) ? endOfOptions(args) : -1
   const options = end === -1 ? args : args.slice(0, end)
