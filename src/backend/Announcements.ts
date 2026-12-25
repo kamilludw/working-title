@@ -1,5 +1,5 @@
 import { Effect, Layer, Option, Stream } from 'effect'
-import type { Thread, ThreadId, Workspace } from '../shared/domain.ts'
+import { isActive, type Thread, type ThreadId, type Workspace } from '../shared/domain.ts'
 import type { Answer, BusyChat, ToMain } from '../shared/host.ts'
 import { checkIn, type Transcript } from '../shared/transcript.ts'
 import { Preferences } from './Preferences.ts'
@@ -126,8 +126,11 @@ export const layer = (main: MainPort) =>
         if (news === null) return void told.delete(thread.id)
         told.set(thread.id, news)
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
-        // That the user marked it as unread is no news.
-        const isWanted = thread.state._tag === 'AwaitingApproval' ? needsYou : finished && !threads.isSetUnread(thread)
+        // That the user marked it as unread is no news, nor is an earlier turn once it goes on after a question.
+        const isWanted =
+          thread.state._tag === 'AwaitingApproval'
+            ? needsYou
+            : finished && !isActive(thread.state) && !threads.isSetUnread(thread)
         if (!isWanted || threads.isLookedAt(thread.id)) return
         // Deleted since, perhaps.
         const first = yield* Effect.option(Stream.runHead(threads.watch(thread.id)))

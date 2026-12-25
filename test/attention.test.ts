@@ -301,6 +301,7 @@ describe('what the user hears about', () => {
       const workspace = yield* SubscriptionRef.make<Workspace>({ accounts: [], grants: [], projects: [], threads: [] })
       const show = (only: Thread) => SubscriptionRef.update(workspace, (all) => ({ ...all, threads: [only] }))
       const said: Array<ToMain['_tag']> = []
+      const news = () => said.filter((tag) => tag !== 'BusyChats')
       const until = (count: number) =>
         Effect.sync(() => said.length >= count).pipe(
           Effect.repeat({ until: (done) => done, schedule: Schedule.spaced('5 millis') }),
@@ -331,6 +332,23 @@ describe('what the user hears about', () => {
       yield* show(thread({ _tag: 'Failed', reason: 'gone' }, 2))
       yield* until(5)
       assert.deepStrictEqual(said, ['BusyChats', 'BusyChats', 'Notify', 'BusyChats', 'Withdraw'])
+
+      // Nor that it finished before the question, while it goes on after the answer.
+      yield* preferences.set({ notifications: { finished: true, needsYou: true, sound: false } })
+      yield* show(thread({ _tag: 'Idle' }, 3))
+      yield* until(7)
+      yield* show(thread({ _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('b') }, 3))
+      yield* until(10)
+      yield* show(thread({ _tag: 'Running' }, 3))
+      yield* until(12)
+      yield* show(thread({ _tag: 'Idle' }, 4))
+      yield* until(15)
+      const [again, asked, finished] = [
+        ['Withdraw', 'Notify'],
+        ['Withdraw', 'Notify'],
+        ['Withdraw', 'Notify'],
+      ]
+      assert.deepStrictEqual(news().slice(2), [...again, ...asked, 'Withdraw', ...finished])
       yield* quit
     }),
   )
