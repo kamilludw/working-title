@@ -126,8 +126,9 @@ export const layer = (main: MainPort) =>
         if (news === null) return void told.delete(thread.id)
         told.set(thread.id, news)
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
-        const isWanted = thread.state._tag === 'AwaitingApproval' ? needsYou : finished
-        if (!isWanted || threads.isLookedAt(thread.id) || threads.isSetUnread(thread)) return
+        // That the user marked it as unread is no news.
+        const isWanted = thread.state._tag === 'AwaitingApproval' ? needsYou : finished && !threads.isSetUnread(thread)
+        if (!isWanted || threads.isLookedAt(thread.id)) return
         // Deleted since, perhaps.
         const first = yield* Effect.option(Stream.runHead(threads.watch(thread.id)))
         const snapshot = Option.getOrUndefined(Option.flatten(first))

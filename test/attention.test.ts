@@ -298,7 +298,7 @@ describe('what the user hears about', () => {
               cutOff: [],
               workspace: SubscriptionRef.changes(workspace),
               isLookedAt: () => false,
-              isSetUnread: () => false,
+              isSetUnread: ({ unread }) => unread === 1,
               watch: () => Stream.succeed({ _tag: 'Snapshot', items: [], approvals: [] }),
             }),
           ),
@@ -306,7 +306,8 @@ describe('what the user hears about', () => {
         ),
       )
       yield* until(1)
-      yield* show(thread({ _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('a') }, null))
+      // Also from a chat that they marked as unread, which something it left running woke.
+      yield* show(thread({ _tag: 'AwaitingApproval', since: 1, approvalId: ApprovalId.make('a') }, 1))
       yield* until(3)
       yield* show(thread({ _tag: 'Failed', reason: 'gone' }, 2))
       yield* until(5)
