@@ -12,6 +12,7 @@ import {
 import { withoutDirectives } from '../src/backend/codex/directives.ts'
 import { turnSettings } from '../src/backend/codex/models.ts'
 import { translateNotification } from '../src/backend/codex/translate.ts'
+import { missedBefore } from '../src/backend/handOver.ts'
 import { agentEnv, parseEnv } from '../src/backend/LoginEnv.ts'
 import { legible } from '../src/backend/legible.ts'
 import { CODEX, compareVersions, parseVersion } from '../src/backend/locate.ts'
@@ -129,6 +130,37 @@ describe('what the user is asked to allow', () => {
   it('stays as it is otherwise', () => {
     for (const text of ['a\n\tb', 'a\r\nb', 'naïve “x” — 你好', '👩🏽‍💻 ❤️ 👨‍👩‍👧', '1️⃣ #️⃣ 🏴󠁧󠁢󠁥󠁮󠁧󠁿'])
       expect(legible(text)).toBe(text)
+  })
+})
+
+describe('messages that never reached the agent', () => {
+  const toldOf = (now: string, ...sent: ReadonlyArray<string>) => {
+    const items = [...sent, now].map(
+      (text, at): Item => ({
+        ...{ id: ItemId.make(String(at)), status: 'failed' },
+        content: { _tag: 'UserMessage', text },
+      }),
+    )
+    const message = items.at(-1)
+    return message ? missedBefore(items, message, false).texts.join() : ''
+  }
+  it('are told whole, unless they would keep the next one from getting through too', () => {
+    expect(toldOf('pong', 'x'.repeat(20_000))).toContain(`User: ${'x'.repeat(20_000)}\n</`)
+    const huge = `begin${'😀'.repeat(550_000)}end`
+    const told = toldOf('pong', 'first', huge)
+    expect(told.length).toBeLessThan(11_000)
+    expect(told).toMatch(
+      /User: first\n\nUser: begin[^[]+\n\[… 1,090,014 characters left out. The user sees all of it.\]\n[^[]+end\n</,
+    )
+    expect(told.isWellFormed()).toBe(true)
+    expect(toldOf(`${huge} again`, huge)).toBe('')
+  })
+  it('are only the newest when there are too many', () => {
+    const told = toldOf('pong', ...Array.from({ length: 90 }, (_, at) => `${at} ${'x'.repeat(1_000)}`))
+    expect(told.length).toBeLessThan(61_000)
+    expect(told).toMatch(/reached you:\n\n\[… Older ones left out: \d\d. The user sees them.\]\n\nUser: \d\d x/)
+    expect(told).toContain('User: 89 x')
+    expect(told).not.toContain('User: 9 x')
   })
 })
 

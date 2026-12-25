@@ -59,6 +59,23 @@ export const cutAt = (row: ThreadRow, items: ReadonlyArray<Item>, at: number, cw
 export const FILES_AS_NOW =
   '<files>\nThe files are as they are now, and may have changes from after this point.\n</files>'
 
+/** Most of what an agent is told of messages that never reached it, in characters, and of one of them if they are more. */
+const MAX_MISSED = 60_000
+const MAX_MESSAGE = 10_000
+const shortened = (text: string) => {
+  if (text.length <= MAX_MESSAGE) return text
+  const [start, end] = [text.slice(0, MAX_MESSAGE / 2), text.slice(-MAX_MESSAGE / 2)].map((it) => it.toWellFormed())
+  const count = (text.length - MAX_MESSAGE).toLocaleString('en')
+  return `${start}\n[… ${count} characters left out. The user sees all of it.]\n${end}`
+}
+/** One may be what the agent refused as too long, and would then keep every later one from it too. */
+const withinLimit = (lines: ReadonlyArray<string>) => {
+  if (lines.join('').length <= MAX_MISSED) return lines
+  const all = lines.map(shortened)
+  const cut = all.findIndex((_, from) => all.slice(from).join('').length <= MAX_MISSED)
+  return cut === 0 ? all : [`[… Older ones left out: ${cut}. The user sees them.]`, ...all.slice(cut)]
+}
+
 /**
  * What an agent has yet to hear before a message: what was sent since the last one it got, and what the user undid. A
  * new conversation got none, whatever an earlier one did.
@@ -76,9 +93,9 @@ export const missedBefore = (items: ReadonlyArray<Item>, message: Item, isNew: b
   const restored = since.flatMap((content) => (content._tag === 'FilesRestored' ? [restoredText(content)] : []))
   const now = message.content._tag === 'UserMessage' ? message.content.text : ''
   // The user may have sent it again.
-  const lines = sent
-    .filter(({ text }) => !now.includes(text))
-    .map(({ by, text }) => `${by ? 'The app' : 'User'}: ${text}`)
+  const lines = withinLimit(
+    sent.filter(({ text }) => !now.includes(text)).map(({ by, text }) => `${by ? 'The app' : 'User'}: ${text}`),
+  )
   return {
     images: sent.flatMap(({ images = [] }) => images),
     texts: [
