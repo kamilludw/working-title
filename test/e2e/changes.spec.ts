@@ -102,6 +102,26 @@ test('a comment whose lines were changed says so', async ({ hearthside }) => {
   await expect(panel.getByRole('list', { name: 'Comments' })).toContainText('cart.ts:31')
 })
 
+test('a picture is shown as it was and as it is', async ({ hearthside }) => {
+  const { page } = hearthside
+  const dot = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  )
+  const save = (content: Buffer) => writeFileSync(join(hearthside.project, 'dot.png'), content)
+  save(dot)
+  hearthside.git('add', '.')
+  hearthside.git('commit', '-qm', 'Dot')
+  // What comes after the end of a picture is not drawn.
+  save(Buffer.concat([dot, Buffer.alloc(1_500)]))
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'dot.png').click()
+  for (const name of ['Before', 'After'])
+    await expect(panel.getByRole('img', { name })).toHaveJSProperty('naturalWidth', 1)
+  await expect(panel.getByRole('figure')).toHaveText(['Before: 1 × 1, 1 KB', 'After: 1 × 1, 2 KB'])
+})
+
 test('a file that was read is muted until its changes are others', async ({ hearthside }) => {
   const { page } = hearthside
   prepare(hearthside)

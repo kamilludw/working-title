@@ -18,6 +18,8 @@ export interface ExecOptions {
   readonly cwd: string
   readonly input?: string
   readonly env?: EnvChange
+  /** `latin1` gives a character for each byte of `stdout`, for what may not be text. */
+  readonly encoding?: 'utf8' | 'latin1'
   /** In milliseconds, while the Mac is awake. 30 seconds unless said otherwise. */
   readonly timeout?: number
   /** Gets what it prints as it comes, both kinds, for tools that take long. */
@@ -61,7 +63,11 @@ export class Exec extends Context.Service<
     Effect.gen(function* () {
       const login = yield* LoginEnv
       return Exec.of({
-        run: Effect.fnUntraced(function* (command, args, { cwd, env: extra, input, onOutput, timeout = 30_000 }) {
+        run: Effect.fnUntraced(function* (
+          command,
+          args,
+          { cwd, encoding = 'utf8', env: extra, input, onOutput, timeout = 30_000 },
+        ) {
           const env = yield* login
           const program = command === 'git' ? realGit(env) : command
           return yield* Effect.callback<Output, Rejected>((resume) => {
@@ -98,7 +104,7 @@ export class Exec extends Context.Service<
               resume(Effect.succeed({ code, ...output }))
             }
             for (const name of ['stdout', 'stderr'] as const)
-              child[name]?.setEncoding('utf8').on('data', (text: string) => {
+              child[name]?.setEncoding(name === 'stdout' ? encoding : 'utf8').on('data', (text: string) => {
                 output[name] += text
                 onOutput?.(text)
                 if (output[name].length > MAX_OUTPUT && !stopped) stop('said too much')

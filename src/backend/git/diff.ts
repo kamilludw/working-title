@@ -3,8 +3,9 @@ import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import { type Comparison, type Diff, type DiffOf, endsInFiles } from '../../shared/rpc/git.ts'
+import { type Comparison, type Diff, type DiffOf, endsInFiles, type Picture } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
+import { imageType } from '../files/content.ts'
 import { comparing, isBinary, MAX_FILE_SIZE } from './changes.ts'
 import { git } from './git.ts'
 
@@ -90,7 +91,9 @@ const readSides = Effect.fnUntraced(function* (root: string, diffs: ReadonlyArra
         return {
           version: id,
           size: Number(size),
-          read: Effect.map(git(['cat-file', 'blob', id], { cwd: root }), (text) => Buffer.from(text)),
+          read: Effect.map(git(['cat-file', 'blob', id], { cwd: root, encoding: 'latin1' }), (bytes) =>
+            Buffer.from(bytes, 'latin1'),
+          ),
         }
       })
       .find((side) => side !== null) ?? null
@@ -103,16 +106,26 @@ const readSides = Effect.fnUntraced(function* (root: string, diffs: ReadonlyArra
 const readBoth = (root: string, of: DiffOf) =>
   Effect.flatMap(readSides(root, [of]), ([sides]) => sides ?? Effect.succeed({ before: null, after: null }))
 
-const toDiff = Effect.fnUntraced(function* ({ after, before }: Read) {
+/** Null for what is not one, such as the text that Git LFS keeps in place of it. */
+const pictureOf = (path: string, content: Buffer | null = null): Picture | null => {
+  const type = imageType(path)
+  if (!content || !type || !isBinary(content)) return null
+  return { url: `data:${type};base64,${content.toString('base64')}`, size: content.length }
+}
+
+const toDiff = Effect.fnUntraced(function* ({ after, before }: Read, { from, path }: DiffOf) {
   if (Math.max(before?.size ?? 0, after?.size ?? 0) > MAX_FILE_SIZE) return { _tag: 'TooLarge' } satisfies Diff
   const [old, now] = yield* Effect.forEach([before, after], (side) => side?.read ?? Effect.succeed(null), {
     concurrency: 2,
   })
+  const [was, is] = [pictureOf(from ?? path, old), pictureOf(path, now)]
+  // Every side that is there has to be one.
+  if ((was || is) && !old === !was && !now === !is) return { _tag: 'Image', before: was, after: is } satisfies Diff
   if ((old && isBinary(old)) || (now && isBinary(now))) return { _tag: 'Binary' } satisfies Diff
   return { _tag: 'Text', before: old?.toString() ?? null, after: now?.toString() ?? null } satisfies Diff
 })
 
-export const readDiff = (root: string, of: DiffOf) => Effect.flatMap(readBoth(root, of), toDiff)
+export const readDiff = (root: string, of: DiffOf) => Effect.flatMap(readBoth(root, of), (sides) => toDiff(sides, of))
 
 /** Reads a diff again and again, but only what is new. Null when nothing is. */
 export const makeDiffReader = (root: string, of: DiffOf) => {
@@ -131,7 +144,7 @@ export const makeDiffReader = (root: string, of: DiffOf) => {
     const sides = yield* readBoth(root, of)
     const version = `${sides.before?.version} → ${sides.after?.version}`
     if (last === version) return null
-    const diff = yield* toDiff(sides)
+    const diff = yield* toDiff(sides, of)
     last = version
     return diff
   })

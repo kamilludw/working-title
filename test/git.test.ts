@@ -459,6 +459,38 @@ describe('diffs', () => {
       assert.deepStrictEqual(yield* diff(UNSTAGED, 'a.txt'), { _tag: 'TooLarge' })
     }))
 
+  test('of a picture have it as it was and is, byte for byte', ({ diff, git, root, write }) =>
+    Effect.gen(function* () {
+      const bytes = (first: number) => Buffer.from([first, 0, ...Array.from({ length: 256 }, (_, byte) => 255 - byte)])
+      const save = (path: string, content: Buffer) => writeFileSync(join(root, path), content)
+      const picture = (type: string, content: Buffer) => ({
+        url: `data:image/${type};base64,${content.toString('base64')}`,
+        size: content.length,
+      })
+      save('new.png', bytes(1))
+      const added = { _tag: 'Image', before: null, after: picture('png', bytes(1)) } as const
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'new.png'), added)
+      git('add', '.')
+      assert.deepStrictEqual(yield* diff(STAGED, 'new.png'), added)
+      git('commit', '-qm', 'Pictures')
+      save('new.png', bytes(2))
+      const changed = { _tag: 'Image', before: picture('png', bytes(1)), after: picture('png', bytes(2)) } as const
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'new.png'), changed)
+      // Of another kind by its new name.
+      renameSync(join(root, 'new.png'), join(root, 'new.webp'))
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'new.png'), { ...changed, after: null })
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'new.webp', 'new.png'), {
+        ...changed,
+        after: picture('webp', bytes(2)),
+      })
+
+      save('new.png', Buffer.concat([bytes(1), Buffer.alloc(1024 * 1024)]))
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'new.png'), { _tag: 'TooLarge' })
+      // As Git LFS has it in the repo.
+      write('new.png', 'version https://git-lfs.github.com/spec/v1\n')
+      assert.deepStrictEqual(yield* diff(UNSTAGED, 'new.png'), { _tag: 'Binary' })
+    }))
+
   test('of a submodule say which commits it moved over', ({ folder, git, read, root }) =>
     Effect.gen(function* () {
       execFileSync('git', ['clone', '-q', root, join(folder, 'part')])

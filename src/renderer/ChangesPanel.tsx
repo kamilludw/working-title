@@ -21,6 +21,7 @@ import {
   type Diff,
   type Distance,
   endsInFiles,
+  type Picture,
   type Repository,
   type Shown,
 } from '../shared/rpc/git.ts'
@@ -58,6 +59,7 @@ import { commitDraftAtom } from './drafts.ts'
 import { folderAtom, placeInAtom } from './files/state.ts'
 import { isFinishKey } from './finishKey.ts'
 import { CommitList, CommitView, Stashes } from './History.tsx'
+import { sizeOf } from './healthReport.ts'
 import { commitAtom, type ShownCommit, shownCommitAtom, stashesAtom } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { openFile } from './openFile.ts'
@@ -157,9 +159,37 @@ const Loading = () => {
   return <div role="status">{late && <Note>Loading…</Note>}</div>
 }
 
-/** Why there are no lines to show of what changed, null when there are. */
+const PictureOf = ({ name, picture: { size, url } }: { readonly name: string; readonly picture: Picture }) => {
+  const [pixels, setPixels] = useState('')
+  return (
+    <figure className="min-w-0 text-xs text-muted">
+      <img
+        src={url}
+        alt={name}
+        className="max-h-80 max-w-full"
+        onLoad={({ currentTarget: { naturalHeight, naturalWidth } }) =>
+          setPixels(`${naturalWidth} × ${naturalHeight}, `)
+        }
+      />
+      <figcaption className="mt-1">
+        {name}: {pixels}
+        {sizeOf(size)}
+      </figcaption>
+    </figure>
+  )
+}
+const Pictures = ({ after, before }: Extract<Diff, { _tag: 'Image' }>) => (
+  <div className="flex items-start gap-3 px-3 py-2">
+    {before && <PictureOf name={after ? 'Before' : 'Deleted'} picture={before} />}
+    {after && <PictureOf name={before ? 'After' : 'New'} picture={after} />}
+  </div>
+)
+
+/** What to show instead of lines of what changed, null when there are any. */
 const withoutLines = (diff: Diff) => {
   switch (diff._tag) {
+    case 'Image':
+      return <Pictures {...diff} />
     case 'Binary':
       return <Note>Binary file</Note>
     case 'TooLarge':

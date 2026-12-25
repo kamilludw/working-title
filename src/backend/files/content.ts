@@ -14,7 +14,7 @@ const IMAGES: Readonly<Record<string, string>> = {
   '.bmp': 'image/bmp',
   '.ico': 'image/x-icon',
 }
-const imageType = (path: string) => IMAGES[extname(path).toLowerCase()]
+export const imageType = (path: string) => IMAGES[extname(path).toLowerCase()]
 
 /** Images and texts up to this size can be seen, texts up to the other one be changed too. */
 const SEEN = 20 * MB
