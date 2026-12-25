@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { Effect, Schema, Semaphore } from 'effect'
 import type { ItemId, PathChange, ThreadId } from '../../shared/domain.ts'
 import { Rejected } from '../../shared/rejected.ts'
+import { gitDirOf, sharedGitDir } from '../worktrees/head.ts'
 import { git, NO_HOOKS, tryGit } from './git.ts'
 import { turnOf } from './turns.ts'
 
@@ -102,6 +103,8 @@ export const saveCheckpoint = Effect.fn('saveCheckpoint')(function* (cwd: string
   yield* git([...QUIET, 'update-ref', refOf(thread, message), yield* snapshot(root)], { cwd: root })
 })
 
+const isWorktree = (root: string) => Effect.promise(async () => (await sharedGitDir(await gitDirOf(root))) !== null)
+
 /** What was kept before a message. Null when nothing was, or in another folder. */
 export const findCheckpoint = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message: ItemId) {
   const root = yield* findRoot(cwd)
@@ -111,8 +114,9 @@ export const findCheckpoint = Effect.fnUntraced(function* (cwd: string, thread: 
   if (root === null || code !== 0) return null
   const commit = stdout.trim()
   const text = (yield* git(['log', '-1', '--no-show-signature', '--format=%B', commit], { cwd: root })).trimEnd()
-  // Older ones only have the paths of what was left out.
-  const about = yield* Effect.orElseSucceed(readAbout(text), () => ({ root, leftOut: paths(text) }))
+  // Older ones only have the paths of what was left out. In a worktree they can be of the folder the chat came from.
+  const about = yield* Effect.orElseSucceed(readAbout(text), () => null)
+  if (about === null) return (yield* isWorktree(root)) ? null : { root, commit, leftOut: paths(text) }
   return about.root === root ? { root, commit, leftOut: about.leftOut } : null
 })
 /** What was kept before the newest of the `older` messages at which the files were others than at the first one. */

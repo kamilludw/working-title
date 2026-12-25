@@ -159,6 +159,25 @@ test('show the changes of the worktree as soon as the chat works there', async (
   await expect(files).toBeHidden()
 })
 
+test('go along when the agent moves to a worktree of its own, and back', async ({ hearthside }) => {
+  const { page, project } = hearthside
+  const tree = join(project, '.claude', 'worktrees', 'try-it')
+  hearthside.git('worktree', 'add', '-q', '-b', 'try-it', tree)
+  writeFileSync(join(tree, 'README.md'), '# Tried\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await expect(where(hearthside)).toHaveText('Project foldermain')
+  await hearthside.send(`enter ${tree}`)
+  await expect(hearthside.transcript()).toContainText('Now works in try-it.')
+  await expect(where(hearthside)).toHaveText('try-it')
+  await panel.getByRole('button', { name: 'README.md', expanded: false }).click()
+  await expect(panel.getByLabel('Diff of README.md')).toContainText('# Tried')
+  await hearthside.send(`enter ${project}`)
+  await expect(hearthside.transcript()).toContainText('Back in the project folder.')
+  await expect(where(hearthside)).toHaveText('Project foldermain')
+  await expect(panel).not.toContainText('# Tried')
+})
+
 test('what was done in one folder is not undone or amended in the next', async ({ hearthside }) => {
   const { page, project } = hearthside
   const before = readFileSync(join(project, 'README.md'), 'utf8')

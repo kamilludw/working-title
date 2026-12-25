@@ -108,6 +108,8 @@ export type ProviderEvent =
   /** The turn goes on, but only once this is over. */
   /** Null once it got through. */
   | { readonly _tag: 'Retrying'; readonly retry: Retry | null }
+  /** The agent itself went to another folder for the rest of the conversation: a worktree, or back from one. */
+  | { readonly _tag: 'Moved'; readonly path: string }
   | { readonly _tag: 'Notice'; readonly text: string }
 
 /** For what an agent says in a way that the app doesn't know yet. Agents update themselves, often before the app does. */

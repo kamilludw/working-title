@@ -60,6 +60,15 @@ const leftRunning = decode(Struct({ stdout: Str, backgroundTaskId: Str }))
 const tooLong = decode(Struct({ stdout: Str, persistedOutputPath: Str }))
 const agentInput = decode(Struct({ description: Str, prompt: Str }))
 const agentResult = decode(Struct({ content: Schema.Array(Schema.Unknown) }))
+/** Where Claude works from then on. A `cd` of its shell says nothing about that, though a later `init` names that folder. */
+const entered = decode(Struct({ worktreePath: Str }))
+const left = decode(Struct({ originalCwd: Str, restoredCwd: optionalKey(Str) }))
+const movedTo = (tool: ItemContent, value: unknown) => {
+  if (tool._tag !== 'Tool') return undefined
+  if (tool.name === 'EnterWorktree') return entered(value)?.worktreePath
+  const back = tool.name === 'ExitWorktree' ? left(value) : null
+  return back?.restoredCwd ?? back?.originalCwd
+}
 const launched = decode(Struct({ status: Schema.Literal('async_launched') }))
 const imageBlock = decode(
   Struct({ type: Schema.Literal('image'), source: Struct({ type: Schema.Literal('base64'), data: Str }) }),
@@ -287,6 +296,8 @@ export const makeConversation = (
   /** The model as Claude names it when it reports usage, and how much fits in it. */
   let model = ''
   let size: number | null = null
+  /** It goes back to the worktree that the conversation was in, whatever folder it is started in. */
+  let isWhereUnknown = isResumed
   let isPlanning = false
   /** The other model that Claude planned with, as the user was told. */
   let planner: string | null = null
@@ -458,7 +469,8 @@ export const makeConversation = (
       const result = withResult(tool, toText(part.content), message.tool_use_result, end)
       const event = updated(part.tool_use_id, part.is_error ? 'failed' : 'completed', result)
       const seen = imagesIn(part.content)
-      return [seen.length > 0 ? { ...event, seen } : event]
+      const path = part.is_error ? undefined : movedTo(tool, message.tool_use_result)
+      return [seen.length > 0 ? { ...event, seen } : event, ...(path ? [{ _tag: 'Moved', path } as const] : [])]
     })
   }
 
@@ -481,7 +493,10 @@ export const makeConversation = (
               (status === 'needs-auth' && ourServers.includes(name))),
         )
         for (const { name } of failed) failedServers.add(name)
+        const path = isWhereUnknown ? message.cwd : undefined
+        isWhereUnknown = false
         return [
+          ...(path ? [{ _tag: 'Moved', path } as const] : []),
           ...(switched ? [{ _tag: 'ContextUsed', context: null } as const] : []),
           ...failed.map(({ name, status }) =>
             notice(status === 'failed' ? `MCP server "${name}" failed to start.` : signInNotice(name)),

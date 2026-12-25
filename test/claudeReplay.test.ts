@@ -194,7 +194,7 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-turns/.tes
         const claude = replay(file.replace('-turns', '-resume'))
         const session = yield* openSession(OPTIONS, claude.launcher, 'recorded', [])
         const events = yield* runTurn(session, 'more', 'decline')
-        assert.deepStrictEqual(summary(events), ['TurnStarted', ...said('Reply to more'), 'TurnEnded ok'])
+        assert.deepStrictEqual(summary(events), ['TurnStarted', 'Moved', ...said('Reply to more'), 'TurnEnded ok'])
       }).pipe(Effect.scoped, soon),
     )
   })

@@ -456,6 +456,38 @@ describe('Claude items', () => {
   })
 })
 
+describe('Claude in a worktree of its own', () => {
+  const enter = [
+    toolUse('w', 'EnterWorktree', { name: 'try-it' }),
+    toolResult('w', 'Created worktree', {}, { worktreePath: '/r/.claude/worktrees/try-it', worktreeBranch: 'try-it' }),
+  ]
+  const leave = (action: string, rest: object = {}) => [
+    toolUse('x', 'ExitWorktree', { action }),
+    toolResult('x', 'Exited', {}, { action, originalCwd: '/r', worktreePath: '/r/.claude/worktrees/try-it', ...rest }),
+  ]
+  const moves = (...messages: ReadonlyArray<SDKMessage>) =>
+    feed(running, ...messages).flatMap((event) => (event._tag === 'Moved' ? [event.path] : []))
+
+  it('says where it goes, and where back to', () => {
+    expect(moves(...enter, ...leave('keep'))).toEqual(['/r/.claude/worktrees/try-it', '/r'])
+    // Where it began can be gone.
+    expect(moves(...leave('remove', { restoredCwd: '/home', originalCwdMissing: true }))).toEqual(['/home'])
+  })
+  it('says where it is when it goes on with a conversation, which it does where it was', () => {
+    const conversation = makeConversation('s', [], '/home/plans', true)
+    const start = (cwd: string) => conversation.receive(message({ ...init, cwd }))
+    expect(start('/r/.claude/worktrees/try-it')).toEqual([{ _tag: 'Moved', path: '/r/.claude/worktrees/try-it' }])
+    expect(start('/r/.claude/worktrees/try-it/docs')).toEqual([])
+  })
+  it('doesn’t take a cd, a failure or a subagent for that', () => {
+    const cd = message({ type: 'system', subtype: 'init', mcp_servers: [], cwd: '/r/docs' })
+    const failed = toolResult('w', 'No', { is_error: true }, 'Error: No')
+    const agent = toolUse('a', 'Agent', { description: 'd', prompt: 'p' })
+    const inside = enter.map((it) => ({ ...it, parent_tool_use_id: 'a' }) as SDKMessage)
+    expect(moves(cd, ...enter.slice(0, 1), failed, agent, ...inside)).toEqual([])
+  })
+})
+
 describe('Claude’s plan', () => {
   const call = (id: string, name: string, input: object, value: unknown) => [
     toolUse(id, name, input),

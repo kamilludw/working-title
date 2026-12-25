@@ -87,7 +87,7 @@ import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
 import { mayHideRepo } from './worktrees/head.ts'
 import { Ports } from './worktrees/Ports.ts'
-import { isStrange, seemsStrange } from './worktrees/repo.ts'
+import { baseOf, isStrange, listWorktrees, seemsStrange } from './worktrees/repo.ts'
 
 const gone = new Rejected({ message: 'This chat no longer exists.' })
 const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
@@ -128,6 +128,8 @@ const respelled = (path: string) =>
       () => path,
     ),
   )
+/** Without links, as git and the app name folders. */
+const realOf = (path: string) => Effect.promise(() => realpath(path).catch(() => path))
 /**
  * For a thread that works in another folder from now on: its conversation stays behind. Whose that was still counts, as
  * a plan limit or being cut off is about the account.
@@ -974,6 +976,33 @@ export class Threads extends Context.Service<
         (effect, _, { approval }) => Effect.orElseSucceed(effect, () => approval),
       )
 
+      /** After its agent, which goes on with the same conversation. Only to where git says that the project has a worktree. */
+      const follow = Effect.fnUntraced(function* (thread: Live, to: string) {
+        const { projectId, worktree: before } = thread.row
+        const say = (text: string) => addItem(thread, { _tag: 'Notice', text })
+        const path = yield* realOf(to)
+        const project = yield* findProject(projectId)
+        if (path === (yield* realOf(project.path))) {
+          if (before === null) return
+          yield* update(thread, { worktree: null })
+          return yield* say('Back in the project folder.')
+        }
+        if (path === before?.path) return
+        const worktree = yield* Effect.gen(function* () {
+          const found = (yield* listWorktrees(project.path, [])).find((other) => other.path === path)
+          return found && { path, base: yield* baseOf(project.path, found.branch) }
+        }).pipe(
+          Effect.provideService(Exec, exec),
+          Effect.orElseSucceed(() => undefined),
+        )
+        if (!worktree)
+          return yield* say(
+            `The agent now works in ${path}, which is no worktree of this project. This chat’s files, changes and undo stay where they were.`,
+          )
+        yield* update(thread, { worktree })
+        yield* say(`Now works in ${basename(path)}.`)
+      })
+
       const onEvent = Effect.fnUntraced(function* (thread: Live, event: ProviderEvent) {
         switch (event._tag) {
           case 'TurnStarted':
@@ -1039,6 +1068,9 @@ export class Threads extends Context.Service<
             yield* goesOn(thread)
             thread.grown.add(event.itemId)
             return yield* emit(thread, event)
+          case 'Moved':
+            // The project was deleted meanwhile.
+            return yield* Effect.ignore(follow(thread, event.path))
           case 'Notice':
             return yield* addItem(thread, { _tag: 'Notice', text: event.text })
           case 'StartedOver':

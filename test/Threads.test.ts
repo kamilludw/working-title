@@ -2153,6 +2153,101 @@ describe('Threads', () => {
   )
 })
 
+describe('an agent that goes to a worktree by itself', () => {
+  it.live(
+    'takes its chat along, with its conversation, and nothing is put back in the wrong folder',
+    () =>
+      Effect.gen(function* () {
+        const { calls, dir: home, emit, launch, ready } = yield* setup
+        yield* Deferred.succeed(ready, undefined)
+        const dir = join(realpathSync(home), 'repo')
+        const tree = join(dir, '.claude', 'worktrees', 'try-it')
+        mkdirSync(dir)
+        const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' })
+        const read = (folder: string) => readFileSync(join(folder, 'a.txt'), 'utf8')
+        const write = (folder: string, text: string) => writeFileSync(join(folder, 'a.txt'), text)
+        git('init', '-qb', 'main')
+        write(dir, 'first')
+        git('add', '.')
+        git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'x')
+        const first = yield* launch
+        let threads = first.threads
+        const id = yield* newThread(threads, dir)
+        const { projectId } = yield* threads.findThread(id)
+        const folder = Effect.suspend(() => threads.folderOf({ projectId, threadId: id }))
+        const texts = Effect.map(
+          Effect.suspend(() => snapshot(threads, id)),
+          ({ items }) => items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : [])),
+        )
+        const turn = Effect.fnUntraced(function* (text: string, change: Effect.Effect<unknown>) {
+          yield* threads.sendTurn(id, text)
+          yield* stateIs(threads, id, 'Running')
+          yield* emit({ _tag: 'TurnStarted' })
+          yield* change
+          yield* emit({ _tag: 'TurnEnded', failure: null })
+          yield* stateIs(threads, id, 'Idle')
+          const sent = (yield* snapshot(threads, id)).items.findLast(({ content }) => content._tag === 'UserMessage')
+          return sent?.id ?? assert.fail('no message')
+        })
+        const other = 'or are of another folder'
+
+        const moves = yield* turn(
+          'try it',
+          Effect.gen(function* () {
+            git('worktree', 'add', '-q', '-b', 'try-it', tree)
+            // As the system may name it.
+            yield* emit({ _tag: 'Moved', path: join(home, 'repo', '.claude', 'worktrees', 'try-it') })
+            write(tree, 'in the worktree')
+          }),
+        )
+        assert.deepStrictEqual((yield* threads.findThread(id)).worktree, { path: tree, base: 'main' })
+        assert.deepStrictEqual(yield* texts, ['Now works in try-it.'])
+        assert.notInclude(calls, 'closed')
+        // It was kept as the project's folder was.
+        write(dir, 'mine')
+        assert.include((yield* Effect.flip(threads.previewRestore(id, moves))).message, other)
+        assert.include((yield* Effect.flip(threads.restoreFiles(id, moves))).message, other)
+        assert.deepStrictEqual([read(dir), read(tree)], ['mine', 'in the worktree'])
+
+        const inTree = yield* turn(
+          'more',
+          Effect.sync(() => write(tree, 'more')),
+        )
+        yield* threads.restoreFiles(id, inTree)
+        assert.deepStrictEqual([read(dir), read(tree)], ['mine', 'in the worktree'])
+        assert.deepStrictEqual(
+          calls.filter((call) => call.startsWith('start')),
+          ['start null'],
+        )
+
+        yield* first.quit
+        threads = (yield* launch).threads
+        assert.strictEqual(yield* folder, tree)
+        yield* turn(
+          'back',
+          Effect.gen(function* () {
+            yield* emit({ _tag: 'Moved', path: home })
+            yield* emit({ _tag: 'Moved', path: tree })
+            yield* emit({ _tag: 'Moved', path: dir })
+          }),
+        )
+        assert.strictEqual(
+          calls.findLast((call) => call.startsWith('start')),
+          'start provider-1',
+        )
+        assert.strictEqual(yield* folder, dir)
+        const [, outside, ...rest] = yield* texts
+        assert.include(outside, `The agent now works in ${realpathSync(home)}`)
+        assert.deepStrictEqual(rest, ['Back in the project folder.'])
+        assert.include((yield* Effect.flip(threads.restoreFiles(id, inTree))).message, other)
+        // Here the first message is right again.
+        yield* threads.restoreFiles(id, moves)
+        assert.deepStrictEqual([read(dir), read(tree)], ['first', 'in the worktree'])
+      }),
+    60_000,
+  )
+})
+
 describe('going back', () => {
   it.live(
     'puts files back, tells the agent, can undo that, and forks before a message',

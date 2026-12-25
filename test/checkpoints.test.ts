@@ -338,6 +338,10 @@ describe('checkpoints', () => {
       yield* restore(dir, thread, first, undo)
       assert.strictEqual(read('kept.txt'), 'one\n')
       assert.strictEqual(read('dump.sql'), 'big then')
+      // A chat can have gone to a worktree since.
+      const worktree = join(dir, 'tree')
+      git('worktree', 'add', '-q', worktree)
+      assert.match((yield* Effect.flip(previewRestore(worktree, thread, first))).message, /another folder/)
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 

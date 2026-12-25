@@ -59,7 +59,7 @@ flowchart LR
 - Why: plain CRUD is enough for one writer; event sourcing cost t3code a migration that dropped history.
 
 ## Worktrees and checkpoints
-- Worktree per thread, by choice and only before the agent has a conversation (ADR 34): branch from fresh `origin/<default>`, copy `.worktreeinclude` files, run the user's setup command (`projects.setup`). Never removed with its thread.
+- Worktree per thread, by choice and only before the agent has a conversation (ADR 34): branch from fresh `origin/<default>`, copy `.worktreeinclude` files, run the user's setup command (`projects.setup`). Never removed with its thread. When Claude goes to another worktree by itself (`Moved`), the thread follows with its session and conversation (ADR 200).
 - Made in the backend, so that it goes on without the window. `Threads` holds messages back until it is there.
 - Heads are read from `.git` files every 2 s for all folders in use; asking git would cost a process each.
 - Merged = in the default branch's history, or merging would change nothing (`git merge-tree`), or a merged pull request has the commit (`gh`). A branch without commits of its own is new, not merged.
