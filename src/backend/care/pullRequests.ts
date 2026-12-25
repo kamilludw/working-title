@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { Clock, Effect, FiberMap, Result } from 'effect'
 import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
-import type { GitHubError, PullRequest } from '../../shared/pullRequest.ts'
+import { type GitHubError, notInIt, type PullRequest } from '../../shared/pullRequest.ts'
 import { backOff, goodFor } from '../../shared/pullRequestPace.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { Exec } from '../Exec.ts'
+import { readChanges } from '../git/changes.ts'
 import { makeGitHub } from '../github/handlers.ts'
 import { watchSteady } from '../steady.ts'
 import { Threads } from '../Threads.ts'
@@ -92,10 +93,16 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
         }).pipe(Effect.uninterruptible)
         return true
       }
-      case 'Tell':
+      case 'Tell': {
+        const missing = yield* readChanges(cwd, null, 'uncommitted').pipe(
+          run,
+          Effect.map((changes) => (changes._tag === 'Repository' ? notInIt(changes) : null)),
+          Effect.orElseSucceed(() => null),
+        )
         yield* remember(...step.keys)
-        yield* threads.tell(id, `${name}: ${step.text}`)
+        yield* threads.tell(id, `${name}: ${step.text}${missing === null ? '' : ` ${missing}.`}`)
         return true
+      }
       case 'GiveUp':
         yield* switchOff
         yield* threads.tell(id, `${name} is no longer looked after: ${MESSAGES} messages, and it still isn’t done.`)

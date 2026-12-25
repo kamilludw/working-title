@@ -88,6 +88,8 @@ const bridge = {
     readonly number: number
     readonly into: string
     readonly auto: boolean
+    /** What is only on this Mac. */
+    readonly notInIt: string | null
   }): Promise<boolean> => ipcRenderer.invoke('confirm-merge', merge),
   /** Asks before a program that still runs in a terminal is stopped. */
   confirmStop: (program: string): Promise<boolean> => ipcRenderer.invoke('confirm-stop', program),

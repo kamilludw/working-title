@@ -1,4 +1,5 @@
 import { Schema } from 'effect'
+import type { Repository } from './rpc/git.ts'
 
 /** Why GitHub has no answer. */
 export class GitHubError extends Schema.TaggedError<GitHubError>()('GitHubError', {
@@ -97,6 +98,17 @@ export const PullRequest = Schema.Struct({
   olderComments: Schema.Int,
 })
 export type PullRequest = typeof PullRequest.Type
+
+/** What the folder of an open pull request's branch has that GitHub hasn't. Null when that is nothing, as far as is known. */
+export const notInIt = ({ groups, unpushed }: Pick<Repository, 'groups' | 'unpushed'>) => {
+  // One that is staged and changed again is in both.
+  const files = new Set(groups.flatMap(({ files }) => files.map(({ path }) => path))).size
+  const parts = [
+    ...(unpushed ? [`${unpushed.toLocaleString('en')} unpushed ${unpushed === 1 ? 'commit' : 'commits'}`] : []),
+    ...(files > 0 ? [`${files.toLocaleString('en')} uncommitted ${files === 1 ? 'file' : 'files'}`] : []),
+  ]
+  return parts.length === 0 ? null : `Not in it: ${parts.join(', ')}`
+}
 
 /** What a new pull request could be. */
 export const Proposal = Schema.Struct({

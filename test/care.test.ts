@@ -1372,10 +1372,11 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.effect(
-    'waits while it is busy or has messages that wait, and tells when all is well',
+    'waits while it is busy or has messages that wait, and tells when all is well, and what GitHub lacks',
     () =>
       Effect.gen(function* () {
-        const { gitHub, launch } = yield* setup
+        const { folder, git, gitHub, launch } = yield* setup
+        git('update-ref', 'refs/remotes/origin/basket', 'HEAD')
         gitHub.set({ pullRequests: [rawPullRequest({ commits: PASSED })] })
         const { care, idle, lastly, newThread, quit, story, threads, until } = yield* launch
         const id = yield* newThread
@@ -1404,9 +1405,14 @@ describe('a chat that looks after its pull request', () => {
           'Pull request #12: all checks passed and nothing is open.',
         ])
         assert.isNumber((yield* threads.findThread(id)).unread)
+        git('-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'y')
+        writeFileSync(join(folder, 'left.txt'), 'x')
         gitHub.set({ pullRequests: [rawPullRequest({ commits: PASSED, reviewDecision: 'APPROVED' })] })
         yield* TestClock.adjust('2 minutes')
-        yield* lastly(id, 'Pull request #12: approved, and can be merged.')
+        yield* lastly(
+          id,
+          'Pull request #12: approved, and can be merged. Not in it: 1 unpushed commit, 1 uncommitted file.',
+        )
         yield* care.LookAfter({ threadId: id, pullRequest: null })
         assert.strictEqual((yield* story(id)).length, 3)
         yield* quit

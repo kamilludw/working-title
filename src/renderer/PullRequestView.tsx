@@ -4,13 +4,14 @@ import { AsyncResult } from 'effect/reactivity'
 import { type KeyboardEvent, type ReactNode, useState } from 'react'
 import { askToAddress, askToFix } from '../shared/asks.ts'
 import type { Place } from '../shared/domain.ts'
-import type {
-  Check,
-  Comment,
-  MergeMethod,
-  PullRequest,
-  PullRequestAction,
-  ReviewThread,
+import {
+  type Check,
+  type Comment,
+  type MergeMethod,
+  notInIt,
+  type PullRequest,
+  type PullRequestAction,
+  type ReviewThread,
 } from '../shared/pullRequest.ts'
 import { LookAfter } from './Care.tsx'
 import { useCall } from './call.ts'
@@ -441,6 +442,13 @@ export const PullRequestView = (props: {
   const [picked, setPicked] = useState<MergeMethod | null>(null)
   const method = methods.find((one) => one === picked) ?? methods[0]
   const isOpen = state === 'open' || state === 'draft'
+  const changes = useAtomValue(useChangesAtom(place, 'uncommitted'))
+  const { busy: isGitBusy, run } = useSlowAction(place)
+  const setPanel = useAtomSet(panelAtom)
+  // Otherwise the files in the folder belong to another branch.
+  const repository =
+    pullRequest.isHere && AsyncResult.isSuccess(changes) && changes.value._tag === 'Repository' ? changes.value : null
+  const missing = repository && notInIt(repository)
 
   const act = async (action: PullRequestAction) => {
     setBusy(true)
@@ -452,7 +460,7 @@ export const PullRequestView = (props: {
   }
   const merge = async (method: MergeMethod, auto: boolean) => {
     const { base: into, headSha, title } = pullRequest
-    if (await window.bridge.confirmMerge({ title, number, into, auto }))
+    if (await window.bridge.confirmMerge({ title, number, into, auto, notInIt: missing }))
       await act({ _tag: 'Merge', method, headSha, auto })
   }
   const review = async () => {
@@ -539,6 +547,25 @@ export const PullRequestView = (props: {
               </li>
             ))}
           </ul>
+        )}
+        {state === 'open' && method && missing && (
+          <p className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted">
+            {missing}
+            {!!repository?.unpushed && !repository.stopped && (
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={isGitBusy}
+                onClick={() => {
+                  void run({ _tag: 'Push' })
+                  // It shows what the hooks say.
+                  setPanel('changes')
+                }}
+              >
+                Push
+              </button>
+            )}
+          </p>
         )}
         {isOpen && (
           <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">

@@ -115,6 +115,53 @@ test('create a pull request from the branch, as a draft', async ({ gitHub, heart
   await expect(page.getByRole('alert')).toBeHidden()
 })
 
+test('say what is only on this Mac before a merge, and push it', async ({ gitHub, hearthside }) => {
+  const { app, page } = hearthside
+  hearthside.git('push', '-qu', 'origin', 'basket')
+  gitHub.set({
+    pullRequests: [rawPullRequest(), rawPullRequest({ number: 20, title: 'Prices', headRefName: 'vat' })],
+    inbox: {
+      toReview: [{ number: 20, title: 'Prices', isDraft: false, author: { login: 'ben' }, commits: checksOf([]) }],
+      mine: [],
+      assigned: [],
+    },
+  })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  const merge = panel.getByRole('button', { name: 'Merge…' })
+  await expect(merge).toBeEnabled()
+  await expect(panel).not.toContainText('Not in it')
+
+  hearthside.git('commit', '-q', '--allow-empty', '-m', 'Second')
+  hearthside.write('left.txt', 'x\n')
+  await expect(panel).toContainText('Not in it: 1 unpushed commit, 1 uncommitted file')
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = (async (_: unknown, { detail }: { detail: string }) => {
+      Object.assign(globalThis, { detail })
+      return { response: 1, checkboxChecked: false }
+    }) as unknown as typeof dialog.showMessageBox
+  })
+  await merge.click()
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as { detail?: string }).detail))
+    .toBe('Add a basket\n\nNot in it: 1 unpushed commit, 1 uncommitted file.')
+
+  await panel.getByRole('button', { name: 'Push', exact: true }).click()
+  await expect(page.getByRole('complementary', { name: 'Changes' })).toBeVisible()
+  await expect.poll(() => hearthside.git('rev-parse', 'origin/basket')).toBe(hearthside.git('rev-parse', 'HEAD'))
+  await hearthside.panel('Pull request')
+  await expect(panel).toContainText('Not in it: 1 uncommitted file')
+  await expect(panel.getByRole('button', { name: 'Push', exact: true })).toBeHidden()
+
+  // The folder has another branch than this one.
+  await page.keyboard.press('Meta+Shift+p')
+  await expect(page.getByRole('dialog').getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect(panel.getByRole('heading', { name: 'Prices #20' })).toBeVisible()
+  await expect(merge).toBeEnabled()
+  await expect(panel).not.toContainText('Not in it')
+})
+
 test('hand failing checks and review comments to the agent', async ({ gitHub, hearthside }) => {
   const { page } = hearthside
   hearthside.write('src/checkout/payment.ts', 'export const pay = 1\n'.repeat(50))

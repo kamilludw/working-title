@@ -551,11 +551,12 @@ ipcMain.handle('confirm-git', async (event, question: GitQuestion) => {
 
 ipcMain.handle('confirm-merge', async (event, merge: Parameters<Bridge['confirmMerge']>[0]) => {
   if (!isOurs(event) || !window) return false
-  const { auto, into, number, title } = merge
+  const { auto, into, notInIt, number, title } = merge
+  const later = auto ? 'GitHub merges it by itself once checks and reviews allow it.' : null
   const { response } = await dialog.showMessageBox(window, {
     type: 'question',
     message: `Merge #${number} into ${into}?`,
-    detail: auto ? `${title}\n\nGitHub merges it by itself once checks and reviews allow it.` : title,
+    detail: [title, notInIt && `${notInIt}.`, later].filter(Boolean).join('\n\n'),
     buttons: ['Merge', 'Cancel'],
     defaultId: 1,
     cancelId: 1,

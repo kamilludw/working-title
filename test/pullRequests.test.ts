@@ -8,7 +8,13 @@ import { ago, duration, textOfHtml, withMore } from '../src/renderer/pullRequest
 import { placeOf } from '../src/renderer/ui.ts'
 import { askToAddress, askToFix, askToReview } from '../src/shared/asks.ts'
 import type { ProjectId } from '../src/shared/domain.ts'
-import type { Check, PullRequest, PullRequestAnswer, ReviewThread } from '../src/shared/pullRequest.ts'
+import {
+  type Check,
+  notInIt,
+  type PullRequest,
+  type PullRequestAnswer,
+  type ReviewThread,
+} from '../src/shared/pullRequest.ts'
 import { backOff, goodFor } from '../src/shared/pullRequestPace.ts'
 
 const check: Check = {
@@ -45,6 +51,21 @@ describe('asking GitHub again', () => {
       [1, 9].map((failures) => backOff(failures, 'offline') / 60_000),
       [2, 2],
     )
+  })
+})
+
+describe('what is not in a pull request', () => {
+  it('is named, each file once, and only what there is', () => {
+    const group = (_tag: 'Staged' | 'Unstaged', ...paths: ReadonlyArray<string>) => ({
+      comparison: { _tag },
+      unlisted: 0,
+      files: paths.map((path) => ({ path, from: null, status: 'modified' as const, submodule: false, lines: null })),
+    })
+    const groups = [group('Staged', 'a'), group('Unstaged', 'a', 'b')]
+    assert.strictEqual(notInIt({ unpushed: 1, groups }), 'Not in it: 1 unpushed commit, 2 uncommitted files')
+    assert.strictEqual(notInIt({ unpushed: 2, groups: [] }), 'Not in it: 2 unpushed commits')
+    // Nobody can tell, as for a fork's branch.
+    assert.isNull(notInIt({ unpushed: null, groups: [] }))
   })
 })
 
