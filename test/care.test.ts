@@ -616,6 +616,16 @@ describe('checks after a turn', () => {
         yield* until(itemsOf(other), (all) => JSON.stringify(all).includes('Woke up.'))
         yield* Effect.promise(() => setTimeout(500))
         assert.deepStrictEqual(yield* story(other), ['user', 'check completed'])
+        const limited = yield* newThread
+        yield* threads.sendTurn(limited, 'wake e.txt limit')
+        yield* lastly(limited, 'check completed')
+        yield* threads.stopTask(limited, 'build')
+        yield* lastly(limited, 'session limit')
+        yield* threads.sendTurn(limited, 'hello')
+        yield* until(threads.findThread(limited), ({ state }) => state._tag === 'Idle')
+        yield* Effect.promise(() => setTimeout(1_000))
+        const limit = 'You’ve hit your session limit.'
+        assert.deepStrictEqual(yield* story(limited), ['user', 'check completed', limit, 'user'])
         yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
         const third = yield* newThread
         yield* threads.sendTurn(third, 'wake d.txt')

@@ -233,6 +233,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       const { since, threadId } = work
       const { projectId } = yield* threads.findThread(threadId)
       if (store.commandOf(projectId) === null || store.of(threadId).owedSince !== null) return
+      if (yield* isChecked(work)) return
       // First, as finding out takes a while. It can't wait: later the changes may be somebody else's.
       yield* owe(threadId, since)
       if (!(yield* hasChanged(work))) yield* owe(threadId, null)
