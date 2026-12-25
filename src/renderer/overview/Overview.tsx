@@ -126,7 +126,8 @@ const PullRequestButton = (props: {
       <Icon name={look?.icon ?? 'pullRequest'} className={look?.className ?? ''} />
       <span className="tabular-nums">#{number}</span>
       {state !== 'open' && state}
-      {reviewed && <span className={reviewed.className}>{reviewed.name}</span>}
+      {/* A small window has no room for more than the chat's title. */}
+      {reviewed && <span className={`@max-[600px]/chat:hidden ${reviewed.className}`}>{reviewed.name}</span>}
     </button>
   )
 }
@@ -176,7 +177,7 @@ const Row = memo(
     )
     return (
       <li ref={ref} data-chat={id} className="rounded hover:bg-panel focus-within:bg-panel">
-        <div className="flex items-center gap-3 pr-1 text-xs">
+        <div className="@container/chat flex items-center gap-3 pr-1 text-xs">
           <button
             type="button"
             data-open

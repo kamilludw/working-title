@@ -142,11 +142,21 @@ test('the pull requests of all branches, with one question', async ({ hearthside
   await hearthside.page.keyboard.press('Enter')
   await hearthside.send('two')
   await expect(hearthside.transcript()).toContainText('Echo: two')
+  hearthside.write('long.txt', 'line\n'.repeat(340))
   await show(hearthside)
   const button = chat(hearthside, 'one').getByRole('button', {
     name: 'Pull request 12, checks fail, changes requested',
   })
   await expect(button).toHaveText('#12changes requested')
+  // In a small window the chat's title needs the room.
+  const words = button.getByText('changes requested')
+  await expect(words).toBeVisible()
+  const resize = (width: number) =>
+    hearthside.app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]?.setSize(width, 800), width)
+  await resize(640)
+  await expect(words).toBeHidden()
+  await resize(1200)
+  await expect(words).toBeVisible()
   const asks = () => gitHub.calls().filter(({ input }) => input.includes('fragment Brief'))
   expect(asks()).toHaveLength(1)
   // As a rebase does.
