@@ -155,6 +155,29 @@ test('a step that printed something before it asks says that it waits', async ({
   await expect(command).toHaveText('make test')
 })
 
+test('a step found in all chats leads to the card that asks for it', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('approve this')
+  const card = page.getByRole('region', { name: 'Run this command?' })
+  await expect(card).toBeVisible()
+  await expect(box(hearthside)).toBeFocused()
+  const find = async () => {
+    await page.keyboard.press('Meta+Shift+k')
+    await page.keyboard.type('make test')
+    await expect(page.getByRole('dialog', { name: 'Search all chats' }).getByRole('option')).toHaveCount(1)
+    await page.keyboard.press('Enter')
+    await expect(card).toBeFocused()
+  }
+  await find()
+  // Also from another chat.
+  await hearthside.newThread()
+  await find()
+  await button(hearthside, 'Allow once').click()
+  await expect(hearthside.transcript()).toContainText('You chose accept')
+  // The step is there now, but it is no longer what the user goes to.
+  await expect(button(hearthside, 'Jump to latest')).toBeHidden()
+})
+
 test('a change that waits for permission has its colours, and all of it is there', async ({ hearthside }) => {
   await hearthside.send('approve changes')
   const card = hearthside.page.getByRole('region', { name: 'Apply these file changes?' })

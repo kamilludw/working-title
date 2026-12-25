@@ -42,7 +42,7 @@ import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
 import { Transcript, type TranscriptControls } from './Transcript.tsx'
 import { NearLimit } from './Usage.tsx'
-import { draftAtom, draftImagesAtom, draftsAtom, openedAtom, openedProjectAtom } from './ui.ts'
+import { draftAtom, draftImagesAtom, draftsAtom, openedAtom, openedProjectAtom, targetAtom } from './ui.ts'
 import { nextCard, useAnswering } from './useAnswering.ts'
 import { GoneFolder, WherePicker } from './WherePicker.tsx'
 
@@ -289,6 +289,15 @@ export const ThreadView = ({
     () => items.filter((item) => item !== elsewhere && !(asked.includes(item.id) && isUntouched(item))),
     [transcript, elsewhere],
   )
+  // What the user chose elsewhere may be a step that only its card shows. Left alone, it would be gone to once answered.
+  const [target, setTarget] = useAtom(targetAtom)
+  useEffect(() => {
+    if (target?.threadId !== threadId || told.some(({ id }) => id === target.itemId)) return
+    const card = approvals?.find((it) => it._tag === 'Action' && it.item === target.itemId)
+    if (!card) return
+    document.querySelector<HTMLElement>(`[data-waiting="${CSS.escape(card.id)}"]`)?.focus()
+    setTarget(null)
+  }, [target, approvals, told])
   /** The button that had the focus is gone then. */
   const thenFocus = async (going: Promise<boolean>) => {
     if (await going) input.current?.focus()
