@@ -566,7 +566,7 @@ describe('Claude requests', () => {
     const push = 'git commit -m x && git push'
     for (const suggestions of [[bash('git commit *', 'git push *')], [bash('git commit *'), bash('git push *')]]) {
       const { answer, approval } = ask('Bash', { command: push }, { suggestions })
-      expect(approval.detail).toBe(`${push}\n\n“Allow for this session” covers: Bash(git commit *)`)
+      expect(approval).toMatchObject({ detail: push, covers: 'Bash(git commit *)' })
       expect(answer('acceptForSession')).toEqual({
         behavior: 'allow',
         updatedPermissions: [{ ...bash('git commit *'), destination: 'session' }],
