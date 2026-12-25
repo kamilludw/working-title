@@ -948,3 +948,23 @@ test('see when the chosen model or effort is no longer offered, until another on
   expect(await picker.getByText(model).evaluate(isCut)).toBe(true)
   expect(await picker.getByText('not offered').evaluate(isCut)).toBe(false)
 })
+
+test('what is typed before a new chat is there goes into it, not into the one before', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('one')
+  await expect(hearthside.transcript()).toContainText('Echo: one')
+  await hearthside.beforeAnswers(async () => {
+    await page.keyboard.press('Meta+n')
+    await page.keyboard.type('Fix the ')
+    await page.keyboard.press('Enter')
+  })
+  await expect(page.getByRole('heading', { level: 1, name: 'New chat' })).toBeVisible()
+  const message = page.getByLabel('Message', { exact: true })
+  await expect(message).toHaveValue('Fix the ')
+  await expect(message).toBeFocused()
+  await page.keyboard.type('total')
+  await expect(message).toHaveValue('Fix the total')
+  await hearthside.sidebar().getByText('one', { exact: true }).click()
+  await expect(message).toHaveValue('')
+  await expect(hearthside.transcript()).not.toContainText('Fix the')
+})

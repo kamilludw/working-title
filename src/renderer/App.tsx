@@ -26,6 +26,7 @@ import { useAppCommands, useShortcuts } from './commands.ts'
 import { hasMenuFocus, openMenu } from './contextMenu.ts'
 import { DayReport } from './DayReport.tsx'
 import { ExportChat, exportedAtom } from './ExportChat.tsx'
+import { catchTyping } from './earlyTyping.ts'
 import { FollowUpForm, followingUpAtom } from './FollowUp.tsx'
 import { QuickOpen } from './files/QuickOpen.tsx'
 import { IconButton } from './Icon.tsx'
@@ -47,6 +48,7 @@ import { goAlong, type Stop, type Trail, visit } from './trail.ts'
 import { UsageRefresh } from './Usage.tsx'
 import {
   answeringAtom,
+  draftAtom,
   groupsAtom,
   openedAtom,
   openedProjectAtom,
@@ -196,15 +198,18 @@ export const App = () => {
       setTimeout(focusMessage)
       return
     }
-    await call((client) =>
+    const typing = catchTyping()
+    const isCreated = await call((client) =>
       (projectId === null ? client('CreateScratchChat', undefined) : client('CreateThread', { projectId })).pipe(
-        Effect.tap((created) =>
+        Effect.tap(({ id }) =>
           Effect.sync(() => {
-            show(created.id)
+            show(id)
+            typing.handOver((text) => registry.set(draftAtom(id), text))
           }),
         ),
       ),
     )
+    if (!isCreated) typing.cancel()
   }
 
   const openedProject = useAtomValue(openedProjectAtom)

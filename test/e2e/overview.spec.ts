@@ -500,6 +500,7 @@ test('it starts at a question that is new, else where you were', async ({ hearth
   await expect(open(hearthside, 'three')).toBeFocused()
   const ask = async (title: string) => {
     await window.keyboard.press('Meta+n')
+    await expect(heading(hearthside, 'New chat')).toBeVisible()
     await hearthside.send(title)
     await expect(hearthside.sidebar().getByRole('button', { name: `Claude ${title}` })).toContainText('Needs you')
   }
