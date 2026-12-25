@@ -79,6 +79,24 @@ const BUSY: Partial<GitHubState> = {
   ],
 }
 
+test('the keyboard goes along from a changed file to the pull request', async ({ gitHub, hearthside }) => {
+  gitHub.set(BUSY)
+  const { page } = hearthside
+  hearthside.write('basket.ts', 'export const basket = []\n')
+  await hearthside.panel('Pull request')
+  await expect(panelOf(hearthside).getByRole('link', { name: 'unit' })).toBeVisible()
+  await page.keyboard.press('Meta+Shift+g')
+  const changes = page.getByRole('complementary', { name: 'Changes' })
+  await changes
+    .getByRole('button', { name: /basket\.ts/ })
+    .first()
+    .focus()
+  await expect(changes.locator('[data-row] :focus, [data-row]:focus')).toHaveCount(1)
+  await page.keyboard.press('Meta+Shift+r')
+  await expect(panelOf(hearthside).getByRole('link', { name: 'unit' })).toBeVisible()
+  await expect(panelOf(hearthside).locator(':focus')).toHaveCount(1)
+})
+
 test('an agent writes the title and the description of a new pull request', async ({ gitHub, hearthside }) => {
   gitHub.set({ template: '## Why\n' })
   await hearthside.panel('Pull request')

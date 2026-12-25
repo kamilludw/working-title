@@ -19,7 +19,12 @@ const STARTS = [
 /** Where the focus was last in each. */
 const last = new WeakMap<Element, HTMLElement>()
 /** The same for the whole window, and how far down that was. */
-let latest: { readonly area: HTMLElement; readonly target: HTMLElement; readonly top: number } | null = null
+let latest: {
+  readonly area: HTMLElement
+  readonly name: string | null
+  readonly target: HTMLElement
+  readonly top: number
+} | null = null
 /** Held for another key, or on the way to another app. */
 const MODIFIERS = ['Meta', 'Control', 'Alt', 'Shift']
 /** Whether a key press does something new: not when it is only held, or a modifier alone. */
@@ -37,7 +42,7 @@ if (typeof window !== 'undefined') {
     const area = target instanceof HTMLElement && target.closest<HTMLElement>('[data-area]')
     if (!area) return
     last.set(area, target)
-    latest = { area, target, top: target.getBoundingClientRect().top }
+    latest = { area, name: area.ariaLabel, target, top: target.getBoundingClientRect().top }
   })
   // Before a shortcut that asks for the focus is heard.
   window.addEventListener('keydown', (event) => isAct(event) && acts++, { capture: true })
@@ -88,8 +93,12 @@ const partsFor = (which: string) => {
   const rank = (area: HTMLElement) => (area.matches(which) ? 0 : area.matches('nav') ? 2 : 1)
   return areas().sort((a, b) => rank(a) - rank(b))
 }
-/** Whether arrow keys have somewhere to go on when a row is gone, see `useLostRows`: not in a part that went with it. */
-export const hasRowsLeft = () => latest?.area.isConnected === true && rowsIn(latest.area).length > 0
+/**
+ * Whether arrow keys have somewhere to go on when a row is gone, see `useLostRows`: not in a part that went with it, nor
+ * where another panel is now.
+ */
+export const hasRowsLeft = () =>
+  latest?.area.isConnected === true && latest.area.ariaLabel === latest.name && rowsIn(latest.area).length > 0
 
 /** Puts the focus back when what had it is gone or hidden: to `which` part, or the next best that can have it. */
 export const keepFocus = (which: string) => {
