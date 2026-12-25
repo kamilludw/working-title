@@ -230,6 +230,8 @@ const PREPARING = 'preparing'
 const SET_UNREAD = 'setUnread'
 /** The setting with the threads that only the user can say go on, as `isHalted` tells. */
 const HALTED = 'halted'
+/** The setting with the threads that were last archived by a deletion: the window ends it, also after a restart. */
+const LEAVING = 'leaving'
 
 /**
  * How far the message of a turn has come: to no agent yet, to one that is getting ready for it, or to one that has it,
@@ -518,8 +520,6 @@ export class Threads extends Context.Service<
       const touched = yield* PubSub.unbounded<ThreadId>()
       const finished = yield* PubSub.unbounded<Finished>()
       const limited = yield* PubSub.unbounded<ThreadId>()
-      /** Those that were last archived by a deletion. */
-      const undoable = new Set<ThreadId>()
       const refilled = yield* PubSub.unbounded<ThreadId>()
       let isDecided: (thread: Pick<Thread, 'id' | 'projectId'>) => boolean = () => false
       let lookedAt: ReadonlyArray<ThreadId> = []
@@ -611,13 +611,17 @@ export class Threads extends Context.Service<
        * sent nothing since, so nobody else goes on with it.
        */
       const halted = new Set<ThreadId>(settingOf(HALTED))
-      const setHalted = (id: ThreadId, is: boolean) =>
+      /** Those that were last archived by a deletion. */
+      const undoable = new Set<ThreadId>(settingOf(LEAVING))
+      const setIn = (all: Set<ThreadId>, name: string) => (id: ThreadId, is: boolean) =>
         Effect.suspend(() => {
-          if (halted.has(id) === is) return Effect.void
-          if (is) halted.add(id)
-          else halted.delete(id)
-          return Effect.ignoreCause(store.saveSetting(HALTED, JSON.stringify([...halted])), { log: 'Error' })
+          if (all.has(id) === is) return Effect.void
+          if (is) all.add(id)
+          else all.delete(id)
+          return Effect.ignoreCause(store.saveSetting(name, JSON.stringify([...all])), { log: 'Error' })
         })
+      const setHalted = setIn(halted, HALTED)
+      const setUndoable = setIn(undoable, LEAVING)
       const working: ReadonlyArray<Working> = settingOf(WORKING)
       const lost = working.flatMap((it) => (typeof it === 'string' ? [it] : it[2] === 'quit' ? [] : [it[0]]))
       const crashed = (yield* store.threads).filter(({ id }) => lost.includes(id))
@@ -2053,8 +2057,8 @@ export class Threads extends Context.Service<
           yield* Effect.gen(function* () {
             // First, so that nothing can start or show the thread any more.
             live.delete(id)
-            undoable.delete(id)
             yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: w.threads.filter((t) => t.id !== id) }))
+            yield* setUndoable(id, false)
             yield* Scope.close(thread.scope, Exit.void)
             yield* store.deleteThread(id)
             yield* setHalted(id, false)
@@ -2071,8 +2075,7 @@ export class Threads extends Context.Service<
           const thread = yield* open(id)
           const patch = { archived: on !== false, unread: null, unreadFrom: null }
           if (on === false) return yield* update(thread, patch, choose)
-          if (on === 'leaving') undoable.add(id)
-          else undoable.delete(id)
+          yield* setUndoable(id, on === 'leaving')
           yield* Effect.gen(function* () {
             yield* choose(thread, patch)
             yield* patchThread(id, { ...patch, ...NOTHING_LEFT })

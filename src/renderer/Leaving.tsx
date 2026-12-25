@@ -19,7 +19,8 @@ export const useDeleteThread = () => {
     ({ archived, id, title }: Thread) => {
       recent.add(id)
       setLeaving((leaving) => [...leaving, { id, title, archived }])
-      if (!archived) void call((client) => client('ArchiveThread', { threadId: id, on: 'leaving' }))
+      // Also one from the archive: a follow-up brings those back.
+      void call((client) => client('ArchiveThread', { threadId: id, on: 'leaving' }))
     },
     [call, setLeaving],
   )
@@ -33,7 +34,7 @@ export const useUndoDelete = () => {
   if (!last) return null
   const undo = () => {
     setLeaving((leaving) => leaving.filter(({ id }) => id !== last.id))
-    if (!last.archived) void call((client) => client('ArchiveThread', { threadId: last.id, on: false }))
+    void call((client) => client('ArchiveThread', { threadId: last.id, on: last.archived }))
   }
   return { title: last.title, undo }
 }

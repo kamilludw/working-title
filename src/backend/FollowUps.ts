@@ -127,6 +127,8 @@ export class FollowUps extends Context.Service<
           const { at, threadId } = followUp
           if (at > now) continue
           const thread = yield* threads.findThread(threadId)
+          // Its deletion can still be undone, and takes this along otherwise.
+          if (thread.archived && (yield* threads.isLeaving(threadId))) continue
           const isLate = now - at > LATE && waited.get(threadId) !== at
           const isBusy = isActive(thread.state) || (yield* threads.isPreparing(threadId))
           if (isBusy || goesOnFirst(thread, now)) {

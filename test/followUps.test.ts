@@ -203,6 +203,46 @@ describe('FollowUps', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('wait while a deleted chat can still come back, also over a restart', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      const { gone, old, put } = yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id: gone, projectId } = yield* chat(dir)
+        const [{ id: old }, { id: back }, { id: put }] = [
+          yield* threads.createThread(projectId),
+          yield* threads.createThread(projectId),
+          yield* threads.createThread(projectId),
+        ]
+        for (const threadId of [gone, old, back, put])
+          yield* followUps.save({ threadId, text: 'and now?', at: at('2026-12-23T08:10') })
+        yield* threads.archive(old, true)
+        yield* threads.archive(put, true)
+        for (const id of [gone, old, back, put]) yield* threads.archive(id, 'leaving')
+        yield* pass('11 minutes')
+        for (const id of [gone, old, back, put]) assert.deepStrictEqual(yield* said(id), [])
+        assert.lengthOf((yield* waiting) ?? [], 4)
+        yield* threads.archive(back, false)
+        yield* pass('1 minute')
+        assert.deepStrictEqual(yield* said(back), ['and now?'])
+        return { gone, old, put }
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        yield* pass('1 minute')
+        for (const id of [gone, old, put]) assert.deepStrictEqual(yield* said(id), [])
+        // Back in the archive, it is an ordinary chat of that again.
+        yield* threads.archive(put, true)
+        yield* threads.deleteThread(gone)
+        yield* pass('1 minute')
+        assert.deepStrictEqual(yield* said(put), ['and now?'])
+        assert.deepStrictEqual(yield* said(old), [])
+        assert.deepStrictEqual(yield* waiting, ['and now?'])
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('go once after being missed, and only say so when that was long ago', () =>
     Effect.gen(function* () {
       const dir = yield* folder
