@@ -349,13 +349,13 @@ const ruleFrom = (words: ReadonlyArray<string>) =>
 const isTask = (arg: string) => /^[a-z][\w:+-]*$/i.test(arg)
 const isGraveTask = (task: string, between = BETWEEN) =>
   isGrave(task) || GRAVE_TASK.test(task) || task.split(between).some((part) => GRAVE_TASK_PART.test(part))
-/**
- * The same for an option by its name. `--release` is how something is built, `--push-state` a browser's history, and
- * `--drop:console` what esbuild leaves out.
- */
+/** `--release` is how something is built, `--push-state` a browser's history, and a cache fills itself again. */
+const HARMLESS_OPTION =
+  /^(no-|drop[:-](console|debugger|labels)$|(release|push-state)$|(delete|drop|flush|prune|reset|wipe)(-c|C)ache$)/
+/** The same for an option by its name. */
 const isGraveOption = (arg: string) => {
   const [, name = ''] = /^--?([^-=][^=]+)/.exec(arg) ?? []
-  return !/^(no-|drop:|(release|push-state)$)/.test(name) && isGraveTask(name)
+  return !HARMLESS_OPTION.test(name) && isGraveTask(name)
 }
 /** The rule for a script or program that nobody knows, `start`, which goes with the task it is given. */
 const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>): string | null => {

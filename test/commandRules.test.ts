@@ -631,6 +631,8 @@ describe('missingRules', () => {
       ['node scripts/seed.mjs', '--wipeDb'],
       ['node scripts/seed.mjs', '--flushAll=true'],
       ['node scripts/seed.mjs', 'wipeDb'],
+      ['node scripts/seed.mjs', '--drop-db-and-cache'],
+      ['node scripts/seed.mjs', '--push-cache'],
       ['uv run tool sync', '--apply'],
       // Go's programs take one dash too.
       ['go run ./cmd/x', '-wipe'],
@@ -650,7 +652,10 @@ describe('missingRules', () => {
       ['./manage.py test', '--keepdb --parallel --noinput'],
       ['npx cypress run', '--headless --browser=chrome'],
       ['npx tsup', '--clean --watch --minify'],
-      ['npx esbuild', '--bundle --drop:console'],
+      ['npx tsup', '--drop-console'],
+      ['npx esbuild', '--bundle --drop:console --drop-labels=DEV'],
+      ['npx react-native start', '--reset-cache'],
+      ['npx react-native start', '--resetCache'],
       ['go run ./cmd/x', '-port=8080 --debug'],
     ] as const)
       expect(missing(`${rule} ${options}`, rule), `${rule} ${options}`).toEqual([])
