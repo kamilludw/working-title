@@ -292,6 +292,7 @@ describe('shared docs', () => {
       writeFileSync(join(dir, `${shop}/prices.bin`), Buffer.from([0xff, 0, 0xfe]))
       write(`${shop}/clash/a.md`, 'a')
       write(`${shop}/clash2`, 'a')
+      write(`${shop}/clash3/a.md`, 'a')
       write(`${shop}/tea.md.1000.old`, 'older')
       write(`${shop}/.tea.md.half`, 'being written')
       write(`${shop}/linked.md`, 'newer')
@@ -300,30 +301,21 @@ describe('shared docs', () => {
         ['style.md', '../../../dot/style.md'],
         ['dot', '../../../dot'],
         ['gone.md', 'nowhere.md'],
+        ['round.md', 'round.md'],
       ] as const)
         symlinkSync(to, join(dir, `${shop}/${name}`))
       write(`${store}/topics/deploy.md`, 'new')
       write(`${store}/MEMORY.md`, '- [Deploy](topics/deploy.md) — better\n')
       write(`${store}/clash`, 'b')
+      symlinkSync('nowhere', join(dir, `${store}/clash3`))
       symlinkSync('nowhere.md', join(dir, `${store}/linked.md`))
       write(`${store}/clash2/b.md`, 'b')
       yield* moveMemory(join(dir, 'shop'), join(dir, 'store'))
       const files = () => (readdirSync(join(dir, store ?? ''), { recursive: true }) as Array<string>).sort()
       const all = files()
       assert.deepStrictEqual(all, [
-        ...[
-          'MEMORY.md',
-          'clash',
-          'clash2',
-          'clash2/b.md',
-          'dot',
-          'dot/style.md',
-          'gone.md',
-          'linked.md',
-          'prices.bin',
-          'style.md',
-        ],
-        ...['topics', 'topics/deploy.md', 'topics/ports.md'],
+        ...['MEMORY.md', 'clash', 'clash2', 'clash2/b.md', 'clash3', 'dot', 'dot/style.md', 'gone.md', 'linked.md'],
+        ...['prices.bin', 'round.md', 'style.md', 'topics', 'topics/deploy.md', 'topics/ports.md'],
       ])
       assert.strictEqual(read(`${store}/topics/deploy.md`), 'new')
       assert.strictEqual(

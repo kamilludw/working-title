@@ -94,10 +94,10 @@ const bringNewer = async (from: string, to: string) => {
   await utimes(to, theirs.at, theirs.at)
 }
 
-/** The other way round, a file where this one has a folder, or a link to what is gone. */
+/** A file where this one has a folder, or a link that leads nowhere: it stays in the old folder. */
 const unlessInTheWay = (error: NodeJS.ErrnoException | Rejected) => {
-  if (error instanceof Rejected) return
-  if (error.code !== 'ENOTDIR' && error.code !== 'EEXIST') throw error
+  if (error instanceof Rejected || ['ENOTDIR', 'EEXIST', 'ENOENT', 'ELOOP'].includes(error.code ?? '')) return
+  throw error
 }
 
 /** Joins two memories of one project: it may have been at `to` before. */
