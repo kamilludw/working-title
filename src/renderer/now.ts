@@ -6,3 +6,6 @@ export const nowAtom = Atom.make((get) => {
   get.addFinalizer(() => clearInterval(timer))
   return Date.now()
 })
+
+/** The date, which only changes once a day. */
+export const todayAtom = Atom.make((get) => new Date(get(nowAtom)).toDateString())

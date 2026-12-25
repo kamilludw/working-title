@@ -23,6 +23,7 @@ import {
   writersAtom,
 } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { nowAtom } from './now.ts'
 import { comparedAtom } from './startAtoms.ts'
 import { openedAtom, revealAtom, targetAtom } from './ui.ts'
 import { useSlowAction } from './useGit.ts'
@@ -51,6 +52,8 @@ const Unpushed = () => (
   </span>
 )
 
+const Age = ({ at }: { readonly at: number }) => age(at, useAtomValue(nowAtom))
+
 const CommitRow = ({ commit: it, onShow }: { readonly commit: LoggedCommit; readonly onShow: () => void }) => (
   <li>
     <button
@@ -71,7 +74,7 @@ const CommitRow = ({ commit: it, onShow }: { readonly commit: LoggedCommit; read
         <span className="font-mono">{it.commit.slice(0, 7)}</span>
         <span className="min-w-0 flex-1 truncate">{it.author}</span>
         <span className="shrink-0" title={dateOf(it.at)}>
-          {age(it.at)}
+          <Age at={it.at} />
         </span>
       </span>
     </button>
@@ -216,7 +219,9 @@ export const Stashes = ({ place }: { readonly place: Place }) => {
                 <span className={`min-w-0 flex-1 truncate ${stash.name === null ? 'text-muted' : ''}`}>
                   {labelOf(stash)}
                 </span>
-                <span className="mr-1 shrink-0 text-xs text-muted">{age(stash.at)}</span>
+                <span className="mr-1 shrink-0 text-xs text-muted">
+                  <Age at={stash.at} />
+                </span>
               </button>
               <StashActions place={place} stash={{ commit: stash.commit, isStash: true, name: labelOf(stash) }} />
             </li>
@@ -327,7 +332,9 @@ export const CommitView = ({
             {body !== '' && <p className="text-[13px] wrap-anywhere whitespace-pre-wrap">{body}</p>}
             <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
               <span title={details.email}>{details.author}</span>
-              <span title={dateOf(details.at)}>{age(details.at)}</span>
+              <span title={dateOf(details.at)}>
+                <Age at={details.at} />
+              </span>
               <span className="flex items-center">
                 <span className="font-mono">{details.commit.slice(0, 7)}</span>
                 <CopyButton label="Copy the hash" text={details.commit} />

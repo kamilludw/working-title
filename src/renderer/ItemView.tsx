@@ -1,3 +1,4 @@
+import { useAtomValue } from '@effect/atom-react'
 import { createContext, memo, type ReactNode, useContext, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { errandLine, type ImageId, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
@@ -9,6 +10,7 @@ import { FileDiff } from './Diff.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { Icon, IconButton } from './Icon.tsx'
 import { MessageActions } from './MessageActions.tsx'
+import { todayAtom } from './now.ts'
 import { partsOf, startOf } from './ownText.ts'
 import { PassOn } from './PassOn.tsx'
 import { Picture } from './Picture.tsx'
@@ -142,10 +144,20 @@ const Pictures = (props: { readonly threadId: ThreadId; readonly ids: ReadonlyAr
 )
 
 /** A formatter that is kept would keep its time zone too. */
-const timeOf = (at: number) => {
-  const isToday = new Date(at).toDateString() === new Date().toDateString()
+const timeOf = (at: number, today: string) => {
+  const isToday = new Date(at).toDateString() === today
   return new Date(at).toLocaleString(undefined, { ...(!isToday && { dateStyle: 'medium' }), timeStyle: 'short' })
 }
+
+/** Follows the date by itself: the memo of a row would leave it as it was. */
+const Time = ({ at }: { readonly at: number }) => (
+  <time
+    dateTime={new Date(at).toISOString()}
+    className="pointer-events-none absolute right-0 bottom-full text-[10px] leading-4 text-muted opacity-0 group-hover:opacity-100"
+  >
+    {timeOf(at, useAtomValue(todayAtom))}
+  </time>
+)
 
 /** Something that was said, with when that was while the pointer is on it. `reply` can be copied, and passed on to another chat. */
 const Said = (props: {
@@ -162,14 +174,7 @@ const Said = (props: {
       </span>
     )}
     {props.children}
-    {props.item.at !== undefined && (
-      <time
-        dateTime={new Date(props.item.at).toISOString()}
-        className="pointer-events-none absolute right-0 bottom-full text-[10px] leading-4 text-muted opacity-0 group-hover:opacity-100"
-      >
-        {timeOf(props.item.at)}
-      </time>
-    )}
+    {props.item.at !== undefined && <Time at={props.item.at} />}
   </div>
 )
 

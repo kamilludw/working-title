@@ -71,6 +71,36 @@ test('look through the commits of the branch, and comment on one', async ({ hear
   await expect(commits).toHaveCount(3)
 })
 
+test('a window that stays open overnight knows that it is another day', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.clock.install()
+  await page.reload()
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const times = hearthside.transcript().locator('time')
+  await expect(times).toHaveText([/^\d+:\d\d/, /^\d+:\d\d/])
+  commit(hearthside, 'Fill the basket')
+  hearthside.write('README.md', '# Put away\n')
+  hearthside.git('stash')
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  await panel.getByRole('button', { name: /^Stashes/ }).click()
+  await expect(panel.getByRole('region', { name: 'Stashes' })).toContainText('now')
+  await page.clock.fastForward('24:00:00')
+  await expect(times).toHaveText([/\d{4}.*\d+:\d\d/, /\d{4}.*\d+:\d\d/])
+  await expect(panel.getByRole('region', { name: 'Stashes' })).toContainText('1 d')
+  await panel.getByRole('button', { name: 'History' }).click()
+  const commits = panel.getByRole('list', { name: 'Commits' }).getByRole('listitem')
+  await expect(commits.first()).toContainText('1 d')
+  await page.clock.fastForward('24:00:00')
+  await expect(commits.first()).toContainText('2 d')
+  await commits.first().getByRole('button').click()
+  const shown = panel.getByRole('article', { name: 'Commit' })
+  await expect(shown).toContainText('2 d')
+  await page.clock.fastForward('24:00:00')
+  await expect(shown).toContainText('3 d')
+})
+
 test('go from a commit to the chat that wrote it', async ({ hearthside }) => {
   const line = 'export const toCents = (euros: number) => Math.round(euros * 100)'
   await message(hearthside).fill('Fix the prices')
