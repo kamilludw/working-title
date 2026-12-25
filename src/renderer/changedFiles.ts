@@ -31,6 +31,12 @@ export const spotIn = (groups: ReadonlyArray<ChangedGroup>, spot: Spot | null): 
   return next === undefined ? null : { key: next, offset: 0 }
 }
 
+/** Where the keyboard goes on once a file is gone from the drawn `keys`: at the next one of its group, or the last. */
+export const nextTo = (keys: ReadonlyArray<string>, gone: string) => {
+  const group = keys.filter((key) => key.startsWith(gone.slice(0, gone.indexOf(' ') + 1)))
+  return group.find((key) => key >= gone) ?? group.at(-1) ?? keys[0] ?? null
+}
+
 /**
  * Where to show a comment on the files as they are: the list it was made in, if that still has the file, or else the
  * first that does. The key is that of the file in it.

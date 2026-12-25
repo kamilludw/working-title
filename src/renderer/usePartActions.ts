@@ -6,6 +6,7 @@ import type { ChangedFile, Comparison, Diff } from '../shared/rpc/git.ts'
 import { fingerprintOf, type Part } from '../shared/rpc/parts.ts'
 import { undoAtom } from './branches.ts'
 import { useCall } from './call.ts'
+import { nextTo, openKey } from './changedFiles.ts'
 import { placeInAtom } from './files/state.ts'
 import type { PartActions, Taking } from './partControls.ts'
 import { useSlowAction } from './useGit.ts'
@@ -34,8 +35,11 @@ export const usePartActions = (place: Place, comparison: Comparison, file: Chang
 
   // The keyboard goes on from here, also when nothing of the diff or the file is left.
   useEffect(() => {
-    if (hadFocus.current && document.activeElement === document.body)
-      ref.current?.querySelector<HTMLElement>('.cm-content')?.focus({ preventScroll: true })
+    const isElsewhere = document.activeElement !== document.body
+    const content = ref.current?.querySelector<HTMLElement>('.cm-content')
+    // Without lines there is nothing to go to, and the file is about to leave the list.
+    if (!hadFocus.current || (!isElsewhere && !content)) return
+    if (!isElsewhere) content?.focus({ preventScroll: true })
     hadFocus.current = false
   }, [diff])
   useEffect(
@@ -43,7 +47,15 @@ export const usePartActions = (place: Place, comparison: Comparison, file: Chang
       if (!hadFocus.current) return
       requestAnimationFrame(() => {
         if (document.activeElement !== document.body) return
-        document.querySelector<HTMLElement>('[data-scroller]:not(.hidden) li [aria-expanded]')?.focus()
+        const rows = [...document.querySelectorAll<HTMLElement>('[data-scroller]:not(.hidden) [data-file]')]
+        const key = nextTo(
+          rows.map((row) => row.dataset.file ?? ''),
+          openKey(comparison, file.path),
+        )
+        rows
+          .find((row) => row.dataset.file === key)
+          ?.querySelector<HTMLElement>('[aria-expanded]')
+          ?.focus()
       })
     },
     [],

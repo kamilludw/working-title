@@ -115,3 +115,44 @@ test('a few changes in a long file are shown and staged one by one', async ({ he
   await expect.poll(() => run('diff', '--cached', '--numstat')).toMatch(/^1\t1\t/)
   expect(run('diff', '--numstat')).toMatch(/^7\t7\t/)
 })
+
+test('after the last change of a file, the keyboard goes on at the next file', async ({ hearthside }) => {
+  const { git, page } = hearthside
+  const run = git.bind(hearthside)
+  const names = ['a.ts', 'b.ts', 'c.ts', 'd.ts']
+  for (const name of names) hearthside.write(`src/${name}`, 'one\ntwo\n')
+  run('add', '.')
+  run('commit', '-qm', 'Four')
+  for (const name of names) hearthside.write(`src/${name}`, 'one\nTWO\n')
+  await hearthside.panel('Changes')
+  const panel = changes(hearthside)
+  const row = (name: string) =>
+    panel.locator(`[data-file="Unstaged src/${name}"]`).getByRole('button', { name, exact: false }).first()
+  const content = (name: string) => panel.getByLabel(`Diff of src/${name}`)
+  const take = async (name: string, key: string) => {
+    await content(name).locator('.cm-line', { hasText: 'TWO' }).click()
+    await page.keyboard.press(key)
+    await expect(row(name)).toHaveCount(0)
+  }
+
+  await row('b.ts').click()
+  await take('b.ts', 's')
+  await expect(row('c.ts')).toBeFocused()
+  await page.keyboard.press('Alt+F5')
+  await expect(content('c.ts')).toBeFocused()
+  await take('c.ts', 'Backspace')
+  await expect(row('d.ts')).toBeFocused()
+  // None is after the last one.
+  await page.keyboard.press('Alt+F5')
+  await take('d.ts', 's')
+  await expect(row('a.ts')).toBeFocused()
+
+  // Whoever is somewhere else by then stays there.
+  await page.keyboard.press('Alt+F5')
+  await content('a.ts').locator('.cm-line', { hasText: 'TWO' }).click()
+  await page.keyboard.press('s')
+  const message = panel.getByLabel('Commit message')
+  await message.click()
+  await expect(row('a.ts')).toHaveCount(0)
+  await expect(message).toBeFocused()
+})

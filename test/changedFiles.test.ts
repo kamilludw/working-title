@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countComments, countIn, editable, listWith, nextFile, spotIn } from '../src/renderer/changedFiles.ts'
+import { countComments, countIn, editable, listWith, nextFile, nextTo, spotIn } from '../src/renderer/changedFiles.ts'
 import { type ChangedFile, Commit, type Comparison } from '../src/shared/rpc/git.ts'
 
 const file = (path: string, value: Partial<ChangedFile> = {}): ChangedFile => ({
@@ -33,6 +33,13 @@ describe('the place in a list of files', () => {
     expect(spotIn(groups, { key: 'Unstaged c.ts', offset: 40 })).toEqual({ key: 'Unstaged d.ts', offset: 0 })
     expect(spotIn(groups, { key: 'Unstaged e.ts', offset: 40 })).toBeNull()
     expect(spotIn([], { key: 'Unstaged b.ts', offset: 40 })).toBeNull()
+  })
+  it('is for the keyboard the next one of the group, or its last, or the first of all', () => {
+    const keys = ['Staged a.ts', 'Staged z.ts', 'Unstaged b.ts', 'Unstaged d.ts']
+    expect(nextTo(keys, 'Unstaged c.ts')).toBe('Unstaged d.ts')
+    expect(nextTo(keys, 'Unstaged e.ts')).toBe('Unstaged d.ts')
+    expect(nextTo(keys.slice(0, 2), 'Unstaged b.ts')).toBe('Staged a.ts')
+    expect(nextTo([], 'Unstaged b.ts')).toBeNull()
   })
 })
 
