@@ -25,6 +25,8 @@ import { refreshTimeZone } from './timeZone.ts'
 
 const Row = Schema.Struct({
   ...Schedule.fields,
+  /** The day it last ran for: on a journey west, its time comes twice on one day. */
+  ranFor: Schema.NullOr(Schema.String),
   when: Schema.fromJsonString(When),
   on: Schema.BooleanFromBit,
 })
@@ -58,7 +60,7 @@ export class Schedules extends Context.Service<
       const read = sql`SELECT * FROM schedules ORDER BY rowid`.pipe(Effect.flatMap(decode), Effect.orDie)
       const all = yield* SubscriptionRef.make(yield* read)
       const reload = Effect.flatMap(read, (rows) => SubscriptionRef.set(all, rows))
-      const write = (schedule: Schedule) =>
+      const write = (schedule: typeof Row.Type) =>
         encode(schedule).pipe(
           Effect.flatMap(
             (row) =>
@@ -93,9 +95,6 @@ export class Schedules extends Context.Service<
         // A quit in between would lose it. This way the chat is there, and says that it was cut off.
       }, Effect.uninterruptible)
 
-      /** The day each last ran for: on a journey west, its time comes twice on one day. */
-      const ran = new Map<ScheduleId, string>()
-
       /** One is changed in one step, or a run that begins meanwhile would undo what the user did. */
       const changing = yield* Semaphore.make(1)
       const find = (id: ScheduleId) => SubscriptionRef.getUnsafe(all).find((other) => other.id === id)
@@ -107,17 +106,17 @@ export class Schedules extends Context.Service<
         const due = schedule?.on ? nextRun(schedule.when, schedule.since) : null
         if (!schedule || due === null) return null
         // Left out ahead of its time, so that the page doesn't promise it.
-        if (dayOf(new Date(due)) <= (ran.get(id) ?? '')) {
+        if (dayOf(new Date(due)) <= (schedule.ranFor ?? '')) {
           yield* write({ ...schedule, since: due })
           return null
         }
         if (due > now) return null
-        yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly' })
         const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
+        const runs = recent !== null && recent <= now
+        const ranFor = runs ? dayOf(new Date(recent)) : schedule.ranFor
+        yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly', ranFor })
         // Another one comes, so nobody needs to know.
-        if (recent !== null && recent > now) return null
-        if (recent !== null) ran.set(id, dayOf(new Date(recent)))
-        return { schedule, due, recent }
+        return recent === null || runs ? { schedule, due, recent } : null
       }, changing.withPermit)
 
       const runOne = Effect.fnUntraced(function* (id: ScheduleId, now: number) {
@@ -156,9 +155,9 @@ export class Schedules extends Context.Service<
           const since = isKept ? current.since : yield* Clock.currentTimeMillis
           if (schedule.on && nextRun(schedule.when, since) === null)
             return yield* new Rejected({ message: 'That time has passed. Choose a later one.' })
-          yield* write({ ...schedule, name, id: id ?? ScheduleId.make(randomUUID()), since })
-          // It may be for later today.
-          if (id && !isSameTime) ran.delete(id)
+          // Another time may be for later today.
+          const ranFor = isSameTime ? current.ranFor : null
+          yield* write({ ...schedule, name, id: id ?? ScheduleId.make(randomUUID()), since, ranFor })
         }, changing.withPermit),
         remove: (id) =>
           sql`DELETE FROM schedules WHERE id = ${id}`.pipe(Effect.orDie, Effect.andThen(reload), changing.withPermit),

@@ -421,6 +421,49 @@ describe('Schedules', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('come once a day also when the app was closed on the journey, unless they get another time', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      const { TZ } = process.env
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (TZ === undefined) delete process.env.TZ
+          else process.env.TZ = TZ
+        }),
+      )
+      process.env.TZ = 'Europe/London'
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      const daily = (time: string) => ({ _tag: 'Weekly', days: [0, 1, 2, 3, 4, 5, 6], time }) as const
+      const [stays, moves] = [ScheduleId.make('Stays'), ScheduleId.make('Moves')]
+      const look = yield* Effect.gen(function* () {
+        const { id: projectId } = yield* (yield* Threads).addProject(dir)
+        const account = AccountId.make('codex')
+        const look = { projectId, message: 'look', account, permission: 'ask', on: true } as const
+        for (const id of [stays, moves]) yield* (yield* Schedules).save({ ...look, id, name: id, when: daily('23:30') })
+        yield* TestClock.adjust('16 hours')
+        yield* untilCount(2)
+        return look
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+      process.env.TZ = 'America/New_York'
+      yield* Effect.gen(function* () {
+        const { save } = yield* Schedules
+        yield* save({ ...look, id: stays, name: 'Stays', message: 'look closely', when: daily('23:30') })
+        yield* save({ ...look, id: moves, name: 'Moves', when: daily('23:45') })
+        yield* TestClock.setTime(at('2026-12-23T23:50'))
+        yield* untilCount(3)
+        yield* TestClock.adjust('1 minute')
+        assert.deepStrictEqual((yield* titles)?.map((title) => title.split(' ')[0]).toSorted(), [
+          'Moves',
+          'Moves',
+          'Stays',
+        ])
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('leave alone what the user’s next new chat starts with', () =>
     Effect.gen(function* () {
       const dir = yield* Effect.acquireRelease(

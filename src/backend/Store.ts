@@ -375,6 +375,10 @@ const MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE follow_ups ADD COLUMN upTo TEXT`
   }),
+  '0039_ran_for': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE schedules ADD COLUMN ranFor TEXT`
+  }),
 }
 
 /**
