@@ -187,11 +187,13 @@ test('what I did, by ticket, to copy', async ({ hearthside }) => {
   await expect(shop).toContainText('Look up rates')
   await expect(shop).toContainText('Round to whole cents')
   // Only the list scrolls, not the title above it too.
-  await hearthside.app.evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.setMinimumSize(0, 0)
-    BrowserWindow.getAllWindows()[0]?.setContentSize(1000, 240)
-  })
-  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(240)
+  const shrink = () =>
+    hearthside.app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.setMinimumSize(0, 0)
+      BrowserWindow.getAllWindows()[0]?.setContentSize(1000, 240)
+    })
+  // macOS sometimes still goes by the old minimum the first time.
+  await expect.poll(() => shrink().then(() => page.evaluate(() => window.innerHeight))).toBe(240)
   const hidden = (it: Element) => it.scrollHeight - it.clientHeight
   expect(await shop.locator('..').evaluate(hidden)).toBeGreaterThan(0)
   expect(await sheet.evaluate(hidden)).toBe(0)
