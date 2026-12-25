@@ -23,6 +23,7 @@ import {
   writersAtom,
 } from './history.ts'
 import { Icon, IconButton } from './Icon.tsx'
+import { comparedAtom } from './startAtoms.ts'
 import { openedAtom, revealAtom, targetAtom } from './ui.ts'
 import { useSlowAction } from './useGit.ts'
 import { nameOf } from './worktrees.ts'
@@ -250,6 +251,7 @@ const Writers = ({ place, commit }: { readonly place: Place; readonly commit: Co
             className="block max-w-full truncate hover:text-text"
             onClick={() => {
               registry.set(revealAtom, undefined)
+              registry.set(comparedAtom, null)
               registry.set(targetAtom, target)
               registry.set(openedAtom, target.threadId)
             }}

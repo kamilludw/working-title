@@ -73,13 +73,17 @@ test('look through the commits of the branch, and comment on one', async ({ hear
 
 test('go from a commit to the chat that wrote it', async ({ hearthside }) => {
   const line = 'export const toCents = (euros: number) => Math.round(euros * 100)'
-  await hearthside.send('Fix the prices')
-  await expect(hearthside.transcript()).toContainText('Echo: Fix the prices')
+  await message(hearthside).fill('Fix the prices')
+  await hearthside.page.getByRole('button', { name: 'Ask both' }).click()
+  for (const name of ['Claude', 'Codex'])
+    await expect(hearthside.page.getByRole('region', { name, exact: true })).toContainText('Echo: Fix the prices')
   await hearthside.app.close()
   const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
   const changes = [{ path: '/gone/shop-prices/src/price.ts', kind: 'update', diff: `@@ -1,1 +1,1 @@\n-old\n+${line}` }]
   const json = JSON.stringify({ id: 'edit', status: 'completed', content: { _tag: 'FileChange', changes } })
-  db.prepare("INSERT INTO items (threadId, id, json, at) SELECT id, 'edit', ?, ? FROM threads").run(json, Date.now())
+  db.prepare(
+    "INSERT INTO items (threadId, id, json, at) SELECT id, 'edit', ?, ? FROM threads ORDER BY rowid LIMIT 1",
+  ).run(json, Date.now())
   db.close()
   commit(hearthside, 'Something else', { 'other.ts': 'export const somethingElse = "nobody knows who"\n' })
   commit(hearthside, 'Round prices', { 'src/price.ts': `${line}\n` })
@@ -90,16 +94,15 @@ test('go from a commit to the chat that wrote it', async ({ hearthside }) => {
   const panel = page.getByRole('complementary', { name: 'Changes' })
   await panel.getByRole('button', { name: 'History' }).click()
   const shown = panel.getByRole('article', { name: 'Commit' })
-  await panel.getByText('Round prices').click()
-  await shown.getByRole('button', { name: 'Fix the prices' }).click()
-  await expect(page.getByRole('heading', { level: 1, name: 'Fix the prices' })).toBeVisible()
-  // Open, at what it changed.
-  await expect(hearthside.transcript().getByText(`+${line}`)).toBeInViewport()
-
-  await panel.getByRole('button', { name: 'History', exact: true }).last().click()
   await panel.getByText('Something else').click()
   await expect(shown.getByRole('heading', { name: 'Something else' })).toBeVisible()
   await expect(shown.getByRole('button', { name: 'Fix the prices' })).toHaveCount(0)
+  await panel.getByRole('button', { name: 'History', exact: true }).last().click()
+  await panel.getByText('Round prices').click()
+  await shown.getByRole('button', { name: 'Fix the prices' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Fix the prices' })).toBeVisible()
+  // By itself, though it was last seen beside the other one, and at what it changed.
+  await expect(hearthside.transcript().getByText(`+${line}`)).toBeInViewport()
 })
 
 test('load older commits when they are scrolled to', async ({ hearthside }) => {
