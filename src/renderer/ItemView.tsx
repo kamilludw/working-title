@@ -27,8 +27,6 @@ const opened = new Set<ItemId>()
 const Details = (props: {
   readonly summary: ReactNode
   readonly status?: ItemStatus
-  /** For the user's permission. */
-  readonly waiting?: boolean
   /** What it shows: one item, or several that each open by themselves. */
   readonly of: ReadonlyArray<ItemId>
   /** Opens it. The user can still close it. */
@@ -49,9 +47,7 @@ const Details = (props: {
     if (!open) for (const id of props.of) opened.delete(id)
     else if (props.of.length === 1) for (const id of props.of) opened.add(id)
   }
-  const isWaiting = props.waiting && props.status === 'running'
-  const status = isWaiting ? 'waiting' : props.status && STATUS[props.status]
-  const colour = isWaiting ? 'text-warn' : props.status === 'failed' ? 'text-bad' : 'text-muted'
+  const status = props.status && STATUS[props.status]
   return (
     <details
       className="rounded-lg border border-line"
@@ -62,7 +58,7 @@ const Details = (props: {
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs">
         <Icon name="chevron" className={`text-muted ${open ? 'rotate-90' : ''}`} />
         {props.summary}
-        {status && <span className={colour}>{status}</span>}
+        {status && <span className={props.status === 'failed' ? 'text-bad' : 'text-muted'}>{status}</span>}
       </summary>
       {open && <div className={`border-t border-line ${props.className}`}>{props.children}</div>}
     </details>
@@ -162,17 +158,15 @@ const ItemView = ({
   item,
   revealed,
   threadId,
-  waiting,
   working,
 }: {
   readonly item: Item
   readonly revealed: boolean
   readonly threadId: ThreadId
-  readonly waiting: boolean
   readonly working: boolean
 }) => {
   const { content, status } = item
-  const details = { status, waiting, of: [item.id], revealed, className: 'space-y-3 px-3 py-2' }
+  const details = { status, of: [item.id], revealed, className: 'space-y-3 px-3 py-2' }
   switch (content._tag) {
     case 'UserMessage':
       if (content.by !== undefined)
@@ -330,20 +324,17 @@ export const RowView = memo(
     revealed,
     row: { items },
     threadId,
-    waiting,
     working,
   }: {
     readonly row: Row
     readonly threadId: ThreadId
-    /** For the user's permission. */
-    readonly waiting: boolean
     readonly working: boolean
     /** The item in it that has to be in sight, also when it is folded away. */
     readonly revealed: string | null
   }) => {
     const views = items.map((item) => (
       <div key={item.id} data-item={item.id}>
-        <ItemView item={item} threadId={threadId} revealed={revealed === item.id} waiting={waiting} working={working} />
+        <ItemView item={item} threadId={threadId} revealed={revealed === item.id} working={working} />
       </div>
     ))
     if (items.length === 1) return views
@@ -361,7 +352,6 @@ export const RowView = memo(
   (before, now) =>
     before.revealed === now.revealed &&
     before.working === now.working &&
-    before.waiting === now.waiting &&
     before.row.items.length === now.row.items.length &&
     before.row.items.every((item, at) => item === now.row.items[at]),
 )

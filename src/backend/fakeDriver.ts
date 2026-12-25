@@ -320,7 +320,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                       options: ['accept', 'decline'],
                     },
                   })
-                if (message === 'approve another')
+                if (message === 'approve another' || message === 'approve its network')
                   yield* emit({
                     _tag: 'ItemUpdated',
                     item: {
@@ -341,7 +341,8 @@ const driver = (provider: Provider): ProviderDriver => ({
                     approval: {
                       _tag: 'Action',
                       id: ApprovalId.make(`approval-${turn}`),
-                      item: command.id,
+                      // That comes while the command runs.
+                      ...(message !== 'approve its network' && { item: command.id }),
                       title: 'Run this command?',
                       detail: 'make test',
                       reason: 'Needs network access',

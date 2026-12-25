@@ -92,8 +92,9 @@ test('decline and say why, with what is in the message box', async ({ hearthside
   const message = box(hearthside)
   await hearthside.send('approve this')
   await expect(button(hearthside, 'Decline')).toBeVisible()
+  // The card says it all, so the step only comes with the answer.
   const command = hearthside.transcript().getByRole('group').filter({ hasText: 'make test' })
-  await expect(command).toHaveText('make testwaiting')
+  await expect(command).toHaveCount(0)
   await expect(why).toBeHidden()
   await message.fill('Use pnpm.')
   await expect(why).toBeVisible()
@@ -103,6 +104,7 @@ test('decline and say why, with what is in the message box', async ({ hearthside
   await message.fill('Use pnpm.')
   await why.press('Enter')
   await expect(hearthside.transcript()).toContainText(/Run this command\?\s*Use pnpm\..*You said no: Use pnpm\./s)
+  await expect(command).toHaveText('make testdeclined')
   await expect(message).toHaveValue('')
   await expect(message).toBeFocused()
 
@@ -421,8 +423,8 @@ test('read what the agent did', async ({ hearthside }) => {
 test('what is open stays open when more joins it', async ({ hearthside }) => {
   const log = hearthside.transcript()
   const output = (text: string) => log.locator('pre', { hasText: text })
-  const run = async () => {
-    await hearthside.send('approve another')
+  const run = async (text = 'approve another') => {
+    await hearthside.send(text)
     await expect(button(hearthside, 'Allow once')).toBeVisible()
   }
   const joined = log.getByText('Ran 2 commands')
@@ -443,7 +445,7 @@ test('what is open stays open when more joins it', async ({ hearthside }) => {
   await joined.click()
 
   // One that still runs.
-  await run()
+  await run('approve its network')
   await log.locator('summary', { hasText: 'make test' }).click()
   await button(hearthside, 'Allow once').click()
   await expect(joined).toHaveCount(2)

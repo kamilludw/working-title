@@ -86,10 +86,9 @@ const LazyRow = (props: {
   readonly revealed: string | null
   readonly eager: boolean
   readonly working: boolean
-  readonly waiting: boolean
   readonly whenNear: WhenNear
 }) => {
-  const { revealed, row, threadId, waiting, whenNear, working } = props
+  const { revealed, row, threadId, whenNear, working } = props
   const [near, setNear] = useState(props.eager)
   const element = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -99,7 +98,7 @@ const LazyRow = (props: {
   if (props.eager && !near) setNear(true)
   return (
     <div ref={element} data-key={row.key} style={near ? undefined : { height: heightOf(row) }}>
-      {near && <RowView row={row} threadId={threadId} revealed={revealed} working={working} waiting={waiting} />}
+      {near && <RowView row={row} threadId={threadId} revealed={revealed} working={working} />}
     </div>
   )
 }
@@ -119,14 +118,11 @@ export const Transcript = ({
   onFound,
   opensAt,
   threadId,
-  waiting,
   working,
 }: {
   readonly threadId: ThreadId
   readonly items: ReadonlyArray<Item>
   readonly working: boolean
-  /** The steps that wait for the user's permission. */
-  readonly waiting: ReadonlyArray<ItemId>
   /** Only counts at first. `before` is where the user left it. */
   readonly opensAt: 'before' | 'reply' | 'end'
   readonly controls: Ref<TranscriptControls>
@@ -353,7 +349,6 @@ export const Transcript = ({
               revealed={at === rowOfMatch && match ? match.item : at === rowOfShown && shown ? shown.item : null}
               whenNear={whenNear}
               working={working}
-              waiting={row.items.some(({ id }) => waiting.includes(id))}
             />
           ))}
           {children}

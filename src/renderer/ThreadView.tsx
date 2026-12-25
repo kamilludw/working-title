@@ -9,6 +9,7 @@ import {
   type ApprovalId,
   accountLabel,
   type Decision,
+  type Item,
   isActive,
   isRefusal,
   type Message,
@@ -163,6 +164,10 @@ export const ApprovalView = (props: {
     <ApprovalCard approval={props.approval} boxOf={props.boxOf} onDecide={props.onAnswer} />
   )
 
+/** Whether a step has yet to do anything. Until then the card that asks for it says all there is. */
+const isUntouched = ({ content, status }: Item) =>
+  status === 'running' && !('output' in content && content.output !== '')
+
 export const ThreadView = ({
   thread: saved,
   accounts,
@@ -262,7 +267,6 @@ export const ThreadView = ({
     return true
   }
   const items = transcript?.items ?? []
-  const waiting = transcript?.approvals.flatMap((it) => (it._tag === 'Action' && it.item ? [it.item] : [])) ?? []
   const failure = active ? null : obstacleIn(items)
   const obstacle = failure && isInTheWay(thread, failure) ? failure : null
   const unsent = active ? null : unsentIn(items)
@@ -275,7 +279,10 @@ export const ThreadView = ({
     : isLimitTold
       ? items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
       : undefined
-  const told = useMemo(() => items.filter((item) => item !== elsewhere), [transcript, elsewhere])
+  const told = useMemo(() => {
+    const asked = transcript?.approvals.flatMap((it) => (it._tag === 'Action' && it.item ? [it.item] : [])) ?? []
+    return items.filter((item) => item !== elsewhere && !(asked.includes(item.id) && isUntouched(item)))
+  }, [transcript, elsewhere])
   /** The button that had the focus is gone then. */
   const thenFocus = async (going: Promise<boolean>) => {
     if (await going) input.current?.focus()
@@ -353,7 +360,6 @@ export const ThreadView = ({
         threadId={threadId}
         items={told}
         working={active}
-        waiting={waiting}
         opensAt={opensAt}
         onFound={() => input.current?.focus()}
       >
