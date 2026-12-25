@@ -24,6 +24,22 @@ const alive = (pid: number) => {
   }
 }
 
+/** Not with ⌘C and ⌘V, which take the clipboard of whoever uses this computer. */
+const paste = ({ page }: Hearthside, text: string) =>
+  page.evaluate((text) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', text)
+    const options = { bubbles: true, cancelable: true, clipboardData }
+    document.activeElement?.dispatchEvent(new ClipboardEvent('paste', options))
+  }, text)
+const copied = ({ page }: Hearthside) =>
+  page.evaluate(() => {
+    const clipboardData = new DataTransfer()
+    const options = { bubbles: true, cancelable: true, clipboardData }
+    document.activeElement?.dispatchEvent(new ClipboardEvent('copy', options))
+    return clipboardData.getData('text/plain')
+  })
+
 test('type in a shell, that goes on while hidden and after a reload, and ends with the app', async ({ hearthside }) => {
   const { page } = hearthside
   const message = page.getByLabel('Message', { exact: true })
@@ -141,16 +157,14 @@ test('copy, paste, clear, links and sending to the chat', async ({ hearthside })
   await page.mouse.dblclick(box.x + 18 * width, box.y + 8)
   const send = page.getByRole('button', { name: 'Send to chat' })
   await expect(send).toBeVisible()
-  await page.keyboard.press('Meta+c')
-  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toContain('nope/app.ts')
+  expect(await copied(hearthside)).toContain('nope/app.ts')
   await send.click()
   const message = page.getByLabel('Message', { exact: true })
   await expect(message).toHaveValue(/^```\nnope\/app.ts\S*\n```\n$/)
   await expect(message).toBeFocused()
 
   await click(hearthside)
-  await app.evaluate(({ clipboard }) => clipboard.writeText('echo one\necho two'))
-  await page.keyboard.press('Meta+v')
+  await paste(hearthside, 'echo one\necho two')
   // Bracketed, so it waits for Enter.
   await expect(screen(hearthside)).toContainText('echo two')
   await page.waitForTimeout(300)
@@ -398,11 +412,10 @@ test('a flood does not freeze the window, and the terminal can fill it', async (
 })
 
 test('a paste can not end itself, and nothing typed during a replay is lost', async ({ hearthside }) => {
-  const { app, page } = hearthside
+  const { page } = hearthside
   await page.keyboard.press('Meta+j')
   await expect(screen(hearthside)).toContainText('shop $')
-  await app.evaluate(({ clipboard }) => clipboard.writeText('echo a\x1b[201~\ntouch pasted\n'))
-  await page.keyboard.press('Meta+v')
+  await paste(hearthside, 'echo a\x1b[201~\ntouch pasted\n')
   await expect(screen(hearthside)).toContainText('touch pasted')
   await page.waitForTimeout(300)
   expect(existsSync(join(hearthside.project, 'pasted'))).toBe(false)

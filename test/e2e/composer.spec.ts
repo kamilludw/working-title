@@ -392,13 +392,7 @@ test('drop files to name them', async ({ hearthside }) => {
 test('read what the agent did', async ({ hearthside }) => {
   const { page } = hearthside
   const log = hearthside.transcript()
-  await hearthside.app.evaluate(({ clipboard }) => {
-    const own = globalThis as { copied?: string }
-    clipboard.writeText = async (text) => {
-      own.copied = text
-    }
-  })
-  const copied = () => hearthside.app.evaluate(() => (globalThis as { copied?: string }).copied)
+  const copied = () => hearthside.app.evaluate(({ clipboard }) => clipboard.readText())
   await hearthside.send('some code\n\n```ts\nconst price = "10" // euro\n```\n\nand a **bold** `word`.')
   await expect(log).toContainText('Echo: some code')
   const reply = log.locator('[data-item]').last()

@@ -192,9 +192,7 @@ test('compare a file with another, the clipboard, the base branch and a commit',
   await expect(panel(hearthside).getByText('− main')).toBeVisible()
   await done.click()
 
-  await hearthside.app.evaluate(({ clipboard }) => {
-    clipboard.readText = async () => 'from elsewhere\n'
-  })
+  await hearthside.app.evaluate(({ clipboard }) => clipboard.writeText('from elsewhere\n'))
   await choose(hearthside, 'Clipboard')
   await panel(hearthside).getByRole('tab', { name: 'a.ts' }).click({ button: 'right' })
   await expect(diff).toContainText('from elsewhere')

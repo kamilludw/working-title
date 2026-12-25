@@ -442,16 +442,10 @@ test('add a second account, use it in a chat, and remove it', async () => {
   const usage = page.getByRole('button', { name: 'Usage of Claude · Acme' })
   await expect(usage).toBeHidden()
 
-  await app.evaluate(({ clipboard }) => {
-    // The real one belongs to whoever is using this computer.
-    clipboard.writeText = async (text) => void Object.assign(clipboard, { copied: text })
-  })
   await open()
   await account('Acme').getByRole('button', { name: 'Sign in' }).click()
   await account('Acme').getByRole('button', { name: 'Copy link' }).click()
-  await expect
-    .poll(() => app.evaluate(({ clipboard }) => (clipboard as unknown as { copied?: string }).copied))
-    .toBe('https://example.com/sign-in')
+  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe('https://example.com/sign-in')
   await account('Acme').getByRole('button', { name: 'Cancel' }).click()
   await account('Acme').getByRole('button', { name: 'Sign in' }).click()
   await expect(account('Acme')).toContainText('Waiting for the browser')

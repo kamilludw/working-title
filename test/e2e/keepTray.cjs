@@ -1,5 +1,5 @@
 // Loaded before the app: nothing else gives a test the icon in the menu bar and the notifications.
-const { app, globalShortcut, Notification, Tray } = require('electron')
+const { app, clipboard, globalShortcut, Notification, Tray } = require('electron')
 
 const { on } = Tray.prototype
 Tray.prototype.on = function (...args) {
@@ -9,6 +9,13 @@ Tray.prototype.on = function (...args) {
 Tray.prototype.popUpContextMenu = (menu) => {
   globalThis.trayMenu = menu
 }
+
+// The real one belongs to whoever uses this computer.
+let copied = ''
+clipboard.writeText = async (text) => {
+  copied = text
+}
+clipboard.readText = async () => copied
 
 // Real ones would work in every app of whoever uses this computer.
 globalThis.shortcuts = {}

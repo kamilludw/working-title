@@ -329,16 +329,10 @@ test('export a chat to a file and to the clipboard', async ({ hearthside }) => {
   await page.keyboard.press('Meta+k')
   await page.keyboard.type('export this')
   await page.keyboard.press('Enter')
-  // Not the clipboard of whoever runs the tests.
-  await app.evaluate(({ clipboard }) => {
-    clipboard.writeText = async (text) => {
-      Object.assign(globalThis, { copied: text })
-    }
-  })
   await dialog.getByRole('switch', { name: 'Full output' }).check()
   await dialog.getByRole('button', { name: 'Copy' }).click()
   await expect(dialog).toBeHidden()
-  expect(await app.evaluate(() => (globalThis as unknown as { copied: string }).copied)).toContain('Echo: one')
+  expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain('Echo: one')
 })
 
 test('go back and forward, but indent in the editor', async ({ hearthside }) => {
