@@ -1,8 +1,10 @@
 import { useAtom, useAtomValue } from '@effect/atom-react'
+import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { commandOf } from '../shared/commands.ts'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
 import { workspaceAtom } from './backend.ts'
+import { useCall } from './call.ts'
 import { inPalette, shownProjects } from './chats.ts'
 import { appCommands, keysOf, titleOf } from './commands.ts'
 import { best } from './fuzzy.ts'
@@ -10,7 +12,7 @@ import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { saved } from './saved.ts'
-import { branchesOfChatsAtom } from './worktrees.ts'
+import { branchesOfChatsAtom, branchOf, nameOf, unusedWorktreesAtom } from './worktrees.ts'
 
 const RECENT = 5
 /** What was chosen last, newest first. */
@@ -23,6 +25,8 @@ export const CommandPalette = (props: {
 }) => {
   const workspace = useAtomValue(workspaceAtom)
   const branches = useAtomValue(branchesOfChatsAtom)
+  const unused = useAtomValue(unusedWorktreesAtom)
+  const call = useCall()
   const [recent, setRecent] = useAtom(recentAtom)
   const open = props.onOpen
   if (!AsyncResult.isSuccess(workspace)) return null
@@ -62,18 +66,35 @@ export const CommandPalette = (props: {
   }))
   const first = recent.flatMap((id) => all.find((choice) => choice.id === id) ?? [])
   const choices = [...first, ...all.filter((choice) => !first.includes(choice))]
+  /** Not among the recent ones, as they come and go. */
+  const places = unused.map(({ project, worktree }) => ({
+    id: worktree.path,
+    title: branchOf(worktree),
+    detail: project.name,
+    icon: <Icon name="branch" />,
+    run: () =>
+      void call((client) =>
+        client('CreateThread', { projectId: project.id, path: worktree.path }).pipe(
+          Effect.tap(({ id }) => Effect.sync(() => open(id))),
+        ),
+      ),
+  }))
   return (
     <Palette
       label="Commands and chats"
       placeholder="Type a command or a chat"
-      choicesFor={(query) =>
-        best(
+      choicesFor={(query) => [
+        ...best(
           choices,
           query,
           ({ detail = '', id, title }) => wordsOf.get(id) ?? `${title} ${detail} ${branches.get(id) ?? ''}`,
           50,
-        )
-      }
+        ),
+        // Last: git may take a while, and nothing should move under the mark.
+        ...(query.trim() === ''
+          ? []
+          : best(places, query, ({ detail, id, title }) => `${title} ${detail} ${nameOf(id)}`, 50)),
+      ]}
       onClose={props.onClose}
     />
   )

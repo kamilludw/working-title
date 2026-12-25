@@ -237,6 +237,35 @@ test('find one of many worktrees, and go on when its folder is gone', async ({ h
   await expect(hearthside.transcript()).toContainText('User: hello')
 })
 
+test('start a chat from ⌘K in a worktree that has none', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('worktree', 'add', '-q', '-b', 'ORCH-7-till', '../till')
+  hearthside.git('worktree', 'add', '-q', '-b', 'ORCH-8-lamp', '../lamp')
+  await where(hearthside).click()
+  await menu(hearthside).getByRole('button', { name: 'ORCH-8-lamp' }).click()
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const options = page.getByRole('dialog', { name: 'Commands and chats' }).getByRole('option')
+  await page.keyboard.press('ControlOrMeta+K')
+  await expect(options.first()).toBeVisible()
+  await expect(options.filter({ hasText: 'ORCH-7' })).toHaveCount(0)
+  await page.keyboard.type('till orch')
+  await expect(options).toHaveText(['ORCH-7-tillshop'])
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.type('orch-8')
+  await expect(options).toHaveText(['helloshop'])
+  await page.keyboard.press('ControlOrMeta+A')
+  await page.keyboard.type('orch-7')
+  await expect(options).toHaveText(['ORCH-7-tillshop'])
+  await page.keyboard.press('Enter')
+  await expect(where(hearthside)).toHaveText('ORCH-7-till')
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
+  // Now it is that chat's.
+  await page.keyboard.press('ControlOrMeta+K')
+  await page.keyboard.type('orch-7')
+  await expect(options).toHaveText(['New chatshop'])
+})
+
 test('go on in a project whose folder was moved', async ({ hearthside }) => {
   const { app, page, project } = hearthside
   await hearthside.send('hello')
