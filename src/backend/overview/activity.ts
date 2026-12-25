@@ -46,7 +46,7 @@ const planned = (turn: ReadonlyArray<Item>) => {
 
 /** `items` may leave out what came before the last word of an idle thread. */
 export const activityOf = (
-  { id: threadId, state }: Pick<Thread, 'id' | 'state'>,
+  thread: Pick<Thread, 'handed' | 'id' | 'queue' | 'state'>,
   {
     approvals,
     items,
@@ -58,6 +58,7 @@ export const activityOf = (
     readonly wokenAt?: number | null
   },
 ): Activity => {
+  const { id: threadId, state } = thread
   const at = items.findLast((item) => item.at !== undefined)?.at ?? null
   const start = items.findLastIndex(({ content }) => content._tag === 'UserMessage' && !content.during)
   const turn = items.slice(start + 1).filter((item) => wokenAt === null || (item.at ?? 0) >= wokenAt)
@@ -69,7 +70,7 @@ export const activityOf = (
       ((last.content._tag === 'Notice' && last.content.obstacle?._tag !== 'CutOff') || last.content._tag === 'Check')
     return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals }
   }
-  const [asked] = askingIn(items)
+  const [asked] = askingIn(items, thread)
   if (asked) return { threadId, line: textOf(asked), failed: false, startedAt: null, at, approvals: [] }
   const step = turn.findLast((item) => textOf(item) !== '')
   const line = planned(turn) ?? (step ? textOf(step) : '')

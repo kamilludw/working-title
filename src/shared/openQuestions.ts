@@ -1,14 +1,30 @@
-import type { Answers, Item, Question } from './domain.ts'
+import type { Answers, Item, Message, Question, Thread } from './domain.ts'
 
-/** The messages of the agent with a question that the user hasn't answered. What the app sends by itself is no answer. */
-export const askingIn = (items: ReadonlyArray<Item>) =>
-  items
-    .slice(items.findLastIndex(({ content }) => content._tag === 'UserMessage' && content.by === undefined) + 1)
-    .filter(({ content }) => content._tag === 'AgentMessage' && content.asks)
+type Waiting = Pick<Thread, 'handed' | 'queue'>
+
+/**
+ * The messages of the agent with a question that the user hasn't answered: with a message in the chat, or with one that
+ * the agent has but didn't read yet. What the app sends by itself is no answer.
+ */
+export const askingIn = (items: ReadonlyArray<Item>, { handed, queue }: Waiting) => {
+  const asking = items.filter(({ content }) => content._tag === 'AgentMessage' && content.asks)
+  if (asking.length === 0) return asking
+  const ids = items.map(({ id }) => id)
+  const seenBy = ({ upTo }: Pick<Message, 'upTo'>, at: number) =>
+    upTo === undefined ? at : upTo === null ? -1 : ids.indexOf(upTo)
+  const seen = Math.max(
+    -1,
+    ...items.flatMap(({ content }, at) =>
+      content._tag === 'UserMessage' && content.by === undefined ? [seenBy(content, at)] : [],
+    ),
+    ...queue.flatMap((message) => (handed.includes(message.id) ? [seenBy(message, items.length)] : [])),
+  )
+  return asking.filter(({ id }) => ids.indexOf(id) > seen)
+}
 
 /** What they ask, with ids that differ between messages. */
-export const openQuestions = (items: ReadonlyArray<Item>): ReadonlyArray<Question> =>
-  askingIn(items).flatMap(({ content, id }) =>
+export const questionsIn = (asking: ReadonlyArray<Item>): ReadonlyArray<Question> =>
+  asking.flatMap(({ content, id }) =>
     content._tag === 'AgentMessage' ? (content.asks ?? []).map((it) => ({ ...it, id: `${id}/${it.id}` })) : [],
   )
 

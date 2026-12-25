@@ -15,7 +15,7 @@ import type { FollowUp } from '../shared/followUp.ts'
 import { type Answer, type BusyChat, fullTitle, PAGE_GONE, type ToMain } from '../shared/host.ts'
 import { limitOf } from '../shared/limits.ts'
 import { limitText, progressOf } from '../shared/obstacleText.ts'
-import { openQuestions } from '../shared/openQuestions.ts'
+import { askingIn, questionsIn } from '../shared/openQuestions.ts'
 import { checkIn, isLastWord, type Transcript } from '../shared/transcript.ts'
 import { FollowUps } from './FollowUps.ts'
 import { Preferences } from './Preferences.ts'
@@ -169,7 +169,7 @@ export const notification = (
     return { ...about, body: question, approvalId: isAnswerable ? id : null }
   }
   if (askedAt(state) !== null) {
-    const asked = openQuestions(items).map(({ text }) => text)
+    const asked = questionsIn(askingIn(items, thread)).map(({ text }) => text)
     return { ...about, body: cut(asked.join('\n')), approvalId: null }
   }
   if (needsModel(thread)) return { ...about, body: progressOf(thread.provider, state), approvalId: null }

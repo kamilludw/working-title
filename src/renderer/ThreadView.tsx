@@ -12,7 +12,6 @@ import {
   askedBy,
   type Decision,
   type Item,
-  type ItemId,
   isActive,
   isRefusal,
   type Message,
@@ -24,7 +23,7 @@ import {
 } from '../shared/domain.ts'
 import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { progressOf } from '../shared/obstacleText.ts'
-import { answersAsText, askingIn, DECIDE_YOURSELF, openQuestions } from '../shared/openQuestions.ts'
+import { answersAsText, askingIn, DECIDE_YOURSELF, questionsIn } from '../shared/openQuestions.ts'
 import { itemsAfter, type Transcript as Said, toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
@@ -192,26 +191,24 @@ export const ApprovalView = (props: {
 /** The card of what the agent asks while it goes on. */
 const ASIDE = ApprovalId.make('aside')
 /** What the agent asks while it goes on, and its card. `send` is for the answer, as it gets that as a message. */
-export const useAside = (threadId: ThreadId, transcript: Said | null, send: (message: Message) => Promise<boolean>) => {
-  /** The last question whose answer is on its way. */
-  const [answered, setAnswered] = useState<ItemId | null>(null)
+export const useAside = (thread: Thread, transcript: Said | null, send: (message: Message) => Promise<boolean>) => {
   const asking = useMemo(() => {
     // A message would stop the agent then, and the request with it.
     if (!transcript || transcript.approvals.length > 0) return []
-    const open = askingIn(transcript.items)
-    return open.at(-1)?.id === answered ? [] : open
-  }, [transcript, answered])
-  const answer = async (answer: Answer) => {
-    const questions = openQuestions(asking)
+    return askingIn(transcript.items, thread)
+    // The rest of the chat changes often, and would make another list.
+  }, [transcript, thread.handed.join()])
+  const questions = questionsIn(asking)
+  const answer = (answer: Answer) => {
     const text = typeof answer === 'string' || isRefusal(answer) ? DECIDE_YOURSELF : answersAsText(questions, answer)
-    const done = await send({ text, images: [] })
-    if (done) setAnswered(asking.at(-1)?.id ?? null)
-    return done
+    return send({ text, images: [], upTo: asking.at(-1)?.id ?? null })
   }
   const card = asking.length > 0 && (
     <QuestionCard
-      threadId={threadId}
-      approval={{ _tag: 'Questions', id: ASIDE, questions: openQuestions(asking) }}
+      // Another one takes the place of what was answered.
+      key={asking[0]?.id}
+      threadId={thread.id}
+      approval={{ _tag: 'Questions', id: ASIDE, questions }}
       onAnswer={answer}
     />
   )
@@ -310,9 +307,12 @@ export const ThreadView = ({
     markSent()
     if (!(await saving.current)) return false
     controls.current?.follow()
-    return call((client) => client('SendTurn', { threadId, message, when: now ? 'now' : 'afterTurn' }))
+    const seen = transcript && { upTo: transcript.items.at(-1)?.id ?? null }
+    return call((client) =>
+      client('SendTurn', { threadId, message: { ...seen, ...message }, when: now ? 'now' : 'afterTurn' }),
+    )
   }
-  const { asking, card: aside } = useAside(threadId, transcript, (message) => send(message, true))
+  const { asking, card: aside } = useAside(thread, transcript, (message) => send(message, true))
   const sendAgain = async () => {
     if (!(await saving.current)) return false
     controls.current?.follow()

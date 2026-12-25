@@ -78,7 +78,7 @@ const Side = (props: {
     catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, thread.settings, provider).model?.name : null
   const items = transcript?.items ?? []
   const last = items.findLastIndex(({ content }) => content._tag === 'AgentMessage' || content._tag === 'Proposal')
-  const { asking, card: aside } = useAside(threadId, transcript, (message) =>
+  const { asking, card: aside } = useAside(thread, transcript, (message) =>
     call((client) => client('SendTurn', { threadId, message, when: 'now' })),
   )
   const said = asking.some((item) => item === items[last]) ? undefined : items[last]?.content

@@ -368,6 +368,10 @@ const MIGRATIONS = {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN unreadFrom TEXT`
   }),
+  '0038_seen_by_follow_ups': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE follow_ups ADD COLUMN upTo TEXT`
+  }),
 }
 
 /**

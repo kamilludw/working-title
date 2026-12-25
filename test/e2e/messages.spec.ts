@@ -192,6 +192,32 @@ test('keep a question open while other things come up', async ({ hearthside }) =
   await expect(hearthside.transcript()).toContainText('Echo: later')
 })
 
+test('an answer that the agent has yet to read answers only what you saw', async ({ hearthside }) => {
+  const { page } = hearthside
+  const card = page.getByRole('form', { name: 'Questions' })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await hearthside.newThread()
+  await hearthside.send('ask aside twice')
+  await button('Allow once').click()
+  await card.getByRole('textbox', { name: 'Which database?' }).fill('unread SQLite')
+  await button('Answer').click()
+  await expect(page.getByText('unread SQLite')).toBeVisible()
+  const isSecondOnly = async () => {
+    await expect(card.getByText('Which parts first?')).toBeVisible()
+    await expect(card.getByText('Which database?')).toHaveCount(0)
+  }
+  await isSecondOnly()
+  await hearthside.newThread()
+  await expect(card).toHaveCount(0)
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /^Claude.* ask aside twice/ })
+    .click()
+  await isSecondOnly()
+  await card.getByRole('checkbox', { name: 'API' }).check()
+  await expect(button('Answer')).toBeEnabled()
+})
+
 test('a step that you open at the end of a chat stays under the pointer', async ({ hearthside }) => {
   const { page } = hearthside
   const log = hearthside.transcript()

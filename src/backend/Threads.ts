@@ -111,6 +111,8 @@ const MOST_HANDED_OVER = 5
 /** So many images of tools are kept for each chat. Agents that look at pages make many. */
 const MOST_SEEN = 20
 const imagesSeen = ({ content }: Item) => (content._tag === 'Tool' && content.images) || []
+/** For a message of the user's that is written now, with the whole chat in front of them. */
+const seenAll = ({ items }: Transcript.Transcript) => ({ upTo: items.at(-1)?.id ?? null })
 const isEmpty = ({ images, text }: Message) => text.trim() === '' && images.length === 0
 const isFolder = (path: string) =>
   Effect.promise(() =>
@@ -451,6 +453,7 @@ export class Threads extends Context.Service<
       text: string,
       images?: ReadonlyArray<ImageId>,
       by?: Unattended,
+      upTo?: Message['upTo'],
     ) => Effect.Effect<void, Rejected>
     /** Sends what a failure kept from the agent, for the user, and returns it. */
     readonly sendAgain: (id: ThreadId) => Effect.Effect<Message, Rejected>
@@ -1004,7 +1007,8 @@ export class Threads extends Context.Service<
       })
 
       const asksOf = (thread: Live) => {
-        const asking = askingIn(thread.transcript.items).at(-1)
+        const { handed, row, transcript } = thread
+        const asking = askingIn(transcript.items, { queue: row.queue, handed: [...handed] }).at(-1)
         return asking && { asks: asking.at ?? 0 }
       }
       const refreshRunning = (thread: Live) => {
@@ -1015,6 +1019,15 @@ export class Threads extends Context.Service<
         const since = before._tag === 'AwaitingApproval' ? before.since : Date.now()
         return setState(id, { _tag: 'AwaitingApproval', since, approvalId: approval.id })
       }
+
+      /** After a change in which messages the agent has, as one of them may be the answer. */
+      const tellAsks = (thread: Live) =>
+        Effect.suspend(() => {
+          const state = stateOf(thread.row.id)
+          if (state._tag !== 'Running') return Effect.void
+          const { asks: _, ...rest } = state
+          return setState(thread.row.id, { ...rest, ...asksOf(thread) })
+        })
 
       /** Something came, so it no longer waits to try again. */
       const goesOn = (thread: Live) =>
@@ -1114,7 +1127,7 @@ export class Threads extends Context.Service<
           case 'Steered': {
             const message = thread.row.queue.find(({ id }) => id === event.id)
             if (!message) return
-            const { images, text } = message
+            const { images, text, upTo } = message
             thread.handed.delete(event.id)
             thread.steering = Math.max(0, thread.steering - 1)
             yield* setHalted(thread.row.id, false)
@@ -1124,6 +1137,7 @@ export class Threads extends Context.Service<
               text,
               ...(images.length > 0 && { images }),
               during: true,
+              ...(upTo !== undefined && { upTo }),
             } as const
             // Taken from the queue last, as in `beginQueued`.
             return yield* Effect.uninterruptible(
@@ -1494,7 +1508,7 @@ export class Threads extends Context.Service<
         by?: Unattended,
         isAttended = by === undefined,
       ) {
-        const { images, text } = message
+        const { images, text, upTo } = message
         thread.held = !isAttended && thread.row.queue.length > 0
         thread.stopRequested = thread.stopped = thread.begun = false
         thread.wokenAt = null
@@ -1513,6 +1527,7 @@ export class Threads extends Context.Service<
           text,
           ...(images.length > 0 && { images }),
           ...(by && by !== 'later' && { by }),
+          ...(upTo !== undefined && { upTo }),
         } as const
         // Until the agent has it. One that never gets it is told with the next.
         yield* putItem(thread, { id, status: 'running', content })
@@ -1555,12 +1570,15 @@ export class Threads extends Context.Service<
         const { id, text } = message
         thread.handed.add(id)
         yield* tellHanded(thread)
+        yield* tellAsks(thread)
         const files = message.images.map((image) => images.pathOf(thread.row.id, image))
         yield* session.steer(id, text, files).pipe(
           Effect.catch(() =>
             // Unless the turn has ended since.
             Effect.suspend(() =>
-              thread.handed.delete(id) ? Effect.andThen(tellHanded(thread), makeRoom(thread)) : Effect.void,
+              thread.handed.delete(id)
+                ? Effect.andThen(Effect.andThen(tellHanded(thread), tellAsks(thread)), makeRoom(thread))
+                : Effect.void,
             ),
           ),
         )
@@ -1665,8 +1683,9 @@ export class Threads extends Context.Service<
         text: string,
         images: ReadonlyArray<ImageId> = [],
         by?: Unattended,
+        upTo?: Message['upTo'],
       ) {
-        const message = { text, images }
+        const message = { text, images, ...(upTo !== undefined && { upTo }) }
         if (isEmpty(message)) return yield* nothingToSend
         const thread = yield* open(id)
         const hasFailed = stateOf(id)._tag === 'Failed'
@@ -1683,7 +1702,8 @@ export class Threads extends Context.Service<
       ) {
         const thread = yield* open(id)
         const making = preparing.has(id)
-        if (!isActive(stateOf(id)) && !making) return yield* sendTurn(id, message.text, message.images)
+        if (!isActive(stateOf(id)) && !making)
+          return yield* sendTurn(id, message.text, message.images, undefined, message.upTo)
         if (isEmpty(message)) return yield* nothingToSend
         thread.held = false
         const at = when === 'now' ? thread.steering : thread.row.queue.length
@@ -2305,7 +2325,13 @@ export class Threads extends Context.Service<
           if (obstacle?._tag !== 'Limit' || obstacle.resetsAt === null)
             return yield* new Rejected({ message: 'It is not known when this chat can go on.' })
           const at = continuesAt(obstacle.resetsAt)
-          const next = { id: QueuedId.make(randomUUID()), ...GO_ON, at, ...(by && { by }) }
+          const next = {
+            id: QueuedId.make(randomUUID()),
+            ...GO_ON,
+            ...seenAll(thread.transcript),
+            at,
+            ...(by && { by }),
+          }
           const queue = [next, ...thread.row.queue.filter(({ at }) => at === undefined)]
           yield* update(thread, { queue }, choose)
         }),
@@ -2371,7 +2397,8 @@ export class Threads extends Context.Service<
                 .respond(approvalId, inProject ? 'accept' : message === null ? answer : 'decline')
                 .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
           yield* onEvent(thread, { _tag: 'ApprovalResolved', id: approvalId })
-          if (message !== null) yield* queueMessage(id, { text: message, images: [] }, 'now')
+          if (message !== null)
+            yield* queueMessage(id, { text: message, images: [], ...seenAll(thread.transcript) }, 'now')
         }),
 
         signIn: (id) =>

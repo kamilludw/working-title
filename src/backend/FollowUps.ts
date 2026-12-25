@@ -12,14 +12,14 @@ import {
   SubscriptionRef,
 } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
+import { ItemId, isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp, SET_BY_AGENT } from '../shared/followUp.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { LATE, makeSteady, missedText } from './steady.ts'
 import { Threads } from './Threads.ts'
 
-/** `byAgent`: the text is an agent's, which the user agreed to. */
-const Row = Schema.Struct({ ...FollowUp.fields, byAgent: Schema.BooleanFromBit })
+/** `byAgent`: the text is an agent's, which the user agreed to. `upTo`: as in `Message`. */
+const Row = Schema.Struct({ ...FollowUp.fields, byAgent: Schema.BooleanFromBit, upTo: Schema.NullOr(ItemId) })
 const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
 
 /** A form has no seconds. */
@@ -79,7 +79,7 @@ export class FollowUps extends Context.Service<
         return worktree === null && isNew && hasFailed
       })
 
-      const send = Effect.fnUntraced(function* ({ byAgent, text, threadId }: typeof Row.Type) {
+      const send = Effect.fnUntraced(function* ({ byAgent, text, threadId, upTo }: typeof Row.Type) {
         if (yield* hasNoFolder(threadId)) return yield* new Rejected({ message: 'This chat has no worktree.' })
         const { permission } = yield* threads.findThread(threadId)
         if (permission === 'full') {
@@ -95,7 +95,7 @@ export class FollowUps extends Context.Service<
         }
         yield* byAgent
           ? threads.sendTurn(threadId, `${SET_BY_AGENT}${text}`, [], 'followUp')
-          : threads.sendTurn(threadId, text, [], 'later')
+          : threads.sendTurn(threadId, text, [], 'later', upTo)
       })
 
       const goNow = Effect.fnUntraced(function* (followUp: typeof Row.Type, isLate: boolean) {
@@ -151,12 +151,13 @@ export class FollowUps extends Context.Service<
             return yield* new Rejected({ message: 'That time has passed. Choose a later one.' })
           // Another moment doesn't make it the user's own words.
           const byAgent = asked !== undefined || (current?.byAgent === true && current.text === wanted.text)
-          const followUp = { ...wanted, at: kept ?? wanted.at, byAgent: Number(byAgent) }
           // Another try to make one may still succeed.
           if ((yield* hasNoFolder(wanted.threadId)) && !(yield* threads.isPreparing(wanted.threadId)))
             return yield* new Rejected({
               message: 'This chat has no worktree. Send a first message, or choose a worktree.',
             })
+          const upTo = (yield* threads.peek(wanted.threadId))?.items.at(-1)?.id ?? null
+          const followUp = { ...wanted, at: kept ?? wanted.at, byAgent: Number(byAgent), upTo }
           yield* sql`INSERT INTO follow_ups ${sql.insert(followUp)}
             ON CONFLICT (threadId) DO UPDATE SET ${sql.update(followUp, ['threadId'])}`.pipe(Effect.orDie)
           yield* reload

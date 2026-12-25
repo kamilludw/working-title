@@ -47,6 +47,7 @@ import {
 } from '../src/shared/domain.ts'
 import { SET_BY_AGENT } from '../src/shared/followUp.ts'
 import { GO_ON, stoppedBy, unsentIn } from '../src/shared/limits.ts'
+import { askingIn } from '../src/shared/openQuestions.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 import * as Transcript from '../src/shared/transcript.ts'
 import { soon } from './soon.ts'
@@ -4064,6 +4065,38 @@ describe('Messages', () => {
       yield* asksIs(threads, id, false)
       yield* emit({ _tag: 'ItemUpdated', item: question('Which parts?') })
       yield* asksIs(threads, id, true)
+    }),
+  )
+
+  it.live('takes a question for answered by a message that saw it, from when the agent has that', () =>
+    Effect.gen(function* () {
+      const { calls, emit, id, idOf, queueIs, read, threads } = yield* atWork
+      const open = Effect.gen(function* () {
+        const thread = Option.getOrThrow(Option.fromNullishOr(yield* threadOf(threads, id)))
+        return askingIn((yield* snapshot(threads, id)).items, thread).map(({ id }) => id)
+      })
+      const [first, second] = [question('Which database?'), question('Which parts?')]
+      yield* threads.queueMessage(id, { ...say('before'), upTo: null }, 'afterTurn')
+      yield* emit({ _tag: 'ItemUpdated', item: reply('completed', 'Looking.') })
+      yield* threads.queueMessage(id, { ...say('docs too'), upTo: ItemId.make('r') }, 'afterTurn')
+      yield* emit({ _tag: 'ItemUpdated', item: first })
+      yield* asksIs(threads, id, true)
+      yield* threads.queueMessage(id, { ...say('SQLite'), upTo: first.id }, 'now')
+      yield* asksIs(threads, id, false)
+      yield* emit({ _tag: 'ItemUpdated', item: second })
+      yield* asksIs(threads, id, true)
+      assert.deepStrictEqual(yield* open, [second.id])
+      yield* read('SQLite')
+      yield* queueIs('later', 'before', 'docs too')
+      assert.deepStrictEqual(yield* open, [second.id])
+      yield* threads.unqueueMessage(id, yield* idOf('later'))
+      yield* threads.unqueueMessage(id, yield* idOf('before'))
+
+      // Written before it was asked.
+      yield* emit(ended)
+      yield* turnIs(calls, 'docs too')
+      yield* asksIs(threads, id, true)
+      assert.deepStrictEqual(yield* open, [second.id])
     }),
   )
 

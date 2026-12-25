@@ -14,6 +14,7 @@ import { Threads } from '../src/backend/Threads.ts'
 import { AccountId, ItemId, type ThreadId, type ThreadState, type Workspace } from '../src/shared/domain.ts'
 import type { FollowUp } from '../src/shared/followUp.ts'
 import { GO_ON } from '../src/shared/limits.ts'
+import { askingIn } from '../src/shared/openQuestions.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 import { pretending } from './agents.ts'
 import { sleepingMac } from './sleeping.ts'
@@ -144,6 +145,30 @@ describe('FollowUps', () => {
         assert.deepStrictEqual(yield* sent(agents), itself)
         assert.deepStrictEqual(yield* sent(moved), itself)
         assert.deepStrictEqual(yield* sent(reworded), users)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('answer no question that came after they were written', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id } = yield* chat(dir)
+        const open = Effect.map(threads.peek(id), (now) => askingIn(now?.items ?? [], { queue: [], handed: [] }).length)
+        yield* followUps.save({ threadId: id, text: 'and now?', at: at('2026-12-23T08:10') })
+        yield* threads.sendTurn(id, 'ask aside one')
+        yield* until(id, 'Idle')
+        yield* pass('11 minutes')
+        assert.include(yield* said(id), 'and now?')
+        assert.strictEqual(yield* open, 1)
+
+        yield* until(id, 'Idle')
+        yield* followUps.save({ threadId: id, text: 'as I said', at: at('2026-12-23T08:20') })
+        yield* pass('11 minutes')
+        assert.include(yield* said(id), 'as I said')
+        assert.strictEqual(yield* open, 0)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )

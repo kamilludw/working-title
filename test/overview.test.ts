@@ -31,6 +31,7 @@ import { pretending } from './agents.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest } from './fakeGh.ts'
 
 const id = ThreadId.make('t')
+const chat = { id, queue: [], handed: [] }
 const running: ThreadState = { _tag: 'Running' }
 const idle: ThreadState = { _tag: 'Idle' }
 const waiting = (since: number): ThreadState => ({
@@ -51,7 +52,7 @@ describe('what a chat does right now', () => {
   const said = (text: string) => item({ _tag: 'AgentMessage', text })
   const ran = (command: string) => item({ _tag: 'Command', command, output: 'lots' }, 'running')
   const lineOf = (state: ThreadState, ...items: ReadonlyArray<Item>) =>
-    activityOf({ id, state }, { items, approvals: [] }).line
+    activityOf({ ...chat, state }, { items, approvals: [] }).line
 
   it('is the newest step of the turn', () => {
     assert.strictEqual(lineOf(running, asked(), said('First I look.'), ran('make\n  test')), 'make test')
@@ -80,7 +81,7 @@ describe('what a chat does right now', () => {
     const before = [asked(), plan, said('I wait for the build.')]
     const wokenAt = at + 1
     const told = (state: ThreadState, ...items: ReadonlyArray<Item>) =>
-      activityOf({ id, state }, { items: [...before, ...items], approvals: [], wokenAt })
+      activityOf({ ...chat, state }, { items: [...before, ...items], approvals: [], wokenAt })
     assert.deepInclude(told(running), { line: '', startedAt: wokenAt })
     assert.deepInclude(told(running, ran('make test')), { line: 'make test', startedAt: wokenAt })
     const during = item({ _tag: 'UserMessage', text: 'Hurry', during: true })
@@ -90,23 +91,23 @@ describe('what a chat does right now', () => {
     // One that the user began.
     const [first, ...rest] = [asked(), ran('ls')]
     assert.strictEqual(
-      activityOf({ id, state: running }, { items: [first, ...rest], approvals: [], wokenAt: null }).startedAt,
+      activityOf({ ...chat, state: running }, { items: [first, ...rest], approvals: [], wokenAt: null }).startedAt,
       first.at,
     )
   })
   it('is the last thing said when it is over, or why it failed', () => {
     const done = [asked(), said('Looking.\n\n**Done**, see `a.ts`.'), ran('ls')]
-    const activity = activityOf({ id, state: idle }, { items: done, approvals: [] })
+    const activity = activityOf({ ...chat, state: idle }, { items: done, approvals: [] })
     assert.deepInclude(activity, { line: 'Done, see a.ts.', failed: false, startedAt: null, at })
     const failure = item({ _tag: 'Notice', text: 'No network' }, 'failed')
-    assert.deepInclude(activityOf({ id, state: idle }, { items: [...done, failure], approvals: [] }), {
+    assert.deepInclude(activityOf({ ...chat, state: idle }, { items: [...done, failure], approvals: [] }), {
       line: 'No network',
       failed: true,
     })
     const notice = item({ _tag: 'Notice', text: 'Claude takes over' })
     assert.strictEqual(lineOf(idle, ...done, notice), 'Done, see a.ts.')
     const quit = item({ _tag: 'Notice', text: 'The app was quit', obstacle: { _tag: 'CutOff' } }, 'failed')
-    assert.deepInclude(activityOf({ id, state: idle }, { items: [...done, quit], approvals: [] }), {
+    assert.deepInclude(activityOf({ ...chat, state: idle }, { items: [...done, quit], approvals: [] }), {
       line: 'The app was quit',
       failed: false,
     })
@@ -114,7 +115,7 @@ describe('what a chat does right now', () => {
   it('is what the app had to tell, until the agent says something newer', () => {
     const news = item({ _tag: 'Notice', text: 'Pull request #12: it can be merged.', news: true })
     const told = [asked(), said('Pushed.'), news]
-    assert.deepInclude(activityOf({ id, state: idle }, { items: told, approvals: [] }), {
+    assert.deepInclude(activityOf({ ...chat, state: idle }, { items: told, approvals: [] }), {
       line: 'Pull request #12: it can be merged.',
       failed: false,
     })
@@ -130,14 +131,14 @@ describe('what a chat does right now', () => {
     const picture = item({ _tag: 'UserMessage', text: '' })
     assert.strictEqual(lineOf(asks, ...before, picture), '')
     const failure = item({ _tag: 'Notice', text: 'No network' }, 'failed')
-    const activity = activityOf({ id, state: asks }, { items: [...before, failure, asked()], approvals: [] })
+    const activity = activityOf({ ...chat, state: asks }, { items: [...before, failure, asked()], approvals: [] })
     assert.deepInclude(activity, { line: 'Do it', failed: false })
     assert.strictEqual(lineOf(idle, ...before, asked()), 'All 214 tests pass.')
   })
   it('is that the check failed, until something newer is said', () => {
     const check = (status: Item['status']) => item({ _tag: 'Check', command: 'pnpm test', output: 'no' }, status)
     const failed = [asked(), said('All good.'), check('failed')]
-    const activity = activityOf({ id, state: idle }, { items: failed, approvals: [] })
+    const activity = activityOf({ ...chat, state: idle }, { items: failed, approvals: [] })
     assert.deepInclude(activity, { line: 'Check failed: pnpm test', failed: true })
     assert.strictEqual(lineOf(idle, ...failed, said('It was the network.')), 'It was the network.')
     // The next turn said nothing.

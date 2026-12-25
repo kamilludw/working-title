@@ -248,8 +248,14 @@ export const ImageId = Schema.String.check(Schema.isPattern(/^[0-9a-f-]{36}\.(pn
 )
 export type ImageId = typeof ImageId.Type
 
+/**
+ * The last item that the user saw when they wrote a message, null when there was none: it answers no question that came
+ * after it. Messages from before this don't have it, and count as written when they were sent.
+ */
+const upTo = Schema.optionalKey(Schema.NullOr(ItemId))
+
 /** What the user says to the agent. */
-export const Message = Schema.Struct({ text: Schema.String, images: Schema.Array(ImageId) })
+export const Message = Schema.Struct({ text: Schema.String, images: Schema.Array(ImageId), upTo })
 export type Message = typeof Message.Type
 
 export const QueuedId = Schema.String.pipe(Schema.brand('QueuedId'))
@@ -396,10 +402,11 @@ export const ItemContent = Schema.Union([
     by: Schema.optionalKey(Errand),
     /** The agent got it while it worked on the message before, with which the files are kept. */
     during: Schema.optionalKey(Schema.Literal(true)),
+    upTo,
   }),
   Schema.TaggedStruct('AgentMessage', {
     text: Schema.String,
-    /** What it would like to know while it goes on. The text says it too. The next message is the answer. */
+    /** What it would like to know while it goes on. The text says it too. The next message of a user who saw it is the answer. */
     asks: Schema.optionalKey(Schema.Array(Question)),
   }),
   Schema.TaggedStruct('Reasoning', { text: Schema.String }),
