@@ -46,7 +46,16 @@ const BUSY: Partial<GitHubState> = {
         checkRun('deploy', 'SKIPPED'),
       ]),
       reviewThreads: {
-        nodes: [reviewThread(), reviewThread({ id: 'PRRT_2', path: 'src/checkout/payment.ts', line: 41 })],
+        nodes: [
+          reviewThread(),
+          reviewThread({
+            id: 'PRRT_2',
+            path: 'src/checkout/payment.ts',
+            line: 41,
+            startLine: 40,
+            startDiffSide: 'RIGHT',
+          }),
+        ],
       },
       comments: {
         totalCount: 3,
@@ -181,10 +190,12 @@ test('hand failing checks and review comments to the agent', async ({ gitHub, he
   )
   await message(hearthside).fill('')
   await panel.getByRole('button', { name: 'Address src/basket.ts:3' }).click()
-  await expect(message(hearthside)).toHaveValue(/`src\/basket\.ts:3`\n```text\n@ben: This loses the last item\.\n```/)
+  await expect(message(hearthside)).toHaveValue(
+    /`src\/basket\.ts:3`\n```text\n[\s\S]*\n\+return items\.slice\(0, -1\)\n\n@ben: This loses the last item\.\n```/,
+  )
   await message(hearthside).fill('')
   await panel.getByRole('button', { name: 'Address all' }).click()
-  await expect(message(hearthside)).toHaveValue(/these 2 review comments[\s\S]*payment\.ts:41/)
+  await expect(message(hearthside)).toHaveValue(/these 2 review comments[\s\S]*payment\.ts:40-41/)
   await expect(hearthside.transcript()).not.toContainText('review comments')
 
   const thread = panel.getByRole('listitem', { name: 'src/basket.ts:3' })
@@ -204,8 +215,8 @@ test('hand failing checks and review comments to the agent', async ({ gitHub, he
   await expect(thread).toBeHidden()
 
   // The other one leads to its file.
-  const other = panel.getByRole('listitem', { name: 'src/checkout/payment.ts:41' })
-  await other.getByRole('button', { name: 'payment.ts:41', exact: true }).click()
+  const other = panel.getByRole('listitem', { name: 'src/checkout/payment.ts:40-41' })
+  await other.getByRole('button', { name: 'payment.ts:40-41', exact: true }).click()
   await expect(
     page.getByRole('complementary', { name: 'Files' }).getByRole('tab', { name: 'payment.ts' }),
   ).toBeVisible()

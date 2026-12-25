@@ -304,7 +304,16 @@ describe('the pull request of a branch', () => {
           pullRequests: [
             rawPullRequest({
               commits: checksOf([checkRun('unit', 'FAILURE')], 'next'),
-              reviewThreads: { nodes: [reviewThread(), reviewThread({ id: 'PRRT_2', isResolved: true })] },
+              reviewThreads: {
+                nodes: [
+                  reviewThread(),
+                  reviewThread({ id: 'PRRT_2', isResolved: true }),
+                  // The start of now belongs to the line of now, never to the one of then.
+                  reviewThread({ id: 'lines', startLine: 2, originalStartLine: 1, startDiffSide: 'RIGHT' }),
+                  reviewThread({ id: 'old', line: null, originalStartLine: 1, startDiffSide: 'RIGHT' }),
+                  reviewThread({ id: 'both sides', startLine: 2, startDiffSide: 'LEFT' }),
+                ],
+              },
               reviewRequests: { nodes: [{ requestedReviewer: { name: 'Platform' } }, { requestedReviewer: null }] },
               latestOpinionatedReviews: {
                 nodes: [{ author: { __typename: 'User', login: 'ben' }, state: 'CHANGES_REQUESTED' }],
@@ -337,7 +346,16 @@ describe('the pull request of a branch', () => {
           ],
         )
         assert.deepStrictEqual(
-          it.threads.map(({ code, id, line, path }) => [id, path, line, code]),
+          it.threads.map(({ id, line, startLine }) => [id, startLine, line]),
+          [
+            ['PRRT_1', null, 3],
+            ['lines', 2, 3],
+            ['old', 1, 3],
+            ['both sides', null, 3],
+          ],
+        )
+        assert.deepStrictEqual(
+          it.threads.slice(0, 1).map(({ code, id, line, path }) => [id, path, line, code]),
           [['PRRT_1', 'src/basket.ts', 3, ' const items = []\n-return items\n+return items.slice(0, -1)']],
         )
         assert.deepStrictEqual(it.reviewers, [

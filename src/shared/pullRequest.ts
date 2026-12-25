@@ -45,8 +45,10 @@ const Verdict = Schema.Literals(['approved', 'changesRequested', 'commented'])
 export const ReviewThread = Schema.Struct({
   id: Schema.String,
   path: Schema.String,
-  /** Null when it is about the whole file. */
+  /** The last line. Null when it is about the whole file. */
   line: Schema.NullOr(Schema.Int),
+  /** Null when it is about one line, or starts on the other side of the diff. */
+  startLine: Schema.NullOr(Schema.Int),
   /** Whether it is about a line that the pull request removes. */
   removed: Schema.Boolean,
   /** Whether the code has changed since. */
@@ -58,6 +60,9 @@ export const ReviewThread = Schema.Struct({
   canResolve: Schema.Boolean,
 })
 export type ReviewThread = typeof ReviewThread.Type
+/** `12` or `10-12`. Null for a whole file. */
+export const linesOf = ({ line, startLine }: Pick<ReviewThread, 'line' | 'startLine'>) =>
+  line === null ? null : startLine === null ? `${line}` : `${startLine}-${line}`
 
 export const PullRequest = Schema.Struct({
   number: Schema.Int,

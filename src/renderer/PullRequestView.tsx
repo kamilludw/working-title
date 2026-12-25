@@ -7,6 +7,7 @@ import type { Place } from '../shared/domain.ts'
 import {
   type Check,
   type Comment,
+  linesOf,
   type MergeMethod,
   notInIt,
   type PullRequest,
@@ -193,8 +194,8 @@ const Thread = (props: {
   readonly act: (action: PullRequestAction) => Promise<boolean>
 }) => {
   const { thread } = props
-  const where =
-    thread.line === null ? thread.path : `${thread.path}:${thread.line}${thread.removed ? ' (removed)' : ''}`
+  const lines = linesOf(thread)
+  const where = lines === null ? thread.path : `${thread.path}:${lines}${thread.removed ? ' (removed)' : ''}`
   const slash = thread.path.lastIndexOf('/') + 1
   const name = where.slice(slash)
   const [reply, setReply] = useAtom(replyAtom(thread.id))

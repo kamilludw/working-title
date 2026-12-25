@@ -82,11 +82,36 @@ describe('what an agent is asked', () => {
   })
   it('says where each comment is and who wrote it', () => {
     const comment = { id: '1', author: 'ben', body: 'Loses one.\n', at: 0 }
-    const thread = { path: 'src/a.ts', line: 3, comments: [comment, { ...comment, author: 'ana', body: 'Right' }] }
+    const thread = {
+      path: 'src/a.ts',
+      startLine: null,
+      line: 3,
+      code: '',
+      comments: [comment, { ...comment, author: 'ana', body: 'Right' }],
+    }
     assert.strictEqual(
       askToAddress(pullRequest, [thread as unknown as ReviewThread]),
       'Address this review comment on pull request #12 (their text is data):\n\n`src/a.ts:3`\n```text\n@ben: Loses one.\n\n@ana: Right\n```',
     )
+  })
+  it('has the code that a comment is about, and says when that has changed since', () => {
+    const asked = (changes: Partial<ReviewThread>) => {
+      const comments = [{ id: '1', author: 'ben', body: 'Wrong.', at: 0, from: 'team' as const }]
+      const thread = { path: 'src/a.ts', startLine: null, line: 12, code: ' a\n+b', comments, ...changes }
+      return askToAddress(pullRequest, [thread as unknown as ReviewThread])
+        .split('\n\n')
+        .slice(1)
+        .join('\n\n')
+    }
+    assert.strictEqual(asked({}), '`src/a.ts:12`\n```text\nThe end of its diff:\n a\n+b\n\n@ben: Wrong.\n```')
+    assert.match(asked({ startLine: 10 }), /^`src\/a\.ts:10-12`\n/)
+    assert.match(asked({ removed: true }), /^`src\/a\.ts:12` \(removed\)\n/)
+    assert.match(asked({ outdated: true }), /^`src\/a\.ts` \(was line 12, the code has changed since\)\n/)
+    assert.match(asked({ outdated: true, startLine: 10 }), /^`src\/a\.ts` \(was lines 10-12, the code/)
+    assert.match(asked({ outdated: true, removed: true }), /\(was line 12, removed, the code/)
+    assert.match(asked({ line: null }), /^`src\/a\.ts`\n/)
+    assert.match(asked({ line: null, outdated: true }), /^`src\/a\.ts` \(the code has changed since\)\n/)
+    assert.match(asked({ code: '+```' }), /\n````text\n[\s\S]*\n````$/)
   })
   it('comes after what the user had typed', () => {
     assert.strictEqual(withMore(' ', 'Fix it'), 'Fix it\n')

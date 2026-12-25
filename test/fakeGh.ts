@@ -70,6 +70,9 @@ export const reviewThread = (changes: Record<string, unknown> = {}) => ({
   path: 'src/basket.ts',
   line: 3,
   originalLine: 3,
+  startLine: null,
+  originalStartLine: null,
+  startDiffSide: null,
   viewerCanReply: true,
   viewerCanResolve: true,
   comments: {
