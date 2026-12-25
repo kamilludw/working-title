@@ -357,6 +357,10 @@ const GoOn = (props: {
           )
         }
         onWait={() => void ask((client) => client('ContinueAfterLimit', { threadId }))}
+        onStay={() => {
+          const [next] = thread.queue
+          if (next) void ask((client) => client('UnqueueMessage', { threadId, id: next.id }))
+        }}
       />
     </div>
   )

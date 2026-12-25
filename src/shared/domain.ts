@@ -248,6 +248,8 @@ export const QueuedMessage = Schema.Struct({
   ...Message.fields,
   /** Goes by itself at this moment, as `Date.now()`, unless something else was sent by then. Always the first one. */
   at: Schema.optionalKey(Schema.Number),
+  /** The app added it, as the user has switched on that chats go on after a limit. */
+  by: Schema.optionalKey(Schema.Literal('limit')),
 })
 export type QueuedMessage = typeof QueuedMessage.Type
 
@@ -310,7 +312,7 @@ export const PlanStep = Schema.Struct({
 export type PlanStep = typeof PlanStep.Type
 
 /** What the app itself sends an agent a message about, when the user switched that on or agreed to it. */
-export const Errand = Schema.Literals(['check', 'pullRequest', 'followUp'])
+export const Errand = Schema.Literals(['check', 'pullRequest', 'followUp', 'limit'])
 export type Errand = typeof Errand.Type
 const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> = {
   check: {
@@ -324,6 +326,10 @@ const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> 
   followUp: {
     sent: 'Sent the agent its own follow-up',
     lost: 'The agent’s own follow-up did not reach it',
+  },
+  limit: {
+    sent: 'Went on by itself after the plan limit',
+    lost: 'Could not go on by itself after the plan limit',
   },
 }
 /** What became of it. Its message is `interrupted` when the user stopped it before the agent had it. */

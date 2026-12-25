@@ -12,6 +12,7 @@ import { FollowUps } from '../src/backend/FollowUps.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
 import { Memory } from '../src/backend/Memory.ts'
+import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { AccountId, ItemId, type ThreadId, type ThreadState, type Workspace } from '../src/shared/domain.ts'
@@ -27,6 +28,7 @@ const layerOn = (dir: string, threads = Threads.layer) =>
   Continuations.pipe(
     Layer.provideMerge(FollowUps.layer),
     Layer.provideMerge(threads),
+    Layer.provide(Preferences.layer),
     Layer.provide(Accounts.layer(join(dir, 'accounts'))),
     Layer.provide(fakeDriver.layer),
     Layer.provide(

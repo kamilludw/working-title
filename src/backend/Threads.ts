@@ -360,6 +360,8 @@ export class Threads extends Context.Service<
     readonly touched: Stream.Stream<ThreadId>
     /** Not for one that was archived meanwhile, unless it is leaving. */
     readonly finished: Stream.Stream<Finished>
+    /** Every thread that a plan's limit stops, unless the user had stopped it, or something before that. */
+    readonly limited: Stream.Stream<ThreadId>
     /** What the last quit or a crash cut off. */
     readonly unfinished: ReadonlyArray<Work>
     /** The threads that were working when the app crashed before this launch. */
@@ -407,8 +409,11 @@ export class Threads extends Context.Service<
     readonly sendQueued: (id: ThreadId) => Effect.Effect<void, Rejected>
     /** Ends something the agent has running in the background. */
     readonly stopTask: (id: ThreadId, task: string) => Effect.Effect<void, Rejected>
-    /** Queues a message for when the limit that stopped the thread is over. Only the first turn until then counts. */
-    readonly continueAfterLimit: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /**
+     * Queues a message for when the limit that stopped the thread is over. Only the first turn until then counts. `by`
+     * when it isn't the user who asks for it.
+     */
+    readonly continueAfterLimit: (id: ThreadId, by?: 'limit') => Effect.Effect<void, Rejected>
     readonly interrupt: (id: ThreadId) => Effect.Effect<void, Rejected>
     readonly respond: (id: ThreadId, approval: ApprovalId, answer: Answer) => Effect.Effect<void, Rejected>
     /** How many agents have a process now. */
@@ -438,6 +443,7 @@ export class Threads extends Context.Service<
       const live = new Map<ThreadId, Live>()
       const touched = yield* PubSub.unbounded<ThreadId>()
       const finished = yield* PubSub.unbounded<Finished>()
+      const limited = yield* PubSub.unbounded<ThreadId>()
       /** Those that were last archived by a deletion. */
       const undoable = new Set<ThreadId>()
       const refilled = yield* PubSub.unbounded<ThreadId>()
@@ -845,6 +851,7 @@ export class Threads extends Context.Service<
         // What it didn't read, it never gets.
         thread.handed.clear()
         yield* tellHanded(thread)
+        const wasHalted = halted.has(id)
         if (stopped || failure !== null) yield* setHalted(id, true)
         thread.endedAt = yield* Clock.currentTimeMillis
         const [next] = thread.row.queue
@@ -868,6 +875,7 @@ export class Threads extends Context.Service<
             state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', ...failure },
           })
         yield* tellFinished(thread, workingSince, isDone)
+        if (failure?.obstacle?._tag === 'Limit' && !stopped && !wasHalted) yield* PubSub.publish(limited, id)
       })
 
       const refreshRunning = (thread: Live) => {
@@ -1290,7 +1298,7 @@ export class Threads extends Context.Service<
       const beginQueued = (thread: Live, message: QueuedMessage): Effect.Effect<void> =>
         // Taken from the queue last, so that a quit in between never loses it.
         Effect.andThen(
-          beginTurn(thread, message),
+          beginTurn(thread, message, message.by, true),
           Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== message.id) })),
           // Nor sends it twice: both or neither.
         ).pipe(Effect.uninterruptible)
@@ -1781,7 +1789,11 @@ export class Threads extends Context.Service<
         configureThread: Effect.fn('Threads.configureThread')(function* (id, accountId, settings) {
           const thread = yield* open(id)
           const { id: account, provider } = yield* accounts.find(accountId)
+          const isOther = account !== thread.row.account
           yield* change(thread, { provider, account, settings })
+          // The user agreed to go on with the account that the chat had.
+          const queue = thread.row.queue.filter(({ by }) => by === undefined)
+          if (isOther && queue.length < thread.row.queue.length) yield* update(thread, { queue })
         }),
 
         setPlanning: Effect.fn('Threads.setPlanning')(function* (id, planning) {
@@ -1908,6 +1920,7 @@ export class Threads extends Context.Service<
         peek: (id) => Effect.sync(() => live.get(id)?.transcript ?? null),
         touched: Stream.fromPubSub(touched),
         finished: Stream.fromPubSub(finished),
+        limited: Stream.fromPubSub(limited),
         cutOff: crashed.map(({ id }) => id),
         unfinished: working.flatMap((it) => (typeof it === 'string' ? [] : [{ threadId: it[0], since: it[1] }])),
         isLeaving: (id) => Effect.sync(() => undoable.has(id)),
@@ -2027,13 +2040,14 @@ export class Threads extends Context.Service<
             yield* session.api.stopTask(task).pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
         }),
 
-        continueAfterLimit: Effect.fn('Threads.continueAfterLimit')(function* (id) {
+        continueAfterLimit: Effect.fn('Threads.continueAfterLimit')(function* (id, by) {
           const thread = yield* open(id)
           if (isActive(stateOf(id))) return yield* new Rejected({ message: 'This chat is still working.' })
           const obstacle = obstacleIn(thread.transcript.items)
           if (obstacle?._tag !== 'Limit' || obstacle.resetsAt === null)
             return yield* new Rejected({ message: 'It is not known when this chat can go on.' })
-          const next = { id: QueuedId.make(randomUUID()), ...GO_ON, at: continuesAt(obstacle.resetsAt) }
+          const at = continuesAt(obstacle.resetsAt)
+          const next = { id: QueuedId.make(randomUUID()), ...GO_ON, at, ...(by && { by }) }
           const queue = [next, ...thread.row.queue.filter(({ at }) => at === undefined)]
           yield* update(thread, { queue }, choose)
         }),

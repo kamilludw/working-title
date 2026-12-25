@@ -37,8 +37,14 @@ export const signedOutText = (provider: Provider) => `${PROVIDER_NAMES[provider]
 export const limitText = (
   { limit, resetsAt }: Pick<Extract<Obstacle, { _tag: 'Limit' }>, 'limit' | 'resetsAt'>,
   isOver: boolean,
+  /** Set when the chat goes on by itself then. */
+  goesOnAt?: number,
 ) =>
   [
     `Plan limit reached${limit ? ` (${limitName(limit)})` : ''}.`,
-    ...(resetsAt === null ? [] : [`${isOver ? 'It was reset at' : 'Resets'} ${momentOf(resetsAt)}.`]),
+    ...(goesOnAt !== undefined
+      ? [`Goes on by itself at ${momentOf(goesOnAt)}.`]
+      : resetsAt === null
+        ? []
+        : [`${isOver ? 'It was reset at' : 'Resets'} ${momentOf(resetsAt)}.`]),
   ].join(' ')

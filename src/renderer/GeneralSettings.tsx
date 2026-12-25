@@ -1,9 +1,13 @@
+import { useAtomValue } from '@effect/atom-react'
+import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useState } from 'react'
 import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
 import { About } from './About.tsx'
+import { type Call, preferencesAtom } from './backend.ts'
 import { Segments, Switch } from './Switch.tsx'
 
-export const GeneralSettings = () => {
+export const GeneralSettings = ({ call }: { readonly call: (request: Call) => Promise<boolean> }) => {
+  const preferences = useAtomValue(preferencesAtom)
   const [general, setGeneral] = useState<General | null>(null)
   useEffect(() => {
     const read = () => void window.bridge.general().then(setGeneral)
@@ -50,6 +54,21 @@ export const GeneralSettings = () => {
           On mains power, this Mac stays awake until the chats are done, and for a message that goes by itself within 12
           hours. While you look after a pull request, also for its checks, for up to two hours. The screen still turns
           off, and closing the lid still puts it to sleep.
+        </About>
+      </div>
+      <div>
+        <div className="w-fit">
+          <Switch
+            label="Go on after a plan limit"
+            checked={AsyncResult.isSuccess(preferences) && preferences.value.limits.goOn}
+            disabled={!AsyncResult.isSuccess(preferences)}
+            onChange={(goOn) => void call((client) => client('SetPreferences', { changes: { limits: { goOn } } }))}
+          />
+        </div>
+        <About>
+          When a plan is used up, its chats go on by themselves once it resets, if that is within 12 hours, with the
+          same account, model and permission, Full access too. This uses your plan while you are away. At most three
+          times until you write.
         </About>
       </div>
       <div>

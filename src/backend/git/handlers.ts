@@ -43,14 +43,13 @@ export const wantedBase =
 
 /**
  * The messages that ask for something new. Not one that is still on its way, as nothing is kept for it yet, nor what the
- * app sends so that the agent mends what came of the last one.
+ * app sends so that the agent mends what came of the last one, or goes on with it.
  */
 const asksAnew = ({ content, status }: Item) =>
   content._tag === 'UserMessage' &&
   !content.during &&
   status !== 'running' &&
-  content.by !== 'check' &&
-  content.by !== 'pullRequest'
+  (content.by === undefined || content.by === 'followUp')
 /** The messages that asked a chat's agent for something new, newest first, and again with every next one. */
 export const askedIn = (threads: Pick<Threads['Service'], 'watch'>, id: ThreadId) =>
   threads.watch(id).pipe(

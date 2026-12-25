@@ -25,7 +25,7 @@ const SwitchButton = (props: { readonly account: Account; readonly label: string
   )
 }
 
-/** Goes on in the same chat, now or once its limit is over. Nothing while it waits for that, or if nobody knows when. */
+/** Goes on in the same chat, now or once its limit is over. Nothing if nobody knows when that is. */
 export const GoOnButton = (props: {
   readonly obstacle: Obstacle
   readonly thread: Pick<Thread, 'queue' | 'title'>
@@ -33,8 +33,10 @@ export const GoOnButton = (props: {
   readonly inRow?: { readonly className: string; readonly tabIndex: number }
   readonly onGoOn: () => void
   readonly onWait: () => void
+  /** Takes that back. Not in the chat itself, where the queue has a bin for it. */
+  readonly onStay?: () => void
 }) => {
-  const { inRow, obstacle, onGoOn, onWait, thread } = props
+  const { inRow, obstacle, onGoOn, onStay, onWait, thread } = props
   const at = obstacle._tag === 'Limit' && obstacle.resetsAt !== null ? continuesAt(obstacle.resetsAt) : null
   const isOver = useIsOver(at)
   const button = (label: string, onClick: () => void) => (
@@ -52,7 +54,8 @@ export const GoOnButton = (props: {
   if (obstacle._tag === 'Busy' || obstacle._tag === 'Offline') return button('Try again', onGoOn)
   if (at === null) return null
   if (isOver) return button('Continue', onGoOn)
-  return isTimed(thread) ? null : button(`Continue at ${momentOf(at)}`, onWait)
+  if (isTimed(thread)) return onStay ? button('Don’t go on', onStay) : null
+  return button(`Continue at ${momentOf(at)}`, onWait)
 }
 
 const OwnSignInAgain = ({ id }: Pick<Account, 'id'>) => {
@@ -100,7 +103,11 @@ export const ObstacleCard = (props: {
   const signIn = isSignedOut ? accounts.find(({ id }) => id === thread.account)?.kind : null
   return (
     <section aria-label={isSignedOut ? 'Signed out' : 'Plan limit'} className="space-y-2">
-      <p className="text-muted">{isSignedOut ? signedOutText(thread.provider) : limitText(obstacle, isOver)}</p>
+      <p className="text-muted">
+        {isSignedOut
+          ? signedOutText(thread.provider)
+          : limitText(obstacle, isOver, isOver ? undefined : thread.queue[0]?.at)}
+      </p>
       {signIn === 'own' && <OwnSignInAgain id={thread.account} />}
       <div className="flex flex-wrap gap-2">
         {signIn === 'added' && (

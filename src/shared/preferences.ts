@@ -12,6 +12,9 @@ export type NotificationPreferences = typeof NotificationPreferences.Type
 /** How a branch gets what is new in its base: by a merge, except in the projects in `rebase`. */
 export const UpdatingPreferences = Schema.Struct({ rebase: Schema.Array(ProjectId) })
 
+/** `goOn`: chats that a plan's limit stops go on by themselves once it is over. */
+export const LimitPreferences = Schema.Struct({ goOn: Schema.Boolean })
+
 /** The keys that aren't the standard ones, by command. Null for none. */
 export const ShortcutPreferences = Schema.Struct({
   changed: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
@@ -21,12 +24,14 @@ export const ShortcutPreferences = Schema.Struct({
 export const Preferences = Schema.Struct({
   notifications: NotificationPreferences,
   updating: UpdatingPreferences,
+  limits: LimitPreferences,
   shortcuts: ShortcutPreferences,
 })
 export type Preferences = typeof Preferences.Type
 export const DEFAULT_PREFERENCES: Preferences = {
   notifications: { finished: true, needsYou: true, sound: false },
   updating: { rebase: [] },
+  limits: { goOn: false },
   shortcuts: { changed: {} },
 }
 

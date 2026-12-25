@@ -132,7 +132,7 @@ describe('the overview', () => {
   const chat = (name: string, state: ThreadState, over: Partial<Thread> = {}) =>
     ({
       id: ThreadId.make(name),
-      ...{ state, unread: null, archived: false },
+      ...{ state, unread: null, archived: false, queue: [] },
       ...{ account: AccountId.make('claude'), providerThreadOf: AccountId.make('claude') },
       ...over,
     }) as Thread
@@ -222,6 +222,11 @@ describe('the overview', () => {
     assert.deepStrictEqual(lineFor(limited), { line: limitText(limit, false), failed: false })
     assert.deepStrictEqual(lineFor(limited, 0, { line: 'No', failed: true }).failed, false)
     assert.deepStrictEqual(lineFor(limited, resetsAt + 60_000).line, limitText(limit, true))
+    const goesOn = chat('t', limited, { queue: [{ id: QueuedId.make('q'), text: 'x', images: [], at: resetsAt }] })
+    assert.strictEqual(
+      lineOf({ thread: goesOn, activity: undefined, since: null }, 0).line,
+      `Plan limit reached (5 hours). Goes on by itself at ${momentOf(resetsAt)}.`,
+    )
     assert.deepStrictEqual(lineFor(cutOff, 0, { line: 'The app was quit.' }), {
       line: 'The app was quit.',
       failed: false,

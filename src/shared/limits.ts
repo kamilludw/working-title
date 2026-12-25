@@ -61,7 +61,7 @@ export const unsentIn = (items: ReadonlyArray<Item>): (Message & { readonly by?:
   if (last?.status !== 'failed' || last.content._tag !== 'UserMessage') return null
   const { by, images = [], text } = last.content
   // What a check or a pull request had to say may no longer be so.
-  if (by !== undefined && by !== 'followUp') return null
+  if (by === 'check' || by === 'pullRequest') return null
   return { text, images, ...(by && { by }) }
 }
 
@@ -90,6 +90,32 @@ export const limitOf = (thread: Owner & Pick<Thread, 'state'>) => {
   if (obstacle?._tag !== 'Limit' || obstacle.resetsAt === null) return null
   const { resetsAt } = obstacle
   return { ...obstacle, resetsAt, key: `${thread.account} ${Math.round(resetsAt / 60_000)}` }
+}
+
+/** How often a thread goes on by itself before the user says something. */
+const TIMES = 3
+/** A limit that lasts longer is for the user to deal with, and what goes then would surprise them. */
+const LONGEST = 12 * 3_600_000
+
+/** Whether a thread that a limit has stopped may go on by itself. Not again after a time that led to nothing. */
+export const mayGoOnAlone = (
+  thread: Owner & Pick<Thread, 'archived' | 'queue' | 'state'>,
+  items: ReadonlyArray<Item>,
+  now: number,
+) => {
+  const limit = limitOf(thread)
+  if (!limit || thread.archived || isTimed(thread)) return false
+  if (limit.resetsAt <= now || limit.resetsAt - now > LONGEST) return false
+  const since = items.slice(
+    items.findLastIndex(({ content }) => content._tag === 'UserMessage' && content.by === undefined) + 1,
+  )
+  const times = since.flatMap(({ content }, at) =>
+    content._tag === 'UserMessage' && content.by === 'limit' ? [at] : [],
+  )
+  const last = times.at(-1)
+  if (last === undefined) return true
+  const didSomething = since.slice(last + 1).some(({ content }) => !['UserMessage', 'Notice'].includes(content._tag))
+  return didSomething && times.length < TIMES
 }
 
 /** How a thread starts with the app: idle, unless something still keeps it from going on. */

@@ -440,7 +440,7 @@ export const Settings = (props: {
         {/* The room for a scroll bar comes off the edges, as in a chat. */}
         <div className="mx-auto max-w-[calc(48rem-var(--bars))] px-[calc((2.5rem-var(--bars))/2)] py-4">
           {section === 'general' ? (
-            <GeneralSettings />
+            <GeneralSettings call={props.call} />
           ) : section === 'health' ? (
             <HealthPage />
           ) : section === 'local' ? (

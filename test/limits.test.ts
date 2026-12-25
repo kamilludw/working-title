@@ -15,6 +15,7 @@ import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Memory } from '../src/backend/Memory.ts'
+import { Preferences } from '../src/backend/Preferences.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import {
@@ -25,13 +26,24 @@ import {
   type ItemContent,
   ItemId,
   ProjectId,
+  QueuedId,
   type Retry,
+  type Thread,
   type ThreadId,
   type ThreadState,
   UNSET,
   type UsageLimit,
 } from '../src/shared/domain.ts'
-import { continuesAt, GO_ON, limitNear, limitReached, obstacleIn, takeOver, unsentIn } from '../src/shared/limits.ts'
+import {
+  continuesAt,
+  GO_ON,
+  limitNear,
+  limitReached,
+  mayGoOnAlone,
+  obstacleIn,
+  takeOver,
+  unsentIn,
+} from '../src/shared/limits.ts'
 import { dayOf, lastDays, totalOf, usedSince } from '../src/shared/usage.ts'
 import { asBefore } from './oldDatabase.ts'
 
@@ -333,6 +345,7 @@ describe('usage', () => {
 const layerOn = (dir: string, store = Store.layer(join(dir, 'data.db'))) =>
   Continuations.pipe(
     Layer.provideMerge(Threads.layer),
+    Layer.provideMerge(Preferences.layer),
     Layer.provide(Accounts.layer(join(dir, 'accounts'))),
     Layer.provide(fakeDriver.layer),
     Layer.provide(
@@ -666,6 +679,101 @@ describe('going on after a limit', () => {
         assert.match((yield* Effect.flip(threads.continueAfterLimit(id))).message, /not known/)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }),
+  )
+})
+
+describe('going on by itself after a limit', () => {
+  const now = 1_000_000_000
+  const account = AccountId.make('claude')
+  const chat = (resetsAt: number | null, over: Partial<Thread> = {}) =>
+    ({
+      ...{ account, providerThreadOf: account, archived: false, queue: [] },
+      state: { _tag: 'Failed', reason: 'x', obstacle: { _tag: 'Limit', limit: null, resetsAt } },
+      ...over,
+    }) as Thread
+  const said = (by?: Errand) => item({ _tag: 'UserMessage', text: 'a', ...(by && { by }) }, 'completed')
+  const did = item({ _tag: 'Command', command: 'ls', output: '' }, 'completed')
+  const failed = item({ _tag: 'Notice', text: 'x' }, 'failed')
+
+  it('is for a limit that is over within 12 hours, and not twice', () => {
+    const may = (thread: Thread) => mayGoOnAlone(thread, [said(), failed], now)
+    assert.isTrue(may(chat(now + HOUR)))
+    assert.isFalse(may(chat(now + 13 * HOUR)))
+    assert.isFalse(may(chat(null)))
+    assert.isFalse(may(chat(now - 1)), 'it would fail again at once')
+    assert.isFalse(may(chat(now + HOUR, { archived: true })))
+    assert.isFalse(may(chat(now + HOUR, { account: AccountId.make('codex') })))
+    const queue = [{ id: QueuedId.make('q'), text: 'x', images: [], at: now }]
+    assert.isFalse(may(chat(now + HOUR, { queue })))
+  })
+  it('ends when it led to nothing, and after three times, until the user writes', () => {
+    const may = (...items: ReadonlyArray<Item>) => mayGoOnAlone(chat(now + HOUR), items, now)
+    const round = [said('limit'), did, failed]
+    assert.isFalse(may(said(), did, failed, said('limit'), failed))
+    assert.isTrue(may(said(), ...round, ...round))
+    assert.isFalse(may(said(), ...round, said('pullRequest'), did, ...round, ...round))
+    assert.isTrue(may(said(), ...round, ...round, ...round, said(), did, failed))
+  })
+
+  const sent = Effect.fnUntraced(function* (id: ThreadId) {
+    const items = (yield* (yield* Threads).peek(id))?.items ?? []
+    return items.flatMap(({ content }) => (content._tag === 'UserMessage' ? [content.by ?? 'user'] : []))
+  })
+  const queued = Effect.fnUntraced(function* (id: ThreadId) {
+    // For whoever may add something.
+    yield* Effect.promise(() => new Promise((done) => setTimeout(done, 50)))
+    return ((yield* threadOf(id))?.queue ?? []).map(({ by, text }) => [by, text])
+  })
+  const own = ['limit', GO_ON.text]
+  // The clock first, or everything that repeats catches up from 1970.
+  const today = Layer.unwrap(
+    Effect.andThen(
+      TestClock.setTime(Date.now()),
+      Effect.map(temporary, (dir) => layerOn(dir)),
+    ),
+  )
+
+  it.effect('is only so once it is switched on, and then says so in the chat', () =>
+    Effect.gen(function* () {
+      const id = yield* start(yield* temporary, 'limit 3600')
+      yield* until(id, 'Failed')
+      assert.deepStrictEqual(yield* queued(id), [])
+      yield* (yield* Preferences).set({ limits: { goOn: true } })
+      yield* (yield* Threads).sendTurn(id, 'limit 3600')
+      yield* until(id, 'Failed')
+      assert.deepStrictEqual(yield* queued(id), [own])
+      yield* TestClock.adjust('62 minutes')
+      yield* until(id, 'Idle')
+      assert.deepStrictEqual(yield* sent(id), ['user', 'user', 'limit'])
+      assert.deepStrictEqual(yield* queued(id), [])
+    }).pipe(Effect.provide(today)),
+  )
+
+  it.effect('leaves alone what the user stopped, and ends with the switch or with another account', () =>
+    Effect.gen(function* () {
+      const [preferences, threads] = [yield* Preferences, yield* Threads]
+      yield* preferences.set({ limits: { goOn: true } })
+      const id = yield* start(yield* temporary, 'wait')
+      yield* until(id, 'Running')
+      yield* threads.interrupt(id)
+      yield* until(id, 'Idle')
+      yield* threads.sendTurn(id, 'limit 3600', [], 'later')
+      yield* until(id, 'Failed')
+      assert.deepStrictEqual(yield* queued(id), [])
+
+      const again = Effect.gen(function* () {
+        yield* threads.sendTurn(id, 'limit 3600')
+        yield* until(id, 'Failed')
+        assert.deepStrictEqual(yield* queued(id), [own])
+      })
+      yield* again
+      yield* preferences.set({ limits: { goOn: false } })
+      assert.deepStrictEqual(yield* queued(id), [])
+      yield* preferences.set({ limits: { goOn: true } })
+      yield* again
+      yield* threads.configureThread(id, AccountId.make('codex'), UNSET)
+      assert.deepStrictEqual(yield* queued(id), [])
+    }).pipe(Effect.provide(today)),
   )
 })
 

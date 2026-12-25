@@ -15,7 +15,7 @@ export interface Group {
 }
 
 /** What a chat's row says, and whether something went wrong. Why it got no further says more than its last step. */
-export const lineOf = ({ activity, thread: { provider, state } }: Chat, now: number) => {
+export const lineOf = ({ activity, thread: { provider, queue, state } }: Chat, now: number) => {
   const { failed = false, line = '' } = activity ?? {}
   if (isChecking(state)) return { line: 'Checking…', failed: false }
   if (state._tag === 'Running' && state.retry) return { line: progressOf(provider, state), failed }
@@ -26,7 +26,7 @@ export const lineOf = ({ activity, thread: { provider, state } }: Chat, now: num
   if (obstacle?._tag === 'SignedOut') return { line: signedOutText(provider), failed: false }
   if (obstacle?._tag !== 'Limit') return { line: failed ? line : reason, failed: true }
   const isOver = obstacle.resetsAt !== null && continuesAt(obstacle.resetsAt) <= now
-  return { line: limitText(obstacle, isOver), failed: false }
+  return { line: limitText(obstacle, isOver, isOver ? undefined : queue[0]?.at), failed: false }
 }
 
 const NAMES: ReadonlyArray<Group['name']> = ['Needs you', 'Stopped', 'Working', 'Unread', 'Earlier']

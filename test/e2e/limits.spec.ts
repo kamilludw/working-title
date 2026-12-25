@@ -47,6 +47,33 @@ test('continue by itself after a limit', async ({ hearthside }) => {
   await expect(queue(page)).toBeHidden()
 })
 
+test('go on by itself after a limit once that is switched on, and take it back with one click', async ({
+  hearthside,
+}) => {
+  const settings = hearthside.page.getByRole('navigation', { name: 'Settings' })
+  await hearthside.page.keyboard.press('Meta+,')
+  await settings.getByRole('button', { name: 'General' }).click()
+  const choice = hearthside.page.getByRole('switch', { name: 'Go on after a plan limit' })
+  await expect(choice).not.toBeChecked()
+  await choice.click()
+  await expect(choice).toBeChecked()
+  await settings.getByRole('button', { name: 'Back' }).click()
+  await hearthside.send('limit 3600')
+  await expect(card(hearthside.page)).toContainText(/Plan limit reached \(5 hours\)\. Goes on by itself at \d/)
+  await expect(queue(hearthside.page)).toContainText('Go on where you stopped.')
+
+  await hearthside.restart()
+  const { page } = hearthside
+  await expect(hearthside.sidebar()).toContainText('Goes on at')
+  await page.keyboard.press('Meta+Shift+d')
+  const stopped = page.getByRole('main').getByRole('region', { name: 'Stopped' })
+  await expect(stopped).toContainText('Goes on by itself at')
+  await stopped.getByRole('button', { name: 'Don’t go on: limit 3600' }).click()
+  await expect(stopped.getByRole('button', { name: /^Continue at/ })).toBeVisible()
+  await expect(stopped).toContainText('Resets')
+  await expect(hearthside.sidebar()).not.toContainText('Goes on at')
+})
+
 test('a used-up plan still looks like one after a restart', async ({ hearthside }) => {
   await hearthside.send('limit 3600')
   await expect(hearthside.sidebar()).toContainText('Plan limit reached')
