@@ -1,5 +1,6 @@
 import type { ComponentProps } from 'react'
 import type { SearchOptions } from '../shared/rpc/files.ts'
+import { once } from './once.ts'
 
 /** Every icon in the app, except the agents' logos in `ProviderIcon`. Lines on a 16 × 16 grid. */
 const PATHS = {
@@ -137,12 +138,20 @@ export const IconButton = ({
   label,
   filled = false,
   className = '',
+  onClick,
   ...button
 }: { readonly icon: IconName; readonly label: string; readonly filled?: boolean } & Omit<
   ComponentProps<'button'>,
   'children'
 >) => (
-  <button type="button" aria-label={label} className={`${buttonLook(icon)} ${className}`} {...button}>
+  <button
+    type="button"
+    aria-label={label}
+    className={`${buttonLook(icon)} ${className}`}
+    // In a list, the next one's bin takes its place.
+    onClick={icon === 'trash' ? once(onClick) : onClick}
+    {...button}
+  >
     <Icon name={icon} className={filled ? 'fill-current' : ''} />
   </button>
 )

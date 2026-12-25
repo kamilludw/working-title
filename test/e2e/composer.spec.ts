@@ -436,7 +436,9 @@ test('send images', async ({ hearthside }) => {
 
   await hearthside.restart()
   await expect(images()).toHaveCount(2)
-  await images().first().getByRole('button', { name: 'Remove image' }).click()
+  // The next one takes its place, bin and all.
+  await doubleClick(images().first().getByRole('button', { name: 'Remove image' }))
+  await hearthside.page.waitForTimeout(500)
   await expect.poll(widths).toEqual([2_000])
   await box(hearthside).press('Enter')
   await expect(images()).toHaveCount(0)

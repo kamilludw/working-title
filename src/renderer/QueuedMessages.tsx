@@ -56,7 +56,7 @@ export const QueuedMessages = (props: {
         ) : (
           <>
             <IconButton icon="pencil" label="Edit queued" onClick={once(() => props.onEdit(message))} />
-            <IconButton icon="trash" label="Delete queued" onClick={once(() => props.onDelete(message))} />
+            <IconButton icon="trash" label="Delete queued" onClick={() => props.onDelete(message)} />
           </>
         )}
       </li>

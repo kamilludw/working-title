@@ -18,7 +18,6 @@ import { canMarkUnread, needsFilter } from './chats.ts'
 import { keysOf } from './commands.ts'
 import { Icon, IconButton } from './Icon.tsx'
 import { useUndoDelete } from './Leaving.tsx'
-import { once } from './once.ts'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { SidebarFrame } from './SidebarFrame.tsx'
@@ -86,7 +85,7 @@ const ThreadDot = ({ selected, thread }: { readonly thread: Thread; readonly sel
 }
 
 const DeleteButton = (props: { readonly name: string; readonly onClick: (event: MouseEvent<HTMLElement>) => void }) => (
-  <IconButton icon="trash" label={`Delete ${props.name}`} onClick={once(props.onClick)} />
+  <IconButton icon="trash" label={`Delete ${props.name}`} onClick={props.onClick} />
 )
 
 const RenameButton = (props: { readonly name: string; readonly onClick: () => void }) => (

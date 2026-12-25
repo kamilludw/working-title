@@ -5,8 +5,8 @@ import type { MouseEvent } from 'react'
  * nobody has read yet. A key press isn't counted, and always works.
  */
 export const once =
-  (run?: (event: MouseEvent<HTMLElement>) => unknown) =>
-  (event: MouseEvent<HTMLElement>): void => {
+  <E extends HTMLElement>(run?: (event: MouseEvent<E>) => unknown) =>
+  (event: MouseEvent<E>): void => {
     if (event.detail < 2) run?.(event)
     // Or it would still send a form.
     else event.preventDefault()
