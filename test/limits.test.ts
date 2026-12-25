@@ -416,8 +416,11 @@ describe('going on after a limit', () => {
         Effect.gen(function* () {
           assert.deepStrictEqual(yield* obstacleOf(id), { _tag: 'CutOff' })
           assert.deepStrictEqual(yield* obstacleOf(first), { _tag: 'CutOff', unsent: true })
-          yield* (yield* Threads).look([id, first], true)
+          const threads = yield* Threads
+          yield* threads.look([id, first], true)
           assert.isNull((yield* threadOf(id))?.unread)
+          // Nor is picking another agent.
+          yield* threads.configureThread(id, AccountId.make('codex'), UNSET)
         }),
       )
       const fork = yield* during(

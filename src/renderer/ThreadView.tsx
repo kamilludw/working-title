@@ -18,7 +18,7 @@ import {
   type Thread,
   type ThreadId,
 } from '../shared/domain.ts'
-import { GO_ON, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
+import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { progressOf } from './amounts.ts'
@@ -251,8 +251,8 @@ export const ThreadView = ({
   }
   const items = transcript?.items ?? []
   const waiting = transcript?.approvals.flatMap((it) => (it._tag === 'Action' && it.item ? [it.item] : [])) ?? []
-  // After a switch it is no longer about this account.
-  const obstacle = !active && thread.providerThreadOf === thread.account ? obstacleIn(items) : null
+  const failure = active ? null : obstacleIn(items)
+  const obstacle = failure && isInTheWay(thread, failure) ? failure : null
   const unsent = active ? null : unsentIn(items)
   const isPlanAbove =
     active && steps?.status === 'running' && steps.content._tag === 'Plan' && steps.content.steps.length > 0

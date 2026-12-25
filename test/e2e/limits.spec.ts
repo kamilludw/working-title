@@ -149,6 +149,19 @@ test('go on from the overview, also with a chat that was only looked at', async 
   await expect(chat('wait two').getByRole('button', { name: 'Go on', exact: true })).toBeVisible()
 })
 
+test('go on with another agent after a quit', async ({ hearthside }) => {
+  await hearthside.send('ask')
+  await expect(hearthside.transcript()).toContainText('Which database?')
+  await hearthside.restart()
+  const { page } = hearthside
+  await page.getByRole('button', { name: /^Model:/ }).click()
+  await page.getByRole('menuitem', { name: 'Sol' }).click()
+  await page.getByRole('menuitemradio').first().click()
+  await expect(page.getByRole('button', { name: /^Model: GPT/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Go on', exact: true }).click()
+  await expect(hearthside.transcript()).toContainText(/Echo: .*Go on where you stopped\./s)
+})
+
 test('go on after a quit also when the project was moved meanwhile', async ({ hearthside }) => {
   await hearthside.send('ask')
   await expect(hearthside.transcript()).toContainText('Which database?')

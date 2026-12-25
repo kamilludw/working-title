@@ -152,6 +152,7 @@ describe('the overview', () => {
         chat('read first', idle, { unread: 8 }),
         chat('cut off', cutOff, { unread: 6 }),
         chat('cut off, seen', cutOff),
+        chat('cut off, moved', cutOff, { account: AccountId.make('codex') }),
         chat('at its limit', limited),
         chat('at its limit, moved', limited, { account: AccountId.make('codex') }),
         chat('cut off before its first turn', unsent, { providerThreadOf: null }),
@@ -163,6 +164,7 @@ describe('the overview', () => {
         activity('older', { at: 1 }),
         activity('old', { at: 2 }),
         activity('cut off, seen', { at: 5 }),
+        activity('cut off, moved', { at: 4.5 }),
         activity('at its limit', { at: 4 }),
         activity('at its limit, moved', { at: 3 }),
         activity('cut off before its first turn', { at: 3 }),
@@ -173,7 +175,10 @@ describe('the overview', () => {
       groups.map(({ chats, name }) => [name, chats.map(({ since, thread }) => `${thread.id} ${since}`)]),
       [
         ['Needs you', ['question 3', 'late question 9']],
-        ['Stopped', ['cut off 6', 'cut off, seen 5', 'at its limit 4', 'cut off before its first turn 3']],
+        [
+          'Stopped',
+          ['cut off 6', 'cut off, seen 5', 'cut off, moved 4.5', 'at its limit 4', 'cut off before its first turn 3'],
+        ],
         ['Working', ['working 5', 'young 7', 'making null']],
         ['Unread', ['read first 8', 'read later 4']],
         ['Earlier', ['at its limit, moved 3', 'old 2', 'older 1', 'new null']],

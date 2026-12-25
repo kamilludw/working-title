@@ -53,23 +53,27 @@ export const unsentIn = (items: ReadonlyArray<Item>): (Message & { readonly by?:
   return { text, images, ...(by && { by }) }
 }
 
-type Stopped = Pick<Thread, 'account' | 'providerThreadOf' | 'state'>
-/** What a thread can go on after. After a switch it is no longer about this account. */
-export const stoppedBy = ({ account, providerThreadOf, state }: Stopped): Obstacle | null => {
-  const obstacle = state._tag === 'Failed' ? state.obstacle : undefined
-  if (!obstacle) return null
-  const isUnsent = obstacle._tag === 'CutOff' && obstacle.unsent
-  return isUnsent || providerThreadOf === account ? obstacle : null
+type Owner = Pick<Thread, 'account' | 'providerThreadOf'>
+/** Whether an obstacle still keeps a thread from going on. A limit is no longer about this account after a switch. */
+export const isInTheWay = ({ account, providerThreadOf }: Owner, obstacle: Obstacle) =>
+  obstacle._tag === 'CutOff'
+    ? // A fork only has it in what it copied.
+      obstacle.unsent === true || providerThreadOf !== null
+    : providerThreadOf === account
+
+/** What a thread can go on after. */
+export const stoppedBy = (thread: Owner & Pick<Thread, 'state'>): Obstacle | null => {
+  const obstacle = thread.state._tag === 'Failed' ? thread.state.obstacle : undefined
+  return obstacle && isInTheWay(thread, obstacle) ? obstacle : null
 }
 
 /** How a thread starts with the app: idle, unless something still keeps it from going on. */
-export const stateAtStart = (thread: Omit<Stopped, 'state'>, items: ReadonlyArray<Item>): ThreadState => {
+export const stateAtStart = (thread: Owner, items: ReadonlyArray<Item>): ThreadState => {
   const failure = failureIn(items)
   if (!failure?.obstacle) return { _tag: 'Idle' }
   const isUnsent = failure.obstacle._tag === 'CutOff' && unsentIn(items) !== null
   const obstacle: Obstacle = isUnsent ? { _tag: 'CutOff', unsent: true } : failure.obstacle
-  const state = { _tag: 'Failed', reason: failure.text, obstacle } as const
-  return stoppedBy({ ...thread, state }) ? state : { _tag: 'Idle' }
+  return isInTheWay(thread, obstacle) ? { _tag: 'Failed', reason: failure.text, obstacle } : { _tag: 'Idle' }
 }
 
 export const GO_ON: Message = { text: 'Go on where you stopped.', images: [] }
