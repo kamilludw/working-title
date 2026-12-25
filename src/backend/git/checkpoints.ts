@@ -25,7 +25,14 @@ export const QUIET = [...NO_HOOKS, '-c', 'core.fsmonitor=false']
 const paths = (output: string) => output.split('\0').filter((path) => path !== '')
 
 /** The message of a checkpoint's commit: all worktrees of a repo see each other's. */
-const About = Schema.fromJsonString(Schema.Struct({ root: Schema.String, leftOut: Schema.Array(Schema.String) }))
+const About = Schema.fromJsonString(
+  Schema.Struct({
+    root: Schema.String,
+    leftOut: Schema.Array(Schema.String),
+    /** What git ignored, a whole folder with a slash at its end. Missing in older ones. */
+    ignored: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
+)
 const readAbout = Schema.decodeUnknownEffect(About)
 
 /** The top folder of the repo around `cwd`, or null without one or before its first commit. */
@@ -56,6 +63,18 @@ const allBut = (left: ReadonlyArray<string>) => ['--', ':/', ...left.map((path) 
 /** Only another repo is listed as a folder. */
 const isRepo = (path: string) => path.endsWith('/')
 
+/** Whether `path` is one of these, or in a folder of them. */
+const isAmong = (path: string, listed: ReadonlyArray<string>) =>
+  listed.some((other) => (other.endsWith('/') ? path.startsWith(other) : path === other))
+
+/** What git ignores: whole folders, or files by themselves. */
+const listIgnored = Effect.fnUntraced(function* (root: string, env: Record<string, string>) {
+  const args = ['ls-files', '-oiz', '--exclude-standard', '--directory']
+  const listed = paths(yield* git(args, { cwd: root, env }))
+  // A folder that only has ignored files, but isn't ignored itself, comes just before what is in it.
+  return listed.filter((path, index) => !(path.endsWith('/') && listed[index + 1]?.startsWith(path)))
+})
+
 /** Git would give up on all files for one that it can't read. */
 const isKeepable = async (path: string) => {
   const info = await look(path)
@@ -79,6 +98,7 @@ const commitAll = Effect.fnUntraced(function* (root: string) {
   const untracked = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }))
   const keepable = yield* Effect.promise(() => Promise.all(untracked.map((path) => isKeepable(join(root, path)))))
   const leftOut = untracked.filter((path, index) => isRepo(path) || !keepable[index])
+  const ignored = yield* listIgnored(root, env)
   yield* git([...QUIET, 'add', '-A', '--sparse', ...allBut(leftOut)], {
     cwd: root,
     env,
@@ -86,7 +106,7 @@ const commitAll = Effect.fnUntraced(function* (root: string) {
   })
   const tree = (yield* git(['write-tree'], { cwd: root, env })).trim()
   const head = (yield* git(['rev-parse', 'HEAD'], { cwd: root })).trim()
-  const input = JSON.stringify({ root, leftOut } satisfies typeof About.Type)
+  const input = JSON.stringify({ root, leftOut, ignored } satisfies typeof About.Type)
   const commit = (yield* git([...QUIET, 'commit-tree', tree, '-p', head, '-F', '-'], { cwd: root, env, input })).trim()
   return { commit, env, leftOut }
 })
@@ -116,8 +136,8 @@ export const findCheckpoint = Effect.fnUntraced(function* (cwd: string, thread: 
   const text = (yield* git(['log', '-1', '--no-show-signature', '--format=%B', commit], { cwd: root })).trimEnd()
   // Older ones only have the paths of what was left out. In a worktree they can be of the folder the chat came from.
   const about = yield* Effect.orElseSucceed(readAbout(text), () => null)
-  if (about === null) return (yield* isWorktree(root)) ? null : { root, commit, leftOut: paths(text) }
-  return about.root === root ? { root, commit, leftOut: about.leftOut } : null
+  if (about === null) return (yield* isWorktree(root)) ? null : { root, commit, leftOut: paths(text), ignored: [] }
+  return about.root === root ? { root, commit, leftOut: about.leftOut, ignored: about.ignored ?? [] } : null
 })
 /** What was kept before the newest of the `older` messages at which the files were others than at the first one. */
 export const findEarlier = Effect.fnUntraced(function* (
@@ -158,7 +178,7 @@ const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message
  * An index in which `git diff` finds what changed since a checkpoint. The user's doesn't do: a file that git didn't know
  * at the time would look new, and one that is new now would be missing.
  */
-export const indexSince = Effect.fnUntraced(function* ({ commit, leftOut, root }: Checkpoint) {
+export const indexSince = Effect.fnUntraced(function* ({ commit, leftOut, root }: Omit<Checkpoint, 'ignored'>) {
   const env = yield* ownIndex(root)
   yield* git([...QUIET, 'read-tree', '--reset', commit], { cwd: root, env })
   const inside = paths(yield* git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env })).filter(isRepo)
@@ -250,13 +270,12 @@ const isTaken = async (root: string, path: string, known: ReadonlySet<number>) =
 
 /**
  * What to do to get from the snapshot `now` to `commit`. Files that one of them left out stay as they are: nobody
- * could bring them back.
+ * could bring them back. So do those that git ignored then, or a change of .gitignore would delete them.
  */
-const planRestore = Effect.fnUntraced(function* ({ commit, leftOut, root }: Checkpoint, now: string) {
-  const wasLeftOut = (path: string) =>
-    leftOut.some((other) => (other.endsWith('/') ? path.startsWith(other) : path === other))
+const planRestore = Effect.fnUntraced(function* ({ commit, ignored, leftOut, root }: Checkpoint, now: string) {
+  const wasThere = [...leftOut, ...ignored]
   const changes = (yield* changesBetween(root, now, commit)).filter(
-    ({ kind, path }) => kind !== 'delete' || !wasLeftOut(path),
+    ({ kind, path }) => kind !== 'delete' || !isAmong(path, wasThere),
   )
   return yield* Effect.promise(async () => {
     const going = changes.filter(({ kind }) => kind === 'delete')

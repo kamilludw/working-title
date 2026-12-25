@@ -206,6 +206,38 @@ describe('checkpoints', () => {
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
+  it.effect('keep what git ignored at the time, whatever .gitignore says by now', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      write('.gitignore', '.env\n*.log\nnode_modules/\n')
+      git('commit', '-qam', 'Ignore')
+      write('.env', 'keys')
+      write('node_modules/a/index.js', 'a')
+      write('logs/old.log', 'old')
+      yield* saveCheckpoint(dir, thread, first)
+      write('.gitignore', 'dist/\n')
+      write('logs/new.txt', 'agent')
+      write('new.log', 'agent')
+
+      const preview = yield* previewRestore(dir, thread, first)
+      assert.deepStrictEqual(
+        preview.map(({ kind, path }) => `${kind} ${path}`),
+        ['update .gitignore', 'delete logs/new.txt', 'delete new.log'],
+      )
+      assert.deepStrictEqual(yield* restore(dir, thread, first, undo), preview)
+      const kept = () => [read('.env'), read('node_modules/a/index.js'), read('logs/old.log')]
+      assert.deepStrictEqual(kept(), ['keys', 'a', 'old'])
+      yield* restore(dir, thread, undo, second)
+      assert.deepStrictEqual([...kept(), read('logs/new.txt')], ['keys', 'a', 'old', 'agent'])
+
+      // One from before that was noted.
+      const ref = git('for-each-ref', '--format=%(refname)', 'refs/hearthside/t1').split('\n')[0] ?? ''
+      const about = JSON.stringify({ root: dir, leftOut: [] })
+      git('update-ref', ref, git('commit-tree', `${ref}^{tree}`, '-m', about).trim())
+      assert.isNotEmpty(yield* previewRestore(dir, thread, first))
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
   it.effect('put a folder back that a link to another one took the place of', () =>
     Effect.gen(function* () {
       const { dir, read } = yield* repo
