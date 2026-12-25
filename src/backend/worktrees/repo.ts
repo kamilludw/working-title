@@ -274,10 +274,14 @@ export const inspect = Effect.fnUntraced(function* (
   return { loss, ahead, behind, merged, unpushed, committedAt } satisfies WorktreeState
 })
 
-/** Asks nothing of GitHub. When git can't tell whether a branch is done, it counts as one to go on with. */
+/**
+ * Asks nothing of GitHub. When git can't tell whether a branch is done, it counts as one to go on with. Nobody can work
+ * on the `unfinished` ones, whose worktrees are still being made.
+ */
 export const findTickets = Effect.fnUntraced(function* (
   cwd: string,
   worktrees: ReadonlyArray<ListedWorktree>,
+  unfinished: ReadonlySet<string>,
   keys: ReadonlyArray<string>,
 ) {
   const open = yield* Effect.forEach(worktrees, (worktree) =>
@@ -304,7 +308,7 @@ export const findTickets = Effect.fnUntraced(function* (
   const found: Array<TicketPlace> = []
   for (const key of keys)
     for (const { branch, worktree } of [...open.filter(({ worktree }) => !worktree.gone), ...others]) {
-      if (branch === null || !hasTicket(branch, key) || (yield* isDone(worktree))) continue
+      if (branch === null || unfinished.has(branch) || !hasTicket(branch, key) || (yield* isDone(worktree))) continue
       found.push({ key, branch, path: worktree.gone ? null : worktree.path })
       break
     }

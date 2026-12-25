@@ -105,6 +105,9 @@ const setup = Effect.gen(function* () {
 const branchOf = (git: (cwd: string, ...args: ReadonlyArray<string>) => string, thread: Thread) =>
   thread.worktree && git(thread.worktree.path, 'branch', '--show-current')
 
+const eventually = (is: () => boolean) =>
+  Effect.sync(is).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }), patiently)
+
 describe('templates', () => {
   it.live('are for one project or for all, and go with their project', () =>
     Effect.gen(function* () {
@@ -218,8 +221,6 @@ describe('worktrees', () => {
     }).pipe(Effect.scoped),
   )
 
-  const eventually = (is: () => boolean) =>
-    Effect.sync(is).pipe(Effect.repeat({ until: (is) => is, schedule: Schedule.spaced('20 millis') }), patiently)
   const isAlive = (pid: number) => {
     try {
       return process.kill(pid, 0)
@@ -340,6 +341,23 @@ describe('chats for tickets', () => {
       const { message } = yield* Effect.flip(start.StartThread({ ...work, ...retry }))
       assert.include(message, 'is not there any more')
       assert.deepStrictEqual(yield* find('ORCH-42'), [{ key: 'ORCH-42', branch: 'ORCH-42-older', path: null }])
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('are not sent to a branch that is still being prepared for another one', () =>
+    Effect.gen(function* () {
+      const { answered, dir, shop, start, threads, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      const [begun, go] = [join(dir, 'begun'), join(dir, 'go')]
+      yield* worktrees.SetSetup({ projectId, command: `touch '${begun}'; while [ ! -e '${go}' ]; do sleep 0.1; done` })
+      const work = { projectId, accountId: CODEX, settings: UNSET, ...ASKING, title: 'Retry', text: 'go' }
+      const id = yield* start.StartThread({ ...work, branch: 'ORCH-42-retry' })
+      yield* eventually(() => existsSync(begun))
+      const find = worktrees.FindTickets({ projectId, keys: ['ORCH-42'] })
+      assert.deepStrictEqual(yield* find, [])
+      writeFileSync(go, '')
+      yield* answered(id)
+      assert.deepStrictEqual(yield* find, [{ key: 'ORCH-42', branch: 'ORCH-42-retry', path: `${shop}-orch42` }])
     }).pipe(Effect.scoped),
   )
 
