@@ -156,6 +156,14 @@ test('the button of a code block covers none of its code', async ({ hearthside }
   expect(button.y).toBeLessThan(code.y + 10)
 })
 
+test('Markdown with code in it is one block, and copied as a whole', async ({ hearthside }) => {
+  const text = '## Test\n\n```sh\npnpm test\n```\n\nAll of it.'
+  await say(hearthside, `Here:\n\n\`\`\`markdown\n${text}\n\`\`\`\n\nThe end.`, 'The end.')
+  await expect(reply(hearthside).locator('pre')).toHaveCount(1)
+  await reply(hearthside).getByRole('button', { name: 'Copy code' }).click()
+  await expect.poll(() => hearthside.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(text)
+})
+
 test('a long message of yours is folded, and its code keeps its form', async ({ hearthside }) => {
   const { page } = hearthside
   const log = hearthside.transcript()

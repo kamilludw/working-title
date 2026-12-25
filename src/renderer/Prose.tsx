@@ -12,6 +12,7 @@ import { limitMarkdown } from './limitMarkdown.ts'
 import { linkTickets } from './linkTickets.ts'
 import { ticketAddressesAtom } from './TicketLink.tsx'
 import { placeAtom } from './ui.ts'
+import { widenFences } from './widenFences.ts'
 
 // The others go through all that is left.
 const plugins = [remarkGfm, limitMarkdown]
@@ -84,7 +85,7 @@ export const Prose = (props: {
     [props.keepsLines, props.plugins, address],
   )
   // Other plugins may need the whole text, and that one doesn't grow.
-  const blocks = props.plugins ? [props.text] : blocksOf(props.text)
+  const blocks = props.plugins ? [props.text] : blocksOf(props.keepsLines ? widenFences(props.text) : props.text)
   return (
     <div className="prose">
       {blocks.map((block, at) => (
