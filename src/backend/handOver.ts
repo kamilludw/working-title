@@ -1,5 +1,34 @@
 import type { Item } from '../shared/domain.ts'
-import { CLEARED, restoredText } from '../shared/transcript.ts'
+import { CLEARED, itemsAfter, restoredText, wasCleared } from '../shared/transcript.ts'
+import type { ThreadRow } from './Store.ts'
+
+/** Not what came once the last message that it got was done with: other messages, and files that the user put back. */
+const lastKnown = (items: ReadonlyArray<Item>) => {
+  const got = items.findLastIndex(({ content, status }) => content._tag === 'UserMessage' && status === 'completed')
+  const next = items.findIndex(
+    ({ content }, at) => at > got && (content._tag === 'UserMessage' || content._tag === 'FilesRestored'),
+  )
+  return items[next - 1]?.id ?? null
+}
+
+/**
+ * What to change in a thread before a message for another account than the last one: that one's conversation is put away
+ * as a whole, and the account's own comes back if it has one. Null when there is nothing to change. What the user
+ * cleared since is not brought back. The last item is the message.
+ */
+export const takeUp = (row: ThreadRow, items: ReadonlyArray<Item>): Partial<ThreadRow> | null => {
+  const { account, context, providerThreadId, providerThreadOf, sharedSeen } = row
+  if (account === providerThreadOf && providerThreadId !== null) return null
+  const { [account]: own, ...others } = row.away
+  const upTo = row.upTo ?? lastKnown(items)
+  const away =
+    providerThreadId === null || providerThreadOf === null || upTo === null
+      ? others
+      : { ...others, [providerThreadOf]: { providerThreadId, sharedSeen, context, upTo } }
+  if (own && !wasCleared(itemsAfter(items, own.upTo))) return { ...own, providerThreadOf: account, away }
+  if (providerThreadId === null && !own) return null
+  return { providerThreadId: null, sharedSeen: null, context: null, upTo: null, away }
+}
 
 /**
  * What an agent has yet to hear before a message: what was sent since the last one it got, and what the user undid. A

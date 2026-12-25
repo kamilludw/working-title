@@ -1,5 +1,5 @@
 import type { ContextPart, Item, ItemContent } from '../shared/domain.ts'
-import { CLEARED, handOver, SUMMARISED, TAKES_OVER } from '../shared/transcript.ts'
+import { CLEARED, handOver, itemsAfter, joinedIn, SUMMARISED } from '../shared/transcript.ts'
 
 /** Roughly, for English and code. */
 const CHARACTERS_PER_TOKEN = 4
@@ -26,16 +26,6 @@ const partOf = (content: ItemContent): readonly [name: string, characters: numbe
 
 /** What probably fills the context of an agent that only tells how full it is, the largest first. */
 export const estimateParts = (items: ReadonlyArray<Item>, used: number): ReadonlyArray<ContextPart> => {
-  const lastNotice = (is: (text: string, at: number) => boolean) =>
-    items.findLastIndex(({ content }, at) => content._tag === 'Notice' && is(content.text, at))
-  const forgotten = lastNotice((text) => [CLEARED, SUMMARISED.claude, SUMMARISED.codex].includes(text))
-  // Without an answer it never got the message, and the agent from before may have gone on.
-  const isAnswered = (at: number) =>
-    items.slice(at).find(({ content }) => !['Notice', 'Check', 'FilesRestored'].includes(content._tag))?.content
-      ._tag !== 'UserMessage'
-  const joined = lastNotice((text, at) => text.endsWith(TAKES_OVER) && isAnswered(at))
-  // The message that it joined for is before the notice.
-  const start = joined > forgotten ? joined - 1 : forgotten + 1
   const counted = new Map<string, number>()
   let total = 0
   const count = (name: string, characters: number) => {
@@ -44,8 +34,28 @@ export const estimateParts = (items: ReadonlyArray<Item>, used: number): Readonl
     counted.set(name, (counted.get(name) ?? 0) + tokens)
     total += tokens
   }
-  for (const { content } of items.slice(start)) count(...(partOf(content) ?? ['', 0]))
-  if (joined > forgotten) count('Conversation before it took over', handOver(items.slice(0, joined))?.text.length ?? 0)
+  const countAll = (items: ReadonlyArray<Item>) => {
+    const forgotten = items.findLastIndex(
+      ({ content }) =>
+        content._tag === 'Notice' && [CLEARED, SUMMARISED.claude, SUMMARISED.codex].includes(content.text),
+    )
+    // Without an answer it never got the message, and the agent from before may have gone on.
+    const isAnswered = (at: number) =>
+      items.slice(at).find(({ content }) => !['Notice', 'Check', 'FilesRestored'].includes(content._tag))?.content
+        ._tag !== 'UserMessage'
+    const joined = items.findLastIndex(({ content }, at) => joinedIn(content) !== null && isAnswered(at))
+    const hasJoined = joined > forgotten
+    // The message that it joined for is before the notice.
+    for (const { content } of items.slice(hasJoined ? joined - 1 : forgotten + 1))
+      count(...(partOf(content) ?? ['', 0]))
+    const notice = hasJoined && items[joined]
+    if (!notice) return
+    const since = joinedIn(notice.content)?.since ?? null
+    const told = itemsAfter(items.slice(0, joined), since)
+    count('Conversation before it took over', handOver(told, [], since !== null)?.text.length ?? 0)
+    if (since !== null) countAll(items.slice(0, joined - told.length))
+  }
+  countAll(items)
   const scale = Math.min(1, used / total)
   return [...counted, ['Instructions, tools and thinking', Math.max(0, used - total)] as const]
     .map(([name, tokens]) => ({ name, tokens: Math.round(tokens * scale), inside: [] }))

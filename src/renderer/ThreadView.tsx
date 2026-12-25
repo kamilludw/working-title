@@ -25,7 +25,7 @@ import {
 import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { progressOf } from '../shared/obstacleText.ts'
 import { answersAsText, askingIn, DECIDE_YOURSELF, openQuestions } from '../shared/openQuestions.ts'
-import { type Transcript as Said, toHandOver } from '../shared/transcript.ts'
+import { itemsAfter, type Transcript as Said, toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
 import { type Call, transcriptAtom } from './backend.ts'
@@ -259,7 +259,7 @@ export const ThreadView = ({
     transcript &&
     thread.providerThreadOf !== null &&
     thread.providerThreadOf !== thread.account &&
-    toHandOver(transcript.items).length > 0
+    toHandOver(itemsAfter(transcript.items, thread.away[thread.account]?.upTo ?? null)).length > 0
       ? accounts.find(({ id }) => id === thread.account)
       : undefined
 
@@ -502,7 +502,9 @@ export const ThreadView = ({
       )}
       {newcomer && (
         <p className="mx-auto w-full max-w-3xl px-5 pb-2 text-xs text-warn">
-          Your next message also sends this chat’s earlier messages to {accountLabel(newcomer, accounts)}.
+          Your next message also sends{' '}
+          {thread.away[newcomer.id] ? 'what was done meanwhile' : 'this chat’s earlier messages'} to{' '}
+          {accountLabel(newcomer, accounts)}.
         </p>
       )}
       {obstacle?._tag !== 'Limit' && <NearLimit thread={thread} />}

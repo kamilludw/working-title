@@ -27,6 +27,7 @@ export const bringInHandlers = Effect.gen(function* () {
   const bringing = yield* Semaphore.make(1)
 
   const taken = sql<{ id: string }>`SELECT providerThreadId AS id FROM threads WHERE providerThreadId IS NOT NULL
+    UNION SELECT value ->> '$.providerThreadId' FROM threads, json_each(away)
     UNION SELECT conversation FROM brought_in`.pipe(
     Effect.map((rows) => new Set(rows.map(({ id }) => id))),
     Effect.orDie,

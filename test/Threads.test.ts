@@ -872,6 +872,8 @@ describe('Threads', () => {
         'context',
         'memorySeen',
         'sharedSeen',
+        'upTo',
+        'away',
         'worktree',
         'queue',
         'pinned',
@@ -1603,6 +1605,7 @@ describe('Threads', () => {
           yield* command('server', `early\n${Transcript.STARTED}`)
           yield* command('tests', 'ok')
         }
+        if (text === 'c') yield* command('watch', Transcript.STARTED)
         yield* emit({ _tag: 'TurnEnded', failure: null })
         yield* stateIs(threads, id, 'Idle')
       })
@@ -1611,11 +1614,15 @@ describe('Threads', () => {
       assert.deepStrictEqual(yield* statuses, ['server completed', 'tests completed'])
       yield* threads.configureThread(id, CLAUDE, UNSET)
       yield* say('c')
-      assert.deepStrictEqual(yield* statuses, ['server interrupted', 'tests completed'])
+      assert.deepStrictEqual(yield* statuses, ['server interrupted', 'tests completed', 'watch completed'])
       assert.include(
         calls.findLast((call) => call.startsWith('turn')),
         'Agent ran (interrupted): server',
       )
+      // The first one comes back, to a conversation that says nothing of this.
+      yield* threads.configureThread(id, CODEX, UNSET)
+      yield* say('d')
+      assert.deepStrictEqual(yield* statuses, ['server interrupted', 'tests completed', 'watch interrupted'])
     }),
   )
 
@@ -2386,7 +2393,8 @@ describe('Threads', () => {
       old.exec(
         'ALTER TABLE threads DROP COLUMN permission; ALTER TABLE threads DROP COLUMN planning; ALTER TABLE threads DROP COLUMN context',
       )
-      old.exec('ALTER TABLE threads DROP COLUMN memorySeen; ALTER TABLE threads DROP COLUMN sharedSeen')
+      for (const column of ['memorySeen', 'sharedSeen', 'upTo', 'away'])
+        old.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
       old.exec('DROP TABLE grants; DROP TABLE schedules')
       old.exec('ALTER TABLE threads DROP COLUMN worktree; ALTER TABLE threads DROP COLUMN queue')
       old.exec('ALTER TABLE projects DROP COLUMN setup')
@@ -2500,6 +2508,14 @@ describe('an agent that goes to a worktree by itself', () => {
         // Here the first message is right again.
         yield* threads.restoreFiles(id, moves)
         assert.deepStrictEqual([read(dir), read(tree)], ['first', 'in the worktree'])
+
+        // Another agent's conversation stays behind.
+        const away = Effect.map(threads.findThread(id), ({ away }) => Object.keys(away))
+        yield* threads.configureThread(id, CLAUDE, UNSET)
+        yield* turn('look', Effect.void)
+        assert.deepStrictEqual(yield* away, [CODEX])
+        yield* turn('go', emit({ _tag: 'Moved', path: tree }))
+        assert.deepStrictEqual(yield* away, [])
       }),
     60_000,
   )
@@ -2743,6 +2759,174 @@ describe('Accounts', () => {
       const notices = items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : []))
       assert.deepStrictEqual(notices.slice(1), ['It gets your first message and the latest ones, not all in between.'])
       assert.match(calls.findLast((call) => call.startsWith('turn')) ?? '', /User: the goal\n\n\[…\]\nx/)
+    }),
+  )
+
+  /** A chat that Codex began and Claude went on with. */
+  const passedOn = Effect.fnUntraced(function* () {
+    const all = yield* setup
+    const { calls, conversation, dir, launch, ready, ...rest } = all
+    yield* Deferred.succeed(ready, undefined)
+    const first = yield* launch
+    const app = { ...first }
+    const id = yield* newThread(first.threads, dir)
+    const say = (text: string) => chat(rest, app.threads, id, text)
+    const pick = (account: AccountId, name: string) => {
+      conversation.id = name
+      return app.threads.configureThread(id, account, UNSET)
+    }
+    yield* say('one')
+    yield* rest.emit({ _tag: 'ContextUsed', context: { used: 5, size: 10 } })
+    yield* first.threads.workspace.pipe(
+      Stream.takeUntil((w) => w.threads.some((thread) => thread.id === id && thread.context !== null)),
+      Stream.runDrain,
+      soon,
+    )
+    yield* pick(CLAUDE, 'claude-1')
+    yield* say('two')
+    yield* pick(CODEX, 'provider-1')
+    return {
+      ...all,
+      app,
+      id,
+      say,
+      pick,
+      again: Effect.suspend(() => app.quit).pipe(
+        Effect.andThen(launch),
+        Effect.map((next) => void Object.assign(app, next)),
+      ),
+      starts: () => calls.filter((call) => call.includes('start')),
+      last: () => calls.findLast((call) => call.startsWith('turn')) ?? '',
+      notices: Effect.suspend(() => snapshot(app.threads, id)).pipe(
+        Effect.map(({ items }) => items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : []))),
+      ),
+      thread: Effect.suspend(() => threadOf(app.threads, id)),
+    }
+  })
+
+  it.live('takes an agent back to its own conversation, and tells it only what was done meanwhile', () =>
+    Effect.gen(function* () {
+      const { again, last, notices, pick, say, starts, thread } = yield* passedOn()
+      assert.deepStrictEqual(Object.keys((yield* thread)?.away ?? {}), [CODEX])
+      yield* say('three')
+      assert.deepStrictEqual(starts(), ['start null', 'claude start null', 'start provider-1'])
+      assert.match(
+        last(),
+        /^turn <earlier_conversation>\nWhile you were away, .*:\n\nUser: two\n\n\w+: re: two\n<.*three$/s,
+      )
+      assert.include((yield* notices).at(-1), 'Codex goes on. It gets what was done meanwhile')
+      assert.deepStrictEqual((yield* thread)?.context, { used: 5, size: 10 })
+      yield* say('four')
+      assert.strictEqual(last(), 'turn four')
+
+      yield* pick(CLAUDE, 'claude-1')
+      yield* again
+      yield* say('five')
+      assert.strictEqual(starts().at(-1), 'claude start claude-1')
+      assert.match(last(), /:\n\nUser: three\n\n\w+: re: three\n\nUser: four\n\n\w+: re: four\n<.*five$/s)
+    }),
+  )
+
+  it.live('tells an agent that comes back again what it missed when its message didn’t get through', () =>
+    Effect.gen(function* () {
+      const { app, crash, id, last, pick, say, starts } = yield* passedOn()
+      yield* app.threads.sendTurn(id, 'lost')
+      yield* stateIs(app.threads, id, 'Running')
+      yield* crash()
+      yield* stateIs(app.threads, id, 'Failed')
+      yield* say('three')
+      assert.strictEqual(starts().at(-1), 'start provider-1')
+      assert.match(last(), /User: two\n\n\w+: re: two\n\nUser: lost\n<.*three$/s)
+
+      // Nor does the other one miss it, though Codex never answered.
+      yield* pick(CLAUDE, 'claude-1')
+      yield* app.threads.sendTurn(id, 'lost too')
+      yield* stateIs(app.threads, id, 'Running')
+      yield* crash()
+      yield* stateIs(app.threads, id, 'Failed')
+      yield* pick(CODEX, 'provider-1')
+      yield* say('four')
+      assert.match(last(), /^turn <not_received>.*User: lost too\n<.*four$/s)
+      yield* pick(CLAUDE, 'claude-1')
+      yield* say('five')
+      assert.match(last(), /^turn <earlier.*:\n\nUser: lost\n\n.*User: three.*User: lost too.*User: four.*five$/s)
+    }),
+  )
+
+  it.live('checks what an agent that comes back knows of the shared files, not what the other one did', () =>
+    Effect.gen(function* () {
+      const { last, memory, pick, say } = yield* passedOn()
+      memory.changed = 1
+      yield* say('three')
+      assert.include(last(), 'news 1')
+      assert.deepInclude(memory.seen, { a: 0, 'project instructions': '0' })
+      yield* pick(CLAUDE, 'claude-1')
+      yield* say('four')
+      assert.include(last(), 'news 1')
+    }),
+  )
+
+  it.live('hands everything over once the old conversation is gone, or no longer fits', () =>
+    Effect.gen(function* () {
+      const whole = /^turn <earlier_conversation>.*User: one\n\n.*User: two\n/s
+      const lost = yield* passedOn()
+      lost.forgotten.is = true
+      yield* lost.say('three')
+      assert.deepStrictEqual(lost.starts().slice(-2), ['start provider-1', 'start null'])
+      assert.match(lost.last(), whole)
+      assert.include((yield* lost.notices).at(-1), 'takes over')
+      // Only that one was lost.
+      assert.deepStrictEqual(Object.keys((yield* lost.thread)?.away ?? {}), [CLAUDE])
+
+      const cleared = yield* passedOn()
+      yield* cleared.pick(CLAUDE, 'claude-1')
+      yield* cleared.app.threads.sendTurn(cleared.id, '/clear')
+      yield* stateIs(cleared.app.threads, cleared.id, 'Running')
+      yield* cleared.emit({ _tag: 'TurnStarted' })
+      yield* cleared.emit({ _tag: 'Notice', text: Transcript.CLEARED })
+      yield* cleared.emit({ _tag: 'TurnEnded', failure: null })
+      yield* stateIs(cleared.app.threads, cleared.id, 'Idle')
+      yield* cleared.pick(CODEX, 'provider-2')
+      yield* cleared.say('three')
+      assert.strictEqual(cleared.starts().at(-1), 'start null')
+      assert.strictEqual(cleared.last(), 'turn three')
+
+      const moved = yield* passedOn()
+      const folder = join(moved.dir, 'project')
+      mkdirSync(folder)
+      const project = yield* moved.app.threads.addProject(folder)
+      const { id } = yield* moved.app.threads.createThread(project.id)
+      yield* moved.app.threads.configureThread(id, CODEX, UNSET)
+      yield* chat(moved, moved.app.threads, id, 'one')
+      yield* moved.app.threads.configureThread(id, CLAUDE, UNSET)
+      yield* chat(moved, moved.app.threads, id, 'two')
+      yield* moved.app.threads.configureThread(id, CODEX, UNSET)
+      renameSync(folder, join(moved.dir, 'elsewhere'))
+      yield* moved.app.threads.moveProject(project.id, join(moved.dir, 'elsewhere'))
+      assert.deepStrictEqual((yield* threadOf(moved.app.threads, id))?.away, {})
+      yield* chat(moved, moved.app.threads, id, 'three')
+      assert.strictEqual(moved.starts().at(-1), 'start null')
+      assert.match(moved.last(), whole)
+    }),
+  )
+
+  it.live('never takes an account back to a conversation from before another sign-in', () =>
+    Effect.gen(function* () {
+      const { again, app, id, last, pick, say, starts, thread } = yield* passedOn()
+      const { id: work } = yield* app.accounts.add('codex')
+      yield* pick(work, 'work-1')
+      yield* say('three')
+      yield* pick(CLAUDE, 'claude-1')
+      yield* say('four')
+      yield* app.threads.signIn(work).pipe(Stream.take(1), Stream.runDrain)
+      assert.deepStrictEqual(Object.keys((yield* thread)?.away ?? {}), [CODEX])
+      yield* again
+      assert.deepStrictEqual(Object.keys((yield* thread)?.away ?? {}), [CODEX])
+      yield* pick(work, 'work-2')
+      yield* say('five')
+      assert.strictEqual(starts().at(-1), `in ${work} start null`)
+      assert.match(last(), /User: one\n.*User: four\n/s)
+      assert.strictEqual((yield* threadOf(app.threads, id))?.providerThreadOf, work)
     }),
   )
 
@@ -4013,7 +4197,7 @@ describe('Messages', () => {
     Effect.gen(function* () {
       const { calls, dir, emit, launch, ready } = yield* setup
       yield* Deferred.succeed(ready, undefined)
-      const { images, threads } = yield* launch
+      const { accounts, images, threads } = yield* launch
       const id = yield* newThread(threads, dir)
       const add = images.add(id, Buffer.from('\x89PNG\r\n\x1a\nrest', 'latin1').toString('base64'))
       const all = yield* Effect.all(Array.from({ length: 7 }, () => add))
@@ -4053,7 +4237,7 @@ describe('Messages', () => {
 
       // The text that names the images is cut off, but for the first message.
       yield* say('long '.repeat(12_100), [])
-      yield* threads.configureThread(id, CLAUDE, UNSET)
+      yield* threads.configureThread(id, (yield* accounts.add('claude')).id, UNSET)
       const cut = yield* say('five', [own])
       assert.isTrue(cut.endsWith(`five ${paths([first, own])}`))
       assert.include((yield* notices).at(-1), 'It doesn’t get 5 of the images.')

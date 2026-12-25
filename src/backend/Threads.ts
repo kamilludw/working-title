@@ -79,7 +79,7 @@ import { foldersOf, isStillRule, missingRules } from './commandRules.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
 import { findRoot, forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
-import { missedBefore } from './handOver.ts'
+import { missedBefore, takeUp } from './handOver.ts'
 import { Images } from './Images.ts'
 import { legible } from './legible.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
@@ -135,7 +135,7 @@ const realOf = (path: string) => Effect.promise(() => realpath(path).catch(() =>
  * For a thread that works in another folder from now on: its conversation stays behind. Whose that was still counts, as
  * a plan limit or being cut off is about the account.
  */
-const ELSEWHERE = { providerThreadId: null, context: null }
+const ELSEWHERE = { providerThreadId: null, context: null, upTo: null, away: {} }
 /** For the window, while a check decides. */
 const UNSETTLED = { unread: null, state: { _tag: 'Idle', checking: true } } as const
 /** For the window, once an agent is gone. */
@@ -275,9 +275,17 @@ export interface Finished extends Work {
 }
 
 /** A thread's row without what only the backend needs. The window gets all threads at every change of one. */
-const forWindow = <Row extends Partial<ThreadRow>>({ sharedSeen: _, providerThreadId: __, ...row }: Row) => ({
+const forWindow = <Row extends Partial<ThreadRow>>({
+  sharedSeen: _,
+  providerThreadId: __,
+  upTo: ___,
+  ...row
+}: Row) => ({
   ...row,
   ...(row.context && { context: { used: row.context.used, size: row.context.size } }),
+  ...(row.away && {
+    away: Object.fromEntries(Object.entries(row.away).map(([account, { upTo }]) => [account, { upTo }])),
+  }),
 })
 
 export class Threads extends Context.Service<
@@ -839,9 +847,9 @@ export class Threads extends Context.Service<
           providerThreadId === undefined ||
           (account === providerThreadOf && providerThreadId === thread.row.providerThreadId)
         )
-          return Effect.void
+          return thread.row.upTo === null ? Effect.void : update(thread, { upTo: null })
         // What the old conversation used says nothing about this one.
-        return update(thread, { providerThreadId, providerThreadOf: account, context: null })
+        return update(thread, { providerThreadId, providerThreadOf: account, context: null, upTo: null })
       }
 
       /** Not every agent says which limit it was, but the account does. */
@@ -1041,7 +1049,7 @@ export class Threads extends Context.Service<
         (effect, _, { approval }) => Effect.orElseSucceed(effect, () => approval),
       )
 
-      /** After its agent, which goes on with the same conversation. Only to where git says that the project has a worktree. */
+      /** After its agent, which goes on with the same conversation, as no other can. Only to where git says that the project has a worktree. */
       const follow = Effect.fnUntraced(function* (thread: Live, to: string) {
         const { projectId, worktree: before } = thread.row
         const say = (text: string) => addItem(thread, { _tag: 'Notice', text })
@@ -1049,7 +1057,7 @@ export class Threads extends Context.Service<
         const project = yield* findProject(projectId)
         if (path === (yield* realOf(project.path))) {
           if (before === null) return
-          yield* update(thread, { worktree: null })
+          yield* update(thread, { worktree: null, away: {} })
           return yield* say('Back in the project folder.')
         }
         if (path === before?.path) return
@@ -1064,7 +1072,7 @@ export class Threads extends Context.Service<
           return yield* say(
             `The agent now works in ${path}, which is no worktree of this project. This chat’s files, changes and undo stay where they were.`,
           )
-        yield* update(thread, { worktree })
+        yield* update(thread, { worktree, away: {} })
         yield* say(`Now works in ${basename(path)}.`)
       })
 
@@ -1284,6 +1292,8 @@ export class Threads extends Context.Service<
 
       const startTurn = Effect.fnUntraced(
         function* (thread: Live, { images: added, text }: Message) {
+          const taken = takeUp(thread.row, thread.transcript.items)
+          if (taken) yield* update(thread, taken)
           const { row } = thread
           const isNew = !thread.session && (row.providerThreadId === null || row.providerThreadOf !== row.account)
           const cwd = yield* folderOf({ projectId: row.projectId, threadId: row.id })
@@ -1301,7 +1311,7 @@ export class Threads extends Context.Service<
               if (!error.isLost) return Effect.fail(error)
               // A new one, which is told what was said.
               return Effect.andThen(
-                update(thread, { providerThreadOf: formerly(row.account), providerThreadId: null }),
+                update(thread, { providerThreadOf: formerly(row.account), providerThreadId: null, upTo: null }),
                 connect(thread, isStrange),
               )
             }),
@@ -1315,12 +1325,13 @@ export class Threads extends Context.Service<
           // Stopped for another message, it still goes: the agent has to know what came before that one.
           const isCalledOff = () => thread.stopRequested && thread.steering === 0
           if (isCalledOff()) return yield* endTurn(thread, null)
-          const { providerThreadId, providerThreadOf, settings } = thread.row
+          const { providerThreadId, providerThreadOf, settings, upTo } = thread.row
           const account = yield* accounts.find(thread.row.account)
           const goesOn = providerThreadId !== null && account.id === providerThreadOf
+          const isBack = goesOn && upTo !== null
           // What Claude left running stopped with it, and it only says so in its own conversation. In a fork, the chat
           // that it was copied from may still run it.
-          if (!goesOn && providerThreadOf !== null)
+          if (isBack || (!goesOn && providerThreadOf !== null))
             for (const item of thread.transcript.items)
               if (
                 item.status === 'completed' &&
@@ -1328,19 +1339,20 @@ export class Threads extends Context.Service<
                 item.content.output.endsWith(Transcript.STARTED)
               )
                 yield* putItem(thread, { ...item, status: 'interrupted' })
-          const shown = goesOn
-            ? []
-            : Transcript.imagesToHandOver(thread.transcript.items).filter(({ image }) => !added.includes(image))
+          const unknown = isBack ? Transcript.itemsAfter(thread.transcript.items, upTo) : thread.transcript.items
+          const shown =
+            goesOn && !isBack ? [] : Transcript.imagesToHandOver(unknown).filter(({ image }) => !added.includes(image))
           // Many a local model can't take any, and would refuse the message.
           const usable = shown.flatMap(({ image, isTold }) =>
             isTold && account.provider !== 'local' && existsSync(images.pathOf(row.id, image)) ? [image] : [],
           )
           const attached = usable.slice(Math.max(0, usable.length + added.length - MOST_HANDED_OVER))
-          const history = goesOn ? null : Transcript.handOver(thread.transcript.items, [...attached, ...added])
+          const history = goesOn && !isBack ? null : Transcript.handOver(unknown, [...attached, ...added], isBack)
           if (history !== null) {
             yield* addItem(thread, {
               _tag: 'Notice',
-              text: `${accountLabel(account, yield* accounts.all)} ${Transcript.TAKES_OVER}`,
+              text: `${accountLabel(account, yield* accounts.all)} ${isBack ? Transcript.GOES_ON : Transcript.TAKES_OVER}`,
+              joined: { since: isBack ? upTo : null },
             })
             if (history.leftOut) yield* addItem(thread, { _tag: 'Notice', text: history.leftOut })
             const left = shown.length - attached.length
@@ -1370,7 +1382,7 @@ export class Threads extends Context.Service<
           // The agent died meanwhile, which has ended the turn.
           if (thread.session?.api !== session) return
           if (isCalledOff()) return yield* endTurn(thread, null)
-          const missed = history === null && message ? missedBefore(thread.transcript.items, message, !goesOn) : null
+          const missed = history === null && message ? missedBefore(unknown, message, !goesOn || isBack) : null
           const before = [history?.text ?? null, ...(missed?.texts ?? []), isNew ? null : news].filter(
             (text) => text !== null,
           )
@@ -1522,6 +1534,8 @@ export class Threads extends Context.Service<
             | 'worktree'
             | 'providerThreadId'
             | 'context'
+            | 'upTo'
+            | 'away'
           >
         >,
       ) =>
@@ -1579,12 +1593,19 @@ export class Threads extends Context.Service<
 
       const disown = Effect.fnUntraced(function* (id: AccountId) {
         yield* store.disown(id)
-        const gone = { providerThreadId: null, providerThreadOf: formerly(id) }
-        for (const thread of live.values())
-          if (thread.row.providerThreadOf === id) thread.row = { ...thread.row, ...gone }
+        const gone = { providerThreadId: null, providerThreadOf: formerly(id), upTo: null }
+        const without = <A>({ [id]: _, ...others }: Readonly<Record<AccountId, A>>) => others
+        for (const thread of live.values()) {
+          const { away, providerThreadOf } = thread.row
+          thread.row = { ...thread.row, ...(providerThreadOf === id && gone), away: without(away) }
+        }
         yield* SubscriptionRef.update(workspace, (w) => ({
           ...w,
-          threads: w.threads.map((t) => (t.providerThreadOf === id ? { ...t, providerThreadOf: formerly(id) } : t)),
+          threads: w.threads.map((t) => ({
+            ...t,
+            ...(t.providerThreadOf === id && { providerThreadOf: formerly(id) }),
+            away: without(t.away),
+          })),
         }))
       }, opening.withPermit)
 
@@ -1684,8 +1705,9 @@ export class Threads extends Context.Service<
             archived: false,
             unread: null,
             unreadFrom: null,
+            away: {},
           }
-          yield* store.saveThread({ ...row, providerThreadId: null, sharedSeen: null })
+          yield* store.saveThread({ ...row, providerThreadId: null, sharedSeen: null, upTo: null })
           if (aside) yield* store.setAside(row.id)
           const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
@@ -1752,6 +1774,8 @@ export class Threads extends Context.Service<
             providerThreadOf: null,
             context: null,
             sharedSeen: null,
+            upTo: null,
+            away: {},
             queue: [],
             planning: false,
             pinned: false,
@@ -1789,8 +1813,9 @@ export class Threads extends Context.Service<
             archived: false,
             unread: null,
             unreadFrom: null,
+            away: {},
           } as const
-          yield* store.saveThread({ ...row, providerThreadId, sharedSeen: null })
+          yield* store.saveThread({ ...row, providerThreadId, sharedSeen: null, upTo: null })
           yield* store.saveItems(row.id, items.map(interruptIfRunning))
           const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
@@ -1832,7 +1857,7 @@ export class Threads extends Context.Service<
             yield* SubscriptionRef.update(workspace, (w) => ({
               ...w,
               projects: w.projects.map((project) => (project.id === id ? { ...project, path } : project)),
-              threads: w.threads.map((thread) => (stays(thread) ? thread : { ...thread, context: null })),
+              threads: w.threads.map((thread) => (stays(thread) ? thread : { ...thread, context: null, away: {} })),
             }))
           },
           opening.withPermit,

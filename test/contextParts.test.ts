@@ -4,7 +4,7 @@ import { partsOf } from '../src/backend/claude/contextParts.ts'
 import { estimateParts } from '../src/renderer/contextParts.ts'
 import { modelLists } from '../src/renderer/modelLists.ts'
 import { type Account, AccountId, type Item, type ItemContent, ItemId } from '../src/shared/domain.ts'
-import { handOver, SUMMARISED, TAKES_OVER } from '../src/shared/transcript.ts'
+import { GOES_ON, handOver, SUMMARISED, TAKES_OVER } from '../src/shared/transcript.ts'
 
 const row = (id: string, tokens: number, kind = 'used') => ({ id, name: id, tokens, kind })
 
@@ -111,6 +111,29 @@ describe('what probably fills the context of Codex', () => {
       ['Instructions, tools and thinking', 4_940 - told],
       ['Conversation before it took over', told],
       ['Your messages', 50],
+      ['Its replies', 10],
+    ])
+  })
+
+  it('counts what an agent that came back knew, and what it was told of the time between', () => {
+    const chat = items(
+      { _tag: 'UserMessage', text: text(200) },
+      { _tag: 'Command', command: text(100), output: text(900) },
+      { _tag: 'UserMessage', text: text(50) },
+      { _tag: 'Notice', text: `Claude ${TAKES_OVER}`, joined: { since: null } },
+      { _tag: 'Command', command: text(10), output: text(5_000) },
+      { _tag: 'UserMessage', text: text(30) },
+      { _tag: 'Notice', text: `Codex ${GOES_ON}`, joined: { since: ItemId.make('1') } },
+      { _tag: 'AgentMessage', text: text(10) },
+    )
+    const told = Math.round((handOver(chat.slice(2, 6), [], true)?.text.length ?? 0) / 4)
+    expect(told).toBeLessThan(150)
+    const [rest, ...parts] = estimateParts(chat, 5_000).map(({ name, tokens }) => [name, tokens])
+    expect(rest?.[0]).toBe('Instructions, tools and thinking')
+    expect(parts).toEqual([
+      ['Commands and their output', 1_000],
+      ['Your messages', 230],
+      ['Conversation before it took over', told],
       ['Its replies', 10],
     ])
   })

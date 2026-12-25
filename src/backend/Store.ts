@@ -26,6 +26,17 @@ import { dayOf, usedSince } from '../shared/usage.ts'
 import { backUpBefore } from './backup.ts'
 import type { ProviderEvent } from './Driver.ts'
 
+/** What the agent was last told of the shared context, as in `Memory`. */
+const SharedSeen = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))
+/** A conversation of an agent that others went on after, with all that has to come back with it. */
+const Away = Schema.Struct({
+  providerThreadId: Schema.String,
+  sharedSeen: Schema.NullOr(SharedSeen),
+  context: Schema.NullOr(ContextFill),
+  /** The last item that the agent knows. */
+  upTo: ItemId,
+})
+
 const ThreadRow = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -45,10 +56,11 @@ const ThreadRow = Schema.Struct({
   /** The agent's own conversation, and the account that has it. */
   providerThreadId: Schema.NullOr(Schema.String),
   providerThreadOf: Schema.NullOr(AccountId),
-  /** What the agent was last told of the shared context, as in `Memory`. */
-  sharedSeen: Schema.NullOr(
-    Schema.fromJsonString(Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number]))),
-  ),
+  sharedSeen: Schema.NullOr(Schema.fromJsonString(SharedSeen)),
+  /** The last item that the agent knows, until it has heard what others did since. Null when it knows all. */
+  upTo: Schema.NullOr(ItemId),
+  /** The conversations of the other accounts that the thread had. */
+  away: Schema.fromJsonString(Schema.Record(AccountId, Away)),
 })
 export type ThreadRow = typeof ThreadRow.Type
 
@@ -341,6 +353,11 @@ const MIGRATIONS = {
     yield* sql`INSERT INTO settings (key, value) SELECT ${UNFILLED}, 'true' WHERE EXISTS (SELECT 1 FROM items)
       ON CONFLICT DO NOTHING`
   }),
+  '0033_away': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`ALTER TABLE threads ADD COLUMN upTo TEXT`
+    yield* sql`ALTER TABLE threads ADD COLUMN away TEXT NOT NULL DEFAULT '{}'`
+  }),
   '0036_unread_from': Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`ALTER TABLE threads ADD COLUMN unreadFrom TEXT`
@@ -558,8 +575,13 @@ export class Store extends Context.Service<
         renameAccount: (id, name) =>
           sql`UPDATE accounts SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         disown: (id) =>
-          sql`UPDATE threads SET providerThreadId = NULL, providerThreadOf = ${formerly(id)}
-            WHERE providerThreadOf = ${id}`.pipe(Effect.asVoid, Effect.orDie),
+          sql`UPDATE threads SET providerThreadId = NULL, providerThreadOf = ${formerly(id)}, upTo = NULL
+            WHERE providerThreadOf = ${id}`.pipe(
+            Effect.andThen(sql`UPDATE threads SET away = json_remove(away, ${`$."${id}"`})`),
+            sql.withTransaction,
+            Effect.asVoid,
+            Effect.orDie,
+          ),
         deleteAccount: (id) => sql`DELETE FROM accounts WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         grants: sql`SELECT name FROM grants`.pipe(
           Effect.flatMap(decodeGrants),
@@ -654,7 +676,7 @@ export class Store extends Context.Service<
           sql`UPDATE projects SET name = ${name} WHERE id = ${id}`.pipe(Effect.asVoid, Effect.orDie),
         moveProject: (id, path) =>
           sql`UPDATE projects SET path = ${path} WHERE id = ${id}`.pipe(
-            Effect.andThen(sql`UPDATE threads SET providerThreadId = NULL, context = NULL
+            Effect.andThen(sql`UPDATE threads SET providerThreadId = NULL, context = NULL, upTo = NULL, away = '{}'
               WHERE projectId = ${id} AND worktree IS NULL`),
             sql.withTransaction,
             Effect.asVoid,

@@ -1,4 +1,4 @@
-import type { Approval, ImageId, Item, ItemContent, ThreadEvent } from './domain.ts'
+import type { Approval, ImageId, Item, ItemContent, ItemId, ThreadEvent } from './domain.ts'
 
 export interface Transcript {
   readonly items: ReadonlyArray<Item>
@@ -100,6 +100,11 @@ export const isWaiting = (output: string) => output === WAITING || output === WA
 export const CLEARED = 'Claude no longer sees the messages above.'
 /** The end of the notice after which an agent only knows what `handOver` told it of what was before. */
 export const TAKES_OVER = 'takes over. It gets the messages above, but not what commands and tools returned.'
+/** The same for one that comes back to a conversation of its own. */
+export const GOES_ON = 'goes on. It gets what was done meanwhile, but not what commands and tools returned.'
+/** What a notice says of an agent that joins: `since` is the last item it knew. Null when it is no such notice. */
+export const joinedIn = (content: ItemContent) =>
+  content._tag !== 'Notice' ? null : (content.joined ?? (content.text.endsWith(TAKES_OVER) ? { since: null } : null))
 /** The end of a command's output for as long as Claude hasn't told how it ended in the background. */
 export const STARTED = 'Started in the background.'
 /** Most of a conversation that is handed over, in characters: about 15,000 tokens. */
@@ -109,8 +114,8 @@ const MAX_FIRST = 10_000
 /** The same for the newest of what says how it is to be done, when that is further back than the end that goes along. */
 const MAX_PINNED = { Proposal: 10_000, Plan: 2_000 }
 /** After the notice above when that was too much. */
-const leftOut = (hasPlan: boolean) =>
-  `It gets your first message${hasPlan ? ', the plan' : ''} and the latest ones, not all in between.`
+const leftOut = (hasPlan: boolean, isBack: boolean) =>
+  `It gets your first message${isBack ? ' since' : ''}${hasPlan ? ', the plan' : ''} and the latest ones, not all in between.`
 /** The lines that number the images. They get longer once it is known which ones go along. */
 const ROOM_FOR_IMAGE_LINES = 200
 /** The notices after which an agent only has a summary of what was before. */
@@ -118,6 +123,13 @@ export const SUMMARISED = {
   claude: 'Claude summarised the conversation so far to free up space.',
   codex: 'Codex summarised the conversation so far to free up space.',
 } as const
+
+export const wasCleared = (items: ReadonlyArray<Item>) =>
+  items.some(({ content }) => content._tag === 'Notice' && content.text === CLEARED)
+
+/** All of them when nobody knows that one. */
+export const itemsAfter = (items: ReadonlyArray<Item>, last: ItemId | null) =>
+  items.slice(items.findIndex(({ id }) => id === last) + 1)
 
 /** What an agent that joins a thread has to be told about. Empty when no agent has done anything yet. */
 export const toHandOver = (items: ReadonlyArray<Item>) => {
@@ -222,15 +234,19 @@ export const imagesToHandOver = (items: ReadonlyArray<Item>) => {
 
 /**
  * What an agent that joins a thread is told about it, or null when no agent has done anything yet. Agents can't open
- * each other's conversations. The last item is the message it is about to get.
+ * each other's conversations. The last item is the message it is about to get. `isBack`: it has a conversation of its
+ * own of what was before these.
  */
-export const handOver = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId> = []) => {
+export const handOver = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId> = [], isBack = false) => {
   const earlier = toHandOver(items.slice(0, -1))
   if (earlier.length === 0) return null
   const all = textOf(earlier, attached)
   const isWhole = all.length <= MAX_HANDED_OVER
   const { hasPlan, room, start } = startOf(earlier, attached)
   const kept = isWhole ? all : `${start}\n\n[…]\n${all.slice(-room).toWellFormed()}`
-  const text = `<earlier_conversation>\nAnother agent worked on this until now. For context:\n\n${kept}\n</earlier_conversation>`
-  return { text, leftOut: isWhole ? null : leftOut(hasPlan) }
+  const opening = isBack
+    ? 'While you were away, another agent went on with this chat:'
+    : 'Another agent worked on this until now. For context:'
+  const text = `<earlier_conversation>\n${opening}\n\n${kept}\n</earlier_conversation>`
+  return { text, leftOut: isWhole ? null : leftOut(hasPlan, isBack) }
 }

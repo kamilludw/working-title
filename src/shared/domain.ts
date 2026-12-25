@@ -271,6 +271,8 @@ export const Thread = Schema.Struct({
   account: AccountId,
   /** Whose conversation the agent has: not `account` until the first turn after a switch, null before the first one. */
   providerThreadOf: Schema.NullOr(AccountId),
+  /** The other accounts with a conversation of this thread to go back to, and the last item that each knows. */
+  away: Schema.Record(AccountId, Schema.Struct({ upTo: ItemId })),
   settings: Settings,
   permission: Permission,
   /** Whether the agent only makes a plan for now, and changes nothing. */
@@ -424,6 +426,8 @@ export const ItemContent = Schema.Union([
     news: Schema.optionalKey(Schema.Literal(true)),
     /** The pull request whose news waits until the user says that the agent goes on. */
     newsOf: Schema.optionalKey(Schema.Int),
+    /** An agent joins here. `since`: the last item of its own conversation, null when it has none. Older ones lack this. */
+    joined: Schema.optionalKey(Schema.Struct({ since: Schema.NullOr(ItemId) })),
   }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {

@@ -528,8 +528,9 @@ test('add a second account, use it in a chat, and remove it', async () => {
   await page.getByRole('menuitem', { name: 'Haiku' }).click()
   await page.getByRole('menuitemradio', { name: '5.5' }).click()
   await expect(model).toHaveText('Haiku 5.5')
+  await expect(page.getByText('also sends what was done meanwhile to Claude.')).toBeVisible()
   await page.getByLabel('Message').press('Enter')
-  await expect(transcript()).toContainText('Claude takes over.')
+  await expect(transcript()).toContainText('Claude goes on.')
 })
 
 test('reach a version in a straight line across other families', async () => {
