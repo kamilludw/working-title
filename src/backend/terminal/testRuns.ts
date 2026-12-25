@@ -63,7 +63,8 @@ export const nameFilter = (runner: Runner, names: ReadonlyArray<TestName>, isGro
 const CONTROLS = /\x1b\[[\d;?]*[A-Za-z]/g
 const PASSED = {
   python: /\b[1-9]\d* (?:passed|xfailed|xpassed)\b.* in \d/,
-  go: /^[ \t]*--- PASS/m,
+  /** Not always at the start of a line: what the test printed may come first. */
+  go: /--- PASS: \S+ \(/,
   /** Vitest and Jest, then Playwright. */
   script: /^[ \t]*(?:Tests:?[ \t].*\b[1-9]\d* (?:passed|expected fail)|[1-9]\d* (?:passed|flaky))\b/m,
 }
