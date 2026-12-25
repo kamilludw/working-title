@@ -125,7 +125,8 @@ describe('agent processes', () => {
         yield* launcher.kill
         assert.strictEqual(launcher.lastError(), 'last words')
         const pids = ['pid', 'child'].map((name) => Number(readFileSync(`${binary}.${name}`, 'utf8')))
-        assert.deepStrictEqual(pids.map(alive), [false, false])
+        // On a busy Mac a killed process takes a moment to go.
+        yield* Effect.sleep('20 millis').pipe(Effect.repeat({ until: () => !pids.some(alive) }), soon)
       }).pipe(Effect.scoped, Effect.provide(processes())),
     120_000,
   )

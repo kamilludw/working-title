@@ -238,6 +238,13 @@ const snapshot = (threads: Service, id: ThreadId) =>
     Stream.runCollect,
     Effect.map((events) => events.reduce(Transcript.apply, Transcript.empty)),
   )
+const snapshotIs = (threads: Service, id: ThreadId, is: (now: Transcript.Transcript) => boolean) =>
+  threads.watch(id).pipe(
+    Stream.scan(() => Transcript.empty, Transcript.apply),
+    Stream.takeUntil(is),
+    Stream.runDrain,
+    soon,
+  )
 const newThread = Effect.fnUntraced(function* (threads: Service, dir: string) {
   const project = yield* threads.addProject(dir)
   const { id } = yield* threads.createThread(project.id)
@@ -337,7 +344,7 @@ describe('Threads', () => {
     Effect.gen(function* () {
       const { calls, conversation, dir, launch, ready } = yield* setup
       yield* Deferred.succeed(ready, undefined)
-      conversation.closing = Duration.millis(300)
+      conversation.closing = Duration.seconds(1)
       const { quit, threads } = yield* launch
       for (let i = 0; i < 5; i++) {
         const id = yield* newThread(threads, dir)
@@ -346,7 +353,8 @@ describe('Threads', () => {
       }
       const [took] = yield* Effect.timed(quit)
       assert.strictEqual(calls.filter((call) => call === 'closed').length, 5)
-      assert.isBelow(Duration.toMillis(took), 900)
+      // One after the other would take five.
+      assert.isBelow(Duration.toMillis(took), 4_000)
     }),
   )
 
@@ -788,7 +796,7 @@ describe('Threads', () => {
       yield* stateIs(first.threads, id, 'Running')
       yield* emit({ _tag: 'ItemUpdated', item: reply('running', '') })
       yield* emit({ _tag: 'ItemDelta', itemId: ItemId.make('r'), text: 'half a sen' })
-      yield* Effect.sleep('20 millis')
+      yield* snapshotIs(first.threads, id, ({ items }) => JSON.stringify(items).includes('half a sen'))
       yield* first.quit
       assert.include(calls, 'closed')
 
@@ -824,8 +832,7 @@ describe('Threads', () => {
       const input = { url: 'https://a.example', prompt: 'x'.repeat(300) }
       const fetch = { ...action, title: 'Allow WebFetch?', detail: `${JSON.stringify(input, null, 2)}\n\nmore` }
       yield* emit({ _tag: 'ApprovalRequested', approval: { _tag: 'Action', id: ApprovalId.make('3'), ...fetch } })
-      yield* stateIs(first.threads, id, 'AwaitingApproval')
-      yield* Effect.sleep('20 millis')
+      yield* snapshotIs(first.threads, id, ({ approvals }) => approvals.length === 3)
       yield* first.quit
       const { threads } = yield* launch
       assert.deepStrictEqual((yield* snapshot(threads, id)).items.at(-1)?.content, {
@@ -887,7 +894,7 @@ describe('Threads', () => {
       yield* stateIs(threads, id, 'Running')
       yield* emit({ _tag: 'ItemUpdated', item: reply('running', '') })
       yield* emit({ _tag: 'ItemDelta', itemId: ItemId.make('r'), text: 'half a sen' })
-      yield* Effect.sleep('20 millis')
+      yield* snapshotIs(threads, id, ({ items }) => JSON.stringify(items).includes('half a sen'))
       conversation.closing = Duration.seconds(5)
       const quitting = yield* Effect.forkChild(quit, { startImmediately: true })
       const db = new DatabaseSync(join(dir, 'data.db'))

@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, assert, beforeEach, describe, it } from '@effect/vitest'
-import { Effect, Fiber, Layer, Stream } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { create, filesHandlers, move, readContent, saveText } from '../src/backend/files/files.ts'
@@ -25,6 +25,7 @@ import { Watcher } from '../src/backend/files/Watcher.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { type Place, ProjectId } from '../src/shared/domain.ts'
+import { soon } from './soon.ts'
 
 let home: string
 let root: string
@@ -301,26 +302,32 @@ describe('watching', () => {
       write('src/a.ts', 'one')
       const handlers = yield* filesHandlers
       const at = (path: string) => ({ place: { projectId: ProjectId.make('p'), threadId: null } satisfies Place, path })
-      const collect = <A, E>(stream: Stream.Stream<A, E>, count: number) =>
-        Effect.forkChild(Stream.runCollect(Stream.take(stream, count)))
+      const collect = Effect.fnUntraced(function* <A, E>(stream: Stream.Stream<A, E>) {
+        const seen: Array<A> = []
+        yield* Effect.forkChild(Stream.runForEach(stream, (it) => Effect.sync(() => seen.push(it))))
+        return seen
+      })
       // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
       const { WatchFile, WatchFolder } = handlers as any
-      const file = yield* collect(WatchFile(at('src/a.ts')) as Stream.Stream<{ _tag: string; text?: string }>, 3)
-      const folder = yield* collect(WatchFolder(at('src')) as Stream.Stream<ReadonlyArray<{ name: string }>>, 3)
-      yield* Effect.sleep(600)
+      const file = yield* collect(WatchFile(at('src/a.ts')) as Stream.Stream<{ _tag: string; text?: string }>)
+      const folder = yield* collect(WatchFolder(at('src')) as Stream.Stream<ReadonlyArray<{ name: string }>>)
+      const seen = (files: number, folders: number) =>
+        Effect.sleep(20).pipe(Effect.repeat({ until: () => file.length >= files && folder.length >= folders }), soon)
+      yield* seen(1, 1)
       write('src/a.ts', 'two')
       write('other/b.ts', '')
-      yield* Effect.sleep(600)
+      yield* seen(2, 1)
       rmSync(join(root, 'src'), { recursive: true })
-      yield* Effect.sleep(600)
+      yield* seen(3, 2)
       // As a build does.
       write('src/new.ts', '')
+      yield* seen(3, 3)
       assert.deepStrictEqual(
-        [...(yield* Fiber.join(file))].map(({ _tag, text }) => text ?? _tag),
+        file.map(({ _tag, text }) => text ?? _tag),
         ['one', 'two', 'Missing'],
       )
       assert.deepStrictEqual(
-        [...(yield* Fiber.join(folder))].map((entries) => entries.map(({ name }) => name)),
+        folder.map((entries) => entries.map(({ name }) => name)),
         [['a.ts'], [], ['new.ts']],
       )
     }).pipe(

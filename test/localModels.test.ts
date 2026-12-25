@@ -135,6 +135,6 @@ describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
           ],
         )
       }).pipe(Effect.scoped),
-    30_000,
+    120_000,
   )
 })

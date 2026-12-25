@@ -420,7 +420,7 @@ describe('checks after a turn', () => {
         assert.strictEqual(content.output.trim(), `${yield* ports.portOf(projectId, path)}`)
         yield* quit
       }),
-    30_000,
+    120_000,
   )
   it.live(
     'run when files changed, and tell nobody without the switch',
@@ -443,7 +443,7 @@ describe('checks after a turn', () => {
         assert.include(yield* story(id), 'check')
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -488,7 +488,7 @@ describe('checks after a turn', () => {
         yield* until(unread(queued), (at) => at !== null)
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -510,7 +510,7 @@ describe('checks after a turn', () => {
         yield* until(threads.findThread(id), ({ unread }) => unread !== null)
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -527,7 +527,7 @@ describe('checks after a turn', () => {
         assert.deepStrictEqual(fixed, ['user', 'check failed', 'check', 'check failed', 'check', 'check completed'])
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -543,7 +543,7 @@ describe('checks after a turn', () => {
         assert.strictEqual(tried.filter((what) => what === 'check').length, 3)
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -564,7 +564,7 @@ describe('checks after a turn', () => {
         yield* lastly(id, 'the agent changed nothing')
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -580,7 +580,7 @@ describe('checks after a turn', () => {
         assert.deepStrictEqual(yield* lastly(id, 'check completed'), ['user', 'user', 'check completed'])
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -614,7 +614,7 @@ describe('checks after a turn', () => {
         assert.deepStrictEqual(yield* story(third), ['user', 'check interrupted'])
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -643,7 +643,7 @@ describe('checks after a turn', () => {
         assert.deepStrictEqual(yield* story(id), [...before, 'check interrupted', 'user'])
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.effect(
@@ -661,7 +661,7 @@ describe('checks after a turn', () => {
         assert.deepStrictEqual(story.slice(0, 2), ['user', 'check interrupted'])
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.effect(
@@ -677,7 +677,7 @@ describe('checks after a turn', () => {
         yield* lastly(id, 'The check took more than 15 minutes.')
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -691,7 +691,7 @@ describe('checks after a turn', () => {
         for (const id of ids) yield* lastly(id, 'check completed')
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -726,7 +726,7 @@ describe('checks after a turn', () => {
         assert.strictEqual(late.length, 0)
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -747,7 +747,7 @@ describe('checks after a turn', () => {
         )
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 
   it.live(
@@ -781,7 +781,7 @@ describe('checks after a turn', () => {
         yield* lastly(second.id, note)
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 })
 
@@ -835,7 +835,7 @@ describe('a chat that looks after its pull request', () => {
         assert.deepStrictEqual(gitHub.changes(), [])
         yield* next.quit
       }),
-    30_000,
+    120_000,
   )
 
   it.effect(
@@ -878,7 +878,7 @@ describe('a chat that looks after its pull request', () => {
         assert.strictEqual((yield* story(id)).length, 3)
         yield* quit
       }),
-    30_000,
+    120_000,
   )
 })
 

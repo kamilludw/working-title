@@ -74,24 +74,29 @@ describe('a copy of the database a day', () => {
       yield* Layer.build(DailyBackup(file).pipe(Layer.provide(threads), Layer.provide(sql())))
       const days = () => copies().map((name) => name.slice('data.db.day-2026-12-'.length))
       // Copying takes real time, which the clock of the test knows nothing of.
-      const pass = (time: '1 hour' | '1 day') =>
+      const pass = (time: '1 minute' | '1 hour' | '1 day') =>
         Effect.andThen(
           TestClock.adjust(time),
           Effect.promise(() => new Promise((done) => setTimeout(done, 300))),
+        )
+      // The clock goes on, as the look before may have ended too late for the last hour.
+      const passUntil = (...wanted: ReadonlyArray<string>) =>
+        Effect.repeat(pass('1 minute'), { until: () => days().join() === wanted.join(), times: 200 }).pipe(
+          Effect.andThen(Effect.sync(() => assert.deepStrictEqual(days(), wanted))),
         )
       yield* pass('1 hour')
       assert.deepStrictEqual(days(), ['23'])
       // A question can wait for days, and loses nothing by it.
       yield* SubscriptionRef.set(workspace, chats('AwaitingApproval'))
       yield* pass('1 hour')
-      assert.deepStrictEqual(days(), ['23', '24'])
+      yield* passUntil('23', '24')
       yield* SubscriptionRef.set(workspace, chats('Running'))
       yield* pass('1 day')
       yield* pass('1 hour')
       assert.deepStrictEqual(days(), ['23', '24'])
       yield* pass('1 day')
       yield* pass('1 hour')
-      assert.deepStrictEqual(days(), ['23', '24', '26'])
+      yield* passUntil('23', '24', '26')
     }),
   )
 })
