@@ -44,11 +44,14 @@ const LEFT_OUT = '[…]'
 /** The user's own words in a chat, without the agent's: its reviewer is not to take over what it assumed. */
 export const askedFor = (items: ReadonlyArray<Item>) => {
   const [first = '', ...later] = items
-    .flatMap(({ content, status }) => {
+    .flatMap(({ content }, at) => {
       if (content._tag === 'Answers')
         return content.answers.flatMap(({ answer, question }) => (answer ? [`${oneLine(question)} → ${answer}`] : []))
-      const isAsked = content._tag === 'UserMessage' && status === 'completed' && content.by === undefined
-      return isAsked && content.text !== GO_ON.text ? [content.text.trim()] : []
+      if (content._tag !== 'UserMessage' || content.by !== undefined || content.text === GO_ON.text) return []
+      // One that didn't arrive is told with the next that does, unless that repeats it.
+      const arrived = items.slice(at).find((item) => item.content._tag === 'UserMessage' && item.status === 'completed')
+      if (arrived?.content._tag !== 'UserMessage') return []
+      return arrived.content === content || !arrived.content.text.includes(content.text) ? [content.text.trim()] : []
     })
     .filter(Boolean)
     .map((text) =>

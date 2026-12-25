@@ -93,11 +93,20 @@ describe('what a reviewer is told that the user asked for', () => {
       }),
       user(GO_ON.text),
       user(' '),
-      item({ _tag: 'UserMessage', text: 'Never arrived' }, 'failed'),
       user('Not for orders below 20'),
     ]
     expect(askedFor(items)).toBe('Add a discount\n\nWhich rate? → 10%\n\nNot for orders below 20')
     expect(askedFor([])).toBe('')
+  })
+  it('has a message that only reached the agent with the next one, but none that it never got', () => {
+    const unsent = (text: string, status: ItemStatus) => item({ _tag: 'UserMessage', text }, status)
+    const told = [unsent('Not below 20', 'failed'), unsent('In euros', 'interrupted')]
+    const check = item({ _tag: 'UserMessage', text: 'The check failed', by: 'check' })
+    expect(askedFor([...told, user('Add tests'), unsent('And docs', 'failed')])).toBe(
+      'Not below 20\n\nIn euros\n\nAdd tests',
+    )
+    expect(askedFor([...told, check])).toBe('Not below 20\n\nIn euros')
+    expect(askedFor([unsent('Add tests', 'failed'), user('Add tests, please')])).toBe('Add tests, please')
   })
   it('keeps the first and the newest of a long chat, and the start of a long message', () => {
     const many = Array.from({ length: 100 }, (_, at) => user(`${at} ${'x'.repeat(200)}`))
