@@ -357,6 +357,19 @@ test('what is typed after a dialog closes goes on where it was', async ({ hearth
   await expect(message).toHaveValue('abc')
 })
 
+test('what is typed after one dialog replaced another goes on where it was', async ({ hearthside }) => {
+  const { page } = hearthside
+  await message(hearthside).click()
+  await page.keyboard.press('Meta+k')
+  await expect(page.getByRole('dialog', { name: 'Commands and chats' })).toBeVisible()
+  await page.keyboard.press('Meta+Shift+k')
+  await expect(page.getByRole('dialog', { name: 'Search all chats' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.keyboard.type('a')
+  await expect(message(hearthside)).toHaveValue('a')
+})
+
 test('what is typed after Stop goes into the message box', async ({ hearthside }) => {
   const { page } = hearthside
   const stop = button(hearthside, 'Stop')

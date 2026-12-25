@@ -1,6 +1,6 @@
 import { useAtomSet } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
-import { type SyntheticEvent, useEffect, useRef } from 'react'
+import { type SyntheticEvent, useLayoutEffect, useRef } from 'react'
 
 /** How many dialogs are over the window. */
 export const modalsAtom = Atom.make(0).pipe(Atom.keepAlive)
@@ -12,10 +12,15 @@ export const modalsAtom = Atom.make(0).pipe(Atom.keepAlive)
 export const useModal = (onClose: () => void) => {
   const ref = useRef<HTMLDialogElement>(null)
   const count = useAtomSet(modalsAtom)
-  useEffect(() => {
-    ref.current?.showModal()
+  // A layout effect, as the dialog is still there when that one ends: only closing it gives the focus back.
+  useLayoutEffect(() => {
+    const { current } = ref
+    current?.showModal()
     count((open) => open + 1)
-    return () => count((open) => open - 1)
+    return () => {
+      current?.close()
+      count((open) => open - 1)
+    }
   }, [])
   /** Whether it was still open. The focus is back where it was afterwards. */
   const close = () => {
