@@ -60,15 +60,15 @@ export const transcriptAtom = Atom.family((threadId: ThreadId) =>
 )
 
 export const modelsAtom = Atom.family((of: { readonly projectId: ProjectId; readonly accountId: AccountId }) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListModels', of))),
+  Backend.query('ListModels', of),
 )
 /** Kept, so that the menu opens at once the next time. */
 export const skillsAtom = Atom.family((of: { readonly projectId: ProjectId; readonly accountId: AccountId }) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListSkills', of))).pipe(Atom.keepAlive),
+  Backend.query('ListSkills', of).pipe(Atom.keepAlive),
 )
 /** An image of a message, as something the page may show. */
 export const imageAtom = Atom.family((of: { readonly threadId: ThreadId; readonly id: ImageId }) =>
-  Backend.runtime.atom(Backend.use((client) => client('ReadImage', of))).pipe(Atom.setIdleTTL('1 minute')),
+  Backend.query('ReadImage', of).pipe(Atom.setIdleTTL('1 minute')),
 )
 /** The models of every account in a project. */
 export const catalogsAtom = Atom.family((projectId: ProjectId) =>
@@ -79,34 +79,28 @@ export const catalogsAtom = Atom.family((projectId: ProjectId) =>
   }),
 )
 
-export const statusAtom = Atom.family((accountId: AccountId) =>
-  Backend.runtime.atom(Backend.use((client) => client('AccountStatus', { accountId }))),
-)
+export const statusAtom = Atom.family((accountId: AccountId) => Backend.query('AccountStatus', { accountId }))
 /** Kept, so that opening and closing Settings doesn't ask the agents again. */
 export const usageAtom = Atom.family((accountId: AccountId) =>
-  Backend.runtime.atom(Backend.use((client) => client('AccountUsage', { accountId }))).pipe(Atom.keepAlive),
+  Backend.query('AccountUsage', { accountId }).pipe(Atom.keepAlive),
 )
-export const healthAtom = Backend.runtime.atom(Backend.use((client) => client('ReadHealth', undefined)))
-export const dailyUsageAtom = Backend.runtime.atom(Backend.use((client) => client('ReadUsage', undefined)))
-export const threadUsageAtom = Atom.family((threadId: ThreadId) =>
-  Backend.runtime.atom(Backend.use((client) => client('ReadThreadUsage', { threadId }))),
-)
+export const healthAtom = Backend.query('ReadHealth', undefined)
+export const dailyUsageAtom = Backend.query('ReadUsage', undefined)
+export const threadUsageAtom = Atom.family((threadId: ThreadId) => Backend.query('ReadThreadUsage', { threadId }))
 export const projectContextAtom = Atom.family((projectId: ProjectId) =>
-  Backend.runtime.atom(Backend.use((client) => client('ReadProjectContext', { projectId }))),
+  Backend.query('ReadProjectContext', { projectId }),
 )
 /** Look it up by the same object each time. */
-export const docAtom = Atom.family((doc: SharedDoc) =>
-  Backend.runtime.atom(Backend.use((client) => client('ReadDoc', { doc }))),
-)
+export const docAtom = Atom.family((doc: SharedDoc) => Backend.query('ReadDoc', { doc }))
 /** These two are read anew each time they are shown, as agents write them too. */
 export const memoryAtom = Atom.family((projectId: ProjectId) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListMemory', { projectId }))).pipe(Atom.setIdleTTL(0)),
+  Backend.query('ListMemory', { projectId }).pipe(Atom.setIdleTTL(0)),
 )
 export const claudeNotesAtom = Atom.family((projectId: ProjectId) =>
-  Backend.runtime.atom(Backend.use((client) => client('CountClaudeNotes', { projectId }))).pipe(Atom.setIdleTTL(0)),
+  Backend.query('CountClaudeNotes', { projectId }).pipe(Atom.setIdleTTL(0)),
 )
-export const mcpServersAtom = Backend.runtime.atom(Backend.use((client) => client('ListMcpServers', undefined)))
-export const sharedSkillsAtom = Backend.runtime.atom(Backend.use((client) => client('ListSharedSkills', undefined)))
+export const mcpServersAtom = Backend.query('ListMcpServers', undefined)
+export const sharedSkillsAtom = Backend.query('ListSharedSkills', undefined)
 export const schedulesAtom = Backend.runtime.atom(
   Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchSchedules', undefined)))),
 )
@@ -128,9 +122,7 @@ export const signInAtom = Atom.family((accountId: AccountId) =>
 export const preferencesAtom = Backend.runtime
   .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchPreferences', undefined)))))
   .pipe(Atom.keepAlive)
-export const searchAtom = Atom.family((query: string) =>
-  Backend.runtime.atom(Backend.use((client) => client('SearchChats', { query }))),
-)
+export const searchAtom = Atom.family((query: string) => Backend.query('SearchChats', { query }))
 
 export type Call = (client: Backend['Service']) => Effect.Effect<unknown, { readonly message: string }>
 

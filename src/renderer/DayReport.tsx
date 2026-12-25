@@ -19,12 +19,8 @@ const spanIn = (key: string): Span => {
   return { from, to }
 }
 // By text, as equal days must share an atom.
-const workAtom = Atom.family((key: string) =>
-  Backend.runtime.atom(Backend.use((client) => client('ReadWork', spanIn(key)))),
-)
-const workedOnAtom = Atom.family((key: string) =>
-  Backend.runtime.atom(Backend.use((client) => client('ReadWorkedOn', spanIn(key)))),
-)
+const workAtom = Atom.family((key: string) => Backend.query('ReadWork', spanIn(key)))
+const workedOnAtom = Atom.family((key: string) => Backend.query('ReadWorkedOn', spanIn(key)))
 
 const dates = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'long' })
 const weekdays = new Intl.DateTimeFormat('en-GB', { weekday: 'long' })

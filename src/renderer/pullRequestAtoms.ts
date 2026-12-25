@@ -22,7 +22,7 @@ export const numberedPullRequestAtom = Atom.family((of: { readonly place: Place;
 /** What the panel shows instead of the pull request of the branch. */
 export const chosenPullRequestAtom = Atom.family((_: Place) => Atom.make<number | null>(null).pipe(Atom.keepAlive))
 export const pullRequestInboxAtom = Atom.family((place: Place) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListPullRequests', { place }))).pipe(Atom.keepAlive),
+  Backend.query('ListPullRequests', { place }).pipe(Atom.keepAlive),
 )
 
 /** What the user changed in the form for a new pull request. The rest follows the branch. */

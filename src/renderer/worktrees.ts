@@ -22,7 +22,7 @@ export const makingAtom = Atom.family((id: ThreadId) => from(({ making }) => mak
 
 /** Read anew each time it is shown, as they are also made outside the app. */
 export const worktreesAtom = Atom.family((projectId: ProjectId) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListWorktrees', { projectId }))).pipe(Atom.setIdleTTL(0)),
+  Backend.query('ListWorktrees', { projectId }).pipe(Atom.setIdleTTL(0)),
 )
 /** By path, null for one that can't be read. Grows until all are known. */
 export const statesAtom = Atom.family((projectId: ProjectId) =>
@@ -35,9 +35,7 @@ export const statesAtom = Atom.family((projectId: ProjectId) =>
     ),
   ),
 )
-export const setupAtom = Atom.family((projectId: ProjectId) =>
-  Backend.runtime.atom(Backend.use((client) => client('ReadSetup', { projectId }))),
-)
+export const setupAtom = Atom.family((projectId: ProjectId) => Backend.query('ReadSetup', { projectId }))
 
 export { nameOf } from './files/tabs.ts'
 export const branchOf = ({ branch, commit }: { readonly branch: string | null; readonly commit: string }) =>

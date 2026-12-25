@@ -28,5 +28,5 @@ export const twinAtom = Atom.family((id: ThreadId | null) =>
 export const comparedAtom = saved<ThreadId | null>('compared', null)
 
 export const branchPatternAtom = Atom.family((projectId: ProjectId) =>
-  Backend.runtime.atom(Backend.use((client) => client('ReadBranchPattern', { projectId }))),
+  Backend.query('ReadBranchPattern', { projectId }),
 )

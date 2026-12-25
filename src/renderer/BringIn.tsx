@@ -22,7 +22,7 @@ interface Kept extends Conversation {
 }
 
 const conversationsAtom = Atom.family((of: { readonly projectId: ProjectId; readonly accountId: AccountId }) =>
-  Backend.runtime.atom(Backend.use((client) => client('ListConversations', of))),
+  Backend.query('ListConversations', of),
 )
 /** What the agents have from elsewhere for a project. They are only asked while something shows it. */
 const keptAtom = Atom.family((projectId: ProjectId) =>
