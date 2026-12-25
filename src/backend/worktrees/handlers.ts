@@ -16,7 +16,7 @@ import { FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { repoRoot } from '../SharedContext.ts'
 import { Store } from '../Store.ts'
 import { Threads } from '../Threads.ts'
-import { isFromFork, readHead } from './head.ts'
+import { readHead } from './head.ts'
 import { copyIncluded } from './include.ts'
 import { Ports } from './Ports.ts'
 import * as Repo from './repo.ts'
@@ -268,7 +268,7 @@ export const worktreeHandlers = Effect.gen(function* () {
           : {
               _tag: 'Commit',
               commit: (yield* git(['rev-parse', 'HEAD'], { cwd: folder }).pipe(run)).trim(),
-              isFork: yield* Effect.promise(() => isFromFork(folder)),
+              isFork: yield* Repo.isStrange(folder).pipe(run),
             }
       const reservation = `${project.path}\0${branch}`
       if (reserved.has(reservation))

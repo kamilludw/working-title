@@ -601,6 +601,28 @@ describe('asking both', () => {
       assert.deepStrictEqual([join(other, '.env'), join(dir, 'ran')].map(existsSync), [false, false])
     }).pipe(Effect.scoped),
   )
+  it.live('knows a stranger’s branch in a worktree without a mark', () =>
+    Effect.gen(function* () {
+      const { answered, dir, git, notices, pairs, shop, start, threads, worktrees } = yield* setup
+      const { id: projectId } = yield* threads.addProject(shop)
+      writeFileSync(join(shop, '.gitignore'), '.env\n')
+      writeFileSync(join(shop, '.worktreeinclude'), '.env\n')
+      writeFileSync(join(shop, '.env'), 'KEY=1\n')
+      yield* worktrees.SetSetup({ projectId, command: `touch '${join(dir, 'ran')}'` })
+      // As when somebody ran `gh pr checkout` in a worktree of their own.
+      const path = join(dir, 'shop-own')
+      git(shop, 'worktree', 'add', '-qb', 'pr-8', path)
+      git(shop, 'config', 'branch.pr-8.merge', 'refs/pull/8/head')
+      const { id } = yield* worktrees.CreateThread({ projectId, path })
+      yield* start.AskBoth({ threadId: id, message: { text: 'go', images: [] } })
+      const other = (yield* pairs)[0]?.other ?? id
+      const folder = (yield* answered(other)).worktree?.path ?? ''
+      assert.notStrictEqual(folder, path)
+      assert.isTrue(yield* Effect.promise(() => isFromFork(folder)))
+      assert.deepStrictEqual([join(folder, '.env'), join(dir, 'ran')].map(existsSync), [false, false])
+      assert.isTrue((yield* notices(other)).some((text) => text.startsWith('Treated as from a fork')))
+    }).pipe(Effect.scoped),
+  )
   it.live('knows a stranger’s branch again when its first folder is gone', () =>
     Effect.gen(function* () {
       const { dir, git, shop, start, threads, until, worktrees } = yield* setup
