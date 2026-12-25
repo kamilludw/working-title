@@ -55,6 +55,8 @@ const CALM = [
   'work work work work work tell tell tell tell tell',
 ].flatMap((names) => names.split(' '))
 const WILD = [...CALM, ...'cut cut close keep keep reload addLf remove latin putBack putBack'.split(' ')]
+/** A formatter wraps and joins the lines that a user has just saved. */
+const LAYOUT = 'type type save save settle settle settle settle split join add undo show'.split(' ')
 const BOM = '\uFEFF'
 const FILES = ['a.bat', 'b.ts'] as const
 const PLACE: Place = { projectId: ProjectId.make('p'), threadId: null }
@@ -134,7 +136,14 @@ const play = async (seed: number, names: ReadonlyArray<string>, length: number) 
     renderToStaticMarkup(createElement(RegistryContext, { value: registry }, createElement(Hooks)))
     return got[0] ?? expect.unreachable()
   }
+  /** The mark that the cursor is right behind. */
+  const markAt = (path: string) => {
+    const now = views.get(fileOf(path))?.state
+    return now?.doc.sliceString(0, now.selection.main.head).match(/<[ao]\d+>$/)?.[0] ?? ''
+  }
   let watched = { path: '', last: '', isWaiting: false }
+  /** How often an agent wrote since. Of several changes in one line only the line is known. */
+  let writes = 0
   /** As the watcher does: it only tells what is different from before. */
   const look = () => {
     const mine = watched
@@ -146,10 +155,15 @@ const play = async (seed: number, names: ReadonlyArray<string>, length: number) 
       return () => {
         if (watched !== mine || mine.last === JSON.stringify(now)) return
         mine.last = JSON.stringify(now)
-        const old = lineAt(mine.path)
+        const [old, mark, isOne] = [lineAt(mine.path), markAt(mine.path), writes === 1]
+        writes = 0
         using(mine.path).buffers.read(mine.path, now)
         const isThere = old !== '' && textOf(mine.path).split('\n').includes(old)
         check(!isThere || lineAt(mine.path) === old, `the cursor went from “${old}” to “${lineAt(mine.path)}”`)
+        const text = textOf(mine.path)
+        // With mixed line endings each line is another one.
+        const isKnown = isOne && mark !== '' && text.includes(mark) && !text.includes('\r')
+        check(!isKnown || markAt(mine.path) === mark, `the cursor left ${mark}`)
       }
     })
   }
@@ -201,6 +215,7 @@ const play = async (seed: number, names: ReadonlyArray<string>, length: number) 
   const agent = (path: string, text: string | Buffer) => {
     writeFileSync(fileOf(path), text)
     chmodSync(fileOf(path), path === 'a.bat' ? 0o755 : 0o644)
+    writes++
     look()
   }
   const written = (path: string, all: ReadonlyArray<string>) =>
@@ -247,7 +262,14 @@ const play = async (seed: number, names: ReadonlyArray<string>, length: number) 
       const all = plain(path).split('\n')
       written(path, all.toSpliced(below(all.length), 0, line()))
     } else if (name === 'addLf' && onDisk('a.bat').includes('\r')) agent('a.bat', `${onDisk('a.bat')}${line()}\n`)
-    else if (name === 'latin') agent(path, Buffer.from('caf\u00e9', 'latin1'))
+    else if (name === 'split' || name === 'join') {
+      // In the user's line, if it is there.
+      const all = plain(path).split('\n')
+      const own = all.indexOf(lineAt(path))
+      const nth = own < 0 ? below(all.length) : own
+      if (name === 'join') written(path, all.toSpliced(nth, 2, all.slice(nth, nth + 2).join('')))
+      else written(path, all.with(nth, (all[nth] ?? '').replace(/; +/, ';\n  ')))
+    } else if (name === 'latin') agent(path, Buffer.from('caf\u00e9', 'latin1'))
     else if (name === 'putBack') written(path, first)
     else if (name === 'remove') {
       rmSync(fileOf(path), { force: true })
@@ -312,14 +334,15 @@ afterAll(() => {
   vi.unstubAllGlobals()
 })
 
-/** The last two once found what the others don't. `SEEDS=2000 FROM=1` tries that many others. */
+/** The last four once found what the others don't. `SEEDS=2000 FROM=1` tries that many others. */
 const { FROM = 1, SEEDS } = process.env
 const seeds = SEEDS
   ? Array.from({ length: Number(SEEDS) }, (_, at) => Number(FROM) + at)
-  : [...Array.from({ length: 30 }, (_, at) => at + 1), 21_109, 24_695]
+  : [...Array.from({ length: 30 }, (_, at) => at + 1), 111, 156, 21_109, 24_695]
 it.each([
   ['add', CALM],
   ['do anything', WILD],
+  ['change the same line', LAYOUT],
 ])('nothing is lost while a user and an agent %s', { timeout: 3_600_000 }, async (_, names) => {
   const found: Array<string> = []
   for (const seed of seeds) {

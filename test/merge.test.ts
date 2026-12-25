@@ -292,6 +292,25 @@ describe('saved text and changes on disk in several places', () => {
     assert.strictEqual(run(undo, now).doc.toString(), '- Buy milk\n- Pay rent\n')
   })
 
+  it('leave the cursor at its letter, and that to undo, when its line is wrapped, opened or joined', () => {
+    for (const [line, theirs, left] of [
+      ['foo(a, b)', 'foo(a,\n  bXY)', 'foo(a,\n  b)'],
+      ['run()', 'run(XY) {\n}', 'run() {\n}'],
+      ['foo(a,\n  b)', 'foo(a, bXY)', 'foo(a, b)'],
+    ] as const)
+      for (const end of ['z\n', 'zz\n']) {
+        const start = bufferOf('a.ts', disk(`a\n${line}\nm\nz\n`, '1'))
+        const from = 2 + line.length - 1
+        const spec = { changes: { from, insert: 'XY' }, selection: { anchor: from + 2 }, userEvent: 'input.type' }
+        const typed = start.update(spec).state
+        const mine = apply(typed, saved(typed, typed, v('2')))
+        const now = apply(mine, meet(mine, disk(`a\n${theirs}\nm\n${end}`, '3')))
+        assert.strictEqual(now.doc.toString(), `a\n${theirs}\nm\n${end}`)
+        assert.strictEqual(now.doc.sliceString(0, now.selection.main.head).slice(-2), 'XY', theirs)
+        assert.strictEqual(run(undo, now).doc.toString(), `a\n${left}\nm\n${end}`)
+      }
+  })
+
   it('leave whole what ⌘Z leaves, wherever the user’s new line was begun', () => {
     // After ↵ at the end of a line, or with ↵ at the end of the new one.
     for (const [from, insert] of [

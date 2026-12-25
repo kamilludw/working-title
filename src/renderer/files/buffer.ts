@@ -1,7 +1,6 @@
 import { invertedEffects, isolateHistory, redoDepth } from '@codemirror/commands'
 import {
   type ChangeSet,
-  type ChangeSpec,
   Compartment,
   EditorSelection,
   EditorState,
@@ -13,6 +12,7 @@ import {
   type TransactionSpec,
 } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
+import type { Change } from '../../shared/edits.ts'
 import { type FileStyle, type FileVersion, NO_STYLE, styleAfter } from '../../shared/rpc/files.ts'
 import { editorSetup, folding, indentationOf, indentWith } from '../editor.ts'
 import { blameSlot } from './blame.ts'
@@ -128,20 +128,29 @@ export const inherit = (buffer: EditorState, own: EditorState) =>
 export const renamed = (buffer: EditorState, name: string) =>
   buffer.update({ effects: [nameSlot.reconfigure(forName(name)), languageSlot.reconfigure([])] }).state
 
-/** Only what is different, so that the rest of the text stays as it is, with what was typed there to undo. */
-const differences = (state: EditorState, text: string): ChangeSpec => {
-  const { doc } = state
-  const old = doc.toString()
+/** Without the letters at both ends that stay. */
+const narrowed = (doc: Text, { from, insert: text, to }: Change): Change => {
+  const old = doc.sliceString(from, to)
   const shortest = Math.min(old.length, text.length)
   let start = 0
   while (start < shortest && old[start] === text[start]) start++
   let end = 0
   while (end < shortest - start && old[old.length - 1 - end] === text[text.length - 1 - end]) end++
-  const [gone, insert] = [old.slice(start, old.length - end), textOf(text.slice(start, text.length - end))]
-  const one = { from: start, to: old.length - end, insert }
+  return { from: from + start, to: to - end, insert: text.slice(start, text.length - end) }
+}
+/** Only what is different, so that the rest of the text stays as it is, with what was typed there to undo. */
+const differences = (state: EditorState, text: string): ReadonlyArray<Change> => {
+  const { doc } = state
+  const one = narrowed(doc, { from: 0, to: doc.length, insert: text })
   // By whole lines: a new one that begins like the next would else be put into the middle of that.
-  const lines = gone.includes('\n') || insert.lines > 1 ? merge(doc, doc, textOf(text)) : null
-  return lines ? besideUndoable(state, lines) : one
+  const lines = `${doc.sliceString(one.from, one.to)}${one.insert}`.includes('\n') && merge(doc, doc, textOf(text))
+  if (!lines) return [one]
+  const changes = lines.map((change) => {
+    const letters = narrowed(doc, change)
+    // The line that the user is in was wrapped or joined, and all its letters are still there.
+    return letters.from === letters.to || letters.insert === '' ? letters : change
+  })
+  return besideUndoable(state, changes)
 }
 
 /** A change by somebody else. Each cursor stays in its line, also one at the start of a line that gets new ones above. */
