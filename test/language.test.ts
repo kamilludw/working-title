@@ -937,7 +937,7 @@ describe('language servers', () => {
   it.live('say when another Go module may use it too', () => {
     installLanguageServer(root, { command: 'gopls' })
     const text = 'def Add def Sub def add\n'
-    write('go.mod', 'module x.dev/money\n')
+    write('go.mod', '// A separate module so that tools stay out.\nmodule x.dev/money\n')
     write('money.go', text)
     write('api/main.go', 'Add add\n')
     write('other/o.go', 'Sub\n')

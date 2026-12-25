@@ -93,14 +93,13 @@ export const goFilesNaming = Effect.fnUntraced(function* (root: string, file: st
   if (nearestFirst.length < 2) return []
   const moduleOf = (path: string) =>
     nearestFirst.find((one) => dirname(one) === '.' || path.startsWith(`${dirname(one)}/`)) ?? null
-  const words = new Map<string | null, ReadonlyArray<string>>()
+  const texts = new Map<string | null, string>()
   for (const one of nearestFirst) {
-    const text = yield* Effect.promise(() => readFile(join(root, one), 'utf8').catch(() => ''))
-    words.set(one, text.split(/\s+/))
+    texts.set(one, yield* Effect.promise(() => readFile(join(root, one), 'utf8').catch(() => '')))
   }
-  const known = words.get(moduleOf(definedIn)) ?? []
-  const module = known[known.indexOf('module') + 1]
+  const module = /^module\s+"?([^\s"]+)/m.exec(texts.get(moduleOf(definedIn)) ?? '')?.[1]
   if (module === undefined) return []
   const found = yield* filesWith(root, ['-w', '-F', '-e', name], ['*.go'])
-  return found.filter((path) => moduleOf(path) !== moduleOf(file) && words.get(moduleOf(path))?.includes(module))
+  const users = new Set([...texts].flatMap(([one, text]) => (text.split(/\s+/).includes(module) ? [one] : [])))
+  return found.filter((path) => moduleOf(path) !== moduleOf(file) && users.has(moduleOf(path)))
 })
