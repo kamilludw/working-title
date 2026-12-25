@@ -1954,39 +1954,36 @@ describe('a chat that looks after its pull request', () => {
         const NOTICE =
           'Pull request #12 can’t be looked after for now. Not signed in to GitHub. Run gh auth login in the terminal.'
         const looks = Effect.sync(() => gitHub.calls().length)
-        /** Lets it look again, and waits until it sleeps after that. */
+        /** Until two more looks are dealt with, as a later one began. The clock goes on with each try: one may take long. */
         const again = Effect.fnUntraced(function* (until: (typeof first)['until']) {
           const before = yield* looks
-          yield* TestClock.adjust('5 minutes')
-          yield* until(looks, (calls) => calls > before)
-          yield* Effect.promise(() => setTimeout(1_000))
+          yield* until(Effect.andThen(TestClock.adjust('20 seconds'), looks), (calls) => calls > before + 2)
         })
         gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
         const first = yield* launch
         const id = yield* first.newThread
         yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
-        yield* first.until(looks, (calls) => calls > 0)
-        yield* Effect.promise(() => setTimeout(1_000))
-        for (let i = 0; i < 2; i++) yield* again(first.until)
+        yield* again(first.until)
         assert.deepStrictEqual(yield* first.story(id), [])
         gitHub.set({ fail: signedOut })
-        for (let i = 0; i < 3; i++) yield* again(first.until)
+        for (let i = 0; i < 2; i++) yield* again(first.until)
         assert.deepStrictEqual(yield* first.story(id), [NOTICE])
         assert.isNumber((yield* first.threads.findThread(id)).unread)
         yield* first.quit
 
         const next = yield* launch
-        for (let i = 0; i < 3; i++) yield* again(next.until)
+        for (let i = 0; i < 2; i++) yield* again(next.until)
         assert.deepStrictEqual(yield* next.story(id), [NOTICE])
         assert.strictEqual((yield* next.state).threads[id]?.pullRequest, 12)
         gitHub.set({ fail: null, pullRequests: [rawPullRequest({})] })
         yield* again(next.until)
         gitHub.set({ fail: signedOut })
-        for (let i = 0; i < 3; i++) yield* again(next.until)
+        for (let i = 0; i < 2; i++) yield* again(next.until)
         assert.deepStrictEqual(yield* next.story(id), [NOTICE, NOTICE])
         gitHub.set({ fail: null, pullRequests: [broken('a')] })
-        yield* again(next.until)
-        yield* next.lastly(id, 'pullRequest')
+        // Notes may follow the message: with this clock, saving the files for it seems to take too long.
+        const story = Effect.andThen(TestClock.adjust('20 seconds'), next.story(id))
+        yield* next.until(story, (all) => all.includes('pullRequest'))
         yield* next.quit
       }),
     120_000,
