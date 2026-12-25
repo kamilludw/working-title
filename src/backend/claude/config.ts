@@ -33,7 +33,12 @@ export const resolveServers = (servers: SharedContext['mcpServers'], env: Env) =
   return { servers: resolved, notices }
 }
 
-const MODES = { ask: 'default', edit: 'acceptEdits', full: 'bypassPermissions' } as const
+/**
+ * What a rule names to allow every tool that edits files in a folder, and no command. Null when the folder can't be
+ * written as a pattern: these can't be escaped in it. A second slash marks an absolute path.
+ */
+export const editsIn = (folder: string) =>
+  /\?| (\/|$)/.test(folder) ? null : `/${folder.replace(/[\\*[\]]/g, '\\$&')}/**`
 
 const DAY = 24 * 60 * 60_000
 
@@ -84,12 +89,14 @@ export const queryOptions = (input: {
   readonly grants: ReadonlyArray<Grant>
   readonly isStrange?: boolean
   readonly tools: AppAccess | null
-}) =>
-  ({
+}) => {
+  const edits = input.permission === 'edit' ? editsIn(input.cwd) : null
+  return {
     cwd: input.cwd,
     ...settingsFor(input.isStrange === true),
     // Without this, the user's or the project's own settings could start in a mode that doesn't ask.
-    permissionMode: MODES[input.permission],
+    // Nor `acceptEdits`: with that Claude also deletes and overwrites by command without a question.
+    permissionMode: input.permission === 'full' ? 'bypassPermissions' : 'default',
     // Only then: a project's subagents could otherwise ask for that mode too.
     ...(input.permission === 'full' && { allowDangerouslySkipPermissions: true }),
     // Whether to plan first is the user's choice.
@@ -118,9 +125,11 @@ export const queryOptions = (input: {
           // The app asks for these itself.
           ...(input.tools ? [`mcp__${APP_SERVER}`] : []),
           ...[input.context.skillsDir, input.bridge].map((path) => `Read(/${path}/**)`),
+          ...(edits === null ? [] : [`Edit(${edits})`]),
           // For every tool that writes files.
           ...(input.grants.includes('memory') ? [`Edit(/${input.context.memoryDir}/**)`] : []),
         ],
       },
     },
-  }) satisfies Options
+  } satisfies Options
+}

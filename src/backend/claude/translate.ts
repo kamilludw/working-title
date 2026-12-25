@@ -32,6 +32,7 @@ import type { ProviderEvent, ShellCommand } from '../Driver.ts'
 import { isInside } from '../files/paths.ts'
 import { signInNotice } from '../SharedContext.ts'
 import { withStep } from '../subagents.ts'
+import { editsIn } from './config.ts'
 import { isPlanTool, makePlan } from './plan.ts'
 
 // Tool inputs and results are typed as unknown and change with the user's Claude version. What doesn't match one of
@@ -679,16 +680,16 @@ const sessionGrant = (cwd: string, content: ItemContent, options: AskOptions) =>
     }
   }
   if (content._tag !== 'FileChange' || !options.suggestions?.some((update) => update.type === 'setMode')) return null
+  // Of these, such as `.git` and `.claude`, it asks for each whatever the rule.
+  if (options.decisionReasonType === 'safetyCheck') return null
   if (!content.changes.every(({ path }) => isInside(cwd, path))) return null
-  // The rule is a pattern, and these can't be escaped in it.
-  if (/\?| (\/|$)/.test(cwd)) return null
-  const folder = cwd.replace(/[\\*[\]]/g, '\\$&')
+  const ruleContent = editsIn(cwd)
+  if (ruleContent === null) return null
   const edits: PermissionUpdate = {
     type: 'addRules',
     behavior: 'allow',
     destination: 'session',
-    // Covers every tool that edits files. A second slash marks an absolute path.
-    rules: [{ toolName: 'Edit', ruleContent: `/${folder}/**` }],
+    rules: [{ toolName: 'Edit', ruleContent }],
   }
   return { covers: 'edits to files in the project, except sensitive ones', updates: [edits] }
 }

@@ -649,6 +649,10 @@ describe('Claude requests', () => {
     expect(change('/r-other/a').approval.options).toEqual(['accept', 'decline'])
     expect(change('/r/../a').approval.options).toEqual(['accept', 'decline'])
     expect(ask('Bash', { command: 'rm a' }, { suggestions: [edits] }).approval.options).toEqual(['accept', 'decline'])
+    // Claude would ask for this one again.
+    const sensitive = { suggestions: [edits], decisionReasonType: 'safetyCheck' }
+    const hook = ask('Write', { file_path: '/r/.git/hooks/pre-commit', content: 'x' }, sensitive)
+    expect(hook.approval.options).toEqual(['accept', 'decline'])
   })
   it('keeps that to the project when its path looks like a pattern', () => {
     const grant = (cwd: string) =>
@@ -887,9 +891,21 @@ describe('Claude set-up', () => {
   })
   it('only lets anything in the project skip questions when the user chose so', () => {
     const context = { instructions: '', skillsDir: '/s', memoryDir: '/m', memoryIndex: '', mcpServers: {} }
-    const options = (permission: Permission) =>
-      queryOptions({ cwd: '/r', context, bridge: '/b', mcpServers: {}, permission, grants: [], tools: null })
-    expect(options('edit').permissionMode).toBe('acceptEdits')
+    const options = (permission: Permission, cwd = '/r') =>
+      queryOptions({ cwd, context, bridge: '/b', mcpServers: {}, permission, grants: [], tools: null })
+    const allowed = (permission: Permission, cwd?: string) => options(permission, cwd).settings.permissions.allow
+    const skills = ['Read(//s/**)', 'Read(//b/**)']
+    expect(allowed('ask')).toEqual(skills)
+    expect(allowed('full')).toEqual(skills)
+    // Not Claude's own mode for it, which also lets `rm` and `cp` go without a question.
+    expect(options('edit').permissionMode).toBe('default')
+    expect(allowed('edit')).toEqual([...skills, 'Edit(//r/**)'])
+    expect(allowed('edit', '/r/a[bc]*')).toEqual([...skills, 'Edit(//r/a\\[bc\\]\\*/**)'])
+    // Claude has no way to write these, so it asks.
+    for (const cwd of ['/r/q?', '/r/space ', '/r/space /x']) {
+      expect(options('edit', cwd).permissionMode).toBe('default')
+      expect(allowed('edit', cwd)).toEqual(skills)
+    }
     expect(options('edit')).not.toHaveProperty('allowDangerouslySkipPermissions')
     expect(options('full')).toMatchObject({
       permissionMode: 'bypassPermissions',
