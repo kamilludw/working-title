@@ -28,6 +28,7 @@ import { Exec } from '../src/backend/Exec.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
 import { CLAUDE, CODEX, locate } from '../src/backend/locate.ts'
 import { afterStartingOver, asFilesAtFirst, Memory, type Seen } from '../src/backend/Memory.ts'
+import { readProjectContext } from '../src/backend/projectContext.ts'
 import { load, memoryKey, repoRoot } from '../src/backend/SharedContext.ts'
 import { ConversationId } from '../src/shared/rpc/bringIn.ts'
 import { soon } from './soon.ts'
@@ -520,6 +521,31 @@ describe('Memory', () => {
       assert.include((yield* check(strange.seen, false)).news, 'AGENTS.md')
       assert.isNull((yield* check((yield* check(null, true)).seen, false)).news)
     }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+  )
+})
+
+describe('the context of a project', () => {
+  it.live('leaves out the servers turned off in the settings that the user’s shell names', () =>
+    Effect.gen(function* () {
+      const app = join(dir, 'app')
+      mkdirSync(join(app, '.git'), { recursive: true })
+      mkdirSync(join(dir, 'claude'))
+      writeFileSync(join(app, '.mcp.json'), '{"mcpServers":{"lamp":{"command":"a"},"desk":{"command":"b"}}}')
+      writeFileSync(join(dir, 'claude/settings.json'), '{"disabledMcpjsonServers":["lamp"]}')
+      assert.deepStrictEqual((yield* readProjectContext(app)).mcpServers, ['desk (the project’s)'])
+    }).pipe(
+      Effect.provide(
+        Exec.layer.pipe(
+          Layer.provideMerge(NodeServices.layer),
+          Layer.provideMerge(
+            Layer.succeed(
+              LoginEnv,
+              Effect.succeed({ PATH: '/usr/bin:/bin', HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'claude') }),
+            ),
+          ),
+        ),
+      ),
+    ),
   )
 })
 

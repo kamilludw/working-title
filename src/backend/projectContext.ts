@@ -6,6 +6,7 @@ import { Rejected } from '../shared/rejected.ts'
 import { findClaudeSkills, findSkills } from './claude/skills.ts'
 import { instructionFiles } from './codex/claudeMd.ts'
 import { projectServers } from './context/projectServers.ts'
+import { LoginEnv } from './LoginEnv.ts'
 import * as SharedContext from './SharedContext.ts'
 import { seemsStrange } from './worktrees/repo.ts'
 
@@ -15,10 +16,11 @@ export const readProjectContext = Effect.fn('readProjectContext')(function* (cwd
     Effect.mapError(({ message }) => new Rejected({ message })),
   )
   const isStrange = yield* seemsStrange(cwd)
+  const { CLAUDE_CONFIG_DIR } = yield* yield* LoginEnv
   const home = homedir()
   return yield* Effect.promise(async (): Promise<ProjectContext> => {
     const skills = [...(await findSkills(cwd, home)), ...(await findClaudeSkills(cwd, home, true))]
-    const own = isStrange ? {} : (await projectServers(cwd)).servers
+    const own = isStrange ? {} : (await projectServers(cwd, CLAUDE_CONFIG_DIR)).servers
     const added = Object.keys(own).filter((name) => !Object.hasOwn(mcpServers, name))
     return {
       instructions: [

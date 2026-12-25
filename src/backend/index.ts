@@ -102,6 +102,7 @@ const handlers = BackendRpc.toLayer(
     const images = yield* Images
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const exec = yield* Exec
+    const login = yield* LoginEnv
     const worktrees = yield* worktreeHandlers
     const nameChat = yield* makeNamer
     const terminals = yield* terminalHandlers
@@ -146,6 +147,7 @@ const handlers = BackendRpc.toLayer(
         threads.findProject(projectId).pipe(
           Effect.flatMap(({ path }) => readProjectContext(path)),
           Effect.provideService(Exec, exec),
+          Effect.provideService(LoginEnv, login),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         ),
       ListModels: ({ projectId, accountId }) => threads.listModels(projectId, accountId),
