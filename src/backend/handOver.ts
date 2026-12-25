@@ -30,6 +30,10 @@ export const takeUp = (row: ThreadRow, items: ReadonlyArray<Item>): Partial<Thre
   return { providerThreadId: null, sharedSeen: null, context: null, upTo: null, away }
 }
 
+/** For the first message in a copy of a chat, which has the files that the first chat went on with. */
+export const FILES_AS_NOW =
+  '<files>\nThe files are as they are now, and may have changes from after this point.\n</files>'
+
 /**
  * What an agent has yet to hear before a message: what was sent since the last one it got, and what the user undid. A
  * new conversation got none, whatever an earlier one did.

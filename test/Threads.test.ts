@@ -2544,6 +2544,14 @@ describe('going back', () => {
           yield* threads.sendTurn(id, text, [], by)
           yield* stateIs(threads, id, 'Running')
           change()
+          yield* emit({
+            _tag: 'ItemUpdated',
+            item: {
+              id: ItemId.make(`re ${text}`),
+              status: 'completed',
+              content: { _tag: 'AgentMessage', text: 'done' },
+            },
+          })
           yield* emit({ _tag: 'TurnEnded', failure: null })
           yield* stateIs(threads, id, 'Idle')
         })
@@ -2587,6 +2595,16 @@ describe('going back', () => {
         )
         assert.include(texts, 'one')
         assert.notInclude(texts, 'two')
+        const [early] = (yield* snapshot(threads, fork.id)).items
+        if (!early) return assert.fail('no message')
+        assert.deepStrictEqual(yield* threads.previewRestore(fork.id, early.id), [{ path: 'a.txt', kind: 'delete' }])
+        yield* threads.sendTurn(fork.id, 'instead')
+        yield* stateIs(threads, fork.id, 'Running')
+        assert.match(
+          calls.at(-1) ?? '',
+          /^turn <earlier_conversation>.*<files>\nThe files are as they are now.*instead$/s,
+        )
+        yield* threads.deleteThread(fork.id)
 
         // The window that asked is gone: it is finished all the same.
         const count = (yield* snapshot(threads, id)).items.length
@@ -2890,6 +2908,7 @@ describe('Accounts', () => {
       assert.match(lost.last(), whole)
       assert.include((yield* lost.notices).at(-1), 'Codex starts anew. It gets the messages above')
       assert.include(lost.last(), 'You (“Codex” below) and Claude worked on this until now.')
+      assert.notInclude(lost.last(), 'The files are as they are now')
       // Only that one was lost.
       assert.deepStrictEqual(Object.keys((yield* lost.thread)?.away ?? {}), [CLAUDE])
 

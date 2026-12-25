@@ -314,6 +314,25 @@ export const restoreCheckpoint = Effect.fn('restoreCheckpoint')(function* <E = n
   }).pipe(Effect.scoped, Semaphore.withPermit(turnOf(root)))
 }, Effect.uninterruptible)
 
+/** For a copy of a thread that has only these items. */
+export const copyCheckpoints = Effect.fn('copyCheckpoints')(function* (
+  cwd: string,
+  from: ThreadId,
+  to: ThreadId,
+  items: ReadonlyArray<ItemId>,
+) {
+  const root = yield* findRoot(cwd)
+  if (root === null) return
+  const format = '--format=%(refname) %(objectname)'
+  const refs = (yield* git(['for-each-ref', format, `${refsOf(from)}/`], { cwd: root })).split('\n')
+  const kept = new Map(refs.map((line) => line.split(' ') as [string, string]))
+  const input = items.flatMap((item) => {
+    const commit = kept.get(refOf(from, item))
+    return commit ? [`create ${refOf(to, item)} ${commit}\n`] : []
+  })
+  if (input.length > 0) yield* git([...QUIET, 'update-ref', '--stdin'], { cwd: root, input: input.join('') })
+})
+
 /** Lets git clean up everything that was kept for a thread. */
 export const forgetCheckpoints = Effect.fn('forgetCheckpoints')(function* (cwd: string, thread: ThreadId) {
   const root = yield* findRoot(cwd)

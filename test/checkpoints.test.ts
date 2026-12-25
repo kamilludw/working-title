@@ -19,6 +19,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { Exec } from '../src/backend/Exec.ts'
 import {
+  copyCheckpoints,
   forgetCheckpoints,
   isStill,
   previewRestore,
@@ -328,6 +329,28 @@ describe('checkpoints', () => {
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
 
+  it.effect('come along with a copy of the chat, and each goes with its own', () =>
+    Effect.gen(function* () {
+      const { dir, git, read, write } = yield* repo
+      const [copy, other] = ['t2', 't10'].map((id) => ThreadId.make(id)) as [ThreadId, ThreadId]
+      const refs = () => git('for-each-ref', '--format=%(refname)', 'refs/hearthside').split('\n').filter(Boolean)
+      yield* copyCheckpoints(dir, thread, copy, [first])
+      assert.deepStrictEqual(refs(), [])
+      yield* saveCheckpoint(dir, other, first)
+      yield* saveCheckpoint(dir, thread, second)
+      write('kept.txt', 'two\n')
+      yield* saveCheckpoint(dir, thread, first)
+      write('kept.txt', 'three\n')
+      yield* copyCheckpoints(join(dir, 'src'), thread, copy, [second, undo])
+      assert.lengthOf(refs(), 4)
+      assert.match((yield* Effect.flip(previewRestore(dir, copy, first))).message, /not kept/)
+      yield* forgetCheckpoints(dir, thread)
+      assert.lengthOf(refs(), 2)
+      yield* restore(dir, copy, second, undo)
+      assert.strictEqual(read('kept.txt'), 'one\n')
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
+
   it.effect('from before they said which folder they are of still work', () =>
     Effect.gen(function* () {
       const { dir, git, read, write } = yield* repo
@@ -353,6 +376,7 @@ describe('checkpoints', () => {
       )
       yield* saveCheckpoint(dir, thread, first)
       yield* forgetCheckpoints(dir, thread)
+      yield* copyCheckpoints(dir, thread, ThreadId.make('t2'), [first])
       const why = Effect.map(Effect.flip(previewRestore(dir, thread, first)), ({ message }) => message)
       assert.strictEqual(yield* why, 'Undo needs git, and this folder isn’t in a repo.')
       execFileSync('git', ['init', '-q'], { cwd: dir })

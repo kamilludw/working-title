@@ -79,8 +79,15 @@ import { AppTools } from './appTools/access.ts'
 import { foldersOf, isStillRule, missingRules } from './commandRules.ts'
 import { Drivers, type ProviderEvent, type Session } from './Driver.ts'
 import { Exec } from './Exec.ts'
-import { findRoot, forgetCheckpoints, previewRestore, restoreCheckpoint, saveCheckpoint } from './git/checkpoints.ts'
-import { missedBefore, takeUp } from './handOver.ts'
+import {
+  copyCheckpoints,
+  findRoot,
+  forgetCheckpoints,
+  previewRestore,
+  restoreCheckpoint,
+  saveCheckpoint,
+} from './git/checkpoints.ts'
+import { FILES_AS_NOW, missedBefore, takeUp } from './handOver.ts'
 import { Images } from './Images.ts'
 import { legible } from './legible.ts'
 import { afterStartingOver, asFilesAtFirst, Memory } from './Memory.ts'
@@ -1398,9 +1405,13 @@ export class Threads extends Context.Service<
           if (thread.session?.api !== session) return
           if (isCalledOff()) return yield* endTurn(thread, null)
           const missed = history === null && message ? missedBefore(unknown, message, !goesOn || isBack) : null
-          const told = [history?.text ?? null, ...(missed?.texts ?? []), isNew ? null : news].filter(
-            (text) => text !== null,
-          )
+          const isCopy = history !== null && before === null
+          const told = [
+            history?.text ?? null,
+            isCopy ? FILES_AS_NOW : null,
+            ...(missed?.texts ?? []),
+            isNew ? null : news,
+          ].filter((text) => text !== null)
           const files = [...new Set([...attached, ...(missed?.images ?? []), ...added])].map((image) =>
             images.pathOf(row.id, image),
           )
@@ -1799,8 +1810,15 @@ export class Threads extends Context.Service<
             unreadFrom: null,
           }
           yield* images.copyAll(id, fork.id)
+          const items = transcript.items.slice(0, index)
+          const kept = items.map((item) => item.id)
+          yield* folderOf({ projectId: row.projectId, threadId: id }).pipe(
+            Effect.flatMap((cwd) => copyCheckpoints(cwd, id, fork.id, kept)),
+            Effect.provideService(Exec, exec),
+            Effect.catchCause((cause) => Effect.logWarning('checkpoints not copied', cause)),
+          )
           yield* store.saveThread(fork)
-          yield* store.saveItems(fork.id, transcript.items.slice(0, index).map(interruptIfRunning))
+          yield* store.saveItems(fork.id, items.map(interruptIfRunning))
           const thread: Thread = { ...forWindow(fork), state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
