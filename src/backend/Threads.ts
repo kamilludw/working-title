@@ -189,7 +189,7 @@ const asLegible = (approval: Approval): Approval => {
     }))
     return { ...approval, ...by, questions }
   }
-  const { changes, detail, reason, says, title } = approval
+  const { changes, covers, detail, reason, says, title } = approval
   return {
     ...approval,
     ...by,
@@ -197,6 +197,7 @@ const asLegible = (approval: Approval): Approval => {
     detail: legible(detail),
     reason: reason && legible(reason),
     ...(says && { says: legible(says) }),
+    ...(covers !== undefined && { covers: legible(covers) }),
     ...(changes && {
       changes: changes.map(({ diff, kind, path }) => ({ kind, path: legible(path), diff: legible(diff) })),
     }),

@@ -454,6 +454,7 @@ const driver = (provider: Provider): ProviderDriver => ({
                       ...(!/^approve (its network|both|twice)$/.test(message) && { item: command.id }),
                       title: 'Run this command?',
                       detail: line,
+                      covers: 'exactly this command, in this folder',
                       reason: 'Needs network access',
                       says: 'Claude: Runs the tests',
                       ...by,

@@ -138,6 +138,7 @@ test('approve and decline a command', async () => {
   await pickFolder(dir, true)
   await newThread()
   await send('approve this')
+  await expect(transcript()).toContainText('“Allow for this session” covers: exactly this command, in this folder')
   const card = page.getByRole('region', { name: 'Run this command?' })
   await expect(card).toContainText(/make test\s*Claude: Runs the tests\s*Needs network access/)
   await expect(sidebar()).toContainText('Needs you')

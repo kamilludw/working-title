@@ -153,6 +153,11 @@ const ApprovalCard = (props: {
       {approval.by && <p className="text-muted">{askedBy(approval.by)}</p>}
       {approval.says && <p className="text-muted">{approval.says}</p>}
       {approval.reason && <p className="text-muted">{approval.reason}</p>}
+      {approval.covers && (
+        <p className="text-muted">
+          “{DECISIONS.acceptForSession}” covers: {approval.covers}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         {approval.options.map((option) => (
           <button

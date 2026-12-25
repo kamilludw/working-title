@@ -550,7 +550,7 @@ describe('Claude requests', () => {
 
   it('never saves "for this session" to a file, says what it covers, and grants no more than the rule', () => {
     const { answer, approval } = ask('Bash', { command: 'npm test' }, { suggestions: [rule, edits] })
-    expect(approval.detail).toBe('npm test\n\n“Allow for this session” covers: Bash(npm test *)')
+    expect(approval).toMatchObject({ detail: 'npm test', covers: 'Bash(npm test *)' })
     expect(answer('acceptForSession')).toEqual({
       behavior: 'allow',
       updatedPermissions: [{ ...rule, destination: 'session' }],
@@ -753,9 +753,10 @@ describe('Claude requests', () => {
     const edit = { file_path: '/r/a', old_string: 'a', new_string: 'b', replace_all: true }
     const { approval } = ask('Edit', edit, { suggestions: [edits], decisionReason: 'why' })
     expect(approval).toMatchObject({ title: 'Apply this change?', reason: 'why' })
-    expect(approval.detail).toBe(
-      'This changes every match in the file.\n\n“Allow for this session” covers: edits to files in the project, except sensitive ones',
-    )
+    expect(approval).toMatchObject({
+      detail: 'This changes every match in the file.',
+      covers: 'edits to files in the project, except sensitive ones',
+    })
     expect(approval.changes).toEqual([{ path: '/r/a', kind: 'update', diff: '-a\n+b' }])
     const mcp = ask('mcp__docs__find', { q: 1 })
     expect(mcp.approval).toMatchObject({ title: 'Allow docs · find?', detail: '{\n  "q": 1\n}' })

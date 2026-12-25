@@ -346,18 +346,18 @@ describe('Codex edge cases', () => {
       return { ...asked.approval, answer: asked.answer }
     }
     for (const persist of ['session', ['session', 'always']]) {
-      const { answer, detail, options } = ask({ persist })
+      const { answer, covers, options } = ask({ persist })
       assert.deepStrictEqual(options, ['accept', 'acceptForSession', 'decline'])
-      assert.include(detail, '“Allow for this session” covers: this tool of files, whatever it is given')
+      assert.strictEqual(covers, 'this tool of files, whatever it is given')
       const yes = { action: 'accept', content: {}, _meta: null }
       assert.deepStrictEqual(answer('accept'), { result: yes })
       assert.deepStrictEqual(answer('acceptForSession'), { result: { ...yes, _meta: { persist: 'session' } } })
       assert.deepStrictEqual(answer('decline'), { result: { action: 'decline', content: null, _meta: null } })
     }
     for (const meta of [{}, { persist: 'always' }, { persist: ['always'] }, { persist: null }, { persist: { a: 1 } }]) {
-      const { detail, options } = ask(meta)
+      const { covers, options } = ask(meta)
       assert.deepStrictEqual(options, ['accept', 'decline'])
-      assert.notInclude(detail, 'session')
+      assert.isUndefined(covers)
     }
     // A server that asks something itself is not a tool.
     assert.deepStrictEqual(ask({ codex_approval_kind: 'other', persist: 'session' }).options, ['accept', 'decline'])
@@ -369,12 +369,13 @@ describe('Codex edge cases', () => {
       const method = 'item/commandExecution/requestApproval'
       const asked = translateRequest({ _tag: 'Request', id: 1, method, params, subagent: false }, new Map())
       if (asked._tag !== 'Ask' || asked.approval._tag !== 'Action') return assert.fail(asked._tag)
-      const { detail, item, options, title } = asked.approval
-      return { title, detail, item, options: [...options], rule: asked.command?.line }
+      const { covers, detail, item, options, title } = asked.approval
+      return { title, detail, covers, item, options: [...options], rule: asked.command?.line }
     }
     const plain: ReturnType<typeof ask> = {
       title: 'Run this command?',
       detail: 'npm test\n\nin /repo',
+      covers: 'exactly this command, in this folder',
       item: itemId('1', 'c'),
       options: ['accept', 'acceptForSession', 'decline'],
       rule: 'npm test',
@@ -388,7 +389,8 @@ describe('Codex edge cases', () => {
     ])
       assert.deepStrictEqual(ask(rest), plain)
 
-    const only = { options: ['accept' as const, 'decline' as const], rule: undefined }
+    // These have no such button.
+    const only = { covers: undefined, options: ['accept' as const, 'decline' as const], rule: undefined }
     assert.deepStrictEqual(ask({ kind: 'writeStdin' }), {
       ...{ ...plain, ...only },
       title: 'Type into a running terminal?',

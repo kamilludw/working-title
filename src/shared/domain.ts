@@ -494,6 +494,8 @@ export const Approval = Schema.Union([
     options: Schema.Array(Decision),
     /** The step that waits for it, when the transcript has that. */
     item: Schema.optionalKey(ItemId),
+    /** What `acceptForSession` allows from then on, when that is known. */
+    covers: Schema.optionalKey(Schema.String),
     /** What `acceptInProject` adds to what the project allows. */
     rules: Schema.optionalKey(Schema.Array(Schema.String)),
     by,

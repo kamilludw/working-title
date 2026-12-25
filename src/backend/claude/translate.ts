@@ -767,7 +767,8 @@ export const translateAction = (
     id: ApprovalId.make(options.toolUseID),
     item: ItemId.make(options.toolUseID),
     title,
-    detail: lines(...detail, grant && `“Allow for this session” covers: ${grant.covers}`),
+    detail: lines(...detail),
+    ...(grant && { covers: grant.covers }),
     reason:
       options.decisionReasonType === 'sandboxOverride'
         ? 'This runs outside the sandbox.'

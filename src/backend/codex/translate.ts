@@ -542,7 +542,7 @@ export const translateRequest = (
   changes: ReadonlyMap<ItemId, FileChanges>,
 ): Ask | Refuse => {
   const ask = (
-    approval: Pick<Action, 'title' | 'detail' | 'changes' | 'reason' | 'item'>,
+    approval: Pick<Action, 'title' | 'detail' | 'changes' | 'covers' | 'reason' | 'item'>,
     answer: (decision: Decision) => Reply,
     options: Action['options'] = ['accept', 'acceptForSession', 'decline'],
   ): Ask => ({
@@ -567,11 +567,14 @@ export const translateRequest = (
             const what = command && (isTyping ? command : bare(command))
             const detail = lines(what || 'Codex didn’t say which command.', cwd && `in ${cwd}`, also)
             const step = { item: itemId(rest.turnId, item) }
-            if (kind === 'command' && !extra)
+            if (kind === 'command' && !extra) {
+              // As tried with 0.171.0: it asks again for the same with one more word, or in another folder.
+              const covers = 'exactly this command, in this folder'
               return {
-                ...ask({ title: 'Run this command?', detail, reason, ...step }, reply),
+                ...ask({ title: 'Run this command?', detail, covers, reason, ...step }, reply),
                 ...(command && { command: { line: bare(command), cwd: cwd ?? null } }),
               }
+            }
             // More than a command, so no rule of the project may answer it.
             const title = isTyping
               ? 'Type into a running terminal?'
@@ -617,11 +620,8 @@ export const translateRequest = (
           return ask(
             {
               title: `Allow ${e.serverName}?`,
-              detail: lines(
-                e.message,
-                call && JSON.stringify(call.tool_params, null, 2),
-                canLast && `“Allow for this session” covers: this tool of ${e.serverName}, whatever it is given`,
-              ),
+              detail: lines(e.message, call && JSON.stringify(call.tool_params, null, 2)),
+              ...(canLast && { covers: `this tool of ${e.serverName}, whatever it is given` }),
               reason: null,
             },
             (decision) => {
