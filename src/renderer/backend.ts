@@ -113,16 +113,21 @@ export const schedulesAtom = Backend.runtime.atom(
 export const followUpsAtom = Backend.runtime.atom(
   Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFollowUps', undefined)))),
 )
-/** Signs in for as long as something shows it, and no longer waits once done. */
+/**
+ * Signs in for as long as something shows it, and no longer waits once done. Not kept after that: the next sign-in
+ * would seem to be done already.
+ */
 export const signInAtom = Atom.family((accountId: AccountId) =>
-  Backend.runtime.atom(
-    Stream.unwrap(Backend.use((client) => Effect.succeed(client('SignIn', { accountId })))).pipe(
-      Stream.scan(
-        (): { readonly link: string | null; readonly rejected: string | null } => ({ link: null, rejected: null }),
-        (now, step) => (step._tag === 'Link' ? { ...now, link: step.url } : { ...now, rejected: step.reason }),
+  Backend.runtime
+    .atom(
+      Stream.unwrap(Backend.use((client) => Effect.succeed(client('SignIn', { accountId })))).pipe(
+        Stream.scan(
+          (): { readonly link: string | null; readonly rejected: string | null } => ({ link: null, rejected: null }),
+          (now, step) => (step._tag === 'Link' ? { ...now, link: step.url } : { ...now, rejected: step.reason }),
+        ),
       ),
-    ),
-  ),
+    )
+    .pipe(Atom.setIdleTTL(0)),
 )
 
 export const preferencesAtom = Backend.runtime

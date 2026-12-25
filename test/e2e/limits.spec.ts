@@ -148,6 +148,10 @@ test('sign an added account in again from its chat', async ({ hearthside }) => {
   await page.getByLabel('Code', { exact: true }).fill('ok')
   await page.getByLabel('Code', { exact: true }).press('Enter')
   await expect(anthropic).toContainText('me@work.example')
+  // At once, when the one before is hardly over.
+  await anthropic.getByRole('button', { name: 'Sign in again' }).click()
+  await page.getByLabel('Code', { exact: true }).fill('ok')
+  await anthropic.getByRole('button', { name: 'Cancel' }).click()
   await sections.getByRole('button', { name: 'Back' }).click()
   await hearthside.send('expired')
   // It gets the same message, as nothing was done yet.
