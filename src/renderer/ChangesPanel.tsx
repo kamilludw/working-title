@@ -888,7 +888,7 @@ const ChangeList = ({
   )
 }
 
-/** What else moves while diffs are read, at most. */
+/** How long nothing moves before all diffs seem to be read. */
 const SETTLING = 3_000
 
 /** What has files in it. It goes to one that is asked for. */
@@ -916,6 +916,7 @@ const Scroller = ({
   latest.current = target
   /** Whether it is still on the way there. */
   const going = useRef(aim !== null)
+  const isTouched = useRef(false)
   const setOpen = useAtomSet(openFilesAtom(place))
   const [entering, setEntering] = useAtom(enteringAtom(place))
   const enter = (key: string | null, step: Step) => {
@@ -928,15 +929,22 @@ const Scroller = ({
   const go = useRef(() => {})
   const stop = () => {
     going.current = false
+    isTouched.current = true
   }
   useLayoutEffect(() => {
     const [list, inside] = [scroller.current, content.current]
     if (!list || !inside) return
     const rows = () => [...list.querySelectorAll<HTMLElement>('[data-file]')]
     const above = (row: HTMLElement) => list.getBoundingClientRect().top - row.getBoundingClientRect().top
+    let settling: ReturnType<typeof setTimeout> | undefined
     go.current = () => {
+      if (!going.current) return
+      clearTimeout(settling)
+      settling = setTimeout(() => {
+        going.current = false
+      }, SETTLING)
       const target = latest.current
-      const row = going.current && target && rows().find((row) => row.dataset.file === target.key)
+      const row = target && rows().find((row) => row.dataset.file === target.key)
       if (row) list.scrollTop += target.offset - above(row)
     }
     const observer = new ResizeObserver(() => go.current())
@@ -954,6 +962,7 @@ const Scroller = ({
     })
     return () => {
       observer.disconnect()
+      clearTimeout(settling)
       // Behind a commit or a tall terminal nothing has a place.
       if (scope === null || list.clientHeight === 0) return
       const row = rows().findLast((row) => above(row) >= 0) ?? rows()[0]
@@ -961,17 +970,17 @@ const Scroller = ({
       registry.update(spotsAtom(place), (spots) => ({ ...spots, [scope]: going.current ? latest.current : here }))
     }
   }, [])
+  // Again when the file is gone from a list that came late, unless the user went on from there.
   useLayoutEffect(() => {
-    if (aim === null) return
+    if (aim === null || isTouched.current) return
     going.current = true
     go.current()
-    const timer = setTimeout(stop, SETTLING)
-    return () => clearTimeout(timer)
-  }, [aim])
+  }, [aim, target?.key])
   const [asked, setAsked] = useAtom(askedFileAtom(place))
   useEffect(() => {
     if (asked === null || hidden) return
     setAsked(null)
+    isTouched.current = false
     setAim({ key: asked, offset: 0 })
     // In a low window the panel around it scrolls too.
     scroller.current?.scrollIntoView({ block: 'nearest' })

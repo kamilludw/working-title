@@ -275,17 +275,24 @@ test('go from a diff to the same line in the editor, and come back to the same p
   await panel.getByRole('button', { name: 'Uncommitted' }).click()
   await isBack()
 
+  const isAtTop = async (name: string) => {
+    const row = panel.locator(`li[data-file="Unstaged ${name}"]`)
+    await expect
+      .poll(async () => {
+        const [found, list] = await Promise.all([row.boundingBox(), scroller.boundingBox()])
+        return Math.abs((found?.y ?? 0) - (list?.y ?? 0))
+      })
+      .toBeLessThan(2)
+  }
   // Gone meanwhile: the next one is at the top.
   await hearthside.panel('Files')
   hearthside.git('checkout', 'src/part12.ts')
   await hearthside.panel('Changes')
-  const next = panel.locator('li[data-file="Unstaged src/part13.ts"]')
-  await expect
-    .poll(async () => {
-      const [row, list] = await Promise.all([next.boundingBox(), scroller.boundingBox()])
-      return Math.abs((row?.y ?? 0) - (list?.y ?? 0))
-    })
-    .toBeLessThan(2)
+  await isAtTop('src/part13.ts')
+  // Also when the new list comes long after the panel, as from a slow git.
+  await page.waitForTimeout(3_500)
+  hearthside.git('checkout', 'src/part13.ts')
+  await isAtTop('src/part14.ts')
 })
 
 test('find the comments that wait, and delete one whose file is in no list any more', async ({ hearthside }) => {
