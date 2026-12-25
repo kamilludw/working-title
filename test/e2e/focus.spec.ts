@@ -476,3 +476,35 @@ test('a click on Send or Queue leaves the focus in the message box', async ({ he
   await button(hearthside, 'Queue').click()
   await expect(hearthside.page.getByRole('textbox', { name: 'Name' })).toBeFocused()
 })
+
+test('a page without a message box has the keyboard after settings and a reload', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  const inPage = () => page.evaluate(() => document.activeElement?.closest('main') !== null)
+  for (const open of ['Overview', 'shop']) {
+    await hearthside.sidebar().getByRole('button', { name: open, exact: true }).click()
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('button', { name: 'Templates', exact: true }).click()
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect.poll(inPage, `${open}, back`).toBe(true)
+    await page.reload()
+    await expect.poll(inPage, `${open}, reload`).toBe(true)
+  }
+})
+
+test('an overview without chats leaves the keyboard where it was', async ({ hearthside }) => {
+  const { page } = hearthside
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /^Delete / })
+    .last()
+    .click()
+  await expect(page.getByText('No chats yet.')).toBeVisible()
+  await hearthside.sidebar().getByRole('button', { name: 'shop', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('shop')
+  await page.keyboard.press('Meta+Shift+D')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Overview')
+  await expect(page.getByText('No chats yet.')).toBeVisible()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'shop', exact: true })).toBeFocused()
+})

@@ -88,8 +88,8 @@ const partsFor = (which: string) => {
   const rank = (area: HTMLElement) => (area.matches(which) ? 0 : area.matches('nav') ? 2 : 1)
   return areas().sort((a, b) => rank(a) - rank(b))
 }
-/** Whether arrow keys have somewhere to go on in a part of the window. */
-export const hasRows = (which: string) => areas().some((area) => area.matches(which) && rowsIn(area).length > 0)
+/** Whether arrow keys have somewhere to go on when a row is gone, see `useLostRows`: not in a part that went with it. */
+export const hasRowsLeft = () => latest?.area.isConnected === true && rowsIn(latest.area).length > 0
 
 /** Puts the focus back when what had it is gone or hidden: to `which` part, or the next best that can have it. */
 export const keepFocus = (which: string) => {
@@ -104,6 +104,11 @@ export const keepFocus = (which: string) => {
 }
 /** Whether nobody has the focus, or only what got it from `keepFocus`, so that it may still go to a better place. */
 export const isFocusFree = () => [kept, document.body, null].includes(document.activeElement)
+
+/** Lets what comes next take the focus from what has it, which keeps it when nothing does. */
+export const offerFocus = () => {
+  kept = document.activeElement
+}
 
 /** For what takes a while to be there. Tells later whether it may take the focus: not when the user went elsewhere. */
 export const askForFocus = () => {

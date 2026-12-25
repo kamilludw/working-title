@@ -1,4 +1,4 @@
-import { hasRows, keepFocus } from './areas.ts'
+import { hasRowsLeft, keepFocus } from './areas.ts'
 import { controlsOf } from './arrows.ts'
 
 /** The control with the focus, and where it is. */
@@ -74,7 +74,7 @@ const giveBack = () => {
   const next = nextOf(held)
   if (next) next.focus()
   // Without its row the arrow keys find the nearest one, see `useLostRows`.
-  else if (!row || row.isConnected || !hasRows(area)) keepFocus(area)
+  else if (!row || row.isConnected || !hasRowsLeft()) keepFocus(area)
   // Still the same press, when the row goes only after its buttons. The next row hasn't been pressed.
   hold(pressed && row?.isConnected === true)
 }

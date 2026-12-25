@@ -11,7 +11,7 @@ import {
   type ThreadId,
   type Workspace,
 } from '../shared/domain.ts'
-import { goToArea, keepFocus, useLostRows } from './areas.ts'
+import { goToArea, keepFocus, offerFocus, useLostRows } from './areas.ts'
 import { walkRows } from './arrows.ts'
 import { BackendStopped } from './BackendStopped.tsx'
 import { Boundary, NotShown } from './Boundary.tsx'
@@ -214,8 +214,7 @@ export const App = () => {
   const showOverview = () => {
     // First, as it gives the focus back.
     closeDialog()
-    // The page takes the focus when nothing has it.
-    if (settings !== null || openedProject) (document.activeElement as HTMLElement | null)?.blur()
+    if (settings !== null || openedProject) offerFocus()
     show(null)
   }
   useEffect(() => window.bridge.onOpenOverview(showOverview), [settings, openedProject])
@@ -243,10 +242,9 @@ export const App = () => {
   const inboxOf = openedProject ?? ticketed.find(({ id }) => id === newestIn) ?? ticketed[0]
 
   const isSettings = settings !== null
-  // Settings starts at its sections. At once, before the page there gets the focus.
-  useLayoutEffect(() => {
-    if (isSettings) keepFocus('nav')
-  }, [isSettings])
+  // Settings starts at its sections, and a start at what is open. At once, before the page there gets the focus.
+  const isKnown = known !== null
+  useLayoutEffect(() => keepFocus(isSettings ? 'nav' : 'main'), [isSettings, isKnown])
 
   useLostRows()
   const shortcuts = useShortcuts()
