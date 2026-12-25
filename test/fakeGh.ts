@@ -117,6 +117,8 @@ export interface GitHubState {
   readonly fail?: { readonly code: number; readonly stderr: string } | null
   /** What gh says after a mutation that GitHub did. */
   readonly late?: string | null
+  /** Whether GitHub never got that mutation. */
+  readonly ignores?: boolean
   readonly url: string
   readonly template?: string | null
   readonly permission?: string
@@ -155,6 +157,7 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
   const save = () => fs.writeFileSync(file, JSON.stringify(state))
   const flag = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
   if (state.fail) return refuse(state.fail.stderr, state.fail.code)
+  if (state.ignores && input.includes('mutation')) return refuse(state.late)
   const command = args.slice(0, 2).join(' ')
   const pullRequest = state.pullRequests.find(({ number }: { number: number }) => `${number}` === args[2])
   if (command === 'repo view') return say({ url: state.url })
@@ -241,7 +244,13 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
       const now = { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' }[
         variables.event as string
       ]
-      const review = { id: 'mine', author, viewerDidAuthor: true, body: variables.body, state: now }
+      const review = {
+        id: `mine-${one.reviews.nodes.length}`,
+        author,
+        viewerDidAuthor: true,
+        body: variables.body,
+        state: now,
+      }
       one.reviews.nodes.push({ ...review, submittedAt: '2026-12-23T16:00:00Z' })
       if (now !== 'COMMENTED') {
         one.latestOpinionatedReviews.nodes.push(review)
@@ -299,11 +308,13 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
     if (query.includes('node(id:')) return say({ data: { node: { commits: state.moreChecks } } })
     const found = state.pullRequests.filter((one: { headRefName: string }) => one.headRefName === variables.branch)
     const asked = state.pullRequests.find((one: { number: number }) => one.number === variables.number)
+    const viewerLatestReview =
+      asked?.reviews.nodes.findLast((one: { viewerDidAuthor?: true }) => one.viewerDidAuthor) ?? null
     const branch = variables.base?.replace('refs/heads/', '')
     const base = state.branches?.includes(branch) ? { name: branch } : null
     const answer = query.includes('pullRequests(')
       ? { base, pullRequests: { nodes: found.map((one: Parameters<typeof page>[0]) => page(one)) } }
-      : { pullRequest: asked ? page(asked) : null }
+      : { pullRequest: asked ? { ...page(asked), viewerLatestReview } : null }
     return say({ data: { repository: { ...repository, ...answer } } })
   }
   save()

@@ -782,6 +782,24 @@ describe('the pull request of a branch', () => {
     ),
   )
 
+  it.live('looks whether a review arrived when gh fails, so that it isn’t sent twice', () =>
+    run(
+      Effect.gen(function* () {
+        const gitHub = makeGitHub()
+        const review = { _tag: 'Review', verdict: 'comment', headSha: 'a'.repeat(40), comments: [] } as const
+        gh.set({ pullRequests: [rawPullRequest()], late: 'gh: HTTP 502' })
+        yield* gitHub.change(folder, 12, { ...review, body: 'Nice.' })
+        assert.lengthOf(gh.changes(), 1)
+        // The same words again, of which GitHub got nothing: those of before don't count.
+        gh.set({ ignores: true })
+        assert.strictEqual(
+          (yield* Effect.flip(gitHub.change(folder, 12, { ...review, body: 'Nice.' }))).message,
+          'HTTP 502',
+        )
+      }),
+    ),
+  )
+
   describe('comments on lines', () => {
     const headSha = 'a'.repeat(40)
     const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, at) => `line ${from + at}`)
