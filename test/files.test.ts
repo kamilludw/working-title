@@ -173,6 +173,21 @@ describe('listing', () => {
     }).pipe(Effect.provide(tools)),
   )
 
+  it.effect('takes a folder that goes while git starts for gone', () =>
+    Effect.gen(function* () {
+      write('dist/a.js', '')
+      const exec = yield* Exec
+      const removing = Exec.of({
+        run: (...args) => {
+          rmSync(join(root, 'dist'), { recursive: true })
+          return exec.run(...args)
+        },
+      })
+      const error = yield* listFolder(root, 'dist').pipe(Effect.provideService(Exec, removing), Effect.flip)
+      assert.strictEqual((error as NodeJS.ErrnoException).code, 'ENOENT')
+    }).pipe(Effect.provide(tools)),
+  )
+
   it.effect('runs nothing of a folder that looks like a repository itself', () =>
     Effect.gen(function* () {
       git('init', '-q')

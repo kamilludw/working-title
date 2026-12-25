@@ -38,7 +38,10 @@ export const listFolder = Effect.fnUntraced(function* (root: string, path: strin
   const { stdout } = yield* tryGit(['-c', 'safe.bareRepository=explicit', 'check-ignore', '-z', '--stdin'], {
     cwd: folder,
     input: found.map(({ name }) => `./${name}`).join('\0'),
-  })
+  }).pipe(
+    // Git can't start in a folder that went in between. Then that is what went wrong.
+    Effect.tapError(() => Effect.tryPromise({ try: () => stat(folder), catch: (error) => error })),
+  )
   const ignored = new Set(stdout.split('\0'))
   return found
     .sort((a, b) => Number(b.isFolder) - Number(a.isFolder) || byName.compare(a.name, b.name))
