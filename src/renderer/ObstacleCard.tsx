@@ -4,6 +4,7 @@ import { type Account, accountLabel, type Obstacle, type Settings, type Thread, 
 import { continuesAt, isTimed, limitReached } from '../shared/limits.ts'
 import { BUSY, limitText, momentOf, OFFLINE, signedOutText } from '../shared/obstacleText.ts'
 import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
+import { nowAtom } from './now.ts'
 import { once } from './once.ts'
 import { OwnSignIn } from './Settings.tsx'
 import { settingsAtom } from './ui.ts'
@@ -15,8 +16,9 @@ const BUTTON = 'rounded border border-line px-3 py-1 hover:bg-panel'
 const SwitchButton = (props: { readonly account: Account; readonly label: string; readonly onClick: () => void }) => {
   const status = useAtomValue(statusAtom(props.account.id))
   const usage = useAtomValue(usageAtom(props.account.id))
+  const now = useAtomValue(nowAtom)
   const isSignedIn = AsyncResult.isSuccess(status) && status.value._tag === 'SignedIn'
-  const isUsedUp = AsyncResult.isSuccess(usage) && limitReached(usage.value)?.model === null
+  const isUsedUp = AsyncResult.isSuccess(usage) && limitReached(usage.value, now)?.model === null
   if (!isSignedIn || isUsedUp) return null
   return (
     <button type="button" title="Gets the messages above too" className={BUTTON} onClick={props.onClick}>

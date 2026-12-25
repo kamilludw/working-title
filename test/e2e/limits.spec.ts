@@ -92,6 +92,21 @@ test('continue with another agent, which gets the message that was not answered'
   await expect(hearthside.transcript().getByText('limit 3600')).toHaveCount(2)
 })
 
+test('offer another agent again once its limit is over', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.clock.install()
+  await page.reload()
+  await hearthside.send('nearly 100')
+  await expect(hearthside.transcript()).toContainText('Nearly used up')
+  await hearthside.send('limit 3600')
+  await card(page).getByRole('button', { name: 'Continue with Codex' }).click()
+  await expect(hearthside.transcript()).toContainText('Go on where you stopped.')
+  await hearthside.send('limit 36000')
+  await expect(card(page).getByRole('button')).toHaveText([/^Continue at/])
+  await page.clock.fastForward('02:00:00')
+  await expect(card(page).getByRole('button')).toHaveText([/^Continue at/, 'Continue with Claude'])
+})
+
 test('continue with the other account of the same agent, once it is signed in', async ({ hearthside }) => {
   const { page } = hearthside
   const sections = page.getByRole('navigation', { name: 'Settings' })

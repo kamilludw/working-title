@@ -1,0 +1,8 @@
+import { Atom } from 'effect/reactivity'
+
+/** The time, every half a minute. */
+export const nowAtom = Atom.make((get) => {
+  const timer = setInterval(() => get.setSelf(Date.now()), 30_000)
+  get.addFinalizer(() => clearInterval(timer))
+  return Date.now()
+})

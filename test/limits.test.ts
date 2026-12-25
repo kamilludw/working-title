@@ -284,9 +284,17 @@ describe('limits', () => {
   it('that are reached: the one over last, those of a model only without a general one', () => {
     const [first, last] = [limit(100, { period: '5 hours', resetsAt: 1 }), limit(100, { resetsAt: 2 })]
     const model = limit(100, { model: 'Fable', resetsAt: 3 })
-    assert.strictEqual(limitReached([first, model, last, limit(99)]), last)
-    assert.strictEqual(limitReached([model, limit(99)]), model)
-    assert.isNull(limitReached([limit(99)]))
+    assert.strictEqual(limitReached([first, model, last, limit(99)], 0), last)
+    assert.strictEqual(limitReached([model, limit(99)], 0), model)
+    assert.isNull(limitReached([limit(99)], 0))
+  })
+  it('that are reached: not those that are over, for which a minute is added', () => {
+    const [first, last] = [limit(100, { period: '5 hours', resetsAt: HOUR }), limit(100, { resetsAt: 2 * HOUR })]
+    assert.strictEqual(limitReached([first], continuesAt(HOUR) - 1), first)
+    assert.isNull(limitReached([first], continuesAt(HOUR)))
+    assert.strictEqual(limitReached([first, last], continuesAt(HOUR)), last)
+    const model = limit(100, { model: 'Fable' })
+    assert.strictEqual(limitReached([first, model], continuesAt(HOUR)), model)
   })
   it('that are near: only those that count for the model and are not over', () => {
     assert.isNull(limitNear([limit(90), limit(95, { model: 'Fable' }), limit(99, { resetsAt: 5 })], 'Opus 5.6', 10))

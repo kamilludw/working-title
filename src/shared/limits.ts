@@ -10,9 +10,14 @@ import {
 } from './domain.ts'
 import { CLEARED, toHandOver } from './transcript.ts'
 
+/** The agent's clock may be a little behind, and too early would only fail again. */
+export const continuesAt = (resetsAt: number) => resetsAt + 60_000
+
 /** Of the account's limits, the one that keeps it from working. */
-export const limitReached = (limits: ReadonlyArray<UsageLimit>): UsageLimit | null => {
-  const reached = limits.filter(({ percent }) => percent >= 100)
+export const limitReached = (limits: ReadonlyArray<UsageLimit>, now: number): UsageLimit | null => {
+  const reached = limits.filter(
+    ({ percent, resetsAt }) => percent >= 100 && (resetsAt === null || continuesAt(resetsAt) > now),
+  )
   const general = reached.filter(({ model }) => model === null)
   // All of them have to be over.
   const last = ({ resetsAt }: UsageLimit) => resetsAt ?? Number.MAX_VALUE
@@ -34,9 +39,6 @@ export const limitNear = (
 
 /** Whether a message waits for the end of a limit. Long after that it only goes when the user sends it. */
 export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at }) => at !== undefined)
-
-/** The agent's clock may be a little behind, and too early would only fail again. */
-export const continuesAt = (resetsAt: number) => resetsAt + 60_000
 
 /** Why the last turn failed. Null once there is a newer message. */
 const failureIn = (items: ReadonlyArray<Item>) => {

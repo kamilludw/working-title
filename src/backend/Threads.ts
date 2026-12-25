@@ -777,7 +777,7 @@ export class Threads extends Context.Service<
           Effect.timeout('10 seconds'),
           Effect.catchCause(() => Effect.succeed([])),
         )
-        const reached = limitReached(limits)
+        const reached = limitReached(limits, yield* Clock.currentTimeMillis)
         if (!reached) return failure
         const { model, period, resetsAt } = reached
         return { reason, obstacle: { _tag: 'Limit', limit: { period, model }, resetsAt } } satisfies Failure

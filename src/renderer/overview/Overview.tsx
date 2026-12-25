@@ -36,6 +36,7 @@ import { aboutFinishing, useFinishChat } from '../FinishChat.tsx'
 import { PlaceContext, ShortPaths } from '../files/FileLink.tsx'
 import { folderAtom } from '../files/state.ts'
 import { Icon, IconButton } from '../Icon.tsx'
+import { nowAtom } from '../now.ts'
 import { GoOnButton } from '../ObstacleCard.tsx'
 import { once } from '../once.ts'
 import { ProviderIcon } from '../ProviderIcon.tsx'
@@ -59,16 +60,6 @@ import {
   topAtom,
   visitAtom,
 } from './state.ts'
-
-/** The time, every half a minute. */
-const useNow = () => {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000)
-    return () => clearInterval(timer)
-  }, [])
-  return now
-}
 
 const NONE: ReadonlyArray<BranchPullRequest> = []
 
@@ -425,7 +416,7 @@ export const Overview = (props: {
   const groups = useAtomValue(overviewAtom)
   const followUps = AsyncResult.getOrElse(useAtomValue(followUpsAtom), () => null)
   const { found, problem } = usePullRequests()
-  const now = useNow()
+  const now = useAtomValue(nowAtom)
   const registry = useContext(RegistryContext)
   const page = useRef<HTMLDivElement>(null)
   const setAtTop = useAtomSet(topAtom)
