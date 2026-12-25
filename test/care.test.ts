@@ -243,6 +243,9 @@ describe('looking after a pull request', () => {
     assert(step._tag === 'Ask')
     assert.deepStrictEqual([step.keys.at(0), step.keys.at(-1), step.keys.length], ['c32', 'c61', 30])
     assert.strictEqual(stepFor(pullRequestOf(threadWith(...all)), ['c1', ...step.keys])._tag, 'Wait')
+    // Some of what it isn't told can be new too.
+    const asked = askedAbout(pullRequestOf(threadWith(...all)), ['c1'])
+    assert.include(asked, '@ben: c61?\n\n(GitHub has 30 more comments in this discussion.)')
   })
   it('says once for each commit that all is well', () => {
     const good = pullRequestOf({ commits: PASSED })

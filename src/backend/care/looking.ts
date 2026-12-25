@@ -48,7 +48,7 @@ const newsIn = (pullRequest: PullRequest, seen: ReadonlySet<string>, since: numb
     // What the user has answered is dealt with.
     const answered = thread.comments.findLastIndex(({ from }) => from === 'user')
     const comments = thread.comments.slice(answered + 1).filter(({ from, id }) => from === 'team' && !seen.has(id))
-    return comments.length === 0 ? [] : [{ ...thread, comments, leftOut: 0 }]
+    return comments.length === 0 ? [] : [{ ...thread, comments }]
   }),
   // They can't be resolved, so an old one only counts while it holds up the pull request.
   reviews: pullRequest.comments.filter(

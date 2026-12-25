@@ -102,7 +102,9 @@ export const askToAddress = ({ number }: PullRequest, threads: ReadonlyArray<Rev
       const texts = [
         ...(code === '' ? [] : [`The end of its diff:\n${code}`]),
         ...comments.map(({ author, body }) => `@${author}: ${body.trim()}`),
-        ...(leftOut > 0 ? [`(${leftOut} more after the first are only on GitHub.)`] : []),
+        ...(leftOut > 0
+          ? [`(GitHub has ${leftOut} more ${leftOut === 1 ? 'comment' : 'comments'} in this discussion.)`]
+          : []),
       ]
       return `${whereIs(thread)}\n${quoted(texts.join('\n\n'))}`
     }),
