@@ -375,6 +375,9 @@ export type StartAt =
   /** Named as in `listBranches`. */
   | { readonly _tag: 'Branch'; readonly name: string }
 
+/** Notes in the config of a branch which one it goes on from, until the main branch has all of that. */
+export const PARENT = 'hearthside-parent'
+
 const onServer = (name: string) => name.replace(/^origin\//, '')
 
 /** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */
@@ -406,8 +409,8 @@ export const addWorktree = Effect.fnUntraced(function* (
 ) {
   const isLocal = yield* exists(cwd, `${LOCAL}${branch}`)
   const known = yield* defaultBranch(cwd)
-  const start = from?._tag === 'Branch' ? from.name : known?.startsWith('origin/') ? known : null
-  const wanted = start === null ? [branch] : [onServer(start), branch]
+  const main = known?.startsWith('origin/') ? [known] : []
+  const wanted = new Set([...main, ...(from?._tag === 'Branch' ? [from.name] : []), branch].map(onServer))
   // One after the other: two at once can get in each other's way.
   const failed =
     isLocal || !(yield* hasOrigin(cwd)) ? [] : yield* Effect.forEach(wanted, (name) => fetchBranch(cwd, name))
@@ -432,6 +435,9 @@ export const addWorktree = Effect.fnUntraced(function* (
   if (isFork) yield* Effect.promise(() => markAsFork(path))
   // What a pull request goes into, also for gh. It has to be there.
   if (chosen?.isThere) yield* git(['config', `branch.${branch}.gh-merge-base`, onServer(chosen.base)], { cwd })
+  // One without anything of its own, such as a new release, would look merged from the start.
+  if (chosen?.isThere && known !== null && !(yield* addsNothing(cwd, chosen.base, known)))
+    yield* git(['config', `branch.${branch}.${PARENT}`, onServer(chosen.base)], { cwd })
   const stale = problem === undefined ? [] : [`Could not fetch, so this starts from what was fetched last. ${problem}`]
   return { worktree: { path, base }, isFork, notices: [...stale, ...notices] }
 })

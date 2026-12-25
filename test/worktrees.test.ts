@@ -197,8 +197,38 @@ describe('worktrees', () => {
         git(shop, 'fetch', '-q')
         assert.strictEqual(yield* nameOfBase(worktree.path), 'origin/main')
         // A pull request into a branch that main has too is still one into that.
-        git(shop, 'config', '--unset', 'branch.child.gh-merge-base')
+        git(shop, 'config', '--unset', 'branch.child.hearthside-parent')
         assert.strictEqual(yield* nameOfBase(worktree.path), 'origin/parent')
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('stays with a chosen branch that had nothing of its own yet, such as a new release', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, shop, tools } = yield* setup
+      const colleague = join(dir, 'colleague')
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      // This clone has yet to hear of the main that the release was cut from.
+      commit(colleague, { 'b.txt': '' })
+      git(colleague, 'push', '-q', 'origin', 'main', 'main:release')
+      yield* Effect.gen(function* () {
+        git(shop, 'fetch', '-q', 'origin', 'release:refs/remotes/origin/release')
+        git(shop, 'update-ref', 'refs/remotes/origin/main', 'main')
+        const { worktree } = yield* Repo.addWorktree(shop, 'fix', Effect.void, {
+          _tag: 'Branch',
+          name: 'origin/release',
+        })
+        commit(colleague, { 'c.txt': '' })
+        git(colleague, 'push', '-q', 'origin', 'main')
+        git(shop, 'fetch', '-q')
+        commit(worktree.path, { 'fix.txt': '' })
+        const changes = yield* readChanges(worktree.path, worktree.base, 'branch')
+        assert.deepStrictEqual(changes._tag === 'Repository' && changes.base, {
+          from: 'origin/release',
+          ahead: 1,
+          behind: 0,
+        })
+        assert.strictEqual(git(shop, 'config', '--get', 'branch.fix.gh-merge-base'), 'release')
       }).pipe(Effect.provide(tools))
     }),
   )

@@ -11,7 +11,7 @@ import {
   type Comparison,
   type Distance,
 } from '../../shared/rpc/git.ts'
-import { addsNothing, countUnpushed } from '../worktrees/repo.ts'
+import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
 import { findCheckpoint, indexSince } from './checkpoints.ts'
 import { git, tryGit } from './git.ts'
 import { readStopped } from './stopped.ts'
@@ -98,12 +98,12 @@ const DEFAULTS = ['remotes/origin/HEAD', 'remotes/origin/main', 'remotes/origin/
 const nameOfRef = (ref: string) =>
   /^[0-9a-f]{40,}$/.test(ref) ? ref.slice(0, 7) : ref.replace(/^refs\/(heads|remotes)\//, '')
 
-/** Whether the user made the branch of this folder to go on from `base`, as `addWorktree` notes it. */
-const isStartOfBranch = Effect.fnUntraced(function* (root: string, base: string) {
+/** Whether the user made the branch of this folder to go on from the work in `base`, as `addWorktree` notes it. */
+const isParent = Effect.fnUntraced(function* (root: string, base: string) {
   const { stdout: head } = yield* tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: root })
   const branch = head.trim().replace(/^refs\/heads\//, '')
   if (branch === '') return false
-  const { stdout } = yield* tryGit(['config', '--get', `branch.${branch}.gh-merge-base`], { cwd: root })
+  const { stdout } = yield* tryGit(['config', '--get', `branch.${branch}.${PARENT}`], { cwd: root })
   return stdout.trim() === base.replace(/^origin\//, '')
 })
 
@@ -112,9 +112,9 @@ export const findBaseRef = Effect.fnUntraced(function* (root: string, wanted: st
   const resolves = (name: string) =>
     tryGit(['rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`], { cwd: root })
   const known = wanted !== null && (yield* resolves(wanted)).code === 0
-  const isChosen = known && (yield* isStartOfBranch(root, wanted))
+  const goesOn = known && (yield* isParent(root, wanted))
   const refs =
-    known && !isChosen
+    known && !goesOn
       ? []
       : (yield* git(['for-each-ref', '--format=%(refname) %(symref)', ...DEFAULTS.map((name) => `refs/${name}`)], {
           cwd: root,
@@ -123,7 +123,7 @@ export const findBaseRef = Effect.fnUntraced(function* (root: string, wanted: st
   const [name, target] = found?.split(' ') ?? []
   const main = target || name
   // Git keeps the branch of a server that was merged and deleted there.
-  const isOver = isChosen && main !== undefined && (yield* addsNothing(root, wanted, main))
+  const isOver = goesOn && main !== undefined && (yield* addsNothing(root, wanted, main))
   const ref = known && !isOver ? wanted : main
   return ref ? { ref, name: nameOfRef(ref) } : null
 })
