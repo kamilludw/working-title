@@ -6,6 +6,8 @@ import { Rejected } from '../../shared/rejected.ts'
 const isGits = (path: string) => path.split(sep).some((part) => part.toLowerCase() === '.git')
 const gits = () => new Rejected({ message: 'What belongs to git itself can’t be opened here.' })
 const leaves = (path: string) => path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)
+/** Whether `path` is `folder` or in it, links not followed. */
+export const isInside = (folder: string, path: string) => !leaves(relative(folder, path))
 
 /** Where `path` is, links not followed. Throws `Rejected` when that isn't in `root`. */
 const locate = (root: string, path: string) => {

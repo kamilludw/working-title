@@ -39,7 +39,6 @@ export const setupAtom = Atom.family((projectId: ProjectId) =>
   Backend.runtime.atom(Backend.use((client) => client('ReadSetup', { projectId }))),
 )
 
-/** The last part of a path. */
-export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+export { nameOf } from './files/tabs.ts'
 export const branchOf = ({ branch, commit }: { readonly branch: string | null; readonly commit: string }) =>
   branch ?? commit.slice(0, 7)

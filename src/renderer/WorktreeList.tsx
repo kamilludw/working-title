@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useState } from 'react'
 import { isActive, type Project, type ProjectId, type Thread } from '../shared/domain.ts'
+import { count } from '../shared/markdown.ts'
 import type { ListedWorktree, Loss, WorktreeState } from '../shared/rpc/worktrees.ts'
 import { BRANCH_PATTERN } from '../shared/ticket.ts'
 import { age } from './ages.ts'
@@ -25,8 +26,6 @@ const FIXED: Record<NonNullable<ListedWorktree['fixed']>, string> = {
   parent: 'Has other worktrees inside',
   locked: 'Locked with git worktree lock',
 }
-
-const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
 
 /** Two lists of the same worktrees must share an atom, so this goes by text. */
 const sizeAtom = Atom.family((key: string) => {

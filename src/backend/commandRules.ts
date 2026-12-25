@@ -1,4 +1,5 @@
-import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { basename, isAbsolute, resolve } from 'node:path'
+import { isInside } from './files/paths.ts'
 
 /** Tools whose first argument says what they do. */
 const TWO_WORDS = new Set(
@@ -157,10 +158,6 @@ export const partsOf = (line: string): ReadonlyArray<Part> | null => {
   return parts.every(({ words }) => words.length > 0) ? parts : null
 }
 
-const isInside = (folder: string, path: string) => {
-  const route = relative(folder, path)
-  return route !== '..' && !route.startsWith('../') && !isAbsolute(route)
-}
 /** Changes nothing and shows nothing from outside the folder. */
 const isHarmless = ({ piped, words }: Part, folder: string) => {
   const [tool = '', ...args] = words

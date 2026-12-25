@@ -1,5 +1,5 @@
 import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
-import { Cause, Effect } from 'effect'
+import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { Shortcuts } from '../shared/commands.ts'
@@ -8,6 +8,7 @@ import { About } from './About.tsx'
 import { AppearanceSettings } from './AppearanceSettings.tsx'
 import { type Call, signInAtom, statusAtom, usageAtom } from './backend.ts'
 import { CopyButton } from './CopyButton.tsx'
+import { messageOf } from './call.ts'
 import { GeneralSettings } from './GeneralSettings.tsx'
 import { HealthPage } from './HealthPage.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
@@ -23,7 +24,6 @@ import { UsageDetails } from './Usage.tsx'
 import { UsagePage } from './UsagePage.tsx'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 hover:bg-panel'
-const messageOf = (cause: Cause.Cause<unknown>) => Cause.prettyErrors(cause)[0]?.message ?? 'Something went wrong.'
 
 /** Signs in while it is shown. */
 const SignIn = (props: {

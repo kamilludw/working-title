@@ -3,6 +3,7 @@ import { Cause } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import { type Account, accountLabel, type Project, SCRATCH, type Thread, UNSET } from '../shared/domain.ts'
+import { count } from '../shared/markdown.ts'
 import { About } from './About.tsx'
 import { Elsewhere } from './BringIn.tsx'
 import { catalogsAtom, claudeNotesAtom, memoryAtom, modelsAtom, projectContextAtom } from './backend.ts'
@@ -21,8 +22,6 @@ import { TicketAddress } from './TicketLink.tsx'
 import { ChooseFolder } from './WherePicker.tsx'
 import { BranchPattern, SetupCommand, WorktreeList } from './WorktreeList.tsx'
 import { headAtom } from './worktrees.ts'
-
-const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
 
 const Row = (props: { readonly name: string; readonly about: string; readonly children: ReactNode }) => (
   <div className="flex items-baseline gap-4 border-t border-line py-3 first:border-t-0">

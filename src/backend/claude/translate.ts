@@ -1,4 +1,3 @@
-import { isAbsolute, relative } from 'node:path'
 import type {
   CanUseTool,
   PermissionResult,
@@ -28,6 +27,7 @@ import {
 } from '../../shared/domain.ts'
 import { CLEARED, STARTED, SUMMARISED } from '../../shared/transcript.ts'
 import type { ProviderEvent, ShellCommand } from '../Driver.ts'
+import { isInside } from '../files/paths.ts'
 import { signInNotice } from '../SharedContext.ts'
 import { withStep } from '../subagents.ts'
 import { isPlanTool, makePlan } from './plan.ts'
@@ -517,11 +517,6 @@ type AskOptions = Pick<
 > & {
   /** Sent by the SDK, but missing from its types. */
   readonly decisionReasonType?: string
-}
-
-const isInside = (folder: string, path: string) => {
-  const route = relative(folder, path)
-  return route !== '..' && !route.startsWith('../') && !isAbsolute(route)
 }
 
 /**

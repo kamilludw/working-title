@@ -19,7 +19,7 @@ import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { create, filesHandlers, move, readContent, saveText } from '../src/backend/files/files.ts'
 import { listFiles, listFolder } from '../src/backend/files/list.ts'
-import { toChange, toRead } from '../src/backend/files/paths.ts'
+import { isInside, toChange, toRead } from '../src/backend/files/paths.ts'
 import { parseMatch, search } from '../src/backend/files/search.ts'
 import { Watcher } from '../src/backend/files/Watcher.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -59,6 +59,12 @@ const textOf = async (path: string) => {
 }
 
 describe('paths', () => {
+  it('are inside a folder, or the folder itself', () => {
+    for (const path of ['/shop', '/shop/a', '/shop/a/../b', '/shop/..x', '/shop/..x/a'])
+      assert.isTrue(isInside('/shop', path), path)
+    for (const path of ['/', '/shop/..', '/shop/../x', '/shopping', '/etc/hosts'])
+      assert.isFalse(isInside('/shop', path), path)
+  })
   it('stay in the folder, also through links, and out of git’s own', async () => {
     write('src/a.ts', '')
     mkdirSync(join(home, 'secret'))

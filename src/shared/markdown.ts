@@ -26,7 +26,7 @@ const code = (text: string) => {
   return short.includes('`') ? `${ticks} ${short} ${ticks}` : `${ticks}${short}${ticks}`
 }
 const quote = (text: string) => text.trim().replace(/^/gm, '> ')
-const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
+export const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
 
 /** What something is in the text: said by the user or the agent, or a line in a list of what the agent did. */
 type Part = { readonly by: 'You' | 'Agent'; readonly text: string } | { readonly did: string; readonly more: string }
