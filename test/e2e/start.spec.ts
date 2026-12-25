@@ -139,6 +139,33 @@ test('start from tickets, each in a worktree of its own', async ({ hearthside })
   await expect(hearthside.transcript()).not.toContainText('Echo')
 })
 
+test('choose what the agents of tickets may do, and full access each time', async ({ hearthside }) => {
+  const { page } = hearthside
+  const permission = dialog(hearthside).getByLabel('Permissions')
+  const planFirst = dialog(hearthside).getByLabel('Plan first')
+  const show = () => page.keyboard.press('ControlOrMeta+Shift+N')
+  await page.getByLabel('Permissions').selectOption('Full access')
+  await show()
+  await expect(permission).toHaveValue('ask')
+  await permission.selectOption('Full access')
+  await page.keyboard.press('Escape')
+  await expect(dialog(hearthside)).toBeHidden()
+  await show()
+  await expect(permission).toHaveValue('ask')
+  await permission.selectOption('Edit files')
+  await planFirst.click()
+  await dialog(hearthside).getByLabel('Tickets').fill('tidy docs')
+  await dialog(hearthside).getByRole('button', { name: 'Start', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'tidy docs' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Build it' })).toBeVisible()
+  await expect(page.getByLabel('Permissions')).toHaveValue('edit')
+  await expect(page.getByLabel('Plan first')).toBeChecked()
+  // As the newest chat has it, but for the plan.
+  await show()
+  await expect(permission).toHaveValue('edit')
+  await expect(planFirst).not.toBeChecked()
+})
+
 test('close the window for tickets while the chats are being made', async ({ hearthside }) => {
   const bin = join(hearthside.home, 'bin')
   mkdirSync(bin)

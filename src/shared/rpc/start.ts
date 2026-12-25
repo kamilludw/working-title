@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
-import { AccountId, Message, ProjectId, Settings, ThreadId } from '../domain.ts'
+import { AccountId, Message, Permission, ProjectId, Settings, ThreadId } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
 
 export const TemplateId = Schema.String.pipe(Schema.brand('TemplateId'))
@@ -51,6 +51,8 @@ export const StartRpc = RpcGroup.make(
       projectId: ProjectId,
       accountId: AccountId,
       settings: Settings,
+      permission: Permission,
+      planning: Schema.Boolean,
       title: Schema.String,
       branch: Schema.String,
       text: Schema.NullOr(Schema.String),

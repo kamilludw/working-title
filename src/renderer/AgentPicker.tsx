@@ -25,6 +25,36 @@ const PERMISSIONS: Record<Permission, { readonly name: string; readonly title: s
   full: { name: 'Full access', title: 'Never asks. It can do anything you can do on this computer.' },
 }
 
+export const PermissionSelect = ({
+  permission,
+  disabled,
+  onChange,
+}: {
+  readonly permission: Permission
+  readonly disabled: boolean
+  readonly onChange: (permission: Permission) => void
+}) => (
+  <span
+    className={`relative flex items-center has-enabled:hover:text-text ${permission === 'full' ? 'text-warn' : ''}`}
+    title={PERMISSIONS[permission].title}
+  >
+    <select
+      aria-label="Permissions"
+      value={permission}
+      disabled={disabled}
+      className="field-sizing-content appearance-none rounded bg-transparent py-1 pr-5"
+      onChange={(event) => onChange(event.target.value as Permission)}
+    >
+      {Object.entries(PERMISSIONS).map(([id, { name, title }]) => (
+        <option key={id} value={id} title={title}>
+          {name}
+        </option>
+      ))}
+    </select>
+    <Icon name="chevron" className="pointer-events-none absolute right-0 rotate-90" />
+  </span>
+)
+
 const isEmpty = (result: AsyncResult.AsyncResult<Catalog, unknown>) =>
   AsyncResult.isSuccess(result) && result.value.models.length === 0
 
@@ -149,25 +179,7 @@ export const AgentPicker = ({
         disabled={disabled}
         onChange={onPlanning}
       />
-      <span
-        className={`relative flex items-center has-enabled:hover:text-text ${permission === 'full' ? 'text-warn' : ''}`}
-        title={PERMISSIONS[permission].title}
-      >
-        <select
-          aria-label="Permissions"
-          value={permission}
-          disabled={disabled}
-          className="field-sizing-content appearance-none rounded bg-transparent py-1 pr-5"
-          onChange={(event) => onPermission(event.target.value as Permission)}
-        >
-          {Object.entries(PERMISSIONS).map(([id, { name, title }]) => (
-            <option key={id} value={id} title={title}>
-              {name}
-            </option>
-          ))}
-        </select>
-        <Icon name="chevron" className="pointer-events-none absolute right-0 rotate-90" />
-      </span>
+      <PermissionSelect permission={permission} disabled={disabled} onChange={onPermission} />
       {context && <ContextBar context={context} threadId={thread.id} provider={provider} accounts={accounts} />}
     </>
   )

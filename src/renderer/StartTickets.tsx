@@ -6,6 +6,7 @@ import {
   type Account,
   AccountId,
   accountLabel,
+  type Permission,
   type Project,
   type ProjectId,
   type Settings,
@@ -16,10 +17,12 @@ import {
 import { KNOWN, namesIn } from '../shared/placeholders.ts'
 import type { Template } from '../shared/rpc/start.ts'
 import { BRANCH_PATTERN, branchFor, type Ticket, ticketFrom } from '../shared/ticket.ts'
+import { PermissionSelect } from './AgentPicker.tsx'
 import { catalogsAtom } from './backend.ts'
 import { useCall } from './call.ts'
 import { ModelMenu } from './ModelMenu.tsx'
 import { modelLists } from './modelLists.ts'
+import { Switch } from './Switch.tsx'
 import { lastSelection } from './selection.ts'
 import { resolve, withModel } from './settings.ts'
 import { branchPatternAtom, templatesAtom } from './startAtoms.ts'
@@ -68,6 +71,9 @@ export const StartTickets = (props: {
   const [lines, setLines] = useAtom(linesAtom)
   const [projectId, setProjectId] = useState<ProjectId>(props.project.id)
   const [chosen, setChosen] = useState<{ readonly account: Account; readonly settings: Settings } | null>(null)
+  /** Null until it is chosen here: full access never comes from another chat. */
+  const [allowed, setAllowed] = useState<Permission | null>(null)
+  const [planning, setPlanning] = useState(false)
   const [templateId, setTemplateId] = useAtom(templateAtom)
   const [busy, setBusy] = useAtom(busyAtom)
   const [problems, setProblems] = useAtom(problemsAtom)
@@ -82,10 +88,14 @@ export const StartTickets = (props: {
 
   // As the newest chat has it, here or else anywhere.
   const latest = [...threads.filter((thread) => thread.projectId === project.id), ...threads]
-    .map(({ account: id, settings }) => ({ account: accounts.find((it) => it.id === id), settings }))
+    .map(({ account: id, permission, settings }) => ({
+      ...{ permission, settings },
+      account: accounts.find((it) => it.id === id),
+    }))
     .find(({ account }) => account !== undefined)
   const account = chosen?.account ?? latest?.account ?? accounts.find(({ id }) => id === AccountId.make('claude'))
   const settings = chosen?.settings ?? { ...(latest?.settings ?? UNSET), speed: null, ultracode: null }
+  const permission = allowed ?? (latest && latest.permission !== 'full' ? latest.permission : 'ask')
   const catalog = account && catalogs.get(account.id)
   const now = catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, settings) : null
 
@@ -117,7 +127,7 @@ export const StartTickets = (props: {
           yield* client('StartThread', {
             projectId: project.id,
             accountId: account.id,
-            settings,
+            ...{ settings, permission, planning },
             title: titleFor(ticket),
             branch,
             text: send ? text : null,
@@ -230,6 +240,14 @@ export const StartTickets = (props: {
               }}
             />
           )}
+          <Switch
+            label="Plan first"
+            title="Proposes what to do, and changes nothing yet"
+            checked={planning}
+            disabled={busy}
+            onChange={setPlanning}
+          />
+          <PermissionSelect permission={permission} disabled={busy} onChange={setAllowed} />
         </div>
         {problems.length > 0 && (
           <div role="alert" className="text-xs text-bad">

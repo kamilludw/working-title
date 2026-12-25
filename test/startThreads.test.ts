@@ -27,6 +27,7 @@ import { isFromFork, markAsFork } from '../src/backend/worktrees/head.ts'
 import { AccountId, PROVIDER_NAMES, type Thread, type ThreadId, UNSET } from '../src/shared/domain.ts'
 
 const [CODEX, CLAUDE] = [AccountId.make('codex'), AccountId.make('claude')]
+const ASKING = { permission: 'ask', planning: false } as const
 
 /** The handlers on a database of their own, with a repo `shop` and a folder `plain` that is none. */
 const setup = Effect.gen(function* () {
@@ -278,7 +279,14 @@ describe('chats for tickets', () => {
       const { all, answered, git, plain, said, shop, start, threads, until } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
       const settings = { ...UNSET, model: 'sol-5' }
-      const work = { projectId, accountId: CODEX, settings, title: 'ADPLAT-1 Fix it', branch: 'ADPLAT-1-fix-it' }
+      const work = {
+        projectId,
+        accountId: CODEX,
+        settings,
+        ...ASKING,
+        title: 'ADPLAT-1 Fix it',
+        branch: 'ADPLAT-1-fix-it',
+      }
       const id = yield* start.StartThread({ ...work, text: 'Fix ADPLAT-1' })
       const thread = yield* answered(id)
       assert.strictEqual(thread.title, 'ADPLAT-1 Fix it')
@@ -299,6 +307,15 @@ describe('chats for tickets', () => {
       const folder = yield* threads.addProject(plain)
       const inPlain = yield* start.StartThread({ ...work, projectId: folder.id, text: 'hi' })
       assert.isNull((yield* answered(inPlain)).worktree)
+
+      // As chosen, whatever the newest chat has, and before the message goes.
+      const inFolder = { ...work, projectId: folder.id, text: 'settings' }
+      const free = yield* start.StartThread({ ...inFolder, permission: 'full' })
+      assert.strictEqual((yield* answered(free)).permission, 'full')
+      assert.include((yield* said(free))[0], '"permission":"full"')
+      const planned = yield* start.StartThread({ ...inFolder, planning: true })
+      assert.deepInclude(yield* answered(planned), { permission: 'ask', planning: true })
+      assert.deepStrictEqual(yield* said(planned), ['What do you think?'])
     }).pipe(Effect.scoped),
   )
   it.live('need a commit to start from, here or on the server', () =>
@@ -307,7 +324,7 @@ describe('chats for tickets', () => {
       const empty = join(dir, 'empty')
       git(dir, 'init', '-qb', 'main', empty)
       const { id: projectId } = yield* threads.addProject(empty)
-      const work = { projectId, accountId: CODEX, settings: UNSET, title: 'A', branch: 'theirs', text: 'go' }
+      const work = { projectId, accountId: CODEX, settings: UNSET, ...ASKING, title: 'A', branch: 'theirs', text: 'go' }
       const refusal =
         'This repo has no commits yet, and a worktree needs one. Make a first commit in Changes, or work in the project folder.'
       assert.strictEqual((yield* Effect.flip(start.StartThread(work))).message, refusal)
@@ -334,7 +351,7 @@ describe('chats for tickets', () => {
     Effect.gen(function* () {
       const { all, shop, start, threads } = yield* setup
       const { id: projectId } = yield* threads.addProject(shop)
-      const work = { projectId, accountId: CODEX, settings: UNSET, title: 'A', branch: 'same', text: null }
+      const work = { projectId, accountId: CODEX, settings: UNSET, ...ASKING, title: 'A', branch: 'same', text: null }
       const ends = yield* Effect.all([start.StartThread(work), start.StartThread(work)].map(Effect.exit), {
         concurrency: 2,
       })
@@ -537,7 +554,15 @@ describe('asking both', () => {
       writeFileSync(join(shop, '.worktreeinclude'), '.env\n')
       writeFileSync(join(shop, '.env'), 'KEY=1\n')
       const one = yield* start.StartThread({
-        ...{ projectId, accountId: CLAUDE, settings: UNSET, title: 'New chat', branch: 'theirs', text: null },
+        ...{
+          ...ASKING,
+          projectId,
+          accountId: CLAUDE,
+          settings: UNSET,
+          title: 'New chat',
+          branch: 'theirs',
+          text: null,
+        },
       })
       const { worktree } = yield* until(one, ({ worktree }) => worktree !== null)
       assert.isTrue(existsSync(join(worktree?.path ?? '', '.env')))
@@ -569,7 +594,7 @@ describe('asking both', () => {
       git(shop, 'config', 'branch.pr-7-theirs.merge', 'refs/pull/7/head')
       const open = Effect.fnUntraced(function* (branch: string) {
         const id = yield* start.StartThread({
-          ...{ projectId, accountId: CLAUDE, settings: UNSET, title: 'New chat', branch, text: null },
+          ...{ ...ASKING, projectId, accountId: CLAUDE, settings: UNSET, title: 'New chat', branch, text: null },
         })
         const { worktree } = yield* until(id, ({ worktree }) => worktree !== null)
         const path = worktree?.path ?? ''
@@ -622,7 +647,7 @@ describe('asking both', () => {
       const { id: projectId } = yield* threads.addProject(shop)
       const settings = UNSET
       const one = yield* start.StartThread({
-        ...{ projectId, accountId: CLAUDE, settings, title: 'New chat', branch: 'mine', text: null },
+        ...{ ...ASKING, projectId, accountId: CLAUDE, settings, title: 'New chat', branch: 'mine', text: null },
       })
       const { worktree } = yield* until(one, ({ worktree }) => worktree !== null)
       git(worktree?.path ?? '', 'commit', '-q', '--allow-empty', '-m', 'Second')

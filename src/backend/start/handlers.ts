@@ -175,12 +175,14 @@ export const startHandlers = Effect.fnUntraced(function* (createWorktree: Create
       return yield* readIssue(path, url).pipe(Effect.provideService(Exec, exec))
     }),
 
-    StartThread: ({ projectId, accountId, settings, title, branch, text }) =>
+    StartThread: ({ projectId, accountId, settings, permission, planning, title, branch, text }) =>
       Effect.gen(function* () {
         const { path } = yield* threads.findProject(projectId)
         const { id } = yield* threads.createThread(projectId)
         yield* Effect.gen(function* () {
           yield* threads.configureThread(id, accountId, settings)
+          yield* threads.setPermission(id, permission)
+          yield* threads.setPlanning(id, planning)
           yield* threads.renameThread(id, title)
           if (yield* isRepo(path)) yield* createWorktree({ threadId: id, branch })
           if (text !== null) yield* threads.queueMessage(id, { text, images: [] }, 'afterTurn')
