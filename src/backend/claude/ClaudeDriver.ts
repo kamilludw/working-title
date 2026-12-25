@@ -119,6 +119,9 @@ export const openSession = Effect.fnUntraced(function* (
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
         // The most it takes. Without a network that is some 6 minutes, not 3.
         CLAUDE_CODE_MAX_RETRIES: '15',
+        // Claude 2.1.358 has no tools for a to-do list otherwise, so the app's line for it could never appear. They are
+        // only there to be used: asking for a list in the system prompt made no difference. Missing from the SDK's types.
+        CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
       },
       ...(resume === null ? { sessionId } : { resume }),
       spawnClaudeCodeProcess: launcher.spawn,

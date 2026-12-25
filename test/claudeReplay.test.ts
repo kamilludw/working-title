@@ -303,6 +303,19 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('gives Claude its to-do list, which it no longer has by itself', () =>
+    Effect.gen(function* () {
+      const { launcher } = scripted()
+      let env: Readonly<Record<string, string | undefined>> = {}
+      const spawn: Launcher['spawn'] = (options) => {
+        env = options.env
+        return launcher.spawn()
+      }
+      yield* openSession(OPTIONS, { ...launcher, spawn }, null, [])
+      assert.strictEqual(env.CLAUDE_CODE_ENABLE_TODO_TOOLS, '1')
+    }),
+  )
+
   it.effect('gives the reason when Claude dies', () =>
     Effect.gen(function* () {
       const { crash, launcher } = scripted()
