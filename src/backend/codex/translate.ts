@@ -51,6 +51,16 @@ const CodexItem = Schema.Union([
     error: nullable(Struct({ message: Str })),
   }),
   Struct({ type: Literal('webSearch'), id: Str, query: Str }),
+  Struct({
+    type: Literal('imageGeneration'),
+    id: Str,
+    status: Str,
+    revisedPrompt: nullable(Str),
+    savedPath: nullable(Str),
+    /** The image itself. Not there when Codex only names a file at OpenAI. */
+    result: nullable(Str),
+    failure: nullable(Struct({ type: Str })),
+  }),
   Struct({ type: Literal('contextCompaction'), id: Str }),
 ])
 type CodexItem = typeof CodexItem.Type
@@ -98,8 +108,15 @@ const isText = Schema.is(TextBlock)
 const isImage = Schema.is(Struct({ type: Literal('image'), data: Str }))
 const blocksToText = (blocks: ReadonlyArray<unknown>) =>
   blocks.map((block) => (isText(block) ? block.text : isImage(block) ? '[image]' : JSON.stringify(block))).join('\n')
-const imagesOf = (item: CodexItem) =>
-  item.type === 'mcpToolCall' ? (item.result?.content ?? []).filter(isImage).map(({ data }) => data) : []
+const imagesOf = (item: CodexItem) => {
+  if (item.type === 'mcpToolCall') return (item.result?.content ?? []).filter(isImage).map(({ data }) => data)
+  // Codex's types don't say which of the two it is: base64 alone, or a `data:` URL.
+  return item.type === 'imageGeneration' && item.result ? [item.result.replace(/^data:[^,]*,/, '')] : []
+}
+const endOf = (item: CodexItem): ItemStatus => {
+  if (item.type === 'imageGeneration' && item.failure) return 'failed'
+  return 'status' in item ? statusOf(item.status) : 'completed'
+}
 
 const contentOf = (item: CodexItem): ItemContent => {
   switch (item.type) {
@@ -126,6 +143,14 @@ const contentOf = (item: CodexItem): ItemContent => {
       }
     case 'webSearch':
       return { _tag: 'Tool', name: 'Web search', input: item.query, output: '' }
+    case 'imageGeneration': {
+      const { failure, revisedPrompt, savedPath } = item
+      const why =
+        failure?.type === 'usageLimitExceeded'
+          ? 'Your plan has no images left for now.'
+          : failure && `Codex said: ${failure.type}`
+      return { _tag: 'Tool', name: 'Make an image', input: revisedPrompt ?? '', output: why ?? savedPath ?? '' }
+    }
     case 'contextCompaction':
       return { _tag: 'Notice', text: SUMMARISED.codex }
   }
@@ -250,7 +275,7 @@ export const translateNotification = (
           _tag: 'ItemUpdated',
           item: {
             id: itemId(turnId, item.id),
-            status: isStarted ? 'running' : 'status' in item ? statusOf(item.status) : 'completed',
+            status: isStarted ? 'running' : endOf(item),
             content: contentOf(item),
           },
           ...(seen.length > 0 && { seen }),

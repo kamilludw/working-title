@@ -147,6 +147,44 @@ describe('what an MCP tool returns to Codex', () => {
   })
 })
 
+// From the generated types: no real one was recorded.
+describe('an image that Codex makes', () => {
+  const made = (rest: object, method = 'item/completed') => {
+    const item = {
+      type: 'imageGeneration',
+      id: 'i',
+      status: 'completed',
+      revisedPrompt: 'A cat',
+      failure: null,
+      ...rest,
+    }
+    return translateNotification(method, { turnId: 't', item })
+  }
+  it('is shown, and where it is kept', () => {
+    for (const result of ['AAAA', 'data:image/png;base64,AAAA'])
+      expect(made({ result, savedPath: '/repo/cat.png' })).toMatchObject({
+        item: {
+          status: 'completed',
+          content: { _tag: 'Tool', name: 'Make an image', input: 'A cat', output: '/repo/cat.png' },
+        },
+        seen: ['AAAA'],
+      })
+    expect(made({ fileId: 'f', savedPath: '/repo/cat.png' })).not.toHaveProperty('seen')
+  })
+  it('is only announced while it is being made', () => {
+    const begun = made({ status: 'in_progress', revisedPrompt: null, result: '' }, 'item/started')
+    expect(begun).toMatchObject({ item: { status: 'running', content: { input: '', output: '' } } })
+    expect(begun).not.toHaveProperty('seen')
+  })
+  it('says why there is none', () => {
+    const why = (type: string) => made({ result: '', failure: { type, limitId: 'x', resetsAt: null } })
+    expect(why('usageLimitExceeded')).toMatchObject({
+      item: { status: 'failed', content: { output: 'Your plan has no images left for now.' } },
+    })
+    expect(why('odd')).toMatchObject({ item: { status: 'failed', content: { output: 'Codex said: odd' } } })
+  })
+})
+
 describe('mcp.json for Codex', () => {
   it('keeps secrets as references', () => {
     expect(translateServer({ command: 'npx', args: ['-y', 'x'], env: { TOKEN: '${TOKEN}', MODE: 'fast' } })).toEqual({
