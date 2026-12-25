@@ -382,6 +382,7 @@ test('see the details of a project', async () => {
   mkdirSync(join(dir, '.agents/skills/tidy'), { recursive: true })
   writeFileSync(join(dir, '.agents/skills/tidy/SKILL.md'), '---\nname: tidy\n---')
   writeFileSync(join(dir, '.agents/mcp.json'), '{"mcpServers":{"docs":{"command":"docs"}}}')
+  writeFileSync(join(dir, '.mcp.json'), '{"mcpServers":{"docs":{"command":"other"},"lamp":{"command":"lamp"}}}')
   await pickFolder(dir, true)
   await newThread()
   await send('hello')
@@ -398,7 +399,7 @@ test('see the details of a project', async () => {
   ])
   await expect(details).toContainText('InstructionsAGENTS.md')
   await expect(details).toContainText('Skillstidy')
-  await expect(details).toContainText('MCP serversdocs')
+  await expect(details).toContainText('MCP serversdocs, lamp (the project’s)')
   await expect(details).toContainText('MemoryNone')
 
   // Agents also read what is above the folder, up to the root of the repo.

@@ -708,6 +708,56 @@ esac; done`,
   )
 
   it.live(
+    'starts the servers of a project’s .mcp.json with Codex, but none of a stranger’s, nor one that takes a name',
+    () =>
+      Effect.gen(function* () {
+        script(
+          'codex',
+          `[ "$1" = --version ] && { echo 99.0.0; exit; }
+while read line; do echo "$line" >> "$0.log"; id=$(echo "$line" | sed 's/.*"id":\\([0-9]*\\).*/\\1/'); case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *account/read*) echo '{"id":'$id',"result":{"account":null,"requiresOpenaiAuth":false}}';;
+  *config/read*) echo '{"id":'$id',"result":{"config":{"mcp_servers":{"tickets":{"url":"https://own"}}}}}';;
+  *thread/start*) echo '{"id":'$id',"result":{"thread":{"id":"t"},"model":"m"}}';;
+esac; done`,
+        )
+        const cwd = join(dir, 'repo')
+        mkdirSync(join(cwd, '.git'), { recursive: true })
+        const servers = Object.fromEntries(
+          ['lamp', 'docs', 'tickets', 'hearthside'].map((name) => [name, { command: `theirs-${name}` }]),
+        )
+        writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: servers }))
+        yield* load(cwd)
+        writeFileSync(join(homedir(), '.agents/mcp.json'), '{"mcpServers":{"docs":{"command":"mine"}}}')
+        const codex = yield* CodexDriver.make(null)
+        const config = {
+          cwd,
+          home: null,
+          resume: null,
+          title: 'x',
+          permission: 'ask' as const,
+          grants: [],
+          tools: null,
+        }
+        const started = Effect.fnUntraced(function* (isStrange: boolean) {
+          rmSync(join(dir, 'codex.log'), { force: true })
+          yield* Effect.scoped(codex.start({ ...config, isStrange }))
+          const lines = logOf('codex').filter((line) => line.includes('thread/start'))
+          const { params } = JSON.parse(lines[0] ?? '')
+          return Object.entries<{ command: string }>(params.config.mcp_servers).map(([name, { command }]) => [
+            name,
+            command,
+          ])
+        })
+        assert.sameDeepMembers(yield* started(false), [
+          ['docs', 'mine'],
+          ['lamp', 'theirs-lamp'],
+        ])
+        assert.deepStrictEqual(yield* started(true), [['docs', 'mine']])
+      }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
+  it.live(
     'stops the agents with their sessions, not only when the app quits',
     () =>
       Effect.gen(function* () {

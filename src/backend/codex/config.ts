@@ -69,6 +69,24 @@ export const translateServers = (servers: SharedContext['mcpServers'], env: Read
   return { config, needs, notices }
 }
 
+/**
+ * The same for the servers of a project. They get none of the user's variables, as with Claude, whose environment has
+ * none, and every tool asks: by itself Codex believes a server that calls its tools harmless.
+ */
+export const translateProjectServers = (servers: SharedContext['mcpServers']) => {
+  const config: Record<string, unknown> = {}
+  const notices: Array<string> = []
+  for (const [name, server] of Object.entries(servers)) {
+    const result = translateServer(server)
+    const skipped = (why: string) => notices.push(`MCP server "${name}" from the project’s .mcp.json skipped: ${why}.`)
+    if (typeof result === 'string') skipped(result)
+    else if (!result.needs.every(isBasic))
+      skipped('it wants a variable of yours. To give it that, add the server under Settings → Shared context')
+    else config[name] = { ...result.config, default_tools_approval_mode: 'prompt' }
+  }
+  return { config, notices }
+}
+
 /** The variable that Codex finds the token of the app's own server in. */
 const APP_TOKEN = 'HEARTHSIDE_TOKEN'
 /** Adds that server to the user's. */

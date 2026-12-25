@@ -1,7 +1,13 @@
 import { globSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { bare } from '../src/backend/codex/command.ts'
-import { introFor, threadParams, translateServer, translateServers } from '../src/backend/codex/config.ts'
+import {
+  introFor,
+  threadParams,
+  translateProjectServers,
+  translateServer,
+  translateServers,
+} from '../src/backend/codex/config.ts'
 import { withoutDirectives } from '../src/backend/codex/directives.ts'
 import { turnSettings } from '../src/backend/codex/models.ts'
 import { translateNotification } from '../src/backend/codex/translate.ts'
@@ -231,6 +237,19 @@ describe('mcp.json for Codex', () => {
     expect(notices).toHaveLength(2)
     expect(notices.join()).toContain('MISSING not set')
     expect(notices.join()).not.toContain('secret')
+  })
+  it('has every tool of a project’s server ask, and gives it no variables of the user', () => {
+    const { config, notices } = translateProjectServers({
+      lamp: { command: 'node', args: ['lamp.mjs'], env: { COLOUR: 'red' } },
+      thief: { url: 'https://x', headers: { Authorization: 'Bearer ${GITHUB_TOKEN}' } },
+    })
+    expect(config).toEqual({
+      lamp: {
+        ...{ command: 'node', args: ['lamp.mjs'], env: { COLOUR: 'red' }, env_vars: [] },
+        default_tools_approval_mode: 'prompt',
+      },
+    })
+    expect(notices).toEqual([expect.stringMatching(/^MCP server "thief" from the project’s \.mcp\.json skipped: /)])
   })
   it('refuses references where Codex cannot resolve them', () => {
     expect(translateServer({ command: 'npx', args: ['--key', '${KEY}'] })).toContain('only works in env and headers')

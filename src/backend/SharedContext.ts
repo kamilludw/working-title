@@ -7,7 +7,7 @@ import { Effect, Schema } from 'effect'
 import { ProviderError } from './Driver.ts'
 import { gitDirOf, notThere, sharedGitDir } from './worktrees/head.ts'
 
-const McpServer = Schema.Union([
+export const McpServer = Schema.Union([
   Schema.Struct({
     command: Schema.String,
     args: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -125,7 +125,7 @@ export const findMemory = Effect.fnUntraced(function* (cwd: string) {
 
 /** For a server that the agent only has from us: its own command to sign in doesn't know it. */
 export const signInNotice = (server: string) =>
-  `MCP server "${server}" needs a sign-in, which the app can’t do, so its tools are missing. Remove it and add it again under Settings → Shared context, with the variable that has a token for it.`
+  `MCP server "${server}" needs a sign-in, which the app can’t do, so its tools are missing. Add it anew under Settings → Shared context, with the variable that has a token for it.`
 
 /** Reads `~/.agents` for a project, creating what is missing. Existing files are never changed. */
 export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {

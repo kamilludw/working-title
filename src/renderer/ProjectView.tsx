@@ -158,7 +158,7 @@ export const ProjectView = (props: {
                 </Row>
                 <Row
                   name="MCP servers"
-                  about="Tools from outside that you gave all agents in Settings → Shared context. Claude and Codex may have more from their own settings."
+                  about="Tools from outside: those you gave all agents in Settings → Shared context, and those in the project’s .mcp.json, unless you turned them off in Claude. Claude and Codex may have more from their own settings."
                 >
                   {list(context.value.mcpServers)}
                 </Row>

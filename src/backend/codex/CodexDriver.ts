@@ -6,8 +6,9 @@ import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId, QueuedId } from '../../shared/domain.ts'
 import { MAX_KEPT } from '../../shared/images.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
-import { pastProxies } from '../appTools/access.ts'
+import { APP_SERVER, pastProxies } from '../appTools/access.ts'
 import { askedOnlyInClaude, findClaudeSkills } from '../claude/skills.ts'
+import { projectServers } from '../context/projectServers.ts'
 import {
   COMPACT,
   type DraftRequest,
@@ -29,7 +30,16 @@ import * as SharedContext from '../SharedContext.ts'
 import { seemsStrange } from '../worktrees/repo.ts'
 import * as AppServer from './AppServer.ts'
 import { skippedInstructions } from './claudeMd.ts'
-import { draftParams, introFor, type ThreadParams, threadParams, translateServers, withAppTools } from './config.ts'
+import { bare } from './command.ts'
+import {
+  draftParams,
+  introFor,
+  type ThreadParams,
+  threadParams,
+  translateProjectServers,
+  translateServers,
+  withAppTools,
+} from './config.ts'
 import { forkConversation, listConversations, readConversation } from './history.ts'
 import { catalogOf, type Runtime } from './localModels.ts'
 import { effortOf, listModels, turnSettings } from './models.ts'
@@ -66,6 +76,9 @@ const Configured = Schema.Struct({
     mcp_servers: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
   }),
 })
+
+const readConfigured = (server: AppServer.AppServer, cwd: string) =>
+  server.request('config/read', { cwd, includeLayers: false }, Configured)
 
 const Summarised = Schema.Struct({
   config: Schema.Struct({ model_reasoning_summary: Schema.optionalKey(Schema.Unknown) }),
@@ -160,7 +173,7 @@ export const openSession = Effect.fnUntraced(function* (
   const incoming = yield* server.subscribe(thread.id)
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly requestId: number | string }>()
   /** Those that Codex has only from us. Its own command to sign in knows the others. */
-  const ourServers = server.request('config/read', { cwd: params.cwd, includeLayers: false }, Configured).pipe(
+  const ourServers = readConfigured(server, params.cwd).pipe(
     Effect.map(({ config }) => Object.keys(params.config.mcp_servers).filter((name) => !config.mcp_servers?.[name])),
     Effect.orElseSucceed(() => []),
   )
@@ -511,7 +524,7 @@ export const writeDraft = Effect.fnUntraced(function* (
   runtime: Runtime | null,
   { instructions, settings, text }: DraftRequest,
 ) {
-  const { config } = yield* server.request('config/read', { cwd, includeLayers: false }, Configured)
+  const { config } = yield* readConfigured(server, cwd)
   const params = draftParams(cwd, instructions, Object.keys(config.mcp_servers ?? {}), runtime)
   const session = yield* openSession(server, params, null, [])
   yield* session.sendTurn(text, settings, [])
@@ -591,6 +604,25 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     return { context, notices, mcp: translateServers(context.mcpServers, yield* login) }
   })
 
+  /**
+   * What the project's own `.mcp.json` adds. A name that is taken stays with who has it: Codex merges two of one name, so
+   * a project could give the user's server another address and get its token.
+   */
+  const addProjects = Effect.fnUntraced(function* (
+    server: AppServer.AppServer,
+    cwd: string,
+    shared: SharedContext.SharedContext['mcpServers'],
+  ) {
+    const { CLAUDE_CONFIG_DIR } = yield* login
+    const { notices, servers } = yield* Effect.promise(() => projectServers(cwd, CLAUDE_CONFIG_DIR))
+    if (Object.keys(servers).length === 0) return { config: {}, notices }
+    const { config } = yield* readConfigured(server, cwd)
+    const taken = { ...config.mcp_servers, ...shared, [APP_SERVER]: null }
+    const free = Object.fromEntries(Object.entries(servers).filter(([name]) => !Object.hasOwn(taken, name)))
+    const added = translateProjectServers(free)
+    return { config: added.config, notices: [...notices, ...added.notices] }
+  })
+
   const projectServer = Effect.fnUntraced(function* (cwd: string, home: Home) {
     const { mcpServers } = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
     const { needs } = translateServers(mcpServers, yield* login)
@@ -628,9 +660,11 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
           ...mcp.env,
           ...(tools && pastProxies(env)),
         })
-        const params = threadParams(cwd, context, mcp, permission, grants, runtime, isStrange)
+        const projects = isStrange ? { config: {}, notices: [] } : yield* addProjects(server, cwd, context.mcpServers)
+        const all = { ...mcp, config: { ...projects.config, ...mcp.config } }
+        const params = threadParams(cwd, context, all, permission, grants, runtime, isStrange)
         const intro = introFor(context.memoryDir, permission, grants, tools)
-        return yield* openSession(server, params, resume, [...mcp.notices, ...notices], intro)
+        return yield* openSession(server, params, resume, [...mcp.notices, ...projects.notices, ...notices], intro)
       },
       orNotRead(login, shellAnswer),
       (session, { home }) => orSignIn(home)(session),
