@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { globSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { bare } from '../src/backend/codex/command.ts'
@@ -140,12 +141,40 @@ describe('commands of Codex', () => {
     expect(bare(`/bin/zsh -lc "echo 'a' \\"\\$HOME\\""`)).toBe(`echo 'a' "$HOME"`)
     expect(bare("/bin/zsh -lc 'a\nb'")).toBe('a\nb')
   })
+  it('are read as a shell does, however Codex quotes them', () => {
+    expect(bare(`/bin/zsh -lc "awk '{print "'$1}'"' a.txt"`)).toBe(`awk '{print $1}' a.txt`)
+    expect(bare(`/bin/zsh -lc "for f in *.txt; do sed 's/x/z/' \\""'$f"; done'`)).toBe(
+      `for f in *.txt; do sed 's/x/z/' "$f"; done`,
+    )
+    expect(bare(`/bin/zsh -lc 'trap '"'kill \\""'$pid" 2>/dev/null'"' EXIT; curl localhost:4817/"`)).toBe(
+      `trap 'kill "$pid" 2>/dev/null' EXIT; curl localhost:4817/`,
+    )
+    expect(bare(`/bin/zsh -lc 'a'"'"'b'`)).toBe("a'b")
+
+    const texts = [`it's`, '"$HOME" `id` \\ \\n !x', `a'b"c$d`, '$1\n\t~ *', 'é 😀', 'x/y.ts:3@]+-']
+    const single = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
+    const double = (text: string) => `"${text.replace(/[$`"\\]/g, '\\$&')}"`
+    const mixed = (text: string) =>
+      (text.match(/'|[^']+/g) ?? []).map((it) => (it === "'" ? double : single)(it)).join('')
+    for (const text of texts)
+      for (const quoted of [single(text), double(text), mixed(text)]) {
+        expect(execFileSync('/bin/sh', ['-c', `printf %s ${quoted}`], { encoding: 'utf8' })).toBe(text)
+        expect(bare(`/bin/zsh -lc ${quoted}`)).toBe(text)
+      }
+  })
   it('stay as they are when that is all there is to see', () => {
     for (const command of [
+      `/bin/zsh -lc 'a' 'b'c`,
+      `/bin/zsh -lc 'a'"b`,
+      '/bin/zsh -lc "echo $HOME"',
+      '/bin/zsh -lc "echo `id`"',
+      // The shell keeps this backslash.
+      '/bin/zsh -lc "echo \\!"',
+      '/bin/zsh -lc $HOME',
+      '/bin/zsh -lc =ls',
       'pnpm dev',
       'zsh -lc a b',
       `/bin/zsh -lc 'a' 'b'`,
-      `/bin/zsh -lc 'a'"'"'b'`,
       'zsh script.sh',
       // The project's own, whatever it does.
       "/tmp/shop/tools/bash -lc 'git status'",
