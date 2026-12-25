@@ -227,9 +227,27 @@ export const indexWith = Effect.fnUntraced(function* (root: string, untracked: R
 const knowsAll = (root: string, env: Record<string, string>) =>
   Effect.map(git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }), (others) => others === '')
 
-/** Whether git is told not to look at some file: `skip-worktree` shows as S, `assume-unchanged` as a small letter. */
-const overlooks = (root: string) =>
-  Effect.map(git(['ls-files', '-vz'], { cwd: root }), (files) => paths(files).some((file) => /^[Sa-z]/.test(file)))
+/** The files that git is told not to look at: `skip-worktree` shows as S, `assume-unchanged` as a small letter. */
+const listOverlooked = (root: string) =>
+  Effect.map(git(['ls-files', '-vz'], { cwd: root }), (files) =>
+    paths(files).flatMap((file) => (/^[Sa-z]/.test(file) ? [file.slice(2)] : [])),
+  )
+const overlooks = (root: string) => Effect.map(listOverlooked(root), ({ length }) => length > 0)
+
+/** Which files have changes that git is told not to look at. */
+export const changedUnseen = Effect.fnUntraced(function* (root: string) {
+  const overlooked = yield* listOverlooked(root)
+  // Those outside of a sparse checkout aren't there.
+  const isThere = yield* Effect.promise(() => Promise.all(overlooked.map((path) => look(join(root, path)))))
+  const there = overlooked.filter((_, index) => isThere[index] !== null)
+  if (there.length === 0) return []
+  const env = yield* ownIndex(root)
+  const input = there.map((path) => `${path}\0`).join('')
+  for (const flag of ['--no-skip-worktree', '--no-assume-unchanged'])
+    yield* git([...QUIET, 'update-index', flag, '-z', '--stdin'], { cwd: root, env, input })
+  const changed = new Set(paths(yield* git([...QUIET, 'diff-files', '--name-only', '-z'], { cwd: root, env })))
+  return there.filter((path) => changed.has(path))
+}, Effect.scoped)
 
 /**
  * The files as they are now, but for what git ignores. Null when git can't tell all of them. `isUntouched`: whether none

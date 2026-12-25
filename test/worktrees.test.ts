@@ -599,6 +599,38 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('counts what git put away for a rebase, and files that it was told not to look at', () =>
+    Effect.gen(function* () {
+      const { add, commit, git, shop, stateOf, tools, write } = yield* setup
+      yield* Effect.gen(function* () {
+        commit(shop, { 'b.txt': 'b\n', 'c d.txt': 'c\n', 'lib/l.txt': 'l\n' })
+        git(shop, 'push', '-q')
+        const filesOf = (path: string) => Effect.map(stateOf(path), ({ loss }) => loss.files)
+        const path = yield* add('stopped')
+        commit(path, { 'a.txt': 'mine\n' })
+        commit(shop, { 'a.txt': 'theirs\n' })
+        write(path, { 'b.txt': 'half a day\n', 'c d.txt': 'more\n' })
+        assert.throws(() => git(path, 'rebase', '--autostash', 'main'))
+        assert.strictEqual(yield* filesOf(path), 3)
+        // One that was changed again counts once.
+        write(path, { 'b.txt': 'other\n' })
+        assert.strictEqual(yield* filesOf(path), 3)
+
+        const hidden = yield* add('hidden')
+        git(hidden, 'update-index', '--skip-worktree', 'b.txt')
+        git(hidden, 'update-index', '--assume-unchanged', 'c d.txt')
+        assert.strictEqual(yield* filesOf(hidden), 0)
+        write(hidden, { 'b.txt': 'mine\n', 'c d.txt': 'mine\n' })
+        assert.strictEqual(yield* filesOf(hidden), 2)
+
+        const sparse = yield* add('sparse')
+        git(sparse, 'sparse-checkout', 'set', 'app')
+        assert.isFalse(existsSync(join(sparse, 'lib')))
+        assert.strictEqual(yield* filesOf(sparse), 0)
+      }).pipe(Effect.provide(tools))
+    }).pipe(Effect.scoped),
+  )
+
   it.live('says which ones have to stay, and puts the last used first', () =>
     Effect.gen(function* () {
       const { add, commit, dir, git, shop, tools } = yield* setup

@@ -6,6 +6,7 @@ import { Rejected } from '../../shared/rejected.ts'
 import { branchIn, type ListedWorktree, type TicketPlace, type WorktreeState } from '../../shared/rpc/worktrees.ts'
 import { hasTicket, ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
+import { changedUnseen } from '../git/checkpoints.ts'
 import { git, Hookless, NO_HOOKS, tryGit } from '../git/git.ts'
 import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
@@ -233,6 +234,19 @@ const distance = Effect.fnUntraced(function* (cwd: string, base: string, commit:
   return { ahead, behind }
 })
 
+/** The files that git put away for the time of a rebase or merge, and only notes in the folder of the worktree. */
+const listPutAway = Effect.fnUntraced(function* (path: string) {
+  const dir = yield* Effect.promise(() => gitDirOf(path))
+  const files: Array<string> = []
+  for (const name of ['rebase-merge/autostash', 'rebase-apply/autostash', 'MERGE_AUTOSTASH']) {
+    const commit = yield* readNote(dir, name)
+    if (commit === null) continue
+    const args = ['diff', '--name-only', '--no-renames', '-z', `${commit}^1`, commit, '--']
+    files.push(...(yield* git(args, { cwd: path })).split('\0').filter(Boolean))
+  }
+  return files
+})
+
 /** `cwd` is another folder of the repo, as this one may be gone. `base` is the default branch. */
 export const inspect = Effect.fnUntraced(function* (
   cwd: string,
@@ -244,14 +258,19 @@ export const inspect = Effect.fnUntraced(function* (
   // Said explicitly: a setting can hide new files, and by default a new folder counts as one. The user has to know what goes.
   const status = gone
     ? ''
-    : yield* git(['status', '--porcelain', '--untracked-files=all', '--ignore-submodules=dirty'], {
-        cwd: path,
-        timeout: STATUS_TIMEOUT,
-      })
-  const entries = status.split('\n').filter((line) => line !== '')
+    : yield* git(
+        ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=dirty'],
+        {
+          cwd: path,
+          timeout: STATUS_TIMEOUT,
+        },
+      )
+  const entries = status.split('\0').flatMap((entry) => (entry === '' ? [] : [entry.slice(3)]))
   // Git names the folder of a repo inside, but nothing in it.
-  const nested = entries.filter((line) => /\/"?$/.test(line)).length
-  const files = entries.length - nested
+  const nested = entries.filter((entry) => entry.endsWith('/')).length
+  // Status tells of neither.
+  const unseen = gone ? [] : [...(yield* listPutAway(path)), ...(yield* changedUnseen(path))]
+  const files = new Set([...entries, ...unseen]).size - nested
   const empty = /^0*$/.test(commit)
   const commits =
     branch !== null || empty
