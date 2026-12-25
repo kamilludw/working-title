@@ -327,16 +327,21 @@ export const requireStart = Effect.fnUntraced(function* (cwd: string) {
   })
 })
 
+const FORK = 'hearthside-fork'
+/** Notes in the config of a branch made here that it started with a stranger's code. */
+export const noteFork = (cwd: string, branch: string) => git(['config', `branch.${branch}.${FORK}`, 'true'], { cwd })
+
 /** For a folder that isn't marked yet. */
 const hooksOff = (isFork: boolean) => (isFork ? NO_HOOKS : [])
 
 /**
- * Whether git's configuration says that a branch came from a stranger: it follows a pull request, as `checkOutPullRequest`
+ * Whether git's configuration says that a branch came from a stranger: `noteFork` was there, it follows a pull request, as `checkOutPullRequest`
  * notes it, or the address of a repo that isn't one of the remotes, as `gh pr checkout` does when you may push there.
  */
 const isStrangers = Effect.fnUntraced(function* (cwd: string, branch: string) {
   const config = yield* readRemotes(cwd)
-  if (config.get(`branch.${branch}.merge`)?.startsWith('refs/pull/')) return true
+  if (config.has(`branch.${branch}.${FORK}`) || config.get(`branch.${branch}.merge`)?.startsWith('refs/pull/'))
+    return true
   const known = remotesIn(config)
   return ['remote', 'pushremote'].some((key) => {
     const from = config.get(`branch.${branch}.${key}`) ?? ''
@@ -479,7 +484,11 @@ export const addWorktree = Effect.fnUntraced(function* (
         : { options: ['--no-track'], start: from?._tag === 'Commit' ? from.commit : (base ?? 'HEAD') },
     hooksOff(isFork),
   )
-  if (isFork) yield* Effect.promise(() => markAsFork(path))
+  if (isFork) {
+    yield* Effect.promise(() => markAsFork(path))
+    // One that was there already doesn't start with it.
+    if (!isLocal && !isRemote) yield* noteFork(cwd, branch)
+  }
   // What a pull request goes into, also for gh. It has to be there.
   if (chosen?.isThere) yield* git(['config', `branch.${branch}.gh-merge-base`, onServer(chosen.base)], { cwd })
   // One without anything of its own, such as a new release, would look merged from the start.

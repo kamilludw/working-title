@@ -747,6 +747,7 @@ describe('worktrees', () => {
         git(shop, 'worktree', 'remove', worktree.path)
         git(shop, 'worktree', 'add', '-q', '--detach', worktree.path)
         assert.isFalse(yield* isMarked(worktree.path))
+        assert.isTrue(yield* Repo.hasForksCode(shop, 'copy'))
 
         // Merged, and its branch deleted.
         push({ 'd.txt': '' }, null, 9)

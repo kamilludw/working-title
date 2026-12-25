@@ -5,7 +5,7 @@ import type { Branch, BranchAction, BranchEvent, Replaced } from '../../shared/r
 import { Commit, type WayBack } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
 import { gitDirOf, isFromFork, sharedGitDir } from '../worktrees/head.ts'
-import { addsNothing, branchFrom, defaultBranch, hasForksCode } from '../worktrees/repo.ts'
+import { addsNothing, branchFrom, defaultBranch, hasForksCode, noteFork } from '../worktrees/repo.ts'
 import { dropStash } from './actions.ts'
 import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
@@ -291,18 +291,24 @@ const newBranch = Effect.fnUntraced(function* (
   if ((yield* commitAt(root, `refs/heads/${branch}`)) !== null)
     return yield* fail(`There is a branch ${branch} already.`)
   const args = ['--no-track', '-c', branch]
+  // Otherwise it would count as the user's own from then on.
+  const noted = (made: Events, hooks: ReadonlyArray<string>): Events =>
+    hooks.length === 0
+      ? made
+      : Stream.tap(made, (event) => (event._tag === 'Done' ? noteFork(root, branch) : Effect.void))
   if (start._tag !== 'Base') {
     const here = yield* readBranch(root)
     // It is here already, so there is nothing to refuse.
     const hooks = here !== null && (yield* hasForksCode(root, here)) ? NO_HOOKS : []
-    return yield* switchTo(root, start._tag === 'At' ? [...args, start.commit] : args, branch, stash, hooks)
+    const from = start._tag === 'At' ? [start.commit] : []
+    return noted(yield* switchTo(root, [...args, ...from], branch, stash, hooks), hooks)
   }
   const { fetch, ref } = yield* findBranch(root, start.name)
   const hooks = ref.startsWith('refs/heads/') ? yield* hooksFor(root, start.name) : []
   // Without a network it starts from what was fetched last.
   const fetched =
     fetch === null ? Stream.empty : said(loudGit(fetch, { cwd: root }).pipe(Stream.catch(() => Stream.empty)))
-  return Stream.concat(fetched, Stream.unwrap(switchTo(root, [...args, ref], branch, stash, hooks)))
+  return Stream.concat(fetched, noted(Stream.unwrap(switchTo(root, [...args, ref], branch, stash, hooks)), hooks))
 })
 
 const renameBranch = Effect.fnUntraced(function* (root: string, name: string, to: string) {
@@ -320,9 +326,10 @@ const deleteBranch = Effect.fnUntraced(function* (root: string, name: string, co
     return yield* fail(`${name} has changed since. Nothing was deleted.`)
   if (name === (yield* defaultName(root))) return yield* fail(`${name} is the main branch.`)
   const [remote, ref] = [yield* setting(root, `branch.${name}.remote`), yield* setting(root, `branch.${name}.merge`)]
+  const isFork = yield* hasForksCode(root, name)
   yield* git(['branch', '-D', '--', name], { cwd: root })
   const follows = remote === '' || ref === '' ? null : { remote, ref }
-  return { _tag: 'Deleted', name, commit, follows } satisfies WayBack
+  return { _tag: 'Deleted', name, commit, follows, isFork } satisfies WayBack
 })
 
 /** Makes one commit, as the user, that takes back or repeats what another one did. */
@@ -407,12 +414,13 @@ const goBack = Effect.fnUntraced(function* (root: string, way: WayBack) {
     case 'Loose':
       return Stream.concat(said(loudGit(['switch', '--detach', way.commit], { cwd: root })), nothing)
     case 'Deleted': {
-      const { commit, follows, name } = way
+      const { commit, follows, isFork, name } = way
       yield* git(['branch', '--no-track', '--', name, commit], { cwd: root })
       if (follows !== null) {
         yield* git(['config', `branch.${name}.remote`, follows.remote], { cwd: root })
         yield* git(['config', `branch.${name}.merge`, follows.ref], { cwd: root })
       }
+      if (isFork) yield* noteFork(root, name)
       return nothing
     }
     case 'Pushed':

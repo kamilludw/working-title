@@ -26,6 +26,7 @@ import {
 } from '../src/backend/git/branches.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
+import { hasForksCode } from '../src/backend/worktrees/repo.ts'
 import type { BranchAction } from '../src/shared/rpc/branches.ts'
 import { Commit, type WayBack } from '../src/shared/rpc/git.ts'
 
@@ -148,8 +149,10 @@ describe('branches', () => {
     commit,
     folder,
     git,
+    goBack,
     root,
     run,
+    step,
   }) =>
     Effect.gen(function* () {
       const ran = join(folder, 'ran')
@@ -184,6 +187,21 @@ describe('branches', () => {
       yield* run(make('on-it', start))
       assert.strictEqual(git('branch', '--show-current'), 'on-it')
       assert.strictEqual(readFileSync(ran, 'utf8'), 'mine\n')
+
+      // Those have a stranger's code too, also under another name and when they come back.
+      yield* run({ _tag: 'RenameBranch', name: 'from-here', to: 'renamed' })
+      const renamed = Commit.make(git('rev-parse', 'renamed'))
+      yield* goBack(yield* step({ _tag: 'DeleteBranch', name: 'renamed', commit: renamed }))
+      for (const name of ['renamed', 'on-it']) {
+        yield* run(to('main'))
+        writeFileSync(ran, '')
+        yield* run(to(name))
+        assert.strictEqual(readFileSync(ran, 'utf8'), '', name)
+        assert.match(yield* refusal(there(to(name))), /comes from a fork/)
+      }
+      yield* run(to('main'))
+      yield* run(make('mine', { _tag: 'Here' }))
+      assert.isFalse(yield* hasForksCode(root, 'mine'))
 
       // One that has a stranger's code already may get more of it.
       yield* Effect.promise(() => markAsFork(own))
