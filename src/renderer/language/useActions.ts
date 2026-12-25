@@ -96,11 +96,13 @@ export const useActions = (
         work: (view: EditorView, known: NonNullable<ReturnType<typeof openDocuments.get>>) => unknown,
         needsServer = true,
       ) =>
-      () => {
+      async () => {
         const view = views.get(file)
         const known = openDocuments.get(file)
         if (!view) return
-        const servers = known?.state()?.servers
+        const servers = (known?.state() ?? (await known?.settled()))?.servers
+        // Another file by now.
+        if (views.get(file) !== view) return
         if (servers === null) return say(FROM_FORK)
         if (!known || !servers || (needsServer && servers.length === 0)) return say('No language server for this file.')
         say(null)
@@ -201,16 +203,16 @@ export const useActions = (
       save: async () => {
         const view = views.get(file)
         const known = openDocuments.get(file)
-        if (registry.get(formatOnSaveAtom) && view && known?.state() && registry.get(unsavedAtom(file))) {
+        if (registry.get(formatOnSaveAtom) && view && known && registry.get(unsavedAtom(file))) {
           const answer = await Promise.race([
-            formatting(view, known, true),
+            known.settled().then((state) => state && formatting(view, known, true)),
             new Promise<Answer<never>>((late) => setTimeout(late, 1_500, { _tag: 'Failed', why: 'It took too long.' })),
           ])
-          if (answer._tag === 'Answer' && answer.value?.length && answer.doc.eq(view.state.doc))
+          if (answer?._tag === 'Answer' && answer.value?.length && answer.doc.eq(view.state.doc))
             buffers.edit(path, [...answer.value])
           const isSaved = await buffers.save(path)
           // Once: it often says no more than that the code isn't finished.
-          if (isSaved && answer._tag === 'Failed' && !hasFailed) {
+          if (isSaved && answer?._tag === 'Failed' && !hasFailed) {
             hasFailed = true
             say(`Saved, but not formatted. ${answer.why}`)
           }

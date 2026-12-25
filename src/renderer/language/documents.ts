@@ -76,6 +76,10 @@ export interface LanguageDocument {
   /** Takes in what the servers say. */
   readonly receive: (state: DocumentState) => void
   readonly state: () => DocumentState | null
+  /** The same, once it is known. */
+  readonly settled: () => Promise<DocumentState | null>
+  /** There is no server for such a file. */
+  readonly end: () => void
   /** Asks about the text as it is now. */
   readonly ask: <A>(request: (client: Client, at: At) => Effect.Effect<A, unknown>) => Promise<Answer<A>>
   /** What the user, or the disk, did to the text on screen. */
@@ -103,6 +107,7 @@ export const openDocument = (
   let sent: Array<Sent> = []
   let sending: Promise<void> = Promise.resolve()
   let timer: ReturnType<typeof setTimeout> | undefined
+  const { promise: told, resolve: end } = Promise.withResolvers<void>()
   const docNow = () => registry.get(bufferAtom(file))?.doc ?? null
 
   const receive = (next: DocumentState) => {
@@ -140,9 +145,12 @@ export const openDocument = (
     receive: (next) => {
       const isFirst = state === null
       receive(next)
+      end()
       if (isFirst) void send()
     },
     state: () => state,
+    settled: () => told.then(() => state),
+    end,
     ask: async <A>(request: (client: Client, at: At) => Effect.Effect<A, unknown>): Promise<Answer<A>> => {
       await send()
       const doc = docNow()
@@ -165,6 +173,7 @@ export const openDocument = (
     placed: () => (state === null ? null : placeProblems(sent, state.problems)),
     close: () => {
       clearTimeout(timer)
+      end()
       unsubscribe()
       registry.set(documentStateAtom(file), null)
     },

@@ -71,6 +71,8 @@ interface Document {
   readonly language: string
   readonly listeners: Set<() => void>
   servers: ReadonlyArray<Running>
+  /** Whether its servers have been looked for. */
+  isKnown: boolean
   version: number
   text: string | null
   /** The list that was asked for last. */
@@ -301,6 +303,7 @@ export const languageHandlers = Effect.gen(function* () {
     if (mayRun() && document.servers.length === 0) document.servers = found.map((server) => obtain(server, root, env))
     const text = textOf(document)
     if (text) for (const { server } of document.servers) server.sync(text)
+    document.isKnown = true
     for (const listener of document.listeners) listener()
   }, Effect.provideContext(context))
   run(
@@ -317,7 +320,8 @@ export const languageHandlers = Effect.gen(function* () {
       return known
     }
     const document = {
-      ...{ root, file, language, listeners: new Set<() => void>(), servers: [], version: 0, text: null, users: 1 },
+      ...{ root, file, language, listeners: new Set<() => void>(), version: 0, text: null, users: 1 },
+      ...{ servers: [], isKnown: false },
       completions: { id: 0, items: [] },
     }
     documents.set(key, document)
@@ -511,7 +515,8 @@ export const languageHandlers = Effect.gen(function* () {
             Effect.sync(() => document.listeners.add(listener)),
             () => Effect.sync(() => document.listeners.delete(listener)),
           )
-          listener()
+          // Before that it would seem to have none.
+          if (document.isKnown) listener()
         }),
         // Each one says everything.
         { bufferSize: 1, strategy: 'sliding' },

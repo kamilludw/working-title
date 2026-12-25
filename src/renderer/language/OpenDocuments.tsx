@@ -46,6 +46,7 @@ const OpenDocument = ({
   }, [registry, run, place, path, file])
   useEffect(() => {
     if (AsyncResult.isSuccess(news)) known.current?.receive(news.value)
+    else if (AsyncResult.isFailure(news)) known.current?.end()
   }, [news])
   return null
 }

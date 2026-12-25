@@ -32,7 +32,7 @@ export type ServerState = typeof ServerState.Type
 
 /** What the language servers of an open file say about it. */
 export const DocumentState = Schema.Struct({
-  /** None yet, or none that the project or the user has. Null: none may run, as a stranger's code is checked out. */
+  /** Empty when neither the project nor the user has one for it. Null: none may run, as a stranger's code is checked out. */
   servers: Schema.NullOr(Schema.Array(Schema.Struct({ name: Schema.String, state: ServerState }))),
   /** Characters after which completions and parameters are worth asking for. */
   triggers: Schema.Struct({ completion: Schema.String, signature: Schema.String }),

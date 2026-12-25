@@ -16,7 +16,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, assert, beforeEach, describe, it, vi } from '@effect/vitest'
-import { Effect, Fiber, Layer, Stream } from 'effect'
+import { Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Exec } from '../src/backend/Exec.ts'
 import { replaceIn } from '../src/backend/files/replace.ts'
@@ -486,6 +486,20 @@ describe('language servers', () => {
       return false
     }
   }
+
+  it.live('are told of only once they were looked for', () => {
+    installLanguageServer(root)
+    write('a.ts', 'on disk\n')
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const first = yield* Stream.runHead(handlers.OpenDocument({ place, path: 'a.ts' }))
+        assert.deepStrictEqual(
+          Option.getOrThrow(first).servers?.map(({ name }) => name),
+          ['TypeScript'],
+        )
+      }),
+    )
+  })
 
   it.live('start with a file, follow its text and the disk, and end with the scope', () => {
     const told = installLanguageServer(root)

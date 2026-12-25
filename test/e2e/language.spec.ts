@@ -36,6 +36,9 @@ test('problems follow the text, and go to the chat', async ({ hearthside }) => {
   await open('README.md')
   await expect(editor).toContainText('Shop')
   await expect(bar).toBeHidden()
+  await editor.click()
+  await page.keyboard.press('F12')
+  await expect(bar).toHaveText('No language server for this file.')
   // No file that it is for, no server.
   expect(told()).toEqual([])
 
