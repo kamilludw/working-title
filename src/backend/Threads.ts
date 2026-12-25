@@ -1940,7 +1940,11 @@ export class Threads extends Context.Service<
         unfinished: working.flatMap((it) => (typeof it === 'string' ? [] : [{ threadId: it[0], since: it[1] }])),
         isLeaving: (id) => Effect.sync(() => undoable.has(id)),
         isHalted: (id) => Effect.sync(() => halted.has(id)),
-        letGoOn: (id) => setHalted(id, false),
+        letGoOn: Effect.fnUntraced(function* (id) {
+          yield* setHalted(id, false)
+          // As after a restart: a failure would halt it again with the next message that goes by itself.
+          if (stateOf(id)._tag === 'Failed') yield* setState(id, { _tag: 'Idle' })
+        }),
         putItem: (id, item) => Effect.flatMap(open(id), (thread) => putItem(thread, item)),
         appendText: (id, itemId, text) =>
           Effect.flatMap(open(id), (thread) => emit(thread, { _tag: 'ItemDelta', itemId, text })),

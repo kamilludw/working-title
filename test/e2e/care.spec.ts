@@ -144,4 +144,15 @@ test('the agent gets the news after a stopped turn with one click', async ({ hea
   await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
   await expect(chat.getByText('Sent what is new on the pull request to the agent')).toBeVisible()
   await expect(chat.getByText('Pull request #12 has news.')).toHaveCount(1)
+
+  // The same after one that failed.
+  await switchedOn.click()
+  await hearthside.send('crash')
+  await expect(chat.getByText('The fake agent crashed.')).toBeVisible()
+  gitHub.set({ pullRequests: [rawPullRequest({ commits: checksOf([checkRun('lint', 'FAILURE')]) })] })
+  await hearthside.panel('Pull request')
+  await page.getByRole('switch', { name: 'Look after it' }).click()
+  await hearthside.panel('Pull request')
+  await goOn.click()
+  await expect(chat.getByText('Sent what is new on the pull request to the agent')).toHaveCount(2)
 })

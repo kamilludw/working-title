@@ -90,7 +90,7 @@ export const LookAfter = ({ number, thread }: { readonly number: number; readonl
   )
 }
 
-/** Lets the agent have what is new on the pull request after a turn that was stopped, for an idle thread. */
+/** Lets the agent have what is new on the pull request after a turn that was stopped or failed. */
 export const NewsButton = (props: {
   readonly thread: Thread
   readonly items: ReadonlyArray<Item>

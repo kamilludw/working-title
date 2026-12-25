@@ -1779,6 +1779,27 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.live(
+    'hears the news with one click after a turn that failed too, and by itself from then on',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const { care, idle, lastly, newThread, quit, threads, until } = yield* launch
+        const id = yield* newThread
+        yield* threads.sendTurn(id, 'crash')
+        yield* until(threads.findThread(id), ({ state }) => state._tag === 'Failed')
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* lastly(id, 'has news')
+        yield* care.SendNews({ threadId: id })
+        yield* lastly(id, 'pullRequest')
+        yield* idle(id)
+        assert.isFalse(yield* threads.isHalted(id))
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'hears nothing either after a follow-up on such a turn, whose own work is checked but not fixed',
     () =>
       Effect.gen(function* () {

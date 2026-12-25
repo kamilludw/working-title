@@ -442,7 +442,7 @@ export const ThreadView = ({
             </button>
           </div>
         )}
-        {thread.state._tag === 'Idle' && !obstacle && !unsent && (
+        {!active && !obstacle && !unsent && (
           <NewsButton
             thread={thread}
             items={items}
