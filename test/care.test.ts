@@ -1746,6 +1746,39 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.live(
+    'hears the news after such a turn with one click, also when an older build has told of it',
+    () =>
+      Effect.gen(function* () {
+        const { folder, gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const NEWS = 'Pull request #12 has news. The agent gets it once you go on.'
+        const first = yield* launch
+        const id = yield* first.newThread
+        yield* first.threads.sendTurn(id, 'wait')
+        yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Running')
+        yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* first.threads.interrupt(id)
+        yield* first.lastly(id, 'has news')
+        yield* first.quit
+        const db = new DatabaseSync(join(folder, '..', 'data.db'))
+        db.exec("UPDATE items SET json = json_remove(json, '$.content.newsOf')")
+        db.close()
+
+        const next = yield* launch
+        assert.deepStrictEqual(yield* next.until(next.story(id), (all) => all.length > 2), ['user', NEWS, NEWS])
+        yield* next.care.SendNews({ threadId: id })
+        assert.deepStrictEqual(yield* next.lastly(id, 'pullRequest'), ['user', NEWS, NEWS, 'pullRequest'])
+        yield* next.idle(id)
+        // There is none any more.
+        yield* next.care.SendNews({ threadId: id })
+        yield* Effect.promise(() => setTimeout(500))
+        assert.deepStrictEqual(yield* next.story(id), ['user', NEWS, NEWS, 'pullRequest'])
+        yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.live(
     'hears nothing either after a follow-up on such a turn, whose own work is checked but not fixed',
     () =>
       Effect.gen(function* () {

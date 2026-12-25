@@ -111,3 +111,37 @@ test('the agent looks after the pull request until it is merged', async ({ heart
   await expect(page.getByRole('switch', { name: 'Look after #12' })).toBeHidden()
   expect(gitHub.changes()).toEqual([])
 })
+
+test('the agent gets the news after a stopped turn with one click', async ({ hearthside }) => {
+  const gitHub = new FakeGh(join(hearthside.home, 'bin'), {
+    failedLog: 'expected 2 items',
+    pullRequests: [rawPullRequest({ commits: checksOf([checkRun('unit', 'FAILURE')]) })],
+  })
+  hearthside.git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+  hearthside.git('checkout', '-qb', 'basket')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  const { page } = hearthside
+  await hearthside.send('wait')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await hearthside.panel('Pull request')
+  await page.getByRole('switch', { name: 'Look after it' }).click()
+  await hearthside.panel('Pull request')
+  const chat = hearthside.transcript()
+  await expect(chat.getByText('Pull request #12 has news.')).toBeVisible()
+  const goOn = chat.getByRole('button', { name: 'Go on' })
+  await expect(goOn).toBeVisible()
+
+  // Not while nothing would come of it.
+  const switchedOn = page.getByRole('switch', { name: 'Look after #12' })
+  await switchedOn.click()
+  await expect(goOn).toBeHidden()
+  await hearthside.panel('Pull request')
+  await page.getByRole('switch', { name: 'Look after it' }).click()
+  await hearthside.panel('Pull request')
+  await goOn.click()
+  await expect(goOn).toBeHidden()
+  await expect(page.getByLabel('Message', { exact: true })).toBeFocused()
+  await expect(chat.getByText('Sent what is new on the pull request to the agent')).toBeVisible()
+  await expect(chat.getByText('Pull request #12 has news.')).toHaveCount(1)
+})

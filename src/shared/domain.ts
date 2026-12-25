@@ -378,6 +378,8 @@ export const ItemContent = Schema.Union([
     obstacle: Schema.optionalKey(Obstacle),
     /** Set when the user should also hear about it elsewhere. */
     news: Schema.optionalKey(Schema.Literal(true)),
+    /** The pull request whose news waits until the user says that the agent goes on. */
+    newsOf: Schema.optionalKey(Schema.Int),
   }),
   /** The user put the files back as they were before the message `to`. Null: undid an earlier one of these. */
   Schema.TaggedStruct('FilesRestored', {

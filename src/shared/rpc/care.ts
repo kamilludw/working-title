@@ -36,4 +36,6 @@ export const CareRpc = RpcGroup.make(
   }),
   /** Looks after a pull request of the thread's branch until it is merged or closed. Null ends that. */
   Rpc.make('LookAfter', { payload: { threadId: ThreadId, pullRequest: Schema.NullOr(Schema.Int) }, error: Rejected }),
+  /** The user lets the agent have the news that waited since its last turn was stopped or got no further. */
+  Rpc.make('SendNews', { payload: { threadId: ThreadId }, error: Rejected }),
 )

@@ -27,7 +27,7 @@ import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
-import { CareSwitches } from './Care.tsx'
+import { CareSwitches, NewsButton } from './Care.tsx'
 import { Composer, renameCommand } from './Composer.tsx'
 import { type Chosen, stillWaiting } from './chosen.ts'
 import { FileDiff } from './Diff.tsx'
@@ -441,6 +441,14 @@ export const ThreadView = ({
               Try again
             </button>
           </div>
+        )}
+        {thread.state._tag === 'Idle' && !obstacle && !unsent && (
+          <NewsButton
+            thread={thread}
+            items={items}
+            className={CARD_BUTTON}
+            onSend={() => void thenFocus(() => call((client) => client('SendNews', { threadId })))}
+          />
         )}
         {(thread.state._tag === 'Starting' || thread.state._tag === 'Running') && (
           <p role="status" className="text-muted">

@@ -11,7 +11,7 @@ export const careHandlers = Effect.gen(function* () {
   const threads = yield* Threads
   const store = yield* makeCareStore
   const checks = yield* makeChecks(store)
-  const lookAfter = yield* makePullRequestCare(store, checks)
+  const pullRequests = yield* makePullRequestCare(store, checks)
   return CareRpc.of({
     WatchCare: () => store.changes,
     SetCheckCommand: Effect.fnUntraced(function* ({ command, projectId }) {
@@ -25,6 +25,7 @@ export const careHandlers = Effect.gen(function* () {
     }),
     StopCheck: ({ threadId }) => checks.stop(threadId),
     WatchPassed: ({ place }) => Stream.unwrap(Effect.map(threads.folderOf(place), checks.watchPassed)),
-    LookAfter: ({ pullRequest, threadId }) => lookAfter(threadId, pullRequest),
+    LookAfter: ({ pullRequest, threadId }) => pullRequests.lookAfter(threadId, pullRequest),
+    SendNews: ({ threadId }) => pullRequests.sendNews(threadId),
   })
 })

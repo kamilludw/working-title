@@ -1,11 +1,13 @@
 import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
-import type { Place, ProjectId, Thread } from '../shared/domain.ts'
+import type { Item, Place, ProjectId, Thread } from '../shared/domain.ts'
 import type { Care } from '../shared/rpc/care.ts'
+import { waitingNews } from '../shared/transcript.ts'
 import { Backend } from './backend.ts'
 import { useCall } from './call.ts'
 import { folderAtom } from './files/state.ts'
+import { once } from './once.ts'
 import { Switch } from './Switch.tsx'
 import { whileVisible } from './visible.ts'
 import { SavedInput } from './WorktreeList.tsx'
@@ -84,6 +86,31 @@ export const LookAfter = ({ number, thread }: { readonly number: number; readonl
         The agent gets failed checks, review comments and conflicts, and is asked to commit and push
         {aboutPushes(thread)}.
       </span>
+    </div>
+  )
+}
+
+/** Lets the agent have what is new on the pull request after a turn that was stopped, for an idle thread. */
+export const NewsButton = (props: {
+  readonly thread: Thread
+  readonly items: ReadonlyArray<Item>
+  readonly className: string
+  readonly onSend: () => void
+}) => {
+  const { className, items, onSend, thread } = props
+  const { threads } = useAtomValue(careAtom)
+  const number = waitingNews(items)?.content.newsOf
+  if (number === undefined || number !== threads[thread.id]?.pullRequest || thread.archived) return null
+  return (
+    <div data-asks>
+      <button
+        type="button"
+        title="Sends the news to the agent, which may commit and push"
+        className={className}
+        onClick={once(onSend)}
+      >
+        Go on
+      </button>
     </div>
   )
 }

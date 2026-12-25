@@ -69,6 +69,14 @@ export const checkIn = (items: ReadonlyArray<Item>) => {
   return last?.content._tag === 'Check' ? { ...last, content: last.content } : null
 }
 
+/** The notice since the newest message that a pull request has news, which waits for the user. */
+export const waitingNews = (items: ReadonlyArray<Item>) => {
+  const last = items.findLast(
+    ({ content }) => content._tag === 'UserMessage' || (content._tag === 'Notice' && content.newsOf !== undefined),
+  )
+  return last?.content._tag === 'Notice' ? { ...last, content: last.content } : null
+}
+
 /**
  * Whether it tells how a chat stands: something the agent said, why it went no further, what the app had to tell, or
  * that the newest `check` failed. `Store.lastWord` has the same in SQL.

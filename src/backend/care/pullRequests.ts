@@ -4,6 +4,7 @@ import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.
 import { type GitHubError, notInIt, type PullRequest } from '../../shared/pullRequest.ts'
 import { backOff, goodFor } from '../../shared/pullRequestPace.ts'
 import { Rejected } from '../../shared/rejected.ts'
+import { waitingNews } from '../../shared/transcript.ts'
 import { Exec } from '../Exec.ts'
 import { readChanges } from '../git/changes.ts'
 import { makeGitHub } from '../github/handlers.ts'
@@ -82,8 +83,8 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
         return true
       case 'Ask': {
         if (yield* waitsForUser(id)) {
-          const text = `${name} has news. The agent gets it once you go on.`
-          if (!says(items, text)) yield* threads.tell(id, text)
+          if (waitingNews(items)?.content.newsOf !== pullRequest.number)
+            yield* threads.tell(id, `${name} has news. The agent gets it once you go on.`, pullRequest.number)
           return true
         }
         const text = messageAbout(pullRequest, step.news, yield* readLogs(cwd, step.news))
@@ -184,7 +185,7 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
 
   for (const { threadId } of store.lookedAfter()) yield* start(threadId)
 
-  return Effect.fnUntraced(function* (id: ThreadId, number: number | null) {
+  const lookAfter = Effect.fnUntraced(function* (id: ThreadId, number: number | null) {
     const { projectId } = yield* threads.findThread(id)
     const switchOff = Effect.fnUntraced(function* (id: ThreadId) {
       // First, as it may be remembering what it has just sent.
@@ -208,4 +209,17 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
     yield* store.save(id, { pullRequest: { number, since, seen } })
     yield* start(id)
   })
+
+  const sendNews = Effect.fnUntraced(function* (id: ThreadId) {
+    const waiting = waitingNews(yield* checks.itemsOf(id))
+    if (!waiting) return
+    const { newsOf: _, ...content } = waiting.content
+    yield* threads.putItem(id, { ...waiting, content })
+    yield* threads.letGoOn(id)
+    // At once, rather than when it would have looked again.
+    yield* FiberMap.remove(watching, id)
+    yield* start(id)
+  })
+
+  return { lookAfter, sendNews }
 })

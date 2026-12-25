@@ -373,6 +373,8 @@ export class Threads extends Context.Service<
      * a turn that got no further, and they have sent nothing since.
      */
     readonly isHalted: (id: ThreadId) => Effect.Effect<boolean>
+    /** The user says so without a message. */
+    readonly letGoOn: (id: ThreadId) => Effect.Effect<void>
     /** Adds something that no agent did to a thread, or replaces it. */
     readonly putItem: (id: ThreadId, item: Item) => Effect.Effect<void, Rejected>
     /** Adds text to an item that isn't done yet. */
@@ -394,7 +396,7 @@ export class Threads extends Context.Service<
     /** Now it is news, unless the thread goes on. */
     readonly settle: (id: ThreadId) => Effect.Effect<void>
     /** Says something in an idle thread that the user should hear about wherever they are. */
-    readonly tell: (id: ThreadId, text: string) => Effect.Effect<void, Rejected>
+    readonly tell: (id: ThreadId, text: string, newsOf?: number) => Effect.Effect<void, Rejected>
     /** Only while the thread is idle. `by` when it isn't the user who sends it. */
     readonly sendTurn: (
       id: ThreadId,
@@ -1938,6 +1940,7 @@ export class Threads extends Context.Service<
         unfinished: working.flatMap((it) => (typeof it === 'string' ? [] : [{ threadId: it[0], since: it[1] }])),
         isLeaving: (id) => Effect.sync(() => undoable.has(id)),
         isHalted: (id) => Effect.sync(() => halted.has(id)),
+        letGoOn: (id) => setHalted(id, false),
         putItem: (id, item) => Effect.flatMap(open(id), (thread) => putItem(thread, item)),
         appendText: (id, itemId, text) =>
           Effect.flatMap(open(id), (thread) => emit(thread, { _tag: 'ItemDelta', itemId, text })),
@@ -1951,8 +1954,8 @@ export class Threads extends Context.Service<
           yield* patchThread(id, UNSETTLED)
         }),
         settle,
-        tell: Effect.fn('Threads.tell')(function* (id, text) {
-          yield* addItem(yield* open(id), { _tag: 'Notice', text, news: true })
+        tell: Effect.fn('Threads.tell')(function* (id, text, newsOf) {
+          yield* addItem(yield* open(id), { _tag: 'Notice', text, news: true, ...(newsOf !== undefined && { newsOf }) })
           yield* markUnread(id)
         }),
 
