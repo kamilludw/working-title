@@ -1708,6 +1708,7 @@ describe('Threads', () => {
       // An agent that waits is stopped too, and the thread stays usable for who has it open.
       yield* rest.emit({ _tag: 'TurnEnded', failure: null })
       yield* stateIs(threads, id, 'Idle')
+      yield* rest.emit({ _tag: 'TimerChanged', timer: { at: null } })
       yield* rest.emit({ _tag: 'BackgroundChanged', tasks: [{ id: 'dev', name: 'dev server' }] })
       yield* threads.workspace.pipe(
         Stream.takeUntil((w) => w.threads.some(({ background }) => background.length > 0)),
@@ -1716,6 +1717,7 @@ describe('Threads', () => {
       yield* threads.archive(id, true)
       assert.strictEqual(calls.at(-1), 'closed')
       assert.deepStrictEqual((yield* threadOf(threads, id))?.background, [])
+      assert.isNull((yield* threadOf(threads, id))?.timer)
       // It had nothing to go on with.
       assert.deepStrictEqual((yield* threadOf(threads, id))?.state, { _tag: 'Idle' })
       yield* threads.sendTurn(id, 'd')

@@ -151,7 +151,7 @@ describe('the overview', () => {
   const chat = (name: string, state: ThreadState, over: Partial<Thread> = {}) =>
     ({
       id: ThreadId.make(name),
-      ...{ state, unread: null, archived: false, queue: [] },
+      ...{ state, unread: null, archived: false, queue: [], timer: null },
       ...{ account: AccountId.make('claude'), providerThreadOf: AccountId.make('claude') },
       ...over,
     }) as Thread
@@ -290,6 +290,16 @@ describe('the overview', () => {
     assert.strictEqual(lineFor(limited, queue), 'Plan limit reached. · 2 messages wait')
     assert.notInclude(lineFor(limited, [message('x', 1), ...queue]), 'wait')
     assert.strictEqual(lineFor(idle, queue), 'Quit.')
+  })
+  it('says when an agent wakes itself, until that has come', () => {
+    const at = Date.now()
+    const lineFor = (state: ThreadState, timer: Thread['timer'], line = 'I look again later.') =>
+      lineOf({ thread: chat('t', state, { timer }), activity: activity('t', { line })[1], since: null }, at - 1).line
+    assert.strictEqual(lineFor(idle, { at }), `I look again later. · Wakes itself at ${momentOf(at)}`)
+    assert.strictEqual(lineFor(idle, { at: null }), 'I look again later. · Wakes itself later')
+    assert.strictEqual(lineFor(idle, { at: null }, ''), 'Wakes itself later')
+    assert.strictEqual(lineFor(idle, { at: at - 1 }), 'I look again later.')
+    assert.strictEqual(lineFor(running, { at }), 'I look again later.')
   })
   it('says when a plan limit ends, as far as that is known', () => {
     const resetsAt = Date.now()

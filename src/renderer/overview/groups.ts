@@ -1,6 +1,6 @@
-import { askedAt, isChecking, needsModel, type Thread, type ThreadId } from '../../shared/domain.ts'
+import { askedAt, isActive, isChecking, needsModel, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { continuesAt, isTimed, limitOf, stoppedBy, waitingIn } from '../../shared/limits.ts'
-import { BUSY, limitText, OFFLINE, progressOf, signedOutText } from '../../shared/obstacleText.ts'
+import { BUSY, limitText, OFFLINE, progressOf, signedOutText, wakesText } from '../../shared/obstacleText.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 
 export interface Chat {
@@ -39,9 +39,16 @@ const wordsOf = ({ activity, thread: { provider, queue, state } }: Chat, now: nu
 /** What a chat's row says, and whether something went wrong. Why it got no further says more than its last step. */
 export const lineOf = (chat: Chat, now: number) => {
   const words = wordsOf(chat, now)
-  const { length } = chat.thread.state._tag === 'Failed' ? waitingIn(chat.thread) : []
-  if (length === 0) return words
-  return { ...words, line: `${words.line} · ${length === 1 ? 'A message waits' : `${length} messages wait`}` }
+  const { state, timer } = chat.thread
+  if (isActive(state) || isChecking(state)) return words
+  // Any other chat has a line for these alone.
+  const { length } = state._tag === 'Failed' ? waitingIn(chat.thread) : []
+  const all = [
+    words.line,
+    length > 0 && (length === 1 ? 'A message waits' : `${length} messages wait`),
+    timer !== null && (timer.at === null || timer.at > now) && wakesText(timer),
+  ]
+  return { ...words, line: all.filter(Boolean).join(' · ') }
 }
 
 const NAMES: ReadonlyArray<Group['name']> = ['Needs you', 'Stopped', 'Working', 'Unread', 'Earlier']

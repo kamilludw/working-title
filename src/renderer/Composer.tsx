@@ -19,6 +19,7 @@ import {
   type QueuedMessage,
   type Thread,
 } from '../shared/domain.ts'
+import { wakesText } from '../shared/obstacleText.ts'
 import { fill, namesIn, nextBlank, type Range } from '../shared/placeholders.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import { isAct } from './areas.ts'
@@ -38,6 +39,7 @@ import { templatesAtom } from './startAtoms.ts'
 import { draftAtom, draftImagesAtom, openedProjectAtom, placeOf } from './ui.ts'
 import { useCommands } from './useCommands.ts'
 import { useFiles } from './useFiles.ts'
+import { useIsOver } from './useIsOver.ts'
 import { headAtom, makingAtom } from './worktrees.ts'
 
 /** The new name in `/rename new name`, empty without one. Null for any other message. */
@@ -81,6 +83,7 @@ export const Composer = (props: {
   const { background, handed, id: threadId, projectId, provider, queue } = thread
   const preparing = useAtomValue(makingAtom(threadId))
   const making = preparing !== null
+  const hasWoken = useIsOver(thread.timer?.at ?? null)
   const project = useAtomValue(openedProjectAtom)
   const folder = thread.worktree?.path ?? project?.path ?? null
   const head = useAtomValue(headAtom(folder))
@@ -289,6 +292,12 @@ export const Composer = (props: {
   }
   return (
     <div className="mx-auto w-full max-w-3xl px-5 pb-3">
+      {thread.timer && !active && !hasWoken && (
+        <p data-keep className="flex items-center gap-1 pb-2 text-xs text-muted">
+          <Icon name="history" />
+          {wakesText(thread.timer)}
+        </p>
+      )}
       {background.length > 0 && (
         <ul data-keep aria-label="Running in the background" className="mb-2 rounded-lg border border-line text-xs">
           {background.map(({ id, name }) => (

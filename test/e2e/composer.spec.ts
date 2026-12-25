@@ -32,6 +32,29 @@ test('see what an agent left running, and stop it', async ({ hearthside }) => {
   await expect(running).toBeHidden()
 })
 
+test('see when an agent wakes itself', async ({ hearthside }) => {
+  const line = hearthside.page.getByText(/^Wakes itself at \d/)
+  await hearthside.send('timer 60')
+  await expect(line).toBeVisible()
+  await hearthside.sidebar().getByRole('button', { name: 'Overview' }).click()
+  await expect(hearthside.page.getByText(/I look again later\. · Wakes itself at \d/)).toBeVisible()
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /timer 60/ })
+    .first()
+    .click()
+  await hearthside.send('hold')
+  await expect(button(hearthside, 'Stop')).toBeVisible()
+  await expect(line).toBeHidden()
+  hearthside.goOn()
+  await expect(line).toBeVisible()
+  // One that is over is no longer shown.
+  await hearthside.send('timer 0')
+  await expect(line).toBeHidden()
+  await expect(button(hearthside, 'Stop')).toBeHidden()
+  await expect(line).toBeHidden()
+})
+
 test('see after a quit what it ended, and go on after a timer', async ({ hearthside }) => {
   await hearthside.send('serve')
   await expect(hearthside.transcript()).toContainText('It runs.')

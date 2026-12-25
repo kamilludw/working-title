@@ -1,4 +1,11 @@
-import { type Obstacle, PROVIDER_NAMES, type Provider, type ThreadState, type UsageLimit } from './domain.ts'
+import {
+  type Obstacle,
+  PROVIDER_NAMES,
+  type Provider,
+  type ThreadState,
+  type Timer,
+  type UsageLimit,
+} from './domain.ts'
 
 const DAY = 24 * 3_600_000
 
@@ -12,6 +19,9 @@ export const momentOf = (at: number) => {
     minute: '2-digit',
   })
 }
+
+/** For what an agent set itself. */
+export const wakesText = ({ at }: Timer) => (at === null ? 'Wakes itself later' : `Wakes itself at ${momentOf(at)}`)
 
 /** What an agent that has a turn is up to. */
 export const progressOf = (provider: Provider, state: ThreadState) => {
