@@ -400,6 +400,7 @@ describe('missingRules', () => {
       ['git pull origin x*', 'git pull'],
       ['git fetch origin a/x*', 'git fetch'],
       ['eslint ^x', 'eslint'],
+      [`npm test ''""=ls`, 'npm test'],
       ['make test d^x', 'make test'],
     ] as const)
       expect(missing(line, rule), line).toBeNull()

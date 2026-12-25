@@ -182,10 +182,11 @@ const isScript = (word: string) => word.includes('/') && !isAbsolute(word)
 
 /**
  * Whether a shell could turn a word into an option, or a path out of the folder: the names of files are the project's,
- * and `*` also stands for one called `--output=x`. So does `^x` where zsh was told to. `=zsh` is where that program is.
+ * and `*` also stands for one called `--output=x`. So does `^x` where zsh was told to. `=zsh` is where that program is,
+ * also with empty quotes before it.
  */
 const isWild = (written: string, word: string) =>
-  /^[=^]/.test(written) || (isPattern(written) && /^([-@*?[]|\w+=)|(^|\/)\.{1,2}[*?[]/.test(word))
+  /^(''|"")*[=^]/.test(written) || (isPattern(written) && /^([-@*?[]|\w+=)|(^|\/)\.{1,2}[*?[]/.test(word))
 const isPattern = (written: string) => /[*?[^]/.test(written.replace(/'[^']*'|"[^"]*"/g, ''))
 
 /** Whether a pattern could stand for a file called `deploy` or `x:main`, where that is one more thing to do. */
