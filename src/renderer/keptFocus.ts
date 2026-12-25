@@ -93,7 +93,11 @@ export const startKeepingFocus = () => {
     // The same one gets it again after a native dialog, which is part of the press.
     if (held?.target !== target) hold(false)
     hiding.disconnect()
-    if (target instanceof Element) hiding.observe(target)
+    if (!(target instanceof Element)) return
+    hiding.observe(target)
+    // A link in a text has no size of its own that could change.
+    const area = target.closest('[data-area]')
+    if (area) hiding.observe(area)
   })
   // Before what they do. A form can also be sent with a key.
   for (const press of ['click', 'submit']) document.addEventListener(press, () => hold(true), true)

@@ -275,6 +275,15 @@ test('a panel that covers the chat gets the keyboard', async ({ hearthside }) =>
   await expect(message(hearthside)).toBeFocused()
   await width(900)
   await expect(panel('Files')).toHaveCount(1)
+  await page.keyboard.press('Meta+Shift+e')
+
+  // Also from a link in the text, which has no box of its own.
+  await hearthside.send('see https://example.com')
+  const link = hearthside.transcript().getByRole('link', { name: 'https://example.com' }).last()
+  await link.focus()
+  await expect(link).toBeFocused()
+  await page.keyboard.press('Meta+Shift+g')
+  await expect(panel('Changes')).toHaveCount(1)
 })
 
 test('no button that goes or waits leaves the keyboard nowhere', async ({ hearthside }) => {
