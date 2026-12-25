@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { Place } from '../domain.ts'
 import { Rejected } from '../rejected.ts'
-import { Commit } from './git.ts'
+import { Commit, Said, WayBack } from './git.ts'
 
 export const Branch = Schema.Struct({
   /** `main`, or `origin/main` when it is only on a server. */
@@ -17,28 +17,6 @@ export const Branch = Schema.Struct({
   isDefault: Schema.Boolean,
 })
 export type Branch = typeof Branch.Type
-
-/** What takes a step back, as long as nothing came after it. */
-export const WayBack = Schema.Union([
-  /** From the commit `from` to the one before the step, on the same branch. `files` when the step changed those too. */
-  Schema.TaggedStruct('Tip', {
-    branch: Schema.NullOr(Schema.String),
-    from: Commit,
-    to: Commit,
-    files: Schema.Boolean,
-  }),
-  /** A loose commit that no branch has. */
-  Schema.TaggedStruct('Loose', { commit: Commit }),
-  /** `follows` is the branch it had on a server. */
-  Schema.TaggedStruct('Deleted', {
-    name: Schema.String,
-    commit: Commit,
-    follows: Schema.NullOr(Schema.Struct({ remote: Schema.String, ref: Schema.String })),
-  }),
-  /** What the server had before a forced push, and has now. */
-  Schema.TaggedStruct('Pushed', { branch: Schema.String, before: Commit, now: Commit }),
-])
-export type WayBack = typeof WayBack.Type
 
 /** Where a new branch starts. */
 export const Start = Schema.Union([
@@ -69,8 +47,7 @@ export const BranchAction = Schema.Union([
 export type BranchAction = typeof BranchAction.Type
 
 export const BranchEvent = Schema.Union([
-  /** What git and the repo's hooks print. */
-  Schema.TaggedStruct('Said', { text: Schema.String }),
+  Said,
   /** Nothing happened: git would have to overwrite these files, which have changes. */
   Schema.TaggedStruct('Blocked', { paths: Schema.Array(Schema.String) }),
   Schema.TaggedStruct('Done', { way: Schema.NullOr(WayBack) }),

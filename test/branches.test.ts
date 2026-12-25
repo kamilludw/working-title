@@ -16,8 +16,8 @@ import {
   runBranchAction,
 } from '../src/backend/git/branches.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import type { BranchAction, WayBack } from '../src/shared/rpc/branches.ts'
-import { Commit } from '../src/shared/rpc/git.ts'
+import type { BranchAction } from '../src/shared/rpc/branches.ts'
+import { Commit, type WayBack } from '../src/shared/rpc/git.ts'
 
 const Tools = Exec.layer.pipe(
   Layer.provide(Layer.sync(LoginEnv, () => Effect.succeed({ ...process.env, GIT_EDITOR: 'false' } as Env))),

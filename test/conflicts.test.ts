@@ -7,11 +7,12 @@ import { Cause, Effect, Exit, Layer, type Scope, Stream } from 'effect'
 import { Desktop } from '../src/backend/Desktop.ts'
 import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
+import { runBranchAction } from '../src/backend/git/branches.ts'
 import { readChanges } from '../src/backend/git/changes.ts'
 import { readConflict, saveConflict } from '../src/backend/git/conflicts.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
-import type { GitAction, Repository } from '../src/shared/rpc/git.ts'
+import type { GitAction, Repository, WayBack } from '../src/shared/rpc/git.ts'
 
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
@@ -67,6 +68,10 @@ const setup = Effect.gen(function* () {
     return changes as Repository
   })
   const run = (action: GitAction) => Stream.runDrain(runAction(root, action))
+  /** What it finished, and how to take it back. */
+  const moved = (action: GitAction) =>
+    Effect.map(Stream.runCollect(runAction(root, action)), (events) => events.find((event) => event._tag === 'Moved'))
+  const goBack = (way: WayBack) => Stream.runDrain(runBranchAction(root, { _tag: 'GoBack', way }))
   const refusal = (action: GitAction) =>
     Effect.map(Effect.exit(run(action)), (exit) => {
       assert(Exit.isFailure(exit))
@@ -80,7 +85,7 @@ const setup = Effect.gen(function* () {
     git('update-ref', 'refs/remotes/origin/main', `${made}^`)
     git('checkout', '-q', 'feature')
   }
-  return { folder, root, git, tryTo, write, text, commit, read, run, refusal, theirs }
+  return { folder, root, git, tryTo, write, text, commit, read, run, moved, goBack, refusal, theirs }
 })
 const test = (
   name: string,
@@ -460,6 +465,73 @@ describe('what stopped halfway', () => {
       assert.strictEqual((yield* readChanges(root, null, 'uncommitted'))._tag, 'Repository')
       assert.strictEqual((yield* read).stopped, null)
     }))
+})
+
+describe('the way back', () => {
+  test('from an amend leaves staged what went into it', ({ commit, git, goBack, moved, read, write }) =>
+    Effect.gen(function* () {
+      const old = commit('Mine', { 'a.txt': 'mine\n' })
+      const amend = (message: string, all: boolean) =>
+        Effect.flatMap(read, ({ commit }) => moved({ _tag: 'Commit', message, amend: commit, all }))
+      write('other.txt', 'more\n')
+      const done = yield* amend('Better', true)
+      assert(done?._tag === 'Moved')
+      assert.deepInclude(done.way, { _tag: 'Tip', branch: 'feature', files: false })
+      yield* goBack(done.way)
+      assert.deepStrictEqual([git('rev-parse', 'HEAD'), git('status', '--porcelain')], [old, 'M  other.txt'])
+      // A new commit has History.
+      assert.isUndefined(yield* moved({ _tag: 'Commit', message: 'Next', amend: null, all: false }))
+    }))
+
+  test('from an update', ({ commit, git, goBack, moved, refusal, text, theirs }) =>
+    Effect.gen(function* () {
+      const old = commit('Mine', { 'other.txt': 'mine\n' })
+      theirs({ 'a.txt': 'theirs\n' })
+      for (const how of ['merge', 'rebase'] as const) {
+        const update = { _tag: 'Update', base: 'origin/main', how } as const
+        const done = yield* moved(update)
+        assert(done?._tag === 'Moved')
+        assert.strictEqual(text('a.txt'), 'theirs\n')
+        assert.isUndefined(yield* moved(update))
+        yield* goBack(done.way)
+        assert.deepStrictEqual([git('rev-parse', 'HEAD'), git('status', '--porcelain')], [old, ''])
+        assert.strictEqual(text('a.txt'), 'one\ntwo\nthree\n')
+      }
+      assert.isNotEmpty(yield* refusal({ _tag: 'Update', base: 'nope', how: 'merge' }))
+    }))
+
+  for (const [kind, begin] of Object.entries({
+    merge: ['merge', 'other'],
+    rebase: ['rebase', 'other'],
+    cherryPick: ['cherry-pick', 'other~1', 'other'],
+  }))
+    test(`from a ${kind} that stopped, whoever began it`, ({ commit, git, goBack, moved, read, run, text, tryTo }) =>
+      Effect.gen(function* () {
+        git('checkout', '-qb', 'other')
+        commit('Theirs', { 'a.txt': 'theirs\n' })
+        commit('Theirs too', { 'a.txt': 'theirs too\n' })
+        git('checkout', '-q', 'feature')
+        commit('Mine', { 'a.txt': 'mine\n' })
+        const old = commit('Mine too', { 'a.txt': 'mine too\n' })
+        tryTo(...begin)
+        const events = []
+        while ((yield* read).stopped) {
+          yield* run({ _tag: 'TakeSide', path: 'a.txt', side: 'incoming' })
+          events.push(yield* moved({ _tag: 'Continue' }))
+        }
+        // Not while it still goes on.
+        const done = events.pop()
+        assert.isTrue(events.every((event) => event === undefined))
+        assert(done?._tag === 'Moved')
+        assert.strictEqual(done.finished, kind)
+        assert.notStrictEqual(git('rev-parse', 'HEAD'), old)
+        yield* goBack(done.way)
+        assert.deepStrictEqual(
+          [git('rev-parse', 'HEAD'), git('branch', '--show-current'), git('status', '--porcelain')],
+          [old, 'feature', ''],
+        )
+        assert.strictEqual(text('a.txt'), 'mine too\n')
+      }))
 })
 
 describe('staging a conflict', () => {

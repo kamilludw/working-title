@@ -65,7 +65,10 @@ const setup = Effect.gen(function* () {
     assert(changes._tag === 'Repository')
     return changes as Repository
   })
-  const run = (action: GitAction) => Stream.runCollect(runAction(root, action)).pipe(Effect.map((it) => it.join('')))
+  const run = (action: GitAction) =>
+    Stream.runCollect(runAction(root, action)).pipe(
+      Effect.map((it) => it.map((event) => (event._tag === 'Said' ? event.text : '')).join('')),
+    )
   /** Why git refuses to. */
   const refusal = (action: GitAction) =>
     Effect.map(Effect.exit(run(action)), (exit) => {

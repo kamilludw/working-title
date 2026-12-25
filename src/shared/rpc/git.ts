@@ -147,6 +147,37 @@ export const GitAction = Schema.Union([
 ])
 export type GitAction = typeof GitAction.Type
 
+/** What takes a step back, as long as nothing came after it. */
+export const WayBack = Schema.Union([
+  /** From the commit `from` to the one before the step, on the same branch. `files` when the step changed those too. */
+  Schema.TaggedStruct('Tip', {
+    branch: Schema.NullOr(Schema.String),
+    from: Commit,
+    to: Commit,
+    files: Schema.Boolean,
+  }),
+  /** A loose commit that no branch has. */
+  Schema.TaggedStruct('Loose', { commit: Commit }),
+  /** `follows` is the branch it had on a server. */
+  Schema.TaggedStruct('Deleted', {
+    name: Schema.String,
+    commit: Commit,
+    follows: Schema.NullOr(Schema.Struct({ remote: Schema.String, ref: Schema.String })),
+  }),
+  /** What the server had before a forced push, and has now. */
+  Schema.TaggedStruct('Pushed', { branch: Schema.String, before: Commit, now: Commit }),
+])
+export type WayBack = typeof WayBack.Type
+
+/** What git and the repo's hooks print. */
+export const Said = Schema.TaggedStruct('Said', { text: Schema.String })
+export const GitEvent = Schema.Union([
+  Said,
+  /** A step that replaced or added commits is done. `finished` is what it brought to its end. */
+  Schema.TaggedStruct('Moved', { way: WayBack, finished: Schema.NullOr(Stopped.fields.kind) }),
+])
+export type GitEvent = typeof GitEvent.Type
+
 /** Changes, commits, branches and worktrees. */
 export const GitRpc = RpcGroup.make(
   /** Emits again whenever they change. */
@@ -162,10 +193,10 @@ export const GitRpc = RpcGroup.make(
     error: Rejected,
     stream: true,
   }),
-  /** Emits what git and the repo's hooks print. Closing it stops them. */
+  /** Closing it stops git and its hooks. */
   Rpc.make('RunGit', {
     payload: { place: Place, action: GitAction },
-    success: Schema.String,
+    success: GitEvent,
     error: Rejected,
     stream: true,
   }),

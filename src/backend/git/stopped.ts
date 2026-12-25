@@ -37,6 +37,25 @@ const describe = Effect.fnUntraced(function* (root: string, commit: string) {
   return { name: short(commit), subject: stdout.trim() }
 })
 
+/** Where the branch was before what is stopped began. Git's own notes also know that after a restart. */
+export const readBefore = Effect.fnUntraced(function* (
+  root: string,
+  kind: Stopped['kind'],
+  here: { readonly branch: string | null; readonly commit: string | null },
+) {
+  if (kind === 'merge' || kind === 'apply') return here
+  const gitDir = (yield* git(['rev-parse', '--absolute-git-dir'], { cwd: root })).trim()
+  const note = (name: string) => readNote(gitDir, name)
+  // Only there when it is about several commits.
+  if (kind !== 'rebase') return { ...here, commit: (yield* note('sequencer/head')) ?? here.commit }
+  const folder = (yield* note('rebase-merge/onto')) === null ? 'rebase-apply' : 'rebase-merge'
+  const name = yield* note(`${folder}/head-name`)
+  return {
+    branch: name?.startsWith('refs/heads/') ? name.slice('refs/heads/'.length) : null,
+    commit: yield* note(`${folder}/orig-head`),
+  }
+})
+
 /** Null when git waits for nothing. Also sees what an agent or a terminal began. */
 export const readStopped = Effect.fnUntraced(function* (
   root: string,

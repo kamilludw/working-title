@@ -80,6 +80,13 @@ test('update the branch, solve what disagrees and go on', async ({ hearthside })
   await expect(panel.getByRole('button', { name: 'Commit', exact: true })).toBeVisible()
   expect(hearthside.git('log', '-1', '--format=%s')).toBe("Merge remote-tracking branch 'origin/main' into basket")
   expect(read(hearthside, 'old.txt')).toBe('older\n')
+
+  const undo = panel.getByRole('region', { name: 'Undo' })
+  await expect(undo).toContainText('Finished the merge')
+  await undo.getByRole('button', { name: 'Undo' }).click()
+  await expect(panel).toContainText('1 behind origin/main')
+  await expect(undo).toBeHidden()
+  expect(hearthside.git('log', '-1', '--format=%s')).toBe('Cents')
 })
 
 test('a rebase from elsewhere is seen, handed to the agent and taken back', async ({ hearthside }) => {

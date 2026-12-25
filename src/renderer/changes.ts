@@ -3,10 +3,11 @@ import { Effect, Stream } from 'effect'
 import { Atom } from 'effect/reactivity'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import type { BranchAction } from '../shared/rpc/branches.ts'
-import type { DiffOf, GitAction, Repository } from '../shared/rpc/git.ts'
+import type { DiffOf, GitAction, Repository, Stopped } from '../shared/rpc/git.ts'
 import { Backend } from './backend.ts'
-import { isBranchAction, runBranchAction } from './branches.ts'
+import { isBranchAction, runBranchAction, undoAtom } from './branches.ts'
 import { countComments, type Spot } from './changedFiles.ts'
+import { OPERATIONS } from './conflicts.ts'
 import { folderAtom, type PlaceIn, placeInAtom } from './files/state.ts'
 import type { ReviewComment } from './review.ts'
 import type { Step } from './steps.ts'
@@ -88,6 +89,10 @@ export type SlowAction = Extract<
     _tag: 'Commit' | 'Push' | 'Pull' | 'Fetch' | 'Stash' | 'Unstash' | 'DropStash' | 'Update' | 'Continue' | 'Abort'
   }
 >
+const didOf = (action: SlowAction, finished: Stopped['kind'] | null) => {
+  if (action._tag === 'Update') return `Updated from ${action.base}`
+  return finished === null || finished === 'apply' ? 'Amended' : `Finished the ${OPERATIONS[finished]}`
+}
 /** Runs what can take minutes, also while the panel is closed. Its value is what is running and what that printed. */
 export const slowActionAtom = Atom.family((place: Place) =>
   Backend.runtime
@@ -101,6 +106,11 @@ export const slowActionAtom = Atom.family((place: Place) =>
       const texts = isBranchAction(action)
         ? runBranchAction(place, action, get)
         : Stream.unwrap(Backend.use((client) => Effect.succeed(client('RunGit', { place, action })))).pipe(
+            Stream.map((event) => {
+              if (event._tag === 'Said') return event.text
+              get.set(undoAtom(here), { text: didOf(action, event.finished), way: event.way })
+              return ''
+            }),
             Stream.concat(Stream.drain(Stream.fromEffect(forget))),
           )
       return texts.pipe(

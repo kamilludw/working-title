@@ -1,12 +1,13 @@
 import { Effect, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import type { Commit, GitAction } from '../../shared/rpc/git.ts'
+import { Commit, type GitAction, type GitEvent } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
 import { findTarget, readStatus } from './changes.ts'
 import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn } from './diff.ts'
 import { git, loudGit, onPaths, tryGit } from './git.ts'
 import { abort, goOn, update } from './operations.ts'
+import { readBefore, readStopped } from './stopped.ts'
 
 const quiet = <E, R>(effect: Effect.Effect<unknown, E, R>) => Stream.drain(Stream.fromEffect(effect))
 
@@ -89,11 +90,10 @@ const push = Effect.fnUntraced(function* (root: string) {
   return loudGit(['push', '--set-upstream', '--', remote, `${ref}:${ref}`], { cwd: root })
 })
 
+type Emits<A> = Stream.Stream<A, Rejected, Desktop | Effect.Services<ReturnType<typeof git>>>
+
 /** Emits what git prints while it does it. */
-export const runAction = (
-  root: string,
-  action: GitAction,
-): Stream.Stream<string, Rejected, Desktop | Effect.Services<ReturnType<typeof git>>> => {
+const run = (root: string, action: GitAction): Emits<string> => {
   switch (action._tag) {
     case 'Stage':
       return quiet(
@@ -161,4 +161,30 @@ export const runAction = (
     case 'TakeSide':
       return quiet(takeSide(root, action.path, action.side))
   }
+}
+
+/** Those that replace commits, or add some that the user didn't write here. */
+const isMove = (action: GitAction) =>
+  action._tag === 'Update' || action._tag === 'Continue' || (action._tag === 'Commit' && action.amend !== null)
+
+/** Ends with the way back, if the branch is somewhere else afterwards and nothing waits to be finished. */
+export const runAction = (root: string, action: GitAction): Emits<GitEvent> => {
+  const said = Stream.map(run(root, action), (text): GitEvent => ({ _tag: 'Said', text }))
+  if (!isMove(action)) return said
+  return Stream.unwrap(
+    Effect.gen(function* () {
+      const status = yield* readStatus(root)
+      const finished = (yield* readStopped(root, status))?.kind ?? null
+      const { branch, commit } = finished === null ? status : yield* readBefore(root, finished, status)
+      const moved = Effect.gen(function* () {
+        const now = yield* readStatus(root)
+        const isDone = (yield* readStopped(root, now)) === null
+        if (!isDone || !commit || !now.commit || now.commit === commit || now.branch !== branch) return Stream.empty
+        const files = action._tag !== 'Commit'
+        const way = { _tag: 'Tip', branch, from: now.commit, to: Commit.make(commit), files } as const
+        return Stream.succeed<GitEvent>({ _tag: 'Moved', way, finished })
+      })
+      return Stream.concat(said, Stream.unwrap(moved))
+    }),
+  )
 }

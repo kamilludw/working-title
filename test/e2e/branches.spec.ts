@@ -208,6 +208,7 @@ test('a branch that went on here and on the server', async ({ hearthside }) => {
   await update.click()
   await expect(panel.getByRole('img', { name: '1 ahead, 0 behind origin/main' })).toBeVisible()
   expect(subjects(2)).toBe('Mine on main\nTheirs on main')
+  await expect(panel.getByRole('region', { name: 'Undo' })).toContainText('Updated from origin/main')
   await expect(update).toHaveCount(0)
 
   hearthside.git('checkout', '-qb', 'basket')
