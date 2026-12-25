@@ -1717,7 +1717,7 @@ export class Threads extends Context.Service<
           !thread.stopped &&
           !thread.row.planning &&
           thread.steering === thread.handed.size
-        const queued = { id: QueuedId.make(randomUUID()), ...message }
+        const queued = { id: QueuedId.make(randomUUID()), ...seenAll(thread.transcript), ...message }
         yield* update(thread, { queue: thread.row.queue.toSpliced(at, 0, queued) }, choose)
         if (when === 'afterTurn' || making) return
         // The turn ended meanwhile, and the next began with it.
@@ -2401,8 +2401,7 @@ export class Threads extends Context.Service<
                 .respond(approvalId, inProject ? 'accept' : message === null ? answer : 'decline')
                 .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
           yield* onEvent(thread, { _tag: 'ApprovalResolved', id: approvalId })
-          if (message !== null)
-            yield* queueMessage(id, { text: message, images: [], ...seenAll(thread.transcript) }, 'now')
+          if (message !== null) yield* queueMessage(id, { text: message, images: [] }, 'now')
         }),
 
         signIn: (id) =>

@@ -143,8 +143,8 @@ describe('what the user hears about', () => {
       const items = Option.isSome(after) && after.value._tag === 'Snapshot' ? after.value.items : []
       // It got the answer in the same turn.
       assert.deepInclude(
-        items.map(({ content }) => content),
-        { _tag: 'UserMessage', text: 'SQLite', during: true },
+        items.map(({ content }) => content._tag === 'UserMessage' && [content.text, content.during]),
+        ['SQLite', true],
       )
       assert.strictEqual(first.news().filter((it) => it._tag === 'Notify' && it.body.startsWith('Which')).length, 1)
       yield* first.quit

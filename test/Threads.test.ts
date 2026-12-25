@@ -3675,7 +3675,7 @@ describe('Accounts', () => {
         (yield* snapshot(threads, id)).items.map(({ content }) => content),
         [
           { _tag: 'Notice', text: 'Mind this.' },
-          { _tag: 'UserMessage', text: 'a' },
+          { _tag: 'UserMessage', text: 'a', upTo: null },
         ],
       )
     }),
@@ -3910,8 +3910,8 @@ describe('Messages', () => {
       assert.deepStrictEqual(turnsIn(calls), ['turn a', 'turn b', 'turn d'])
       const { items } = yield* snapshot(threads, id)
       assert.deepStrictEqual(
-        items.map(({ content }) => content),
-        ['a', 'b', 'd'].map((text) => ({ _tag: 'UserMessage' as const, text })),
+        items.map(({ content }) => content._tag === 'UserMessage' && content.text),
+        ['a', 'b', 'd'],
       )
     }),
   )
@@ -4107,12 +4107,14 @@ describe('Messages', () => {
       yield* turnIs(calls, 'later')
       assert.deepStrictEqual(turnsIn(calls), ['turn a', 'steer b', 'steer c', 'turn later'])
       assert.deepStrictEqual(
-        (yield* snapshot(threads, id)).items.map(({ content }) => content),
+        (yield* snapshot(threads, id)).items.map(
+          ({ content }) => content._tag === 'UserMessage' && [content.text, content.during],
+        ),
         [
-          { _tag: 'UserMessage', text: 'a' },
-          { _tag: 'UserMessage', text: 'b', during: true },
-          { _tag: 'UserMessage', text: 'c', during: true },
-          { _tag: 'UserMessage', text: 'later' },
+          ['a', undefined],
+          ['b', true],
+          ['c', true],
+          ['later', undefined],
         ],
       )
     }),
@@ -4180,6 +4182,19 @@ describe('Messages', () => {
       yield* turnIs(calls, 'docs too')
       yield* asksIs(threads, id, true)
       assert.deepStrictEqual(yield* open, [second.id])
+    }),
+  )
+
+  it.live('keeps a question open that came after a message which waits, whoever queued that', () =>
+    Effect.gen(function* () {
+      const { calls, emit, id, idOf, threads } = yield* atWork
+      yield* threads.unqueueMessage(id, yield* idOf('later'))
+      // As “Ask both” does, which can't say what was seen in each chat.
+      yield* threads.queueMessage(id, say('docs too'), 'afterTurn')
+      yield* emit({ _tag: 'ItemUpdated', item: question('Which database?') })
+      yield* emit(ended)
+      yield* turnIs(calls, 'docs too')
+      yield* asksIs(threads, id, true)
     }),
   )
 
