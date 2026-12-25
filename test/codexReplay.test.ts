@@ -1118,6 +1118,37 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('says which skills Codex takes out of a message that only mentions $skill', () =>
+    Effect.gen(function* () {
+      const deploy = { name: 'deploy', description: '', path: '/skills/deploy/SKILL.md', enabled: true }
+      const twin = { ...deploy, name: 'twin' }
+      const skills = [deploy, { ...deploy, name: 'pdf:pdf' }, { ...deploy, name: 'off', enabled: false }, twin, twin]
+      const { crash, requests, server } = yield* scripted({ ...signedIn, 'skills/list': { data: [{ skills }] } })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const said = Effect.fnUntraced(function* (message: string) {
+        const before = events.length
+        yield* session.sendTurn(message, UNSET, [])
+        yield* settle
+        const input = (requests('turn/start').at(-1)?.params?.input ?? []) as ReadonlyArray<Json>
+        assert.strictEqual(input.at(-1)?.text, message.replace(/^\//, '$'))
+        return events.slice(before).map((event) => (event._tag === 'Notice' ? event.text : event._tag))
+      })
+      assert.deepStrictEqual(yield* said('Why does this fail?\n```sh\necho $deploy.sh "$deploy"\n```'), [
+        'Codex also gets the skill deploy, because your message has $deploy.',
+      ])
+      assert.deepStrictEqual(yield* said('$pdf:pdf, then $deploy'), [
+        'Codex also gets the skills deploy and pdf:pdf, because your message has $deploy and $pdf:pdf.',
+      ])
+      const { length } = requests('skills/list')
+      assert.deepStrictEqual(yield* said(`$5 for \${deploy}`), [])
+      assert.lengthOf(requests('skills/list'), length)
+      for (const none of ['cd $HOME', '$deploy-all $deployed $Deploy', '$off', '$twin', '/deploy now'])
+        assert.deepStrictEqual(yield* said(none), [])
+      yield* crash
+    }),
+  )
+
   it.effect('takes a skill out of /skill, but leaves anything else that starts with a slash', () =>
     Effect.gen(function* () {
       const pdf = { name: 'pdf:pdf', description: 'Reads PDFs', path: '/skills/pdf/SKILL.md', enabled: true }
