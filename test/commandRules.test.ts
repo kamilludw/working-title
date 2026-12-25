@@ -543,6 +543,59 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
   })
+  it('names the packages that pnpm is to run a script of', () => {
+    for (const [line, rule] of [
+      ['pnpm --filter web test', 'pnpm --filter web test'],
+      ['pnpm --filter=@org/web run build --watch', 'pnpm --filter=@org/web run build'],
+      ['pnpm -F api test src/a.test.ts', 'pnpm -F api test'],
+      ['pnpm -r test', 'pnpm -r test'],
+      ['pnpm --recursive run lint', 'pnpm --recursive run lint'],
+      ['pnpm --filter web --filter api test', 'pnpm --filter web --filter api test'],
+      ['pnpm --filter deploy test', 'pnpm --filter deploy test'],
+      ['pnpm --filter web vitest run', 'pnpm --filter web vitest'],
+      ['pnpm --filter web cdk diff', 'pnpm --filter web cdk'],
+      ['cd /repo && pnpm --filter web test 2>&1 | tail -3', 'pnpm --filter web test'],
+    ] as const) {
+      expect(missing(line), line).toEqual([rule])
+      expect(missing(line, rule), line).toEqual([])
+    }
+    // After one of its own commands pnpm still takes more packages.
+    for (const more of ['--filter api', '--filter=api', '-F api', '-filter api', '--filter-prod api', '-w', '-rw'])
+      expect(missing(`pnpm --filter web test ${more}`, 'pnpm --filter web test'), more).toBeNull()
+    for (const line of ['pnpm -r test --workspace-root', 'pnpm -r test --include-workspace-root'])
+      expect(missing(line, 'pnpm -r test'), line).toBeNull()
+    for (const [line, rule] of [
+      ['pnpm --filter web test -- --filter api', 'pnpm --filter web test'],
+      ['pnpm --filter web test --silent', 'pnpm --filter web test'],
+      ['pnpm --filter web run build --filter api -w', 'pnpm --filter web run build'],
+      ['pnpm --filter web tsc -w', 'pnpm --filter web tsc'],
+      ['pnpm --filter web lint --fix', 'pnpm --filter web lint'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
+    // Each is about its own packages.
+    expect(missing('pnpm --filter web test', 'pnpm -r test', 'pnpm test', 'pnpm --filter api test')).toHaveLength(1)
+    expect(missing('pnpm test', 'pnpm --filter web test')).toEqual(['pnpm test'])
+  })
+  it('has none for packages that are not plainly named, nor for what is grave or runs anything in them', () => {
+    for (const packages of ['--filter web', '--filter=web', '-F web', '-r', '--recursive', '-r --filter web'])
+      for (const rest of [
+        ...['', 'add x', 'install', 'up', 'publish', 'deploy out', 'cdk deploy', 'run cdk -- destroy', 'db --reset'],
+        ...['exec node x', 'exec tsc', 'dlx x', 'x y', 'node a/b.js', 'python -m pytest', './run.sh', 'run a/b'],
+        ...['git status', 'run git status', 'uv run git status', 'npm test', 'npx vitest', 'bash x'],
+        ...['git@2 status', 'go run ./cmd/x', 'make test', 'gh pr view 1', 'docker compose up'],
+        ...['-C ../x test', '--dir x test', 'test -C x', '--filter ../x test', 'vitest --config docs/x.ts'],
+      ])
+        for (const at of ['/repo', null])
+          expect(missingRules(`pnpm ${packages} ${rest}`, [], '/repo', at), `${packages} ${rest}`).toBeNull()
+    for (const line of [
+      ...['pnpm --filter ../x test', 'pnpm --filter ./web test', 'pnpm --filter . test', 'pnpm --filter=..x test'],
+      ...['pnpm --filter web... test', 'pnpm --filter ...web test', "pnpm --filter '!web' test"],
+      ...["pnpm --filter '*' test", "pnpm --filter '{packages/a}' test", "pnpm --filter '[main]' test"],
+      ...['pnpm --filter -r test', 'pnpm --filter= test', 'pnpm --filter "a b" test', 'pnpm -C web test'],
+      ...['pnpm --filter /tmp/x test', 'yarn --filter web test', 'npm -r test', 'pnpm --filter web'],
+    ])
+      expect(missing(line), line).toBeNull()
+  })
   it('names the task of a script or program that takes some', () => {
     for (const [line, rule] of [
       ['uv run dbt test --select orders', 'uv run dbt test'],

@@ -323,6 +323,19 @@ const leaves = (arg: string, folder: string) =>
 /** Those that reach further have tables of their own. */
 const REACH = new Set(['git', 'gh'])
 
+/** The name of a package, not a pattern, a folder or what depends on it. */
+const PACKAGE = /^(@[\w-]+\/)?\w[\w-]*(\.[\w-]+)*$/
+/** How many of pnpm's arguments only say in which packages to run the rest. */
+const packagesIn = (args: ReadonlyArray<string>): number => {
+  const [first = '', second = ''] = args
+  const named = first.startsWith('--filter=') && PACKAGE.test(first.slice('--filter='.length))
+  const isPair = /^(-F|--filter)$/.test(first) && PACKAGE.test(second)
+  const count = isPair ? 2 : named || /^(-r|--recursive)$/.test(first) ? 1 : 0
+  return count && count + packagesIn(args.slice(count))
+}
+/** Options that add packages, which pnpm also takes after its own commands. */
+const MORE_PACKAGES = /^-[a-zA-Z]*[Fw]|^-+(filter|include-w|w$|workspace-r)/
+
 /** What a runner starts, with its arguments. */
 const startedBy = ([tool = '', ...args]: ReadonlyArray<string>) => {
   if (!RUNNERS.has(tool)) return []
@@ -410,6 +423,18 @@ const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>)
 const runsModule = ([tool = '', option]: ReadonlyArray<string>) => /^python/.test(programOf(tool)) && option === '-m'
 const isArtisan = (word: string) => programOf(word) === 'artisan'
 
+/** The rule for what pnpm is to run in the packages that `chosen` names. */
+const ruleInPackages = (chosen: ReadonlyArray<string>, args: ReadonlyArray<string>) => {
+  const [started = ''] = startedBy(['pnpm', ...args])
+  // It runs in the folder of the package, where a path is another file and git may be in another repository.
+  if (/^(exec|x|dlx)$/.test(args[0] ?? '') || isScript(started) || TWO_WORDS.has(programOf(started))) return null
+  const end = endOfOptions(args)
+  const isHanded = args[0] === 'run' || ONE_WORD.has(started)
+  if (!isHanded && args.slice(0, end === -1 ? undefined : end).some((arg) => MORE_PACKAGES.test(arg))) return null
+  const inside = ruleOf(['pnpm', ...args])
+  return inside && ['pnpm', ...chosen, ...inside.split(' ').slice(1)].join(' ')
+}
+
 /** The first words of a command that say what it does, or null when saying yes to those would say yes to anything. */
 const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   const [second = '', third = ''] = args
@@ -448,6 +473,8 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   if (tool === 'npm' && (!NPM.has(second) || (second === 'audit' && args.includes('fix')))) return null
   if (tool === 'composer' && COMPOSER.some((name) => name.startsWith(second))) return null
   if (tool === 'pnpm' && second === 'audit' && args.includes('--fix')) return null
+  const packages = tool === 'pnpm' ? packagesIn(args) : 0
+  if (packages > 0) return ruleInPackages(args.slice(0, packages), args.slice(packages))
   if (GRAVE_COMMAND.test([tool, ...args].join(' ')) || startsGrave([tool, ...args])) return null
   if (tool === 'yarn' && /^workspaces?$/.test(second)) {
     const where = second === 'workspace' ? 2 : 1
