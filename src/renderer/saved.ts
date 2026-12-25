@@ -1,4 +1,5 @@
 import { Atom } from 'effect/reactivity'
+import { keep } from './storage.ts'
 
 const read = <A>(key: string, otherwise: A): A => {
   try {
@@ -17,11 +18,6 @@ export const saved = <A>(key: string, otherwise: A, isKnown: (value: A) => boole
     },
     (context, value: A) => {
       context.setSelf(value)
-      if (value === otherwise) return localStorage.removeItem(key)
-      try {
-        localStorage.setItem(key, JSON.stringify(value))
-      } catch {
-        // The browser's storage is full. The value is still here until the app quits.
-      }
+      keep(key, value === otherwise ? null : JSON.stringify(value))
     },
   ).pipe(Atom.keepAlive)

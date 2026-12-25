@@ -112,6 +112,8 @@ const bridge = {
   restartBackend: (): Promise<void> => ipcRenderer.invoke('restart-backend'),
   /** In Finder. */
   showLog: (): Promise<void> => ipcRenderer.invoke('show-log'),
+  /** Puts the page's localStorage on the disk now. */
+  flushStorage: (): void => ipcRenderer.send('flush-storage'),
   copy: (text: string): Promise<void> => ipcRenderer.invoke('copy', text),
   /** Where a dropped file is. Empty when it is not on the disk. */
   pathOf: (file: File): string => webUtils.getPathForFile(file),

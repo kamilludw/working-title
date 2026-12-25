@@ -7,6 +7,7 @@ import type { VersionOf } from '../../shared/rpc/versions.ts'
 import { askForFocus } from '../areas.ts'
 import { Backend, workspaceAtom } from '../backend.ts'
 import type { Shown } from '../openFile.ts'
+import { keep } from '../storage.ts'
 import type { Trail } from '../trail.ts'
 import { saved } from '../ui.ts'
 import { whileVisible } from '../visible.ts'
@@ -67,13 +68,9 @@ const writeDraft = (file: string) => {
   clearTimeout(waiting.get(file))
   waiting.delete(file)
   drafts.delete(file)
-  if (!buffer) return localStorage.removeItem(draftKey(file))
-  try {
-    const draft: Disk = { text: buffer.doc.toString(), version: baseOf(buffer).version }
-    localStorage.setItem(draftKey(file), JSON.stringify(draft))
-  } catch {
-    // Too much for the browser's storage. The text is still here until the app quits.
-  }
+  if (!buffer) return keep(draftKey(file), null)
+  const draft: Disk = { text: buffer.doc.toString(), version: baseOf(buffer).version }
+  keep(draftKey(file), JSON.stringify(draft))
 }
 /** Soon, and not for every key: a file can be large. */
 const keepDraft = (file: string, buffer: EditorState | null) => {

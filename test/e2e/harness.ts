@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -27,6 +28,14 @@ export class Hearthside {
   }
   async restart() {
     await this.app.close()
+    await this.launch()
+  }
+  /** Ends it without a chance to save anything, and starts it again. */
+  async crash() {
+    const running = this.app.process()
+    const gone = once(running, 'exit')
+    running.kill('SIGKILL')
+    await gone
     await this.launch()
   }
   git(...args: ReadonlyArray<string>) {

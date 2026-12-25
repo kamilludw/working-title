@@ -966,3 +966,20 @@ test('what is typed before a new chat is there goes into it, not into the one be
   await expect(message).toHaveValue('')
   await expect(hearthside.transcript()).not.toContainText('Fix the')
 })
+
+test('after a crash, what you typed is there and what you sent is not', async ({ hearthside }) => {
+  await box(hearthside).fill('sent')
+  // Chromium writes the first change by itself after 5 seconds, and what follows up to a minute later.
+  await hearthside.page.waitForTimeout(8_000)
+  await box(hearthside).press('Enter')
+  await expect(hearthside.transcript()).toContainText('Echo: sent')
+  await hearthside.newThread()
+  await box(hearthside).fill('typed')
+  await hearthside.page.waitForTimeout(3_000)
+
+  await hearthside.crash()
+  await expect(box(hearthside)).toHaveValue('typed')
+  await hearthside.sidebar().getByRole('button', { name: 'Claude sent' }).click()
+  await expect(hearthside.transcript()).toContainText('Echo: sent')
+  await expect(box(hearthside)).toHaveValue('')
+})

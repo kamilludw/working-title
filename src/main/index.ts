@@ -618,6 +618,10 @@ ipcMain.handle('set-open-at-login', (event, on: boolean) => {
   return general()
 })
 
+ipcMain.on('flush-storage', (event) => {
+  if (isOurs(event) || quickAsk.isOurs(event)) session.defaultSession.flushStorageData()
+})
+
 ipcMain.handle('copy', (event, text: string) => {
   if (isOurs(event)) clipboard.writeText(text)
 })
