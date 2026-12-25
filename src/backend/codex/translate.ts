@@ -76,6 +76,7 @@ const PlanUpdated = Struct({
   turnId: Str,
   plan: Schema.Array(Struct({ step: Str, status: Schema.Literals(['pending', 'inProgress', 'completed']) })),
 })
+const Rerouted = Struct({ fromModel: Str, toModel: Str })
 const McpStatus = Struct({ name: Str, status: Str, error: nullable(Str) })
 
 export const itemId = (turnId: string, id: string) => ItemId.make(`${turnId}/${id}`)
@@ -204,6 +205,7 @@ export const tokensUsed = (method: string, params: unknown, isResumed: boolean) 
   )
 }
 
+export const REROUTED = 'model/rerouted'
 export const MCP_STATUS = 'mcpServer/startupStatus/updated'
 /** Part of its error when an MCP server needs a sign-in. */
 export const SIGNED_OUT = 'not logged in'
@@ -303,6 +305,11 @@ export const translateNotification = (
         },
         () => null,
       )
+    case REROUTED:
+      return when(Rerouted, ({ fromModel, toModel }) => ({
+        _tag: 'Notice',
+        text: `Codex answers with ${toModel}, not ${fromModel}.`,
+      }))
     case MCP_STATUS:
       return when(McpStatus, ({ error, name, status }) => {
         if (status !== 'failed') return null

@@ -22,6 +22,11 @@ const Message = Schema.fromJsonString(
 const ThreadScoped = Schema.Struct({ threadId: Schema.String })
 const isThreadScoped = Schema.is(ThreadScoped)
 
+/** Not in the chat: Codex repeats some in every turn, and they are seldom about what the user asked. */
+const WARNINGS = new Set(['warning', 'configWarning', 'deprecationNotice'])
+const Warning = Schema.Union([Schema.Struct({ summary: Schema.String }), Schema.Struct({ message: Schema.String })])
+const isWarning = Schema.is(Warning)
+
 export type Incoming =
   | { readonly _tag: 'Notification'; readonly method: string; readonly params: unknown; readonly subagent: boolean }
   | {
@@ -72,6 +77,7 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
   const subscribers = new Map<string, Queue.Queue<Incoming, ProviderError>>()
   const strangers = yield* Queue.make<{ readonly threadId: string; readonly message: Incoming }>()
   const parents = new Map<string, string | null>()
+  const warnings = new Set<string>()
   let nextId = 0
   let gone: ProviderError | null = null
 
@@ -88,6 +94,13 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
       yield* message.error
         ? Deferred.fail(waiting, new ProviderError({ message: `Codex: ${message.error.message}` }))
         : Deferred.succeed(waiting, message.result)
+      return
+    }
+    if (WARNINGS.has(method) && isWarning(params)) {
+      // A path can name what the user works on.
+      const text = ('summary' in params ? params.summary : params.message).replace(/\S*\/.*/s, '…')
+      if (!warnings.has(text)) yield* Effect.logWarning(`Codex warns: ${text}`)
+      warnings.add(text)
       return
     }
     const threadId = isThreadScoped(params) ? params.threadId : undefined

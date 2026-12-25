@@ -472,6 +472,52 @@ describe('Codex edge cases', () => {
     }).pipe(Effect.provide(Logger.layer([makeLogger((text) => logged.push(text))])))
   })
 
+  it.effect('says once that another model answers', () =>
+    Effect.gen(function* () {
+      const { push, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const reroute = (toModel: string) =>
+        push({
+          method: 'model/rerouted',
+          params: { threadId: 't', turnId: '1', fromModel: 'sol', toModel, reason: 'highRiskCyberActivity' },
+        })
+      for (const model of ['luna', 'luna', 'terra']) yield* reroute(model)
+      yield* settle
+      assert.deepStrictEqual(
+        events,
+        ['luna', 'terra'].map((model) => ({ _tag: 'Notice', text: `Codex answers with ${model}, not sol.` })),
+      )
+    }),
+  )
+
+  it.effect('logs each warning of Codex once, without paths or names', () => {
+    const logged: Array<string> = []
+    return Effect.gen(function* () {
+      const { push, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const warning = { threadId: 't', message: 'Model metadata for `fake` not found.' }
+      yield* push({ method: 'warning', params: warning })
+      yield* push({ method: 'warning', params: warning })
+      yield* push({
+        method: 'warning',
+        params: { threadId: null, message: 'Too many skills in /work/secret/a b, see it' },
+      })
+      yield* push({ method: 'configWarning', params: { summary: 'Odd key', details: 'secret', path: '/secret' } })
+      yield* push({ method: 'deprecationNotice', params: { summary: 'Old key', details: null } })
+      yield* push({ method: 'warning', params: null })
+      yield* settle
+      assert.deepStrictEqual(events, [])
+      assert.deepStrictEqual(logged, [
+        'Warn Codex warns: Model metadata for …',
+        'Warn Codex warns: Too many skills in …',
+        'Warn Codex warns: Odd key',
+        'Warn Codex warns: Old key',
+      ])
+    }).pipe(Effect.provide(Logger.layer([makeLogger((text) => logged.push(text))])))
+  })
+
   it.effect('holds a Stop back until Codex can take it', () =>
     Effect.gen(function* () {
       const { push, requests, server } = yield* scripted(signedIn)

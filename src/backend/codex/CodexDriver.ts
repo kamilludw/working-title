@@ -36,6 +36,7 @@ import {
   type Ask,
   type FileChanges,
   MCP_STATUS,
+  REROUTED,
   SIGNED_OUT,
   tokensUsed,
   translateNotification,
@@ -158,6 +159,9 @@ export const openSession = Effect.fnUntraced(function* (
     return { _tag: 'Notice', text: missingFrom(CODEX.name) } satisfies ProviderEvent
   })
 
+  /** What was said about another model. Codex can tell it in every turn. */
+  const rerouted = new Set<string>()
+
   /** What the app itself has to say. */
   const own = yield* Queue.make<ProviderEvent>()
   const tell = (text: string) => Queue.offer(own, { _tag: 'Notice', text })
@@ -174,6 +178,10 @@ export const openSession = Effect.fnUntraced(function* (
     const named = subagents.named(message.params)
     if (named) return named
 
+    if (event?._tag === 'Notice' && message.method === REROUTED) {
+      if (rerouted.has(event.text)) return null
+      rerouted.add(event.text)
+    }
     if (event?._tag === 'TurnStarted' && isTurn(message.params)) {
       // Only now: `turn/interrupt` fails between the answer to `turn/start` and this message.
       turnId = message.params.turn.id
