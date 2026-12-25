@@ -184,7 +184,7 @@ const endOfOptions = (words: ReadonlyArray<string>) =>
  * A commit's message given in the line itself, up to the first line that is just the marker. In quotes the marker makes
  * a shell take all of it as it stands. Nothing else may follow on the first line, as that would be part of the command.
  */
-const MESSAGE = /<<'(\w+)'\n(?:[\s\S]*?\n)?\1(?=\n|$)/y
+const MESSAGE = /<<'(\w+)'\n(?:.*\n)*?\1(?=\n|$)/y
 const readsMessage = (words: ReadonlyArray<string>) => /^git commit (.* )?(-F -|--file=-)$/.test(words.join(' '))
 
 /** The commands in a line, or null when it has anything that isn't plain: then nobody can tell what it does. */

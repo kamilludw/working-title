@@ -76,6 +76,13 @@ describe('partsOf', () => {
       { words: ['git', 'log'], piped: false },
       { words: ['END'], piped: false },
     ])
+    // Without a text it ends at the first marker, not at a later one.
+    for (const more of ['rm -rf x', 'git push'])
+      expect(partsOf(`git commit -F - <<'EOF'\nEOF\n${more}\nEOF`), more).toEqual([
+        { words: ['git', 'commit', '-F', '-'], piped: false },
+        { words: more.split(' '), piped: false },
+        { words: ['EOF'], piped: false },
+      ])
     for (const line of [
       // Runs what is in it.
       'git commit -F - <<EOF\n$(rm x)\nEOF',
