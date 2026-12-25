@@ -841,25 +841,23 @@ test('stay fast with 5,000 items', async ({ hearthside }) => {
   // Rows far from what is in sight are only as high as they will be.
   expect(await log.locator('.prose').count()).toBeLessThan(60)
 
-  /** The longest the page was busy while something happened. */
+  /** The longest the page was busy while something happened. Not the time between frames: a window that is covered only
+   * gets one a second. */
   const longest = async (action: () => Promise<void>) => {
-    await page.evaluate(() => {
-      const own = window as unknown as { gaps: Array<number>; stop: boolean }
-      own.gaps = []
-      own.stop = false
-      let last = performance.now()
-      const tick = () => {
-        own.gaps.push(performance.now() - last)
-        last = performance.now()
-        if (!own.stop) requestAnimationFrame(tick)
-      }
-      requestAnimationFrame(tick)
+    const busy = await page.evaluateHandle(() => {
+      const tasks = [0]
+      const observer = new PerformanceObserver((list) => {
+        for (const { duration } of list.getEntries()) tasks.push(duration)
+      })
+      observer.observe({ type: 'longtask' })
+      return { observer, tasks }
     })
     await action()
-    return page.evaluate(() => {
-      const own = window as unknown as { gaps: Array<number>; stop: boolean }
-      own.stop = true
-      return Math.round(Math.max(...own.gaps))
+    // The page hears of them a little later.
+    await page.waitForTimeout(100)
+    return busy.evaluate(({ observer, tasks }) => {
+      observer.disconnect()
+      return Math.round(Math.max(...tasks))
     })
   }
   const typing = await longest(() => box(hearthside).pressSequentially('hello again'))
