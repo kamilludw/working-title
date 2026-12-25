@@ -189,6 +189,13 @@ describe('environment', () => {
     assert.strictEqual(LANG, 'en_US.UTF-8')
     assert.deepStrictEqual(env, { PATH: '/bin', MY_KEY: 'x', COLORTERM: 'truecolor', TERM_PROGRAM: 'Hearthside' })
   })
+
+  it('has all that a folder chooses, but the terminal is ours', () => {
+    const login = { NODE_ENV: 'development', npm_config_registry: 'a', KEY: 'x' }
+    const env = terminalEnv(login, { NODE_ENV: 'test', npm_config_registry: 'b', TERM: 'dumb', KEY: undefined })
+    assert.include(env, { NODE_ENV: 'test', npm_config_registry: 'b', TERM: 'xterm-256color' })
+    assert.notProperty(env, 'KEY')
+  })
 })
 
 const alive = (pid: number) => {
@@ -686,14 +693,14 @@ describe('the environment of a folder', () => {
       const files = {
         'package.json': '{}',
         'web/package.json': '{"scripts":{"dev":"x"}}',
-        'web/tools/npm': '#!/bin/sh\necho "[$NODE $PORT $ELECTRON_X$(printenv HOME || echo gone)]"\n',
+        'web/tools/npm': '#!/bin/sh\necho "[$NODE $PORT $NODE_ENV $(printenv HOME || echo gone)]"\n',
       }
       const { open, root, watch } = yield* setup(files, 41_230, (folder) => ({
-        ...{ PATH: `${folder}/tools:/usr/bin:/bin`, NODE: '20', PORT: '3000', ELECTRON_X: 'x', HOME: undefined },
+        ...{ PATH: `${folder}/tools:/usr/bin:/bin`, NODE: '20', PORT: '3000', NODE_ENV: 'test', HOME: undefined },
       }))
       execFileSync('git', ['init', '-q'], { cwd: root })
       const { seen } = yield* watch(yield* open({ kind: 'script', name: 'dev', folder: 'web' }))
-      yield* until(() => seen.text.includes('[20 41230 gone]'))
+      yield* until(() => seen.text.includes('[20 41230 test gone]'))
     }),
   )
 })

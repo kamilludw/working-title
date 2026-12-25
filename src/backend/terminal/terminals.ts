@@ -16,7 +16,7 @@ import {
 } from '../../shared/rpc/terminal.ts'
 import { Exec } from '../Exec.ts'
 import { listFiles } from '../files/list.ts'
-import { type Env, type EnvChange, FolderEnv, LoginEnv } from '../LoginEnv.ts'
+import { type Env, type EnvChange, FolderEnv, isLeftover, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
@@ -37,14 +37,14 @@ const LONGEST_PAUSE = 100
 /** How long after some output the program has usually changed, in milliseconds. */
 const NAME_DELAY = 300
 
-/** The user's own environment, without what this app, or `pnpm dev` when it runs from source, added. */
-export const terminalEnv = (env: EnvChange): Env => ({
+/** The user's own environment with all that a folder chooses, but without what is left over from starting this app. */
+export const terminalEnv = (login: Env, folder: EnvChange = {}): Env => ({
   LANG: 'en_US.UTF-8',
   ...Object.fromEntries(
-    Object.entries(env).filter(
-      (e): e is [string, string] =>
-        e[1] !== undefined && !/^(ELECTRON_|HEARTHSIDE_|npm_|NODE_ENV|TERM|INIT_CWD$|SHLVL$|OLDPWD$)/.test(e[0]),
-    ),
+    Object.entries({
+      ...Object.fromEntries(Object.entries(login).filter(([name]) => !isLeftover(name))),
+      ...folder,
+    }).filter((e): e is [string, string] => e[1] !== undefined),
   ),
   TERM: 'xterm-256color',
   COLORTERM: 'truecolor',
@@ -112,7 +112,7 @@ export const terminalHandlers = Effect.gen(function* () {
   const ports = yield* Ports
   const ownLogin = yield* LoginEnv
   const folderEnv = yield* FolderEnv
-  const login = Effect.map(ownLogin, terminalEnv)
+  const login = Effect.map(ownLogin, (env) => terminalEnv(env))
   const shell = Effect.map(login, ({ SHELL = '/bin/zsh' }) => SHELL)
   const open = new Map<TerminalId, Open>()
   const list = yield* SubscriptionRef.make<ReadonlyArray<Terminal>>([])
@@ -300,7 +300,7 @@ export const terminalHandlers = Effect.gen(function* () {
       if (command.kind !== 'test' && !(yield* hasCommand(root, command)))
         return yield* new Rejected({ message: `${command.name} is no longer in this project.` })
       const line = yield* command.kind === 'test' ? testLine(root, command) : commandLine(root, command)
-      const env = terminalEnv({ ...(yield* ownLogin), ...(yield* folderEnv(line.cwd)) })
+      const env = terminalEnv(yield* ownLogin, yield* folderEnv(line.cwd))
       if (!(yield* isInstalled(line.file, env.PATH ?? '')))
         return yield* new Rejected({ message: `${basename(line.file)} is not installed.` })
       // Tests are asked for again because the code is new. Two runs at once could want the same port or files.

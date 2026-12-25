@@ -8,6 +8,10 @@ export type Env = Readonly<Record<string, string>>
 /** To put on top of another. Undefined is for a variable that has to go. */
 export type EnvChange = Readonly<Record<string, string | undefined>>
 
+/** What this app, `pnpm dev` or the terminal that started it added to the environment. */
+export const isLeftover = (name: string) =>
+  /^(ELECTRON_|HEARTHSIDE_|npm_|NODE_ENV|TERM|INIT_CWD$|SHLVL$|OLDPWD$)/.test(name)
+
 const MARK = '__hearthside_env__'
 
 export const parseEnv = (output: string): Env | null => {
@@ -176,6 +180,13 @@ export class LoginEnv extends Context.Service<LoginEnv, Effect.Effect<Env>>()('h
           lookup: (key: string) =>
             askShell(key.split('\0')[0]).pipe(
               Effect.timeout(wait),
+              // A shell passes on what it was started with. What the folder chooses is different from that.
+              Effect.map(
+                (env): Env =>
+                  Object.fromEntries(
+                    Object.entries(env).filter(([name, value]) => !isLeftover(name) || own[name] !== value),
+                  ),
+              ),
               Effect.catch((error) =>
                 Effect.as(Effect.logWarning('could not read the environment of a folder', error), null),
               ),

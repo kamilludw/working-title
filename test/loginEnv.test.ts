@@ -172,6 +172,29 @@ describe('the environment of a folder', () => {
     }).pipe(Effect.provide(layer(20_000))),
   )
 
+  it.live('does not repeat what the app itself was started with', () =>
+    Effect.gen(function* () {
+      write('.nvmrc', '20')
+      write('.envrc')
+      script('direnv', `echo '{"npm_config_registry":"theirs"}'`)
+      const env = yield* envOf(shop)
+      assert.strictEqual(env.NODE, '20')
+      assert.notProperty(env, 'npm_config_cache')
+      assert.strictEqual(env.npm_config_registry, 'theirs')
+    }).pipe(
+      Effect.provide(
+        Layer.unwrap(
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              process.env.npm_config_cache = 'ours'
+            }),
+            () => Effect.sync(() => delete process.env.npm_config_cache),
+          ).pipe(Effect.as(layer(20_000))),
+        ),
+      ),
+    ),
+  )
+
   it.live('is not waited for long, and only once', () =>
     Effect.gen(function* () {
       write('.nvmrc', 'slow')
