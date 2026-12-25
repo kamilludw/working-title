@@ -20,9 +20,9 @@ import {
   type ThreadId,
 } from '../shared/domain.ts'
 import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
+import { progressOf } from '../shared/obstacleText.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
-import { progressOf } from './amounts.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
 import { CareSwitches } from './Care.tsx'

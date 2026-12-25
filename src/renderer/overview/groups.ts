@@ -1,7 +1,7 @@
 import { isChecking, type Thread, type ThreadId } from '../../shared/domain.ts'
-import { continuesAt, stoppedBy } from '../../shared/limits.ts'
+import { continuesAt, isTimed, limitOf, stoppedBy } from '../../shared/limits.ts'
+import { BUSY, limitText, OFFLINE, progressOf, signedOutText } from '../../shared/obstacleText.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
-import { BUSY, limitText, OFFLINE, progressOf, signedOutText } from '../amounts.ts'
 
 export interface Chat {
   readonly thread: Thread
@@ -59,6 +59,19 @@ export const groupsOf = (
       .map(({ name: _, ...chat }): Chat => chat)
       .sort(name === 'Needs you' || name === 'Working' ? longestFirst : newestFirst)
     return chats.length === 0 ? [] : [{ name, chats }]
+  })
+}
+
+/** The chats that one limit stopped, where there are several. Not those that wait for its end already. */
+export const togetherIn = (chats: ReadonlyArray<Chat>) => {
+  const waiting = chats.flatMap(({ thread }) => {
+    const limit = limitOf(thread)
+    return limit && !isTimed(thread) ? [{ thread, limit }] : []
+  })
+  return [...Map.groupBy(waiting, ({ limit }) => limit.key)].flatMap(([key, all]) => {
+    const [first] = all
+    if (!first || all.length < 2) return []
+    return [{ key, resetsAt: first.limit.resetsAt, threads: all.map(({ thread }) => thread) }]
   })
 }
 

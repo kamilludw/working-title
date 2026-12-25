@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { momentOf } from '../src/renderer/amounts.ts'
+import { momentOf } from '../src/shared/obstacleText.ts'
 
 describe('a time', () => {
   beforeEach(() => void vi.useFakeTimers({ now: new Date(2026, 11, 25, 6, 0) }))

@@ -15,8 +15,7 @@ import { activityOf } from '../src/backend/overview/activity.ts'
 import { overviewHandlers } from '../src/backend/overview/handlers.ts'
 import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
-import { BUSY, limitText, momentOf, OFFLINE } from '../src/renderer/amounts.ts'
-import { groupsOf, lineOf, startOf } from '../src/renderer/overview/groups.ts'
+import { groupsOf, lineOf, startOf, togetherIn } from '../src/renderer/overview/groups.ts'
 import {
   AccountId,
   ApprovalId,
@@ -24,10 +23,12 @@ import {
   type ItemContent,
   ItemId,
   ProjectId,
+  QueuedId,
   type Thread,
   ThreadId,
   type ThreadState,
 } from '../src/shared/domain.ts'
+import { BUSY, limitText, momentOf, OFFLINE } from '../src/shared/obstacleText.ts'
 import type { Activity } from '../src/shared/rpc/overview.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest } from './fakeGh.ts'
 
@@ -239,6 +240,39 @@ describe('the overview', () => {
       limitText({ limit, resetsAt }, true),
       `Plan limit reached (Week · Opus). It was reset at ${momentOf(resetsAt)}.`,
     )
+  })
+  it('lets chats go on together that one limit stopped, but not those that wait for its end', () => {
+    const at = (resetsAt: number | null): ThreadState => ({
+      ...limited,
+      obstacle: { _tag: 'Limit', limit: null, resetsAt },
+    })
+    const codex = AccountId.make('codex')
+    const other = { account: codex, providerThreadOf: codex }
+    const timed = { queue: [{ id: QueuedId.make('q'), text: 'x', images: [], at: 1 }] }
+    const together = (...threads: ReadonlyArray<Thread>) =>
+      togetherIn(
+        threads.map((thread) => ({
+          thread: { ...thread, queue: thread.queue ?? [] },
+          activity: undefined,
+          since: null,
+        })),
+      ).map(({ resetsAt, threads }) => [resetsAt, ...threads.map(({ id }) => id)])
+    const noon = 60_000_000
+    assert.deepStrictEqual(
+      together(
+        chat('one', at(noon)),
+        chat('two', at(noon + 400)),
+        chat('timed', at(noon), timed),
+        chat('other account', at(noon), other),
+        chat('later', at(noon + 600_000)),
+        chat('unknown', at(null)),
+        chat('unknown too', at(null)),
+        chat('moved on', at(noon), { account: codex }),
+        chat('cut off', cutOff),
+      ),
+      [[noon, 'one', 'two']],
+    )
+    assert.deepStrictEqual(together(chat('one', at(noon)), chat('timed', at(noon), timed)), [])
   })
   it('leaves out what is empty', () => {
     assert.deepStrictEqual(groupsOf([], new Map(), new Set()), [])

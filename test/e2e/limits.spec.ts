@@ -392,3 +392,29 @@ test('why an account has no models fits in the menu, whatever its words', async 
   })
   expect(await menu.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
 })
+
+test('go on together with all chats that one limit stopped', async ({ hearthside }) => {
+  const { page } = hearthside
+  const stopped = page.getByRole('main').getByRole('region', { name: 'Stopped' })
+  const begin = async (at: Date) => {
+    // Without a zone it is local time.
+    const text = `limit ${new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)}`
+    for (const nth of [1, 2]) {
+      await hearthside.newThread()
+      await hearthside.send(`${text} ${nth}`)
+      await expect(card(page)).toBeVisible()
+    }
+    await page.keyboard.press('Meta+Shift+d')
+  }
+  await begin(new Date(Date.now() + 3_600_000))
+  await expect(stopped.getByRole('button', { name: /^Continue at/ })).toHaveCount(2)
+  await stopped.getByRole('button', { name: /^Continue all at/ }).dblclick()
+  await expect(stopped.getByRole('button', { name: /^Continue/ })).toHaveCount(0)
+  await expect(hearthside.sidebar().getByText('Goes on at', { exact: false })).toHaveCount(2)
+  await expect(page.locator('[data-open]:focus')).toBeVisible()
+
+  await begin(new Date(Date.now() - 600_000))
+  await stopped.getByRole('button', { name: 'Continue all' }).dblclick()
+  await expect(stopped.getByRole('listitem')).toHaveCount(2)
+  await expect(page.getByRole('main').getByText('Echo: Go on where you stopped.')).toHaveCount(2)
+})

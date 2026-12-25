@@ -1,5 +1,5 @@
 import type { QueuedId, QueuedMessage } from '../shared/domain.ts'
-import { momentOf } from './amounts.ts'
+import { momentOf } from '../shared/obstacleText.ts'
 import { Icon, IconButton } from './Icon.tsx'
 
 /** What goes to the agent next. Waits for the user when the agent isn't working. */

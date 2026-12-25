@@ -1,8 +1,8 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
 import { type Account, accountLabel, type Obstacle, type Settings, type Thread, UNSET } from '../shared/domain.ts'
-import { continuesAt, limitReached } from '../shared/limits.ts'
-import { BUSY, limitText, momentOf, OFFLINE, signedOutText } from './amounts.ts'
+import { continuesAt, isTimed, limitReached } from '../shared/limits.ts'
+import { BUSY, limitText, momentOf, OFFLINE, signedOutText } from '../shared/obstacleText.ts'
 import { statusAtom, usageAtom, workspaceAtom } from './backend.ts'
 import { OwnSignIn } from './Settings.tsx'
 import { settingsAtom } from './ui.ts'
@@ -23,9 +23,6 @@ const SwitchButton = (props: { readonly account: Account; readonly label: string
     </button>
   )
 }
-
-/** Whether a message waits for the end of a limit. Long after that it only goes when the user sends it. */
-export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at }) => at !== undefined)
 
 /** Goes on in the same chat, now or once its limit is over. Nothing while it waits for that, or if nobody knows when. */
 export const GoOnButton = (props: {

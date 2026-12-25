@@ -1,5 +1,5 @@
 import { RegistryContext, useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
-import { Cause, Option } from 'effect'
+import { Cause, Effect, Exit, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import {
   type KeyboardEvent,
@@ -13,7 +13,8 @@ import {
   useState,
 } from 'react'
 import type { Approval, Obstacle, Place, Project, Provider, Thread, ThreadId } from '../../shared/domain.ts'
-import { GO_ON, stoppedBy } from '../../shared/limits.ts'
+import { continuesAt, GO_ON, isTimed, stoppedBy } from '../../shared/limits.ts'
+import { momentOf } from '../../shared/obstacleText.ts'
 import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
 import { age, dateOf } from '../ages.ts'
 import { type Call, followUpsAtom } from '../backend.ts'
@@ -24,7 +25,7 @@ import { aboutFinishing, useFinishChat } from '../FinishChat.tsx'
 import { PlaceContext, ShortPaths } from '../files/FileLink.tsx'
 import { folderAtom } from '../files/state.ts'
 import { Icon, IconButton } from '../Icon.tsx'
-import { GoOnButton, isTimed } from '../ObstacleCard.tsx'
+import { GoOnButton } from '../ObstacleCard.tsx'
 import { ProviderIcon } from '../ProviderIcon.tsx'
 import { CHECKS, REVIEWS } from '../PullRequestInbox.tsx'
 import { chosenPullRequestAtom } from '../pullRequestAtoms.ts'
@@ -33,8 +34,9 @@ import { ApprovalView } from '../ThreadView.tsx'
 import { TicketLink } from '../TicketLink.tsx'
 import { placeOf, unsentAtom } from '../ui.ts'
 import { useFresh } from '../useFresh.ts'
+import { useIsOver } from '../useIsOver.ts'
 import { headAtom, makingAtom } from '../worktrees.ts'
-import { type Group, lineOf, startOf } from './groups.ts'
+import { type Group, lineOf, startOf, togetherIn } from './groups.ts'
 import {
   branchesAtom,
   branchPullRequestsAtom,
@@ -344,6 +346,47 @@ const GoOn = (props: {
   )
 }
 
+/** What the button of each of them does. */
+const GoOnTogether = (props: {
+  readonly threads: ReadonlyArray<Thread>
+  readonly resetsAt: number
+  readonly onGone: () => void
+}) => {
+  const at = continuesAt(props.resetsAt)
+  const isOver = useIsOver(at)
+  const call = useCall()
+  const [isBusy, setBusy] = useState(false)
+  const goOn = async () => {
+    if (isBusy) return
+    setBusy(true)
+    const isDone = await call((client) =>
+      Effect.forEach(
+        props.threads,
+        ({ id: threadId }) =>
+          Effect.exit(
+            isOver
+              ? client('SendTurn', { threadId, message: GO_ON, when: 'afterTurn' })
+              : client('ContinueAfterLimit', { threadId }),
+          ),
+        // One that can't doesn't keep the others from it.
+      ).pipe(Effect.flatMap((all) => all.find(Exit.isFailure) ?? Effect.void)),
+    )
+    setBusy(false)
+    if (isDone) props.onGone()
+  }
+  return (
+    <button
+      type="button"
+      title={props.threads.map(({ title }) => title).join('\n')}
+      aria-disabled={isBusy}
+      className={`${BUTTON} aria-disabled:opacity-50`}
+      onClick={() => void goOn()}
+    >
+      {isOver ? 'Continue all' : `Continue all at ${momentOf(at)}`}
+    </button>
+  )
+}
+
 /** All chats of all projects, by what the user has to do. */
 export const Overview = (props: {
   readonly projects: ReadonlyArray<Project>
@@ -555,10 +598,21 @@ export const Overview = (props: {
         {groups?.length === 0 && <p className="px-2 text-muted">No chats yet.</p>}
         {groups?.map((group) => (
           <section key={group.name} aria-label={group.name}>
-            <h2 className="flex gap-2 px-2 pb-1 text-xs text-muted">
-              {group.name}
-              <span className="tabular-nums">{group.chats.length}</span>
-            </h2>
+            <div className="flex items-center gap-3 px-2 pb-1 text-xs">
+              <h2 className="flex gap-2 text-muted">
+                {group.name}
+                <span className="tabular-nums">{group.chats.length}</span>
+              </h2>
+              {group.name === 'Stopped' &&
+                togetherIn(group.chats).map(({ key, resetsAt, threads }) => (
+                  <GoOnTogether
+                    key={key}
+                    threads={threads}
+                    resetsAt={resetsAt}
+                    onGone={() => threads[0] && focus(threads[0].id)}
+                  />
+                ))}
+            </div>
             <ul>{group.chats.map((chat) => row(chat, group))}</ul>
           </section>
         ))}

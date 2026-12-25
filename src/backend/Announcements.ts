@@ -1,6 +1,16 @@
 import { Effect, Layer, Option, Stream } from 'effect'
-import { isActive, isChecking, SCRATCH, type Thread, type ThreadId, type Workspace } from '../shared/domain.ts'
+import {
+  type AccountId,
+  isActive,
+  isChecking,
+  SCRATCH,
+  type Thread,
+  type ThreadId,
+  type Workspace,
+} from '../shared/domain.ts'
 import { type Answer, type BusyChat, fullTitle, type ToMain } from '../shared/host.ts'
+import { limitOf } from '../shared/limits.ts'
+import { limitText } from '../shared/obstacleText.ts'
 import { checkIn, type Transcript } from '../shared/transcript.ts'
 import { Preferences } from './Preferences.ts'
 import { askedIn } from './questions.ts'
@@ -74,6 +84,22 @@ export const isWorking = (threads: ReadonlyArray<Thread>) =>
     return state._tag === 'Starting' || state._tag === 'Running'
   })
 
+/** The last thing in a transcript that is worth telling. */
+const lastIn = (items: Transcript['items']) => {
+  const check = checkIn(items)
+  return items.findLast(
+    ({ content, id, status }) =>
+      content._tag === 'AgentMessage' ||
+      (content._tag === 'Notice' && (content.news || status === 'failed')) ||
+      (check?.status === 'failed' && id === check.id),
+  )?.content
+}
+/** The limit that is all there is to tell. */
+const limitIn = (thread: Thread, items: Transcript['items']) => {
+  const last = lastIn(items)
+  return last?._tag === 'Notice' && last.obstacle?._tag === 'Limit' ? limitOf(thread) : null
+}
+
 export const notification = (
   thread: Thread,
   project: string | null,
@@ -100,13 +126,9 @@ export const notification = (
     const isAnswerable = options.includes('accept') && options.includes('decline')
     return { ...about, body: question, approvalId: isAnswerable ? id : null }
   }
-  const check = checkIn(items)
-  const last = items.findLast(
-    ({ content, id, status }) =>
-      content._tag === 'AgentMessage' ||
-      (content._tag === 'Notice' && (content.news || status === 'failed')) ||
-      (check?.status === 'failed' && id === check.id),
-  )?.content
+  const limit = limitIn(thread, items)
+  if (limit) return { ...about, body: limitText(limit, false), approvalId: null }
+  const last = lastIn(items)
   const said =
     last?._tag === 'AgentMessage'
       ? lastWords(last.text)
@@ -133,6 +155,8 @@ export const layer = (main: MainPort) =>
       const preferences = yield* Preferences
       /** The news of each thread that has been dealt with. */
       const told = new Map<ThreadId, string>()
+      /** By account, the limit that was announced last. */
+      const limits = new Map<AccountId, string>()
       let busy = ''
       let all: Chats = { projects: [], threads: [] }
       let isUnderway = false
@@ -157,22 +181,35 @@ export const layer = (main: MainPort) =>
         if (news === null) return void told.delete(thread.id)
         told.set(thread.id, news)
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
-        // That the user marked it as unread is no news, nor is an earlier turn once it goes on after a question.
-        const isWanted =
-          thread.state._tag === 'AwaitingApproval'
-            ? needsYou
-            : finished && !isActive(thread.state) && !threads.isSetUnread(thread)
-        if (!isWanted || threads.isLookedAt(thread.id)) return
+        // What keeps quiet about it. Whatever isn't sure to be known already is announced.
+        if (threads.isLookedAt(thread.id)) return
+        if (thread.state._tag === 'AwaitingApproval') {
+          if (!needsYou) return
+        } else {
+          // An earlier turn, once it goes on after a question.
+          if (!finished || isActive(thread.state)) return
+          if (threads.isSetUnread(thread)) return
+        }
         // Deleted since, perhaps.
         const first = yield* Effect.option(Stream.runHead(threads.watch(thread.id)))
         const snapshot = Option.getOrUndefined(Option.flatten(first))
-        if (snapshot?._tag === 'Snapshot')
-          main.postMessage(notification(thread, projectOf(all, thread), snapshot, sound))
+        if (snapshot?._tag !== 'Snapshot') return
+        // Another chat has said so.
+        const limit = limitIn(thread, snapshot.items)
+        if (limit && limits.get(thread.account) === limit.key) return
+        main.postMessage(notification(thread, projectOf(all, thread), snapshot, sound))
+        if (limit) limits.set(thread.account, limit.key)
       })
 
       const onWorkspace = Effect.fnUntraced(function* (workspace: Workspace, index: number) {
-        all = workspace
         const { threads: chats } = workspace
+        // Somebody tries again, so running into the same limit after that is news.
+        for (const { account, id, state } of chats)
+          if (limits.has(account) && isActive(state)) {
+            const before = all.threads.find((thread) => thread.id === id)
+            if (before && !isActive(before.state)) limits.delete(account)
+          }
+        all = workspace
         tellBusy()
         // What was unread when the app was closed is no news, but that it crashed is.
         if (index === 0) {

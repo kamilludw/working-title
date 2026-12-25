@@ -11,8 +11,8 @@ import {
   type ThreadState,
 } from '../shared/domain.ts'
 import type { ItemAction } from '../shared/menu.ts'
+import { momentOf } from '../shared/obstacleText.ts'
 import { ticketIn } from '../shared/ticket.ts'
-import { momentOf } from './amounts.ts'
 import { canMarkUnread, needsFilter } from './chats.ts'
 import { keysOf } from './commands.ts'
 import { Icon, IconButton } from './Icon.tsx'

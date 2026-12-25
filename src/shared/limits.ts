@@ -32,6 +32,9 @@ export const limitNear = (
   return near.toSorted((a, b) => b.percent - a.percent)[0] ?? null
 }
 
+/** Whether a message waits for the end of a limit. Long after that it only goes when the user sends it. */
+export const isTimed = ({ queue }: Pick<Thread, 'queue'>) => queue.some(({ at }) => at !== undefined)
+
 /** The agent's clock may be a little behind, and too early would only fail again. */
 export const continuesAt = (resetsAt: number) => resetsAt + 60_000
 
@@ -76,6 +79,17 @@ export const isInTheWay = ({ account, providerThreadOf }: Owner, obstacle: Obsta
 export const stoppedBy = (thread: Owner & Pick<Thread, 'state'>): Obstacle | null => {
   const obstacle = thread.state._tag === 'Failed' ? thread.state.obstacle : undefined
   return obstacle && isInTheWay(thread, obstacle) ? obstacle : null
+}
+
+/**
+ * The same for all threads that a limit stopped until the same moment. Null when nobody knows when that is. To the
+ * minute, as Claude tells it a little differently each time.
+ */
+export const limitOf = (thread: Owner & Pick<Thread, 'state'>) => {
+  const obstacle = stoppedBy(thread)
+  if (obstacle?._tag !== 'Limit' || obstacle.resetsAt === null) return null
+  const { resetsAt } = obstacle
+  return { ...obstacle, resetsAt, key: `${thread.account} ${Math.round(resetsAt / 60_000)}` }
 }
 
 /** How a thread starts with the app: idle, unless something still keeps it from going on. */

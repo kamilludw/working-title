@@ -29,6 +29,7 @@ import {
   type Workspace,
 } from '../src/shared/domain.ts'
 import { type Answer, fullTitle, type ToMain } from '../src/shared/host.ts'
+import { momentOf } from '../src/shared/obstacleText.ts'
 import { soon } from './soon.ts'
 
 const setup = Effect.gen(function* () {
@@ -253,6 +254,92 @@ describe('what the user hears about', () => {
       yield* threads.deleteThread(threadId)
       yield* until(() => news().length === 4)
       assert.deepStrictEqual(news()[3], { _tag: 'Withdraw', threadId })
+    }),
+  )
+
+  it.live('is a plan limit once for each account and reset, until somebody works on it again', () =>
+    Effect.gen(function* () {
+      const { news, newThread, threadOf, threads, until } = yield* (yield* setup).launch
+      const { accounts } = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
+      const codex = accounts.find(({ provider }) => provider === 'codex')?.id ?? assert.fail('no Codex')
+      const told = () => news().flatMap((it) => (it._tag === 'Notify' ? [it.threadId] : []))
+      const [noon, later] = ['2100-01-01T12:00:00', '2100-01-02T12:00:00']
+      /** Runs into it, once the chat is what it is about. */
+      const reach = Effect.fnUntraced(function* (id: ThreadId, at: string) {
+        const before = told().length
+        yield* threads.sendTurn(id, `limit ${at}`)
+        yield* threads.workspace.pipe(
+          Stream.takeUntil((all) => all.threads.find((thread) => thread.id === id)?.state._tag === 'Failed'),
+          Stream.runDrain,
+        )
+        assert.isNumber((yield* threadOf(id))?.unread)
+        yield* Effect.sleep('100 millis')
+        return told().length - before
+      })
+      const working = [yield* newThread, yield* newThread, yield* newThread]
+      const [one, two, three] = working as [ThreadId, ThreadId, ThreadId]
+      // They were all at work when the first ran into it.
+      for (const id of [two, three]) yield* threads.sendTurn(id, 'wait')
+      for (const id of [two, three])
+        yield* threads.workspace.pipe(
+          Stream.takeUntil((all) => all.threads.find((thread) => thread.id === id)?.state._tag === 'Running'),
+          Stream.runDrain,
+        )
+      assert.strictEqual(yield* reach(one, noon), 1)
+      assert.deepInclude(news().at(-1), {
+        threadId: one,
+        body: `Plan limit reached (5 hours). Resets ${momentOf(Date.parse(noon))}.`,
+      })
+      // Told a little apart, as Claude does.
+      for (const [id, at] of [
+        [two, '2100-01-01T12:00:00.4'],
+        [three, '2100-01-01T11:59:59.8'],
+      ] as const) {
+        yield* threads.queueMessage(id, { text: `limit ${at}`, images: [] }, 'afterTurn')
+        yield* threads.queueMessage(id, { text: 'go on', images: [] }, 'now')
+        yield* threads.workspace.pipe(
+          Stream.takeUntil((all) => all.threads.find((thread) => thread.id === id)?.state._tag === 'Failed'),
+          Stream.runDrain,
+        )
+        assert.isNumber((yield* threadOf(id))?.unread)
+      }
+      yield* Effect.sleep('100 millis')
+      assert.deepStrictEqual(told(), [one])
+      // Something else about such a chat.
+      yield* threads.tell(two, 'Its pull request was merged.')
+      yield* until(() => told().length === 2)
+      assert.deepInclude(news().at(-1), { threadId: two, body: 'Its pull request was merged.' })
+
+      const other = yield* newThread
+      const settings = (yield* threads.findThread(other)).settings
+      yield* threads.configureThread(other, codex, settings)
+      assert.strictEqual(yield* reach(other, noon), 1)
+      // Somebody tried again, and there is another limit then.
+      assert.strictEqual(yield* reach(two, noon), 1)
+      assert.strictEqual(yield* reach(three, later), 1)
+      // Nobody knows when.
+      yield* threads.sendTurn(one, 'limit')
+      yield* until(() => told().at(-1) === one)
+      yield* threads.sendTurn(two, 'limit')
+      yield* until(() => told().at(-1) === two)
+    }),
+  )
+
+  it.live('is a plan limit for the next chat when they looked at the first', () =>
+    Effect.gen(function* () {
+      const { news, newThread, threads, until } = yield* (yield* setup).launch
+      const [seen, missed] = [yield* newThread, yield* newThread]
+      yield* threads.sendTurn(missed, 'wait')
+      yield* threads.look([seen], true)
+      yield* threads.sendTurn(seen, 'limit 2100-01-01T12:00:00')
+      yield* threads.workspace.pipe(
+        Stream.takeUntil((all) => all.threads.find(({ id }) => id === seen)?.state._tag === 'Failed'),
+        Stream.runDrain,
+      )
+      yield* threads.queueMessage(missed, { text: 'limit 2100-01-01T12:00:00', images: [] }, 'afterTurn')
+      yield* threads.queueMessage(missed, { text: 'go on', images: [] }, 'now')
+      yield* until(() => news().length > 0)
+      assert.deepInclude(news()[0], { _tag: 'Notify', threadId: missed })
     }),
   )
 
