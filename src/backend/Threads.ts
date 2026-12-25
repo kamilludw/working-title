@@ -861,7 +861,7 @@ export class Threads extends Context.Service<
             const { images, text } = message
             thread.handed.delete(event.id)
             thread.steering = Math.max(0, thread.steering - 1)
-            thread.halted = false
+            yield* setHalted(thread.row.id, false)
             thread.startedAt = Date.now()
             const content = {
               _tag: 'UserMessage',
