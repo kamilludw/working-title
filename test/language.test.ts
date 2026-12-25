@@ -591,6 +591,13 @@ describe('language servers', () => {
         yield* again.until(({ problems }) => problems.length > 0)
         assert.strictEqual(again.state(), 'Ready')
         assert.deepStrictEqual(yield* formatted, [1, true])
+
+        // Without a branch, and then merged on the server.
+        git('fetch', '-q', '.', 'theirs')
+        git('checkout', '-q', 'FETCH_HEAD')
+        yield* again.until(isOff)
+        git('update-ref', 'refs/remotes/origin/main', 'theirs')
+        yield* again.until(isReady)
       }),
     )
   })

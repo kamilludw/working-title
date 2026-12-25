@@ -169,7 +169,10 @@ export const languageHandlers = Effect.gen(function* () {
   const running = new Map<string, Running>()
   const documents = new Map<string, Document & { users: number }>()
   const stopping = new Set<Promise<void>>()
-  /** Whose code each folder had, and its `headStamp` then. No stamp when git couldn't say, so that it is asked again. */
+  /**
+   * Whose code each folder had, and its `headStamp` then. No stamp when git has to be asked again: it couldn't say, or a
+   * fetch can make a stranger's commit without a branch one of the project's.
+   */
   const whose = new Map<string, { readonly stamp: string | null; readonly isStrange: boolean }>()
   let nextList = 1
 
@@ -262,7 +265,7 @@ export const languageHandlers = Effect.gen(function* () {
   const judge = Effect.fnUntraced(function* (root: string) {
     const stamp = yield* Effect.promise(() => headStamp(root))
     const now = yield* isStrange(root).pipe(
-      Effect.map((isStrange) => ({ stamp, isStrange })),
+      Effect.map((isStrange) => ({ stamp: isStrange && !stamp.includes(' ref: ') ? null : stamp, isStrange })),
       Effect.orElseSucceed(() => ({ stamp: null, isStrange: whose.get(root)?.isStrange ?? true })),
     )
     const before = whose.get(root)?.isStrange
