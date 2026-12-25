@@ -36,7 +36,7 @@ import {
 import type { ToMain } from '../src/shared/host.ts'
 import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
 import type { Care } from '../src/shared/rpc/care.ts'
-import { WAITING } from '../src/shared/transcript.ts'
+import { WAITING, WAITING_FOR_CHAT } from '../src/shared/transcript.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
 import { asBefore } from './oldDatabase.ts'
 import { sleepingMac } from './sleeping.ts'
@@ -1435,6 +1435,152 @@ describe('checks after a turn', () => {
         const second = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
         yield* threads.sendTurn(second.id, 'write a.txt')
         yield* lastly(second.id, note)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  /** Another chat that works in the folder, in the middle of a file, and one whose check waits for it. */
+  const beside = Effect.gen(function* () {
+    const { folder, git, launch } = yield* setup
+    const app = yield* launch
+    const { care, idle, itemsOf, newThread, projectId, threads, until } = app
+    const half = join(folder, 'half.txt')
+    yield* care.SetCheckCommand({ projectId, command: 'test ! -e half.txt' })
+    const isWaiting = (id: ThreadId) =>
+      until(itemsOf(id), (all) => {
+        const { content } = all.at(-1) ?? {}
+        return content?._tag === 'Check' && content.output === WAITING_FOR_CHAT
+      })
+    const begin = Effect.fnUntraced(function* () {
+      const [other, id] = [yield* newThread, yield* newThread]
+      yield* threads.sendTurn(other, 'wait')
+      yield* until(threads.findThread(other), ({ state }) => state._tag === 'Running')
+      writeFileSync(half, '')
+      yield* threads.sendTurn(id, `write ${id}.txt`)
+      yield* isWaiting(id)
+      return { id, other }
+    })
+    return { ...app, begin, folder, git, idle, isWaiting, finish: Effect.sync(() => rmSync(half)) }
+  })
+
+  it.live(
+    'wait while another chat works in the folder, however that ends',
+    () =>
+      Effect.gen(function* () {
+        const { begin, finish, lastly, quit, story, threads } = yield* beside
+        const message = (text: string) => ({ text, images: [] })
+        /** Its next turn, as what is said during one only joins it. */
+        const next = (other: ThreadId, text: string) =>
+          Effect.andThen(
+            threads.queueMessage(other, message(text), 'afterTurn'),
+            threads.queueMessage(other, message('go on'), 'now'),
+          )
+        const ends: Record<string, (other: ThreadId) => Effect.Effect<unknown, unknown>> = {
+          done: (other) => threads.queueMessage(other, message('hello'), 'now'),
+          stopped: (other) => threads.interrupt(other),
+          failed: (other) => next(other, 'crash'),
+          'asks something': (other) => next(other, 'approve this'),
+          archived: (other) => threads.archive(other, true),
+          deleted: (other) => threads.deleteThread(other),
+        }
+        for (const [how, end] of Object.entries(ends)) {
+          const { id, other } = yield* begin()
+          yield* Effect.promise(() => setTimeout(300))
+          assert.deepStrictEqual(yield* story(id), ['user', 'check running'], how)
+          yield* finish
+          yield* end(other)
+          assert.deepStrictEqual(yield* lastly(id, 'check completed'), ['user', 'check completed'], how)
+        }
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'no longer wait for another chat once their own goes on or somebody stops them',
+    () =>
+      Effect.gen(function* () {
+        const { begin, care, finish, idle, isWaiting, lastly, quit, story, threads } = yield* beside
+        const { id, other } = yield* begin()
+        yield* threads.sendTurn(id, 'hello')
+        // It gave way, and is still due.
+        yield* isWaiting(id)
+        const before = ['user', 'check interrupted', 'user']
+        assert.deepStrictEqual(yield* story(id), [...before, 'check running'])
+        yield* finish
+        yield* threads.interrupt(other)
+        assert.deepStrictEqual(yield* lastly(id, 'check completed'), [...before, 'check completed'])
+
+        const next = yield* begin()
+        yield* care.StopCheck({ threadId: next.id })
+        yield* threads.interrupt(next.other)
+        yield* idle(next.other)
+        yield* Effect.promise(() => setTimeout(300))
+        assert.deepStrictEqual(yield* story(next.id), ['user', 'check interrupted'])
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.effect(
+    'run after an hour, though another chat still works in the folder',
+    () =>
+      Effect.gen(function* () {
+        const { begin, finish, lastly, quit, story } = yield* beside
+        const { id } = yield* begin()
+        yield* finish
+        yield* TestClock.adjust('59 minutes')
+        yield* Effect.promise(() => setTimeout(300))
+        assert.deepStrictEqual(yield* story(id), ['user', 'check running'])
+        yield* TestClock.adjust('1 minute')
+        yield* lastly(id, 'check completed')
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'don’t wait for a chat in another worktree',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, launch } = yield* setup
+        const { care, lastly, newThread, projectId, quit, threads, until } = yield* launch
+        yield* care.SetCheckCommand({ projectId, command: 'true' })
+        const path = join(folder, '..', 'two')
+        git('worktree', 'add', '-qb', 'two', path)
+        const other = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
+        yield* threads.sendTurn(other.id, 'wait')
+        yield* until(threads.findThread(other.id), ({ state }) => state._tag === 'Running')
+        const id = yield* newThread
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* lastly(id, 'check completed')
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'send only one of two chats in a folder after the same failure',
+    () =>
+      Effect.gen(function* () {
+        const { folder, launch } = yield* setup
+        const { care, idle, lastly, newThread, projectId, quit, story, threads } = yield* launch
+        const go = join(folder, '..', 'go')
+        yield* care.SetCheckCommand({ projectId, command: `${waitFor(go)}; test -e fixes.txt` })
+        const [one, two] = [yield* newThread, yield* newThread]
+        for (const id of [one, two]) {
+          yield* care.SetFixing({ threadId: id, on: true })
+          yield* threads.sendTurn(id, `write ${id}.txt`)
+          yield* idle(id)
+          if (id === one) yield* lastly(id, 'check running')
+        }
+        yield* Effect.promise(() => setTimeout(300))
+        writeFileSync(go, '')
+        const mended = ['user', 'check failed', 'check', 'check completed']
+        assert.deepStrictEqual(yield* lastly(one, 'check completed'), mended)
+        yield* lastly(two, 'check completed')
+        assert.deepStrictEqual(yield* story(two), ['user', 'check completed'])
         yield* quit
       }),
     120_000,

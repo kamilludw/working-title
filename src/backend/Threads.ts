@@ -344,6 +344,8 @@ export class Threads extends Context.Service<
     readonly findProject: (id: ProjectId) => Effect.Effect<Project, Rejected>
     /** The folder that a place stands for. */
     readonly folderOf: (place: Place) => Effect.Effect<string, Rejected>
+    /** The first of some threads whose folder is in the same checkout as `folder`. */
+    readonly findBeside: (folder: string, among: ReadonlyArray<Thread>) => Effect.Effect<Thread | null>
     readonly listModels: (projectId: ProjectId, account: AccountId) => Effect.Effect<Catalog, Rejected>
     readonly listSkills: (projectId: ProjectId, account: AccountId) => Effect.Effect<ReadonlyArray<Skill>, Rejected>
     /** For every thread, from its next turn on. */
@@ -629,6 +631,20 @@ export class Threads extends Context.Service<
         if (!thread.worktree) return yield* projectFolder(projectId)
         if (yield* isFolder(thread.worktree.path)) return thread.worktree.path
         return yield* new Rejected({ message: `This chat’s folder is gone: ${thread.worktree.path}` })
+      })
+      const findBeside = Effect.fnUntraced(function* (folder: string, among: ReadonlyArray<Thread>) {
+        const topOf = (folder: string) =>
+          findRoot(folder).pipe(
+            Effect.provideService(Exec, exec),
+            Effect.orElseSucceed(() => null),
+            Effect.map((root) => root ?? folder),
+          )
+        const top = yield* topOf(folder)
+        for (const other of among) {
+          const theirs = yield* Effect.option(folderOf({ projectId: other.projectId, threadId: other.id }))
+          if (Option.isSome(theirs) && (yield* topOf(theirs.value)) === top) return other
+        }
+        return null
       })
 
       const patchThread = (id: ThreadId, patch: Partial<Omit<Thread, 'id' | 'projectId'>>) =>
@@ -1535,19 +1551,10 @@ export class Threads extends Context.Service<
           if (item?.content._tag !== 'UserMessage' && item?.content._tag !== 'FilesRestored') return yield* gone
           const cwd = yield* folderOf({ projectId: thread.row.projectId, threadId: id })
           // All of the repo is put back, also what is outside of this folder.
-          const topOf = (folder: string) =>
-            findRoot(folder).pipe(
-              Effect.provideService(Exec, exec),
-              Effect.orElseSucceed(() => null),
-              Effect.map((root) => root ?? folder),
-            )
-          const top = yield* topOf(cwd)
-          for (const other of SubscriptionRef.getUnsafe(workspace).threads)
-            if (
-              isActive(other.state) &&
-              (yield* topOf(yield* folderOf({ projectId: other.projectId, threadId: other.id }))) === top
-            )
-              return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
+          const active = SubscriptionRef.getUnsafe(workspace).threads.filter(({ state }) => isActive(state))
+          const other = yield* findBeside(cwd, active)
+          if (other)
+            return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
           const before = stateOf(id)
           if (!(yield* claim(id))) return yield* new Rejected({ message: 'This chat is still working.' })
           // Its check has ended with this, so nothing else would settle it.
@@ -1916,6 +1923,7 @@ export class Threads extends Context.Service<
         findProject,
         findThread,
         folderOf,
+        findBeside,
         isNeeded: (id) => Effect.suspend(() => live.get(id)?.session?.api.isNeeded ?? Effect.succeed(false)),
         peek: (id) => Effect.sync(() => live.get(id)?.transcript ?? null),
         touched: Stream.fromPubSub(touched),
@@ -2150,6 +2158,6 @@ const interruptIfRunning = (item: Item): Item => {
   const { content, status } = item
   if (status !== 'running') return item
   if (content._tag === 'Plan') return { ...item, status: 'completed' }
-  const isWaiting = content._tag === 'Check' && content.output === Transcript.WAITING
-  return { ...item, status: 'interrupted', content: isWaiting ? { ...content, output: '' } : content }
+  const hasWaited = content._tag === 'Check' && Transcript.isWaiting(content.output)
+  return { ...item, status: 'interrupted', content: hasWaited ? { ...content, output: '' } : content }
 }

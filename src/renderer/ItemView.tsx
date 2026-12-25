@@ -1,7 +1,7 @@
 import { createContext, memo, type ReactNode, useContext, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { errandLine, type ImageId, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
-import { WAITING } from '../shared/transcript.ts'
+import { isWaiting } from '../shared/transcript.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
@@ -195,7 +195,7 @@ const CheckView = (props: {
               <span className="shrink-0 text-muted">Check</span>
               <Code repeated>{content.command}</Code>
               {item.status === 'completed' && <span className="text-good">passed</span>}
-              {content.output === WAITING && <span className="shrink-0 text-muted">{WAITING}</span>}
+              {isWaiting(content.output) && <span className="shrink-0 text-muted">{content.output}</span>}
             </>
           }
         >

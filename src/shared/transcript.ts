@@ -81,6 +81,9 @@ export const isLastWord = ({ content, id, status }: Item, check: ReturnType<type
 
 /** The output of a check that has yet to start, as too many others run. */
 export const WAITING = 'Waiting for other checks…'
+/** The same while another chat may be halfway through a change in its folder. */
+export const WAITING_FOR_CHAT = 'Waiting for another chat in this folder…'
+export const isWaiting = (output: string) => output === WAITING || output === WAITING_FOR_CHAT
 
 /** The notice after which an agent has forgotten the messages before it, because the user asked for that. */
 export const CLEARED = 'Claude no longer sees the messages above.'

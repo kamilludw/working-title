@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { Cause, Clock, Effect, FiberMap, Option, Queue, Semaphore, Stream } from 'effect'
+import { Cause, Clock, Effect, FiberMap, Option, Queue, Scope, Semaphore, Stream } from 'effect'
 import { PUSH_IT } from '../../shared/asks.ts'
 import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
-import { WAITING } from '../../shared/transcript.ts'
+import { WAITING, WAITING_FOR_CHAT } from '../../shared/transcript.ts'
+import { isWorking } from '../Announcements.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
 import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
@@ -15,6 +16,8 @@ import type { CareStore } from './CareStore.ts'
 import { afterFailure, isForPullRequest, wasFixing } from './fixing.ts'
 
 const MINUTES = 15
+/** The longest that a check waits for another chat, whose agent may hang. */
+const PATIENCE = 60 * 60_000
 /** So many run at once: ten chats that finish together would only slow each other down, until the time is up. */
 const AT_ONCE = 2
 /** Of what it prints. The transcript keeps less. */
@@ -38,7 +41,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       Effect.uninterruptible,
     )
   const slots = Semaphore.makeUnsafe(AT_ONCE)
-  /** So that two chats in one folder never check it at the same time. */
+  /** So that two chats in one folder never check it at the same time, nor one before the other has got what failed. */
   const folders = new Map<string, Semaphore.Semaphore>()
   const turnOf = (folder: string) => {
     const turn = folders.get(folder) ?? Semaphore.makeUnsafe(1)
@@ -97,6 +100,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     return true
   }, Effect.uninterruptible)
 
+  /** Has the folder to itself for as long as the scope is open. */
   const check = Effect.fnUntraced(function* (threadId: ThreadId, cwd: string, command: string, extra: Env) {
     const id = ItemId.make(randomUUID())
     let said = ''
@@ -135,17 +139,34 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       }),
       (checking) => within(Effect.asSome(checking), MINUTES * 60_000, () => Effect.succeedNone),
     )
-    const result = yield* slots
-      .withPermitsIfAvailable(1)(run)
-      .pipe(
-        Effect.flatMap(
-          Option.match({
-            onNone: () => Effect.andThen(put('running', WAITING), slots.withPermit(run)),
-            onSome: Effect.succeed,
-          }),
-        ),
-        Effect.onInterrupt(() => Effect.ignore(put('interrupted'))),
+    const takeTurn = Effect.gen(function* () {
+      const turn = turnOf(cwd)
+      const isTaken = yield* Effect.acquireRelease(turn.takeIfAvailable(1), (is) =>
+        is ? turn.release(1) : Effect.void,
       )
+      if (isTaken) return
+      yield* put('running', WAITING_FOR_CHAT)
+      yield* turn.takeScoped(1)
+    })
+    // Or the agent would be sent after what another one is in the middle of.
+    const untilAlone = threads.workspace.pipe(
+      Stream.map((workspace) => workspace.threads.filter((other) => other.id !== threadId && isWorking([other]))),
+      Stream.changesWith((a, b) => a.map((one) => one.id).join() === b.map((one) => one.id).join()),
+      Stream.mapEffect((atWork) => threads.findBeside(cwd, atWork)),
+      Stream.takeWhile((other) => other !== null),
+      Stream.runForEach(() => put('running', WAITING_FOR_CHAT)),
+    )
+    const result = yield* takeTurn.pipe(
+      Effect.andThen(within(untilAlone, PATIENCE, () => Effect.void)),
+      Effect.andThen(slots.withPermitsIfAvailable(1)(run)),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.andThen(put('running', WAITING), slots.withPermit(run)),
+          onSome: Effect.succeed,
+        }),
+      ),
+      Effect.onInterrupt(() => Effect.ignore(put('interrupted'))),
+    )
     if (Option.isSome(result)) {
       yield* put(result.value)
       return result.value
@@ -178,6 +199,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     if (command === null) return yield* owe(threadId, null)
     if (yield* isChecked(finished)) return
     const cwd = yield* threads.folderOf({ projectId, threadId })
+    const turn = yield* Effect.scope
     const outcome = yield* Effect.gen(function* () {
       const since = store.of(threadId).owedSince ?? finished.since
       // First, as finding out takes a while too.
@@ -189,7 +211,10 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         // A stranger's code must not run before anybody has looked at it, as with the setup command.
         if (!(yield* isStrange(cwd).pipe(Effect.provideService(Exec, exec)))) {
           const env = yield* ports.envOf(projectId, cwd)
-          const outcome = yield* threads.workIn(cwd, turnOf(cwd).withPermit(check(threadId, cwd, command, env)))
+          const outcome = yield* threads.workIn(
+            cwd,
+            check(threadId, cwd, command, env).pipe(Effect.provideService(Scope.Scope, turn)),
+          )
           yield* owe(threadId, null)
           return outcome
         }
@@ -218,7 +243,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         Effect.catch((error) => Effect.as(Effect.logWarning('check not handed over', error), false)),
       ))
     if (!isDealtWith) yield* threads.markUnread(threadId)
-  })
+  }, Effect.scoped)
 
   const start = (finished: Work) =>
     FiberMap.run(
