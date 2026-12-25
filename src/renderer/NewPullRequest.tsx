@@ -6,7 +6,7 @@ import { useCall } from './call.ts'
 import { DraftButton, DraftFailure, useDraft } from './DraftButton.tsx'
 import { pullRequestDraftAtom } from './drafts.ts'
 import { onFinishKey } from './finishKey.ts'
-import { creatingAtom, type Edits, editsAtom, startAsDraftAtom } from './pullRequestAtoms.ts'
+import { creatingAtom, type Edits, editsAtom, NO_EDITS, startAsDraftAtom } from './pullRequestAtoms.ts'
 import { Switch } from './Switch.tsx'
 
 const FIELD = 'w-full rounded-lg border border-line bg-panel px-3 py-2 disabled:text-muted'
@@ -40,7 +40,7 @@ export const NewPullRequest = (props: {
     setCreating(false)
     if (created) {
       setMade({ base, body, title })
-      setEdits({})
+      setEdits(NO_EDITS)
     }
     props.onCreated()
   }

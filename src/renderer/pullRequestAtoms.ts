@@ -31,14 +31,15 @@ export interface Edits {
   readonly body?: string
   readonly base?: string
 }
-/** Kept while other panels and chats are open. */
-export const editsAtom = Atom.family((_: { readonly place: Place; readonly branch: string }) =>
-  Atom.make<Edits>({}).pipe(Atom.keepAlive),
+export const NO_EDITS: Edits = {}
+export const editsAtom = Atom.family(
+  ({ branch, place: { projectId, threadId } }: { readonly place: Place; readonly branch: string }) =>
+    saved(`pr-${projectId}/${threadId}/${branch}`, NO_EDITS),
 )
 /** Whether one is being made. The repo's checks before a push can take minutes, and the panel may close meanwhile. */
 export const creatingAtom = Atom.family((_: Place) => Atom.make(false).pipe(Atom.keepAlive))
 /** An answer to a review thread, by its id, that isn't sent yet. Null while the user isn't writing one. */
-export const replyAtom = Atom.family((_: string) => Atom.make<string | null>(null).pipe(Atom.keepAlive))
+export const replyAtom = Atom.family((id: string) => saved<string | null>(`reply-${id}`, null))
 /** What the user thinks of the commit that they saw when they began to write. */
 interface ReviewDraft {
   readonly body: string

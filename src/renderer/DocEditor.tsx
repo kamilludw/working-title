@@ -5,12 +5,13 @@ import { type KeyboardEvent, useContext } from 'react'
 import type { SharedDoc } from '../shared/rpc/context.ts'
 import { docAtom } from './backend.ts'
 import { messageOf, useCall } from './call.ts'
+import { saved } from './saved.ts'
 
 const BUTTON = 'rounded border border-line px-2 py-0.5 hover:bg-panel disabled:opacity-50'
 
 /** What isn't saved yet, kept while the user looks elsewhere. Null while it is as it was read. */
-const editedAtom = Atom.family((_: SharedDoc) =>
-  Atom.make<{ readonly text: string; readonly version: string | null } | null>(null).pipe(Atom.keepAlive),
+const editedAtom = Atom.family((doc: SharedDoc) =>
+  saved<{ readonly text: string; readonly version: string | null } | null>(`doc-${JSON.stringify(doc)}`, null),
 )
 
 /** Edits one of the texts that both agents read. `doc` has to stay the same object. */
@@ -34,7 +35,7 @@ export const DocEditor = (props: {
     // Not what was drawn last: keys can come faster than that.
     const sent = registry.get(unsaved)
     if (!sent) return
-    const saved = await call((client) =>
+    const isSaved = await call((client) =>
       Effect.gen(function* () {
         const { text, version } = yield* client('SaveDoc', { doc: props.doc, ...sent })
         // What was typed meanwhile stays.
@@ -45,7 +46,7 @@ export const DocEditor = (props: {
         registry.update(unsaved, (now) => (now?.text === text ? null : now))
       }),
     )
-    if (saved) props.onSaved?.()
+    if (isSaved) props.onSaved?.()
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== 's' || !(event.metaKey || event.ctrlKey)) return

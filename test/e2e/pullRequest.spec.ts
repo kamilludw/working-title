@@ -88,16 +88,19 @@ test('an agent writes the title and the description of a new pull request', asyn
 })
 
 test('create a pull request from the branch, as a draft', async ({ gitHub, hearthside }) => {
-  const { page } = hearthside
   gitHub.set({ template: '## Why\n' })
   await hearthside.panel('Pull request')
-  const panel = panelOf(hearthside)
+  let panel = panelOf(hearthside)
   await expect(panel.getByLabel('Title')).toHaveValue('Add a basket')
   await expect(panel.getByLabel('Into')).toHaveValue('main')
   await panel.getByLabel('Description').fill('## Why\nTo buy things.')
   // What was typed is still there later.
   await hearthside.panel('Pull request')
   await hearthside.panel('Pull request')
+  await expect(panel.getByLabel('Description')).toHaveValue('## Why\nTo buy things.')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  panel = panelOf(hearthside)
   await expect(panel.getByLabel('Description')).toHaveValue('## Why\nTo buy things.')
   await expect(panel.getByRole('switch', { name: 'Draft' })).toBeChecked()
   // Only with ⌘: Enter alone must not publish anything.
@@ -121,7 +124,7 @@ test('create a pull request from the branch, as a draft', async ({ gitHub, heart
   await panel.getByRole('button', { name: 'Merge…' }).click()
   await expect(panel.getByText('Merged', { exact: true })).toBeVisible()
   expect(gitHub.changes().at(-1)?.args).toContain('--merge')
-  await expect(page.getByRole('alert')).toBeHidden()
+  await expect(hearthside.page.getByRole('alert')).toBeHidden()
 })
 
 test('say what is only on this Mac before a merge, and push it', async ({ gitHub, hearthside }) => {
@@ -403,18 +406,22 @@ test('ask again by itself while checks run', async ({ gitHub, hearthside }) => {
 test('keep a reply that is not sent yet', async ({ gitHub, hearthside }) => {
   gitHub.set(BUSY)
   await hearthside.panel('Pull request')
-  const thread = panelOf(hearthside).getByRole('listitem', { name: 'src/basket.ts:3' })
-  await thread.getByRole('button', { name: 'Reply' }).click()
-  const reply = thread.getByLabel('Your reply')
-  await reply.fill('Because of')
-  await reply.press('Escape')
-  await expect(reply).toHaveValue('Because of')
+  // The window is another one after the restart.
+  const thread = () => panelOf(hearthside).getByRole('listitem', { name: 'src/basket.ts:3' })
+  const reply = () => thread().getByLabel('Your reply')
+  await thread().getByRole('button', { name: 'Reply' }).click()
+  await reply().fill('Because of')
+  await reply().press('Escape')
+  await expect(reply()).toHaveValue('Because of')
   // To look at the code first.
   await hearthside.panel('Changes')
   await hearthside.panel('Pull request')
-  await expect(reply).toHaveValue('Because of')
-  await thread.getByRole('button', { name: 'Cancel' }).click()
-  await expect(reply).toBeHidden()
+  await expect(reply()).toHaveValue('Because of')
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: gitHub.path })
+  await expect(reply()).toHaveValue('Because of')
+  await thread().getByRole('button', { name: 'Cancel' }).click()
+  await expect(reply()).toBeHidden()
 })
 
 test('go on after the pull request that was chosen is merged', async ({ gitHub, hearthside }) => {
