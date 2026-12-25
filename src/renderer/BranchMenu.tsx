@@ -330,7 +330,6 @@ export const BranchMenu = ({ place, repository }: { readonly place: Place; reado
       <button
         ref={button}
         type="button"
-        data-keep
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Branch: ${branch ?? commit?.slice(0, 7) ?? 'none'}`}

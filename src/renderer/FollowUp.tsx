@@ -98,7 +98,6 @@ export const FollowUpLine = ({ active, threadId }: { readonly active: boolean; r
   const moment = dayMomentOf(followUp.at)
   return (
     <section
-      data-keep
       aria-label="Follow-up"
       className="mx-auto flex w-full max-w-3xl items-center gap-1 px-5 pb-2 text-xs text-muted"
     >

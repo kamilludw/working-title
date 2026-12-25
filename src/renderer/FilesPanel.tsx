@@ -1,7 +1,6 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
-import { keepFocus } from './areas.ts'
 import { walkTabs } from './arrows.ts'
 import { Boundary, NotShown } from './Boundary.tsx'
 import { useCall } from './call.ts'
@@ -315,8 +314,6 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const buffers = useBuffers(place)
   const [listed, setFound] = useAtom(foundAtom(folder))
   const found = listed?.query === query ? listed : null
-  // A closed file may have had the focus, or the tree or list that the other took the place of.
-  useEffect(() => keepFocus('aside'), [shown, found, written])
   return (
     <div className="@container/files min-h-0 flex-1">
       <div className="flex h-full">

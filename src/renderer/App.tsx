@@ -1,7 +1,7 @@
 import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   askedAt,
   isActive,
@@ -243,8 +243,10 @@ export const App = () => {
   const inboxOf = openedProject ?? ticketed.find(({ id }) => id === newestIn) ?? ticketed[0]
 
   const isSettings = settings !== null
-  // What had the focus may have been closed.
-  useEffect(() => keepFocus(isSettings ? 'nav' : 'main'), [isSettings, panel, sidebar, terminal])
+  // Settings starts at its sections. At once, before the page there gets the focus.
+  useLayoutEffect(() => {
+    if (isSettings) keepFocus('nav')
+  }, [isSettings])
 
   useLostRows()
   const shortcuts = useShortcuts()
@@ -434,11 +436,7 @@ export const App = () => {
         </div>
         {/* Not in `main`, which a panel can hide. */}
         {error !== null && (
-          <div
-            data-keep
-            role="alert"
-            className="flex items-start gap-3 border-t border-line bg-panel px-5 py-2 text-bad"
-          >
+          <div role="alert" className="flex items-start gap-3 border-t border-line bg-panel px-5 py-2 text-bad">
             <span className="max-h-[33vh] min-w-0 flex-1 overflow-y-auto wrap-anywhere whitespace-pre-line">
               {error}
             </span>

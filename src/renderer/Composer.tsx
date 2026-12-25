@@ -312,7 +312,7 @@ export const Composer = (props: {
   return (
     <div className="mx-auto w-full max-w-3xl px-5 pb-3">
       {thread.timer && !active && !hasWoken && (
-        <p data-keep className="flex items-center gap-1 pb-2 text-xs text-muted">
+        <p className="flex items-center gap-1 pb-2 text-xs text-muted">
           <Icon name="history" />
           {wakesText(thread.timer)}
         </p>

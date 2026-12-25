@@ -491,7 +491,6 @@ const Summary = ({ place, group }: { readonly place: Place; readonly group: List
       <Lines added={added} removed={removed} />
       {comparison._tag === 'Unstaged' && (
         <IconButton
-          data-keep
           icon="plus"
           label={`Stage ${which}`}
           title={`Stage ${which}`}
@@ -501,7 +500,6 @@ const Summary = ({ place, group }: { readonly place: Place; readonly group: List
       )}
       {comparison._tag === 'Staged' && (
         <IconButton
-          data-keep
           icon="minus"
           label={`Unstage ${which}`}
           title={`Unstage ${which}`}
@@ -721,7 +719,6 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   const pushed = upstream !== null && upstream.ahead === 0
   return (
     <form
-      data-keep
       aria-label="Commit"
       className="border-t border-line p-3"
       onSubmit={(event) => {

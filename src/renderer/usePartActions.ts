@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react'
 import type { Place } from '../shared/domain.ts'
 import type { ChangedFile, Comparison, Diff } from '../shared/rpc/git.ts'
 import { fingerprintOf, type Part } from '../shared/rpc/parts.ts'
+import { isFocusFree } from './areas.ts'
 import { undoAtom } from './branches.ts'
 import { useCall } from './call.ts'
 import { nextTo, openKey } from './changedFiles.ts'
@@ -35,7 +36,7 @@ export const usePartActions = (place: Place, comparison: Comparison, file: Chang
 
   // The keyboard goes on from here, also when nothing of the diff or the file is left.
   useEffect(() => {
-    const isElsewhere = document.activeElement !== document.body
+    const isElsewhere = !isFocusFree()
     const content = ref.current?.querySelector<HTMLElement>('.cm-content')
     // Without lines there is nothing to go to, and the file is about to leave the list.
     if (!hadFocus.current || (!isElsewhere && !content)) return
@@ -46,7 +47,7 @@ export const usePartActions = (place: Place, comparison: Comparison, file: Chang
     () => () => {
       if (!hadFocus.current) return
       requestAnimationFrame(() => {
-        if (document.activeElement !== document.body) return
+        if (!isFocusFree()) return
         const rows = [...document.querySelectorAll<HTMLElement>('[data-scroller]:not(.hidden) [data-file]')]
         const key = nextTo(
           rows.map((row) => row.dataset.file ?? ''),

@@ -26,11 +26,7 @@ export const BlockedBar = ({ place }: { readonly place: Place }) => {
   }
   const more = paths.length - MAX_NAMED
   return (
-    <section
-      data-keep
-      aria-label="Not switched"
-      className="flex shrink-0 items-start gap-2 border-t border-line px-3 py-2"
-    >
+    <section aria-label="Not switched" className="flex shrink-0 items-start gap-2 border-t border-line px-3 py-2">
       <div className="min-w-0 flex-1">
         <p role="alert" className="text-warn">
           Your {ignored ? 'ignored files' : 'changes'} are in the way of {action.name}
@@ -72,7 +68,6 @@ export const UndoBar = ({ place, repository }: { readonly place: Place; readonly
   if (undo === null || repository.stopped) return null
   return (
     <section
-      data-keep
       aria-label="Undo"
       className="flex shrink-0 items-center gap-2 border-t border-line py-1 pr-1.5 pl-3 text-xs"
     >

@@ -411,7 +411,7 @@ const Permissions = (props: {
     setSaving(false)
   }
   return (
-    <div data-keep>
+    <div>
       <p className="pb-2 text-muted">What agents may do without asking, in every chat. Counts from the next message.</p>
       <Switch label="Memory" checked={props.grants.includes('memory')} disabled={saving} onChange={set} />
       <About>

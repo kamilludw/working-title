@@ -34,7 +34,7 @@ export const NotificationSettings = ({ call }: { readonly call: (request: Call) 
     setSaving(false)
   }
   return (
-    <div data-keep>
+    <div>
       <p className="pb-2 text-muted">What macOS notifies you of. Only about chats that you aren’t looking at.</p>
       {refused && (
         <p className="pb-2 text-warn">

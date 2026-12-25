@@ -277,6 +277,48 @@ test('a panel that covers the chat gets the keyboard', async ({ hearthside }) =>
   await expect(panel('Files')).toHaveCount(1)
 })
 
+test('no button that goes or waits leaves the keyboard nowhere', async ({ hearthside }) => {
+  const { page } = hearthside
+  const main = page.locator('main :focus')
+  const panel = page.locator('aside :focus')
+  hearthside.write('README.md', '# The shop\n')
+  await hearthside.send('hello')
+  await expect(hearthside.transcript()).toContainText('Echo: hello')
+  await button(hearthside, 'Save as template').click()
+  await button(hearthside, 'Cancel').click()
+  await expect(message(hearthside)).toBeFocused()
+  await button(hearthside, 'Put the files back to how they were here').first().click()
+  await button(hearthside, 'Close').click()
+  await expect(message(hearthside)).toBeFocused()
+  await button(hearthside, 'Open the project shop').click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('shop')
+  await expect(main).toHaveCount(1)
+
+  await page.keyboard.press('Meta+1')
+  await hearthside.panel('Pull request')
+  await button(hearthside, 'Try again').click()
+  await expect(button(hearthside, 'Try again')).toBeEnabled()
+  await expect(panel).toHaveCount(1)
+  await hearthside.panel('Files')
+  for (const name of ['README.md', 'data.csv']) hearthside.write(name, 'a,b\n')
+  await page.getByRole('treeitem', { name: 'README.md' }).click()
+  await button(hearthside, 'Close README.md').click()
+  await expect(button(hearthside, 'Close README.md')).toBeHidden()
+  await expect(panel).toHaveCount(1)
+
+  await page.keyboard.press('Meta+,')
+  await button(hearthside, 'Health').click()
+  await button(hearthside, 'Check again').click()
+  await expect(button(hearthside, 'Check again')).toBeFocused()
+  await button(hearthside, 'Back').click()
+
+  // The last chat, after which nothing on the page can have it.
+  await page.keyboard.press('Meta+Shift+d')
+  await page.getByRole('main').getByRole('button', { name: 'Archive hello' }).click()
+  await expect(page.getByRole('main').getByRole('button')).toHaveCount(0)
+  await expect(page.locator('nav :focus')).toHaveCount(1)
+})
+
 test('an answer that takes a while leaves the keyboard where you went', async ({ hearthside }) => {
   const { page } = hearthside
   const message = page.getByLabel('Message', { exact: true })

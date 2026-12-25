@@ -83,30 +83,35 @@ export const goToArea = (step: 1 | -1) => {
   starts.at(step === 1 ? 0 : -1)?.focus()
 }
 
-/**
- * Puts the focus back when what had it is gone or hidden: to `which` part, where that is shown, or to what is shown
- * instead of it.
- */
+/** Those that are shown, the best first: `which`, then what is there instead of it, and the sidebar last. */
+const partsFor = (which: string) => {
+  const rank = (area: HTMLElement) => (area.matches(which) ? 0 : area.matches('nav') ? 2 : 1)
+  return areas().sort((a, b) => rank(a) - rank(b))
+}
+/** Whether arrow keys have somewhere to go on in a part of the window. */
+export const hasRows = (which: string) => areas().some((area) => area.matches(which) && rowsIn(area).length > 0)
+
+/** Puts the focus back when what had it is gone or hidden: to `which` part, or the next best that can have it. */
 export const keepFocus = (which: string) => {
   const { activeElement, body } = document
   // What is hidden keeps it until the window is drawn again.
   if (activeElement !== body && activeElement?.checkVisibility()) return
   if (document.querySelector('dialog[open]')) return
-  const shown = areas()
-  const area = shown.find((one) => one.matches(which)) ?? shown.find((one) => !one.matches('nav')) ?? shown[0]
-  if (!area) return
-  startOf(area)?.focus()
+  const [start] = partsFor(which).flatMap((area) => startOf(area) ?? [])
+  // It may go on out of sight, but what the user looks at stays there.
+  start?.focus({ preventScroll: true })
   kept = document.activeElement
 }
+/** Whether nobody has the focus, or only what got it from `keepFocus`, so that it may still go to a better place. */
+export const isFocusFree = () => [kept, document.body, null].includes(document.activeElement)
 
 /** For what takes a while to be there. Tells later whether it may take the focus: not when the user went elsewhere. */
 export const askForFocus = () => {
   const from = document.activeElement
   const before = { acts, clicks }
   return () => {
-    const { activeElement } = document
-    if (acts === before.acts || [kept, document.body, null].includes(activeElement)) return true
-    return activeElement === from && clicks === before.clicks
+    if (acts === before.acts || isFocusFree()) return true
+    return document.activeElement === from && clicks === before.clicks
   }
 }
 

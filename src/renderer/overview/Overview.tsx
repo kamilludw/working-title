@@ -30,6 +30,7 @@ import { momentOf } from '../../shared/obstacleText.ts'
 import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
 import { branchIn, lastBranch } from '../../shared/rpc/worktrees.ts'
 import { age, dateOf } from '../ages.ts'
+import { isFocusFree } from '../areas.ts'
 import { type Call, followUpsAtom } from '../backend.ts'
 import { useCall } from '../call.ts'
 import { canMarkUnread, finishing } from '../chats.ts'
@@ -461,10 +462,11 @@ export const Overview = (props: {
       // Then this runs again.
       if (start !== marked) return setMarked(start)
     }
-    const { activeElement, body } = document
+    const { activeElement } = document
     // The user has already moved on, say to the sidebar. What goes there later isn't for this page.
-    if (activeElement?.closest('[data-area]') && !page.current?.contains(activeElement)) awaited.current = null
-    if (awaited.current === null || chats.length === 0 || activeElement !== body) return
+    if (!isFocusFree() && activeElement?.closest('[data-area]') && !page.current?.contains(activeElement))
+      awaited.current = null
+    if (awaited.current === null || chats.length === 0 || !isFocusFree()) return
     rowOf(isIn(awaited.current as ThreadId) ? (awaited.current as ThreadId) : current)?.focus()
   })
   const onBlur = () => {
@@ -513,8 +515,8 @@ export const Overview = (props: {
         const next = neighbourOf(id)
         if (!(await finish(id)) || !next) return
         // It takes a while, and the user may be elsewhere by then.
-        const { activeElement: at, body } = document
-        if (at === body || at?.closest<HTMLElement>('[data-chat]')?.dataset.chat === id) focus(next)
+        if (isFocusFree() || document.activeElement?.closest<HTMLElement>('[data-chat]')?.dataset.chat === id)
+          focus(next)
         return
       }
       case 'menu': {
