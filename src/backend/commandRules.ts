@@ -110,7 +110,9 @@ const GRAVE_PART = /^(deploy|publish|unpublish|release|push|drop|destroy|delete|
 const GRAVE_COMMAND =
   /^(pnpm (up|un|it|install-test)|yarn up|bun a|go get|uv (pip )?sync|poetry sync|composer (require|global)|mix do|(uv|dotnet) tool run)( |$)/
 /** Options with the name of a test or a package after them, not of a task. */
-const NAMED = /^--(tests|filter|projects)$/
+const NAMED = /^(\S+ --(tests|filter|projects)|turbo -F|nx -p|mvnw? -pl)$/
+/** With these nx takes tasks anywhere. After a task of its own it takes a project. */
+const NX_TASKS = /^(-|(run|run-many|affected)$)/
 
 /** Nothing in it means anything to a shell, a pattern or a path outside. */
 const isPlain = (word: string) =>
@@ -209,8 +211,12 @@ const isRisky = (tool: string, args: ReadonlyArray<string>) => {
   const options = end === -1 ? args : args.slice(0, end)
   if (TASKS.has(name)) {
     if (args.some((arg) => GRAVE.test(arg))) return true
-    const tasks = options.map((arg) => arg.replace(/^--targets?=/, ''))
-    if (tasks.some((task, index) => !task.startsWith('-') && !NAMED.test(tasks[index - 1] ?? '') && isGrave(task)))
+    const tasks = (name === 'nx' && !NX_TASKS.test(options[0] ?? '') ? options.slice(0, 1) : options).map((arg) =>
+      arg.replace(/^--targets?=/, ''),
+    )
+    if (
+      tasks.some((task, index) => !task.startsWith('-') && !NAMED.test(`${name} ${tasks[index - 1]}`) && isGrave(task))
+    )
       return true
   }
   // Its other arguments are files and names.
