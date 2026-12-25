@@ -1475,7 +1475,12 @@ export class Threads extends Context.Service<
           const from = all.find(({ id }) => id === earlier)
           // A copied conversation has all that was copied.
           const known = upTo ?? lastKnown(thread.transcript.items)
-          const joined = { from: from?.provider ?? null, to: account.provider, since: goesOn ? known : null }
+          const joined = {
+            from: from?.provider ?? null,
+            to: account.provider,
+            account: account.id,
+            since: goesOn ? known : null,
+          }
           const unknown = isBack ? Transcript.itemsAfter(thread.transcript.items, upTo) : thread.transcript.items
           const shown =
             goesOn && !isBack
@@ -1500,7 +1505,7 @@ export class Threads extends Context.Service<
             if (left > 0) yield* addItem(thread, { _tag: 'Notice', text: `It doesn’t get ${left} of the images.` })
           }
           // The chat says that another one came, but that has done nothing.
-          else if (goesOn && ![null, account.provider].includes(Transcript.latestAgent(unknown)))
+          else if (goesOn && Transcript.isAnotherLast(unknown, account.provider, account.id))
             yield* addItem(thread, { _tag: 'Notice', text: `${label} goes on.`, joined })
           // The one before did nothing that could be handed over.
           else if (!goesOn && before !== null && ownerOf(before) !== account.id)

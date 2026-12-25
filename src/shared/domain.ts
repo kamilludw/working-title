@@ -390,6 +390,8 @@ export type Question = typeof Question.Type
 export const Joined = Schema.Struct({
   from: Schema.NullOr(Provider),
   to: Provider,
+  /** Older notices don't have it. */
+  account: Schema.optionalKey(AccountId),
   since: Schema.NullOr(ItemId),
 })
 export type Joined = typeof Joined.Type

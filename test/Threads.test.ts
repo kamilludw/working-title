@@ -3240,7 +3240,12 @@ describe('Accounts', () => {
       const notice = items.findLast(({ content }) => content._tag === 'Notice')?.content
       // All that was copied is its own.
       const known = items.find(({ content }) => content._tag === 'AgentMessage')?.id ?? null
-      assert.deepStrictEqual(notice && Transcript.joinedIn(notice), { from: 'codex', to: 'codex', since: known })
+      assert.deepStrictEqual(notice && Transcript.joinedIn(notice), {
+        from: 'codex',
+        to: 'codex',
+        account: CODEX,
+        since: known,
+      })
       yield* app.threads.configureThread(id, CLAUDE, UNSET)
       yield* say('third')
       assert.include(calls.at(-1), 'Codex: re: second')
@@ -3358,6 +3363,38 @@ describe('Accounts', () => {
       assert.match(last(), /User: two\n\nClaude: re: two\n/)
     }),
   )
+
+  for (const how of ['fails', 'never begins'] as const)
+    it.live(`says that an account goes on after another one of the same agent took over, which ${how}`, () =>
+      Effect.gen(function* () {
+        const { conversation, crash, dir, emit, launch, ready } = yield* setup
+        yield* Deferred.succeed(ready, undefined)
+        const { accounts, threads } = yield* launch
+        const { id: work } = yield* accounts.add('codex')
+        const id = yield* newThread(threads, dir)
+        const useUp = Effect.fnUntraced(function* (text: string) {
+          yield* threads.sendTurn(id, text)
+          yield* stateIs(threads, id, 'Running')
+          yield* emit({ _tag: 'TurnStarted' })
+          yield* emit({ _tag: 'TurnEnded', failure: { reason: 'Used up' } })
+          yield* stateIs(threads, id, 'Failed')
+        })
+        yield* useUp('one')
+        conversation.id = 'provider-2'
+        yield* threads.configureThread(id, work, UNSET)
+        yield* how === 'fails' ? useUp('two') : lose({ app: { threads }, crash, id }, 'two')
+        conversation.id = 'provider-1'
+        yield* threads.configureThread(id, CODEX, UNSET)
+        yield* chat({ emit }, threads, id, 'three')
+        yield* chat({ emit }, threads, id, 'four')
+        const notices = (yield* snapshot(threads, id)).items.flatMap(({ content }) =>
+          content._tag === 'Notice' && content.joined ? [content.text] : [],
+        )
+        assert.lengthOf(notices, 2)
+        assert.include(notices[0], 'Codex · Work takes over.')
+        assert.match(notices[1] ?? '', /^Codex\b.* goes on\.$/)
+      }),
+    )
 
   it.live('checks what an agent that comes back knows of the shared files, not what the other one did', () =>
     Effect.gen(function* () {

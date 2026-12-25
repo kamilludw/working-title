@@ -1,4 +1,5 @@
 import {
+  type AccountId,
   type Approval,
   type ImageId,
   type Item,
@@ -185,9 +186,11 @@ const agentsOf = (items: ReadonlyArray<Item>, from: Provider | null) => {
   return agents
 }
 
-/** The one that came last, as far as the chat says. */
-export const latestAgent = (items: ReadonlyArray<Item>) =>
-  items.map(({ content }) => joinedIn(content)).findLast((joined) => joined !== null)?.to ?? null
+/** Whether the chat says that another one than this came last. */
+export const isAnotherLast = (items: ReadonlyArray<Item>, provider: Provider, account: AccountId) => {
+  const last = items.map(({ content }) => joinedIn(content)).findLast((joined) => joined !== null)
+  return last != null && (last.account === undefined ? last.to !== provider : last.account !== account)
+}
 
 type Line = (item: Item) => string | null
 const lineFor = ({ content, status }: Item, agent: string, attached: ReadonlyArray<ImageId>): ReturnType<Line> => {
