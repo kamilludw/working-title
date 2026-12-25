@@ -183,9 +183,11 @@ export const WorktreeList = ({
         ) : (
           <>
             <span className="flex-1 text-muted">{worktrees.length}</span>
-            <button type="button" className={LINK} aria-pressed={sizes} onClick={() => setSizes(!sizes)}>
-              {sizes ? 'Hide sizes' : 'Show sizes'}
-            </button>
+            {worktrees.length > 0 && (
+              <button type="button" className={LINK} aria-pressed={sizes} onClick={() => setSizes(!sizes)}>
+                {sizes ? 'Hide sizes' : 'Show sizes'}
+              </button>
+            )}
             {(here.length > 0 || onlyHere) && (
               <button
                 type="button"
@@ -323,7 +325,7 @@ export const SetupCommand = ({ projectId }: { readonly projectId: ProjectId }) =
   return (
     <SavedInput
       label="Setup command"
-      placeholder="Runs in every new worktree, such as pnpm install"
+      placeholder="Such as pnpm install"
       value={saved.value ?? ''}
       onSave={async (command) => {
         if (await call((client) => client('SetSetup', { projectId, command }))) refresh()
@@ -341,7 +343,7 @@ export const BranchPattern = ({ projectId }: { readonly projectId: ProjectId }) 
   return (
     <SavedInput
       label="Ticket branches"
-      placeholder={`${BRANCH_PATTERN}, or {{ticket}} in small letters`}
+      placeholder={BRANCH_PATTERN}
       value={saved.value ?? ''}
       onSave={async (pattern) => {
         if (await call((client) => client('SetBranchPattern', { projectId, pattern }))) refresh()

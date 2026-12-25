@@ -66,6 +66,13 @@ test('make a worktree for a chat, and send the message when it is ready', async 
   hearthside.write('.env', 'SECRET=1')
   commit(hearthside.project, 'more')
   await openProject(hearthside)
+  // An example or the default: what it does is said once, below it.
+  for (const [box, words] of [
+    ['Check command', 'Such as pnpm test'],
+    ['Setup command', 'Such as pnpm install'],
+    ['Ticket branches', '{{TICKET}}-{{slug}}'],
+  ] as const)
+    await expect(page.getByLabel(box)).toHaveAttribute('placeholder', words)
   await page.getByLabel('Setup command').fill('sleep 1; touch ready; echo broken; exit 3')
   await page.keyboard.press('Enter')
   await page.getByRole('navigation').getByText('New chat', { exact: true }).click()

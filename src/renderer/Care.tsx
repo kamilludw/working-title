@@ -21,7 +21,7 @@ export const CheckCommand = ({ projectId }: { readonly projectId: ProjectId }) =
   return (
     <SavedInput
       label="Check command"
-      placeholder="Runs after turns that change files, such as pnpm test"
+      placeholder="Such as pnpm test"
       value={commands[projectId] ?? ''}
       onSave={async (command) => {
         await call((client) => client('SetCheckCommand', { projectId, command }))
