@@ -567,3 +567,32 @@ test('a file that an agent wrote outside the project opens from its change, to r
   await link.click()
   await expect(page.getByRole('alert')).toContainText('report.md is no longer there.')
 })
+
+test('a file outside the project takes the keyboard only when it is opened', async ({ hearthside }) => {
+  const { page } = hearthside
+  const path = join(hearthside.home, 'report.md')
+  const link = page.getByRole('button', { name: path, exact: true })
+  const message = page.getByLabel('Message', { exact: true })
+  const file = panel(hearthside).getByRole('region', { name: 'File', exact: true })
+  await hearthside.send(`outside ${path}`)
+  await page.getByText(`Changed ${path}`).click()
+  await expect(link).toBeVisible()
+  await hearthside.beforeAnswers(async () => {
+    await link.click()
+    await message.click()
+    await page.keyboard.type('one ')
+  })
+  await expect(file).toBeVisible()
+  await page.keyboard.type('two ')
+  await expect(message).toHaveValue('one two ')
+
+  await link.click()
+  await expect(editor(hearthside)).toBeFocused()
+  await hearthside.panel('Changes')
+  await expect(file).toBeHidden()
+  await message.click()
+  await page.keyboard.press('Meta+Shift+e')
+  await expect(file).toBeVisible()
+  await page.keyboard.type('three')
+  await expect(message).toHaveValue('one two three')
+})

@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import { createContext, type ReactNode, useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
 import type { Written } from '../../shared/rpc/files.ts'
+import { askForFocus } from '../areas.ts'
 import { useCall } from '../call.ts'
 import { openFile } from '../openFile.ts'
 import { panelAtom, placeAtom, terminalTallAtom } from '../ui.ts'
@@ -99,12 +100,13 @@ export const WrittenLink = (props: {
   const folder = useAtomValue(folderAtom(place))
   if (folder === '' || !path.startsWith('/') || relativeTo(folder, path) !== null)
     return <FileLink text={path}>{children}</FileLink>
-  const open = () =>
-    call((client) =>
+  const open = () => {
+    const mayFocus = askForFocus()
+    return call((client) =>
       client('ReadWritten', of).pipe(
         Effect.tap((file) =>
           Effect.sync(() => {
-            registry.set(writtenAtom, { ...file, folder, of })
+            registry.set(writtenAtom, { ...file, folder, of, mayFocus })
             registry.set(browsingAtom, false)
             registry.set(panelAtom, 'files')
             // It would hide the file.
@@ -113,6 +115,7 @@ export const WrittenLink = (props: {
         ),
       ),
     )
+  }
   return (
     <LinkButton path={path} onOpen={open}>
       {children}

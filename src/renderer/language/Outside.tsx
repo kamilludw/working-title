@@ -16,10 +16,12 @@ export const Outside = (props: {
   readonly place: Place
   readonly label: 'Definition' | 'File'
   readonly file: Pick<OutsideFile, 'path' | 'position' | 'text'>
+  /** Whether the user is still where they asked for it. */
+  readonly mayFocus?: () => boolean
   readonly onClose: () => void
   readonly onReveal?: () => void
 }) => {
-  const { file, label, onClose, onReveal, place } = props
+  const { file, label, mayFocus, onClose, onReveal, place } = props
   const folder = useAtomValue(folderAtom(place))
   const parent = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -28,9 +30,9 @@ export const Outside = (props: {
     const { close, view } = openReadOnly(parent.current, path, text)
     const at = offsetIn(view.state.doc, position)
     view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: 'center' }) })
-    view.focus()
+    if (mayFocus?.() ?? true) view.focus()
     return close
-  }, [file])
+  }, [file, mayFocus])
   return (
     <section
       aria-label={label}

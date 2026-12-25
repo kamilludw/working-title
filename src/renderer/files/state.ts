@@ -141,6 +141,7 @@ export const writtenAtom = Atom.make<{
   readonly of: Written
   readonly path: string
   readonly text: string
+  readonly mayFocus: () => boolean
 } | null>(null).pipe(Atom.keepAlive)
 
 /** Where to go in a file, once that is shown. */

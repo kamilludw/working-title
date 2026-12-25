@@ -273,6 +273,7 @@ const WrittenFile = ({ place }: { readonly place: Place }) => {
       label="File"
       place={place}
       file={file}
+      mayFocus={file.mayFocus}
       onClose={() => setWritten(null)}
       onReveal={() => void call((client) => client('RevealWritten', file.of))}
     />
