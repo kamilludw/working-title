@@ -1,91 +1,23 @@
-import { EventEmitter } from 'node:events'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PassThrough, Writable } from 'node:stream'
-import type { SpawnedProcess } from '@anthropic-ai/claude-agent-sdk/core'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { openSession } from '../src/backend/claude/ClaudeDriver.ts'
-import { queryOptions } from '../src/backend/claude/config.ts'
 import { writeDraft } from '../src/backend/claude/draft.ts'
 import { listModels } from '../src/backend/claude/models.ts'
 import type { Launcher } from '../src/backend/claude/process.ts'
 import { makeConversation } from '../src/backend/claude/translate.ts'
 import { readUsage } from '../src/backend/claude/usage.ts'
 import type { ProviderEvent, Session } from '../src/backend/Driver.ts'
-import type { SharedContext } from '../src/backend/SharedContext.ts'
 import { ApprovalId, ItemId, QueuedId, UNSET } from '../src/shared/domain.ts'
 import { STARTED } from '../src/shared/transcript.ts'
+import { fakeClaude, type Json, type Line, OPTIONS } from './fakeClaude.ts'
 import { claudeScenario, runTurn, STEERED, steerScenario } from './scenario.ts'
 import { soon } from './soon.ts'
 
 const FIXTURES = join(import.meta.dirname, 'fixtures')
-const CONTEXT: SharedContext = {
-  instructions: 'Shared instructions',
-  skillsDir: '/fixture/skills',
-  memoryDir: '/fixture/memory',
-  memoryIndex: '',
-  mcpServers: {},
-}
-const OPTIONS = {
-  ...queryOptions({
-    cwd: '/',
-    context: CONTEXT,
-    bridge: '/fixture/bridge',
-    mcpServers: {},
-    permission: 'ask',
-    grants: [],
-    tools: null,
-  }),
-  pathToClaudeCodeExecutable: '/claude',
-}
-
-type Json = Record<string, unknown>
-type Request = Json & { readonly subtype: string }
-type Line = Json & { readonly type: string; readonly request_id?: string; readonly request?: Request }
-
-/** A Claude process whose side of the conversation the test plays. */
-const fakeClaude = (onLine: (line: Line, say: (...lines: ReadonlyArray<object>) => void) => void) => {
-  const stdout = new PassThrough()
-  const say = (...lines: ReadonlyArray<object>) => {
-    for (const line of lines) stdout.write(`${JSON.stringify(line)}\n`)
-  }
-  let rest = ''
-  const stdin = new Writable({
-    write: (chunk, _encoding, done) => {
-      const lines = (rest + chunk).split('\n')
-      rest = lines.pop() ?? ''
-      for (const line of lines) onLine(JSON.parse(line), say)
-      done()
-    },
-  })
-  let exitCode: number | null = null
-  const exit = (code: number) => {
-    if (exitCode !== null) return
-    exitCode = code
-    stdout.end()
-    process.emit('exit', code, null)
-  }
-  const process = Object.assign(new EventEmitter(), { stdin, stdout, killed: false, kill: () => (exit(143), true) })
-  Object.defineProperty(process, 'exitCode', { get: () => exitCode })
-  let lastError = ''
-  return {
-    say,
-    crash: (error: string) => {
-      lastError = error
-      exit(1)
-    },
-    launcher: {
-      spawn: () => process as unknown as SpawnedProcess,
-      track: Effect.void,
-      kill: Effect.sync(() => exit(143)),
-      lastError: () => lastError,
-    } satisfies Launcher,
-  }
-}
-
 /** Plays a recording, checking that the driver and the SDK send the same messages in the same order. */
 const replay = (file: string) => {
   const log = readFileSync(join(FIXTURES, file), 'utf8').trimEnd().split('\n')
