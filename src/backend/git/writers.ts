@@ -43,7 +43,7 @@ const readAdded = Effect.fnUntraced(function* (root: string, commit: Commit) {
   if (parts.length !== paths.length) return new Map<string, Lines>()
   return new Map(
     paths.map((path, nth) => {
-      const lines = (parts[nth] ?? '').replace(/^[^@]*/, '').split('\n')
+      const lines = (parts[nth] ?? '').replace(/^.*?(?=^@@ )/ms, '').split('\n')
       const those = (sign: string) => allOf(lines.flatMap((line) => (line.startsWith(sign) ? line.slice(1) : [])))
       return [path, those('+').difference(those('-'))]
     }),

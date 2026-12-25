@@ -100,6 +100,16 @@ describe('the chats that wrote a commit', () => {
       assert.deepStrictEqual(yield* findWriters(SHOP, root, one), [{ threadId: 'prices', itemId: 'one' }] as never)
     }))
 
+  test('are found for one line of many, whatever its folder is called', ({ commit, root }) =>
+    Effect.gen(function* () {
+      const path = 'packages/@acme/ui/src/price.ts'
+      const [line = '', ...others] = [...BASKET, ...PRICE]
+      yield* wrote('prices', `/x/${path}`, added([line, ...others]), { id: 'one' })
+      commit({ [path]: ['// Prices'] })
+      const one = commit({ [path]: ['// Prices', line] })
+      assert.deepStrictEqual(yield* findWriters(SHOP, root, one), [{ threadId: 'prices', itemId: 'one' }] as never)
+    }))
+
   test('are none when nothing fits', ({ commit, git, root }) =>
     Effect.gen(function* () {
       yield* wrote('prices', '/x/src/price.ts', added(PRICE))
