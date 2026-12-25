@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Clock, Effect, FiberMap, Result } from 'effect'
-import { ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
-import type { PullRequest } from '../../shared/pullRequest.ts'
+import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
+import type { GitHubError, PullRequest } from '../../shared/pullRequest.ts'
 import { backOff, goodFor } from '../../shared/pullRequestPace.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import { Exec } from '../Exec.ts'
@@ -14,6 +14,14 @@ import { MESSAGES, messageAbout, type News, nextStep, sentTo } from './looking.t
 
 /** Further checks that fail are only named: one message has to stay readable. */
 const MAX_LOGS = 3
+/** Trouble that stays until the user does something. */
+const FOR_USER: ReadonlySet<GitHubError['reason']> = new Set(['signedOut', 'sso', 'noGh', 'noRepo'])
+
+/** Whether the chat says so already, below the last message. */
+const says = (items: ReadonlyArray<Item>, text: string) =>
+  items
+    .slice(items.findLastIndex(({ content }) => content._tag === 'UserMessage') + 1)
+    .some(({ content }) => content._tag === 'Notice' && content.text === text)
 
 /** Watches pull requests for their chats, and tells the agents what is new. Never changes anything on GitHub itself. */
 export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore, checks: Checks) {
@@ -69,9 +77,7 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
       case 'Ask': {
         if (yield* waitsForUser(id)) {
           const text = `${name} has news. The agent gets it once you go on.`
-          const last = items.findLastIndex(({ content }) => content._tag === 'UserMessage')
-          if (!items.slice(last + 1).some(({ content }) => content._tag === 'Notice' && content.text === text))
-            yield* threads.tell(id, text)
+          if (!says(items, text)) yield* threads.tell(id, text)
           return true
         }
         const text = messageAbout(pullRequest, step.news, yield* readLogs(cwd, step.news))
@@ -112,6 +118,8 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
   })
 
   const look = Effect.fnUntraced(function* (id: ThreadId) {
+    // Undefined until it was read or told: an earlier run of the app may have told it.
+    let told: string | null | undefined
     for (let failures = 0; ; ) {
       yield* untilFree(id)
       const { pullRequest: care } = store.of(id)
@@ -123,10 +131,19 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
       }).pipe(Effect.result)
       if (Result.isFailure(read)) {
         failures++
-        yield* Effect.sleep(backOff(failures, read.failure._tag === 'GitHubError' ? read.failure.reason : null))
+        const error = read.failure._tag === 'GitHubError' ? read.failure : null
+        // Once may be a hiccup.
+        if (error && failures > 1 && FOR_USER.has(error.reason)) {
+          const text = `Pull request #${care.number} can’t be looked after for now. ${error.message}`
+          const isTold = told === undefined ? says(yield* checks.itemsOf(id), text) : told === text
+          if (!isTold) yield* threads.tell(id, text)
+          told = text
+        }
+        yield* Effect.sleep(backOff(failures, error?.reason ?? null))
         continue
       }
       failures = 0
+      told = null
       const { answer, cwd } = read.success
       // The user may have written meanwhile.
       if (!(yield* isFree(id))) continue

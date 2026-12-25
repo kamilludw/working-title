@@ -1325,6 +1325,53 @@ describe('a chat that looks after its pull request', () => {
   )
 
   it.effect(
+    'says once what only the user can mend on the way to GitHub, and goes on looking',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        const signedOut = { code: 1, stderr: 'gh: Bad credentials (HTTP 401)' }
+        const NOTICE =
+          'Pull request #12 can’t be looked after for now. Not signed in to GitHub. Run gh auth login in the terminal.'
+        const looks = Effect.sync(() => gitHub.calls().length)
+        /** Lets it look again, and waits until it sleeps after that. */
+        const again = Effect.fnUntraced(function* (until: (typeof first)['until']) {
+          const before = yield* looks
+          yield* TestClock.adjust('5 minutes')
+          yield* until(looks, (calls) => calls > before)
+          yield* Effect.promise(() => setTimeout(1_000))
+        })
+        gitHub.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+        const first = yield* launch
+        const id = yield* first.newThread
+        yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* first.until(looks, (calls) => calls > 0)
+        yield* Effect.promise(() => setTimeout(1_000))
+        for (let i = 0; i < 2; i++) yield* again(first.until)
+        assert.deepStrictEqual(yield* first.story(id), [])
+        gitHub.set({ fail: signedOut })
+        for (let i = 0; i < 3; i++) yield* again(first.until)
+        assert.deepStrictEqual(yield* first.story(id), [NOTICE])
+        assert.isNumber((yield* first.threads.findThread(id)).unread)
+        yield* first.quit
+
+        const next = yield* launch
+        for (let i = 0; i < 3; i++) yield* again(next.until)
+        assert.deepStrictEqual(yield* next.story(id), [NOTICE])
+        assert.strictEqual((yield* next.state).threads[id]?.pullRequest, 12)
+        gitHub.set({ fail: null, pullRequests: [rawPullRequest({})] })
+        yield* again(next.until)
+        gitHub.set({ fail: signedOut })
+        for (let i = 0; i < 3; i++) yield* again(next.until)
+        assert.deepStrictEqual(yield* next.story(id), [NOTICE, NOTICE])
+        gitHub.set({ fail: null, pullRequests: [broken('a')] })
+        yield* again(next.until)
+        yield* next.lastly(id, 'pullRequest')
+        yield* next.quit
+      }),
+    120_000,
+  )
+
+  it.effect(
     'waits while it is busy or has messages that wait, and tells when all is well',
     () =>
       Effect.gen(function* () {
