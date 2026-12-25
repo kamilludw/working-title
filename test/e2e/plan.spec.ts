@@ -46,8 +46,21 @@ test('plan first, change the plan, then build it here or in a new chat', async (
   await hearthside.send('add fast search')
   await expect(proposals).toHaveCount(2)
 
+  // It goes on like the chat with the plan, not like one made since.
+  const model = page.getByRole('button', { name: 'Model:' })
+  await hearthside.newThread()
+  await model.click()
+  await page.getByRole('menuitem', { name: 'Sol' }).hover()
+  await page.getByRole('menuitemradio', { name: '6', exact: true }).click()
+  await expect(model).toHaveText(/GPT-6-Sol/)
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /add search/ })
+    .first()
+    .click()
   await page.getByRole('button', { name: 'In a new chat' }).click()
   await expect(message).toHaveValue(/^Carry out this plan:\n\n## Plan\n1\. add fast search/)
+  await expect(model).toHaveText(/Opus 5.6/)
   await expect(plan).not.toBeChecked()
   await hearthside
     .sidebar()

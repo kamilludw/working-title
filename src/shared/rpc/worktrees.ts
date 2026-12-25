@@ -142,13 +142,14 @@ export const WorktreesRpc = RpcGroup.make(
   }),
   /**
    * In a worktree, or in the project's folder without a `path`. `aside`: to ask another agent something, which says
-   * nothing about what the user works with.
+   * nothing about what the user works with. `like`: the chat whose agent, model and permission it gets, not the newest's.
    */
   Rpc.make('CreateThread', {
     payload: {
       projectId: ProjectId,
       path: Schema.optional(Schema.NullOr(Schema.String)),
       aside: Schema.optional(Schema.Boolean),
+      like: Schema.optional(ThreadId),
     },
     success: Thread,
     error: Rejected,

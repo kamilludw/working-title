@@ -317,9 +317,9 @@ export const worktreeHandlers = Effect.gen(function* () {
       yield* threads.moveThread(threadId, path === null ? null : yield* chosen(id, path))
     }),
 
-    CreateThread: Effect.fnUntraced(function* ({ aside, projectId, path = null }) {
+    CreateThread: Effect.fnUntraced(function* ({ aside, like, projectId, path = null }) {
       const worktree = path === null ? null : yield* chosen(projectId, path)
-      return yield* threads.createThread(projectId, { worktree, aside })
+      return yield* threads.createThread(projectId, { worktree, aside, like })
     }),
 
     RemoveWorktree: ({ projectId, path, losing, deleteBranch }) =>

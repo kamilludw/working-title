@@ -267,10 +267,14 @@ export class Threads extends Context.Service<
     /** With its threads. Never touches the files in the folder. */
     readonly deleteProject: (id: ProjectId) => Effect.Effect<void, Rejected>
     /** In the project's folder without a worktree. */
-    /** `aside`: what a new thread starts with doesn't follow it. */
+    /** `aside`: what a new thread starts with doesn't follow it. `like`: what this one follows, instead of the newest. */
     readonly createThread: (
       projectId: ProjectId,
-      options?: { readonly worktree?: Worktree | null | undefined; readonly aside?: boolean | undefined },
+      options?: {
+        readonly worktree?: Worktree | null | undefined
+        readonly aside?: boolean | undefined
+        readonly like?: ThreadId | undefined
+      },
     ) => Effect.Effect<Thread, Rejected>
     /**
      * To a worktree, or to the project's folder when null. An agent's conversation belongs to a folder, so only a thread
@@ -1468,20 +1472,25 @@ export class Threads extends Context.Service<
           return project
         }, projects.withPermit),
 
-        createThread: Effect.fn('Threads.createThread')(function* (projectId, { aside = false, worktree = null } = {}) {
+        createThread: Effect.fn('Threads.createThread')(function* (
+          projectId,
+          { aside = false, like, worktree = null } = {},
+        ) {
           yield* findProject(projectId)
           const known = new Set((yield* accounts.all).map((account) => account.id))
           // An agent that was only asked something, or a schedule, says nothing about what the user works with.
           const asides = yield* store.asides
-          const usable = SubscriptionRef.getUnsafe(workspace).threads.filter(
-            ({ account, id }) => known.has(account) && !asides.includes(id),
-          )
-          const latest = usable.find((thread) => thread.projectId === projectId) ?? usable[0]
-          const { id: account, provider } = yield* accounts.find(latest?.account ?? AccountId.make('claude'))
+          const withAccount = SubscriptionRef.getUnsafe(workspace).threads.filter(({ account }) => known.has(account))
+          const usable = withAccount.filter(({ id }) => !asides.includes(id))
+          const example =
+            withAccount.find(({ id }) => id === like) ??
+            usable.find((thread) => thread.projectId === projectId) ??
+            usable[0]
+          const { id: account, provider } = yield* accounts.find(example?.account ?? AccountId.make('claude'))
           // What costs extra is chosen for each thread.
-          const settings = latest ? { ...latest.settings, speed: null, ultracode: null } : UNSET
+          const settings = example ? { ...example.settings, speed: null, ultracode: null } : UNSET
           // Nor may a new thread do anything before the user says so.
-          const permission = !aside && latest && latest.permission !== 'full' ? latest.permission : 'ask'
+          const permission = !aside && example && example.permission !== 'full' ? example.permission : 'ask'
           const row = {
             id: ThreadId.make(randomUUID()),
             projectId,

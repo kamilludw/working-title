@@ -1126,6 +1126,31 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('starts a thread like the one it is told, whichever is newest', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { accounts, threads } = yield* launch
+      const { id: work } = yield* accounts.add('claude')
+      const like = yield* newThread(threads, dir)
+      yield* threads.configureThread(like, work, FAST)
+      yield* threads.setPermission(like, 'edit')
+      const { id: projectId } = yield* threads.addProject(dir)
+      const { id: later } = yield* threads.createThread(projectId)
+      yield* threads.configureThread(later, CODEX, UNSET)
+      const next = Effect.gen(function* () {
+        const { account, id, permission, settings } = yield* threads.createThread(projectId, { like })
+        yield* threads.deleteThread(id)
+        return { account, permission, settings }
+      })
+      const settings = { ...FAST, speed: null, ultracode: null }
+      assert.deepStrictEqual(yield* next, { account: work, permission: 'edit', settings })
+      yield* threads.setPermission(like, 'full')
+      assert.deepStrictEqual(yield* next, { account: work, permission: 'ask', settings })
+      yield* threads.removeAccount(work)
+      assert.strictEqual((yield* next).account, CODEX)
+    }),
+  )
+
   it.live('starts the agent again with a changed permission, once the old one has stopped', () =>
     Effect.gen(function* () {
       const { calls, conversation, dir, launch, permissions, ready, ...rest } = yield* setup
