@@ -1,11 +1,11 @@
 import { Effect, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
-import { Commit, type GitAction, type GitEvent } from '../../shared/rpc/git.ts'
+import { Commit, type GitAction, type GitEvent, type Shown } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
 import { isStrange } from '../worktrees/repo.ts'
-import { findTarget, readStatus } from './changes.ts'
+import { findTarget, readGroup, readStatus } from './changes.ts'
 import { refuseMarks, takeSide } from './conflicts.ts'
-import { fileIn } from './diff.ts'
+import { fileIn, makeVersionsReader } from './diff.ts'
 import { git, Hookless, loudGit, onPaths, tryGit } from './git.ts'
 import { abort, goOn, update } from './operations.ts'
 import { readBefore, readStopped } from './stopped.ts'
@@ -39,6 +39,24 @@ const restore = Effect.fnUntraced(function* (root: string, path: string) {
   yield* checkOut(root, path, ['--force'])
 })
 
+/** Refuses when there is more to commit than the user saw. What is gone since needs no second look. */
+const checkShown = Effect.fnUntraced(function* (root: string, { open, paths }: Shown) {
+  const [{ untracked }, ...groups] = yield* Effect.all(
+    [readStatus(root), readGroup(root, { _tag: 'Staged' }), readGroup(root, { _tag: 'Unstaged' })],
+    { concurrency: 'unbounded' },
+  )
+  const changed = groups.flat().flatMap(({ from, path }) => (from === null ? [path] : [from, path]))
+  const now = new Set([...untracked, ...changed])
+  const there = open.filter(({ path }) => now.has(path))
+  const diffs = there.map(
+    ({ from, path }) => ({ comparison: { _tag: 'Unstaged' }, path, from, submodule: false }) as const,
+  )
+  const versions = yield* makeVersionsReader(root, diffs)
+  const isSame = versions.every((version, index) => version === null || version === there[index]?.version)
+  if (isSame && (paths === null || now.isSubsetOf(new Set(paths)))) return
+  return yield* new Rejected({ message: 'The files changed meanwhile. Look again.' })
+})
+
 const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>, root: string) => {
   if (message.trim() === '') return Stream.fail(new Rejected({ message: 'Write a message first.' }))
   const run = loudGit(['commit', ...(amend ? ['--amend'] : []), '-F', '-'], { cwd: root, input: message })
@@ -53,7 +71,7 @@ const commit = ({ all, amend, message }: Extract<GitAction, { _tag: 'Commit' }>,
     Effect.ignore,
   )
   return Stream.unwrap(
-    Effect.map(Effect.andThen(ready, stagingAll(root)), (stage) =>
+    Effect.map(ready.pipe(Effect.andThen(checkShown(root, all)), Effect.andThen(stagingAll(root))), (stage) =>
       Stream.concat(quiet(stage), run).pipe(Stream.onExit((exit) => (exit._tag === 'Failure' ? unstage : Effect.void))),
     ),
   )

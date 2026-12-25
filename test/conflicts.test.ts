@@ -21,7 +21,7 @@ import { readChanges } from '../src/backend/git/changes.ts'
 import { readConflict, saveConflict } from '../src/backend/git/conflicts.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
-import type { GitAction, Repository, WayBack } from '../src/shared/rpc/git.ts'
+import type { GitAction, Repository, Shown, WayBack } from '../src/shared/rpc/git.ts'
 
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
@@ -535,16 +535,16 @@ describe('the way back', () => {
   test('from an amend leaves staged what went into it', ({ commit, git, goBack, moved, read, write }) =>
     Effect.gen(function* () {
       const old = commit('Mine', { 'a.txt': 'mine\n' })
-      const amend = (message: string, all: boolean) =>
+      const amend = (message: string, all: Shown | null) =>
         Effect.flatMap(read, ({ commit }) => moved({ _tag: 'Commit', message, amend: commit, all }))
       write('other.txt', 'more\n')
-      const done = yield* amend('Better', true)
+      const done = yield* amend('Better', { paths: null, open: [] })
       assert(done?._tag === 'Moved')
       assert.deepInclude(done.way, { _tag: 'Tip', branch: 'feature', files: false })
       yield* goBack(done.way)
       assert.deepStrictEqual([git('rev-parse', 'HEAD'), git('status', '--porcelain')], [old, 'M  other.txt'])
       // A new commit has History.
-      assert.isUndefined(yield* moved({ _tag: 'Commit', message: 'Next', amend: null, all: false }))
+      assert.isUndefined(yield* moved({ _tag: 'Commit', message: 'Next', amend: null, all: null }))
     }))
 
   test('from an update', ({ commit, git, goBack, moved, refusal, text, theirs }) =>

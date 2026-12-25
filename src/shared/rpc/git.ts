@@ -131,10 +131,20 @@ export const QuickAction = Schema.Union([
   Schema.TaggedStruct('TakeSide', { path: Schema.String, side: ConflictSide }),
 ])
 export type QuickAction = typeof QuickAction.Type
+/** What the user saw of the changes. Nothing is committed when there are others by then. */
+export const Shown = Schema.Struct({
+  /** All that is in the list, with the old names of what was renamed. Null when it doesn't name them all. */
+  paths: Schema.NullOr(Schema.Array(Schema.String)),
+  /** The files whose diffs are open, with their versions as `WatchVersions` tells them. */
+  open: Schema.Array(
+    Schema.Struct({ path: Schema.String, from: Schema.NullOr(Schema.String), version: Schema.String }),
+  ),
+})
+export type Shown = typeof Shown.Type
 /** What talks to a server or runs the repo's hooks, which can take minutes. */
 export const SlowGitAction = Schema.Union([
-  /** `all` stages everything first. `amend` is the commit to replace, if it is still the last one. */
-  Schema.TaggedStruct('Commit', { message: Schema.String, amend: Schema.NullOr(Commit), all: Schema.Boolean }),
+  /** `all` stages everything first, null nothing. `amend` is the commit to replace, if it is still the last one. */
+  Schema.TaggedStruct('Commit', { message: Schema.String, amend: Schema.NullOr(Commit), all: Schema.NullOr(Shown) }),
   /** Puts all changes away, new files too. The name may be empty. */
   Schema.TaggedStruct('Stash', { name: Schema.String }),
   /** Brings the changes of a stash back. `drop` forgets it afterwards, unless there are conflicts. */

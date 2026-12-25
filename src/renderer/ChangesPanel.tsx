@@ -22,6 +22,7 @@ import {
   type Distance,
   endsInFiles,
   type Repository,
+  type Shown,
 } from '../shared/rpc/git.ts'
 import { Boundary, NotShown } from './Boundary.tsx'
 import { BlockedBar, DivergedBar, UndoBar } from './BranchBars.tsx'
@@ -64,7 +65,7 @@ import { isWritten, type ReviewComment, toMessage } from './review.ts'
 import { Squash, SquashButton } from './Squash.tsx'
 import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
 import { useSecondOpinion } from './secondOpinion.ts'
-import { useSeen } from './seenFiles.ts'
+import { useSeen, useVersions } from './seenFiles.ts'
 import type { Step } from './steps.ts'
 import { panelAtom } from './ui.ts'
 import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
@@ -598,6 +599,7 @@ const Progress = ({ place }: { readonly place: Place }) => {
   )
 }
 
+const NO_FILES = { comparison: { _tag: 'Unstaged' }, files: [] } as const
 const CommitBox = ({ place, repository }: { readonly place: Place; readonly repository: Repository }) => {
   const [message, setMessage] = useAtom(messageAtom(place))
   const [amend, setAmend] = useAtom(amendAtom(useAtomValue(placeInAtom(place))))
@@ -611,11 +613,22 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   const all = staged === undefined && files > 0 && amend === null
   const rewords = amend !== null && staged === undefined
   const isSame = rewords && message.trim() === amend.message
+  const opened = useAtomValue(openFilesAtom(place))
+  const versions = useVersions(place, taken ?? NO_FILES)
+  /** So that nothing goes in that came after this was drawn. */
+  const shown = ({ comparison, files, unlisted }: Group): Shown => ({
+    paths: unlisted > 0 ? null : files.flatMap(({ from, path }) => (from === null ? [path] : [from, path])),
+    open: files.flatMap(({ from, path }) => {
+      const key = openKey(comparison, path)
+      const version = opened.has(key) ? versions[key] : undefined
+      return version === undefined ? [] : [{ path, from, version }]
+    }),
+  })
   const { dismiss, drafted, failure, stop, write, writing } = useDraft(commitDraftAtom(place))
   const blocked = busy || writing || conflicts || message.trim() === '' || isSame || (files === 0 && !amend)
   const commit = () => {
     if (blocked) return
-    run({ _tag: 'Commit', message, amend: amend?.commit ?? null, all })
+    run({ _tag: 'Commit', message, amend: amend?.commit ?? null, all: all && taken ? shown(taken) : null })
   }
   const toggle = () => {
     // The old message is there to change, but never in place of a new one.

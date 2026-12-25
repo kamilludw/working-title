@@ -72,9 +72,9 @@ const versionsAtom = Atom.family((key: string) => {
   )
 })
 
-/** The paths in a list whose changes the user has seen as they are now. */
-export const useSeen = (place: Place, { comparison, files }: ChangedGroup) => {
-  const [seen, setSeen] = useAtom(seenAtom(place.threadId ?? place.projectId))
+/** The versions now of the files in a list that the user had open, by their `openKey`. */
+export const useVersions = (place: Place, { comparison, files }: Pick<ChangedGroup, 'comparison' | 'files'>) => {
+  const seen = useAtomValue(seenAtom(place.threadId ?? place.projectId))
   const looked = new Set(Object.keys(seen).map(pathOf))
   const diffs =
     comparison._tag === 'InCommit'
@@ -87,7 +87,13 @@ export const useSeen = (place: Place, { comparison, files }: ChangedGroup) => {
   // With one file more it is asked anew, and the others mustn't flicker.
   const last = useRef<Readonly<Record<string, string>>>({})
   if (AsyncResult.isSuccess(result)) last.current = result.value
-  const versions = last.current
+  return last.current
+}
+
+/** The paths in a list whose changes the user has seen as they are now. */
+export const useSeen = (place: Place, group: ChangedGroup) => {
+  const [seen, setSeen] = useAtom(seenAtom(place.threadId ?? place.projectId))
+  const versions = useVersions(place, group)
   useEffect(() => setSeen((now) => withVersions(now, versions)), [versions, seen])
   return stillSeen(seen, versions)
 }

@@ -656,7 +656,7 @@ describe('worktrees', () => {
             )
           write(folder, { 'a.txt': 'two\n' })
           yield* run({ _tag: 'Stage', paths: ['a.txt'] })
-          yield* run({ _tag: 'Commit', message: 'Two', amend: null, all: false })
+          yield* run({ _tag: 'Commit', message: 'Two', amend: null, all: null })
           write(folder, { 'a.txt': 'three\n' })
           yield* run({ _tag: 'Stash', name: '' })
           yield* run({ _tag: 'Update', base: 'main', how: 'merge' })

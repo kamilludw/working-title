@@ -180,7 +180,11 @@ export const comparing = (comparison: Comparison) => {
   }
 }
 
-const readGroup = Effect.fnUntraced(function* (root: string, comparison: Comparison, env: Record<string, string> = {}) {
+export const readGroup = Effect.fnUntraced(function* (
+  root: string,
+  comparison: Comparison,
+  env: Record<string, string> = {},
+) {
   const options = ['--raw', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']
   return parseDiff(yield* git(['diff', ...options, ...comparing(comparison), '--'], { cwd: root, env }))
 })

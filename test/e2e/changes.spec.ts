@@ -187,6 +187,29 @@ test('stage, unstage, discard and commit', async ({ hearthside }) => {
   await expect(panel.getByRole('region', { name: 'Undo' })).toContainText('Amended')
 })
 
+test('commit all takes no more than what the list showed', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('a.txt', 'one\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'a.txt').click()
+  await expect(panel.getByLabel('Diff of a.txt')).toContainText('one')
+  const message = panel.getByLabel('Commit message')
+  await message.fill('One')
+  await expect(panel.getByRole('button', { name: 'Commit all 1' })).toBeEnabled()
+  // Before the list can know.
+  hearthside.write('secret.env', 'KEY=1\n')
+  await message.press('Meta+Enter')
+  await expect(panel.getByRole('region', { name: 'Git' })).toContainText('The files changed meanwhile. Look again.')
+  await expect(message).toHaveValue('One')
+  await expect(panel.getByRole('button', { name: 'Commit all 2' })).toBeEnabled()
+  expect(hearthside.git('diff', '--cached', '--name-only')).toBe('')
+  await message.press('Meta+Enter')
+  await expect(message).toHaveValue('')
+  expect(hearthside.git('log', '-1', '--format=%s')).toBe('One')
+  expect(hearthside.git('status', '--porcelain')).toBe('')
+})
+
 test('amend only the message while there are other changes', async ({ hearthside }) => {
   const { page } = hearthside
   prepare(hearthside)
