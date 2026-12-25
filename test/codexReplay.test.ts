@@ -41,26 +41,38 @@ const replay = (file: string, alter: (log: string) => string = (log) => log) =>
       .split('\n')
     const incoming = yield* Queue.make<string, ProviderError>()
     let next = 0
+    /** Requests that are newer than the recordings, which have the numbers of those after them. */
+    let newer = 0
     const play = Effect.suspend(() => {
       const start = next
       while (log[next]?.startsWith('< ')) next++
       return Queue.offerAll(
         incoming,
-        log.slice(start, next).map((line) => line.slice(2)),
+        log.slice(start, next).map((line) => {
+          const message = JSON.parse(line.slice(2))
+          const isAnswer = message.id !== undefined && message.method === undefined
+          return JSON.stringify(isAnswer ? { ...message, id: message.id + newer } : message)
+        }),
       )
     })
     // The set-up parameters hold paths and instructions from the recording, so only the rest is compared in full.
-    const essence = (line: string) => {
+    const essence = (line: string, ahead = 0) => {
       const message = JSON.parse(line)
       const { id, method } = message
       // Newer than the recordings.
       if (method === 'turn/start') delete message.params.collaborationMode
-      return method === undefined || method.startsWith('turn/') ? message : { id, method }
+      if (method !== undefined && id !== undefined) message.id -= ahead
+      return method === undefined || method.startsWith('turn/') ? message : { id: message.id, method }
     }
     return {
       send: (line) =>
         Effect.suspend(() => {
-          assert.deepStrictEqual(essence(line), essence((log[next++] ?? '> {}').slice(2)))
+          const { id, method } = JSON.parse(line)
+          if (method === 'thread/goal/get') {
+            newer++
+            return Effect.asVoid(Queue.offer(incoming, JSON.stringify({ id, error: { message: 'unknown method' } })))
+          }
+          assert.deepStrictEqual(essence(line, newer), essence((log[next++] ?? '> {}').slice(2)))
           return Effect.asVoid(play)
         }),
       lines: Stream.fromQueue(incoming),
@@ -1464,6 +1476,56 @@ describe('Codex edge cases', () => {
       yield* settle
       assert.deepStrictEqual(events.at(-1), { _tag: 'Steered', id: QueuedId.make('two') })
       yield* Effect.flip(steer('late'))
+    }),
+  )
+
+  it.effect('ends its goal with a Stop, and one that a crash cut off before it can go on by itself', () =>
+    Effect.gen(function* () {
+      const goal = (status: string) => ({
+        method: 'thread/goal/updated',
+        params: { threadId: 't', turnId: '1', goal: { objective: 'Tidy up', status } },
+      })
+      const interrupted = {
+        method: 'turn/completed',
+        params: { threadId: 't', turn: { id: '1', status: 'interrupted' } },
+      }
+      const stopped = Effect.fnUntraced(function* (status: string, answer: unknown = { cleared: true }) {
+        const { push, requests, server } = yield* scripted({ ...signedIn, 'thread/goal/clear': answer })
+        const session = yield* openSession(server, PARAMS, null, [])
+        const { events } = yield* listen(session)
+        yield* session.sendTurn('hi', UNSET, [])
+        yield* push(started)
+        yield* push(goal(status))
+        yield* settle
+        yield* session.interrupt
+        yield* push(interrupted)
+        yield* settle
+        return { asked: requests('thread/goal/clear').length, events: summary(events) }
+      })
+      assert.deepStrictEqual(yield* stopped('active'), { asked: 1, events: ['TurnStarted', 'TurnEnded ok', 'Notice'] })
+      assert.deepStrictEqual(yield* stopped('complete'), { asked: 0, events: ['TurnStarted', 'TurnEnded ok'] })
+      assert.deepStrictEqual(yield* stopped('active', new Error('no')), {
+        asked: 1,
+        events: ['TurnStarted', 'TurnEnded ok'],
+      })
+
+      for (const [status, answers, notices] of [
+        ['active', ['thread/goal/get', 'thread/goal/clear', 'thread/resume'], ['Notice']],
+        ['paused', ['thread/goal/get', 'thread/resume'], []],
+      ] as const) {
+        const { sent, server } = yield* scripted({
+          ...signedIn,
+          'thread/resume': signedIn['thread/start'],
+          'thread/goal/get': { goal: { objective: 'Tidy up', status } },
+        })
+        const { events } = yield* listen(yield* openSession(server, PARAMS, 't', []))
+        yield* settle
+        assert.deepStrictEqual(
+          sent.flatMap(({ method }) => (method?.startsWith('thread/') ? [method] : [])),
+          [...answers],
+        )
+        assert.deepStrictEqual(summary(events), [...notices])
+      }
     }),
   )
 

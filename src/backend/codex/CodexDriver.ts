@@ -40,6 +40,8 @@ import { makeSubagents } from './subagents.ts'
 import {
   type Ask,
   type FileChanges,
+  GOAL_CHANGED,
+  isActiveGoal,
   MCP_STATUS,
   REROUTED,
   SIGNED_OUT,
@@ -96,6 +98,9 @@ const pictureAt = (path: string) =>
 
 const isShortening = (text: string) => /^\/compact(\s|$)/.test(text)
 
+const GOAL_ENDED =
+  'Codex’s goal was stopped too, so it won’t go on by itself. To change that, write “Set the goal again and go on.”'
+
 const CLASH = /mcp_servers\.([\w-]+)/
 
 /** Opens one conversation on a running app-server. */
@@ -111,6 +116,22 @@ export const openSession = Effect.fnUntraced(function* (
   const hasPlan = 'model_provider' in params.config ? false : yield* requireSignIn(server)
   // Without a plan, OpenAI or another service may refuse the whole turn for it.
   const config = hasPlan && !params.ephemeral ? yield* withThoughts(server, params) : params.config
+
+  const endGoal = (threadId: string) =>
+    server
+      .request('thread/goal/clear', { threadId }, Schema.Unknown)
+      .pipe(Effect.timeout('5 seconds'), Effect.as(GOAL_ENDED))
+  // Codex would go on with it as soon as the conversation is back, beside the message that brings it back.
+  const cutOff =
+    resume === null
+      ? []
+      : yield* server.request('thread/goal/get', { threadId: resume }, Schema.Unknown).pipe(
+          Effect.flatMap((it) =>
+            isActiveGoal(it) ? Effect.map(endGoal(resume), (text) => [text]) : Effect.succeed([]),
+          ),
+          // An older Codex has no goals.
+          Effect.orElseSucceed(() => []),
+        )
 
   const startThread = (config: ThreadParams['config']) =>
     resume === null
@@ -148,6 +169,7 @@ export const openSession = Effect.fnUntraced(function* (
   const running = makeRunning(server, thread.id)
   let turnId: string | null = null
   let stopWanted = false
+  let hasGoal = false
   let introduced = false
   /** Whether Codex has nothing of the conversation yet. */
   let isBlank = resume === null
@@ -217,6 +239,8 @@ export const openSession = Effect.fnUntraced(function* (
     else if (message.subagent) return open ? subagents.did(message.params, event) : null
     if (message.method === 'item/completed' && isSteered(message.params))
       return { _tag: 'Steered', id: message.params.item.clientId as QueuedId } satisfies ProviderEvent
+    if (message.method === GOAL_CHANGED) hasGoal = isActiveGoal(message.params)
+    if (message.method === 'thread/goal/cleared') hasGoal = false
     const named = subagents.named(message.params)
     if (named) return named
 
@@ -236,7 +260,13 @@ export const openSession = Effect.fnUntraced(function* (
     }
     if (event?._tag === 'TurnEnded') {
       // Before anything says that the turn is over. It may have ended by itself just as the user stopped it.
-      const goesOn = yield* running.endTurn(stopWanted || isInterrupted(message.params))
+      const isStopped = stopWanted || isInterrupted(message.params)
+      const goesOn = yield* running.endTurn(isStopped)
+      if (isStopped && hasGoal)
+        yield* endGoal(thread.id).pipe(
+          Effect.flatMap(tell),
+          Effect.catch(({ message }) => Effect.logWarning(`Codex did not end its goal: ${message}`)),
+        )
       turnId = null
       open = false
       changes.clear()
@@ -331,7 +361,9 @@ export const openSession = Effect.fnUntraced(function* (
 
   return {
     providerThreadId: thread.id,
-    events: Stream.fromIterable([...notices, ...clashes].map((text): ProviderEvent => ({ _tag: 'Notice', text }))).pipe(
+    events: Stream.fromIterable(
+      [...notices, ...cutOff, ...clashes].map((text): ProviderEvent => ({ _tag: 'Notice', text })),
+    ).pipe(
       Stream.concat(
         incoming.pipe(
           Stream.mapEffect((message) =>

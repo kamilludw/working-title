@@ -95,6 +95,11 @@ const PlanUpdated = Struct({
 const Rerouted = Struct({ fromModel: Str, toModel: Str })
 const McpStatus = Struct({ name: Str, status: Str, error: nullable(Str) })
 
+export const GOAL_CHANGED = 'thread/goal/updated'
+/** What Codex starts turn after turn for, by itself, for as long as it is active. */
+const Goal = Struct({ goal: Struct({ status: Str }) })
+export const isActiveGoal = Schema.is(Struct({ goal: Struct({ status: Literal('active') }) }))
+
 export const itemId = (turnId: string, id: string) => ItemId.make(`${turnId}/${id}`)
 
 const statusOf = (status: string): ItemStatus => {
@@ -371,6 +376,8 @@ export const translateNotification = (
         },
         () => null,
       )
+    case GOAL_CHANGED:
+      return when(Goal, () => null)
     case REROUTED:
       return when(Rerouted, ({ fromModel, toModel }) => ({
         _tag: 'Notice',
