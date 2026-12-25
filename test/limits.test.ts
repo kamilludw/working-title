@@ -93,6 +93,19 @@ describe('what Claude says about a failed turn', () => {
     const offline = { api_error_status: null, api_error: 'connection_failed' }
     assert.deepEqual(obstacle(...failed('unknown', 'Connection refused', offline)), { _tag: 'Busy' })
   })
+  it('takes a refusal without a limit or a time for a busy service, unless the text names a limit', () => {
+    const bare = limits({ status: 'rejected', isUsingOverage: false })
+    const text = 'Server is temporarily limiting requests (not your usage limit)'
+    assert.deepEqual(obstacle(bare, ...failed('rate_limit', text)), { _tag: 'Busy' })
+    const unknown = { _tag: 'Limit', limit: null, resetsAt: null } as const
+    assert.deepEqual(obstacle(bare, ...failed('rate_limit', "You've hit your weekly limit")), unknown)
+    const named = limits({ status: 'rejected', rateLimitType: 'five_hour' })
+    const fiveHours = { _tag: 'Limit', limit: { period: '5 hours', model: null }, resetsAt: null } as const
+    assert.deepEqual(obstacle(named, ...failed('rate_limit')), fiveHours)
+    // Of an earlier turn.
+    const old = limits({ status: 'rejected', rateLimitType: 'five_hour', resetsAt })
+    assert.deepEqual(obstacle(old, ...failed('rate_limit', text)), { _tag: 'Busy' })
+  })
   it('does not blame a used up plan while extra usage pays', () => {
     const paid = limits({ status: 'rejected', rateLimitType: 'five_hour', resetsAt, isUsingOverage: true })
     assert.deepEqual(obstacle(paid, ...failed('rate_limit', 'Too many requests')), { _tag: 'Busy' })

@@ -187,9 +187,12 @@ const obstacleOf = (
   rejected: SDKRateLimitInfo | null,
 ): Obstacle | null => {
   if (error === 'rate_limit' || status === 429) {
+    // The service can also have too many requests by itself.
+    if (/not your usage limit/i.test(reason)) return { _tag: 'Busy' }
     const limit = rejected && limitOf(rejected)
-    if (limit?._tag === 'Limit' && (limit.resetsAt ?? Number.POSITIVE_INFINITY) > Date.now()) return limit
-    // The service can also have too many requests by itself. Then Claude says that it is "not your usage limit".
+    // Then it may name neither a limit nor a time, which says nothing about the plan.
+    if (limit?._tag === 'Limit' && (limit.resetsAt ?? (limit.limit ? Number.POSITIVE_INFINITY : 0)) > Date.now())
+      return limit
     const isPlan = /(hit|reached) your .*limit|usage limit reached/i.test(reason)
     return isPlan ? { _tag: 'Limit', limit: null, resetsAt: null } : { _tag: 'Busy' }
   }
