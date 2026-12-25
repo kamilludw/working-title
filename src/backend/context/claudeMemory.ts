@@ -71,25 +71,30 @@ const filesIn = async (dir: string) =>
     .map(({ name, parentPath }) => relative(dir, join(parentPath, name)))
     .filter((path) => !/(^|\/)\./.test(path))
 
-const readDated = async (path: string) => {
+/** Null when there is none, and for a blank one unless that counts too. */
+const readDated = async (path: string, blankCounts = false) => {
   const info = await stat(path).catch(missing)
   if (!info?.isFile()) return null
   const text = await readFile(path).catch(missing)
-  return text === null || text.toString().trim() === '' ? null : { text, at: info.mtime }
+  if (text === null || (!blankCounts && text.toString().trim() === '')) return null
+  return { text, at: info.mtime, mode: info.mode }
 }
+
 /** Copies a file unless the one that is there is newer. An older one is kept under a name that isn't a note's. */
 const bringNewer = async (from: string, to: string) => {
-  const link = (await lstat(to).catch(missing)) === null ? await readlink(from).catch(() => null) : null
+  const isNew = (await lstat(to).catch(missing)) === null
+  const link = isNew ? await readlink(from).catch(() => null) : null
   if (link !== null) {
     await mkdir(dirname(to), { recursive: true })
     return await symlink(link, to)
   }
   // Has no room for a file, which stays in the old folder.
   if ((await stat(to).catch(missing))?.isDirectory()) return
-  const [theirs, ours] = await Promise.all([readDated(from), readDated(to)])
+  // An empty file that isn't a note may say something by being there.
+  const [theirs, ours] = await Promise.all([readDated(from, isNew && !from.endsWith('.md')), readDated(to)])
   if (theirs === null || ours?.text.equals(theirs.text) || (ours && ours.at >= theirs.at)) return
   if (ours) await copyFile(to, `${to}.${ours.at.getTime()}.old`)
-  await replaceFile(to, theirs.text)
+  await replaceFile(to, theirs.text, theirs.mode)
   // Or else a copy would seem newer than a note that was changed since.
   await utimes(to, theirs.at, theirs.at)
 }

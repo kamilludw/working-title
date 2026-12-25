@@ -10,6 +10,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -290,6 +291,15 @@ describe('shared docs', () => {
       old(`${shop}/topics/ports.md`, 'ports')
       write(`${shop}/prices.bin`, '')
       writeFileSync(join(dir, `${shop}/prices.bin`), Buffer.from([0xff, 0, 0xfe]))
+      // An agent may run the one, and look whether the other is there.
+      old(`${shop}/check.sh`, 'true')
+      chmodSync(join(dir, `${shop}/check.sh`), 0o755)
+      write(`${shop}/secret.json`, '{}')
+      chmodSync(join(dir, `${shop}/secret.json`), 0o600)
+      write(`${shop}/DONE`, '')
+      write(`${shop}/empty.md`, '')
+      write(`${shop}/count`, '')
+      old(`${store}/count`, '1')
       write(`${shop}/clash/a.md`, 'a')
       write(`${shop}/clash2`, 'a')
       write(`${shop}/clash3/a.md`, 'a')
@@ -314,9 +324,13 @@ describe('shared docs', () => {
       const files = () => (readdirSync(join(dir, store ?? ''), { recursive: true }) as Array<string>).sort()
       const all = files()
       assert.deepStrictEqual(all, [
-        ...['MEMORY.md', 'clash', 'clash2', 'clash2/b.md', 'clash3', 'dot', 'dot/style.md', 'gone.md', 'linked.md'],
-        ...['prices.bin', 'round.md', 'style.md', 'topics', 'topics/deploy.md', 'topics/ports.md'],
+        ...['DONE', 'MEMORY.md', 'check.sh', 'clash', 'clash2', 'clash2/b.md', 'clash3', 'count', 'dot'],
+        ...['dot/style.md', 'gone.md', 'linked.md', 'prices.bin', 'round.md', 'secret.json', 'style.md', 'topics'],
+        ...['topics/deploy.md', 'topics/ports.md'],
       ])
+      const modeOf = (name: string) => statSync(join(dir, `${store}/${name}`)).mode & 0o777
+      assert.deepStrictEqual(['check.sh', 'secret.json'].map(modeOf), [0o755, 0o600])
+      assert.strictEqual(read(`${store}/count`), '1')
       assert.strictEqual(read(`${store}/topics/deploy.md`), 'new')
       assert.strictEqual(
         read(`${store}/MEMORY.md`),

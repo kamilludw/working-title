@@ -28,12 +28,12 @@ const targetOf = async (path: string) => {
     throw new Rejected({ message: `${basename(path)} is a link to ${link}, which isn’t there. Nothing was saved.` })
   return target
 }
-/** Whole or not at all: an agent may read it at any moment. A link stays a link. */
-export const replaceFile = async (path: string, text: string | Uint8Array) => {
+/** Whole or not at all: an agent may read it at any moment. A link stays a link. A new file gets `newMode`. */
+export const replaceFile = async (path: string, text: string | Uint8Array, newMode?: number) => {
   await mkdir(dirname(path), { recursive: true })
   const target = (await targetOf(path)) ?? path
   const next = join(dirname(target), `.${basename(target)}.${randomUUID()}`)
-  const mode = (await stat(target).catch(missing))?.mode
+  const mode = (await stat(target).catch(missing))?.mode ?? newMode
   await writeFile(next, text, mode === undefined ? {} : { mode })
   await rename(next, target)
 }
