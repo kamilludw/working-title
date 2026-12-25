@@ -79,7 +79,7 @@ test('follow up in a chat later', async ({ hearthside }) => {
   await expect(form).toBeHidden()
   await hearthside.send('wait')
   await hearthside.page.clock.setFixedTime(new Date(2099, 0, 2))
-  await expect(line).toContainText('when this turn ends', { timeout: 10_000 })
+  await expect(line).toContainText('when this turn ends')
   await line.getByRole('button', { name: 'Delete follow-up' }).click()
   await expect(line).toBeHidden()
 

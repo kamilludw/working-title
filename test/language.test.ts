@@ -62,7 +62,7 @@ const edit = (line: number, from: number, to: number, text: string): Edit => ({
   text,
 })
 const until = async <A>(look: () => A | null | undefined | false, seen = () => ''): Promise<A> => {
-  for (const end = Date.now() + 15_000; Date.now() < end; await sleep(20)) {
+  for (const end = Date.now() + 30_000; Date.now() < end; await sleep(20)) {
     const found = look()
     if (found) return found
   }

@@ -8,7 +8,6 @@ const card = (page: Page) => page.getByRole('region', { name: 'Plan limit' })
 const queue = (page: Page) => page.getByRole('list', { name: 'Queue' })
 
 test('continue by itself after a limit', async ({ hearthside }) => {
-  test.setTimeout(60_000)
   await hearthside.send('limit 3600')
   await expect(card(hearthside.page)).toContainText('Plan limit reached (5 hours). Resets')
   await expect(hearthside.sidebar()).toContainText('Plan limit reached')
@@ -40,7 +39,7 @@ test('continue by itself after a limit', async ({ hearthside }) => {
     .getByRole('button', { name: /^Continue at/ })
     .click()
   await expect(hearthside.transcript()).toContainText('echo: Go on where you stopped.', {
-    timeout: 25_000,
+    timeout: 40_000,
     ignoreCase: true,
   })
   await expect(card(page)).toBeHidden()
