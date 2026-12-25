@@ -431,7 +431,8 @@ export const FileView = (props: {
               </button>
             )}
             <button type="button" className="hover:underline" onClick={() => buffers.takeTheirs(path)}>
-              {missing ? 'Close' : 'Reload'}
+              {/* Only Reload can be undone. */}
+              {missing ? 'Close' : why === null ? 'Reload' : 'Discard mine'}
             </button>
             {/* What is there instead can't be written over. */}
             {why === null && (

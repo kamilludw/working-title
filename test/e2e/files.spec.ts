@@ -139,11 +139,11 @@ test('a file that is no text any more says so next to unsaved text', async ({ he
   writeFileSync(join(hearthside.project, 'notes.txt'), Buffer.from('caf\u00e9\n', 'latin1'))
   const asks = panel(hearthside).getByRole('alert')
   await expect(asks).toContainText('Changed on disk: Not UTF-8, so only to read.')
-  await expect(asks.getByRole('button')).toHaveText(['Reload'])
+  await expect(asks.getByRole('button')).toHaveText(['Discard mine'])
   // Taken back, it still isn't what the disk has.
   for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace')
   await expect(asks).toBeVisible()
-  await asks.getByRole('button', { name: 'Reload' }).click()
+  await asks.getByRole('button', { name: 'Discard mine' }).click()
   await expect(editor(hearthside)).toHaveText('caf\u00e9')
   await expect(asks).toBeHidden()
 })
