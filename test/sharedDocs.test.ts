@@ -101,6 +101,9 @@ describe('shared docs', () => {
       skill('quoted', '---\ndescription: ""\n---\n')
       skill('late', `\n${good}`)
       skill('unclosed', '---\ndescription: Does it\n')
+      skill('named-64', good.replace('x', 'é'.repeat(64)))
+      skill('named-65', good.replace('x', 'x'.repeat(65)))
+      skill('f'.repeat(65), good.replace('name: x\n', ''))
       write('elsewhere/SKILL.md', good)
       symlinkSync(join(dir, 'elsewhere'), join(dir, '.agents/skills/linked-folder'))
       mkdirSync(join(dir, '.agents/skills/linked-file'))
@@ -111,8 +114,10 @@ describe('shared docs', () => {
         [
           'bare NoDescription',
           'empty NoDescription',
+          `${'f'.repeat(65)} NameTooLong`,
           'late NoDescription',
           'linked-file IsLink',
+          'named-65 NameTooLong',
           'quoted NoDescription',
           'unclosed NoDescription',
         ],

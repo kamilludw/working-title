@@ -220,6 +220,7 @@ const McpServers = () => {
 const LACKS = {
   NoDescription: 'Codex can’t use it: no description',
   IsLink: 'Codex can’t use it: SKILL.md is a link',
+  NameTooLong: 'Codex can’t use it: its name is over 64 characters',
 } satisfies Record<NonNullable<SharedSkill['codexLacksIt']>, string>
 
 const Skills = () => {
