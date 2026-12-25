@@ -1,4 +1,5 @@
-import { realpath, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { access, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { Effect, Fiber, FiberSet, Queue, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
@@ -15,7 +16,7 @@ import type {
   Range,
 } from '../../shared/rpc/language.ts'
 import type { Exec } from '../Exec.ts'
-import { readContent, saveText } from '../files/files.ts'
+import { readContent, rejected, saveText } from '../files/files.ts'
 import { toChange, toWrite } from '../files/paths.ts'
 import { Watcher } from '../files/Watcher.ts'
 import { type Env, LoginEnv } from '../LoginEnv.ts'
@@ -100,7 +101,9 @@ const textAt = async (root: string, file: string) => {
 /** Writes all files, or none when one can't be changed as it should. With `skips`, all but those. */
 export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, askedAt: number, skips = false) => {
   const plan = async ({ edits, path }: FileEdits) => {
-    const { mtimeMs } = await stat(await toWrite(root, path))
+    const file = await toWrite(root, path)
+    const { mtimeMs } = await stat(file)
+    await access(file, constants.W_OK)
     const content = await textAt(root, path)
     const changes = content && toChanges(content.text, edits)
     if (!content || !changes || mtimeMs > askedAt - NEWS_DELAY)
@@ -113,14 +116,32 @@ export const applyEdits = async (root: string, files: ReadonlyArray<FileEdits>, 
     const olds = changes.map(({ from, to }) => content.text.slice(from, to))
     return { path, version: result.version, changes, olds, lines: changedLines(path, text, changes) }
   }
-  const skip = (error: unknown) => {
-    if (!skips) throw error
+  const skip = (path: string) => (error: unknown) => {
+    if (!skips) throw rejected(path)(error)
     return []
   }
-  const planned = await Promise.all(files.map((file) => plan(file).then((one) => [one], skip)))
-  const applied: Array<Applied> = []
-  for (const one of planned.flat()) applied.push(...(await write(one).then((done) => [done], skip)))
-  return applied
+  const planned = await Promise.all(files.map((file) => plan(file).then((one) => [one], skip(file.path))))
+  const written: Array<{ readonly applied: Applied; readonly old: string }> = []
+  /** Gives the names of those that somebody else changed since, or that can't be written any more. */
+  const putBack = async () => {
+    const stuck: Array<string> = []
+    for (const { applied, old } of written) {
+      const result = await saveText(root, applied.path, old, applied.version).catch(() => null)
+      if (result?._tag !== 'Saved') stuck.push(applied.path)
+    }
+    return stuck
+  }
+  for (const one of planned.flat())
+    try {
+      written.push({ applied: await write(one), old: one.content.text })
+    } catch (error) {
+      if (skips) continue
+      const { message } = rejected(one.path)(error)
+      const stuck = await putBack()
+      const left = stuck.length > 0 ? ` Changed already, and not put back: ${stuck.join(', ')}.` : ''
+      throw new Rejected({ message: message + left })
+    }
+  return written.map(({ applied }) => applied)
 }
 
 /** Handles `LanguageRpc`. Servers start with the first file they are for, and end with the scope at the latest. */

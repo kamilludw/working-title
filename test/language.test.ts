@@ -369,6 +369,33 @@ describe('changing files', () => {
     assert.strictEqual(read('a.ts'), 'one\r\none\r\n')
     assert.strictEqual(read('b.ts'), 'three\n')
   })
+
+  it('stay out of all files when one can’t be written', async () => {
+    const files = ['a.ts', 'b.ts', 'c.ts'].map((path) => ({ path, edits: [edit(0, 0, 3, 'two')] }))
+    const olds = ['\uFEFFone\r\none\r\n', 'one\n', 'one']
+    for (const [at, { path }] of files.entries()) write(path, olds[at] ?? '')
+    const whyNot = (all: typeof files) =>
+      applyEdits(root, all, Date.now() + 10_000).then(
+        () => assert.fail(),
+        (error: Error) => error.message,
+      )
+    chmodSync(join(root, 'b.ts'), 0o444)
+    assert.strictEqual(await whyNot(files), 'b.ts is not yours to change.')
+    assert.deepStrictEqual(
+      files.map(({ path }) => read(path)),
+      olds,
+    )
+
+    chmodSync(join(root, 'b.ts'), 0o644)
+    // By its other name it has changed by the time that its turn comes.
+    symlinkSync('a.ts', join(root, 'link.ts'))
+    const twice = [...files, ...files.slice(0, 1).map(({ edits }) => ({ path: 'link.ts', edits }))]
+    assert.strictEqual(await whyNot(twice), 'link.ts has just changed, so it was left as it is.')
+    assert.deepStrictEqual(
+      files.map(({ path }) => read(path)),
+      olds,
+    )
+  })
 })
 
 describe('language servers', () => {
