@@ -722,13 +722,58 @@ describe('checks after a turn', () => {
         yield* first.quit
         yield* TestClock.adjust('13 hours')
         const next = yield* launch
-        const told = 'The app was quit during the check, more than 12 hours ago, so it didn’t run again.'
+        const told =
+          'The last changes are unchecked. That was more than 12 hours ago, so the check didn’t run by itself.'
         assert.deepStrictEqual(yield* next.lastly(id, told), ['user', 'check interrupted', told])
         yield* next.quit
         const last = yield* launch
         yield* Effect.promise(() => setTimeout(500))
         assert.lengthOf(yield* last.story(id), 3)
         yield* last.quit
+      }),
+    120_000,
+  )
+
+  it.effect(
+    'are no longer due without a command or a folder to run them in',
+    () =>
+      Effect.gen(function* () {
+        const { folder, git, launch } = yield* setup
+        yield* TestClock.setTime(Date.now())
+        const first = yield* launch
+        const { care, idle, lastly, projectId, threads } = first
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
+        const checked = Effect.fnUntraced(function* (name: string) {
+          const path = join(folder, '..', name)
+          git('worktree', 'add', '-qb', name, path)
+          const { id } = yield* threads.createThread(projectId, { worktree: { path, base: 'basket' } })
+          yield* threads.sendTurn(id, 'write a.txt')
+          yield* lastly(id, 'check running')
+          return { id, path, remove: Effect.sync(() => void git('worktree', 'remove', '--force', path)) }
+        })
+        const removed = yield* checked('removed')
+        yield* threads.vacate(removed.path, removed.remove)
+        const moved = yield* checked('moved')
+        yield* threads.vacate(moved.path, moved.remove)
+        yield* threads.moveThread(moved.id, null)
+        const lost = yield* checked('lost')
+        const wentOn = yield* checked('went-on')
+        const owed = yield* checked('owed')
+        yield* care.SetCheckCommand({ projectId, command: '' })
+        yield* threads.sendTurn(wentOn.id, 'hello')
+        yield* idle(wentOn.id)
+        yield* Effect.promise(() => setTimeout(500))
+        yield* care.SetCheckCommand({ projectId, command: 'sleep 60' })
+        yield* first.quit
+        yield* lost.remove
+        yield* TestClock.adjust('13 hours')
+
+        const next = yield* launch
+        yield* next.lastly(owed.id, 'unchecked')
+        for (const { id } of [removed, moved, lost])
+          assert.deepStrictEqual(yield* next.story(id), ['user', 'check interrupted'])
+        assert.deepStrictEqual(yield* next.story(wentOn.id), ['user', 'check interrupted', 'user'])
+        yield* next.quit
       }),
     120_000,
   )

@@ -16,7 +16,7 @@ import { afterFailure, wasFixing } from './fixing.ts'
 const MINUTES = 15
 /** Of what it prints. The transcript keeps less. */
 const MAX_OUTPUT = 200_000
-const LONG_AGO = 'The app was quit during the check, more than 12 hours ago, so it didn’t run again.'
+const LONG_AGO = 'The last changes are unchecked. That was more than 12 hours ago, so the check didn’t run by itself.'
 const STRANGE = 'From a fork: the check doesn’t run by itself.'
 // biome-ignore lint/suspicious/noControlCharactersInRegex: that is what colours are made of.
 const plain = (text: string) => text.replace(/\u001B\[[\d;?]*[A-Za-z]/g, '')
@@ -168,7 +168,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     const { threadId } = finished
     const { projectId } = yield* threads.findThread(threadId)
     const command = store.commandOf(projectId)
-    if (command === null || (yield* isChecked(finished))) return
+    if (command === null) return yield* owe(threadId, null)
+    if (yield* isChecked(finished)) return
     const cwd = yield* threads.folderOf({ projectId, threadId })
     const outcome = yield* Effect.gen(function* () {
       const since = store.of(threadId).owedSince ?? finished.since
@@ -213,18 +214,21 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       finished.threadId,
       afterTurn(finished).pipe(
         Effect.catchCause((cause) =>
-          // Its folder goes.
-          Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.logWarning('no check', cause),
+          // Its folder goes, and with it what there was to check. A quit doesn't get here.
+          Cause.hasInterruptsOnly(cause) ? owe(finished.threadId, null) : Effect.logWarning('no check', cause),
         ),
         threads.underway,
       ),
     )
   yield* threads.finished.pipe(Stream.runForEach(start), Effect.forkScoped({ startImmediately: true }))
 
-  /** What a quit cut off. Not in the middle of a turn that has yet to go on: then it runs after that. */
+  /** What was still due when the app quit. Not in the middle of a turn that has yet to go on: then it runs after that. */
   const goOn = Effect.fnUntraced(function* ({ since, threadId }: Finished) {
-    const { archived, state } = yield* threads.findThread(threadId)
+    const { archived, projectId, state } = yield* threads.findThread(threadId)
     if (archived || state._tag !== 'Idle' || (yield* threads.isHalted(threadId))) return
+    if (store.commandOf(projectId) === null) return yield* owe(threadId, null)
+    // It may come back, say with a disk.
+    if (Option.isNone(yield* Effect.option(threads.folderOf({ projectId, threadId })))) return
     const begun = (yield* itemsOf(threadId)).findLast(({ content }) => /^(UserMessage|Check)$/.test(content._tag))
     if ((yield* Clock.currentTimeMillis) - (begun?.at ?? 0) <= LATE) return yield* start({ threadId, since })
     yield* owe(threadId, null)
