@@ -18,7 +18,7 @@ import { askedOnlyInClaude, askedOnlyInCodex, findClaudeSkills, linkSkills } fro
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
-import { ApprovalId, Item, type Permission } from '../src/shared/domain.ts'
+import { ApprovalId, Item, type Permission, QueuedId } from '../src/shared/domain.ts'
 
 const message = (value: object) =>
   ({ parent_tool_use_id: null, session_id: 's', uuid: 'u', ...value }) as unknown as SDKMessage
@@ -68,6 +68,65 @@ describe('Claude turns', () => {
       terminal_reason: 'aborted_tools',
     })
     expect(feed(running, failed, idle, running, stopped, idle).at(-1)).toEqual({ _tag: 'TurnEnded', failure: null })
+  })
+  // As Claude 2.1.358 says it.
+  const refused = message({
+    type: 'system',
+    subtype: 'informational',
+    level: 'warning',
+    content: 'UserPromptSubmit operation blocked by hook:\nNot allowed here\n\nOriginal prompt: blockme please',
+    prompt_submit_outcome: { kind: 'blocked_by_hook', prompt_kept: false, reason: 'Not allowed here' },
+  })
+  it('fail when a hook refuses the message or stops Claude, which Claude doesn’t call an error', () => {
+    const failure = (...messages: ReadonlyArray<SDKMessage>) => feed(running, ...messages, idle).at(-1)
+    expect(failure(refused)).toEqual({
+      _tag: 'TurnEnded',
+      failure: { reason: 'A hook refused this message, so Claude hasn’t seen it: Not allowed here' },
+    })
+    const stopped = message({
+      type: 'system',
+      subtype: 'informational',
+      level: 'warning',
+      content: 'Operation stopped by hook: House says stop',
+      prompt_submit_outcome: { kind: 'stopped_by_hook', prompt_kept: true, reason: 'House says stop' },
+    })
+    expect(failure(stopped)).toEqual({
+      _tag: 'TurnEnded',
+      failure: { reason: 'A hook stopped Claude: House says stop' },
+    })
+    expect(failure(result({ terminal_reason: 'hook_stopped' }))).toEqual({
+      _tag: 'TurnEnded',
+      failure: { reason: 'A hook stopped Claude.' },
+    })
+  })
+  it('go on when a hook refuses a message in the middle, which the chat says', () => {
+    const conversation = makeConversation('s', [], '/home/plans')
+    const id = QueuedId.make('q')
+    const about = (state: string) => message({ type: 'command_lifecycle', command_uuid: id, state })
+    conversation.receive(running)
+    conversation.steer(id)
+    const events = [about('queued'), about('started'), refused, about('completed'), result(), idle]
+    expect(events.flatMap((it) => conversation.receive(it))).toEqual([
+      { _tag: 'Steered', id },
+      { _tag: 'Notice', text: 'A hook refused this message, so Claude hasn’t seen it: Not allowed here' },
+      { _tag: 'TurnEnded', failure: null },
+    ])
+    conversation.receive(running)
+    conversation.receive(refused)
+    expect(conversation.receive(idle)).toMatchObject([{ failure: { reason: expect.stringContaining('refused') } }])
+  })
+  it('pass on what Claude warns of, once each, but not what it only mentions', () => {
+    const says = (level: string, content: string) =>
+      message({ type: 'system', subtype: 'informational', level, content })
+    const warning = says('warning', 'Claude no longer sees what you sent that got the error.')
+    const lint = says('notice', 'PostToolUse:Read says: Lint found 3 warnings in README')
+    expect(tags(feed(running, warning, lint, warning, idle, running, warning))).toEqual([
+      'TurnStarted',
+      'Notice',
+      'TurnEnded',
+      'TurnStarted',
+      'Notice',
+    ])
   })
   it('measure the context against the model that has it', () => {
     const turn = (model: string, contextWindow: number, input_tokens: number) => {

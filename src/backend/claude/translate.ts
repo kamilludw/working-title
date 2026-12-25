@@ -64,6 +64,12 @@ const imageBlock = decode(
   Struct({ type: Schema.Literal('image'), source: Struct({ type: Schema.Literal('base64'), data: Str }) }),
 )
 const otherBlock = decode(Struct({ type: Str }))
+/** What a hook made of a message. Missing from the SDK's types. */
+const hooked = decode(
+  Struct({
+    prompt_submit_outcome: Struct({ kind: Schema.Literals(['blocked_by_hook', 'stopped_by_hook']), reason: Str }),
+  }),
+)
 /** What becomes of a message with an id. Missing from the SDK's types. */
 const lifecycle = decode(Struct({ type: Schema.Literal('command_lifecycle'), command_uuid: Str, state: Str }))
 
@@ -249,6 +255,10 @@ export const makeConversation = (
   let error: SDKAssistantMessage['error']
   /** Only told when it changes, so it stays for later turns. */
   let rejected: SDKRateLimitInfo | null = null
+  /** Whether this turn was given a message after the one that it began with. */
+  let isJoined = false
+  /** What Claude warned of in this turn. */
+  const warned = new Set<string>()
   const declined = new Set<string>()
   const failedServers = new Set<string>()
   /** What each subagent was given to do. Kept, as one may ask in a later turn. */
@@ -295,6 +305,8 @@ export const makeConversation = (
     quiet.clear()
     reporting.clear()
     declined.clear()
+    isJoined = false
+    warned.clear()
     return [end]
   }
 
@@ -306,6 +318,7 @@ export const makeConversation = (
     // What ended for it, or just before it, says nothing about how this turn ends.
     failure = null
     error = undefined
+    isJoined = true
     return [{ _tag: 'Steered', id }]
   }
 
@@ -504,6 +517,23 @@ export const makeConversation = (
         if (attempt === 1 && retry_delay_ms < 2_000 && !no_response) return []
         return retrying(error_status === null && !no_response ? { _tag: 'Offline' } : { _tag: 'Busy', attempt, of })
       }
+      case 'informational': {
+        const outcome = hooked(message)?.prompt_submit_outcome
+        if (outcome) {
+          const what =
+            outcome.kind === 'blocked_by_hook'
+              ? 'A hook refused this message, so Claude hasn’t seen it'
+              : 'A hook stopped Claude'
+          const reason = `${what}: ${outcome.reason}`
+          // The work that the message was added to goes on.
+          if (isJoined) return [notice(reason)]
+          failure = { reason }
+          return []
+        }
+        if (message.level !== 'warning' || warned.has(message.content)) return []
+        warned.add(message.content)
+        return [notice(message.content)]
+      }
       case 'model_refusal_fallback':
         return message.scope === 'local' ? [] : [notice(message.content)]
       case 'local_command_output':
@@ -546,6 +576,8 @@ export const makeConversation = (
             : obstacleOf(error, status, reason, rejected)
           failure = { reason, ...(obstacle && { obstacle }) }
         }
+        // For Claude that is no error, but the work isn't done.
+        else if (message.terminal_reason === 'hook_stopped') failure = { reason: 'A hook stopped Claude.' }
         size = message.modelUsage?.[model]?.contextWindow ?? size
         const total = tokensOf(message)
         if (!total) return contextUsed()
