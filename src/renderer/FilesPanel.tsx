@@ -286,7 +286,7 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
           }`}
           onKeyDown={walkResults}
         >
-          <div className="flex h-9 shrink-0 items-center gap-1 px-2">
+          <div className="flex min-h-9 shrink-0 items-center gap-1 px-2 py-0.5">
             {shown !== null && <TreeToggle isSplit={other !== undefined} />}
             <SearchBox place={place} onQuery={() => setFound(null)} />
           </div>

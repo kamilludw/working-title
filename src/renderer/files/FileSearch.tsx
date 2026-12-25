@@ -31,17 +31,8 @@ export const SearchBox = ({ onQuery, place }: { readonly place: Place; readonly 
     input.current?.select()
   }, [wanted, setWanted])
   return (
-    <search className="flex min-w-0 flex-1 items-center rounded border border-line bg-panel pl-2 focus-within:border-accent">
+    <search className="flex min-w-0 flex-1 flex-wrap items-center rounded border border-line bg-panel pl-2 focus-within:border-accent">
       <Icon name="search" className="shrink-0 text-muted" />
-      {folder.path !== '' && (
-        <span
-          className="ml-1.5 flex max-w-2/5 shrink-0 items-center rounded bg-line pl-1.5 text-xs"
-          title={folder.path}
-        >
-          <span className="truncate">{nameOf(folder.path)}</span>
-          <IconButton icon="close" label="Search everywhere" onClick={() => setFolder(WHOLE)} />
-        </span>
-      )}
       <input
         ref={input}
         aria-label="Search in files"
@@ -78,6 +69,13 @@ export const SearchBox = ({ onQuery, place }: { readonly place: Place; readonly 
           aria-pressed={replacing}
           onClick={() => setReplacing(!replacing)}
         />
+      )}
+      {folder.path !== '' && (
+        // On a line of its own, or a narrow box has no room for what is typed.
+        <span className="flex min-w-0 basis-full items-center text-xs" title={folder.path}>
+          <span className="truncate text-muted">{`in ${nameOf(folder.path)}`}</span>
+          <IconButton icon="close" label="Search everywhere" onClick={() => setFolder(WHOLE)} />
+        </span>
       )}
     </search>
   )

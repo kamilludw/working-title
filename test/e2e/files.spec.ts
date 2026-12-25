@@ -391,6 +391,19 @@ test('search in one folder, also one that git ignores', async ({ hearthside }) =
   await page.keyboard.type('price')
   await expect(panel(hearthside).getByRole('button', { name: 'Replace 1' })).toBeVisible()
   await expect(status).toHaveText('1 in 1 file')
+  await search.press('Escape')
+
+  // In the narrow list next to a file, what is typed can still be read.
+  const long = 'a-folder-with-a-name-that-is-longer-than-the-list-is-wide'
+  hearthside.write(`${long}/c.ts`, 'price\n')
+  await choose(hearthside, long, 'Search in This Folder')
+  await expect(search).toBeFocused()
+  await page.keyboard.type('price')
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(900, 700))
+  await expect.poll(async () => (await search.boundingBox())?.width).toBeGreaterThan(60)
+  // Out of the box, it would be under the file.
+  await panel(hearthside).getByRole('button', { name: 'Search everywhere' }).click()
+  await expect(status).toHaveText('4 in 3 files')
 })
 
 test('back and forward through the places that were jumped to', async ({ hearthside }) => {
