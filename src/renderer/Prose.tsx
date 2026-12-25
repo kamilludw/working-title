@@ -7,6 +7,7 @@ import { blocksOf } from './blocks.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { Diagram } from './Diagram.tsx'
 import { FileLink, InLink } from './files/FileLink.tsx'
+import { keepLines } from './keepLines.ts'
 import { limitMarkdown } from './limitMarkdown.ts'
 import { linkTickets } from './linkTickets.ts'
 import { ticketAddressesAtom } from './TicketLink.tsx'
@@ -65,16 +66,22 @@ const components: Components = {
 const Block = memo(Markdown)
 
 /** What somebody else wrote, as Markdown. */
-export const Prose = (props: { readonly text: string; readonly plugins?: NonNullable<Options['remarkPlugins']> }) => {
+export const Prose = (props: {
+  readonly text: string
+  /** For an agent's words: it writes a paragraph on one line, so another line is meant as one. Files are often wrapped. */
+  readonly keepsLines?: boolean
+  readonly plugins?: NonNullable<Options['remarkPlugins']>
+}) => {
   const addresses = useAtomValue(ticketAddressesAtom)
   const address = addresses[useAtomValue(placeAtom)?.projectId ?? '']
   const all = useMemo(
     (): Options['remarkPlugins'] => [
       ...plugins,
+      ...(props.keepsLines ? [keepLines] : []),
       ...(props.plugins ?? []),
       ...(address === undefined ? [] : [[linkTickets, address] as [typeof linkTickets, string]]),
     ],
-    [props.plugins, address],
+    [props.keepsLines, props.plugins, address],
   )
   // Other plugins may need the whole text, and that one doesn't grow.
   const blocks = props.plugins ? [props.text] : blocksOf(props.text)

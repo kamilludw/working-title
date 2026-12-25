@@ -240,3 +240,17 @@ test('a step that you open at the end of a chat stays under the pointer', async 
   hearthside.goOn()
   await expect(log.getByText('Done at last.').last()).toBeInViewport()
 })
+
+test('the lines of a reply stay lines, and those of a file you look at do not', async ({ hearthside }) => {
+  const { page } = hearthside
+  await say(hearthside, 'Title: a\nRisk: low\n\n- one\n  more', 'Risk: low')
+  await expect(reply(hearthside).locator('p br')).toHaveCount(1)
+  await expect(reply(hearthside).locator('li br')).toHaveCount(0)
+  hearthside.write('notes.md', 'Wrapped\nhere\n')
+  await hearthside.panel('Files')
+  const files = page.getByRole('complementary', { name: 'Files' })
+  await files.getByText('notes.md').click()
+  await files.getByRole('button', { name: 'Preview' }).click()
+  await expect(files.locator('.prose p')).toHaveText('Wrapped here')
+  await expect(files.locator('.prose br')).toHaveCount(0)
+})

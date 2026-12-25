@@ -274,7 +274,7 @@ const ItemView = ({
     case 'AgentMessage':
       return (
         <Said item={item} reply={{ text: content.text, from: threadId }}>
-          <Prose text={content.text} />
+          <Prose keepsLines text={content.text} />
         </Said>
       )
     case 'Reasoning':
@@ -289,7 +289,7 @@ const ItemView = ({
       return (
         <section aria-label="Proposed plan" className="rounded-lg border border-line px-4 py-3">
           <Said item={item} reply={{ text: content.text, from: threadId }}>
-            <Prose text={content.text} />
+            <Prose keepsLines text={content.text} />
           </Said>
         </section>
       )
@@ -369,7 +369,7 @@ const ItemView = ({
         >
           {prompt && <p className="max-h-40 overflow-auto text-xs whitespace-pre-wrap text-muted">{prompt}</p>}
           {steps.length > 0 && <Output>{steps.join('\n')}</Output>}
-          {result && <Prose text={result} />}
+          {result && <Prose keepsLines text={result} />}
         </Details>
       )
     }

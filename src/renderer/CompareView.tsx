@@ -104,7 +104,7 @@ const Side = (props: {
         <IconButton icon="expand" label={`Open the chat with ${agent}`} onClick={props.onOpen} />
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-        {(said?._tag === 'AgentMessage' || said?._tag === 'Proposal') && <Prose text={said.text} />}
+        {(said?._tag === 'AgentMessage' || said?._tag === 'Proposal') && <Prose keepsLines text={said.text} />}
         {!isActive(state) && failure?.content._tag === 'Notice' && items.indexOf(failure) > last && (
           <p className="whitespace-pre-wrap text-bad">{failure.content.text}</p>
         )}
