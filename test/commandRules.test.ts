@@ -164,6 +164,7 @@ describe('mayFillFile', () => {
       // Nobody can tell here at a glance where a quote ends.
       ...['echo "a$" > "b"', 'echo "$HOME" > "a"', 'echo "`date`" > "a"', 'echo "$(echo "a" > b)"', 'ls "$a" "b" >"c"'],
       ...['echo \\" > a \\"', "ls # '\necho x > a # '", "ls #' > a '", 'echo x\n> a'],
+      ...['ls 2>&1\u00a0x', 'ls >&1\r| cat', 'ls > /dev/null\u2003x'],
     ])
       expect(mayFillFile(line), line).toBe(true)
   })

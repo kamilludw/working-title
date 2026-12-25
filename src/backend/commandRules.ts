@@ -245,10 +245,11 @@ export const partsOf = (line: string): ReadonlyArray<Part> | null => {
 
 /**
  * Whether a line may send output to a file. Quotes only count where it is plain which ones belong together: not from
- * the first text on in which a shell fills something in, as that may have quotes of its own.
+ * the first text on in which a shell fills something in, as that may have quotes of its own. Any space but the usual
+ * ones is part of the file's name.
  */
 export const mayFillFile = (line: string) =>
-  />(?!(&\d|[ \t]*\/dev\/null)(?![^\s;|&]))/.test(
+  />(?!(&\d|[ \t]*\/dev\/null)(?![^ \t\n;|&]))/.test(
     /[\\#\n]/.test(line) ? line : line.replace(/'[^']*'|"[^"$`]*"|("[\s\S]*)/g, "''$1"),
   )
 
