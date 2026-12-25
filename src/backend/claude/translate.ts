@@ -659,7 +659,7 @@ export const translateAction = (
           : (options.decisionReason ?? null),
     options: grant ? ['accept', 'acceptForSession', 'decline'] : ['accept', 'decline'],
   })
-  const describe = () => {
+  const describe = (): Action => {
     switch (content._tag) {
       case 'Command':
         return ask(
@@ -671,14 +671,16 @@ export const translateAction = (
             'Claude asked to run this outside the sandbox, if one is on.',
         )
       case 'FileChange':
-        return ask(
-          name === 'Write' ? 'Write this file?' : 'Apply this change?',
-          ...content.changes.flatMap(({ diff, path }) => [
-            `${path}${input.replace_all ? ' (every match)' : ''}`,
-            diff || '(empty)',
-          ]),
-          name === 'Write' && 'This replaces anything already in the file.',
-        )
+        return name === 'Write'
+          ? {
+              ...ask('Write this file?', 'This replaces anything already in the file.'),
+              // All of it is written, whatever was there.
+              changes: content.changes.map((change) => ({ ...change, kind: 'add' })),
+            }
+          : {
+              ...ask('Apply this change?', Boolean(input.replace_all) && 'This changes every match in the file.'),
+              changes: content.changes,
+            }
       default:
         return ask(
           `Allow ${toolLabel(name)}?`,

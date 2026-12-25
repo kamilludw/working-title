@@ -508,7 +508,8 @@ describe('Claude requests', () => {
   it('says that a write replaces the file', () => {
     const { approval } = ask('Write', { file_path: '/r/a', content: '' })
     expect(approval.title).toBe('Write this file?')
-    expect(approval.detail).toBe('/r/a\n\n(empty)\n\nThis replaces anything already in the file.')
+    expect(approval.detail).toBe('This replaces anything already in the file.')
+    expect(approval.changes).toEqual([{ path: '/r/a', kind: 'add', diff: '' }])
   })
   it('says what a skill may do, and when a command leaves the sandbox', () => {
     const { detail } = ask('Skill', { skill: 'x' }, { description: 'Formats code' }).approval
@@ -542,8 +543,9 @@ describe('Claude requests', () => {
     const { approval } = ask('Edit', edit, { suggestions: [edits], decisionReason: 'why' })
     expect(approval).toMatchObject({ title: 'Apply this change?', reason: 'why' })
     expect(approval.detail).toBe(
-      '/r/a (every match)\n\n-a\n+b\n\n“Allow for this session” covers: edits to files in the project, except sensitive ones',
+      'This changes every match in the file.\n\n“Allow for this session” covers: edits to files in the project, except sensitive ones',
     )
+    expect(approval.changes).toEqual([{ path: '/r/a', kind: 'update', diff: '-a\n+b' }])
     const mcp = ask('mcp__docs__find', { q: 1 })
     expect(mcp.approval).toMatchObject({ title: 'Allow docs · find?', detail: '{\n  "q": 1\n}' })
   })

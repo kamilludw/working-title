@@ -15,6 +15,7 @@ import type {
 import { LookAfter } from './Care.tsx'
 import { useCall } from './call.ts'
 import { scopeAtom, useChangesAtom } from './changes.ts'
+import { Diff } from './Diff.tsx'
 import { FinishChat } from './FinishChat.tsx'
 import { FileLink } from './files/FileLink.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
@@ -221,7 +222,7 @@ const Thread = (props: {
         {props.address && <AskButton label="Address" name={`Address ${where}`} ask={props.address} />}
       </div>
       {thread.code !== '' && (
-        <pre className="overflow-x-auto border-b border-line bg-panel px-3 py-1.5 font-mono text-xs">{thread.code}</pre>
+        <Diff kind="part" diff={thread.code} className="border-b border-line bg-panel px-3 py-1.5" />
       )}
       <div className="space-y-3 px-3 py-2">
         {thread.comments.map((comment) => (

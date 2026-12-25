@@ -299,6 +299,27 @@ const driver = (provider: Provider): ProviderDriver => ({
                   },
                 })
               case 'approve':
+                if (message === 'approve changes')
+                  return yield* emit({
+                    _tag: 'ApprovalRequested',
+                    approval: {
+                      _tag: 'Action',
+                      id: ApprovalId.make(`changes-${turn}`),
+                      title: 'Apply these file changes?',
+                      detail: 'Allows writing to /etc',
+                      changes: [
+                        {
+                          path: join(cwd, 'README.md'),
+                          kind: 'update',
+                          diff: '@@ -1 +1,2 @@\n-# Shop\n+# The shop\n+Open.\n',
+                        },
+                        { path: join(cwd, 'notes.md'), kind: 'add', diff: '- one\n- two\n' },
+                        { path: join(cwd, 'empty.txt'), kind: 'add', diff: '' },
+                      ],
+                      reason: null,
+                      options: ['accept', 'decline'],
+                    },
+                  })
                 if (message === 'approve another')
                   yield* emit({
                     _tag: 'ItemUpdated',

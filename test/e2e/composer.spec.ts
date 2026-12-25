@@ -127,6 +127,17 @@ test('decline and say why, with what is in the message box', async ({ hearthside
   db.close()
 })
 
+test('a change that waits for permission has its colours, and all of it is there', async ({ hearthside }) => {
+  await hearthside.send('approve changes')
+  const card = hearthside.page.getByRole('region', { name: 'Apply these file changes?' })
+  await expect(card).toContainText(/update README.md\s+add notes.md\s+add empty.txt/)
+  await expect(card).toContainText('Allows writing to /etc')
+  await expect(card).toContainText('add empty.txt (empty)')
+  await expect(card.getByText('+Open.')).toHaveClass(/text-good/)
+  await expect(card.getByText('-# Shop')).toHaveClass(/text-bad/)
+  await expect(card.getByText('+- two')).toHaveClass(/text-good/)
+})
+
 test('go on when a choice can’t be saved', async ({ hearthside }) => {
   const { page } = hearthside
   const permissions = page.getByRole('combobox', { name: 'Permissions' })

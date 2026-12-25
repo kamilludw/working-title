@@ -2,8 +2,8 @@ import { memo, type ReactNode, useState } from 'react'
 import { errandLine, type ImageId, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { useCall } from './call.ts'
-import { Diff } from './Diff.tsx'
-import { FileLink, ShortPaths } from './files/FileLink.tsx'
+import { FileDiff } from './Diff.tsx'
+import { ShortPaths } from './files/FileLink.tsx'
 import { Icon, IconButton } from './Icon.tsx'
 import { MessageActions } from './MessageActions.tsx'
 import { PassOn } from './PassOn.tsx'
@@ -277,16 +277,8 @@ const ItemView = ({
             </Code>
           }
         >
-          {content.changes.map(({ diff, kind, path }) => (
-            <div key={path}>
-              <p className="text-xs text-muted">
-                {kind}{' '}
-                <FileLink text={path}>
-                  <ShortPaths>{path}</ShortPaths>
-                </FileLink>
-              </p>
-              <Diff kind={kind} diff={diff} />
-            </div>
+          {content.changes.map((change) => (
+            <FileDiff key={change.path} change={change} />
           ))}
         </Details>
       )

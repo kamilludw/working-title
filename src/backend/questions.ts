@@ -3,6 +3,18 @@ import { type Answer, type Approval, type Item, ItemId, isRefusal, type Refusal 
 
 type Questions = Extract<Approval, { _tag: 'Questions' }>
 
+type Action = Extract<Approval, { _tag: 'Action' }>
+
+/** All that an action is about, as text. What changes comes before how, as a long change leaves the rest out of sight. */
+export const askedIn = ({ changes = [], detail }: Pick<Action, 'changes' | 'detail'>) => {
+  const names = changes.map(({ kind, path }) => `${kind} ${path}`)
+  const diffs = changes.map(({ diff }, at) => {
+    const text = diff.replace(/\n$/, '') || '(empty)'
+    return changes.length > 1 ? `${names[at]}\n${text}` : text
+  })
+  return [names.join('\n'), detail, ...diffs].filter(Boolean).join('\n\n')
+}
+
 /** What stays in the transcript once the user has answered an agent's questions, or skipped them. */
 export const answeredItem = ({ questions }: Questions, answer: Answer): Item => {
   const answers = typeof answer === 'string' || isRefusal(answer) ? null : answer

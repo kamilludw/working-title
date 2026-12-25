@@ -3,6 +3,7 @@ import { isActive, type Thread, type ThreadId, type Workspace } from '../shared/
 import type { Answer, BusyChat, ToMain } from '../shared/host.ts'
 import { checkIn, type Transcript } from '../shared/transcript.ts'
 import { Preferences } from './Preferences.ts'
+import { askedIn } from './questions.ts'
 import { Threads } from './Threads.ts'
 
 const LONGEST = 180
@@ -60,9 +61,9 @@ export const notification = (thread: Thread, { approvals, items }: Transcript, s
     if (!approval) return { ...about, body: 'Needs an answer.', approvalId: null }
     if (approval._tag === 'Questions')
       return { ...about, body: cut(approval.questions.map(({ text }) => text).join('\n')), approvalId: null }
-    const { detail, id, options, reason, title } = approval
+    const { id, options, reason, title } = approval
     // Without blank lines, which would push the rest out of sight.
-    const lines = [title, detail, reason]
+    const lines = [title, askedIn(approval), reason]
       .filter(Boolean)
       .join('\n')
       .split(/\n(?:[ \t]*\n)*/)

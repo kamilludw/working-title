@@ -79,7 +79,7 @@ import { missedBefore } from './handOver.ts'
 import { Images } from './Images.ts'
 import { legible } from './legible.ts'
 import { Memory } from './Memory.ts'
-import { answeredItem, refusedItem } from './questions.ts'
+import { answeredItem, askedIn, refusedItem } from './questions.ts'
 import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
 import { isFromFork, mayHideRepo } from './worktrees/head.ts'
@@ -148,14 +148,22 @@ const gist = (detail: string) => {
 
 const asLegible = (approval: Approval): Approval => {
   if (approval._tag === 'Questions') return approval
-  const { detail, reason, title } = approval
-  return { ...approval, title: legible(title), detail: legible(detail), reason: reason && legible(reason) }
+  const { changes, detail, reason, title } = approval
+  return {
+    ...approval,
+    title: legible(title),
+    detail: legible(detail),
+    reason: reason && legible(reason),
+    ...(changes && {
+      changes: changes.map(({ diff, kind, path }) => ({ kind, path: legible(path), diff: legible(diff) })),
+    }),
+  }
 }
 
 const quitDuring = (approvals: ReadonlyArray<Approval>) => {
   if (approvals.length === 0) return 'The app was quit while the agent was working.'
   const asked = approvals.flatMap((it) =>
-    it._tag === 'Questions' ? it.questions.map(({ text }) => text) : [`${it.title} ${gist(it.detail)}`],
+    it._tag === 'Questions' ? it.questions.map(({ text }) => text) : [`${it.title} ${gist(askedIn(it))}`],
   )
   return ['The app was quit while this waited for your answer:', ...asked].join('\n')
 }

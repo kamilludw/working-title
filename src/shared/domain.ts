@@ -283,6 +283,7 @@ export const PathChange = Schema.Struct({
 })
 export type PathChange = typeof PathChange.Type
 export const FileChange = Schema.Struct({ ...PathChange.fields, diff: Schema.String })
+export type FileChange = typeof FileChange.Type
 
 export const PlanStep = Schema.Struct({
   text: Schema.String,
@@ -401,7 +402,10 @@ export const Approval = Schema.Union([
   Schema.TaggedStruct('Action', {
     id: ApprovalId,
     title: Schema.String,
+    /** What there is to know besides `changes`. */
     detail: Schema.String,
+    /** What it would change in files. */
+    changes: Schema.optionalKey(Schema.Array(FileChange)),
     reason: Schema.NullOr(Schema.String),
     options: Schema.Array(Decision),
     /** The step that waits for it, when the transcript has that. */

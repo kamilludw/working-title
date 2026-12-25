@@ -18,6 +18,7 @@ import { Threads } from '../src/backend/Threads.ts'
 import { makeAwake } from '../src/main/awake.ts'
 import {
   ApprovalId,
+  type FileChange,
   type Item,
   ItemId,
   type Retry,
@@ -381,7 +382,7 @@ describe('what the user hears about', () => {
       title: 't',
       state: { _tag: 'AwaitingApproval', since: 0, approvalId },
     } as Thread
-    const ask = (detail: string, reason: string | null = null) =>
+    const ask = (detail: string, reason: string | null = null, changes: ReadonlyArray<FileChange> = []) =>
       Announcements.notification(
         thread,
         {
@@ -392,6 +393,7 @@ describe('what the user hears about', () => {
               id: approvalId,
               title: 'Run this?',
               detail,
+              changes,
               reason,
               options: ['accept', 'decline'],
             },
@@ -412,6 +414,12 @@ describe('what the user hears about', () => {
     assert.deepInclude(ask('a\nb\nc\nd'), { approvalId: null })
     assert.deepInclude(ask(`npm test${'\n'.repeat(8)}rm -rf ~/work`), {
       body: 'Run this?\nnpm test\nrm -rf ~/work',
+      approvalId,
+    })
+    const diff = Array.from({ length: 9 }, (_, line) => `line ${line}`).join('\n')
+    assert.deepInclude(ask('', null, [{ path: 'a', kind: 'add', diff }]), { approvalId: null })
+    assert.deepInclude(ask('', null, [{ path: 'a', kind: 'add', diff: 'b' }]), {
+      body: 'Run this?\nadd a\nb',
       approvalId,
     })
     assert.deepInclude(ask('npm test\n\nin /repo', 'It writes to /tmp.'), { approvalId })

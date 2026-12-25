@@ -95,7 +95,7 @@ describe('transcript rows', () => {
 })
 
 describe('diffs', () => {
-  const kinds = (kind: 'add' | 'delete' | 'update', diff: string) => diffLines(kind, diff).map((line) => line.kind)
+  const kinds = (kind: Parameters<typeof diffLines>[0], diff: string) => diffLines(kind, diff).map((line) => line.kind)
   it('tell added from removed lines', () => {
     expect(kinds('update', '@@ -1,2 +1,2 @@\n a\n-b\n+c\n')).toEqual(['place', 'same', 'removed', 'added'])
     expect(kinds('update', '-b\n+c')).toEqual(['removed', 'added'])
@@ -109,6 +109,16 @@ describe('diffs', () => {
     expect(kinds('delete', 'text')).toEqual(['removed'])
     expect(kinds('update', '- a list\ntext')).toEqual(['same', 'same'])
     expect(kinds('add', '')).toEqual([])
+  })
+  it('never take what a new file has for a line that goes', () => {
+    expect(kinds('add', '- one\n- two')).toEqual(['added', 'added'])
+    expect(kinds('add', 'rm -rf x\n@@ -1 +1 @@\n-old')).toEqual(['added', 'added', 'added'])
+    expect(kinds('delete', '+ one\n+ two')).toEqual(['removed', 'removed'])
+    expect(kinds('add', '@@ -0,0 +1 @@\n+a')).toEqual(['place', 'added'])
+  })
+  it('tell the lines of a part without its place', () => {
+    expect(kinds('part', ' - a\n - b')).toEqual(['same', 'same'])
+    expect(kinds('part', ' a\n+b')).toEqual(['same', 'added'])
   })
 })
 

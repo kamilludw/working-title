@@ -14,6 +14,7 @@ import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { missingFrom, ProviderError, type Session } from '../src/backend/Driver.ts'
 import { makeLogger } from '../src/backend/log.ts'
+import { askedIn } from '../src/backend/questions.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
 import { ApprovalId, ItemId, QueuedId, UNSET } from '../src/shared/domain.ts'
 import { SUMMARISED } from '../src/shared/transcript.ts'
@@ -415,7 +416,7 @@ describe('Codex edge cases', () => {
         })
         yield* settle
         assert.deepStrictEqual(
-          cards().map((card) => card._tag === 'Action' && [card.detail, card.item]),
+          cards().map((card) => card._tag === 'Action' && [askedIn(card), card.item]),
           [
             [
               'update /etc/hosts\nupdate x\n\nAllows writing to /etc\n\nupdate /etc/hosts\n@@ -1 +1 @@\n-a\n+b\n\nupdate x\n@@ -1 +1 @@\n-c\n+d\n\n\nMoved to: y',
@@ -624,10 +625,10 @@ describe('Codex edge cases', () => {
       yield* push({ method: 'turn/completed', params: { threadId: 'child', turn: { id: '9', status: 'completed' } } })
       yield* settle
       assert.deepStrictEqual(
-        cards().map((card) => [card.id, 'detail' in card && card.detail]),
+        cards().map((card) => [card.id, card._tag === 'Action' && askedIn(card)]),
         [
-          ['1', 'add /repo/a'],
-          ['2', 'add /repo/a'],
+          ['1', 'add /repo/a\n\n(empty)'],
+          ['2', 'add /repo/a\n\n(empty)'],
         ],
       )
       assert.notInclude(summary(events), 'TurnEnded ok')

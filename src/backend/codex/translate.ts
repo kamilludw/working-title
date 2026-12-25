@@ -440,26 +440,13 @@ const refuse = (
 
 const lines = (...parts: ReadonlyArray<string | null | undefined | false>) => parts.filter(Boolean).join('\n\n')
 
-/** What changes before how, as a long change leaves the rest out of sight. */
-const describeChanges = (changes: FileChanges, grantRoot: string | null | undefined) => {
-  const name = ({ kind, path }: FileChanges[number]) => `${kind} ${path}`
-  return lines(
-    changes.map(name).join('\n') || 'Codex didn’t say what changes.',
-    grantRoot && `Allows writing to ${grantRoot}`,
-    ...changes.map((change) => {
-      const diff = change.diff.replace(/\n$/, '')
-      return diff && (changes.length > 1 ? `${name(change)}\n${diff}` : diff)
-    }),
-  )
-}
-
 /** `changes` has the file changes seen so far, because the request for one names only its item. */
 export const translateRequest = (
   { id, method, params }: Extract<Incoming, { _tag: 'Request' }>,
   changes: ReadonlyMap<ItemId, FileChanges>,
 ): Ask | Refuse => {
   const ask = (
-    approval: Pick<Action, 'title' | 'detail' | 'reason' | 'item'>,
+    approval: Pick<Action, 'title' | 'detail' | 'changes' | 'reason' | 'item'>,
     answer: (decision: Decision) => Reply,
     options: Action['options'] = ['accept', 'acceptForSession', 'decline'],
   ): Ask => ({
@@ -504,17 +491,22 @@ export const translateRequest = (
       )
     case 'item/fileChange/requestApproval':
       return Schema.decodeUnknownOption(FileApproval)(params).pipe(
-        Option.map(({ grantRoot, itemId: item, reason, turnId }) =>
-          ask(
+        Option.map(({ grantRoot, itemId: item, reason, turnId }) => {
+          const asked = changes.get(itemId(turnId, item)) ?? []
+          return ask(
             {
               title: 'Apply these file changes?',
-              detail: describeChanges(changes.get(itemId(turnId, item)) ?? [], grantRoot),
+              detail: lines(
+                asked.length === 0 && 'Codex didn’t say what changes.',
+                grantRoot && `Allows writing to ${grantRoot}`,
+              ),
+              changes: asked,
               reason: reason ?? null,
               item: itemId(turnId, item),
             },
             (decision) => ({ result: { decision } }),
-          ),
-        ),
+          )
+        }),
         Option.getOrElse(() =>
           refuse('Declined a file change this app could not read.', { result: { decision: 'decline' } }),
         ),

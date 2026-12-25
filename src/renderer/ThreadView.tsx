@@ -26,6 +26,7 @@ import { type Call, transcriptAtom } from './backend.ts'
 import { CareSwitches } from './Care.tsx'
 import { Composer, renameCommand } from './Composer.tsx'
 import { type Chosen, stillWaiting } from './chosen.ts'
+import { FileDiff } from './Diff.tsx'
 import { FollowUpLine } from './FollowUp.tsx'
 import { ShortPaths } from './files/FileLink.tsx'
 import { IconButton } from './Icon.tsx'
@@ -100,6 +101,10 @@ const ApprovalCard = (props: {
   readonly onDecide: (answer: Answer) => Promise<boolean>
 }) => {
   const { approval } = props
+  const { changes = [], detail } = approval
+  // A long change leaves the others out of sight.
+  const names = changes.length > 1 && changes.map(({ kind, path }) => `${kind} ${path}`).join('\n')
+  const about = [names, detail].filter(Boolean).join('\n\n')
   const [busy, setBusy] = useState(false)
   const decide = async (answer: Answer) => {
     setBusy(true)
@@ -115,10 +120,17 @@ const ApprovalCard = (props: {
       className="space-y-2 rounded-lg border border-warn p-3"
     >
       <h3 className="font-semibold">{approval.title}</h3>
-      {approval.detail && (
-        <pre className="max-h-60 overflow-auto font-mono text-xs whitespace-pre-wrap">
-          <ShortPaths>{approval.detail}</ShortPaths>
-        </pre>
+      {(about || changes.length > 0) && (
+        <div className="max-h-96 space-y-2 overflow-auto text-xs">
+          {about && (
+            <pre className="font-mono whitespace-pre-wrap">
+              <ShortPaths>{about}</ShortPaths>
+            </pre>
+          )}
+          {changes.map((change, at) => (
+            <FileDiff key={at} change={change} className="" />
+          ))}
+        </div>
       )}
       {approval.reason && <p className="text-muted">{approval.reason}</p>}
       <div className="flex flex-wrap gap-2">
