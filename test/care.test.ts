@@ -714,6 +714,41 @@ describe('checks after a turn', () => {
     120_000,
   )
 
+  it.live(
+    'are done with once their chat is in the archive',
+    () =>
+      Effect.gen(function* () {
+        const { launch } = yield* setup
+        const first = yield* launch
+        yield* first.care.SetCheckCommand({ projectId: first.projectId, command: 'sleep 60' })
+        const checked = yield* first.newThread
+        yield* first.threads.sendTurn(checked, 'write a.txt')
+        yield* first.lastly(checked, 'check running')
+        yield* first.threads.archive(checked, true)
+        yield* first.lastly(checked, 'check interrupted')
+        yield* first.threads.archive(checked, false)
+        // This one owes a check, as a message came during it, but none runs.
+        const owing = yield* first.newThread
+        yield* first.threads.sendTurn(owing, 'write b.txt')
+        yield* first.lastly(owing, 'check running')
+        yield* first.threads.sendTurn(owing, 'crash')
+        yield* first.until(first.threads.findThread(owing), ({ state }) => state._tag === 'Failed')
+        yield* first.threads.archive(owing, true)
+        yield* first.quit
+
+        const next = yield* launch
+        yield* next.care.SetCheckCommand({ projectId: next.projectId, command: 'true' })
+        yield* Effect.promise(() => setTimeout(500))
+        assert.deepStrictEqual(yield* next.story(checked), ['user', 'check interrupted'])
+        yield* next.threads.sendTurn(owing, 'hello')
+        yield* next.idle(owing)
+        yield* Effect.promise(() => setTimeout(500))
+        assert.notInclude(yield* next.story(owing), 'check completed')
+        yield* next.quit
+      }),
+    120_000,
+  )
+
   it.effect(
     'are only told of when the quit was long ago',
     () =>

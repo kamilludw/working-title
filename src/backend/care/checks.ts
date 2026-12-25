@@ -157,12 +157,14 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   /** Ends when a thread works again, or is no longer there to see. */
   const goesOn = (id: ThreadId) =>
     threads.workspace.pipe(
-      Stream.filter((workspace) => {
+      Stream.map((workspace) => {
         const thread = workspace.threads.find((other) => other.id === id)
-        return !thread || thread.archived || isActive(thread.state)
+        if (!thread || isActive(thread.state)) return 'left'
+        return thread.archived ? 'archived' : 'here'
       }),
+      Stream.filter((where) => where !== 'here'),
       Stream.runHead,
-      Effect.as(null),
+      Effect.map(Option.getOrNull),
     )
 
   const afterTurn = Effect.fnUntraced(function* (finished: Finished) {
@@ -201,6 +203,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         yield* giveUp(threadId, 'the agent changed nothing')
       return null
     }).pipe(Effect.raceFirst(goesOn(threadId)))
+    // Whoever archives it is done with it. Otherwise it stays due.
+    if (outcome === 'archived') return yield* owe(threadId, null)
     if (outcome !== 'failed') return
     const isDealtWith =
       !(yield* threads.isHalted(threadId)) &&
@@ -228,8 +232,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
   /** What was still due when the app quit. Not in the middle of a turn that has yet to go on: then it runs after that. */
   const goOn = Effect.fnUntraced(function* ({ since, threadId }: Finished) {
     const { archived, projectId, state } = yield* threads.findThread(threadId)
-    if (archived || state._tag !== 'Idle' || (yield* threads.isHalted(threadId))) return
-    if (store.commandOf(projectId) === null) return yield* owe(threadId, null)
+    if (archived || store.commandOf(projectId) === null) return yield* owe(threadId, null)
+    if (state._tag !== 'Idle' || (yield* threads.isHalted(threadId))) return
     // It may come back, say with a disk.
     if (Option.isNone(yield* Effect.option(threads.folderOf({ projectId, threadId })))) return
     const begun = (yield* itemsOf(threadId)).findLast(({ content }) => /^(UserMessage|Check)$/.test(content._tag))
