@@ -23,7 +23,7 @@ import { FileLink } from './files/FileLink.tsx'
 import { isFinishKey } from './finishKey.ts'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
-import { replyAtom, reviewAtom, sendingAtom } from './pullRequestAtoms.ts'
+import { replyAtom, replyingAtom, reviewAtom, sendingAtom } from './pullRequestAtoms.ts'
 import { ago, duration, textOfHtml } from './pullRequests.ts'
 import { forPullRequest, toLineComment, whereIn } from './review.ts'
 import { useReviewInNewChat } from './reviewInNewChat.ts'
@@ -202,16 +202,21 @@ const Thread = (props: {
   const [reply, setReply] = useAtom(replyAtom(thread.id))
   /** Whether the user has just asked for it. One from before must not take the focus. */
   const [isNew, setNew] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const act = async (action: PullRequestAction) => {
-    setBusy(true)
-    const done = await props.act(action)
-    setBusy(false)
-    return done
-  }
+  const [isReplying, setReplying] = useAtom(replyingAtom(thread.id))
+  const [isResolving, setResolving] = useState(false)
+  const busy = isReplying || isResolving
+  const lastComment = thread.comments.at(-1)?.id ?? null
   const send = async () => {
     if (busy || !reply?.trim()) return
-    if (await act({ _tag: 'Reply', reviewThread: thread.id, body: reply })) setReply(null)
+    setReplying(true)
+    const done = await props.act({ _tag: 'Reply', reviewThread: thread.id, lastComment, body: reply })
+    if (done) setReply(null)
+    setReplying(false)
+  }
+  const resolve = async () => {
+    setResolving(true)
+    await props.act({ _tag: 'Resolve', reviewThread: thread.id })
+    setResolving(false)
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return
@@ -284,12 +289,7 @@ const Thread = (props: {
                 </button>
               )}
               {thread.canResolve && (
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy}
-                  onClick={() => act({ _tag: 'Resolve', reviewThread: thread.id })}
-                >
+                <button type="button" className={BUTTON} disabled={busy} onClick={resolve}>
                   Resolve
                 </button>
               )}

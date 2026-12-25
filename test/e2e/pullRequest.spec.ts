@@ -439,6 +439,37 @@ test('a review that is being sent stays so while the panel is closed', async ({ 
   expect(gitHub.changes()).toHaveLength(1)
 })
 
+test('a reply goes to GitHub once, also when you look elsewhere or its answer is lost', async ({
+  gitHub,
+  hearthside,
+}) => {
+  gitHub.set({ pullRequests: [rawPullRequest({ reviewThreads: { nodes: [reviewThread()] } })] })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  const box = panel.getByLabel('Your reply')
+  await panel.getByRole('button', { name: 'Reply' }).click()
+  await box.fill('Fixed.')
+  await hearthside.beforeAnswers(async () => {
+    await panel.getByRole('button', { name: 'Send' }).click()
+    await hearthside.panel('Pull request')
+    await expect(panel).toBeHidden()
+    await hearthside.panel('Pull request')
+    await expect(box).toHaveJSProperty('readOnly', true)
+    await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled()
+  })
+  await expect(box).toBeHidden()
+  expect(gitHub.changes()).toHaveLength(1)
+
+  gitHub.set({ late: 'gh: HTTP 502' })
+  await panel.getByRole('button', { name: 'Reply' }).click()
+  await box.fill('Really.')
+  await panel.getByRole('button', { name: 'Send' }).click()
+  await expect(panel.getByText('Really.')).toBeVisible()
+  await expect(box).toBeHidden()
+  await expect(hearthside.page.getByRole('alert')).toBeHidden()
+  expect(gitHub.changes()).toHaveLength(2)
+})
+
 test('only comment on your own pull request', async ({ gitHub, hearthside }) => {
   gitHub.set({ pullRequests: [rawPullRequest({ viewerDidAuthor: true })] })
   await hearthside.panel('Pull request')

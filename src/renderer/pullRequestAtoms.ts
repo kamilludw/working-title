@@ -40,6 +40,8 @@ export const editsAtom = Atom.family(
 export const creatingAtom = Atom.family((_: Place) => Atom.make(false).pipe(Atom.keepAlive))
 /** An answer to a review thread, by its id, that isn't sent yet. Null while the user isn't writing one. */
 export const replyAtom = Atom.family((id: string) => saved<string | null>(`reply-${id}`, null))
+/** Whether it is being sent, by the same id: the panel may close meanwhile. */
+export const replyingAtom = Atom.family((_: string) => Atom.make(false).pipe(Atom.keepAlive))
 /** What the user thinks of the commit that they saw when they began to write. */
 interface ReviewDraft {
   readonly body: string

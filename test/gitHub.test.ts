@@ -13,6 +13,7 @@ import { readPullRequestDiff } from '../src/backend/github/lineComments.ts'
 import { type RawCheck, toChecks } from '../src/backend/github/queries.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import type { PullRequestAction } from '../src/shared/pullRequest.ts'
+import { Rejected } from '../src/shared/rejected.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
 
 let dir: string
@@ -419,7 +420,12 @@ describe('the pull request of a branch', () => {
         })
         yield* gitHub.change(folder, 12, { _tag: 'SetDraft', draft: true })
         yield* gitHub.change(folder, 12, { _tag: 'RunAgain', runs: [5, 5, 6] })
-        yield* gitHub.change(folder, 12, { _tag: 'Reply', reviewThread: 'PRRT_1', body: '@done "it"' })
+        yield* gitHub.change(folder, 12, {
+          _tag: 'Reply',
+          reviewThread: 'PRRT_1',
+          lastComment: 'PRRC_1',
+          body: '@done "it"',
+        })
         yield* gitHub.change(folder, 12, { _tag: 'Merge', method: 'squash', base: 'main', headSha: 'abc', auto: true })
         yield* gitHub.change(folder, 12, { _tag: 'CancelAutoMerge' })
         const repo = '--repo=github.com/acme/shop'
@@ -459,6 +465,37 @@ describe('the pull request of a branch', () => {
         assert.deepStrictEqual(gh.changes(), [])
         gh.set({ fail: null, pullRequests: [rawPullRequest({ baseRefName: 'parent' })] })
         yield* merge(false)
+        assert.lengthOf(gh.changes(), 1)
+      }),
+    ),
+  )
+
+  it.live('looks whether a reply arrived when gh fails, so that it isn’t sent twice', () =>
+    run(
+      Effect.gen(function* () {
+        const exec = yield* Exec
+        const tooLong = Effect.fail(new Rejected({ message: 'gh took too long, and was stopped.' }))
+        const reply = (lastComment: string, does: (input: string) => 'nothing' | 'all' | 'half') =>
+          makeGitHub()
+            .change(folder, 12, { _tag: 'Reply', reviewThread: 'PRRT_1', lastComment, body: 'Done.\n' })
+            .pipe(
+              Effect.provideService(Exec, {
+                run: (command, args, options) => {
+                  const now = command === 'gh' ? does(options.input ?? '') : 'all'
+                  if (now === 'nothing') return tooLong
+                  const all = exec.run(command, args, options)
+                  return now === 'all' ? all : Effect.andThen(all, tooLong)
+                },
+              }),
+            )
+        gh.set({ pullRequests: [rawPullRequest({ reviewThreads: { nodes: [reviewThread()] } })] })
+        const isReply = (input: string) => input.includes('mutation')
+        yield* reply('PRRC_1', (input) => (isReply(input) ? 'half' : 'all'))
+        // The same words from before don't count.
+        const lost = yield* Effect.flip(reply('reply-1', (input) => (isReply(input) ? 'nothing' : 'all')))
+        assert.strictEqual(lost.message, 'GitHub took too long to answer.')
+        const unknown = yield* Effect.flip(reply('reply-1', (input) => (input === '' ? 'all' : 'nothing')))
+        assert.strictEqual(unknown.message, 'GitHub took too long to answer. It may have been sent.')
         assert.lengthOf(gh.changes(), 1)
       }),
     ),

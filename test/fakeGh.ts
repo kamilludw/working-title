@@ -92,6 +92,8 @@ export const reviewThread = (changes: Record<string, unknown> = {}) => ({
 export interface GitHubState {
   /** What gh says instead of doing anything. */
   readonly fail?: { readonly code: number; readonly stderr: string } | null
+  /** What gh says after a mutation that GitHub did. */
+  readonly late?: string | null
   readonly url: string
   readonly template?: string | null
   readonly permission?: string
@@ -117,11 +119,14 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
   const reads = args.includes('--input') || args.includes('--body-file=-')
   const input = reads ? fs.readFileSync(0, 'utf8') : ''
   fs.appendFileSync(`${dir}/calls.jsonl`, `${JSON.stringify({ args, input })}\n`)
-  const say = (value: unknown) => process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value))
   const refuse = (stderr: string, code = 1) => {
     process.stderr.write(`${stderr}\n`)
     process.exitCode = code
   }
+  const say = (value: unknown) =>
+    state.late && input.includes('mutation')
+      ? refuse(state.late)
+      : process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value))
   const save = () => fs.writeFileSync(file, JSON.stringify(state))
   const flag = (name: string) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
   if (state.fail) return refuse(state.fail.stderr, state.fail.code)
@@ -185,6 +190,7 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
       thread.comments.nodes.push({
         id: `reply-${thread.comments.nodes.length}`,
         author: { login: 'ana' },
+        viewerDidAuthor: true,
         body: variables.body,
         createdAt: '2026-12-23T16:00:00Z',
         diffHunk: '',
@@ -243,6 +249,7 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
       })
       return say({ data: { repository: Object.fromEntries(answers) } })
     }
+    if (query.includes('on PullRequestReviewThread')) return say({ data: { node: thread ?? null } })
     if (query.includes('node(id:')) return say({ data: { node: { commits: state.moreChecks } } })
     const found = state.pullRequests.filter((one: { headRefName: string }) => one.headRefName === variables.branch)
     const asked = state.pullRequests.find((one: { number: number }) => one.number === variables.number) ?? null

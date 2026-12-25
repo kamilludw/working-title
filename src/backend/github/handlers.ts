@@ -21,7 +21,7 @@ import {
   wentOnAfter,
 } from './branch.ts'
 import { endOfFailure } from './failedLog.ts'
-import { gh, graphql, problemOf, type Repo, repoArg, tryGh } from './gh.ts'
+import { gh, graphql, problemOf, type Repo, repoArg, sendOnce, tryGh } from './gh.ts'
 import { readPullRequestDiff, threadFor } from './lineComments.ts'
 import * as Q from './queries.ts'
 
@@ -218,7 +218,12 @@ export const makeGitHub = () => {
       case 'Reply': {
         const { body, reviewThread: thread } = action
         if (body.trim() === '') return yield* new Rejected({ message: 'A reply can’t be empty.' })
-        return yield* graphql(Q.Replied)(repo, Q.REPLY, { thread, body }, { cwd })
+        return yield* sendOnce(
+          graphql(Q.Replied)(repo, Q.REPLY, { thread, body }, { cwd }),
+          Effect.map(graphql(Q.NewestReplies)(repo, Q.NEWEST_REPLIES, { thread }, { cwd }), (newest) =>
+            Q.isAnsweredWith(newest, action),
+          ),
+        )
       }
       case 'Resolve':
         return yield* graphql(Q.Resolved)(repo, Q.RESOLVE, { thread: action.reviewThread }, { cwd })

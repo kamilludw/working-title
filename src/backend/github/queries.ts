@@ -110,6 +110,9 @@ fragment Brief on PullRequest {
 export const REPLY = `mutation($thread: ID!, $body: String!) {
   addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } }
 }`
+export const NEWEST_REPLIES = `query($thread: ID!) {
+  node(id: $thread) { ... on PullRequestReviewThread { comments(last: 30) { nodes { id body viewerDidAuthor } } } }
+}`
 export const RESOLVE = `mutation($thread: ID!) {
   resolveReviewThread(input: { threadId: $thread }) { thread { id } }
 }`
@@ -264,6 +267,9 @@ export const ByBranch = Struct({
 export const Newest = Struct({
   repository: Struct({ pullRequest: Struct({ id: Text, baseRefName: Text, headRefOid: Text }) }),
 })
+export const NewestReplies = Struct({
+  node: Struct({ comments: nodes(Struct({ id: Text, body: Text, viewerDidAuthor: Schema.optional(Flag) })) }),
+})
 export const MoreChecks = Struct({ node: Struct({ commits: Commits }) })
 
 const RawSummary = Struct({
@@ -300,6 +306,17 @@ export const briefsIn = ({ repository }: typeof ByBranches.Type): ReadonlyArray<
 
 const present = <A>(list: { readonly nodes: ReadonlyArray<A | null> } | null) =>
   (list?.nodes ?? []).filter((node) => node !== null)
+const plain = (text: string) => text.replaceAll('\r\n', '\n').trim()
+/** Whether the user said `body` after `lastComment`, or at all when that is no longer among the newest. */
+export const isAnsweredWith = (
+  { node }: typeof NewestReplies.Type,
+  { body, lastComment }: { readonly body: string; readonly lastComment: string | null },
+) => {
+  const comments = present(node.comments)
+  return comments
+    .slice(comments.findIndex(({ id }) => id === lastComment) + 1)
+    .some((comment) => comment.viewerDidAuthor === true && plain(comment.body) === plain(body))
+}
 const nameOf = (author: typeof Author.Type) => author?.login ?? 'ghost'
 const TEAM = ['OWNER', 'MEMBER', 'COLLABORATOR']
 const commentOf = (raw: typeof Written.Type, at: string): Comment => ({

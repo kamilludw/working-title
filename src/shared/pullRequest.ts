@@ -172,7 +172,12 @@ export const PullRequestAction = Schema.Union([
     auto: Schema.Boolean,
   }),
   Schema.TaggedStruct('CancelAutoMerge', {}),
-  Schema.TaggedStruct('Reply', { reviewThread: Schema.String, body: Schema.String }),
+  /** `lastComment`: the last one that the user saw there. */
+  Schema.TaggedStruct('Reply', {
+    reviewThread: Schema.String,
+    lastComment: Schema.NullOr(Schema.String),
+    body: Schema.String,
+  }),
   Schema.TaggedStruct('Resolve', { reviewThread: Schema.String }),
   /**
    * Of the commit `headSha`, which the user saw. With newer ones nothing is sent, nor when one of the `comments` could

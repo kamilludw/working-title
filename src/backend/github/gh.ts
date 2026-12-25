@@ -39,6 +39,8 @@ const REASONS: ReadonlyArray<readonly [GitHubError['reason'], RegExp, string]> =
   ],
 ]
 
+const TOO_LONG = 'GitHub took too long to answer.'
+
 /** What to tell the user about a `gh` that failed. */
 export const problemOf = ({ code, stderr }: Pick<Output, 'code' | 'stderr'>) => {
   const [reason, , message] = REASONS.find(([, pattern]) => pattern.test(stderr)) ??
@@ -62,7 +64,7 @@ export const tryGh = Effect.fnUntraced(function* (args: ReadonlyArray<string>, o
         ? new GitHubError({ reason: 'noGh', message: 'Install gh, GitHub’s command line tool, first.', link: null })
         : message.includes('took too long')
           ? // What a network that swallows everything looks like.
-            new GitHubError({ reason: 'offline', message: 'GitHub took too long to answer.', link: null })
+            new GitHubError({ reason: 'offline', message: TOO_LONG, link: null })
           : new GitHubError({ reason: 'other', message, link: null }),
     ),
   )
@@ -75,6 +77,22 @@ export const gh = Effect.fnUntraced(function* (args: ReadonlyArray<string>, opti
 })
 
 export const repoArg = ({ host, name, owner }: Repo) => `--repo=${host}/${owner}/${name}`
+
+/** Sends something that must not be there twice. gh can fail after GitHub took it, so then `arrived` asks for it. */
+export const sendOnce = <A, R, R2>(
+  send: Effect.Effect<A, GitHubError, R>,
+  arrived: Effect.Effect<boolean, GitHubError, R2>,
+) =>
+  Effect.catch(send, (error) =>
+    arrived.pipe(
+      Effect.mapError(() =>
+        error.message === TOO_LONG
+          ? new GitHubError({ reason: error.reason, message: `${TOO_LONG} It may have been sent.`, link: null })
+          : error,
+      ),
+      Effect.flatMap((isThere) => (isThere ? Effect.void : Effect.fail(error))),
+    ),
+  )
 
 const parseJson = (text: string): unknown => {
   try {
