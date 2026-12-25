@@ -702,8 +702,8 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
         commit()
       }}
     >
-      {/* With only a part staged, a commit would have other code. */}
-      {groups.length < 2 && <Passed place={place} />}
+      {/* With only a part staged, or only the message changed, a commit would have other code. */}
+      {groups.length < 2 && !rewords && <Passed place={place} />}
       <div className="flex items-start rounded-lg border border-line bg-panel has-focus-visible:outline-2 has-focus-visible:outline-accent">
         <textarea
           aria-label="Commit message"
