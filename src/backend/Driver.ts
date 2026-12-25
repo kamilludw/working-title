@@ -6,7 +6,7 @@ import type {
   ApprovalId,
   BackgroundTask,
   Catalog,
-  ContextUse,
+  ContextFill,
   Failure,
   Grant,
   Item,
@@ -89,7 +89,7 @@ export type ProviderEvent =
       /** Whether it reads the shared memory anew. */
       readonly readsMemory: boolean
     }
-  | { readonly _tag: 'ContextUsed'; readonly context: ContextUse | null }
+  | { readonly _tag: 'ContextUsed'; readonly context: ContextFill | null }
   /** Everything the agent has running in the background now. */
   | { readonly _tag: 'BackgroundChanged'; readonly tasks: ReadonlyArray<BackgroundTask> }
   | {

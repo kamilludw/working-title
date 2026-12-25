@@ -1171,6 +1171,55 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('tells what fills a conversation only to who asks for it, and nobody else when only that changed', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      yield* first.threads.sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      const partsAre = (threads: Service, name: string | null) =>
+        threads.contextParts(id).pipe(
+          Stream.takeUntil((parts) => (parts?.[0]?.name ?? null) === name),
+          Stream.runDrain,
+          soon,
+        )
+      const part = (name: string) => [{ name, tokens: 5, inside: [] }]
+      const room = { used: 5, size: 10 }
+      let told = 0
+      const telling = yield* first.threads.workspace.pipe(
+        Stream.runForEach(({ threads }) =>
+          Effect.sync(() => {
+            told++
+            assert.isFalse(threads.some(({ context }) => context !== null && 'parts' in context))
+          }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      )
+      yield* partsAre(first.threads, null)
+      yield* emit({ _tag: 'ContextUsed', context: { ...room, parts: part('one') } })
+      yield* partsAre(first.threads, 'one')
+      const before = told
+      yield* emit({ _tag: 'ContextUsed', context: { ...room, parts: part('two') } })
+      yield* partsAre(first.threads, 'two')
+      assert.strictEqual(told, before)
+      assert.deepStrictEqual((yield* threadOf(first.threads, id))?.context, room)
+      yield* Fiber.interrupt(telling)
+      yield* first.quit
+
+      const { threads } = yield* launch
+      assert.deepStrictEqual((yield* threadOf(threads, id))?.context, room)
+      yield* partsAre(threads, 'two')
+      yield* threads.sendTurn(id, 'b')
+      yield* stateIs(threads, id, 'Running')
+      // As after a compaction.
+      yield* emit({ _tag: 'ContextUsed', context: { used: 1, size: 10 } })
+      yield* partsAre(threads, null)
+      assert.deepStrictEqual((yield* threadOf(threads, id))?.context, { used: 1, size: 10 })
+    }),
+  )
+
   it.live('hands the messages to another agent once, and goes back for free before that', () =>
     Effect.gen(function* () {
       const { calls, conversation, dir, launch, ready, ...rest } = yield* setup

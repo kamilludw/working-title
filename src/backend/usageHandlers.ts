@@ -21,6 +21,7 @@ export const usageHandlers = Effect.gen(function* () {
     ReadThreadUsage: ({ threadId }) =>
       sql`SELECT account, provider, ${sums} FROM token_usage WHERE threadId = ${threadId}
         GROUP BY account, provider ORDER BY min(at)`.pipe(Effect.flatMap(decodeAccounts), Effect.orDie),
+    WatchContextParts: ({ threadId }) => threads.contextParts(threadId),
     ContinueAfterLimit: ({ threadId }) => threads.continueAfterLimit(threadId),
   })
 })

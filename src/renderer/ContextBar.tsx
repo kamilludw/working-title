@@ -13,7 +13,7 @@ import {
   type TokenUse,
 } from '../shared/domain.ts'
 import { newTokens, tokens, worth } from './amounts.ts'
-import { threadUsageAtom, transcriptAtom } from './backend.ts'
+import { contextPartsAtom, threadUsageAtom, transcriptAtom } from './backend.ts'
 import { estimateParts } from './contextParts.ts'
 import { Icon } from './Icon.tsx'
 import { Meter } from './Meter.tsx'
@@ -87,23 +87,27 @@ const PartRow = (props: { readonly part: ContextPart; readonly used: number }) =
   )
 }
 
-/** What takes the space. Only Claude tells; for the others it is estimated from the chat. */
-const Parts = (props: { readonly context: ContextUse; readonly threadId: ThreadId; readonly provider: Provider }) => {
-  const { context, provider } = props
+const PartList = (props: { readonly parts: ReadonlyArray<ContextPart>; readonly used: number }) => (
+  <ul aria-label="What takes the space" className="space-y-1.5">
+    {props.parts.map((part) => (
+      <PartRow key={part.name} part={part} used={props.used} />
+    ))}
+  </ul>
+)
+const ToldParts = (props: { readonly used: number; readonly threadId: ThreadId }) => {
+  const result = useAtomValue(contextPartsAtom(props.threadId))
+  if (AsyncResult.isFailure(result)) return <p className="text-bad">Could not be read.</p>
+  if (!AsyncResult.isSuccess(result)) return null
+  if (result.value === null) return <p className="text-muted">What takes the space shows after Claude’s next answer.</p>
+  return <PartList parts={result.value} used={props.used} />
+}
+const EstimatedParts = (props: { readonly used: number; readonly threadId: ThreadId }) => {
   const transcript = useAtomValue(transcriptAtom(props.threadId))
-  if (provider === 'claude' && !context.parts)
-    return <p className="text-muted">What takes the space shows after Claude’s next answer.</p>
   const items = AsyncResult.isSuccess(transcript) ? transcript.value.items : []
   return (
     <>
-      <ul aria-label="What takes the space" className="space-y-1.5">
-        {(context.parts ?? estimateParts(items, context.used)).map((part) => (
-          <PartRow key={part.name} part={part} used={context.used} />
-        ))}
-      </ul>
-      {!context.parts && (
-        <p className="text-xs text-muted">Estimated from the chat: Codex only tells how much it is in all.</p>
-      )}
+      <PartList parts={estimateParts(items, props.used)} used={props.used} />
+      <p className="text-xs text-muted">Estimated from the chat: Codex only tells how much it is in all.</p>
     </>
   )
 }
@@ -117,6 +121,7 @@ export const ContextBar = (props: {
 }) => {
   const { size, used } = props.context
   const percent = (used / size) * 100
+  const Parts = props.provider === 'claude' ? ToldParts : EstimatedParts
   const id = useId()
   const [open, setOpen] = useState(false)
   return (
@@ -147,7 +152,8 @@ export const ContextBar = (props: {
                 <span className="flex-1">Context</span>
                 {tokens(used)} of {tokens(size)}
               </h3>
-              <Parts context={props.context} threadId={props.threadId} provider={props.provider} />
+              {/* Only Claude tells. */}
+              <Parts used={used} threadId={props.threadId} />
             </section>
             <section aria-label="In all" className="border-t border-line pt-2">
               <h3 className="font-semibold">Used in all</h3>

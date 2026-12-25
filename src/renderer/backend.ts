@@ -87,6 +87,12 @@ export const usageAtom = Atom.family((accountId: AccountId) =>
 export const healthAtom = Backend.query('ReadHealth', undefined)
 export const dailyUsageAtom = Backend.query('ReadUsage', undefined)
 export const threadUsageAtom = Atom.family((threadId: ThreadId) => Backend.query('ReadThreadUsage', { threadId }))
+/** Only read while it is shown: it changes at every step. */
+export const contextPartsAtom = Atom.family((threadId: ThreadId) =>
+  Backend.runtime
+    .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchContextParts', { threadId })))))
+    .pipe(Atom.setIdleTTL(0)),
+)
 export const projectContextAtom = Atom.family((projectId: ProjectId) =>
   Backend.query('ReadProjectContext', { projectId }),
 )

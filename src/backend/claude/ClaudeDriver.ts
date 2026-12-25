@@ -12,7 +12,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk/core'
 import { Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
-import { type ApprovalId, type ContextUse, isRefusal, UNSET } from '../../shared/domain.ts'
+import { type ApprovalId, type ContextFill, isRefusal, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { within } from '../awakeTime.ts'
@@ -189,15 +189,15 @@ export const openSession = Effect.fnUntraced(function* (
   )
 
   /** Claude tells this from what it has at hand, without a request to its service. */
-  let context: ContextUse | null = null
-  let parts: ContextUse['parts']
+  let context: ContextFill | null = null
+  let parts: ContextFill['parts']
   /** Keeps the last known ones until Claude tells the new, or the list would go away and come back at every step. */
   const withParts = (event: ProviderEvent): ProviderEvent => {
     if (event._tag !== 'ContextUsed') return event
     if (event.context === null) parts = undefined
     return event.context && parts ? { ...event, context: { ...event.context, parts } } : event
   }
-  const tellParts = (asked: ContextUse) =>
+  const tellParts = (asked: ContextFill) =>
     Effect.tryPromise(() => claude.getContextUsage({ detail: 'summary' })).pipe(
       Effect.timeout('5 seconds'),
       Effect.tap((usage) =>

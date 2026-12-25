@@ -4,7 +4,7 @@ import { SqlClient, SqlError } from 'effect/sql'
 import {
   Account,
   AccountId,
-  ContextUse,
+  ContextFill,
   formerly,
   Grant,
   Item,
@@ -33,7 +33,7 @@ const ThreadRow = Schema.Struct({
   settings: Schema.fromJsonString(Settings),
   permission: Permission,
   planning: Schema.BooleanFromBit,
-  context: Schema.NullOr(Schema.fromJsonString(ContextUse)),
+  context: Schema.NullOr(Schema.fromJsonString(ContextFill)),
   account: AccountId,
   worktree: Schema.NullOr(Schema.fromJsonString(Worktree)),
   queue: Schema.fromJsonString(Schema.Array(QueuedMessage)),

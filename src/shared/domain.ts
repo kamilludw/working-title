@@ -79,13 +79,15 @@ const Named = Schema.Struct({ name: Schema.String, tokens: Schema.Number })
 export const ContextPart = Schema.Struct({ ...Named.fields, inside: Schema.Array(Named) })
 export type ContextPart = typeof ContextPart.Type
 /** How full an agent's conversation is, in tokens. */
-export const ContextUse = Schema.Struct({
-  used: Schema.Number,
-  size: Schema.Number,
-  /** What `used` consists of. Not there when the agent doesn't tell. */
+export const ContextUse = Schema.Struct({ used: Schema.Number, size: Schema.Number })
+export type ContextUse = typeof ContextUse.Type
+/** With what `used` consists of. Too much to send with every thread. */
+export const ContextFill = Schema.Struct({
+  ...ContextUse.fields,
+  /** Not there when the agent doesn't tell. */
   parts: Schema.optionalKey(Schema.Array(ContextPart)),
 })
-export type ContextUse = typeof ContextUse.Type
+export type ContextFill = typeof ContextFill.Type
 
 /** A limit of the plan that an account is on. */
 export const UsageLimit = Schema.Struct({

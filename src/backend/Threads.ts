@@ -28,6 +28,7 @@ import {
   ApprovalId,
   accountLabel,
   type Catalog,
+  type ContextPart,
   type Errand,
   type Failure,
   formerly,
@@ -235,8 +236,11 @@ export interface Finished extends Work {
   readonly isDone: boolean
 }
 
-/** A thread's row without what only the backend needs. */
-const forWindow = <Row extends Partial<ThreadRow>>({ sharedSeen: _, providerThreadId: __, ...row }: Row) => row
+/** A thread's row without what only the backend needs. The window gets all threads at every change of one. */
+const forWindow = <Row extends Partial<ThreadRow>>({ sharedSeen: _, providerThreadId: __, ...row }: Row) => ({
+  ...row,
+  ...(row.context && { context: { used: row.context.used, size: row.context.size } }),
+})
 
 export class Threads extends Context.Service<
   Threads,
@@ -324,6 +328,8 @@ export class Threads extends Context.Service<
     /** For every thread, from its next turn on. */
     readonly setGrant: (grant: Grant, on: boolean) => Effect.Effect<void>
     readonly watch: (id: ThreadId) => Stream.Stream<ThreadEvent, Rejected>
+    /** What fills the context of its agent, null until the agent tells. */
+    readonly contextParts: (id: ThreadId) => Stream.Stream<ReadonlyArray<ContextPart> | null, Rejected>
     readonly findThread: (id: ThreadId) => Effect.Effect<Thread, Rejected>
     /** Whether its agent has left something running, or a timer, that would end with it. */
     readonly isNeeded: (id: ThreadId) => Effect.Effect<boolean>
@@ -402,6 +408,7 @@ export class Threads extends Context.Service<
       const live = new Map<ThreadId, Live>()
       const touched = yield* PubSub.unbounded<ThreadId>()
       const finished = yield* PubSub.unbounded<Finished>()
+      const refilled = yield* PubSub.unbounded<ThreadId>()
       let lookedAt: ReadonlyArray<ThreadId> = []
       /** What `setUnread` gave threads as `unread`, since the user last went to another one. */
       const setByUser = new Map<ThreadId, number>()
@@ -945,8 +952,14 @@ export class Threads extends Context.Service<
             return yield* saveRow(thread, {
               sharedSeen: afterStartingOver(thread.row.sharedSeen, event.readsMemory),
             })
-          case 'ContextUsed':
-            return yield* update(thread, { context: event.context })
+          case 'ContextUsed': {
+            // Often only the parts are new, which the window asks for by itself.
+            const { context } = thread.row
+            const isSame = context?.used === event.context?.used && context?.size === event.context?.size
+            yield* (isSame ? saveRow : update)(thread, { context: event.context })
+            yield* PubSub.publish(refilled, thread.row.id)
+            return
+          }
           case 'BackgroundChanged':
             return yield* patchThread(thread.row.id, { background: event.tasks })
           case 'TokensUsed': {
@@ -1504,13 +1517,13 @@ export class Threads extends Context.Service<
           const { row, transcript } = yield* open(id)
           const index = transcript.items.findIndex((item) => item.id === message)
           if (index < 0) return yield* gone
-          const fork = {
+          const fork: ThreadRow = {
             ...row,
             id: ThreadId.make(randomUUID()),
             title: `${row.title} · fork`,
             // As for every new thread.
             settings: { ...row.settings, speed: null, ultracode: null },
-            permission: row.permission === 'full' ? ('ask' as const) : row.permission,
+            permission: row.permission === 'full' ? 'ask' : row.permission,
             // The agent's own conversation can't be cut. It gets the messages as if from another agent.
             providerThreadId: null,
             providerThreadOf: null,
@@ -1879,6 +1892,19 @@ export class Threads extends Context.Service<
                 Stream.filter((entry) => entry.seq > seq),
                 Stream.map((entry) => entry.event),
                 Stream.prepend([{ _tag: 'Snapshot', ...transcript } satisfies ThreadEvent]),
+              )
+            }),
+          ),
+
+        contextParts: (id) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const thread = yield* open(id)
+              const subscription = yield* PubSub.subscribe(refilled)
+              return Stream.fromSubscription(subscription).pipe(
+                Stream.filter((other) => other === id),
+                Stream.prepend([id]),
+                Stream.map(() => thread.row.context?.parts ?? null),
               )
             }),
           ),
