@@ -269,6 +269,10 @@ describe('Schedules', () => {
         yield* TestClock.adjust('16 hours')
         yield* untilCount(1)
         process.env.TZ = 'America/New_York'
+        yield* TestClock.adjust('1 minute')
+        // What the page shows as the next run.
+        const [[saved] = []] = yield* Stream.runCollect(Stream.take((yield* Schedules).all, 1))
+        assert.strictEqual(saved && nextRun(when, saved.since), at('2026-12-24T23:30'))
         // Half past eleven again, on the same day.
         yield* TestClock.setTime(at('2026-12-24T12:00'))
         assert.lengthOf((yield* titles) ?? [], 1)

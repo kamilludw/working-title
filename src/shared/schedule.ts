@@ -30,7 +30,7 @@ export const Schedule = Schema.Struct({
   permission: Schema.Literals(['ask', 'edit']),
   when: When,
   on: Schema.Boolean,
-  /** Runs after this moment, in milliseconds as `Date.now()`: its last run, or when it was last changed. */
+  /** Runs after this moment, in milliseconds as `Date.now()`: its last run, one left out, or when it was last changed. */
   since: Schema.Number,
 })
 export type Schedule = typeof Schedule.Type

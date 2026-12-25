@@ -90,9 +90,7 @@ export class Schedules extends Context.Service<
         yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly' })
         const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
         if (recent === null || recent > now) return
-        const date = dayOf(new Date(recent))
-        if (date <= (ran.get(schedule.id) ?? '')) return
-        ran.set(schedule.id, date)
+        ran.set(schedule.id, dayOf(new Date(recent)))
         yield* start(schedule, true).pipe(
           Effect.catchCause((cause) => Effect.logError('a schedule could not start', cause)),
         )
@@ -107,7 +105,10 @@ export class Schedules extends Context.Service<
         yield* reload
         for (const schedule of SubscriptionRef.getUnsafe(all)) {
           const due = schedule.on ? nextRun(schedule.when, schedule.since) : null
-          if (due !== null && due <= now) yield* runOne(schedule, now)
+          if (due === null) continue
+          // Left out ahead of its time, so that the page doesn't promise it.
+          if (dayOf(new Date(due)) <= (ran.get(schedule.id) ?? '')) yield* write({ ...schedule, since: due })
+          else if (due <= now) yield* runOne(schedule, now)
         }
       }).pipe(Effect.catchCause((cause) => Effect.logError('schedules could not run', cause)))
       // Often, because a timer for the exact moment would be late after the computer slept.
