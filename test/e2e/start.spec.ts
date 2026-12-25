@@ -188,6 +188,22 @@ test('say when a ticket is in the project folder itself', async ({ hearthside })
   await expect(lines).toHaveText(['ORCH-5· project folder'])
 })
 
+test('two tickets never share the branch that names both', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.git('worktree', 'add', '-q', '-b', 'ORCH-42-ORCH-43-merge', '../merge')
+  await expect(box(hearthside)).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+Shift+N')
+  await dialog(hearthside).getByLabel('Tickets').fill('ORCH-42\nORCH-43')
+  const lines = dialog(hearthside).getByRole('list', { name: 'Branches' }).getByRole('listitem')
+  await expect(lines).toHaveText(['ORCH-42-ORCH-43-merge· worktreeNew branch', 'ORCH-43'])
+  await dialog(hearthside).getByRole('button', { name: 'Start 2' }).click()
+  await expect(dialog(hearthside)).toBeHidden()
+  const where = page.getByRole('button', { name: /^Works in/ })
+  await expect(where).toHaveText('ORCH-42-ORCH-43-merge')
+  await hearthside.sidebar().getByText('ORCH-43', { exact: true }).first().click()
+  await expect(where).toHaveText('ORCH-43')
+})
+
 test('choose what the agents of tickets may do, and full access each time', async ({ hearthside }) => {
   const { page } = hearthside
   const permission = dialog(hearthside).getByLabel('Permissions')

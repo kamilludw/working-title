@@ -178,11 +178,12 @@ export const StartTickets = (props: {
     const timer = setTimeout(() => void call((client) => lookUp(client, asking.split(' '))), 200)
     return () => clearTimeout(timer)
   }, [project.id, asking, busy])
-  /** Two chats of one ticket would share the place, so only the first line gets it. */
+  /** Two chats would share the place of one ticket, or of a branch that names both, so only the first line gets it. */
   const placeOf = (known: Places, ticket: Ticket) => {
-    const key = keyOf(ticket)
-    const isFirst = tickets.find((other) => keyOf(other.ticket) === key)?.ticket === ticket
-    return key !== null && isFirst ? (known.get(`${project.id} ${key}`) ?? null) : null
+    const foundFor = (it: Ticket) => known.get(`${project.id} ${keyOf(it)}`) ?? null
+    const place = foundFor(ticket)
+    const first = tickets.find((other) => foundFor(other.ticket)?.branch === place?.branch)
+    return first?.ticket === ticket ? place : null
   }
 
   const start = async (send: boolean) => {
