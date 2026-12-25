@@ -342,6 +342,13 @@ const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> 
 export const errandLine = (by: Errand, status: ItemStatus) =>
   ERRANDS[by][status === 'failed' || status === 'interrupted' ? 'lost' : 'sent']
 
+/** What a step does to files. One that was declined or stopped may have changed nothing, or only some of them. */
+export const changeLine = (
+  status: ItemStatus,
+  changes: ReadonlyArray<PathChange>,
+  nameOf = ({ path }: PathChange) => path,
+) => `${status === 'completed' ? 'Changed' : 'Change'} ${changes.map(nameOf).join(', ')}`
+
 export const Question = Schema.Struct({
   id: Schema.String,
   text: Schema.String,

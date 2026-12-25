@@ -1,4 +1,12 @@
-import { errandLine, type FileChange, type Item, type ItemStatus, type PathChange, type PlanStep } from './domain.ts'
+import {
+  changeLine,
+  errandLine,
+  type FileChange,
+  type Item,
+  type ItemStatus,
+  type PathChange,
+  type PlanStep,
+} from './domain.ts'
 
 /** Of a command or a tool, when the rest is left out. */
 const LONGEST = 160
@@ -76,7 +84,7 @@ const partOf = ({ content, status }: Item, isFull: boolean, shorten: (text: stri
       const name = ({ kind, path }: PathChange) => `${code(shorten(path))}${KINDS[kind]}`
       const diff = (change: typeof FileChange.Type) =>
         change.diff === '' ? '' : `${name(change)}\n\n${block(change.diff, 'diff')}`
-      return did(`Changed ${content.changes.map(name).join(', ')}${outcome}`, ...content.changes.map(diff))
+      return did(`${changeLine(status, content.changes, name)}${outcome}`, ...content.changes.map(diff))
     }
     case 'Subagent':
       return did(

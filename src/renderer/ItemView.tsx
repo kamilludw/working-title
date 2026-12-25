@@ -1,7 +1,15 @@
 import { useAtomValue } from '@effect/atom-react'
 import { createContext, memo, type ReactNode, useContext, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { errandLine, type ImageId, type Item, type ItemId, type ItemStatus, type ThreadId } from '../shared/domain.ts'
+import {
+  changeLine,
+  errandLine,
+  type ImageId,
+  type Item,
+  type ItemId,
+  type ItemStatus,
+  type ThreadId,
+} from '../shared/domain.ts'
 import { isWaiting } from '../shared/transcript.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { CopyButton } from './CopyButton.tsx'
@@ -336,7 +344,7 @@ const ItemView = ({
           {...details}
           summary={
             <Code repeated>
-              <ShortPaths>{`Changed ${content.changes.map(({ path }) => path).join(', ')}`}</ShortPaths>
+              <ShortPaths>{changeLine(status, content.changes)}</ShortPaths>
             </Code>
           }
         >

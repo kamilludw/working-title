@@ -79,6 +79,14 @@ Thanks
     assert.include(text, '- Ran `cat a.ts`\n\n  ````text\n  one\n  ```\n  two\n  ````\n\n- Used')
     assert.include(text, '  ```diff\n  -1\n  +2\n  ```')
   })
+  it('says that a file was changed only once it was', () => {
+    const change = (status: Item['status']) =>
+      item({ _tag: 'FileChange', changes: [{ path: 'a.ts', kind: 'update', diff: '' }] }, status)
+    const textOf = (status: Item['status']) => toMarkdown({ title: 'x', items: [change(status)] }, { full: false })
+    assert.include(textOf('declined'), '- Change `a.ts` (declined)')
+    assert.include(textOf('interrupted'), '- Change `a.ts` (stopped)')
+    assert.include(textOf('completed'), '- Changed `a.ts`\n')
+  })
   it('says so when what the app sent never reached the agent', () => {
     // Interrupted when the user stopped it before the agent had it.
     for (const status of ['failed', 'interrupted'] as const) {

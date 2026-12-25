@@ -26,6 +26,7 @@ import { resolve, withModel } from '../src/renderer/settings.ts'
 import { nextZoom, ZOOMS } from '../src/shared/appearance.ts'
 import {
   type Catalog,
+  changeLine,
   ImageId,
   type Item,
   type ItemContent,
@@ -85,6 +86,13 @@ it('has no atoms in a family of families: nothing would hold the inner one, and 
   expect('Atom.family((a: A) =>\n  Atom.family((b) => c))').toMatch(nested)
   for (const file of globSync('src/renderer/**/*.{ts,tsx}'))
     expect(readFileSync(file, 'utf8'), file).not.toMatch(nested)
+})
+
+it('says that files were changed only once they were', () => {
+  const changes = ['a.ts', 'b.ts'].map((path) => ({ path, kind: 'update' as const }))
+  expect(changeLine('completed', changes)).toBe('Changed a.ts, b.ts')
+  for (const status of ['running', 'failed', 'declined', 'interrupted'] as const)
+    expect(changeLine(status, changes)).toBe('Change a.ts, b.ts')
 })
 
 describe('versions', () => {

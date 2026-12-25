@@ -1,4 +1,4 @@
-import type { ItemContent } from '../shared/domain.ts'
+import { changeLine, type ItemContent } from '../shared/domain.ts'
 
 export type Subagent = Extract<ItemContent, { _tag: 'Subagent' }>
 
@@ -14,7 +14,8 @@ const stepOf = (content: ItemContent) => {
     case 'Tool':
       return content.name
     case 'FileChange':
-      return `Changed ${content.changes.map(({ path }) => path).join(', ')}`
+      // It has only begun.
+      return changeLine('running', content.changes)
     case 'Subagent':
       return `Started “${content.name}”`
     default:

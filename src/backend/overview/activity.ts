@@ -1,4 +1,4 @@
-import { type Approval, errandLine, type Item, isActive, type Thread } from '../../shared/domain.ts'
+import { type Approval, changeLine, errandLine, type Item, isActive, type Thread } from '../../shared/domain.ts'
 import { askingIn } from '../../shared/openQuestions.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 import { checkIn, isLastWord } from '../../shared/transcript.ts'
@@ -23,7 +23,7 @@ const textOf = ({ content, status }: Item): string => {
     case 'Tool':
       return oneLine(content.name)
     case 'FileChange':
-      return oneLine(`Changed ${content.changes.map(({ path }) => path).join(', ')}`)
+      return oneLine(changeLine(status, content.changes))
     case 'Subagent':
       return oneLine([content.name, content.steps.at(-1)].filter(Boolean).join(': '))
     default:
