@@ -1,10 +1,10 @@
-import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
 import type { ProjectContext } from '../shared/domain.ts'
 import { Rejected } from '../shared/rejected.ts'
-import { findClaudeSkills, findSkills, foldersUpwards } from './claude/skills.ts'
+import { findClaudeSkills, findSkills } from './claude/skills.ts'
+import { instructionFiles } from './codex/claudeMd.ts'
 import * as SharedContext from './SharedContext.ts'
 
 /** What the agents get in a folder, for the user to see. */
@@ -18,9 +18,7 @@ export const readProjectContext = Effect.fn('readProjectContext')(function* (cwd
     return {
       instructions: [
         ...(instructions === '' ? [] : [join(home, '.agents/AGENTS.md')]),
-        ...foldersUpwards(cwd)
-          .flatMap((dir) => ['AGENTS.md', 'CLAUDE.md'].map((name) => join(dir, name)))
-          .filter((path) => existsSync(path)),
+        ...(await instructionFiles(cwd)),
       ],
       skills: [...new Set(skills.map(({ name }) => name))].sort(),
       mcpServers: Object.keys(mcpServers),

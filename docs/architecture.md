@@ -187,7 +187,7 @@ flowchart LR
 
 ### Precedence and conflicts
 - Additive, not overriding: Claude still loads `~/.claude/CLAUDE.md` and repo CLAUDE.md; Codex still loads `~/.codex/AGENTS.md`. Native user files stay per tool.
-- Dir with both AGENTS.md and CLAUDE.md: Claude reads both, Codex only AGENTS.md → we add the CLAUDE.md to its `developerInstructions`, unless it only imports or repeats the other (`src/backend/codex/claudeMd.ts`).
+- Dir with both AGENTS.md and CLAUDE.md: Claude reads both, Codex only AGENTS.md → we add the CLAUDE.md to its `developerInstructions`, unless it only imports or repeats the other (`src/backend/codex/claudeMd.ts`). Also what only Claude looks for, in any folder from the repo's root down: `.claude/CLAUDE.md`, `CLAUDE.local.md`, and `.claude/rules/**/*.md` without `paths`. Each is marked as a file of the project (ADR 150), 32 KB in all, and it says what was cut. Not in a fork's worktree.
 - Skills: Claude ≥2.1.309 runs a bridged skill that clashes with a native one as `<repo-key>:<name>` (bridge folder name); Codex lists both. A notice names skipped ones.
 - “Only when asked” (`askedOnlyInClaude`, `askedOnlyInCodex`): each agent has a mark that the other ignores. Codex's becomes `skillOverrides: user-invocable-only` in Claude's settings, by the name of the folder (`<repo-key>:<name>` for one that clashes); tried with 2.1.354. Claude's becomes a line in Codex's `developerInstructions`, as Codex can only switch a skill off, `/name` too.
 - MCP same name: Codex merges `thread/start.config` into user/project config field by field and fails when command and URL mix, so that server is dropped from ours with a notice; Claude: SDK `mcpServers` wins for `reconnectMcpServer`/`toggleMcpServer` name resolution (≥2.1.257); load-time precedence unverified.
@@ -200,7 +200,7 @@ flowchart LR
 - Not a goal for now (ADR 20). Terminal bridge (design A in [research](research/shared-context.md#designs-considered)) parked in roadmap Later.
 
 ### Parity gaps (accepted v1)
-- Instructions: Codex never loads AGENTS.md below cwd or above the repo root, caps at 32 KiB, shows `@path` literally; Claude does all three. Keep repo AGENTS.md single-file, import-free, <32 KiB.
+- Instructions: Codex never loads AGENTS.md below cwd or above the repo root, caps at 32 KiB, shows `@path` literally; Claude does all three. It gets no `.claude/rules` with `paths`. Keep repo AGENTS.md single-file, import-free, <32 KiB.
 - Native user files (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) and native MCP configs still load per tool: "same" means the shared layer only.
 - Skill behaviour: Claude-only frontmatter features, see canonical layout.
 - Windows: bridge symlinks need Developer Mode; junctions untested.

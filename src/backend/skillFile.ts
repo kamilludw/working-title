@@ -8,6 +8,10 @@ const plainValue = (frontmatter: string, key: string) => {
   return /^(?:null|~)$/.test(value) ? '' : value.replace(/^(["'])(.*)\1$/, '$2')
 }
 
+/** Empty when the text has none that is complete. */
+export const frontmatterOf = (text: string) =>
+  /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[1] ?? ''
+
 /** What the `SKILL.md` in a folder says about itself. One that can't be read says nothing. */
 export const readSkill = async (folder: string) => {
   const path = join(folder, 'SKILL.md')
@@ -16,7 +20,7 @@ export const readSkill = async (folder: string) => {
     readFile(join(folder, 'agents/openai.yaml'), 'utf8').catch(() => ''),
     lstat(path).catch(() => null),
   ])
-  const frontmatter = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[1] ?? ''
+  const frontmatter = frontmatterOf(text)
   return {
     name: plainValue(frontmatter, 'name'),
     description: plainValue(frontmatter, 'description'),
