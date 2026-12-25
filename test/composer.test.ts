@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { diffLines } from '../src/renderer/diffLines.ts'
-import { matchesIn } from '../src/renderer/finding.ts'
+import { finderFor } from '../src/renderer/finding.ts'
 import { filesMatching, mentionAt, mentionFile, putFiles } from '../src/renderer/mentions.ts'
 import { ownMessage, summaryOf, toRows } from '../src/renderer/rows.ts'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
@@ -129,16 +129,39 @@ describe('finding', () => {
       item('b', { _tag: 'Command', command: 'ls', output: 'BOLD TEXT' }),
       item('c', { _tag: 'FileChange', changes: [{ path: 'bold.ts', kind: 'add', diff: 'x' }] }),
     ]
-    expect(matchesIn(items, 'bold text')).toEqual([
+    const found = finderFor('bold text').lookIn(items)
+    expect([0, 1, 2, 3].map(found.matchAt)).toEqual([
       { item: 'a', nth: 0 },
       { item: 'a', nth: 1 },
       { item: 'b', nth: 0 },
+      null,
     ])
-    expect(matchesIn(items, 'bold.ts')).toHaveLength(1)
-    expect(matchesIn(items, ' ')).toEqual([])
+    expect(found.count).toBe(3)
+    expect(finderFor('bold.ts').lookIn(items).count).toBe(1)
+    expect(finderFor(' ').lookIn(items).count).toBe(0)
   })
   it('counts what a message of the user’s shows, not how its code is marked', () => {
     const items = [item('a', { _tag: 'UserMessage', text: 'see tests\n```ts\ntsc()\n```' })]
-    expect(matchesIn(items, 'ts')).toHaveLength(2)
+    expect(finderFor('ts').lookIn(items).count).toBe(2)
+  })
+  it('only looks again in what has changed', () => {
+    let reads = 0
+    const read = (id: string, output: string) =>
+      item(id, {
+        _tag: 'Command',
+        command: '',
+        get output() {
+          reads++
+          return output
+        },
+      })
+    const [a, b] = [read('a', 'one one'), read('b', 'one')]
+    const finder = finderFor('one')
+    expect(finder.lookIn([a, b]).count).toBe(3)
+    expect(reads).toBe(2)
+    const found = finder.lookIn([a, read('b', 'one, one')])
+    expect(found.count).toBe(4)
+    expect(found.matchAt(3)).toEqual({ item: 'b', nth: 1 })
+    expect(reads).toBe(3)
   })
 })

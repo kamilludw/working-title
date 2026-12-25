@@ -15,7 +15,7 @@ import {
 import type { Item, ItemId, ThreadId } from '../shared/domain.ts'
 import { useAppCommands } from './commands.ts'
 import { FindBar } from './FindBar.tsx'
-import { matchesIn, rangesIn } from './finding.ts'
+import { finderFor, rangesIn } from './finding.ts'
 import { Icon } from './Icon.tsx'
 import { RowView, StayContext } from './ItemView.tsx'
 import { ownMessage, type Row, replyAtEnd, toRows } from './rows.ts'
@@ -103,6 +103,7 @@ const LazyRow = (props: {
   )
 }
 
+const NOTHING = finderFor('')
 const isElsewhere = () => document.activeElement?.closest('.cm-editor, [data-screen]') != null
 
 export interface TranscriptControls {
@@ -220,8 +221,18 @@ export const Transcript = ({
   const [asked, setAsked] = useState(0)
   /** The message of the user's that was gone to last. `top` is where that led to: near the end it isn't at the top edge. */
   const stepped = useRef<{ readonly item: ItemId; readonly at: number; readonly top: number } | null>(null)
-  const matches = useMemo(() => (query === null ? [] : matchesIn(items, query)), [items, query])
-  const match = matches[at]
+  /** Follows the query once the user stops typing, as looking through a long chat takes a moment. */
+  const [finder, setFinder] = useState(NOTHING)
+  const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const found = useMemo(() => finder.lookIn(items), [items, finder])
+  const match = useMemo(() => found.matchAt(at), [found, at])
+  const lookFor = (query: string) => {
+    clearTimeout(typing.current)
+    const next = finderFor(query)
+    setFinder(next)
+    // The newest: that is where the user mostly is.
+    setAt(Math.max(0, next.lookIn(items).count - 1))
+  }
   useAppCommands([
     {
       id: 'find',
@@ -286,10 +297,10 @@ export const Transcript = ({
   }, [target, shown])
   useEffect(() => {
     const element = match && log.current?.querySelector(`[data-item="${CSS.escape(match.item)}"]`)
-    if (!element || query === null) return
+    if (!element) return
     setFollowing(false)
     const mark = () => {
-      const ranges = rangesIn(element, query)
+      const ranges = rangesIn(element, finder.query)
       const now = ranges[Math.min(match.nth, ranges.length - 1)]
       CSS.highlights.set('find', new Highlight(...ranges))
       CSS.highlights.set('find-now', new Highlight(...(now ? [now] : [])))
@@ -304,7 +315,7 @@ export const Transcript = ({
       observer.disconnect()
       CSS.highlights.clear()
     }
-  }, [match?.item, match?.nth, query])
+  }, [match?.item, match?.nth, finder])
 
   return (
     <div className="@container relative flex min-h-0 flex-1 flex-col">
@@ -314,15 +325,21 @@ export const Transcript = ({
           label="Find in chat"
           query={query}
           at={at + 1}
-          count={matches.length}
+          count={found.count}
+          stale={query !== finder.query}
           onQuery={(query) => {
             setQuery(query)
-            // The newest: that is where the user mostly is.
-            setAt(Math.max(0, matchesIn(items, query).length - 1))
+            clearTimeout(typing.current)
+            if (query === '') lookFor('')
+            else typing.current = setTimeout(lookFor, 120, query)
           }}
-          onStep={(step) => setAt((at + step + matches.length) % matches.length)}
+          onStep={(step) => {
+            if (query !== finder.query) lookFor(query)
+            else setAt((at + step + found.count) % found.count)
+          }}
           onClose={() => {
             setQuery(null)
+            lookFor('')
             // It may have ended where the newest is.
             onScroll()
             onFound()

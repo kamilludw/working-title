@@ -9,6 +9,8 @@ export const FindBar = (props: {
   /** The match in sight, from 1. */
   readonly at: number
   readonly count: number
+  /** The query is newer than the count. */
+  readonly stale?: boolean
   readonly onQuery: (query: string) => void
   /** By -1 for an older match, 1 for a newer one. */
   readonly onStep: (step: 1 | -1) => void
@@ -18,7 +20,7 @@ export const FindBar = (props: {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return
     if (event.key === 'Escape') props.onClose()
-    else if (event.key === 'Enter') none || props.onStep(event.shiftKey ? 1 : -1)
+    else if (event.key === 'Enter') (none && !props.stale) || props.onStep(event.shiftKey ? 1 : -1)
     else return
     event.preventDefault()
   }
@@ -38,7 +40,7 @@ export const FindBar = (props: {
         onKeyDown={onKeyDown}
       />
       <span role="status" className="px-2 text-muted tabular-nums">
-        {props.query.trim() !== '' && (none ? 'None' : `${props.at} of ${props.count}`)}
+        {props.query.trim() !== '' && (none ? !props.stale && 'None' : `${props.at} of ${props.count}`)}
       </span>
       <IconButton icon="arrowUp" label="Previous match" disabled={none} onClick={() => props.onStep(-1)} />
       <IconButton icon="arrowDown" label="Next match" disabled={none} onClick={() => props.onStep(1)} />

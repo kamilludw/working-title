@@ -41,11 +41,9 @@ const searchable = (item: Item) => {
   return text
 }
 
-const placesIn = (text: string, wanted: string) => {
-  const places: Array<number> = []
-  if (wanted === '') return places
-  for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + wanted.length)) places.push(at)
-  return places
+function* placesIn(text: string, wanted: string) {
+  if (wanted === '') return
+  for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + wanted.length)) yield at
 }
 
 export interface Match {
@@ -53,12 +51,43 @@ export interface Match {
   /** Which of the matches in that item. */
   readonly nth: number
 }
-export const matchesIn = (items: ReadonlyArray<Item>, query: string): ReadonlyArray<Match> => {
+export interface Finder {
+  readonly query: string
+  readonly lookIn: (items: ReadonlyArray<Item>) => {
+    readonly count: number
+    readonly matchAt: (index: number) => Match | null
+  }
+}
+/** Only counts: one letter can be in a long chat millions of times. Looks in an item once, as a chat changes often. */
+export const finderFor = (query: string): Finder => {
   const wanted = lettersOf(query)
-  return items.flatMap((item) => placesIn(searchable(item), wanted).map((_, nth) => ({ item: item.id, nth })))
+  const counts = new WeakMap<Item, number>()
+  const countIn = (item: Item) => {
+    let count = counts.get(item)
+    if (count === undefined) {
+      count = 0
+      for (const _ of placesIn(searchable(item), wanted)) count++
+      counts.set(item, count)
+    }
+    return count
+  }
+  return {
+    query,
+    lookIn: (items) => ({
+      count: wanted === '' ? 0 : items.reduce((sum, item) => sum + countIn(item), 0),
+      matchAt: (index) => {
+        let nth = index
+        for (const item of items) {
+          if (nth < countIn(item)) return { item: item.id, nth }
+          nth -= countIn(item)
+        }
+        return null
+      },
+    }),
+  }
 }
 
-/** Where a query is on the page. As often as `matchesIn` finds it, or the wrong one would be marked. */
+/** Where a query is on the page. As often as `finderFor` finds it, or the wrong one would be marked. */
 export const rangesIn = (element: Element, query: string): ReadonlyArray<Range> => {
   const wanted = lettersOf(query)
   const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, (node) =>
@@ -76,7 +105,7 @@ export const rangesIn = (element: Element, query: string): ReadonlyArray<Range> 
       places.push([node, at])
     }
   }
-  return placesIn(text, wanted).flatMap((at) => {
+  return [...placesIn(text, wanted)].flatMap((at) => {
     const [first, last] = [places[at], places[at + wanted.length - 1]]
     if (!first || !last) return []
     const range = new Range()
