@@ -1,5 +1,5 @@
 import { useAtomValue } from '@effect/atom-react'
-import { createContext, memo, type ReactNode, useContext, useMemo, useState } from 'react'
+import { createContext, memo, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
   changeLine,
@@ -52,10 +52,17 @@ const useOpen = (of: ReadonlyArray<ItemId>, isRevealed: boolean) => {
     setRevealed(wanted)
     if (wanted) setOpen(true)
   }
+  const remember = () => {
+    if (of.length === 1) for (const id of of) opened.add(id)
+  }
+  // What a search opened stays open too.
+  useEffect(() => {
+    if (isRevealed) remember()
+  }, [isRevealed])
   const toggle = (open: boolean) => {
     setOpen(open)
-    if (!open) for (const id of of) opened.delete(id)
-    else if (of.length === 1) for (const id of of) opened.add(id)
+    if (open) remember()
+    else for (const id of of) opened.delete(id)
   }
   return [open, toggle] as const
 }

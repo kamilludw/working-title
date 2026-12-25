@@ -525,6 +525,22 @@ test('open what a search found at its words, and go on from there', async ({ hea
   await expect(find).toHaveValue('')
 })
 
+test('a step that a search opened is still open when you come back to the chat', async ({ hearthside }) => {
+  const { page } = hearthside
+  const output = hearthside.transcript().getByText('the hidden needle')
+  await hearthside.send('work')
+  await expect(hearthside.transcript()).toContainText('make test')
+  await page.keyboard.press('Meta+f')
+  await page.getByRole('textbox', { name: 'Find in chat' }).fill('hidden needle')
+  await expect(output).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(output).toBeVisible()
+  await hearthside.newThread()
+  await hearthside.sidebar().getByRole('button', { name: /work/ }).first().click()
+  await expect(hearthside.transcript()).toContainText('make test')
+  await expect(output).toBeVisible()
+})
+
 test('what a search opened stays put when the chat gets another match before it', async ({ hearthside }) => {
   const { page } = hearthside
   const log = hearthside.transcript()
