@@ -487,6 +487,7 @@ describe('Claude edge cases', () => {
       yield* settle
       const told = events.slice(before).filter((event) => event._tag === 'ContextUsed')
       assert.deepStrictEqual(told[0]?.context, { used: 20, size: 200 })
+      assert.deepInclude(events.slice(before), { _tag: 'StartedOver', readsMemory: true })
     }),
   )
 

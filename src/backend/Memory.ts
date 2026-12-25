@@ -15,6 +15,13 @@ const INSTRUCTIONS = '~/.agents/AGENTS.md'
  */
 export type Seen = Readonly<Record<string, string | number>>
 
+/** What a chat still knows after its agent went back to what the session started with. */
+export const afterStartingOver = (seen: Seen | null, readsMemory: boolean): Seen | null => {
+  if (seen === null || !readsMemory) return null
+  const { [INSTRUCTIONS]: _, ...memory } = seen
+  return memory
+}
+
 const linesOf = (text: string) => text.split('\n').filter((line) => line.trim() !== '')
 
 const indexNews = (before: string | number | undefined, index: string) => {

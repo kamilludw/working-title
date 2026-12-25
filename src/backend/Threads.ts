@@ -78,7 +78,7 @@ import { findRoot, forgetCheckpoints, previewRestore, restoreCheckpoint, saveChe
 import { missedBefore } from './handOver.ts'
 import { Images } from './Images.ts'
 import { legible } from './legible.ts'
-import { Memory } from './Memory.ts'
+import { afterStartingOver, Memory } from './Memory.ts'
 import { answeredItem, askedIn, refusedItem } from './questions.ts'
 import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
@@ -917,6 +917,10 @@ export class Threads extends Context.Service<
             return yield* emit(thread, event)
           case 'Notice':
             return yield* addItem(thread, { _tag: 'Notice', text: event.text })
+          case 'StartedOver':
+            return yield* saveRow(thread, {
+              sharedSeen: afterStartingOver(thread.row.sharedSeen, event.readsMemory),
+            })
           case 'ContextUsed':
             return yield* update(thread, { context: event.context })
           case 'BackgroundChanged':
@@ -1115,7 +1119,8 @@ export class Threads extends Context.Service<
           )
           yield* session.sendTurn(text, settings, before, files, thread.row.planning)
           if (message) yield* putItem(thread, { ...message, status: 'completed' })
-          yield* saveRow(thread, { sharedSeen: seen })
+          // The agent may have started over meanwhile, and forgotten what came before this.
+          if (thread.row.sharedSeen === row.sharedSeen) yield* saveRow(thread, { sharedSeen: seen })
           if (thread.stopRequested) yield* session.interrupt
           // From here on Stop goes straight to the session, even if `TurnStarted` is still on its way.
           else if (stateOf(thread.row.id)._tag === 'Starting') yield* refreshRunning(thread)

@@ -67,6 +67,7 @@ const Steered = Schema.Struct({
   item: Schema.Struct({ type: Schema.Literal('userMessage'), clientId: Schema.String }),
 })
 const isSteered = Schema.is(Steered)
+const isCompaction = Schema.is(Schema.Struct({ item: Schema.Struct({ type: Schema.Literal('contextCompaction') }) }))
 
 const CLASH = /mcp_servers\.([\w-]+)/
 
@@ -252,6 +253,11 @@ export const openSession = Effect.fnUntraced(function* (
                 ? readable(tokensUsed(message.method, message.params, resume !== null && !message.subagent), false)
                 : Effect.succeed(null),
               translate(message),
+              Effect.succeed(
+                message.method === 'item/completed' && !message.subagent && isCompaction(message.params)
+                  ? ({ _tag: 'StartedOver', readsMemory: false } as const)
+                  : null,
+              ),
             ]),
           ),
           Stream.flattenIterable,

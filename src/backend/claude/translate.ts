@@ -298,6 +298,7 @@ export const makeConversation = (
     return { _tag: 'ItemUpdated', item } satisfies ProviderEvent
   }
   const notice = (text: string): ProviderEvent => ({ _tag: 'Notice', text })
+  const STARTED_OVER = { _tag: 'StartedOver', readsMemory: true } as const
 
   const contextUsed = (): ReadonlyArray<ProviderEvent> =>
     used === null || size === null ? [] : [{ _tag: 'ContextUsed', context: { used, size } }]
@@ -472,6 +473,7 @@ export const makeConversation = (
         used = message.compact_metadata.post_tokens ?? null
         return [
           notice(SUMMARISED.claude),
+          STARTED_OVER,
           ...(used === null ? [{ _tag: 'ContextUsed', context: null } as const] : contextUsed()),
         ]
       case 'api_retry': {
@@ -510,7 +512,7 @@ export const makeConversation = (
         return onUser(message)
       case 'conversation_reset':
         used = null
-        return [notice(CLEARED), { _tag: 'ContextUsed', context: null }]
+        return [notice(CLEARED), STARTED_OVER, { _tag: 'ContextUsed', context: null }]
       case 'rate_limit_event': {
         const { isUsingOverage, status } = message.rate_limit_info
         // With extra usage, Claude goes on after the plan is used up.

@@ -1088,6 +1088,24 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('tells the shared context again to an agent that began anew from what its session started with', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready, ...rest } = yield* setup
+      const { threads } = yield* launch
+      yield* Deferred.succeed(ready, undefined)
+      const id = yield* newThread(threads, dir)
+      yield* chat({ emit, ...rest }, threads, id, 'a')
+      yield* emit({ _tag: 'StartedOver', readsMemory: false })
+      yield* emit({ _tag: 'Notice', text: 'shorter' })
+      yield* chat({ emit, ...rest }, threads, id, 'b')
+      yield* chat({ emit, ...rest }, threads, id, 'c')
+      assert.deepStrictEqual(
+        calls.filter((call) => call.startsWith('turn')),
+        ['turn a', 'turn news 0 b', 'turn c'],
+      )
+    }),
+  )
+
   it.live('starts a thread with the permission of the newest one, but never with full access', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

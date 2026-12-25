@@ -1045,6 +1045,7 @@ describe('Codex edge cases', () => {
         items.map(({ content }) => content),
         [{ _tag: 'Notice', text: SUMMARISED.codex }],
       )
+      assert.deepStrictEqual(events.at(-1), { _tag: 'StartedOver', readsMemory: false })
     }),
   )
 

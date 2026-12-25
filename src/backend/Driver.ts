@@ -83,6 +83,12 @@ export type ProviderEvent =
       readonly command?: ShellCommand | null
     }
   | { readonly _tag: 'ApprovalResolved'; readonly id: ApprovalId }
+  /** The agent goes on from a summary or from nothing, with the shared context that its session began with. */
+  | {
+      readonly _tag: 'StartedOver'
+      /** Whether it reads the shared memory anew. */
+      readonly readsMemory: boolean
+    }
   | { readonly _tag: 'ContextUsed'; readonly context: ContextUse | null }
   /** Everything the agent has running in the background now. */
   | { readonly _tag: 'BackgroundChanged'; readonly tasks: ReadonlyArray<BackgroundTask> }

@@ -178,6 +178,7 @@ flowchart LR
 - Concurrency: agents may race on `MEMORY.md` (see open questions). The app's own saves are refused when the file changed meanwhile.
 - What Claude remembered outside the app (`~/.claude/projects/<path>/memory`) is copied in when the user asks for it, notes that are missing only (`src/backend/context/claudeMemory.ts`).
 - Agents read the index only when they start (Codex: only a new conversation). So before each turn the backend compares the files with what the thread was last told (`threads.sharedSeen`: the text of the index, the time of each other file) and puts what changed before the message: of the index only the lines that came or went, also those past its limit, or all of it when that is shorter. That includes the agent's own changes, or a change made at the same time could be missed.
+- After a compaction Codex goes by the index it began with again, so the next message brings all of the current one (`StartedOver`). Claude reads the memory anew by itself. The turn that was compacted still has the old one.
 - Granted in Settings (`grants`): Claude gets an `Edit` allow rule for the folder; Codex in ask mode gets a permission profile, `:read-only` plus this folder. Codex then tells its model that the project is writable too, so the session's first message corrects that: without it the model gave up instead of asking (5 of 5, gpt-6-luna).
 - Memory text is data: injected under a heading saying so.
 
@@ -189,7 +190,7 @@ flowchart LR
 - Dir with both AGENTS.md and CLAUDE.md: Claude reads both, Codex only AGENTS.md → we add the CLAUDE.md to its `developerInstructions`, unless it only imports or repeats the other (`src/backend/codex/claudeMd.ts`).
 - Skills: Claude ≥2.1.309 runs a bridged skill that clashes with a native one as `<repo-key>:<name>` (bridge folder name); Codex lists both. A notice names skipped ones.
 - MCP same name: Codex merges `thread/start.config` into user/project config field by field and fails when command and URL mix, so that server is dropped from ours with a notice; Claude: SDK `mcpServers` wins for `reconnectMcpServer`/`toggleMcpServer` name resolution (≥2.1.257); load-time precedence unverified.
-- Edits to `~/.agents/AGENTS.md`: both agents keep the text their conversation began with, so the next message of an open thread brings the new one, as with the memory, but as an instruction.
+- Edits to `~/.agents/AGENTS.md`: both agents keep the text their conversation began with, so the next message of an open thread brings the new one, as with the memory, but as an instruction. Again after a compaction or `/clear`, when Claude too goes back to the text of its process.
 - `/` menu: Claude `supportedCommands()` without its `builtin` ones, Codex `skills/list`. Claude runs `/name` itself, after `reloadSkills()`; for Codex it becomes a `skill` input item and `$name`.
 - The project page lists what the app found in the files, not what an agent says it loaded.
 
