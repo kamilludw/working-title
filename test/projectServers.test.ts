@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -36,6 +37,20 @@ describe('the MCP servers of a project', () => {
     write('repo/app/.claude/settings.local.json', { disabledMcpjsonServers: ['local'] })
     write('repo/.claude/settings.local.json', { disabledMcpjsonServers: ['above'], model: 'x' })
     expect(await read('repo/app')).toEqual({ servers: { on: { command: 'on' } }, notices: [] })
+  })
+
+  it('are not those refused in the main checkout, when the folder is a worktree of it', async () => {
+    const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: join(root, 'main') })
+    write('main/app/.mcp.json', { mcpServers: { refused: { command: 'a' }, on: { command: 'b' } } })
+    git('init', '-q')
+    git('add', '.')
+    git('-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-qm', 'a')
+    git('worktree', 'add', '-q', '../tree')
+    write('main/.claude/settings.local.json', { disabledMcpjsonServers: ['refused'] })
+    // Claude takes only that one file from there.
+    write('main/.claude/settings.json', { disabledMcpjsonServers: ['on'] })
+    write('main/app/.claude/settings.local.json', { disabledMcpjsonServers: ['on'] })
+    expect(await read('tree/app')).toEqual({ servers: { on: { command: 'b' } }, notices: [] })
   })
 
   it('go on without what is wrong, which is told but not quoted', async () => {

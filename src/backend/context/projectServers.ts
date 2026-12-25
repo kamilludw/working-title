@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Option, Schema } from 'effect'
 import { foldersUpwards } from '../claude/skills.ts'
 import { McpServer } from '../SharedContext.ts'
-import { notThere } from '../worktrees/head.ts'
+import { gitDirOf, notThere, sharedGitDir } from '../worktrees/head.ts'
 
 const ServerFile = Schema.fromJsonString(
   Schema.Struct({ mcpServers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }),
@@ -16,11 +16,20 @@ const decodeFile = Schema.decodeUnknownOption(ServerFile)
 const decodeRefusals = Schema.decodeUnknownOption(Refusals)
 const decodeServer = Schema.decodeUnknownOption(McpServer)
 
+/** A worktree lacks what git ignores, so Claude also takes the user's own settings from the root of the main checkout. */
+const ownInMain = async (top: string) => {
+  const shared = await gitDirOf(top)
+    .then(sharedGitDir)
+    .catch(() => null)
+  return shared === null ? [] : [join(dirname(shared), '.claude/settings.local.json')]
+}
+
 /** Those that the user, or the project, told Claude not to start. In a terminal it asks about each one. */
 const refusedIn = async (folders: ReadonlyArray<string>, claudeHome: string) => {
   const files = [
     join(claudeHome, 'settings.json'),
     ...folders.flatMap((dir) => ['settings.json', 'settings.local.json'].map((name) => join(dir, '.claude', name))),
+    ...(await ownInMain(folders.at(-1) ?? '')),
   ]
   const lists = await Promise.all(
     files.map(async (file) => {
