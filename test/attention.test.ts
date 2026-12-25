@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import {
+  Clock,
   Context,
   Deferred,
   type Duration,
@@ -20,6 +21,7 @@ import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import * as Announcements from '../src/backend/Announcements.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { FollowUps } from '../src/backend/FollowUps.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { Images } from '../src/backend/Images.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
@@ -34,17 +36,21 @@ import {
   type Item,
   ItemId,
   ProjectId,
+  QueuedId,
   type Retry,
   SCRATCH,
   type Thread,
   ThreadId,
   type Workspace,
 } from '../src/shared/domain.ts'
+import type { FollowUp } from '../src/shared/followUp.ts'
 import { type Answer, fullTitle, PAGE_GONE, type ToMain } from '../src/shared/host.ts'
 import { momentOf } from '../src/shared/obstacleText.ts'
 import { DEFAULT_PREFERENCES } from '../src/shared/preferences.ts'
 import { placesOf, snippetOf, wordsIn } from '../src/shared/search.ts'
 import { soon } from './soon.ts'
+
+const NONE: Thread['queue'] = []
 
 const setup = Effect.gen(function* () {
   const dir = yield* Effect.acquireRelease(
@@ -63,6 +69,7 @@ const setup = Effect.gen(function* () {
     const context = yield* Layer.buildWithScope(
       Layer.fresh(
         Announcements.layer(main).pipe(
+          Layer.provide(FollowUps.layer),
           Layer.provideMerge(Threads.layer),
           Layer.provideMerge(Preferences.layer),
           Layer.provide(Accounts.layer(join(dir, 'accounts'))),
@@ -454,7 +461,7 @@ describe('what the user hears about', () => {
       yield* preferences.set({ notifications: { finished: false, needsYou: true, sound: false } })
       const threadId = ThreadId.make('t')
       const thread = (state: Thread['state'], unread: number | null) =>
-        ({ id: threadId, title: 't', archived: false, state, unread }) as Thread
+        ({ id: threadId, title: 't', archived: false, queue: NONE, state, unread }) as Thread
       const workspace = yield* SubscriptionRef.make<Workspace>({ accounts: [], grants: [], projects: [], threads: [] })
       const show = (only: Thread) => SubscriptionRef.update(workspace, (all) => ({ ...all, threads: [only] }))
       const said: Array<ToMain['_tag']> = []
@@ -481,6 +488,7 @@ describe('what the user hears about', () => {
               watch: () => Stream.succeed({ _tag: 'Snapshot', items: [], approvals: [] }),
             }),
           ),
+          Layer.provide(Layer.mock(FollowUps, { all: Stream.make([]) })),
           Layer.provide(Layer.succeed(Preferences, preferences)),
         ),
       )
@@ -531,7 +539,15 @@ describe('what the user hears about', () => {
             SubscriptionRef.update(workspace, (all) => ({
               ...all,
               threads: [
-                { id: ThreadId.make('t'), title: 't', archived: false, unread: null, provider, state } as Thread,
+                {
+                  id: ThreadId.make('t'),
+                  title: 't',
+                  archived: false,
+                  queue: NONE,
+                  unread: null,
+                  provider,
+                  state,
+                } as Thread,
               ],
             })),
             wait,
@@ -551,6 +567,7 @@ describe('what the user hears about', () => {
                 watch: () => Stream.succeed({ _tag: 'Snapshot', items: [], approvals: [] }),
               }),
             ),
+            Layer.provide(Layer.mock(FollowUps, { all: Stream.make([]) })),
             Layer.provide(Layer.mock(Preferences, { current: Effect.succeed(DEFAULT_PREFERENCES) })),
           ),
         )
@@ -1009,6 +1026,63 @@ it('counts a chat as working unless it waits for the user or for the plan', () =
   for (const state of [{ _tag: 'Starting' }, { _tag: 'Running' }, busy] as const)
     assert.isTrue(isWorking(...quiet, state))
 })
+
+it('expects a chat to go on when it is due within 12 hours, and for a moment after that', () => {
+  const [now, hour] = [1_000_000_000, 3_600_000]
+  const chat = (over: Partial<Thread>) => ({ state: { _tag: 'Idle' }, queue: [], archived: false, ...over }) as Thread
+  const queued = (at?: number) => [{ id: QueuedId.make('q'), text: 'x', images: [], ...(at !== undefined && { at }) }]
+  const followUp = (at: number) => ({ threadId: ThreadId.make('t'), text: 'x', at })
+  const isExpected = (...threads: ReadonlyArray<Thread>) => Announcements.isExpected(threads, [], now)
+  assert.isFalse(isExpected(chat({}), chat({ queue: queued() })))
+  for (const [at, is] of [
+    [now + 11 * hour, true],
+    [now + 13 * hour, false],
+    // It hasn't gone yet, and one that can't go doesn't keep the Mac awake.
+    [now - 60_000, true],
+    [now - 180_000, false],
+  ] as const) {
+    assert.strictEqual(isExpected(chat({ queue: queued(at) })), is)
+    assert.strictEqual(Announcements.isExpected([], [followUp(at)], now), is)
+    assert.strictEqual(isExpected(chat({ state: { _tag: 'Running', retry: { _tag: 'Limit', resetsAt: at } } })), is)
+  }
+  assert.isFalse(isExpected(chat({ queue: queued(now + hour), archived: true })))
+})
+
+it.effect('says that the Mac should stay awake once a follow-up is near, and no longer when it is gone', () =>
+  Effect.gen(function* () {
+    const said: Array<ToMain> = []
+    const all = yield* SubscriptionRef.make<ReadonlyArray<FollowUp>>([])
+    yield* Layer.build(
+      Announcements.layer({ postMessage: (message) => said.push(message), on: () => {}, off: () => {} }).pipe(
+        Layer.provide(
+          Layer.mock(Threads, {
+            cutOff: [],
+            unfinished: [],
+            workspace: Stream.make({ accounts: [], grants: [], projects: [], threads: [] }),
+            isUnderway: Stream.make(false),
+            isLookedAt: () => false,
+            seesQuestions: () => false,
+            isSetUnread: () => false,
+          }),
+        ),
+        Layer.provide(Layer.mock(FollowUps, { all: SubscriptionRef.changes(all) })),
+        Layer.provide(Layer.mock(Preferences, { current: Effect.succeed(DEFAULT_PREFERENCES) })),
+      ),
+    )
+    const isWorking = Effect.gen(function* () {
+      yield* TestClock.adjust(1)
+      const message = said.findLast(({ _tag }) => _tag === 'BusyChats')
+      return message?._tag === 'BusyChats' && message.working
+    })
+    const at = (yield* Clock.currentTimeMillis) + 13 * 3_600_000
+    yield* SubscriptionRef.set(all, [{ threadId: ThreadId.make('t'), text: 'x', at }])
+    assert.isFalse(yield* isWorking)
+    yield* TestClock.adjust('62 minutes')
+    assert.isTrue(yield* isWorking)
+    yield* SubscriptionRef.set(all, [])
+    assert.isFalse(yield* isWorking)
+  }),
+)
 
 it.live('counts a worktree that is being made as work, also while no chat works', () =>
   Effect.gen(function* () {

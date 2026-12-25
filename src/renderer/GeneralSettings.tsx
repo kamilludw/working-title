@@ -47,8 +47,9 @@ export const GeneralSettings = () => {
           />
         </div>
         <About>
-          On mains power, this Mac stays awake until the chats are done. The screen still turns off, and closing the lid
-          still puts it to sleep.
+          On mains power, this Mac stays awake until the chats are done, and for a message that goes by itself within 12
+          hours. While you look after a pull request, also for its checks, for up to two hours. The screen still turns
+          off, and closing the lid still puts it to sleep.
         </About>
       </div>
       <div>

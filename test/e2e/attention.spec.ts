@@ -88,6 +88,13 @@ test('keep the Mac awake while a chat works', async ({ hearthside }) => {
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   await expect(hearthside.sidebar()).not.toContainText('Working')
   await expect.poll(isHeld).toBe(false)
+
+  // What goes by itself soon counts too, until the user takes it back.
+  await hearthside.send('limit 3600')
+  await page.getByRole('button', { name: /^Continue at/ }).click()
+  await expect.poll(isHeld).toBe(true)
+  await page.getByRole('button', { name: 'Delete queued' }).click()
+  await expect.poll(isHeld).toBe(false)
 })
 
 test('hear about chats out of sight, and answer from outside the window', async ({ hearthside }) => {

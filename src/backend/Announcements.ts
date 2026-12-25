@@ -1,4 +1,4 @@
-import { Effect, FiberMap, Layer, Option, Stream } from 'effect'
+import { Clock, Effect, FiberMap, Layer, Option, Stream } from 'effect'
 import {
   type AccountId,
   askedBy,
@@ -10,10 +10,12 @@ import {
   type ThreadId,
   type Workspace,
 } from '../shared/domain.ts'
+import type { FollowUp } from '../shared/followUp.ts'
 import { type Answer, type BusyChat, fullTitle, PAGE_GONE, type ToMain } from '../shared/host.ts'
 import { limitOf } from '../shared/limits.ts'
 import { limitText, progressOf } from '../shared/obstacleText.ts'
 import { checkIn, isLastWord, type Transcript } from '../shared/transcript.ts'
+import { FollowUps } from './FollowUps.ts'
 import { Preferences } from './Preferences.ts'
 import { askedIn } from './questions.ts'
 import { Threads } from './Threads.ts'
@@ -94,6 +96,22 @@ export const isWorking = (threads: ReadonlyArray<Thread>) =>
     return state._tag === 'Starting' || state._tag === 'Running'
   })
 
+/** What is due later than that doesn't keep the Mac awake until then. */
+const AHEAD = 12 * 3_600_000
+/** What is due goes a little later, as nothing looks all the time, and a follow-up lets others go first. */
+const GRACE = 2 * 60_000
+
+/** Whether any goes on by itself before long: after a limit, or with a follow-up, also one in the archive. */
+export const isExpected = (threads: ReadonlyArray<Thread>, followUps: ReadonlyArray<FollowUp>, now: number) => {
+  const continuing = threads.flatMap(({ archived, queue: [next], state }) => {
+    if (archived) return []
+    // Claude itself waits then.
+    if (state._tag === 'Running' && state.retry?._tag === 'Limit') return [state.retry.resetsAt]
+    return next?.at === undefined ? [] : [next.at]
+  })
+  return [...continuing, ...followUps.map(({ at }) => at)].some((at) => at - now <= AHEAD && now - at < GRACE)
+}
+
 /** The last thing in a transcript that is worth telling. */
 const lastIn = (items: Transcript['items']) => {
   const check = checkIn(items)
@@ -171,17 +189,18 @@ export const layer = (main: MainPort) =>
       let busy = ''
       let all: Chats = { projects: [], threads: [] }
       let isUnderway = false
+      let expected: ReadonlyArray<FollowUp> = []
 
-      const tellBusy = () => {
+      const tellBusy = Effect.map(Clock.currentTimeMillis, (now) => {
         const message = {
           _tag: 'BusyChats',
           chats: busyChats(all),
-          working: isUnderway || isWorking(all.threads),
+          working: isUnderway || isWorking(all.threads) || isExpected(all.threads, expected, now),
         } as const
         const next = JSON.stringify(message)
         if (next !== busy) main.postMessage(message)
         busy = next
-      }
+      })
 
       /** Unless something keeps quiet about it. Whatever isn't sure to be known already is told. */
       const tell = Effect.fnUntraced(function* (thread: Thread) {
@@ -234,7 +253,7 @@ export const layer = (main: MainPort) =>
             if (before && !isActive(before.state)) limits.delete(account)
           }
         all = workspace
-        tellBusy()
+        yield* tellBusy
         // What was unread when the app was closed is no news, but that it crashed is.
         if (index === 0) {
           for (const thread of chats) {
@@ -254,14 +273,23 @@ export const layer = (main: MainPort) =>
       yield* threads.workspace.pipe(Stream.mapEffect(onWorkspace), Stream.runDrain, Effect.forkScoped)
       yield* threads.isUnderway.pipe(
         Stream.runForEach((is) =>
-          Effect.sync(() => {
-            if (is === isUnderway) return
+          Effect.suspend(() => {
+            if (is === isUnderway) return Effect.void
             isUnderway = is
-            tellBusy()
+            return tellBusy
           }),
         ),
         Effect.forkScoped,
       )
+      yield* (yield* FollowUps).all.pipe(
+        Stream.runForEach((followUps) => {
+          expected = followUps
+          return tellBusy
+        }),
+        Effect.forkScoped,
+      )
+      // What is due comes near, and passes, without anything else happening.
+      yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.sleep('1 minute'), tellBusy)))
 
       const run = Effect.runForkWith(yield* Effect.context())
       const onMessage = ({ data }: { readonly data: unknown }) => {

@@ -13,6 +13,7 @@ import { afterFailure } from '../src/backend/care/fixing.ts'
 import { careHandlers } from '../src/backend/care/handlers.ts'
 import { MESSAGES, messageAbout, nextStep, sentTo } from '../src/backend/care/looking.ts'
 import { Exec } from '../src/backend/Exec.ts'
+import { FollowUps } from '../src/backend/FollowUps.ts'
 import * as fakeDriver from '../src/backend/fakeDriver.ts'
 import { type RawPullRequest, toPullRequest } from '../src/backend/github/queries.ts'
 import { Images } from '../src/backend/Images.ts'
@@ -353,6 +354,7 @@ const setup = Effect.gen(function* () {
     const context = yield* Layer.buildWithScope(
       Layer.fresh(
         Announcements.layer(main).pipe(
+          Layer.provide(FollowUps.layer),
           Layer.provideMerge(Threads.layer),
           Layer.provideMerge(Preferences.layer),
           Layer.provide(Accounts.layer(join(dir, 'accounts'))),
@@ -1661,6 +1663,58 @@ describe('a chat that looks after its pull request', () => {
           yield* lastly(id, 'pullRequest')
           yield* quit
         }).pipe(Effect.provide(mac.layer))
+      }),
+    120_000,
+  )
+
+  it.effect(
+    'keeps the Mac awake for its checks, but not for more than two hours',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        const running = (sha: string) =>
+          rawPullRequest({ headRefOid: sha.repeat(40), commits: checksOf([checkRun('unit', null)]) })
+        const { care, idle, newThread, quit, threads, until } = yield* launch
+        const isUnderway = Effect.map(Stream.runHead(threads.isUnderway), Option.getOrThrow)
+        const awake = until(isUnderway, (is) => is)
+        const asleep = until(isUnderway, (is) => !is)
+        const looks = Effect.sync(() => gitHub.calls().length)
+        /** Lets it look again, and waits until it sleeps after that. */
+        const again = Effect.gen(function* () {
+          const before = yield* looks
+          yield* TestClock.adjust('2 minutes')
+          yield* until(looks, (calls) => calls > before)
+          yield* Effect.promise(() => setTimeout(1_000))
+        })
+        gitHub.set({ pullRequests: [running('a')] })
+        const id = yield* newThread
+        yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+        yield* awake
+        yield* TestClock.adjust('118 minutes')
+        assert.isTrue(yield* isUnderway)
+        yield* TestClock.adjust('3 minutes')
+        yield* asleep
+        yield* again
+        assert.isFalse(yield* isUnderway)
+        // Another commit, until its checks are done.
+        gitHub.set({ pullRequests: [running('b')] })
+        yield* again
+        yield* awake
+        gitHub.set({ pullRequests: [rawPullRequest({ headRefOid: 'b'.repeat(40), commits: PASSED })] })
+        yield* again
+        yield* asleep
+        // The agent may have pushed, and its checks have yet to begin.
+        yield* threads.sendTurn(id, 'hello')
+        yield* idle(id)
+        yield* awake
+        yield* TestClock.adjust('6 minutes')
+        yield* asleep
+        gitHub.set({ pullRequests: [running('c')] })
+        yield* again
+        yield* awake
+        yield* care.LookAfter({ threadId: id, pullRequest: null })
+        yield* asleep
+        yield* quit
       }),
     120_000,
   )

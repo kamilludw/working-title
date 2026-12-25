@@ -9,6 +9,7 @@ import { readChanges } from '../git/changes.ts'
 import { makeGitHub } from '../github/handlers.ts'
 import { watchSteady } from '../steady.ts'
 import { Threads } from '../Threads.ts'
+import { makeAwaiting } from './awaiting.ts'
 import type { CareStore, LookedAfter } from './CareStore.ts'
 import type { Checks } from './checks.ts'
 import { MESSAGES, messageAbout, type News, nextStep, sentTo } from './looking.ts'
@@ -32,6 +33,7 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
   const gitHub = makeGitHub()
   const watching = yield* FiberMap.make<ThreadId>()
   const isSteady = yield* watchSteady
+  const awaiting = yield* makeAwaiting(store)
 
   const isFree = Effect.fnUntraced(function* (id: ThreadId) {
     const { archived, queue, state } = yield* threads.findThread(id)
@@ -155,6 +157,7 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
       // The user may have written meanwhile.
       if (!(yield* isFree(id))) continue
       if (answer._tag === 'Found') {
+        yield* awaiting.seen(id, answer.pullRequest)
         const goesOn = yield* act(id, cwd, answer.pullRequest, care).pipe(
           // It was busy after all, and gets it the next time.
           Effect.catch(() => Effect.succeed(true)),
@@ -172,6 +175,7 @@ export const makePullRequestCare = Effect.fnUntraced(function* (store: CareStore
         // The chat was deleted.
         Effect.catchTag('Rejected', () => Effect.void),
         Effect.catchCause((cause) => Effect.logError('a pull request is no longer looked after', cause)),
+        Effect.ensuring(awaiting.letGo(id)),
       ),
     )
 
