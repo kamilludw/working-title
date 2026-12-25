@@ -482,7 +482,7 @@ esac; done`,
       const codex = yield* CodexDriver.make(null)
       assert.deepStrictEqual(yield* codex.status(null), { _tag: 'SignedOut', command: 'codex login' })
       assert.deepStrictEqual(yield* codex.status(home), { _tag: 'SignedOut', command: null })
-      const config = { cwd: dir, resume: null, permission: 'ask' as const, grants: [], tools: null }
+      const config = { cwd: dir, resume: null, title: 'Mend it', permission: 'ask' as const, grants: [], tools: null }
       const start = (home: string | null) =>
         Effect.map(Effect.flip(Effect.scoped(codex.start({ ...config, home }))), ({ message }) => message)
       assert.strictEqual(yield* start(null), 'Codex is not signed in. Run `codex login` in a terminal.')
@@ -499,6 +499,7 @@ esac; done`,
 if (process.argv[2] === '--version') console.log('99.0.0')
 else if (process.argv[2] === 'auth') console.log('{"loggedIn":false}')
 else require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  require('node:fs').appendFileSync(process.env.HOME + '/heard', line)
   const { request_id } = JSON.parse(line)
   const response = { account: { tokenSource: 'none' }, commands: [], models: [], settings_applied: true }
   console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id, response } }))
@@ -511,6 +512,8 @@ else require('node:readline').createInterface({ input: process.stdin }).on('line
       const models = (home: string | null) => Effect.map(Effect.flip(claude.models(dir, home)), (it) => it.message)
       assert.strictEqual(yield* models(null), `Claude is not signed in. Run \`${command}\` in a terminal.`)
       assert.strictEqual(yield* models(home), 'Claude is not signed in. Sign in under Settings.')
+      yield* Effect.flip(Effect.scoped(claude.start({ ...config, home })))
+      assert.include(readFileSync(join(dir, 'heard'), 'utf8'), '"title":"Mend it"')
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 
@@ -572,7 +575,15 @@ esac; done; sleep 300`
         ).pipe(Effect.map(Context.get(Drivers)))
         yield* drivers.codex.status(null)
         assert.isFalse(alive(pidOf('codex')))
-        const session = { cwd: dir, home: null, resume: null, permission: 'ask' as const, grants: [], tools: null }
+        const session = {
+          cwd: dir,
+          home: null,
+          resume: null,
+          title: 'Mend it',
+          permission: 'ask' as const,
+          grants: [],
+          tools: null,
+        }
         const starting = yield* Effect.forkChild(Effect.scoped(drivers.claude.start(session)))
         yield* Effect.suspend(() => (existsSync(join(dir, 'claude.pid')) ? Effect.void : Effect.fail('not yet'))).pipe(
           Effect.retry(Schedule.spaced('20 millis')),
@@ -595,7 +606,15 @@ esac; done; sleep 300`
 esac; done`
         cli('codex', '0.171.0-alpha.13', answer)
         const driver = yield* CodexDriver.make(null)
-        const start = driver.start({ cwd: dir, home: null, resume: null, permission: 'full', grants: [], tools: null })
+        const start = driver.start({
+          cwd: dir,
+          home: null,
+          resume: null,
+          title: 'Mend it',
+          permission: 'full',
+          grants: [],
+          tools: null,
+        })
         const first = yield* Scope.make()
         yield* Scope.provide(start, first)
         yield* start

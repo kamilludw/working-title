@@ -212,7 +212,15 @@ describe('an agent that is not found', () => {
   it.live('is not to be installed when the login shell has not told where to look', () =>
     Effect.gen(function* () {
       const told = Effect.fnUntraced(function* (answer: Answer) {
-        const config = { cwd: dir, home: null, resume: null, permission: 'ask' as const, grants: [], tools: null }
+        const config = {
+          cwd: dir,
+          home: null,
+          resume: null,
+          title: 'Mend it',
+          permission: 'ask' as const,
+          grants: [],
+          tools: null,
+        }
         return yield* Effect.gen(function* () {
           const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
           const errors = [claude.start(config), claude.status(null), claude.models(dir, null)].map((asked) =>
@@ -264,7 +272,15 @@ while read line; do case "$line" in
 esac; done`,
     )
     let now = answer
-    const config = { cwd: dir, home: null, resume: 'x', permission: 'ask' as const, grants: [], tools: null }
+    const config = {
+      cwd: dir,
+      home: null,
+      resume: 'x',
+      title: 'Mend it',
+      permission: 'ask' as const,
+      grants: [],
+      tools: null,
+    }
     return yield* Effect.gen(function* () {
       const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
       const codex = yield* CodexDriver.make(null)

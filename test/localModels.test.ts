@@ -101,7 +101,15 @@ const codexWith = (url: string) =>
       CodexDriver.make(findRuntime([{ name: 'Fake', url, context: '/ps' }])),
       services,
     )
-    const session = driver.start({ cwd: dir, home, resume: null, permission: 'ask', grants: [], tools: null })
+    const session = driver.start({
+      cwd: dir,
+      home,
+      resume: null,
+      title: 'Mend it',
+      permission: 'ask',
+      grants: [],
+      tools: null,
+    })
     return { models: driver.models(dir, home), session: Effect.provide(session, services) }
   })
 

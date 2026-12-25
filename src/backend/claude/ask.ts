@@ -24,6 +24,8 @@ export const askClaude = Effect.fnUntraced(function* <A>(
     options: {
       ...options,
       persistSession: false,
+      // Or Claude has another model name it, with all of the message once more.
+      title: 'Hearthside',
       mcpServers: {},
       strictMcpConfig: true,
       settingsDelivery: 'initialize',

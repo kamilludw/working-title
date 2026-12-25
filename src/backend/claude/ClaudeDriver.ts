@@ -365,6 +365,7 @@ export const make = (bridges: string) =>
       home,
       permission,
       resume,
+      title,
       tools,
     }: Parameters<ProviderDriver['start']>[0]) {
       const env = yield* login
@@ -388,6 +389,7 @@ export const make = (bridges: string) =>
         hooks: { SubagentStart: [{ hooks: instructHelper }] },
         env: { ...envOf(env, home), ...extra, ...(tools && pastProxies(env)) },
         pathToClaudeCodeExecutable: binary,
+        title,
       }
       const notices = [...mcp.notices, ...skipped]
       return yield* openSession(options, yield* makeLauncher, resume, notices).pipe(

@@ -141,6 +141,8 @@ export interface SessionConfig {
   readonly cwd: string
   readonly home: Home
   readonly resume: string | null
+  /** For an agent that would otherwise pay for a name of its own. */
+  readonly title: string
   readonly permission: Permission
   readonly grants: ReadonlyArray<Grant>
   /** Variables for this folder only. */

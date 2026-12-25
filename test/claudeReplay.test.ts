@@ -850,6 +850,8 @@ describe('a draft of Claude', () => {
       const [message] = sent.filter(({ type }) => type === 'user')
       assert.include(JSON.stringify(message), 'What changed?')
       assert.include(JSON.stringify(sent), 'Be short.')
+      // Or Claude has the text named too, by another request with all of it.
+      assert.strictEqual(sent.find(({ request }) => request?.subtype === 'initialize')?.request?.title, 'Hearthside')
 
       for (const arg of ['--model=haiku', '--tools=', '--setting-sources=', '--permission-mode=dontAsk'])
         assert.include(args(), arg)
