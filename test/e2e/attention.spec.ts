@@ -102,7 +102,7 @@ test('hear about chats out of sight, and answer from outside the window', async 
   await hearthside.send('approve this')
   await expect(hearthside.sidebar()).toContainText('Needs you')
   await hearthside.newThread()
-  await hearthside.send('slow one')
+  await hearthside.send('hold one')
   await expect(hearthside.sidebar()).toContainText('Working')
   await expect.poll(() => badge(hearthside)).toBe('1')
   // Both were in front of the user.
@@ -111,25 +111,26 @@ test('hear about chats out of sight, and answer from outside the window', async 
     'Needs you',
     'shop · approve this',
     'Working',
-    'shop · slow one',
+    'shop · hold one',
     '-',
     'Open',
   ])
   await leaveWindow(page)
+  hearthside.goOn()
   await expect
     .poll(() => notifications(hearthside))
-    .toEqual([{ title: 'shop · slow one', body: 'Done at last.', silent: true, actions: [] }])
-  await expect(row(hearthside, 'slow one')).toContainText('Unread')
+    .toEqual([{ title: 'shop · hold one', body: 'Done at last.', silent: true, actions: [] }])
+  await expect(row(hearthside, 'hold one')).toContainText('Unread')
 
   // Opening it is reading it.
   await page.evaluate(() => {
     document.hasFocus = () => true
   })
   await row(hearthside, 'approve this').click()
-  await expect(row(hearthside, 'slow one')).toContainText('Unread')
+  await expect(row(hearthside, 'hold one')).toContainText('Unread')
   await app.evaluate(() => (globalThis as unknown as Shared).notifications[0]?.emit('click'))
-  await expect(heading(page, 'slow one')).toBeVisible()
-  await expect(row(hearthside, 'slow one')).not.toContainText('Unread')
+  await expect(heading(page, 'hold one')).toBeVisible()
+  await expect(row(hearthside, 'hold one')).not.toContainText('Unread')
   await expect.poll(() => notifications(hearthside)).toEqual([])
 
   // Settings hide the chat too, and give way to it.
@@ -140,8 +141,8 @@ test('hear about chats out of sight, and answer from outside the window', async 
   await hearthside.send('approve more')
   await expect(page.getByRole('button', { name: 'Allow once' })).toBeVisible()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await trayMenu(hearthside, 'shop · slow one')
-  await expect(heading(page, 'slow one')).toBeVisible()
+  await trayMenu(hearthside, 'shop · hold one')
+  await expect(heading(page, 'hold one')).toBeVisible()
   await page.getByRole('button', { name: 'Decline' }).click()
   await expect.poll(() => badge(hearthside)).toBe('1')
   await hearthside.send('wait')
@@ -153,7 +154,7 @@ test('hear about chats out of sight, and answer from outside the window', async 
     .poll(() => notifications(hearthside))
     .toEqual([
       {
-        title: 'shop · slow one',
+        title: 'shop · hold one',
         body: 'Run this command?\nmake test\nNeeds network access',
         silent: true,
         actions: ['Allow once', 'Decline'],
@@ -167,23 +168,24 @@ test('hear about chats out of sight, and answer from outside the window', async 
   await expect.poll(() => badge(hearthside)).toBe('1')
   await expect
     .poll(() => notifications(hearthside))
-    .toEqual([{ title: 'shop · slow one', body: 'You chose decline', silent: true, actions: [] }])
+    .toEqual([{ title: 'shop · hold one', body: 'You chose decline', silent: true, actions: [] }])
 })
 
 test('hear of no question that the overview shows', async ({ hearthside }) => {
   const { page } = hearthside
   const overview = page.getByRole('main')
   const asked = overview.getByRole('region', { name: 'Needs you' }).getByRole('listitem')
-  /** One that asks after a while. */
+  /** One that asks once it may go on. */
   const ask = async (count: number) => {
     await hearthside.newThread()
-    await hearthside.send('delegate')
+    await hearthside.send('hold')
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
     await hearthside.send(`approve ${count}`)
     await page.keyboard.press('Meta+Shift+d')
     await expect(overview.getByRole('region', { name: 'Working' })).toBeVisible()
   }
   await ask(1)
+  hearthside.goOn()
   await expect(asked).toHaveCount(1)
   await page.waitForTimeout(500)
   expect(await notifications(hearthside)).toEqual([])
@@ -192,10 +194,13 @@ test('hear of no question that the overview shows', async ({ hearthside }) => {
   await ask(2)
   await page.keyboard.press('Meta+k')
   await expect(page.getByRole('dialog')).toBeVisible()
+  hearthside.goOn()
   await expect.poll(async () => (await notifications(hearthside)).length).toBe(1)
   await page.keyboard.press('Escape')
   await ask(3)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(page.getByRole('navigation', { name: 'Settings' })).toBeVisible()
+  hearthside.goOn()
   await expect.poll(async () => (await notifications(hearthside)).length).toBe(2)
   await page.getByRole('button', { name: 'Back', exact: true }).click()
   await ask(4)
@@ -209,18 +214,20 @@ test('hear of no question that the overview shows', async ({ hearthside }) => {
         .evaluate((it) => it.scrollTop),
     )
     .toBeGreaterThan(0)
+  hearthside.goOn()
   await expect.poll(async () => (await notifications(hearthside)).length).toBe(3)
 })
 
 test('hear of a question when the page has crashed', async ({ hearthside }) => {
   const { app, page } = hearthside
-  await hearthside.send('delegate')
+  await hearthside.send('hold')
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
   await hearthside.send('approve this')
   await page.keyboard.press('Meta+Shift+d')
   await expect(page.getByRole('main').getByRole('region', { name: 'Working' })).toBeVisible()
   expect(await notifications(hearthside)).toEqual([])
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer())
+  hearthside.goOn()
   await expect.poll(async () => (await notifications(hearthside)).length).toBe(1)
 })
 
@@ -340,10 +347,11 @@ test('go to the chat that has waited longest', async ({ hearthside }) => {
   await hearthside.send('approve first')
   await expect(hearthside.sidebar()).toContainText('Needs you')
   await hearthside.newThread()
-  await hearthside.send('slow second')
-  await expect(row(hearthside, 'slow second')).toBeVisible()
+  await hearthside.send('hold second')
+  await expect(row(hearthside, 'hold second')).toBeVisible()
   await hearthside.newThread()
-  await expect(row(hearthside, 'slow second')).toContainText('Unread')
+  hearthside.goOn()
+  await expect(row(hearthside, 'hold second')).toContainText('Unread')
   // Neither list may cover the chat, or the other list.
   await page.keyboard.press('Meta+k')
   await page.keyboard.press('Meta+Shift+k')
@@ -354,7 +362,7 @@ test('go to the chat that has waited longest', async ({ hearthside }) => {
   await page.getByRole('button', { name: 'Allow once' }).click()
   await expect(hearthside.transcript()).toContainText('You chose accept')
   await page.keyboard.press('Meta+Shift+a')
-  await expect(heading(page, 'slow second')).toBeVisible()
+  await expect(heading(page, 'hold second')).toBeVisible()
   await expect(hearthside.sidebar()).not.toContainText('Unread')
 })
 

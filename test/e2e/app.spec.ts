@@ -368,9 +368,10 @@ test('show the usage of each account', async () => {
   // A turn that ends while Settings is open counts too.
   await pickFolder(dir, true)
   await newThread()
-  await send('slow one')
+  await send('hold on')
   await usage.getByRole('button', { name: 'Usage of Claude' }).click()
   await expect(limits.nth(1)).toHaveText(/^Week27%/)
+  writeFileSync(join(dir, 'go-on'), '')
   await expect(limits.nth(1)).toHaveText(/^Week28%/)
 })
 

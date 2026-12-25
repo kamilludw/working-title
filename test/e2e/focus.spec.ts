@@ -104,8 +104,8 @@ test('a message that goes by itself does not give the focus to the next one', as
   const { page } = hearthside
   await hearthside.send('wait')
   await expect(button(hearthside, 'Stop')).toBeVisible()
-  // The first of them takes three seconds, then the next one goes.
-  for (const text of ['delegate', 'first', 'wait', 'third']) await hearthside.send(text)
+  // Once the first of them is over, the next one goes.
+  for (const text of ['hold', 'first', 'wait', 'third']) await hearthside.send(text)
   const remove = page.getByRole('button', { name: 'Delete queued' })
   await expect(remove).toHaveCount(4)
   await button(hearthside, 'Stop').click()
@@ -114,6 +114,7 @@ test('a message that goes by itself does not give the focus to the next one', as
   await remove.first().press('Enter')
   await expect(remove).toHaveCount(2)
   await expect(remove.first()).toBeFocused()
+  hearthside.goOn()
   await expect(remove).toHaveCount(1)
   await page.waitForTimeout(300)
   await expect(remove).not.toBeFocused()

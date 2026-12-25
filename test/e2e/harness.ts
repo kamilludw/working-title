@@ -76,6 +76,10 @@ export class Hearthside {
     await this.page.getByLabel('Message', { exact: true }).fill(text)
     await this.page.getByLabel('Message', { exact: true }).press('Enter')
   }
+  /** Ends the turn of a chat that was told to `hold`. */
+  goOn() {
+    writeFileSync(join(this.home, 'go-on'), '')
+  }
   /** Sets a follow-up for tomorrow in the open chat. */
   async followUp(text: string) {
     await this.page.keyboard.press('Meta+k')

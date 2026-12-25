@@ -34,15 +34,14 @@ test('see what an agent left running, and stop it', async ({ hearthside }) => {
 
 test('queue messages while the agent works, and change or drop them', async ({ hearthside }) => {
   const message = box(hearthside)
-  await hearthside.send('slow start')
+  await hearthside.send('hold on')
   await expect(button(hearthside, 'Stop')).toBeVisible()
   await expect(button(hearthside, 'Queue')).toBeHidden()
   for (const text of ['first', 'second']) await hearthside.send(text)
   await expect(queue(hearthside)).toHaveText(['first', 'second'])
+  hearthside.goOn()
   await expect(hearthside.transcript()).toContainText('Echo: second')
-  await expect(hearthside.transcript()).toHaveText(
-    /slow start.*Done at last.*first.*Echo: first.*second.*Echo: second/s,
-  )
+  await expect(hearthside.transcript()).toHaveText(/hold on.*Done at last.*first.*Echo: first.*second.*Echo: second/s)
   await expect(queue(hearthside)).toHaveCount(0)
 
   await hearthside.send('wait for it')
@@ -784,13 +783,13 @@ test('open an unread chat at what is new, not where you were reading', async ({ 
 test('open an unread chat at its last reply once a panel no longer hides it', async ({ hearthside }) => {
   const { page } = hearthside
   const log = hearthside.transcript()
-  // Takes three seconds.
-  await hearthside.send('delegate')
+  await hearthside.send('hold')
   await expect(button(hearthside, 'Stop')).toBeVisible()
   await hearthside.send(`First line.\n\n${'More.\n\n'.repeat(100)}Last line.`)
   await expect(queue(hearthside)).toHaveCount(1)
   await hearthside.newThread()
-  await expect(hearthside.sidebar().getByRole('button', { name: 'Claude delegate' })).toContainText('Unread')
+  hearthside.goOn()
+  await expect(hearthside.sidebar().getByRole('button', { name: 'Claude hold' })).toContainText('Unread')
   await hearthside.panel('Files')
   await button(hearthside, 'Fill the window').click()
   await page.keyboard.press('Meta+[')

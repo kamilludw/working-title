@@ -23,7 +23,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, `approve for a subagent` for one, `approve both` two commands at once, `approve twice` the second one after the first answer), `ask` has questions (`ask otherwise` other ones with the same ids, `ask for a subagent` those of one), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `crash` kills the provider, `settings` shows
+ * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, `approve for a subagent` for one, `approve both` two commands at once, `approve twice` the second one after the first answer), `ask` has questions (`ask otherwise` other ones with the same ids, `ask for a subagent` those of one), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `hold` until there is a file `~/go-on`, which it removes, `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file, `outside /path` to one anywhere, as a change, `say text` replies with only that, `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one (`wake a limit` runs into the plan's limit then), `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, or at a time like `2026-12-31T09:30` (`limit` alone doesn't say when), `busy` into a service that is, `offline` into one that can’t be reached, `expired` into a login that no longer works, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `retry` waits for one, `nearly` uses up most of the plan. Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer, with
@@ -206,6 +206,13 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'slow':
                 yield* Effect.forkIn(Effect.delay(finish('Done at last.'), '1 second'), scope)
                 return
+              case 'hold': {
+                const goOn = join(homedir(), 'go-on')
+                const held = Effect.sleep('50 millis').pipe(Effect.repeat({ until: () => existsSync(goOn) }))
+                const release = Effect.promise(() => rm(goOn))
+                yield* Effect.forkIn(Effect.andThen(Effect.andThen(held, release), finish('Done at last.')), scope)
+                return
+              }
               case 'serve':
                 isServing = true
                 yield* emit({ _tag: 'BackgroundChanged', tasks: [{ id: 'server', name: 'pnpm dev' }] })
