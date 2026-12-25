@@ -14,7 +14,14 @@ export const LinkBase = createContext('')
 /** Whether the text is in a link already: a link can't hold another. */
 export const InLink = createContext(false)
 
-const PlaceLink = (props: { readonly place: Place; readonly text: string; readonly children: ReactNode }) => {
+interface LinkTo {
+  readonly text: string
+  /** Where it stands by itself, not in a line of text that wraps. */
+  readonly className?: string
+  readonly children: ReactNode
+}
+
+const PlaceLink = (props: LinkTo & { readonly place: Place }) => {
   const { place } = props
   const registry = useContext(RegistryContext)
   const call = useCall()
@@ -39,7 +46,7 @@ const PlaceLink = (props: { readonly place: Place; readonly text: string; readon
     <button
       type="button"
       title={`Open ${location.path}`}
-      className="cursor-pointer text-left text-accent hover:underline"
+      className={`cursor-pointer text-left text-accent hover:underline ${props.className ?? ''}`}
       onClick={() => open(location)}
     >
       <InLink value>{props.children}</InLink>
@@ -61,7 +68,7 @@ export const ShortPaths = (props: { readonly children: string }) => {
 }
 
 /** `children`, as a link when `text` is the path of a file in the open chat's folder. */
-export const FileLink = (props: { readonly text: string; readonly children: ReactNode }) => {
+export const FileLink = (props: LinkTo) => {
   const place = useAtomValue(placeAtom)
   const inLink = useContext(InLink)
   return place === null || inLink ? props.children : <PlaceLink place={place} {...props} />

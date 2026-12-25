@@ -158,7 +158,7 @@ test('hand failing checks and review comments to the agent', async ({ gitHub, he
 
   // The other one leads to its file.
   const other = panel.getByRole('listitem', { name: 'src/checkout/payment.ts:41' })
-  await other.getByRole('button', { name: 'src/checkout/payment.ts:41', exact: true }).click()
+  await other.getByRole('button', { name: 'payment.ts:41', exact: true }).click()
   await expect(
     page.getByRole('complementary', { name: 'Files' }).getByRole('tab', { name: 'payment.ts' }),
   ).toBeVisible()
@@ -482,4 +482,23 @@ test('go from the last commit to its pull request', async ({ gitHub: _, hearthsi
   hearthside.git('commit', '-q', '--allow-empty', '-m', 'Third')
   await expect(row).toContainText('2 commits not pushed')
   await expect(row.getByRole('button')).toHaveText('Push')
+})
+
+test('a review comment names its file and line first, however long the path is', async ({ gitHub, hearthside }) => {
+  const path = 'src/checkout/components/delivery/DeliveryCostsBeforeSignIn.tsx'
+  hearthside.write(path, 'export const pay = 1\n'.repeat(50))
+  gitHub.set({
+    pullRequests: [rawPullRequest({ reviewThreads: { nodes: [reviewThread({ path, line: 14 })] } })],
+  })
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 800))
+  await hearthside.panel('Pull request')
+  const comment = panelOf(hearthside).getByRole('listitem', { name: `${path}:14` })
+  const link = comment.getByRole('button', { name: 'DeliveryCostsBeforeSignIn.tsx:14', exact: true })
+  await expect(link).toBeVisible()
+  expect(await link.evaluate((it) => it.scrollWidth <= it.clientWidth)).toBe(true)
+  await expect(comment.getByText('src/checkout/components/delivery', { exact: true })).toBeVisible()
+  await link.click()
+  await expect(hearthside.page.getByRole('complementary', { name: 'Files' })).toContainText(
+    'DeliveryCostsBeforeSignIn.tsx',
+  )
 })

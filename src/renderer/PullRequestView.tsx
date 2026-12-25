@@ -193,6 +193,8 @@ const Thread = (props: {
   const { thread } = props
   const where =
     thread.line === null ? thread.path : `${thread.path}:${thread.line}${thread.removed ? ' (removed)' : ''}`
+  const slash = thread.path.lastIndexOf('/') + 1
+  const name = where.slice(slash)
   const [reply, setReply] = useAtom(replyAtom(thread.id))
   const [busy, setBusy] = useState(false)
   const act = async (action: PullRequestAction) => {
@@ -215,10 +217,19 @@ const Thread = (props: {
   return (
     <li aria-label={where} className="rounded-lg border border-line">
       <div className="flex min-h-9 items-center gap-2 border-b border-line px-3 text-xs">
-        <code className="min-w-0 truncate font-mono" title={where}>
-          {props.isHere && !thread.outdated && !thread.removed ? <FileLink text={where}>{where}</FileLink> : where}
-        </code>
-        <span className="flex-1 text-muted">{thread.outdated && 'outdated'}</span>
+        <span className="flex min-w-0 flex-1 items-baseline gap-2" title={where}>
+          <code className="max-w-full shrink-0 truncate font-mono">
+            {props.isHere && !thread.outdated && !thread.removed ? (
+              <FileLink text={where} className="block max-w-full truncate">
+                {name}
+              </FileLink>
+            ) : (
+              name
+            )}
+          </code>
+          <span className="truncate text-muted">{thread.path.slice(0, Math.max(0, slash - 1))}</span>
+        </span>
+        {thread.outdated && <span className="text-muted">outdated</span>}
         {props.address && <AskButton label="Address" name={`Address ${where}`} ask={props.address} />}
       </div>
       {thread.code !== '' && (
