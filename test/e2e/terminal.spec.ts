@@ -167,6 +167,25 @@ test('copy, paste, clear, links and sending to the chat', async ({ hearthside })
   await expect(screen(hearthside)).not.toContainText('two')
 })
 
+test('move by words, except in a program that has the whole screen', async ({ hearthside }) => {
+  const { page } = hearthside
+  await page.keyboard.press('Meta+j')
+  await expect(screen(hearthside)).toContainText('shop $')
+  await page.keyboard.type('clear; echo one two three')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await page.keyboard.type('Y')
+  await page.keyboard.press('Alt+ArrowRight')
+  await page.keyboard.type('Z')
+  await page.keyboard.press('Enter')
+  await expect(screen(hearthside)).toContainText('one Ytwo Zthree')
+  await enter(hearthside, "clear; printf '\\e[?1049h'; cat -v")
+  await expect(screen(hearthside)).not.toContainText('three')
+  await page.waitForTimeout(500)
+  await page.keyboard.press('Alt+ArrowLeft')
+  await expect(screen(hearthside)).toContainText('^[[1;3D')
+})
+
 test('find in what a terminal printed, and go on typing', async ({ hearthside }) => {
   const { page } = hearthside
   await page.keyboard.press('Meta+j')

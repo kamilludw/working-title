@@ -36,6 +36,8 @@ export interface TerminalView {
 export const OWN_KEYS = '⌘K ⌃- ⌃⇧_'
 /** What a Mac's own text fields do, as shells understand it. */
 const EDITING = { '⌘←': '\x01', '⌘→': '\x05', '⌘⌫': '\x15' }
+/** By words. A program that has the whole screen, such as an editor, knows the keys themselves. */
+const WORDS = { '⌥←': '\x1bb', '⌥→': '\x1bf' }
 
 /** How a screen answers questions about itself, such as where the cursor is. Of all keys only ⇧F3 looks like it. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: terminals are controlled by them.
@@ -201,7 +203,8 @@ const makeView = (terminalId: TerminalId, place: Place, run: Run): TerminalView 
     true,
   )
   terminal.attachCustomKeyEventHandler((event) => {
-    const input = Object.entries(EDITING).find(([keys]) => isShortcut(event, keys))?.[1]
+    const known = terminal.buffer.active.type === 'normal' ? { ...EDITING, ...WORDS } : EDITING
+    const input = Object.entries(known).find(([keys]) => isShortcut(event, keys))?.[1]
     const clears = isShortcut(event, '⌘K')
     if (input === undefined && !clears) return true
     event.preventDefault()
