@@ -434,6 +434,14 @@ export const hasForksCode = Effect.fnUntraced(function* (cwd: string, branch: st
   return folder !== undefined && (yield* Effect.promise(() => isFromFork(folder.path)))
 })
 
+/** Whether the code in a folder is a stranger's: by its mark, or by the branch there. The main checkout never has the mark. */
+export const isStrange = Effect.fnUntraced(function* (folder: string) {
+  if (yield* Effect.promise(() => isFromFork(folder))) return true
+  // Not `readHead`: a project can be a folder inside the repo.
+  const { code, stdout } = yield* tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: folder })
+  return code === 0 && (yield* hasForksCode(folder, stdout.trim().slice(LOCAL.length)))
+})
+
 /** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */
 const readStart = Effect.fnUntraced(function* (cwd: string, name: string) {
   const short = onServer(name)

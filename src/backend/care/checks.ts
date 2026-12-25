@@ -4,12 +4,11 @@ import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.
 import { failureAsText } from '../../shared/failure.ts'
 import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
-import { readBranch, readRemotes } from '../github/branch.ts'
 import { type Env, FolderEnv, LoginEnv } from '../LoginEnv.ts'
 import { LATE } from '../steady.ts'
 import { type Finished, Threads, type Work } from '../Threads.ts'
-import { isFromFork } from '../worktrees/head.ts'
 import { Ports } from '../worktrees/Ports.ts'
+import { isStrange } from '../worktrees/repo.ts'
 import type { CareStore } from './CareStore.ts'
 import { afterFailure, wasFixing } from './fixing.ts'
 
@@ -72,17 +71,6 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       .slice(items.findIndex(({ id }) => id === since))
       .some(({ content, status }) => content._tag === 'FileChange' && status === 'completed')
   })
-
-  /** A stranger's code must not run before anybody has looked at it, as with the setup command. */
-  const isStrange = Effect.fnUntraced(
-    function* (cwd: string) {
-      if (yield* Effect.promise(() => isFromFork(cwd))) return true
-      const config = yield* readRemotes(cwd)
-      const branch = yield* readBranch(cwd, config, '')
-      return branch !== null && branch.pullRequest !== null
-    },
-    Effect.provideService(Exec, exec),
-  )
 
   const giveUp = (id: ThreadId, why: string) => threads.tell(id, `Stopped fixing: ${why}.`)
 
@@ -182,7 +170,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       const changed =
         (yield* hasChanged({ threadId, since })) || (since !== finished.since && (yield* hasChanged(finished)))
       if (changed) {
-        if (!(yield* isStrange(cwd))) {
+        // A stranger's code must not run before anybody has looked at it, as with the setup command.
+        if (!(yield* isStrange(cwd).pipe(Effect.provideService(Exec, exec)))) {
           const env = yield* ports.envOf(projectId, cwd)
           const outcome = yield* threads.workIn(cwd, turnOf(cwd).withPermit(check(threadId, cwd, command, env)))
           yield* owe(threadId, null)

@@ -1060,14 +1060,26 @@ describe('checks after a turn', () => {
     () =>
       Effect.gen(function* () {
         const { folder, git, launch } = yield* setup
-        // As a pull request from a fork is checked out.
-        git('config', 'branch.basket.remote', 'origin')
-        git('config', 'branch.basket.merge', 'refs/pull/12/head')
         const { care, lastly, newThread, projectId, quit, story, threads, until } = yield* launch
         const id = yield* newThread
         yield* care.SetCheckCommand({ projectId, command: 'true' })
-        yield* threads.sendTurn(id, 'write a.txt')
         const note = 'From a fork: the check doesn’t run by itself.'
+        const strangers = [
+          // As a pull request from a fork is checked out here, as gh does it when you may push there, and a branch from one.
+          { remote: 'origin', merge: 'refs/pull/12/head' },
+          { remote: 'https://github.com/eve/shop.git', merge: 'refs/heads/basket' },
+          { 'hearthside-fork': 'true' },
+        ]
+        for (const [at, settings] of strangers.entries()) {
+          for (const [key, value] of Object.entries(settings)) git('config', `branch.basket.${key}`, value)
+          const chat = yield* newThread
+          yield* threads.sendTurn(chat, `write ${at}.txt`)
+          yield* lastly(chat, note)
+          assert.deepStrictEqual(yield* story(chat), ['user', note])
+          git('config', '--remove-section', 'branch.basket')
+        }
+        git('config', 'branch.basket.hearthside-fork', 'true')
+        yield* threads.sendTurn(id, 'write a.txt')
         yield* lastly(id, note)
         // Said once, and what comes next is checked again on a branch of the user's own.
         yield* threads.sendTurn(id, 'write b.txt')
