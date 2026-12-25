@@ -74,7 +74,7 @@ const TurnCompleted = Struct({
 })
 /** Without `willRetry`, the end of the turn tells. */
 const Retrying = Struct({
-  error: Struct({ message: Str, codexErrorInfo: optionalKey(Schema.Unknown) }),
+  error: Struct({ message: Str, additionalDetails: nullable(Str) }),
   willRetry: Literal(true),
 })
 const Resolved = Struct({ requestId: Schema.Union([Schema.Number, Str]) })
@@ -202,12 +202,15 @@ const TEMPORARY = new Set([
   'responseStreamDisconnected',
   'responseTooManyFailedAttempts',
 ])
+/** How Codex says that a reply broke off, once it has tried often enough. Its `info` then is only “other”. */
+const BROKEN_OFF = 'stream disconnected before completion'
 /** `info` is a name, or an object with the name as its only key. */
-const obstacleOf = (info: unknown): Obstacle | null => {
+const obstacleOf = (info: unknown, message = ''): Obstacle | null => {
   const name = typeof info === 'object' && info !== null ? Object.keys(info)[0] : info
   // Codex says when it resets in the text only.
   if (name === 'usageLimitExceeded') return { _tag: 'Limit', limit: null, resetsAt: null }
   if (name === 'unauthorized') return { _tag: 'SignedOut' }
+  if (name === 'other' && message.startsWith(BROKEN_OFF)) return { _tag: 'Busy' }
   return typeof name === 'string' && TEMPORARY.has(name) ? { _tag: 'Busy' } : null
 }
 
@@ -271,7 +274,7 @@ export const translateNotification = (
         params,
         ({ turn: { error, status } }) => {
           if (status !== 'failed') return { _tag: 'TurnEnded', failure: null }
-          const obstacle = obstacleOf(error?.codexErrorInfo)
+          const obstacle = obstacleOf(error?.codexErrorInfo, error?.message)
           return {
             _tag: 'TurnEnded',
             failure: {
@@ -338,8 +341,9 @@ export const translateNotification = (
       return read(
         Retrying,
         params,
-        ({ error: { codexErrorInfo, message } }) => {
-          if (JSON.stringify(codexErrorInfo ?? null).includes('"httpStatusCode":null'))
+        ({ error: { additionalDetails, message } }) => {
+          // Only these words tell: a service that was reached often has no status either.
+          if (message.endsWith('waiting for network') || additionalDetails?.startsWith('Connection failed'))
             return { _tag: 'Retrying', retry: { _tag: 'Offline' } }
           // Only the text has the numbers. The first try is over before anybody has read it.
           const [, attempt, of] = /(\d+)\/(\d+)$/.exec(message) ?? []

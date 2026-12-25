@@ -207,8 +207,8 @@ describe('an agent that tries again by itself', () => {
     assert.deepEqual(receive(start), [])
   })
   it('tells what Codex waits for, unless it gave up', () => {
-    const retry = (message: string, httpStatusCode: number | null, willRetry = true) => {
-      const error = { message, codexErrorInfo: { responseStreamDisconnected: { httpStatusCode } } }
+    const retry = (message: string, httpStatusCode: number | null, willRetry = true, additionalDetails = '') => {
+      const error = { message, codexErrorInfo: { responseStreamDisconnected: { httpStatusCode } }, additionalDetails }
       return translateNotification('error', { error, willRetry })
     }
     assert.deepEqual(retry('Reconnecting... 2/5', 503), {
@@ -219,13 +219,18 @@ describe('an agent that tries again by itself', () => {
     assert.isNull(retry('Boom', 503, false))
     const offline = { _tag: 'Retrying', retry: { _tag: 'Offline' } } as const
     assert.deepEqual(retry('Reconnecting... waiting for network', null), offline)
-    assert.deepEqual(retry('Reconnecting... 2/5', null), offline)
+    assert.deepEqual(retry('Reconnecting... 2/5', null, true, 'Connection failed: error sending request'), offline)
+    // It was reached: no status either when a reply breaks off, or with a 500.
+    for (const details of ['stream disconnected before completion: x', 'We’re currently experiencing high demand']) {
+      const busy = { _tag: 'Retrying', retry: { _tag: 'Busy', attempt: 2, of: 5 } } as const
+      assert.deepEqual(retry('Reconnecting... 2/5', null, true, details), busy)
+    }
   })
 })
 
 describe('what Codex says about a failed turn', () => {
-  const obstacle = (codexErrorInfo: unknown) => {
-    const params = { turn: { status: 'failed', error: { message: 'Boom', codexErrorInfo } } }
+  const obstacle = (codexErrorInfo: unknown, message = 'Boom') => {
+    const params = { turn: { status: 'failed', error: { message, codexErrorInfo } } }
     const end = translateNotification('turn/completed', params)
     return end?._tag === 'TurnEnded' ? end.failure?.obstacle : 'no end'
   }
@@ -235,6 +240,12 @@ describe('what Codex says about a failed turn', () => {
     assert.deepEqual(obstacle({ responseStreamDisconnected: { httpStatusCode: 502 } }), { _tag: 'Busy' })
     assert.deepEqual(obstacle('unauthorized'), { _tag: 'SignedOut' })
     for (const other of ['badRequest', { somethingNew: {} }, null, undefined]) assert.isUndefined(obstacle(other))
+  })
+  it('takes a reply that kept breaking off for a temporary problem', () => {
+    const text = 'stream disconnected before completion: stream closed before response.completed'
+    assert.deepEqual(obstacle('other', text), { _tag: 'Busy' })
+    assert.isUndefined(obstacle('other'))
+    assert.isUndefined(obstacle('badRequest', text))
   })
   it('counts what came from the cache once', () => {
     const [last, total] = [10, 100].map((n) => ({ inputTokens: 5 * n, cachedInputTokens: 4 * n, outputTokens: n }))
