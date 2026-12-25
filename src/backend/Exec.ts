@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { opendirSync } from 'node:fs'
 import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises'
 import { Context, Effect, Layer } from 'effect'
 import { Rejected } from '../shared/rejected.ts'
@@ -6,6 +7,7 @@ import { signalGroup } from './AgentProcesses.ts'
 import { afterAwake } from './awakeTime.ts'
 import { type EnvChange, LoginEnv } from './LoginEnv.ts'
 import { realGit } from './realGit.ts'
+import { unreadable } from './unreadable.ts'
 
 export interface Output {
   readonly code: number
@@ -28,6 +30,16 @@ const GRACE = 3_000
 /** How long the output must be quiet once a tool has ended, and how long that may take, in milliseconds. */
 const QUIET = 300
 const LONGEST = 2_000
+
+/** A tool can't start in a folder that may not be read, and the system's error then names the tool. */
+const whyNotRead = (folder: string) => {
+  try {
+    opendirSync(folder).closeSync()
+    return null
+  } catch (error) {
+    return unreadable(error, 'folder')
+  }
+}
 
 /**
  * Runs the user's own command line tools, as their login shell would find them. Interrupting it stops the tool and
@@ -91,13 +103,18 @@ export class Exec extends Context.Service<
                 onOutput?.(text)
                 if (output[name].length > MAX_OUTPUT && !stopped) stop('said too much')
               })
-            child.on('error', (error: NodeJS.ErrnoException) =>
+            child.on('error', (error: NodeJS.ErrnoException) => {
+              const why = whyNotRead(cwd)
+              if (why) {
+                cancel()
+                return resume(new Rejected({ message: why }))
+              }
               fail(
                 error.code === 'ENOENT'
                   ? 'could not be started. Is it installed, and is the folder still there?'
                   : `failed: ${error.message}`,
-              ),
-            )
+              )
+            })
             let closed = false
             child.on('close', (code, signal) => {
               closed = true

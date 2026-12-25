@@ -1,4 +1,6 @@
+import { chmodSync, mkdtempSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { Exec, type ExecOptions } from '../src/backend/Exec.ts'
@@ -30,6 +32,24 @@ describe('Exec', () => {
       const { message } = yield* Effect.flip(sh('head -c 70000000 /dev/zero; sleep 9'))
       assert.strictEqual(message, 'sh said too much, and was stopped.')
     }).pipe(Effect.provide(Tools)),
+  )
+
+  it.live('says when it is the folder that may not be read, not the tool', () =>
+    Effect.gen(function* () {
+      const cwd = mkdtempSync(join(tmpdir(), 'exec-'))
+      const tool = `${cwd}.txt`
+      writeFileSync(tool, '')
+      const { run } = yield* Exec
+      assert.match((yield* Effect.flip(run(tool, [], { cwd }))).message, /EACCES/)
+      chmodSync(cwd, 0o000)
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          rmdirSync(cwd)
+          rmSync(tool)
+        }),
+      )
+      assert.strictEqual((yield* Effect.flip(run('ls', [], { cwd }))).message, 'You may not read this folder.')
+    }).pipe(Effect.scoped, Effect.provide(Tools)),
   )
 
   it.live('doesn’t wait for what a tool leaves running, nor ends it', () =>

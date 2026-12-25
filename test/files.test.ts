@@ -26,6 +26,7 @@ import { following, Watcher } from '../src/backend/files/Watcher.ts'
 import { recase } from '../src/backend/git/recase.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
+import { unreadable } from '../src/backend/unreadable.ts'
 import { Watch } from '../src/backend/Watch.ts'
 import { type Item, ItemId, type Place, ProjectId, ThreadId } from '../src/shared/domain.ts'
 import type { Rejected } from '../src/shared/rejected.ts'
@@ -191,6 +192,43 @@ describe('changing files', () => {
     await move(root, 'B.ts', 'lib/c.ts')
     assert.strictEqual(read('lib/c.ts'), 'b')
   })
+})
+
+describe('what may not be read', () => {
+  it('names the setting only when macOS keeps it from the app', () => {
+    assert.strictEqual(unreadable({ code: 'EACCES' }, 'file'), 'You may not read this file.')
+    assert.strictEqual(
+      unreadable({ code: 'EPERM' }, 'folder'),
+      'macOS doesn’t let Hearthside read this folder. Allow it in System Settings → Privacy & Security → Files and Folders.',
+    )
+    assert.isNull(unreadable({ code: 'ENOENT' }, 'folder'))
+  })
+
+  it.live('is not called something you may not change', () =>
+    Effect.gen(function* () {
+      write('locked/a.ts', '')
+      write('fixed.ts', 'old')
+      const { WatchFolder } = yield* filesHandlers
+      const look = (path: string) =>
+        // biome-ignore lint/suspicious/noExplicitAny: the handlers take what the RPC layer adds too.
+        (WatchFolder as any)({ path, place: { projectId: ProjectId.make('p'), threadId: null } }).pipe(
+          Stream.runHead,
+          Effect.flip,
+        ) as Effect.Effect<Rejected, unknown>
+      chmodSync(join(root, 'locked'), 0o000)
+      chmodSync(join(root, 'fixed.ts'), 0o400)
+      const { message } = yield* look('locked').pipe(
+        Effect.ensuring(Effect.sync(() => chmodSync(join(root, 'locked'), 0o700))),
+      )
+      assert.strictEqual(message, 'You may not read this folder.')
+      const { SaveFile } = yield* filesHandlers
+      const { version } = yield* Effect.promise(() => textOf('fixed.ts'))
+      const saved = SaveFile as unknown as (of: unknown) => Effect.Effect<unknown, Rejected>
+      const place = { projectId: ProjectId.make('p'), threadId: null }
+      const refusal = yield* Effect.flip(saved({ path: 'fixed.ts', place, text: 'new', version }))
+      assert.strictEqual(refusal.message, 'fixed.ts is not yours to change.')
+    }).pipe(provided),
+  )
 })
 
 describe('renaming only the capitals', () => {

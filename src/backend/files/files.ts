@@ -18,6 +18,7 @@ import { unhurried } from '../git/handlers.ts'
 import { recase } from '../git/recase.ts'
 import type { LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
+import { unreadable } from '../unreadable.ts'
 import { Watch } from '../Watch.ts'
 import { contentOf, encode, tooLarge, versionOf } from './content.ts'
 import { listFiles, listFolder } from './list.ts'
@@ -43,6 +44,10 @@ export const rejected = (path: string) => (error: unknown) => {
   const reason = REASONS[codeOf(error) ?? '']
   return new Rejected({ message: reason ? `${path || 'The folder'} ${reason}` : (error as Error).message })
 }
+const unlisted = (path: string) => (error: unknown) => {
+  const why = unreadable(error, 'folder')
+  return why ? new Rejected({ message: why }) : rejected(path)(error)
+}
 /** File system work on `path`. */
 const io = <A>(path: string, run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: rejected(path) })
 
@@ -56,7 +61,8 @@ const contentAt = async (path: string, find: () => Promise<string>): Promise<Fil
     return tooLarge(info.size) ?? contentOf(path, await readFile(real))
   } catch (error) {
     if (isGone(error)) return { _tag: 'Missing' }
-    if (codeOf(error) === 'EACCES') return { _tag: 'Unreadable', why: 'You may not read this file.' }
+    const why = unreadable(error, 'file')
+    if (why) return { _tag: 'Unreadable', why }
     throw error
   }
 }
@@ -185,7 +191,7 @@ export const filesHandlers = Effect.gen(function* () {
           listFolder(root, path).pipe(
             // Tools remove a folder and make it again, so keep looking. Without the place's own folder there is nothing.
             Effect.catch((error) =>
-              path !== '' && isGone(error) ? Effect.succeed([]) : Effect.fail(rejected(path)(error)),
+              path !== '' && isGone(error) ? Effect.succeed([]) : Effect.fail(unlisted(path)(error)),
             ),
           ),
       ),
