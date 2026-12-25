@@ -137,6 +137,27 @@ test('a double click on a card answers that one, not the next', async ({ hearths
   }
 })
 
+test('a double click on Send or Queue does not stop the agent', async ({ hearthside }) => {
+  const [message, stop] = [box(hearthside), button(hearthside, 'Stop')]
+  await message.fill('wait for it')
+  await doubleClick(button(hearthside, 'Send'))
+  await expect(stop).toBeVisible()
+  await message.fill('unread one')
+  await doubleClick(button(hearthside, 'Queue'))
+  await expect(queue(hearthside)).toHaveCount(1)
+  // A second click that did count would have ended it by now.
+  await hearthside.page.waitForTimeout(500)
+  await expect(stop).toBeVisible()
+
+  await stop.click()
+  await expect(stop).toBeHidden()
+  await button(hearthside, 'Send queued').click()
+  await expect(hearthside.transcript()).toContainText('Echo: unread one')
+  await hearthside.send('wait again')
+  await stop.press('Enter')
+  await expect(stop).toBeHidden()
+})
+
 test('decline and say why, with what is in the message box', async ({ hearthside }) => {
   const why = button(hearthside, 'Decline and say why')
   const message = box(hearthside)

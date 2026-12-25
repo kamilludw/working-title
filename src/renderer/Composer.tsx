@@ -28,6 +28,7 @@ import { Icon, IconButton } from './Icon.tsx'
 import { readImage } from './imageFile.ts'
 import { markedIn, withTemplates } from './matching.ts'
 import { mentionAt, mentionFile, putFiles } from './mentions.ts'
+import { once } from './once.ts'
 import { Picture } from './Picture.tsx'
 import { QueuedMessages } from './QueuedMessages.tsx'
 import { forgetSelection, lastSelection } from './selection.ts'
@@ -367,7 +368,8 @@ export const Composer = (props: {
             type="button"
             className="h-11 rounded-lg border border-line px-4 hover:bg-panel"
             title="Stop (Esc twice)"
-            onClick={props.onStop}
+            // Send was here a moment ago.
+            onClick={once(props.onStop)}
           >
             Stop
           </button>
