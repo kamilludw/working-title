@@ -360,7 +360,8 @@ export const translateNotification = (
       }))
     case MCP_STATUS:
       return when(McpStatus, ({ error, name, status }) => {
-        if (status !== 'failed') return null
+        // Codex starts one of its own with every login. Nobody added it, and it fails whenever its service does.
+        if (status !== 'failed' || name === 'codex_apps') return null
         if (ourServers.includes(name) && error?.includes(SIGNED_OUT))
           return { _tag: 'Notice', text: signInNotice(name) }
         return { _tag: 'Notice', text: `MCP server "${name}" failed to start. ${error ?? ''}`.trim() }

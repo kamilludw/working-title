@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Fiber, Logger, Option, Queue, Schema, Scope, Stream } from 'effect'
+import { Effect, Exit, Fiber, Logger, Option, Queue, Result, Schema, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import * as AppServer from '../src/backend/codex/AppServer.ts'
 import { openSession, writeDraft } from '../src/backend/codex/CodexDriver.ts'
@@ -238,6 +238,32 @@ describe('Codex edge cases', () => {
       assert.include(error.message, 'not signed in')
     }),
   )
+
+  it.effect('says in plain words why it can’t ask for the account, and what is to be done', () => {
+    const logged: Array<string> = []
+    return Effect.gen(function* () {
+      const asked = Effect.fnUntraced(function* (message: string) {
+        const { server } = yield* scripted({ ...signedIn, 'account/read': new Error(message) })
+        const { isSignedOut = false, message: said } = yield* Effect.flip(openSession(server, PARAMS, null, []))
+        return { said, isSignedOut, status: yield* Effect.result(readStatus(server)) }
+      })
+      const offline = yield* asked('workspace routing discovery failed')
+      assert.strictEqual(offline.said, 'OpenAI can’t be reached. Check your connection, then try again.')
+      assert.isFalse(offline.isSignedOut)
+      assert.strictEqual(offline.status._tag, 'Failure')
+      for (const words of [
+        'workspace routing discovery unauthorized (401)',
+        'Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.',
+      ]) {
+        const expired = yield* asked(words)
+        assert.isTrue(expired.isSignedOut)
+        assert.include(expired.said, 'not signed in')
+        assert.deepStrictEqual(expired.status, Result.succeed({ _tag: 'SignedOut', command: null }))
+        assert.include(logged.at(-1), words)
+      }
+      assert.strictEqual((yield* asked('something new')).said, 'Codex: something new')
+    }).pipe(Effect.provide(Logger.layer([makeLogger((text) => logged.push(text))])))
+  })
 
   it.effect('answers every request, even ones it does not know, and survives junk', () =>
     Effect.gen(function* () {
@@ -587,7 +613,8 @@ describe('Codex edge cases', () => {
       const session = yield* openSession(server, { ...PARAMS, config }, null, [])
       const { events } = yield* listen(session)
       const adviceOf = (name: string) => `The ${name} MCP server is not logged in. Run \`codex mcp login ${name}\`.`
-      for (const name of ['docs', 'theirs', 'both'])
+      // The last is Codex's own, which nobody added.
+      for (const name of ['docs', 'theirs', 'both', 'codex_apps'])
         yield* push({
           method: 'mcpServer/startupStatus/updated',
           params: { threadId: 't', name, status: 'failed', error: adviceOf(name) },
