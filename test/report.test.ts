@@ -164,6 +164,32 @@ describe('what was done on a day', () => {
     }),
   )
 
+  it.live('shows a subject once for each ticket', () =>
+    Effect.gen(function* () {
+      const { commit, dir, git, gitIn, layer } = yield* setup
+      const [it7, it8] = [join(dir, 'shop-it7'), join(dir, 'shop-it8')]
+      git('worktree', 'add', '-qb', 'IT-7-prices', it7)
+      git('worktree', 'add', '-qb', 'IT-8-tills', it8)
+      commit('Fix tests', at(9), { cwd: it7 })
+      commit('Fix tests', at(10), { cwd: it8 })
+      commit('Fix tests', at(11), { cwd: it8 })
+      // The same one again, and what came of it all.
+      gitIn(join(dir, 'shop'), ['cherry-pick', 'IT-8-tills~1'])
+      commit('fixup! Fix tests', at(12))
+      commit('Fix tests (#4)', at(13))
+      yield* Effect.gen(function* () {
+        const { projects } = yield* (yield* reportHandlers).ReadWork(spanOf(DAY))
+        assert.deepStrictEqual(
+          projects[0]?.commits.map(({ subject, ticket }) => [subject, ticket]),
+          [
+            ['Fix tests', 'IT-7'],
+            ['Fix tests', 'IT-8'],
+          ] as unknown as never,
+        )
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
   it.live('has chats and tokens, and says nothing of what isn’t a repo', () =>
     Effect.gen(function* () {
       const { dir, git, layer } = yield* setup

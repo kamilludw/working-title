@@ -32,7 +32,10 @@ const parseAuthored = (output: string, shared: ReadonlySet<string>): ReadonlyArr
     return [{ commit: Commit.make(hash), at: Number(at) * 1000, subject, ticket }]
   })
 
-/** One of each commit that a rebase, a cherry-pick or a merge on GitHub copied. They keep their subject. */
+/**
+ * One of each commit that a rebase, a cherry-pick or a merge on GitHub copied. The first two keep the second it was
+ * written in. The last, like a fixup, has a mark in its subject. The same words once more for a ticket say nothing new.
+ */
 const withoutCopies = (commits: ReadonlyArray<Authored>) =>
   [
     ...Map.groupBy(
@@ -41,9 +44,15 @@ const withoutCopies = (commits: ReadonlyArray<Authored>) =>
       ({ subject }) => plainSubject(subject),
     ),
   ].flatMap(([subject, copies]) => {
-    const [first] = copies
-    const ticket = copies.find(({ ticket }) => ticket !== null)?.ticket ?? null
-    return first ? [{ commit: first.commit, subject, ticket }] : []
+    const found: Array<{ commit: Commit; subject: string; ticket: string | null }> = []
+    for (const same of Map.groupBy(copies, ({ at }) => at).values()) {
+      const [first] = same
+      const ticket = same.find(({ ticket }) => ticket !== null)?.ticket ?? null
+      const isMarked = same.every((copy) => copy.subject !== subject)
+      const isKnown = found.some((one) => one.ticket === ticket) || (isMarked && ticket === null && found.length > 0)
+      if (first && !isKnown) found.push({ commit: first.commit, subject, ticket })
+    }
+    return found
   })
 
 /** What the user wrote in a repo, wherever it is by now. Nothing for a folder without one. */
