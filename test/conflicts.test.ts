@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
@@ -438,6 +447,42 @@ describe('updating a branch', () => {
         assert.notStrictEqual((yield* read).stopped, null)
         yield* run({ _tag: 'Abort' })
         assert.strictEqual(git('stash', 'list').split('\n').length, 1)
+      }))
+
+  for (const [kind, commands] of Object.entries(BEGIN))
+    test(`aborts a ${kind} after files and folders took each other’s place`, (repo) =>
+      Effect.gen(function* () {
+        const { commit, git, read, root, run, text, tryTo, write } = repo
+        for (const folder of ['folder', 'linked']) mkdirSync(join(root, folder))
+        const before = { 'a.txt': 'a\n' }
+        commit('Start', { ...before, file: 'x\n', back: 'x\n', 'folder/x': 'x\n', 'linked/x': 'x\n' })
+        git('checkout', '-qb', 'theirs')
+        commit('Theirs', { 'a.txt': 'theirs\n' })
+        git('checkout', '-qb', 'reverse')
+        commit('Reverse', before)
+        git('checkout', '-q', 'feature')
+        commit('Mine', { 'a.txt': 'mine\n' })
+        for (const command of commands) tryTo(...command)
+        assert.deepStrictEqual((yield* read).conflicts, ['a.txt'])
+        for (const path of ['file', 'back', 'folder', 'linked']) rmSync(join(root, path), { recursive: true })
+        for (const path of ['file', 'back']) {
+          mkdirSync(join(root, path))
+          write(`${path}/index`, 'new\n')
+        }
+        write('folder', 'new\n')
+        symlinkSync('file', join(root, 'linked'))
+        git('add', 'file', 'back', 'folder', 'linked')
+        rmSync(join(root, 'back'), { recursive: true })
+        write('back', 'later\n')
+        yield* run({ _tag: 'Abort' })
+        assert.strictEqual((yield* read).stopped, null)
+        assert.strictEqual(git('status', '--porcelain'), '')
+        assert.strictEqual(text('file') + text('back') + text('folder/x') + text('linked/x'), 'x\nx\nx\nx\n')
+        assert.strictEqual(
+          git('diff', '--name-status', '--no-renames', 'stash^', 'stash'),
+          'M\tback\nD\tfile\nA\tfile/index\nA\tfolder\nD\tfolder/x\nA\tlinked\nD\tlinked/x',
+        )
+        assert.strictEqual(git('show', 'stash:back', 'stash^2:back/index'), 'later\nnew')
       }))
 })
 

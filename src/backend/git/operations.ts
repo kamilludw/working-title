@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Effect, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
@@ -153,6 +154,15 @@ const BROUGHT = {
   revert: ['--merge-base=REVERT_HEAD', 'HEAD', 'REVERT_HEAD^'],
 } as const
 
+/** Whether a folder is there now, or a link instead of a folder above it. Git gives up on all paths for one of those. */
+const isReplaced = async (root: string, path: string) => {
+  const look = (at: string) => lstat(join(root, at)).catch(() => null)
+  if ((await look(path))?.isDirectory()) return true
+  for (let end = path.indexOf('/'); end !== -1; end = path.indexOf('/', end + 1))
+    if ((await look(path.slice(0, end)))?.isSymbolicLink()) return true
+  return false
+}
+
 /** Aborting also resets files it has nothing to do with. What somebody changed in those goes to the stashes. */
 const stashOthers = Effect.fnUntraced(function* (
   root: string,
@@ -187,11 +197,17 @@ const stashOthers = Effect.fnUntraced(function* (
   })
   // A stash has what was staged as its second parent.
   const index = yield* commit()
-  const take = ['update-index', '--add', '--remove', '-z', '--stdin']
-  yield* run(take, nul(others))
+  const replaced: Array<string> = []
+  for (const path of others) if (yield* Effect.promise(() => isReplaced(root, path))) replaced.push(path)
+  const there = others.filter((path) => !replaced.includes(path))
+  const take = [
+    { args: ['update-index', '--force-remove', '-z', '--stdin'], input: nul(replaced) },
+    { args: ['update-index', '--add', '--replace', '--remove', '-z', '--stdin'], input: nul(there) },
+  ]
+  for (const { args, input } of take) yield* run(args, input)
   yield* run(['stash', 'store', `--message=${message}`, yield* commit('-p', index)])
   // Git won't abort when a file is not as it is staged.
-  if (kind !== 'rebase') yield* git([...QUIET, ...take], { cwd: root, input: nul(others) })
+  for (const { args, input } of take) yield* git([...QUIET, ...args], { cwd: root, input })
 }, Effect.scoped)
 
 export const abort = Effect.fnUntraced(function* (root: string) {
