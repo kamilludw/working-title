@@ -508,9 +508,9 @@ export const PullRequestView = (props: {
     return done
   }
   const merge = async (method: MergeMethod, auto: boolean) => {
-    const { base: into, headSha, title } = pullRequest
-    if (await window.bridge.confirmMerge({ title, number, into, auto, notInIt: missing }))
-      await act({ _tag: 'Merge', method, headSha, auto })
+    const { base, headSha, title } = pullRequest
+    if (await window.bridge.confirmMerge({ title, number, into: base, auto, notInIt: missing }))
+      await act({ _tag: 'Merge', method, base, headSha, auto })
   }
   const review = async () => {
     setBusy(true)

@@ -197,10 +197,19 @@ export const makeGitHub = () => {
     const repo = yield* repoOf(cwd, yield* readRemotes(cwd))
     const pr = (command: string, ...options: ReadonlyArray<string>) =>
       gh(['pr', command, `${number}`, repoArg(repo), ...options], { cwd, timeout: 60_000 })
+    const { name, owner } = repo
+    const newest = Effect.map(
+      graphql(Q.Newest)(repo, Q.NEWEST, { owner, name, number }, { cwd }),
+      ({ repository }) => repository.pullRequest,
+    )
     switch (action._tag) {
       case 'SetDraft':
         return yield* pr('ready', ...(action.draft ? ['--undo'] : []))
       case 'Merge': {
+        // A new base leaves the newest commit as it is, so gh can't tell.
+        const { baseRefName } = yield* newest
+        if (baseRefName !== action.base)
+          return yield* new Rejected({ message: `It goes into ${baseRefName} now. Nothing was merged.` })
         const auto = action.auto ? ['--auto'] : []
         return yield* pr('merge', `--${action.method}`, `--match-head-commit=${action.headSha}`, ...auto)
       }
@@ -219,9 +228,7 @@ export const makeGitHub = () => {
           return yield* new Rejected({ message: 'Say what you think first.' })
         // Before the question for the newest commit, or it could be the diff of a newer one than that.
         const diff = comments.length === 0 ? '' : yield* pr('diff', '--color=never')
-        const { name, owner } = repo
-        const { repository } = yield* graphql(Q.NewestCommit)(repo, Q.NEWEST_COMMIT, { owner, name, number }, { cwd })
-        const { headRefOid, id } = repository.pullRequest
+        const { headRefOid, id } = yield* newest
         // GitHub takes a review of an older commit too.
         if (headRefOid !== commit)
           return yield* new Rejected({ message: 'There are newer commits than you saw. Nothing was sent.' })

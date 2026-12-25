@@ -161,8 +161,16 @@ export type LineComment = typeof LineComment.Type
 
 export const PullRequestAction = Schema.Union([
   Schema.TaggedStruct('SetDraft', { draft: Schema.Boolean }),
-  /** `headSha`: what the user saw. With newer commits it isn't merged. `auto`: once GitHub allows it. */
-  Schema.TaggedStruct('Merge', { method: MergeMethod, headSha: Schema.String, auto: Schema.Boolean }),
+  /**
+   * `base` and `headSha`: what the user saw. With newer commits it isn't merged, nor into another branch. `auto`: once
+   * GitHub allows it.
+   */
+  Schema.TaggedStruct('Merge', {
+    method: MergeMethod,
+    base: Schema.String,
+    headSha: Schema.String,
+    auto: Schema.Boolean,
+  }),
   Schema.TaggedStruct('CancelAutoMerge', {}),
   Schema.TaggedStruct('Reply', { reviewThread: Schema.String, body: Schema.String }),
   Schema.TaggedStruct('Resolve', { reviewThread: Schema.String }),

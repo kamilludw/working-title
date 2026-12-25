@@ -420,7 +420,7 @@ describe('the pull request of a branch', () => {
         yield* gitHub.change(folder, 12, { _tag: 'SetDraft', draft: true })
         yield* gitHub.change(folder, 12, { _tag: 'RunAgain', runs: [5, 5, 6] })
         yield* gitHub.change(folder, 12, { _tag: 'Reply', reviewThread: 'PRRT_1', body: '@done "it"' })
-        yield* gitHub.change(folder, 12, { _tag: 'Merge', method: 'squash', headSha: 'abc', auto: true })
+        yield* gitHub.change(folder, 12, { _tag: 'Merge', method: 'squash', base: 'main', headSha: 'abc', auto: true })
         yield* gitHub.change(folder, 12, { _tag: 'CancelAutoMerge' })
         const repo = '--repo=github.com/acme/shop'
         assert.deepStrictEqual(
@@ -440,6 +440,26 @@ describe('the pull request of a branch', () => {
         const then = yield* gitHub.read(folder, 12)
         assert(then._tag === 'Found')
         assert.deepStrictEqual(then.pullRequest.threads, [])
+      }),
+    ),
+  )
+
+  it.live('merges only into the branch that the user said yes to', () =>
+    run(
+      Effect.gen(function* () {
+        const merge = (auto: boolean) =>
+          makeGitHub().change(folder, 12, { _tag: 'Merge', method: 'squash', base: 'parent', headSha: 'abc', auto })
+        gh.set({ pullRequests: [rawPullRequest()] })
+        for (const auto of [false, true]) {
+          const { message } = yield* Effect.flip(merge(auto))
+          assert.strictEqual(message, 'It goes into main now. Nothing was merged.')
+        }
+        gh.set({ fail: { code: 1, stderr: 'error connecting to api.github.com' } })
+        yield* Effect.flip(merge(false))
+        assert.deepStrictEqual(gh.changes(), [])
+        gh.set({ fail: null, pullRequests: [rawPullRequest({ baseRefName: 'parent' })] })
+        yield* merge(false)
+        assert.lengthOf(gh.changes(), 1)
       }),
     ),
   )

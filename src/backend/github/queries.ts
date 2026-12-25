@@ -113,8 +113,8 @@ export const REPLY = `mutation($thread: ID!, $body: String!) {
 export const RESOLVE = `mutation($thread: ID!) {
   resolveReviewThread(input: { threadId: $thread }) { thread { id } }
 }`
-export const NEWEST_COMMIT = `query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id headRefOid } }
+export const NEWEST = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id baseRefName headRefOid } }
 }`
 export const REVIEW_COMMIT = `mutation($id: ID!, $commit: GitObjectID!, $event: PullRequestReviewEvent!, $body: String!, $threads: [DraftPullRequestReviewThread]) {
   addPullRequestReview(input: { pullRequestId: $id, commitOID: $commit, event: $event, body: $body, threads: $threads }) {
@@ -261,8 +261,8 @@ export const ByBranch = Struct({
     pullRequests: nodes(RawPullRequest),
   }),
 })
-export const NewestCommit = Struct({
-  repository: Struct({ pullRequest: Struct({ id: Text, headRefOid: Text }) }),
+export const Newest = Struct({
+  repository: Struct({ pullRequest: Struct({ id: Text, baseRefName: Text, headRefOid: Text }) }),
 })
 export const MoreChecks = Struct({ node: Struct({ commits: Commits }) })
 
