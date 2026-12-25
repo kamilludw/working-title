@@ -337,7 +337,7 @@ export const worktreeHandlers = Effect.gen(function* () {
           if (deleteBranch && merged && worktree.branch !== null) yield* Repo.deleteBranch(cwd, worktree.branch)
         })
         // First the agents: they could still change something.
-        yield* threads.vacate(path, remove.pipe(run))
+        yield* threads.vacate(path, remove.pipe(run), worktree.branch)
       }).pipe(
         // Once started it has to end, also when the window goes: half a folder is worse than none.
         Effect.forkIn(scope),

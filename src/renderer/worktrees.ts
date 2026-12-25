@@ -1,8 +1,8 @@
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
-import type { Folders, Head, WorktreeState } from '../shared/rpc/worktrees.ts'
-import { Backend } from './backend.ts'
+import { type Folders, type Head, lastBranch, type WorktreeState } from '../shared/rpc/worktrees.ts'
+import { Backend, workspaceAtom } from './backend.ts'
 
 const foldersAtom = Backend.runtime
   .atom(Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFolders', undefined)))))
@@ -19,6 +19,18 @@ export const headAtom = Atom.family((path: string | null) => from<Head>(({ heads
 export const makingsAtom = from(({ making }) => making)
 /** The worktree that is being made for a thread. */
 export const makingAtom = Atom.family((id: ThreadId) => from(({ making }) => making.find((it) => it.threadId === id)))
+
+/** The branches of all chats that have, or had, a worktree. */
+export const branchesOfChatsAtom = Atom.make((get): ReadonlyMap<string, string> => {
+  const workspace = get(workspaceAtom)
+  const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : []
+  return new Map(
+    threads.flatMap(({ id, worktree }) => {
+      const branch = worktree && lastBranch(get(headAtom(worktree.path)), worktree.branch)
+      return branch === null ? [] : [[id, branch] as const]
+    }),
+  )
+})
 
 /** Read anew each time it is shown, as they are also made outside the app. */
 export const worktreesAtom = Atom.family((projectId: ProjectId) =>

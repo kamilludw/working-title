@@ -296,7 +296,11 @@ export class Threads extends Context.Service<
     readonly isUnderway: Stream.Stream<boolean>
     readonly underway: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
     /** Stops the agents in a worktree and keeps them out during `remove`. Fails when one is working, or the worktree isn’t ready. */
-    readonly vacate: (worktree: string, remove: Effect.Effect<void, Rejected>) => Effect.Effect<void, Rejected>
+    readonly vacate: (
+      worktree: string,
+      remove: Effect.Effect<void, Rejected>,
+      branch?: string | null,
+    ) => Effect.Effect<void, Rejected>
     /** Something else that needs a worktree, or any other folder. It is interrupted before the worktree goes. */
     readonly workIn: <A, E>(path: string, work: Effect.Effect<A, E>) => Effect.Effect<A, E | Rejected>
     readonly renameThread: (id: ThreadId, title: string) => Effect.Effect<void, Rejected>
@@ -1848,7 +1852,7 @@ export class Threads extends Context.Service<
         ),
         underway,
 
-        vacate: Effect.fn('Threads.vacate')(function* (path, remove) {
+        vacate: Effect.fn('Threads.vacate')(function* (path, remove, branch = null) {
           if (leaving.has(path)) return yield* beingRemoved
           if ([...preparing.values()].some((folder) => folder.path === path))
             return yield* new Rejected({ message: 'This worktree is still being made.' })
@@ -1865,6 +1869,9 @@ export class Threads extends Context.Service<
             for (const { stopped, thread } of [...sessions])
               if (inside.some(({ id }) => id === thread)) yield* Deferred.await(stopped)
             yield* remove
+            if (branch === null) return
+            for (const { id, worktree } of inside)
+              if (worktree) yield* update(yield* open(id), { worktree: { ...worktree, branch } })
           }).pipe(Effect.ensuring(Effect.sync(() => leaving.delete(path))))
         }),
 

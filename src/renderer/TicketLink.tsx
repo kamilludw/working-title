@@ -2,6 +2,7 @@ import { useAtom, useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import type { ProjectId, ThreadId } from '../shared/domain.ts'
+import { lastBranch } from '../shared/rpc/worktrees.ts'
 import { ticketAddressFrom, ticketIn, ticketUrl } from '../shared/ticket.ts'
 import { Backend, workspaceAtom } from './backend.ts'
 import { useCall } from './call.ts'
@@ -36,7 +37,8 @@ const ticketAtom = Atom.family((threadId: ThreadId | null) =>
     const address = get(ticketAddressesAtom)[thread.projectId]
     if (address === undefined) return null
     const head = get(headAtom(get(folderAtom(placeOf(thread.projectId, thread.id)))))
-    const key = (head?._tag === 'Branch' ? ticketIn(head.name) : null) ?? ticketIn(thread.title)
+    const branch = lastBranch(head, thread.worktree?.branch)
+    const key = (branch === null ? null : ticketIn(branch)) ?? ticketIn(thread.title)
     const url = key === null ? null : ticketUrl(address, key)
     return key === null || url === null ? null : { key, url }
   }),

@@ -26,6 +26,7 @@ import {
 import { continuesAt, GO_ON, isTimed, stoppedBy } from '../../shared/limits.ts'
 import { momentOf } from '../../shared/obstacleText.ts'
 import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
+import { lastBranch } from '../../shared/rpc/worktrees.ts'
 import { age, dateOf } from '../ages.ts'
 import { type Call, followUpsAtom } from '../backend.ts'
 import { useCall } from '../call.ts'
@@ -173,6 +174,7 @@ const Row = memo(
     readonly provider: Provider
     readonly project: string
     readonly place: Place
+    readonly oldBranch: string | undefined
     readonly pinned: boolean
     readonly unread: boolean
     readonly working: boolean
@@ -236,7 +238,11 @@ const Row = memo(
               </span>
             )}
           </button>
-          <TicketLink projectId={place.projectId} texts={[branch, title]} tabIndex={tabIndex} />
+          <TicketLink
+            projectId={place.projectId}
+            texts={[branch ?? lastBranch(head, props.oldBranch), title]}
+            tabIndex={tabIndex}
+          />
           {onScreen && !making && <Totals place={place} working={props.working} state={props.state} />}
           {pullRequest && (
             <PullRequestButton
@@ -583,6 +589,7 @@ export const Overview = (props: {
           provider={thread.provider}
           project={props.projects.find((project) => project.id === projectId)?.name ?? ''}
           place={place}
+          oldBranch={thread.worktree?.branch}
           pinned={thread.pinned}
           unread={thread.unread !== null}
           working={name === 'Working'}

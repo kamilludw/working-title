@@ -213,8 +213,15 @@ describe('worktrees', () => {
       yield* Effect.flatMap(threads.isPreparing(id), (is) => (is ? Effect.fail('not yet') : Effect.void)).pipe(
         Effect.eventually,
       )
+      const branchOf = Effect.map(threads.findThread(id), ({ worktree }) => worktree?.branch)
+      writeFileSync(join(path, 'new.txt'), '')
+      yield* Effect.flip(remove)
+      assert.isUndefined(yield* branchOf)
+      rmSync(join(path, 'new.txt'))
       yield* remove
       assert.isFalse(existsSync(path))
+      // To know the ticket of a chat whose work is done.
+      assert.strictEqual(yield* branchOf, 'two')
     }).pipe(Effect.scoped),
   )
 

@@ -14,6 +14,11 @@ export const Head = Schema.Union([
   Schema.TaggedStruct('Gone', {}),
 ])
 export type Head = typeof Head.Type
+/** The branch in the folder of a chat, or once that is gone the one that its worktree had, as far as it was `kept`. */
+export const lastBranch = (head: Head | null, kept: string | undefined) => {
+  if (head?._tag === 'Branch') return head.name
+  return head?._tag === 'Gone' ? (kept ?? null) : null
+}
 
 /** A worktree that is being made for a thread. */
 export const Making = Schema.Struct({

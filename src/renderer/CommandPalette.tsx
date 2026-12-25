@@ -10,6 +10,7 @@ import { Icon } from './Icon.tsx'
 import { type Choice, Palette } from './Palette.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { saved } from './saved.ts'
+import { branchesOfChatsAtom } from './worktrees.ts'
 
 const RECENT = 5
 /** What was chosen last, newest first. */
@@ -21,6 +22,7 @@ export const CommandPalette = (props: {
   readonly onClose: () => void
 }) => {
   const workspace = useAtomValue(workspaceAtom)
+  const branches = useAtomValue(branchesOfChatsAtom)
   const [recent, setRecent] = useAtom(recentAtom)
   const open = props.onOpen
   if (!AsyncResult.isSuccess(workspace)) return null
@@ -65,7 +67,12 @@ export const CommandPalette = (props: {
       label="Commands and chats"
       placeholder="Type a command or a chat"
       choicesFor={(query) =>
-        best(choices, query, ({ detail = '', id, title }) => wordsOf.get(id) ?? `${title} ${detail}`, 50)
+        best(
+          choices,
+          query,
+          ({ detail = '', id, title }) => wordsOf.get(id) ?? `${title} ${detail} ${branches.get(id) ?? ''}`,
+          50,
+        )
       }
       onClose={props.onClose}
     />

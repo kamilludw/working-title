@@ -249,6 +249,12 @@ test('finish a chat whose pull request was merged', async ({ hearthside }) => {
   expect(await drafts()).toBe(0)
   expect(hearthside.git('branch', '--list', 'prices')).toBe('')
   await expect(open(hearthside, 'one')).toBeFocused()
+  // Its branch is gone, but still leads to it.
+  await hearthside.page.keyboard.press('Meta+k')
+  await hearthside.page.keyboard.type('prices')
+  await expect(hearthside.page.getByRole('option').first()).toContainText('write two.txt')
+  await hearthside.page.keyboard.press('Escape')
+  await expect(open(hearthside, 'one')).toBeFocused()
 
   // In the project folder there is nothing to ask, here from the panel.
   await answer(1)

@@ -53,15 +53,19 @@ const setup = Effect.gen(function* () {
   git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
   commit('First', at(12, 1))
 
-  const thread = (id: string, projectId: string, title: string, worktree: string | null = null) => ({
+  const thread = (id: string, projectId: string, title: string, worktree: string | null = null, kept?: string) => ({
     ...{ id, projectId, title },
-    worktree: worktree === null ? null : { path: worktree, base: 'main' },
+    worktree: worktree === null ? null : { path: worktree, base: 'main', ...(kept !== undefined && { branch: kept }) },
   })
   const threads = [
-    thread('a', 'shop', 'Prices', join(dir, 'shop-it7')),
+    // Its worktree is there again, with another branch.
+    thread('a', 'shop', 'Prices', join(dir, 'shop-it7'), 'IT-6-old'),
     thread('b', 'shop', 'Ask about ADPLAT-3'),
     thread('c', 'notes', 'Shopping list'),
     thread('d', 'shop', 'Long ago'),
+    // Their worktrees were removed.
+    thread('e', 'shop', 'Tills', join(dir, 'shop-it8'), 'IT-8-tills'),
+    thread('f', 'shop', 'By hand', join(dir, 'shop-it9')),
   ]
   const workspace = {
     projects: [
@@ -204,6 +208,8 @@ describe('what was done on a day', () => {
           ['a', at(9)],
           ['a', at(10)],
           ['c', at(11)],
+          ['e', at(12)],
+          ['f', at(13)],
           ['d', at(9, 22)],
         ] as const
         for (const [index, [threadId, when]] of said.entries())
@@ -221,6 +227,8 @@ describe('what was done on a day', () => {
             chats: [
               { projectId: 'shop', threadId: 'b', title: 'Ask about ADPLAT-3', ticket: 'ADPLAT-3' },
               { projectId: 'shop', threadId: 'a', title: 'Prices', ticket: 'IT-7' },
+              { projectId: 'shop', threadId: 'e', title: 'Tills', ticket: 'IT-8' },
+              { projectId: 'shop', threadId: 'f', title: 'By hand', ticket: null },
             ],
             tokens: { input: 20, cached: 10, output: 4, cost: 1 },
           },

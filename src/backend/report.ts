@@ -4,6 +4,7 @@ import { SCRATCH, TokenUse } from '../shared/domain.ts'
 import { plainSubject } from '../shared/report.ts'
 import { Commit } from '../shared/rpc/git.ts'
 import { type ProjectWork, ReportRpc, type Span, type WorkedOn } from '../shared/rpc/report.ts'
+import { lastBranch } from '../shared/rpc/worktrees.ts'
 import { ticketIn } from '../shared/ticket.ts'
 import { Exec } from './Exec.ts'
 import { git, tryGit } from './git/git.ts'
@@ -101,7 +102,8 @@ export const reportHandlers = Effect.gen(function* () {
         Effect.promise(async () => {
           // The project's own folder has another branch by now, or later.
           const head = worktree && (await readHead(worktree.path))
-          const ticket = (head?._tag === 'Branch' ? ticketIn(head.name) : null) ?? ticketIn(title)
+          const branch = lastBranch(head || null, worktree?.branch)
+          const ticket = (branch === null ? null : ticketIn(branch)) ?? ticketIn(title)
           return { projectId, threadId, title, ticket }
         }),
       { concurrency: 8 },

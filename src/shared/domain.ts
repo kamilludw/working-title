@@ -212,6 +212,8 @@ export const Worktree = Schema.Struct({
   path: Schema.String,
   /** The commit or branch its changes are compared with, null when nobody said. */
   base: Schema.NullOr(Schema.String),
+  /** The branch it had when the app removed it. */
+  branch: Schema.optionalKey(Schema.String),
 })
 export type Worktree = typeof Worktree.Type
 
