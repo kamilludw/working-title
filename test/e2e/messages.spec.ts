@@ -70,6 +70,33 @@ test('a table with many columns scrolls instead of squeezing them, one with a fe
   expect(await isWide(said.getByRole('table').locator('..'))).toBe(false)
 })
 
+test('the items of a list with blank lines stand apart, those of another one do not', async ({ hearthside }) => {
+  await say(
+    hearthside,
+    '1. **First** finding\n\n   Its reason\n\n2. Second finding\n\n- [ ] Open\n\n- [x] Closed\n\nBetween.\n\n- **Tight** `b.ts` one\n- Tight two\n  - Inner\n\nThe end.',
+    'The end.',
+  )
+  const said = reply(hearthside)
+  const gap = async (above: string, under: string) => {
+    const one = await box(said.getByText(above))
+    return (await box(said.getByText(under))).y - one.y - one.height
+  }
+  const items = said.getByRole('listitem')
+  const between = async (at: number) => {
+    const one = await box(items.nth(at))
+    return (await box(items.nth(at + 1))).y - one.y - one.height
+  }
+  expect(await gap('First finding', 'Its reason')).toBeGreaterThan(4)
+  expect(await between(0)).toBeGreaterThan(4)
+  expect(await between(2)).toBeGreaterThan(4)
+  expect(await between(4)).toBe(0)
+  const tight = said.getByText('Tight two')
+  expect(await gap('Tight two', 'Inner')).toBeLessThanOrEqual(0)
+  // Its parts stay on one line.
+  expect((await box(items.nth(4))).height).toBeLessThan(30)
+  await expect(tight).toBeVisible()
+})
+
 test('quotes, headings, task lists and rules can be told from the text around them', async ({ hearthside }) => {
   await say(
     hearthside,

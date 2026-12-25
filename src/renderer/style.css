@@ -204,6 +204,11 @@ body {
   ol {
     list-style: decimal;
   }
+  /* Only a list that was written with blank lines has paragraphs. */
+  li:has(> p) + li,
+  li > p ~ * {
+    margin-top: 0.5em;
+  }
   .task-list-item {
     list-style: none;
   }
