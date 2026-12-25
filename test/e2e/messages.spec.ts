@@ -379,6 +379,13 @@ test('a step that you open at the end of a chat stays under the pointer', async 
   await expect(log.getByText('Done at last.').last()).toBeInViewport()
 })
 
+test('a <br> in a table starts a new line', async ({ hearthside }) => {
+  await say(hearthside, '| Pros |\n| --- |\n| • Fast<br>• Small |', 'Small')
+  const cell = reply(hearthside).getByRole('cell')
+  await expect(cell.locator('br')).toHaveCount(1)
+  await expect(cell).not.toContainText('<br>')
+})
+
 test('the lines of a reply stay lines, and those of a file you look at do not', async ({ hearthside }) => {
   const { page } = hearthside
   await say(hearthside, 'Title: a\nRisk: low\n\n- one\n  more', 'Risk: low')

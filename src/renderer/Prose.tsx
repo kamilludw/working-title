@@ -9,13 +9,14 @@ import { Diagram } from './Diagram.tsx'
 import { FileLink, InLink } from './files/FileLink.tsx'
 import { keepLines } from './keepLines.ts'
 import { limitMarkdown } from './limitMarkdown.ts'
+import { lineBreaks } from './lineBreaks.ts'
 import { linkTickets } from './linkTickets.ts'
 import { ticketAddressesAtom } from './TicketLink.tsx'
 import { placeAtom } from './ui.ts'
 import { widenFences } from './widenFences.ts'
 
 // The others go through all that is left.
-const plugins = [remarkGfm, limitMarkdown]
+const plugins = [remarkGfm, limitMarkdown, lineBreaks]
 /** The path in a link, without `#a-heading`. GitHub's `#L12` is a line. */
 const decoded = (href: string) => {
   const path = href.replace(/#L(\d+).*$/, ':$1').replace(/#.*$/, '')
