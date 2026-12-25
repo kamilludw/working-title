@@ -19,6 +19,7 @@ import {
   type ProviderEvent,
   type Session,
 } from '../Driver.ts'
+import { imageTypeOf } from '../Images.ts'
 import { agentEnv, type Env, LoginEnv, ShellAnswer } from '../LoginEnv.ts'
 import { CODEX, locate } from '../locate.ts'
 import { tellSignIn, withSignIn } from '../ownSignIn.ts'
@@ -86,7 +87,7 @@ const isCompaction = Schema.is(Schema.Struct({ item: Schema.Struct({ type: Schem
 
 const Viewed = Schema.Struct({ item: Schema.Struct({ type: Schema.Literal('imageView'), path: Schema.String }) })
 const isViewed = Schema.is(Viewed)
-/** Codex only names the file. Nothing when that is gone by now, or too large to keep. */
+/** In base64, as Codex only names the file. Nothing when that is gone by now, or too large to keep. */
 const pictureAt = (path: string) =>
   Effect.tryPromise(async () => {
     const file = await stat(path)
@@ -283,19 +284,21 @@ export const openSession = Effect.fnUntraced(function* (
     before: ReadonlyArray<string>,
     images: ReadonlyArray<string>,
   ) {
-    if (text.trim() !== '/compact' || images.length > 0)
-      return yield* new ProviderError({ message: 'Send /compact by itself: Codex takes no text or images with it.' })
-    if (isBlank && before.length === 0) {
+    if (text.trim() !== '/compact')
+      return yield* new ProviderError({ message: 'Send /compact by itself: Codex takes no text with it.' })
+    const pictures = yield* Effect.forEach(images, (path) =>
+      Effect.map(pictureAt(path), (found) =>
+        found.map((data) => ({ type: 'input_image', image_url: `data:${imageTypeOf(path)};base64,${data}` })),
+      ),
+    )
+    const content = [...before.map((text) => ({ type: 'input_text', text })), ...pictures.flat()]
+    if (isBlank && content.length === 0) {
       yield* tell('There is nothing to shorten yet.')
       yield* Queue.offer(own, { _tag: 'TurnEnded', failure: null })
       return
     }
-    if (before.length > 0) {
-      const items = before.map((text) => ({
-        type: 'message',
-        role: 'user',
-        content: [{ type: 'input_text', text }],
-      }))
+    if (content.length > 0) {
+      const items = [{ type: 'message', role: 'user', content }]
       yield* server.request('thread/inject_items', { threadId: thread.id, items }, Schema.Unknown)
     }
     isBlank = false

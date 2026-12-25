@@ -940,6 +940,28 @@ describe('Codex edge cases', () => {
       }),
     )
 
+    it.effect('takes images along, as a failed message or a hand-over may have left some', () =>
+      Effect.gen(function* () {
+        const dir = mkdtempSync(join(tmpdir(), 'hearthside-test-'))
+        yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })))
+        const image = join(dir, 'a.png')
+        writeFileSync(image, 'picture')
+        const { crash, requests, session } = yield* open(null)
+        yield* session.sendTurn('/compact', UNSET, ['missed'], [image, join(dir, 'gone.png')])
+        const url = `data:image/png;base64,${Buffer.from('picture').toString('base64')}`
+        const content = [
+          { type: 'input_text', text: 'missed' },
+          { type: 'input_image', image_url: url },
+        ]
+        assert.deepStrictEqual(
+          requests('thread/inject_items').map(({ params }) => params?.items),
+          [[{ type: 'message', role: 'user', content }]],
+        )
+        assert.lengthOf(requests('thread/compact/start'), 1)
+        yield* crash
+      }),
+    )
+
     it.effect('says so in a chat that has nothing yet, and when it comes with more', () =>
       Effect.gen(function* () {
         const { crash, events, requests, session } = yield* open(null)
@@ -951,7 +973,6 @@ describe('Codex edge cases', () => {
         ])
         const more = yield* Effect.flip(session.sendTurn('/compact keep the plan', UNSET, []))
         assert.include(more.message, 'by itself')
-        yield* Effect.flip(session.sendTurn('/compact', UNSET, [], ['/a.png']))
         assert.lengthOf(requests('thread/compact/start'), 0)
         assert.lengthOf(requests('turn/start'), 0)
         yield* crash
