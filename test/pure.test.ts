@@ -154,6 +154,10 @@ describe('messages that never reached the agent', () => {
     const message = items.at(-1)
     return message ? missedBefore(items, message, false).texts.join() : ''
   }
+  it('are told once, also when they were sent again in vain', () => {
+    expect(toldOf('now', 'one', 'two', 'one')).toContain(':\n\nUser: two\n\nUser: one\n</')
+  })
+
   it('are told whole, unless they would keep the next one from getting through too', () => {
     expect(toldOf('pong', 'x'.repeat(20_000))).toContain(`User: ${'x'.repeat(20_000)}\n</`)
     const huge = `begin${'😀'.repeat(550_000)}end`

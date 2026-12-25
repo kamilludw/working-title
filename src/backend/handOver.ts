@@ -96,7 +96,9 @@ export const missedBefore = (items: ReadonlyArray<Item>, message: Item, isNew: b
   const now = message.content._tag === 'UserMessage' ? message.content.text : ''
   // The user may have sent it again.
   const lines = withinLimit(
-    sent.filter(({ text }) => !now.includes(text)).map(({ by, text }) => `${by ? 'The app' : 'User'}: ${text}`),
+    sent
+      .filter(({ text }, at) => !now.includes(text) && sent.findLastIndex((other) => other.text === text) === at)
+      .map(({ by, text }) => `${by ? 'The app' : 'User'}: ${text}`),
   )
   return {
     images: sent.flatMap(({ images = [] }) => images),
