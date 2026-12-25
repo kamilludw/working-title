@@ -47,6 +47,7 @@ import {
   openFilesAtom,
   reviewAtom,
   scopeAtom,
+  slowActionAtom,
   spotsAtom,
   useChangesAtom,
 } from './changes.ts'
@@ -78,8 +79,11 @@ type Group = Repository['groups'][number]
 
 const count = (number: number, one: string) => `${number.toLocaleString('en')} ${one}${number === 1 ? '' : 's'}`
 
-/** Reads again when the window gets the focus and when an agent finishes a turn. Watching the files can miss things. */
-const useFresh = (refresh: () => void) => {
+/**
+ * Reads again when the window gets the focus, when an agent finishes a turn and when git refuses something. Watching the
+ * files can miss things.
+ */
+const useFresh = (place: Place, refresh: () => void) => {
   const latest = useRef(refresh)
   latest.current = refresh
   const workspace = useAtomValue(workspaceAtom)
@@ -91,6 +95,13 @@ const useFresh = (refresh: () => void) => {
     if (working < before.current) latest.current()
     before.current = working
   }, [working])
+  const slow = useAtomValue(slowActionAtom(place))
+  const refused = AsyncResult.isFailure(slow) && !slow.waiting
+  const wasRefused = useRef(refused)
+  useEffect(() => {
+    if (refused && !wasRefused.current) latest.current()
+    wasRefused.current = refused
+  }, [refused])
   useEffect(() => {
     const onFocus = () => latest.current()
     window.addEventListener('focus', onFocus)
@@ -225,7 +236,7 @@ const FileDiff = ({
   const { from, path, submodule } = file
   const atom = diffAtom(diffKey(place, useAtomValue(folderAtom(place)), { comparison, from, path, submodule }))
   const result = useAtomValue(atom)
-  useFresh(useAtomRefresh(atom))
+  useFresh(place, useAtomRefresh(atom))
   const review = useReview(place.threadId, path, comparison)
   const { actions, ref } = usePartActions(place, comparison, file, AsyncResult.isSuccess(result) ? result.value : null)
   const key = openKey(comparison, path)
@@ -644,7 +655,8 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   const rewords = amend !== null && staged === undefined
   const isSame = rewords && message.trim() === amend.message
   const opened = useAtomValue(openFilesAtom(place))
-  const versions = useVersions(place, taken ?? NO_FILES)
+  const [versions, refreshVersions] = useVersions(place, taken ?? NO_FILES)
+  useFresh(place, refreshVersions)
   /** So that nothing goes in that came after this was drawn. */
   const shown = ({ comparison, files, unlisted }: Group): Shown => ({
     paths: unlisted > 0 ? null : files.flatMap(({ from, path }) => (from === null ? [path] : [from, path])),
@@ -1300,7 +1312,7 @@ export const ChangesPanel = ({ place }: { readonly place: Place }) => {
   const atom = useChangesAtom(place, scope)
   const result = useAtomValue(atom)
   const refresh = useAtomRefresh(atom)
-  useFresh(refresh)
+  useFresh(place, refresh)
   if (AsyncResult.isFailure(result))
     return (
       <div className="space-y-2 p-5">

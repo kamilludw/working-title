@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, type Hearthside, test } from './harness.ts'
@@ -253,6 +254,42 @@ test('commit all takes no more than what the list showed', async ({ hearthside }
   await expect(message).toHaveValue('')
   expect(hearthside.git('log', '-1', '--format=%s')).toBe('One')
   expect(hearthside.git('status', '--porcelain')).toBe('')
+})
+
+test('commit all goes on after git failed for a moment', async ({ hearthside }) => {
+  const bin = join(hearthside.home, 'bin')
+  const broken = join(bin, 'broken')
+  const git = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  mkdirSync(bin)
+  writeFileSync(
+    join(bin, 'git'),
+    `#!/bin/sh\ncase "$*" in *batch-check*) [ -e '${broken}' ] && echo broken >&2 && exit 1;; esac\nexec '${git}' "$@"\n`,
+  )
+  chmodSync(join(bin, 'git'), 0o755)
+  await hearthside.app.close()
+  await hearthside.launch({ PATH: `${bin}:${process.env.PATH}` })
+  const { page } = hearthside
+
+  hearthside.write('a.txt', 'one\n')
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  await file(page, 'a.txt').click()
+  await expect(panel.getByTitle(/\(seen\)$/)).toBeVisible()
+  const message = panel.getByLabel('Commit message')
+  await message.fill('Two')
+  writeFileSync(broken, '')
+  hearthside.write('a.txt', 'two\n')
+  await expect(panel).toContainText('broken')
+  rmSync(broken)
+
+  await message.press('Meta+Enter')
+  await expect(panel.getByRole('region', { name: 'Git' })).toContainText('The files changed meanwhile. Look again.')
+  await expect(panel.getByLabel('Diff of a.txt')).toContainText('two')
+  await expect(async () => {
+    await message.press('Meta+Enter')
+    await expect(message).toHaveValue('', { timeout: 2_000 })
+  }).toPass({ timeout: 15_000 })
+  expect(hearthside.git('show', 'HEAD:a.txt')).toBe('two')
 })
 
 test('amend only the message while there are other changes', async ({ hearthside }) => {

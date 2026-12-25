@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from '@effect/atom-react'
+import { useAtom, useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { Effect, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useEffect, useRef } from 'react'
@@ -72,7 +72,7 @@ const versionsAtom = Atom.family((key: string) => {
   )
 })
 
-/** The versions now of the files in a list that the user had open, by their `openKey`. */
+/** The versions now of the files in a list that the user had open, by their `openKey`, and what reads them again. */
 export const useVersions = (place: Place, { comparison, files }: Pick<ChangedGroup, 'comparison' | 'files'>) => {
   const seen = useAtomValue(seenAtom(place.threadId ?? place.projectId))
   const looked = new Set(Object.keys(seen).map(pathOf))
@@ -82,18 +82,18 @@ export const useVersions = (place: Place, { comparison, files }: Pick<ChangedGro
       : files.flatMap(({ from, path, submodule }) =>
           looked.has(path) && !submodule ? [{ comparison, path, from, submodule }] : [],
         )
-  const key = JSON.stringify([place.projectId, place.threadId, useAtomValue(folderAtom(place)), diffs])
-  const result = useAtomValue(versionsAtom(key))
+  const atom = versionsAtom(JSON.stringify([place.projectId, place.threadId, useAtomValue(folderAtom(place)), diffs]))
+  const result = useAtomValue(atom)
   // With one file more it is asked anew, and the others mustn't flicker.
   const last = useRef<Readonly<Record<string, string>>>({})
   if (AsyncResult.isSuccess(result)) last.current = result.value
-  return last.current
+  return [last.current, useAtomRefresh(atom)] as const
 }
 
 /** The paths in a list whose changes the user has seen as they are now. */
 export const useSeen = (place: Place, group: ChangedGroup) => {
   const [seen, setSeen] = useAtom(seenAtom(place.threadId ?? place.projectId))
-  const versions = useVersions(place, group)
+  const [versions] = useVersions(place, group)
   useEffect(() => setSeen((now) => withVersions(now, versions)), [versions, seen])
   return stillSeen(seen, versions)
 }
