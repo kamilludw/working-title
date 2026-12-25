@@ -113,7 +113,10 @@ const changeTo = (doc: Text, text: string): ChangeSpec => {
   while (start < shortest && old[start] === text[start]) start++
   let end = 0
   while (end < shortest - start && old[old.length - 1 - end] === text[text.length - 1 - end]) end++
-  return { from: start, to: old.length - end, insert: textOf(text.slice(start, text.length - end)) }
+  const [gone, insert] = [old.slice(start, old.length - end), textOf(text.slice(start, text.length - end))]
+  const one = { from: start, to: old.length - end, insert }
+  // In several places, each by itself. A merge replaces whole lines, which would move a cursor in the only one.
+  return gone.includes('\n') || insert.lines > 1 ? (merge(doc, doc, textOf(text)) ?? one) : one
 }
 
 /** What has to happen in an editor when `disk` is what the file has now. Null for nothing. */

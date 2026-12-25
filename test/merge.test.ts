@@ -1,7 +1,17 @@
 import { redo, undo } from '@codemirror/commands'
 import type { EditorState, TransactionSpec } from '@codemirror/state'
 import { assert, describe, it } from '@effect/vitest'
-import { baseOf, bufferOf, isUnsaved, keepMine, meet, restored, saved, textOf } from '../src/renderer/files/buffer.ts'
+import {
+  baseOf,
+  bufferOf,
+  isUnsaved,
+  keepMine,
+  meet,
+  restored,
+  saved,
+  takeTheirs,
+  textOf,
+} from '../src/renderer/files/buffer.ts'
 import { merge } from '../src/renderer/files/merge.ts'
 import { FileVersion } from '../src/shared/rpc/files.ts'
 
@@ -192,5 +202,62 @@ describe('unsaved text and a change on disk', () => {
     const now = apply(mine, meet(mine, disk('a\nb\nc\n', '2')))
     assert.isNull(baseOf(now).theirs)
     assert.strictEqual(run(undo, now).doc.toString(), 'a\nb\nc\n')
+  })
+})
+
+describe('saved text and changes on disk in several places', () => {
+  const lines = Array.from({ length: 100 }, (_, at) => `line ${at + 1}`)
+  const written = (over: Readonly<Record<number, string>>) => lines.map((line, at) => over[at + 1] ?? line).join('\n')
+  const at = (state: EditorState) => state.doc.lineAt(state.selection.main.head).text
+
+  it('leave the cursor in its line, and what was typed there to undo', () => {
+    const start = bufferOf('a.ts', disk(written({}), '1'))
+    const from = start.doc.line(50).from
+    const spec = { changes: { from, insert: 'MINE ' }, selection: { anchor: from + 7 }, userEvent: 'input.type' }
+    const typed = start.update(spec).state
+    const mine = apply(typed, saved(typed, typed, v('2')))
+    const theirs = written({ 10: 'ten\nand more', 50: 'MINE line 50', 90: 'ninety', 100: 'the end' })
+    const now = apply(mine, meet(mine, disk(theirs, '3')))
+    assert.strictEqual(now.doc.toString(), theirs)
+    assert.isFalse(isUnsaved(now))
+    assert.strictEqual(at(now), 'MINE line 50')
+    const back = run(undo, now)
+    assert.strictEqual(back.doc.toString(), theirs.replace('MINE ', ''))
+
+    // Reload is one step of its own.
+    const reloaded = apply(typed, takeTheirs(typed, disk(theirs, '3')))
+    assert.strictEqual(at(reloaded), 'MINE line 50')
+    assert.isFalse(isUnsaved(reloaded))
+    assert.strictEqual(run(undo, reloaded).doc.toString(), typed.doc.toString())
+  })
+
+  it('leave the cursor at its letter when only its line changed', () => {
+    const start = bufferOf('a.ts', disk(written({}), '1'))
+    const there = start.update({ selection: { anchor: start.doc.line(50).from + 6 } }).state
+    const now = apply(there, meet(there, disk(written({ 50: 'a line 50' }), '2')))
+    assert.strictEqual(now.selection.main.head, there.selection.main.head + 2)
+  })
+
+  it('give exactly what the disk has', () => {
+    let seed = 11
+    const below = (count: number) => {
+      seed = (seed * 48_271) % 2_147_483_647
+      return seed % count
+    }
+    const some = () => Array.from({ length: below(12) }, () => ['', 'a', 'b\r', 'c\rd', '}'][below(5)] ?? '').join('\n')
+    for (let round = 0; round < 5_000; round++) {
+      const [old, text] = [some(), some()]
+      const start = bufferOf('a', disk(old, '1'))
+      const there = start.update({ selection: { anchor: below(start.doc.length + 1) } }).state
+      const now = apply(there, meet(there, disk(text, '2')))
+      assert.isTrue(now.doc.eq(textOf(text)), JSON.stringify({ old, text, now: now.doc.toString() }))
+      assert.isFalse(isUnsaved(now))
+    }
+  })
+
+  it('are taken as one when there are too many different lines to compare', () => {
+    const many = (who: string) => Array.from({ length: 30_000 }, (_, nth) => `${who} ${nth}`).join('\n')
+    const start = bufferOf('a', disk(many('old'), '1'))
+    assert.strictEqual(apply(start, meet(start, disk(many('new'), '2'))).doc.toString(), many('new'))
   })
 })
