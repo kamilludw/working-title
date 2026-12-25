@@ -600,20 +600,28 @@ describe('Claude set-up', () => {
     const home = process.env.HOME
     const dir = mkdtempSync(join(tmpdir(), 'helpers-'))
     process.env.HOME = dir
-    const told = (agent_type: string) =>
-      instructHelper({ hook_event_name: 'SubagentStart', agent_type, agent_id: 'a' } as SubagentStartHookInput)
+    const told = async (agent_type: string) => {
+      const input = { hook_event_name: 'SubagentStart', agent_type, agent_id: 'a' } as SubagentStartHookInput
+      const said = await Promise.all(instructHelper.map((hook) => hook(input)))
+      return said.flatMap((output) => {
+        const own = 'hookSpecificOutput' in output && output.hookSpecificOutput
+        return own && own.hookEventName === 'SubagentStart' ? [own.additionalContext ?? ''] : []
+      })
+    }
     try {
-      expect(await told('general-purpose')).toEqual({})
+      expect(await told('general-purpose')).toEqual([])
       mkdirSync(join(dir, '.agents'))
       writeFileSync(join(dir, '.agents/AGENTS.md'), 'Be brief.\n')
       for (const type of ['general-purpose', 'reviewer'])
-        expect(await told(type)).toEqual({
-          hookSpecificOutput: {
-            hookEventName: 'SubagentStart',
-            additionalContext: 'The user’s instructions for all agents:\nBe brief.',
-          },
-        })
-      for (const type of ['Explore', 'Plan']) expect(await told(type)).toEqual({})
+        expect(await told(type)).toEqual(['The user’s instructions for all agents:\nBe brief.'])
+      for (const type of ['Explore', 'Plan']) expect(await told(type)).toEqual([])
+      // Seen with Claude 2.1.354: of more than 10,000 characters from one hook, a helper gets only the beginning.
+      const long = Array.from({ length: 1500 }, (_, i) => `Rule ${i}: be brief.`).join('\n')
+      writeFileSync(join(dir, '.agents/AGENTS.md'), long)
+      const parts = await told('general-purpose')
+      expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(10_000)
+      expect(parts.map((part) => part.replace(/^.*\n/, '')).join('')).toBe(long)
+      expect(parts[1]).toMatch(/^The user’s instructions for all agents, part 2 of 4 of ~\/\.agents\/AGENTS\.md:\nRule/)
     } finally {
       process.env.HOME = home
       rmSync(dir, { recursive: true })

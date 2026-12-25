@@ -385,7 +385,7 @@ export const make = (bridges: string) =>
           isFork,
           tools,
         }),
-        hooks: { SubagentStart: [{ hooks: [instructHelper] }] },
+        hooks: { SubagentStart: [{ hooks: instructHelper }] },
         env: { ...envOf(env, home), ...extra, ...(tools && pastProxies(env)) },
         pathToClaudeCodeExecutable: binary,
       }

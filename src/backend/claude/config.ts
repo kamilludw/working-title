@@ -48,14 +48,24 @@ const appServer = ({ token, url }: AppAccess): McpServerConfig => ({
 
 /** Claude's helpers don't get what is appended to the system prompt. These two leave out a project's CLAUDE.md too. */
 const LOOKS_AROUND = ['Explore', 'Plan']
-export const instructHelper = async (told: HookInput): Promise<HookJSONOutput> => {
-  if (told.hook_event_name !== 'SubagentStart' || LOOKS_AROUND.includes(told.agent_type)) return {}
-  // As they are now: the chat was told of changes too.
-  const instructions = await readInstructions()
-  if (instructions === '') return {}
-  const additionalContext = `The user’s instructions for all agents:\n${instructions}`
-  return { hookSpecificOutput: { hookEventName: told.hook_event_name, additionalContext } }
-}
+/** Of more than 10,000 characters from one hook, a helper only gets the beginning. */
+const PART = /[\s\S]{1,9500}(?:\n|$)|[\s\S]{1,9500}/g
+const MOST_PARTS = 10
+/** Each hook gives one part of the instructions. They may arrive in any order. */
+export const instructHelper = Array.from(
+  { length: MOST_PARTS },
+  (_, at) =>
+    async (told: HookInput): Promise<HookJSONOutput> => {
+      if (told.hook_event_name !== 'SubagentStart' || LOOKS_AROUND.includes(told.agent_type)) return {}
+      // As they are now: the chat was told of changes too.
+      const parts = (await readInstructions()).match(PART) ?? []
+      const part = parts[at]
+      if (part === undefined) return {}
+      const which = parts.length > 1 ? `, part ${at + 1} of ${parts.length} of ~/.agents/AGENTS.md` : ''
+      const additionalContext = `The user’s instructions for all agents${which}:\n${part}`
+      return { hookSpecificOutput: { hookEventName: told.hook_event_name, additionalContext } }
+    },
+)
 
 export const queryOptions = (input: {
   readonly cwd: string
