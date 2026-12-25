@@ -4338,6 +4338,40 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('takes the reason for declining a request for no answer to a question', () =>
+    Effect.gen(function* () {
+      const { emit, id, threads } = yield* atWork
+      const rest = { title: 'Run this?', detail: '', reason: null, options: ['accept', 'decline'] } as const
+      const ask = (name: string) => {
+        const item = question(name)
+        const isThere = snapshotIs(threads, id, ({ items }) => items.some(({ id }) => id === item.id))
+        return Effect.andThen(emit({ _tag: 'ItemUpdated', item }), isThere)
+      }
+      const decline = Effect.fnUntraced(function* (name: string, meanwhile: ReturnType<typeof ask> = Effect.void) {
+        const approval = { _tag: 'Action', id: ApprovalId.make(name), ...rest } as const
+        yield* emit({ _tag: 'ApprovalRequested', approval })
+        yield* stateIs(threads, id, 'AwaitingApproval')
+        yield* meanwhile
+        yield* threads.respond(id, approval.id, { _tag: 'Refusal', because: name })
+        const thread = yield* threads.findThread(id)
+        const { items } = yield* snapshot(threads, id)
+        const upTo = thread.queue.find(({ text }) => text === name)?.upTo
+        return { upTo, open: askingIn(items, thread).map(({ id }) => id) }
+      })
+      yield* emit({ _tag: 'ItemUpdated', item: reply('completed', 'Looking.') })
+      assert.deepStrictEqual(yield* decline('Use pnpm.'), { upTo: ItemId.make('r'), open: [] })
+      yield* ask('Which database?')
+      assert.deepStrictEqual(yield* decline('Not now.'), {
+        upTo: ItemId.make('r'),
+        open: [ItemId.make('Which database?')],
+      })
+      yield* asksIs(threads, id, true)
+      const both = [ItemId.make('Which database?'), ItemId.make('Which parts?')]
+      assert.deepStrictEqual((yield* decline('Nor this.', ask('Which parts?'))).open, both)
+      yield* asksIs(threads, id, true)
+    }),
+  )
+
   it.live('sends a message that the turn did not read once it ends, or its agent dies', () =>
     Effect.gen(function* () {
       const { calls, crash, emit, id, queueIs, threads } = yield* atWork

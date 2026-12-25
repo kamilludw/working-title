@@ -1009,9 +1009,10 @@ export class Threads extends Context.Service<
         if (failure?.obstacle?._tag === 'Limit' && !stopped && !wasHalted) yield* PubSub.publish(limited, id)
       })
 
+      const askingOf = ({ handed, row, transcript }: Live) =>
+        askingIn(transcript.items, { queue: row.queue, handed: [...handed] })
       const asksOf = (thread: Live) => {
-        const { handed, row, transcript } = thread
-        const asking = askingIn(transcript.items, { queue: row.queue, handed: [...handed] }).at(-1)
+        const asking = askingOf(thread).at(-1)
         return asking && { asks: asking.at ?? 0 }
       }
       const refreshRunning = (thread: Live) => {
@@ -2438,7 +2439,12 @@ export class Threads extends Context.Service<
                 .respond(approvalId, inProject ? 'accept' : message === null ? answer : 'decline')
                 .pipe(Effect.mapError((e) => new Rejected({ message: e.message })))
           yield* onEvent(thread, { _tag: 'ApprovalResolved', id: approvalId })
-          if (message !== null) yield* queueMessage(id, { text: message, images: [] }, 'now')
+          if (message === null) return
+          const { items } = thread.transcript
+          // The request hid the questions, so this answers none of them.
+          const [asking] = askingOf(thread)
+          const upTo = asking && (items[items.indexOf(asking) - 1]?.id ?? null)
+          yield* queueMessage(id, { text: message, images: [], ...(upTo !== undefined && { upTo }) }, 'now')
         }),
 
         signIn: (id) =>
