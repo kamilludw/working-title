@@ -216,6 +216,9 @@ export interface Finished {
   readonly since: ItemId
 }
 
+/** A thread's row without what only the backend needs. */
+const forWindow = <Row extends Partial<ThreadRow>>({ memorySeen: _, providerThreadId: __, ...row }: Row) => row
+
 export class Threads extends Context.Service<
   Threads,
   {
@@ -460,10 +463,10 @@ export class Threads extends Context.Service<
       const workspace = yield* SubscriptionRef.make<Omit<Workspace, 'accounts'>>({
         grants: yield* store.grants,
         projects: yield* store.projects,
-        threads: (yield* store.threads).map(({ providerThreadId: _, memorySeen: __, ...row }) => {
+        threads: (yield* store.threads).map((row) => {
           // Of all that can go wrong only this has yet to go on, perhaps the next day.
           const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent))
-          return { ...row, state, background: [] }
+          return { ...forWindow(row), state, background: [] }
         }),
       })
 
@@ -637,17 +640,20 @@ export class Threads extends Context.Service<
         )
       }
 
+      /** Changes a thread for good, and then in the window. */
+      const update = (thread: Live, patch: Partial<ThreadRow>, save = saveRow) =>
+        Effect.andThen(save(thread, patch), patchThread(thread.row.id, forWindow(patch)))
+
       const saveProviderThread = (thread: Live) => {
         const providerThreadId = thread.session?.api.providerThreadId
-        const { account, id, providerThreadOf } = thread.row
+        const { account, providerThreadOf } = thread.row
         if (
           providerThreadId === undefined ||
           (account === providerThreadOf && providerThreadId === thread.row.providerThreadId)
         )
           return Effect.void
         // What the old conversation used says nothing about this one.
-        const patch = { providerThreadOf: account, context: null }
-        return Effect.andThen(saveRow(thread, { providerThreadId, ...patch }), patchThread(id, patch))
+        return update(thread, { providerThreadId, providerThreadOf: account, context: null })
       }
 
       /** Not every agent says which limit it was, but the account does. */
@@ -851,11 +857,8 @@ export class Threads extends Context.Service<
             return yield* emit(thread, event)
           case 'Notice':
             return yield* addItem(thread, { _tag: 'Notice', text: event.text })
-          case 'ContextUsed': {
-            const { context } = event
-            yield* saveRow(thread, { context })
-            return yield* patchThread(thread.row.id, { context })
-          }
+          case 'ContextUsed':
+            return yield* update(thread, { context: event.context })
           case 'BackgroundChanged':
             return yield* patchThread(thread.row.id, { background: event.tasks })
           case 'TokensUsed': {
@@ -982,10 +985,9 @@ export class Threads extends Context.Service<
             Effect.catchTag('ProviderError', (error) => {
               if (!error.isLost) return Effect.fail(error)
               // A new one, which is told what was said.
-              const patch = { providerThreadOf: NOBODY }
-              return saveRow(thread, { ...patch, providerThreadId: null }).pipe(
-                Effect.andThen(patchThread(row.id, patch)),
-                Effect.andThen(connect(thread)),
+              return Effect.andThen(
+                update(thread, { providerThreadOf: NOBODY, providerThreadId: null }),
+                connect(thread),
               )
             }),
           )
@@ -1075,15 +1077,9 @@ export class Threads extends Context.Service<
           ),
       )
 
-      const setQueue = (thread: Live, queue: ReadonlyArray<QueuedMessage>, save = saveRow) =>
-        Effect.andThen(save(thread, { queue }), patchThread(thread.row.id, { queue }))
-
       const markUnread = Effect.fnUntraced(function* (id: ThreadId) {
         const thread = yield* open(id)
-        if (!isMissed(thread)) return
-        const unread = Date.now()
-        yield* saveRow(thread, { unread })
-        yield* patchThread(id, { unread })
+        if (isMissed(thread)) yield* update(thread, { unread: Date.now() })
       })
 
       /** Keeps everything else from starting a turn, or says why there can't be one now. */
@@ -1112,9 +1108,7 @@ export class Threads extends Context.Service<
         thread.startedAt = Date.now()
         const { title: before } = thread.row
         const title = before === NEW_THREAD || before === NEW_REVIEW ? titleFrom(text) || before : before
-        const patch = { title, archived: false, unread: null }
-        yield* saveRow(thread, patch)
-        yield* patchThread(thread.row.id, patch)
+        yield* update(thread, { title, archived: false, unread: null })
         const id = ItemId.make(randomUUID())
         const isIdle = thread.workingSince === null
         thread.workingSince ??= id
@@ -1129,19 +1123,14 @@ export class Threads extends Context.Service<
         yield* putItem(thread, { id, status: 'running', content })
         // The thread goes on now, so nothing has to do that later.
         const untimed = thread.row.queue.filter(({ at }) => at === undefined)
-        if (untimed.length < thread.row.queue.length) yield* setQueue(thread, untimed)
+        if (untimed.length < thread.row.queue.length) yield* update(thread, { queue: untimed })
         yield* Effect.forkIn(startTurn(thread, message), thread.scope)
       })
       const beginQueued = (thread: Live, message: QueuedMessage): Effect.Effect<void> =>
         // Taken from the queue last, so that a quit in between never loses it.
         Effect.andThen(
           beginTurn(thread, message),
-          Effect.suspend(() =>
-            setQueue(
-              thread,
-              thread.row.queue.filter(({ id }) => id !== message.id),
-            ),
-          ),
+          Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== message.id) })),
         )
 
       /** The first queued message, to an agent that is idle. */
@@ -1184,7 +1173,8 @@ export class Threads extends Context.Service<
           const resized =
             patch.account === old.account && patch.settings !== undefined && patch.settings.model !== old.settings.model
           const changes = { ...patch, ...(resized && { context: null }) }
-          const save = choose(thread, changes)
+          // The choice counts from this line on, so the row below is already the new one.
+          const save = update(thread, changes, choose)
           // A session keeps the account, the permission and the folder it was started with.
           if (
             thread.row.account !== old.account ||
@@ -1193,8 +1183,6 @@ export class Threads extends Context.Service<
           )
             yield* drop(thread)
           yield* save
-          const { providerThreadId: _, ...shown } = changes
-          yield* patchThread(old.id, shown)
         })
 
       /** Nobody waits for it, and git cleans up nothing before that. */
@@ -1266,7 +1254,7 @@ export class Threads extends Context.Service<
         thread.held = false
         const at = when === 'now' ? thread.steering : thread.row.queue.length
         const queued = { id: QueuedId.make(randomUUID()), ...message }
-        yield* setQueue(thread, thread.row.queue.toSpliced(at, 0, queued), choose)
+        yield* update(thread, { queue: thread.row.queue.toSpliced(at, 0, queued) }, choose)
         if (when === 'afterTurn' || making) return
         thread.stopped = false
         thread.steering++
@@ -1407,8 +1395,7 @@ export class Threads extends Context.Service<
           yield* images.copyAll(id, fork.id)
           yield* store.saveThread(fork)
           yield* store.saveItems(fork.id, transcript.items.slice(0, index).map(interruptIfRunning))
-          const { memorySeen: _, providerThreadId: __, ...shown } = fork
-          const thread: Thread = { ...shown, state: { _tag: 'Idle' }, background: [] }
+          const thread: Thread = { ...forWindow(fork), state: { _tag: 'Idle' }, background: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -1491,9 +1478,7 @@ export class Threads extends Context.Service<
 
         renameThread: Effect.fn('Threads.renameThread')(function* (id, input) {
           const title = yield* nameFrom(input)
-          const thread = yield* open(id)
-          yield* choose(thread, { title })
-          yield* patchThread(id, { title })
+          yield* update(yield* open(id), { title }, choose)
         }),
 
         deleteThread: Effect.fn('Threads.deleteThread')(function* (id) {
@@ -1511,17 +1496,13 @@ export class Threads extends Context.Service<
         }),
 
         pin: Effect.fn('Threads.pin')(function* (id, pinned) {
-          yield* choose(yield* open(id), { pinned })
-          yield* patchThread(id, { pinned })
+          yield* update(yield* open(id), { pinned }, choose)
         }),
 
         archive: Effect.fn('Threads.archive')(function* (id, archived) {
           const thread = yield* open(id)
           const patch = { archived, unread: null }
-          if (!archived) {
-            yield* choose(thread, patch)
-            return yield* patchThread(id, patch)
-          }
+          if (!archived) return yield* update(thread, patch, choose)
           yield* Effect.gen(function* () {
             yield* choose(thread, patch)
             yield* patchThread(id, { ...patch, background: [] })
@@ -1638,8 +1619,7 @@ export class Threads extends Context.Service<
               Effect.fnUntraced(function* ({ notices, stopped = false, worktree }) {
                 if (!isThere()) return stopped
                 yield* drop(thread)
-                yield* choose(thread, { worktree })
-                yield* patchThread(id, { worktree })
+                yield* update(thread, { worktree }, choose)
                 for (const text of notices) yield* say(text)
                 return stopped
               }),
@@ -1793,7 +1773,7 @@ export class Threads extends Context.Service<
             // The message that is on its way to the agent no longer has to make room.
             if (thread.steering === 0) thread.stopRequested = false
           }
-          yield* setQueue(thread, thread.row.queue.toSpliced(at, 1), choose)
+          yield* update(thread, { queue: thread.row.queue.toSpliced(at, 1) }, choose)
         }),
 
         sendQueued: Effect.fn('Threads.sendQueued')(function* (id) {
@@ -1813,7 +1793,8 @@ export class Threads extends Context.Service<
           if (obstacle?._tag !== 'Limit' || obstacle.resetsAt === null)
             return yield* new Rejected({ message: 'It is not known when this chat can go on.' })
           const next = { id: QueuedId.make(randomUUID()), ...GO_ON, at: continuesAt(obstacle.resetsAt) }
-          yield* setQueue(thread, [next, ...thread.row.queue.filter(({ at }) => at === undefined)], choose)
+          const queue = [next, ...thread.row.queue.filter(({ at }) => at === undefined)]
+          yield* update(thread, { queue }, choose)
         }),
 
         interrupt: Effect.fn('Threads.interrupt')(function* (id) {
