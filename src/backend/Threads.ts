@@ -255,6 +255,8 @@ interface Live {
     readonly grants: ReadonlyArray<Grant>
     readonly port: number | null
     readonly isStrange: boolean
+    /** Whether the agent is in a turn. It may have begun that one itself, while a message was on its way. */
+    inTurn: boolean
   } | null
   /** Null once something ends it. */
   turn: Turn | null
@@ -1123,16 +1125,21 @@ export class Threads extends Context.Service<
         yield* say(`${WORKS_IN}${basename(path)}.`)
       })
 
+      const markReceived = Effect.fnUntraced(function* (thread: Live) {
+        for (const item of thread.transcript.items.filter(isOnItsWay))
+          yield* putItem(thread, { ...item, status: 'completed' })
+      })
+
       const onEvent = Effect.fnUntraced(function* (thread: Live, event: ProviderEvent) {
         switch (event._tag) {
           case 'TurnStarted':
+            if (thread.session) thread.session.inTurn = true
             // Not earlier: a conversation without a turn can't be resumed.
             yield* saveProviderThread(thread)
             thread.turn ??= { at: 'sent' }
             // The agent's own, just before it gets the message.
             if (thread.turn.at !== 'sent') return
-            for (const item of thread.transcript.items.filter(isOnItsWay))
-              yield* putItem(thread, { ...item, status: 'completed' })
+            yield* markReceived(thread)
             // Something the agent left running can wake it.
             if (thread.workingSince === null) {
               const message = thread.transcript.items.findLast(Transcript.beginsTurn)
@@ -1146,6 +1153,7 @@ export class Threads extends Context.Service<
             }
             return yield* refreshRunning(thread)
           case 'TurnEnded':
+            if (thread.session) thread.session.inTurn = false
             // The turn may have replaced the conversation.
             yield* saveProviderThread(thread)
             if (thread.turn && thread.turn.at !== 'sent') return
@@ -1302,7 +1310,7 @@ export class Threads extends Context.Service<
             Scope.provide(sessionScope),
             Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
           )
-        thread.session = { api, scope: sessionScope, grants, port, isStrange }
+        thread.session = { api, scope: sessionScope, grants, port, isStrange, inTurn: false }
         turn.at = 'connected'
         yield* patchThread(thread.row.id, NOTHING_LEFT)
         /** Not after the user picked another agent. */
@@ -1518,6 +1526,8 @@ export class Threads extends Context.Service<
           // The agent may have started over meanwhile, and forgotten what came before this.
           if (thread.row.sharedSeen === seenBefore) yield* saveRow(thread, { sharedSeen: seen })
           if (thread.turn !== turn) return
+          // It may read the message in the turn that it is in, and then doesn't say that another one begins.
+          if (thread.session?.inTurn) yield* markReceived(thread)
           if (thread.stopRequested) yield* session.interrupt
           // From here on Stop goes straight to the session, even if `TurnStarted` is still on its way.
           else if (stateOf(thread.row.id)._tag === 'Starting') yield* refreshRunning(thread)

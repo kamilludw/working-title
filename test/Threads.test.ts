@@ -2497,6 +2497,45 @@ describe('Threads', () => {
       }),
     )
 
+  for (const how of ['quit', 'stop'] as const)
+    it.live(`takes a message for received that the agent got in a turn it had begun itself: ${how}`, () =>
+      Effect.gen(function* () {
+        const { calls, checked, dir, emit, launch, memory, ready } = yield* setup
+        yield* Deferred.succeed(ready, undefined)
+        const first = yield* launch
+        const id = yield* newThread(first.threads, dir)
+        yield* chat({ emit }, first.threads, id, 'one')
+        const slow = yield* Deferred.make<void>()
+        memory.slow = slow
+        const before = checked.length
+        yield* first.threads.sendTurn(id, 'two')
+        yield* Effect.repeat(Effect.sleep('5 millis'), { until: () => checked.length > before }).pipe(soon)
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'Notice', text: 'by itself' })
+        yield* snapshotIs(first.threads, id, ({ items }) => JSON.stringify(items).includes('by itself'))
+        memory.slow = null
+        yield* Deferred.succeed(slow, undefined)
+        yield* stateIs(first.threads, id, 'Running')
+        yield* emit({ _tag: 'ItemUpdated', item: { ...reply('running', 'On it.'), id: ItemId.make('r2') } })
+        yield* snapshotIs(first.threads, id, ({ items }) => JSON.stringify(items).includes('On it.'))
+
+        if (how === 'quit') yield* first.quit
+        else {
+          yield* first.threads.interrupt(id)
+          yield* emit({ _tag: 'TurnEnded', failure: null })
+          yield* stateIs(first.threads, id, 'Idle')
+        }
+        const { threads } = how === 'quit' ? yield* launch : first
+        assert.isNull(unsentIn((yield* snapshot(threads, id)).items))
+        yield* threads.sendTurn(id, 'three')
+        yield* stateIs(threads, id, 'Running')
+        assert.strictEqual(
+          calls.findLast((call) => call.startsWith('turn')),
+          'turn three',
+        )
+      }),
+    )
+
   it.live('takes a message for received when its turn ends well without a beginning, as after /compact', () =>
     Effect.gen(function* () {
       const { dir, emit, launch, ready } = yield* setup
