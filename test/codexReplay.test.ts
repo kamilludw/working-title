@@ -2006,6 +2006,59 @@ describe('Codex edge cases', () => {
       assert.deepStrictEqual(given(), [...twice, ['late', '3']])
     }),
   )
+  it.effect('empties what it had begun to say when that is said anew, and keeps it when it is not', () =>
+    Effect.gen(function* () {
+      const { push, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const item = (method: string, id: string, turnId = '1', type = 'agentMessage', text = '') => ({
+        method: `item/${method}`,
+        params: { threadId: 't', turnId, item: { type, id, text, summary: [] } },
+      })
+      const retry = {
+        method: 'error',
+        params: { threadId: 't', error: { message: 'Reconnecting... 1/5' }, willRetry: true },
+      }
+      const say = (...messages: ReadonlyArray<object>) => Effect.andThen(Effect.forEach(messages, push), settle)
+      const said = () => {
+        const all = events.splice(0).flatMap((event) => (event._tag === 'ItemUpdated' ? [event.item] : []))
+        return all.map(({ content, id, status }) => [id, status, 'text' in content && content.text])
+      }
+      yield* session.sendTurn('hi', UNSET, [])
+      // The first two as a real Codex says them, then without a word of the retry.
+      yield* say(started, item('started', 'a'), retry, item('started', 'b'), item('started', 'c', '1', 'reasoning'))
+      assert.deepStrictEqual(said(), [
+        ['1/a', 'running', ''],
+        ['1/a', 'completed', ''],
+        ['1/b', 'running', ''],
+        ['1/b', 'completed', ''],
+        ['1/c', 'running', ''],
+      ])
+      yield* say(item('started', 'c', '1', 'reasoning'), item('completed', 'c', '1', 'reasoning'))
+      yield* say(item('started', 'd'), item('completed', 'd', '1', 'agentMessage', 'Hi'), item('started', 'e'), retry)
+      assert.deepStrictEqual(said(), [
+        ['1/c', 'running', ''],
+        ['1/c', 'completed', ''],
+        ['1/d', 'running', ''],
+        ['1/d', 'completed', 'Hi'],
+        ['1/e', 'running', ''],
+      ])
+      // A question waits while the model goes on.
+      yield* say(item('completed', 'e'), item('started', 'q', '1', 'agentMessage', 'Tea?'), item('started', 'g'))
+      assert.deepStrictEqual(
+        said().map(([id, status]) => [id, status]),
+        [
+          ['1/e', 'completed'],
+          ['1/q', 'running'],
+          ['1/g', 'running'],
+        ],
+      )
+      // It gave up, or was stopped.
+      yield* say(completed, { method: 'turn/started', params: { threadId: 't', turn: { id: '2' } } })
+      yield* say(item('started', 'f', '2'))
+      assert.deepStrictEqual(said(), [['2/f', 'running', '']])
+    }),
+  )
   it.effect('says when it made the conversation shorter', () =>
     Effect.gen(function* () {
       const { push, server } = yield* scripted(signedIn)

@@ -222,6 +222,31 @@ describe('Claude items', () => {
     expect(delta).toEqual({ _tag: 'ItemDelta', itemId: 'm1/1', text: 'Hi' })
     expect(done).toMatchObject({ item: { id: 'm1/1', status: 'completed', content: { text: 'Hi' } } })
   })
+  it('empties what it had begun to say when that is said anew, and keeps it when it is not', () => {
+    const begin = (id: string, type: 'text' | 'thinking', said: string) => [
+      stream({ type: 'message_start', message: { id } }),
+      stream({ type: 'content_block_start', index: 0, content_block: { type, [type]: '' } }),
+      stream({ type: 'content_block_delta', index: 0, delta: { type: `${type}_delta`, [type]: said } }),
+    ]
+    const whole = message({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'Hi there' }] } })
+    const last = (...messages: ReadonlyArray<SDKMessage>) => [
+      ...new Map(items(feed(...messages)).map(({ content, id, status }) => [id, [status, content]])),
+    ]
+    const said = ['m2/0', ['completed', { _tag: 'AgentMessage', text: 'Hi there' }]]
+    expect(last(running, ...begin('m1', 'text', 'Hi'), ...begin('m2', 'text', 'Hi there'), whole)).toEqual([
+      ['m1/0', ['completed', { _tag: 'AgentMessage', text: '' }]],
+      said,
+    ])
+    expect(last(running, ...begin('m1', 'thinking', 'Hm'), ...begin('m2', 'text', 'Hi there'), whole)).toEqual([
+      ['m1/0', ['completed', { _tag: 'Reasoning', text: '' }]],
+      said,
+    ])
+    const gaveUp = result({ is_error: true, result: 'Offline.' })
+    expect(last(running, ...begin('m1', 'text', 'Hi'), gaveUp, idle, running, ...begin('m2', 'text', 'x'))).toEqual([
+      ['m1/0', ['running', { _tag: 'AgentMessage', text: '' }]],
+      ['m2/0', ['running', { _tag: 'AgentMessage', text: '' }]],
+    ])
+  })
   it('shows what an edit really changed', () => {
     const patch = [{ oldStart: 3, oldLines: 1, newStart: 3, newLines: 1, lines: ['-a', '+b'] }]
     const edit = items(

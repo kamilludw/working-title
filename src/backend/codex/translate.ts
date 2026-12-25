@@ -317,6 +317,37 @@ export const tokensUsed = (method: string, params: unknown, isResumed: boolean) 
   )
 }
 
+const speechIn = Schema.decodeUnknownOption(
+  Struct({
+    turnId: Str,
+    item: Struct({ type: Schema.Literals(['agentMessage', 'reasoning']), id: Str, text: optionalKey(Str) }),
+  }),
+)
+/**
+ * Empties what the model had begun to say when its connection broke, once it says that anew: Codex never says that the
+ * first half is void. It has only one such item at a time, so another that starts tells.
+ */
+export const makeHalves = () => {
+  let begun: { readonly id: ItemId; readonly turnId: string; readonly tag: 'AgentMessage' | 'Reasoning' } | null = null
+  return (method: string, params: unknown): ProviderEvent | null => {
+    if (method !== 'item/started' && method !== 'item/completed') return null
+    const said = Option.getOrNull(speechIn(params))
+    if (!said) return null
+    const { item, turnId } = said
+    const id = itemId(turnId, item.id)
+    const half = begun
+    if (method === 'item/completed') {
+      if (half?.id === id) begun = null
+      return null
+    }
+    // A question, which comes whole and can wait for its answer while the model goes on.
+    if (item.text) return null
+    begun = { id, turnId, tag: item.type === 'reasoning' ? 'Reasoning' : 'AgentMessage' }
+    if (half === null || half.id === id || half.turnId !== turnId) return null
+    return { _tag: 'ItemUpdated', item: { id: half.id, status: 'completed', content: { _tag: half.tag, text: '' } } }
+  }
+}
+
 export const REROUTED = 'model/rerouted'
 export const MCP_STATUS = 'mcpServer/startupStatus/updated'
 /** Part of its error when an MCP server needs a sign-in. */

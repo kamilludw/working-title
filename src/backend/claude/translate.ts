@@ -379,12 +379,15 @@ export const makeConversation = (
   const onStream = ({ event }: SDKPartialAssistantMessage): ReadonlyArray<ProviderEvent> => {
     switch (event.type) {
       case 'message_start': {
+        // The connection broke in the middle of it, and Claude says all of it anew.
+        const half = block ? [updated(block.id, 'completed', { _tag: block.tag, text: '' })] : []
+        block = null
         messageId = event.message.id
         const { usage } = event.message
         used = usage
           ? usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
           : null
-        const news = [...pastRefusal(), ...plansWith(event.message.model ?? '')]
+        const news = [...half, ...pastRefusal(), ...plansWith(event.message.model ?? '')]
         if (!isRetrying) return news
         isRetrying = false
         return [{ _tag: 'Retrying', retry: null }, ...news]
@@ -611,6 +614,8 @@ export const makeConversation = (
         return []
       }
       case 'result': {
+        // Nobody says anew what is only half there now.
+        block = null
         const reason = reasonOf(message)
         if (reason !== null) {
           const status = message.subtype === 'success' ? (message.api_error_status ?? null) : null

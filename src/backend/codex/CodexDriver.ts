@@ -54,6 +54,7 @@ import {
   GOAL_CHANGED,
   isActiveGoal,
   MCP_STATUS,
+  makeHalves,
   REROUTED,
   SIGNED_OUT,
   tokensUsed,
@@ -183,6 +184,7 @@ export const openSession = Effect.fnUntraced(function* (
   )
   const changes = new Map<ItemId, FileChanges>()
   const subagents = makeSubagents()
+  const halfBefore = makeHalves()
   const running = makeRunning(server, thread.id, scope, (threadId) =>
     Effect.andThen(
       tell(`Codex didn’t stop its subagent “${subagents.nameOf(threadId)}”. It may still be working.`),
@@ -496,6 +498,7 @@ export const openSession = Effect.fnUntraced(function* (
               message._tag === 'Notification'
                 ? readable(tokensUsed(message.method, message.params, resume !== null && !message.subagent), false)
                 : Effect.succeed(null),
+              Effect.sync(() => (message.subagent ? null : halfBefore(message.method, message.params))),
               translate(message),
               Effect.succeed(
                 message.method === 'item/completed' && !message.subagent && isCompaction(message.params)
