@@ -274,8 +274,8 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
   const buffers = useBuffers(place)
   const [listed, setFound] = useAtom(foundAtom(folder))
   const found = listed?.query === query ? listed : null
-  // A closed file may have had the focus.
-  useEffect(() => keepFocus('aside'), [shown])
+  // A closed file may have had the focus, or the tree or list that the other took the place of.
+  useEffect(() => keepFocus('aside'), [shown, found])
   return (
     <div className="@container/files min-h-0 flex-1">
       <div className="flex h-full">
@@ -302,7 +302,8 @@ export const FilesPanel = ({ place }: { readonly place: Place }) => {
                     Undo
                   </button>
                 )}
-                <IconButton icon="close" label="Close the list" onClick={() => setFound(null)} />
+                {/* Where the keyboard is after a rename in the tree: Enter goes back there. */}
+                <IconButton data-start icon="close" label="Close the list" onClick={() => setFound(null)} />
               </div>
               {!found.complete && (
                 <p role="alert" className="px-3 text-warn">

@@ -286,6 +286,8 @@ test('a file that gets another name takes its imports along, and back', async ({
   await page.keyboard.press('Enter')
   const found = panel.getByRole('region', { name: 'Found' })
   await expect(found.getByRole('status')).toHaveText('Renamed to cost.ts: 2 in 2 files')
+  // The tree had the focus, and gets it back with the list gone.
+  await expect(found.getByRole('button', { name: 'Close the list' })).toBeFocused()
   expect(onDisk('cost.ts')).toBe('def price\nuse price\n')
   expect(onDisk('shop.ts')).toBe('from ./cost\n')
   await expect(editor.locator('.cm-line')).toHaveText(['from ./cost', 'unsaved'])
@@ -294,6 +296,7 @@ test('a file that gets another name takes its imports along, and back', async ({
   await found.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(panel.getByRole('treeitem', { name: 'price.ts' })).toBeVisible()
   await expect(panel.getByRole('treeitem', { name: 'cost.ts' })).toBeHidden()
+  await expect(panel.getByRole('tree')).toBeFocused()
   await expect(editor.locator('.cm-line')).toHaveText(['from ./price', 'unsaved'])
   expect(onDisk('shop.ts')).toBe('from ./price\n')
 })
