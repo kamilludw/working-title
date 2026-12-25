@@ -575,9 +575,12 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
   const taken = staged ?? groups[0]
   const files = taken ? taken.files.length + taken.unlisted : 0
   const conflicts = groups.some((group) => group.files.some(({ status }) => status === 'conflicted'))
-  const all = staged === undefined && files > 0
+  // Not everything into a commit that is there already: that is hard to take apart again.
+  const all = staged === undefined && files > 0 && amend === null
+  const rewords = amend !== null && staged === undefined
+  const isSame = rewords && message.trim() === amend.message
   const { dismiss, drafted, failure, stop, write, writing } = useDraft(commitDraftAtom(place))
-  const blocked = busy || writing || conflicts || message.trim() === '' || (files === 0 && !amend)
+  const blocked = busy || writing || conflicts || message.trim() === '' || isSame || (files === 0 && !amend)
   const commit = () => {
     if (blocked) return
     run({ _tag: 'Commit', message, amend: amend?.commit ?? null, all })
@@ -657,11 +660,17 @@ const CommitBox = ({ place, repository }: { readonly place: Place; readonly repo
         <button
           type="submit"
           disabled={blocked}
-          title={conflicts ? 'Solve and stage the conflicts first' : 'Commit ⌘⏎'}
+          title={
+            conflicts
+              ? 'Solve and stage the conflicts first'
+              : isSame
+                ? 'Change the message, or stage what should go in'
+                : `${amend ? 'Amend' : 'Commit'} ⌘⏎`
+          }
           className="rounded-lg bg-accent px-3 py-1 text-bg disabled:opacity-40"
         >
-          {amend ? 'Amend' : 'Commit'}
-          {files > 0 && ` ${staged ? '' : 'all '}${files.toLocaleString('en')}`}
+          {rewords ? 'Amend message' : amend ? 'Amend' : 'Commit'}
+          {files > 0 && !rewords && ` ${staged ? '' : 'all '}${files.toLocaleString('en')}`}
         </button>
       </div>
     </form>

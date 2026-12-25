@@ -149,6 +149,35 @@ test('stage, unstage, discard and commit', async ({ hearthside }) => {
   await panel.getByRole('button', { name: 'Amend' }).click()
   await expect(panel.getByLabel('Amend')).not.toBeChecked()
   expect(hearthside.git('log', '--format=%s')).toBe('Total\nSecond\nFirst')
+  await expect(panel.getByRole('region', { name: 'Undo' })).toContainText('Amended')
+})
+
+test('amend only the message while there are other changes', async ({ hearthside }) => {
+  const { page } = hearthside
+  prepare(hearthside)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  const files = panel.getByRole('region', { name: 'Not staged' }).getByRole('listitem')
+  await expect(files).toHaveCount(3)
+  const tree = hearthside.git('rev-parse', 'HEAD^{tree}')
+  const subject = hearthside.git('log', '-1', '--format=%s')
+  await panel.getByLabel('Amend').check()
+  const amend = panel.getByRole('button', { name: 'Amend message' })
+  // Nothing would change.
+  await expect(panel.getByLabel('Commit message')).toHaveValue(subject)
+  await expect(amend).toBeDisabled()
+  await panel.getByLabel('Commit message').fill('Better words')
+  await amend.click()
+  await expect(panel.getByLabel('Amend')).not.toBeChecked()
+  expect(hearthside.git('log', '-1', '--format=%s')).toBe('Better words')
+  expect(hearthside.git('rev-parse', 'HEAD^{tree}')).toBe(tree)
+  await expect(files).toHaveCount(3)
+
+  await panel.getByLabel('Amend').check()
+  await panel.getByRole('button', { name: 'Stage src/cart.ts' }).click()
+  await panel.getByRole('button', { name: 'Amend 1' }).click()
+  await expect(files).toHaveCount(2)
+  expect(hearthside.git('show', '--format=%s', '--name-only', 'HEAD')).toContain('src/cart.ts')
 })
 
 test('push a branch, and see all of it', async ({ hearthside }) => {
