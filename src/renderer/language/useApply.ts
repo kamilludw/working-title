@@ -46,11 +46,14 @@ export const useApply = (place: Place, buffers: Buffers) => {
       title: string,
       asked: ReturnType<typeof openTexts>,
       complete = true,
+      /** What else Undo has to take back, after the edits. */
+      alsoUndo?: () => void,
     ) => {
       const plans = files.map(({ edits, path }) => {
         const file = `${folder}/${path}`
         const doc = registry.get(bufferAtom(file))?.doc
-        const isOpen = openDocuments.has(file)
+        // Not by what is open now: a file that has just moved is about to be.
+        const isOpen = asked.has(file) && doc !== undefined
         const changes = isOpen && doc ? toChanges(doc.toString(), edits) : []
         const isOther = isOpen ? asked.get(file) !== doc : registry.get(unsavedAtom(file))
         return {
@@ -103,7 +106,7 @@ export const useApply = (place: Place, buffers: Buffers) => {
       if (isListed)
         list(title, lines, complete, () => {
           registry.set(foundAtom(folder), null)
-          void latest.current(undo, 'undid')
+          void latest.current(undo, 'undid').then(alsoUndo)
         })
     }
     return { apply, list, openTexts, say }

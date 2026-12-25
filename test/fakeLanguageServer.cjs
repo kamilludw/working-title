@@ -79,6 +79,7 @@ const answers = {
       definitionProvider: true,
       referencesProvider: true,
       renameProvider: true,
+      workspace: { fileOperations: { willRename: { filters: [{ pattern: { glob: '**/*.ts' } }] } } },
       documentFormattingProvider: true,
       documentSymbolProvider: true,
       workspaceSymbolProvider: true,
@@ -117,6 +118,17 @@ const answers = {
       every(wordAt(params)).map(([uri, ranges]) => [uri, ranges.map((range) => ({ range, newText: params.newName }))]),
     ),
   }),
+  // An import is only `./name`.
+  'workspace/willRenameFiles': ({ files: [{ newUri, oldUri }] }) => {
+    const nameOf = (uri) => uri.split('/').at(-1).replace('.ts', '')
+    const changes = all().map((uri) => [
+      uri,
+      find(textOf(uri), /\.\/(\w+)/g)
+        .filter(({ word }) => word === nameOf(oldUri))
+        .map(({ range }) => ({ range, newText: nameOf(newUri) })),
+    ])
+    return { changes: Object.fromEntries(changes) }
+  },
   'textDocument/formatting': ({ textDocument }) =>
     find(textOf(textDocument.uri), / +$/g).map(({ range }) => ({ range, newText: '' })),
   'textDocument/documentSymbol': ({ textDocument }) =>

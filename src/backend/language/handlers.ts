@@ -8,7 +8,7 @@ import type { SearchMatch } from '../../shared/rpc/files.ts'
 import type { Applied, Completions, DocumentState, FileEdits, Position, Range } from '../../shared/rpc/language.ts'
 import type { Exec } from '../Exec.ts'
 import { readContent, saveText } from '../files/files.ts'
-import { toWrite } from '../files/paths.ts'
+import { toChange, toWrite } from '../files/paths.ts'
 import { Watcher } from '../files/Watcher.ts'
 import { type Env, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
@@ -17,7 +17,7 @@ import { bestOf } from './completions.ts'
 import { type FoundServer, findServers, languageOf } from './known.ts'
 import * as protocol from './protocol.ts'
 import { type FileEvent, type LanguageServer, startServer } from './server.ts'
-import { filesNaming, hasPackages, isExportedAs, isLocal, nameAt, spread } from './uses.ts'
+import { filesImporting, filesNaming, hasPackages, isExportedAs, isLocal, nameAt, spread } from './uses.ts'
 
 /** They can take gigabytes each. More only run while all of them have open files. */
 const MAX_RUNNING = 4
@@ -25,6 +25,8 @@ const MAX_RUNNING = 4
 const IDLE = 5 * 60_000
 const MAX_REFERENCES = 2_000
 const MAX_FIXES = 20
+/** How long a move may wait for what has to change with it. */
+const MOVE_TIMEOUT = '20 seconds'
 /** How long a server may take to hear of a change on disk, in milliseconds. */
 const NEWS_DELAY = 300
 
@@ -143,17 +145,18 @@ export const languageHandlers = Effect.gen(function* () {
     const free = [...running.values()].filter(({ users }) => users === 0).sort((a, b) => a.lastUsed - b.lastUsed)
     for (const one of free) if (running.size >= MAX_RUNNING) stop(one)
   }
+  const hold = (one: Running) => {
+    one.users++
+    if (one.idle) clearTimeout(one.idle)
+    one.idle = null
+    return one
+  }
   const keyOf = (root: string, program: string) => `${root}\0${program}`
   /** Kept until it is released. */
   const obtain = (found: FoundServer, root: string, env: Env) => {
     const key = keyOf(root, found.file)
     const known = running.get(key)
-    if (known) {
-      known.users++
-      if (known.idle) clearTimeout(known.idle)
-      known.idle = null
-      return known
-    }
+    if (known) return hold(known)
     makeRoom()
     const server = startServer(found, root, env, () => tell(one))
     const following = run(
@@ -568,6 +571,44 @@ export const languageHandlers = Effect.gen(function* () {
         (files) => files.map(({ path }) => path),
       )
       return { edits: { files, askedAt }, complete }
+    }),
+
+    EditsForMove: Effect.fnUntraced(function* ({ path, place, to }: At & { readonly to: string }) {
+      const root = yield* rootOf(place)
+      const askedAt = Date.now()
+      const file = yield* tryTo(async () => relative(root, await toChange(root, path)))
+      const target = yield* tryTo(async () => relative(root, await toChange(root, to)))
+      const isFolder = yield* tryTo(async () => (await stat(join(root, file))).isDirectory())
+      const able = [...running.values()].filter(
+        (one) => one.root === root && one.server.followsMove(isFolder ? null : file),
+      )
+      const answers = yield* Effect.forEach(
+        able,
+        Effect.fnUntraced(function* (one) {
+          const { server } = yield* Effect.acquireRelease(
+            Effect.sync(() => hold(one)),
+            (one) => Effect.sync(() => release(one)),
+          )
+          const files = [{ oldUri: uriIn(root, file), newUri: uriIn(root, target) }]
+          const asked = tryTo(() => server.request('workspace/willRenameFiles', { files }))
+          if (!server.partial) return { answer: yield* asked, complete: true }
+          const importing = yield* filesImporting(root, file).pipe(Effect.provideContext(context))
+          return yield* withLoaded(root, server, importing, asked)
+        }),
+        { concurrency: 'unbounded' },
+      ).pipe(
+        Effect.scoped,
+        Effect.timeoutOrElse({
+          duration: MOVE_TIMEOUT,
+          orElse: () => new Rejected({ message: 'The language server took too long.' }),
+        }),
+      )
+      const isMoved = (path: string) => path === file || path.startsWith(`${file}/`)
+      const files = answers
+        .flatMap(({ answer }) => protocol.readWorkspaceEdit(root, answer ?? {}) ?? [])
+        .filter(({ path }) => !isAbsolute(path) && !isPackage(path))
+        .map(({ edits, path }) => ({ edits, path: isMoved(path) ? target + path.slice(file.length) : path }))
+      return { edits: { files, askedAt }, complete: answers.every(({ complete }) => complete) }
     }),
 
     FormatDocument: Effect.fnUntraced(function* ({

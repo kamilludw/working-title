@@ -5,6 +5,7 @@ import type { Place } from '../../shared/domain.ts'
 import type { FileKind, SearchFolder } from '../../shared/rpc/files.ts'
 import { messageOf, useCall } from '../call.ts'
 import { Icon } from '../Icon.tsx'
+import { useMove } from '../language/useMove.ts'
 import { openFile } from '../openFile.ts'
 import { RenameInput } from '../RenameInput.tsx'
 import { expandedAtom, folderAtom, type Row, searchFolderAtom, searchWantedAtom, treeAtom } from './state.ts'
@@ -40,6 +41,7 @@ export const FileTree = (props: {
   const { buffers, place, shown } = props
   const call = useCall()
   const { run } = useFileActions(place)
+  const move = useMove(place, buffers)
   const result = useAtomValue(treeAtom(place))
   const [expanded, setExpanded] = useAtom(expandedAtom(useAtomValue(folderAtom(place))))
   const setSearched = useAtomSet(searchFolderAtom(useAtomValue(folderAtom(place))))
@@ -96,10 +98,8 @@ export const FileTree = (props: {
       const { path } = naming
       const to = within(parentOf(path), value)
       if (!buffers.isFree(to)) return
-      if (!(await call((client) => client('MoveFile', { place, path, to })))) return
-      buffers.moved(path, to)
-      setExpanded(expanded.map((other) => movedPath(other, path, to)))
-      return setMarked(to)
+      if (await move(path, to)) setMarked(to)
+      return
     }
     const { folder, kind } = naming
     const path = within(folder, value)

@@ -233,6 +233,38 @@ test('takes a new name back everywhere, but not where something changed since', 
   expect(onDisk('late.ts')).toBe('cost is later\n')
 })
 
+test('a file that gets another name takes its imports along, and back', async ({ hearthside }) => {
+  const { bar, editor, onDisk, open, page, panel } = await setUp(hearthside)
+  hearthside.write('cart.ts', 'from ./price\n')
+  hearthside.write('shop.ts', 'from ./price\n')
+  for (const path of ['cart.ts', 'shop.ts']) utimesSync(join(hearthside.project, path), 1, 1)
+  await open('cart.ts')
+  await expect(bar).toHaveText('TypeScript')
+  await editor.click()
+  await page.keyboard.press('Meta+ArrowDown')
+  await page.keyboard.type('unsaved')
+  await hearthside.app.evaluate(({ Menu }) => {
+    Menu.prototype.popup = function () {
+      this.items.find(({ label }) => label.startsWith('Rename'))?.click()
+    }
+  })
+  await panel.getByRole('treeitem', { name: 'price.ts' }).click({ button: 'right' })
+  await panel.getByLabel('New name').fill('cost.ts')
+  await page.keyboard.press('Enter')
+  const found = panel.getByRole('region', { name: 'Found' })
+  await expect(found.getByRole('status')).toHaveText('Renamed to cost.ts: 2 in 2 files')
+  expect(onDisk('cost.ts')).toBe('def price\nuse price\n')
+  expect(onDisk('shop.ts')).toBe('from ./cost\n')
+  await expect(editor.locator('.cm-line')).toHaveText(['from ./cost', 'unsaved'])
+  expect(onDisk('cart.ts')).toBe('from ./price\n')
+
+  await found.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(panel.getByRole('treeitem', { name: 'price.ts' })).toBeVisible()
+  await expect(panel.getByRole('treeitem', { name: 'cost.ts' })).toBeHidden()
+  await expect(editor.locator('.cm-line')).toHaveText(['from ./price', 'unsaved'])
+  expect(onDisk('shop.ts')).toBe('from ./price\n')
+})
+
 test('a new name in files that are saved, but not in packages', async ({ hearthside }) => {
   const { bar, editor, goTo, onDisk, open, page, panel } = await setUp(hearthside)
   hearthside.write('node_modules/shop/index.ts', 'def shop  \n')

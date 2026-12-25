@@ -160,6 +160,15 @@ export const LanguageRpc = RpcGroup.make(
     success: Schema.Struct({ edits: Edits, complete: Schema.Boolean }),
     error: Rejected,
   }),
+  /**
+   * What has to change, such as imports, once the file or folder at `path` is at `to`: paths are those after that.
+   * Asked before it moves, and only from servers that run. Nothing when there are none.
+   */
+  Rpc.make('EditsForMove', {
+    payload: { ...at, to: Schema.String },
+    success: Schema.Struct({ edits: Edits, complete: Schema.Boolean }),
+    error: Rejected,
+  }),
   Rpc.make('FormatDocument', {
     payload: { ...at, tabSize: Schema.Number, insertSpaces: Schema.Boolean },
     success: Schema.Array(Edit),

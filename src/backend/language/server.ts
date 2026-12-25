@@ -41,6 +41,8 @@ export interface LanguageServer {
   readonly supports: (method: string) => boolean
   /** The options that go with a method, such as the characters that trigger it. */
   readonly optionsOf: (method: string) => Readonly<Record<string, unknown>>
+  /** Whether it may have something to change when this file moves, or, for null, a folder. */
+  readonly followsMove: (file: string | null) => boolean
   readonly request: (method: string, params: unknown) => Promise<unknown>
   /** Opens a text, or tells what it is now. */
   readonly sync: (text: OpenText) => void
@@ -93,6 +95,7 @@ const CLIENT = {
     didChangeWatchedFiles: { ...DYNAMIC, relativePatternSupport: true },
     workspaceEdit: { documentChanges: true },
     symbol: DYNAMIC,
+    fileOperations: { willRename: true },
     diagnostics: { refreshSupport: true },
   },
   textDocument: {
@@ -381,6 +384,15 @@ export const startServer = (
     settled,
     supports,
     optionsOf,
+    followsMove: (file) => {
+      const [operations] = objectsIn([capabilities.workspace]).map(({ fileOperations }) => fileOperations)
+      const [willRename] = objectsIn([operations]).map(({ willRename }) => willRename)
+      const [filters] = objectsIn([willRename]).map(({ filters }) => objectsIn(filters))
+      if (state._tag !== 'Ready' || !filters) return false
+      // TypeScript only names files, but answers for folders too.
+      const globs = filters.flatMap(({ pattern }) => objectsIn([pattern])).map(({ glob }) => String(glob))
+      return file === null || globs.some((glob) => globToRegExp(glob).test(file))
+    },
     request: async (method, params) => {
       const request = connection.request(method, params)
       const timer = setTimeout(request.cancel, ANSWER_TIMEOUT, `${name} took too long.`)

@@ -763,4 +763,38 @@ describe('language servers', () => {
       }),
     )
   })
+
+  it.live('say what has to change when a file or folder moves', () => {
+    writePackages()
+    write('packages/core/package.json', '{ "name": "@m/core", "type": "module", "exports": { "./*": "./src/*.ts" } }')
+    write('packages/core/src/parts/tax.ts', "import { vat } from './vat.js'\nexport const tax = vat\n")
+    write('packages/core/src/parts/vat.ts', 'export const vat = 1\n')
+    write('packages/web/src/index.ts', "import { tax } from '@m/core/parts/tax'\nexport const a = tax\n")
+    const move = (handlers: Handlers, path: string, to: string) =>
+      Effect.map(handlers.EditsForMove({ place, path, to }), ({ complete, edits }) => {
+        assert.isTrue(complete)
+        return edits.files.map(({ edits, path }) => `${path}: ${edits.map(({ text }) => text)}`).sort()
+      })
+    const parts = 'packages/core/src/parts'
+    return live((handlers) =>
+      Effect.gen(function* () {
+        // Nothing starts for this.
+        assert.deepStrictEqual(yield* move(handlers, `${parts}/tax.ts`, `${parts}/levy.ts`), [])
+        const file = yield* opened(handlers, core, read(core))
+        yield* file.until(isReady)
+        assert.deepStrictEqual(yield* move(handlers, `${parts}/tax.ts`, `${parts}/levy.ts`), [
+          'packages/web/src/index.ts: @m/core/parts/levy',
+        ])
+        assert.deepStrictEqual(yield* move(handlers, parts, 'packages/core/src/bits'), [
+          'packages/web/src/index.ts: @m/core/bits/tax',
+        ])
+        // Its own imports too, where it is then.
+        assert.deepStrictEqual(yield* move(handlers, `${parts}/tax.ts`, 'packages/core/src/tax.ts'), [
+          'packages/core/src/tax.ts: ./parts/vat.js',
+          'packages/web/src/index.ts: @m/core/tax',
+        ])
+        assert.deepStrictEqual(yield* move(handlers, 'packages/core/package.json', 'packages/core/p.txt'), [])
+      }),
+    )
+  })
 })
