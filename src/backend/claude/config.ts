@@ -73,6 +73,8 @@ export const settingsFor = (isStrange: boolean) => (isStrange ? { settingSources
 export const queryOptions = (input: {
   readonly cwd: string
   readonly context: SharedContext
+  /** Which folders below have instructions of their own. */
+  readonly nested?: string
   /** Folder whose `.claude/skills` links to the shared skills. */
   readonly bridge: string
   /** Skills that Claude may only use when the user names them, and doesn't know that of. */
@@ -96,7 +98,7 @@ export const queryOptions = (input: {
     systemPrompt: {
       type: 'preset',
       preset: 'claude_code',
-      append: [input.context.instructions, input.tools && APP_INTRO].filter(Boolean).join('\n\n'),
+      append: [input.context.instructions, input.nested, input.tools && APP_INTRO].filter(Boolean).join('\n\n'),
     },
     additionalDirectories: [input.bridge],
     mcpServers: { ...input.mcpServers, ...(input.tools && { [APP_SERVER]: appServer(input.tools) }) },

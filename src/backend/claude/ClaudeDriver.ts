@@ -16,6 +16,7 @@ import { type ApprovalId, type ContextFill, isRefusal, UNSET } from '../../share
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { within } from '../awakeTime.ts'
+import { nestedInstructions } from '../context/nestedInstructions.ts'
 import {
   COMPACT,
   type DraftRequest,
@@ -402,6 +403,7 @@ export const make = (bridges: string) =>
         ...queryOptions({
           cwd,
           context,
+          nested: isStrange ? '' : yield* nestedInstructions(cwd),
           bridge,
           askedOnly: yield* Effect.promise(() => askedOnlyInCodex(folders)),
           mcpServers: mcp.servers,

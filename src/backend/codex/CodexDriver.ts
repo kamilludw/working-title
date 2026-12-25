@@ -8,6 +8,7 @@ import { MAX_KEPT } from '../../shared/images.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { APP_SERVER, pastProxies } from '../appTools/access.ts'
 import { askedOnlyInClaude, findClaudeSkills } from '../claude/skills.ts'
+import { nestedInstructions } from '../context/nestedInstructions.ts'
 import { projectServers } from '../context/projectServers.ts'
 import {
   COMPACT,
@@ -593,10 +594,11 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
   const load = Effect.fnUntraced(function* (cwd: string, home: Home, isStrange: boolean) {
     const shared = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
     const skipped = isStrange ? '' : yield* Effect.promise(() => skippedInstructions(cwd))
+    const nested = isStrange ? '' : yield* nestedInstructions(cwd).pipe(Effect.provideContext(services))
     const { named, unnamed } = yield* Effect.promise(() => askedOnlyInClaude(cwd, homedir(), home === null))
     // Codex has no setting for this that keeps `/name` working.
     const restraint = named.length > 0 && `Use these skills only when the user names them: ${named.join(', ')}.`
-    const instructions = [shared.instructions, restraint, skipped].filter(Boolean).join('\n\n')
+    const instructions = [shared.instructions, restraint, nested, skipped].filter(Boolean).join('\n\n')
     const context = { ...shared, instructions }
     const notices = unnamed.map(
       (name) => `Codex may start the skill “${name}” on its own. Name it without spaces or signs to prevent that.`,

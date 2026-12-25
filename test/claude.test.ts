@@ -868,6 +868,7 @@ describe('Claude set-up', () => {
       tools: null,
     } as const
     expect(queryOptions({ ...input, isStrange: true })).toMatchObject({ settingSources: ['user'] })
+    expect(queryOptions({ ...input, nested: 'Below.' }).systemPrompt.append).toContain('Below.')
     expect(queryOptions({ ...input, isStrange: false })).not.toHaveProperty('settingSources')
   })
   it('lets Claude change the shared memory, and nothing else, once the user granted that', () => {

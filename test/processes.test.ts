@@ -666,7 +666,7 @@ esac; done`,
   it.live('loads nothing of the project when a fork’s branch is checked out in its folder', () =>
     Effect.gen(function* () {
       const id = ConversationId.make(randomUUID())
-      cli('claude', '2.1.354', 'exit 1')
+      cli('claude', '2.1.354', 'read line; echo "$line" >> "$0.heard"; exit 1')
       cli(
         'codex',
         '0.171.0-alpha.13',
@@ -683,11 +683,14 @@ esac; done`,
       mkdirSync(cwd)
       const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd })
       git('init', '-q', '-b', 'main')
+      mkdirSync(join(cwd, 'lib'))
+      writeFileSync(join(cwd, 'lib/AGENTS.md'), 'x')
+      git('add', '.')
       const claude = yield* ClaudeDriver.make(join(dir, 'bridges'))
       const codex = yield* CodexDriver.make(null)
       const config = { cwd, home: null, resume: null, title: 'x', permission: 'ask' as const, grants: [], tools: null }
       const seen = Effect.fnUntraced(function* (isStrange: boolean) {
-        for (const name of ['claude', 'codex']) rmSync(join(dir, `${name}.log`), { force: true })
+        for (const name of ['claude.log', 'claude.heard', 'codex.log']) rmSync(join(dir, name), { force: true })
         yield* Effect.flip(Effect.scoped(claude.start({ ...config, isStrange })))
         yield* Effect.flip(claude.models(cwd, null))
         yield* Effect.flip(claude.skills(cwd, null))
@@ -696,13 +699,21 @@ esac; done`,
         return {
           claude: logOf('claude').map((line) => /--setting-sources[= ](\S*)/.exec(line)?.[1] ?? null),
           codex: logOf('codex').flatMap((line) => /"trust_level":"(\w+)"/.exec(line)?.[1] ?? []),
+          below: ['claude.heard', 'codex.log'].map((name) =>
+            readFileSync(join(dir, name), 'utf8').includes('read its file: lib/AGENTS.md'),
+          ),
         }
       })
-      assert.deepStrictEqual(yield* seen(false), { claude: [null, null, null], codex: ['trusted', 'trusted'] })
+      assert.deepStrictEqual(yield* seen(false), {
+        claude: [null, null, null],
+        codex: ['trusted', 'trusted'],
+        below: [true, true],
+      })
       git('config', 'branch.main.merge', 'refs/pull/7/head')
       assert.deepStrictEqual(yield* seen(true), {
         claude: ['user', 'user', 'user'],
         codex: ['untrusted', 'untrusted'],
+        below: [false, false],
       })
     }).pipe(Effect.scoped, Effect.provide(agents())),
   )
