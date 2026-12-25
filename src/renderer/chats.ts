@@ -24,6 +24,9 @@ export interface Group {
 export const isUnused = ({ providerThreadOf, queue, state, title }: Thread) =>
   title === NEW_THREAD && providerThreadOf === null && queue.length === 0 && state._tag === 'Idle'
 
+/** What Claude and Codex call it. Picking a model writes it down, and so does switching Fast off again. */
+const NORMAL_SPEEDS: ReadonlyArray<string | null> = [null, 'standard', 'default']
+
 /**
  * Whether it is still as every new chat is. A worktree or a pin is a choice, and so is what no new chat starts with:
  * full access, planning and what costs extra.
@@ -35,7 +38,7 @@ export const isAsNew = (thread: Thread) =>
   thread.worktree === null &&
   thread.permission !== 'full' &&
   !thread.planning &&
-  thread.settings.speed === null &&
+  NORMAL_SPEEDS.includes(thread.settings.speed) &&
   !thread.settings.ultracode
 
 /** Whether the user can make it unread, to come back to it. One that works or asks something shows that. */

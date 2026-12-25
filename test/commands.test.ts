@@ -92,6 +92,10 @@ describe('chats', () => {
       ...{ permission: 'edit', planning: false, settings: { ...UNSET, model: 'opus', effort: 'max' } },
     }
     assert.isTrue(isAsNew(chat('a', unused)))
+    // Another model, or Fast that was switched on and off again.
+    const normal = { ...UNSET, speed: 'standard', ultracode: false }
+    assert.isTrue(isAsNew(chat('a', { ...unused, provider: 'claude', settings: normal })))
+    assert.isTrue(isAsNew(chat('a', { ...unused, provider: 'codex', settings: { ...normal, speed: 'default' } })))
     const choices: ReadonlyArray<Partial<Thread>> = [
       { title: 'hello' },
       { pinned: true },
