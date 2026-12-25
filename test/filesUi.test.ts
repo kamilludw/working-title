@@ -229,13 +229,36 @@ describe('finding files', () => {
     assert.strictEqual(find('readme')[0], 'README.md')
   })
 
+  it('takes words in any order, also while they are typed and deleted', () => {
+    const more = [...files, 'apps/gateway/package.json', 'packages/gateway/src/index.ts', 'package.json']
+    const find = makeFinder(more, [])
+    assert.deepStrictEqual(find('threads backend'), ['src/backend/Threads.ts'])
+    for (const query of ['gateway package', 'gateway package '])
+      assert.strictEqual(find(query)[0], 'apps/gateway/package.json', query)
+    assert.strictEqual(find('package gateway')[1], 'apps/gateway/package.json')
+    assert.deepStrictEqual(find('gateway nothing'), [])
+    const typed = 'package gateway'
+    const steps = Array.from(typed, (_, at) => typed.slice(0, at + 1))
+    for (const query of [...steps, ...steps.toReversed(), 'ga ck', 'gack', 'ga  ck'])
+      assert.deepStrictEqual(find(query), makeFinder(more, [])(query), query)
+  })
+
   it('takes no longer than a frame or two with 50,000 files', () => {
     const many = Array.from(
       { length: 50_000 },
       (_, n) => `packages/app-${n % 97}/src/components/feature${n}/Button${n}.tsx`,
     )
     const find = makeFinder(many, [])
-    for (const query of ['b', 'bu', 'but', 'button4', 'button49', 'button49999', 'src/components']) {
+    for (const query of [
+      'b',
+      'bu',
+      'but',
+      'button4',
+      'button49',
+      'button49999',
+      'src/components',
+      'button app compo',
+    ]) {
       const start = process.cpuUsage()
       const found = find(query)
       const took = process.cpuUsage(start).user / 1000

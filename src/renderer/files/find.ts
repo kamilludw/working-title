@@ -1,5 +1,5 @@
 import type { Text } from '@codemirror/state'
-import { score } from '../fuzzy.ts'
+import { inOrder, score } from '../fuzzy.ts'
 import type { Shown } from '../openFile.ts'
 import { nameOf } from './tabs.ts'
 
@@ -44,15 +44,18 @@ export const makeFinder = (files: ReadonlyArray<string>, recent: ReadonlyArray<s
   let last = { query: '', matching: files.map((_, index) => index) }
 
   return (typed: string): ReadonlyArray<string> => {
-    const query = typed.toLowerCase().replaceAll(' ', '')
+    const query = typed.toLowerCase().trim()
     if (query === '') return first
     const from = query.startsWith(last.query) ? last.matching : files.map((_, index) => index)
+    const words = query.split(' ')
     const matching = from.filter((index) => {
       const text = small[index] ?? ''
-      let at = -1
-      for (const letter of query) {
-        at = text.indexOf(letter, at + 1)
-        if (at < 0) return false
+      for (const word of words) {
+        let at = -1
+        for (const letter of word) {
+          at = text.indexOf(letter, at + 1)
+          if (at < 0) return false
+        }
       }
       return true
     })
@@ -60,8 +63,13 @@ export const makeFinder = (files: ReadonlyArray<string>, recent: ReadonlyArray<s
     const best: Array<{ readonly path: string; readonly points: number }> = []
     for (const index of matching) {
       const path = files[index] ?? ''
-      const inName = score(query, nameOf(path))
-      const points = Math.max(inName === null ? 0 : inName + 100, score(query, path) ?? 0) + (bonus.get(path) ?? 0)
+      const text = small[index] ?? ''
+      const name = nameOf(text)
+      const ofWord = (word: string) => {
+        const inName = inOrder(word, name)
+        return Math.max(inName === null ? 0 : inName + 100, inOrder(word, text) ?? 0)
+      }
+      const points = (score(query, text, ofWord) ?? 0) + (bonus.get(path) ?? 0)
       const worst = best[limit - 1]
       if (worst && worst.points >= points) continue
       // By hand: sorting tens of thousands for the few that are shown takes longer than all the rest.

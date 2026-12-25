@@ -40,6 +40,19 @@ describe('fuzzy', () => {
       files.slice(0, 2),
     )
   })
+  it('takes words in any order, and prefers the order given', () => {
+    const first = (query: string, ...texts: ReadonlyArray<string>) => best(texts, query, (text) => text, 10)
+    const [one, other] = ['src/github/queries.ts', 'src/queries/github.ts']
+    assert.deepStrictEqual(first('github queries', other, one), [one, other])
+    assert.deepStrictEqual(first('queries github', one, other), [other, one])
+    assert.deepStrictEqual(first('gateway prices', 'How prices reach the gateway'), ['How prices reach the gateway'])
+    // Whole words in another order say more than letters that happen to be in this one.
+    const [loose, whole] = ['a great wait before special prices', 'prices of the gateway']
+    assert.strictEqual(first('gate pri', loose, whole)[0], whole)
+    assert.isNull(score('queries gitlab', one))
+    // As they stand there comes before both words apart.
+    assert.strictEqual(first('clean up', 'up and clean', 'clean it up', 'Then clean up')[0], 'Then clean up')
+  })
 })
 
 describe('projects in the palette', () => {
