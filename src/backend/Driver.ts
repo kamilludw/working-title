@@ -19,6 +19,7 @@ import type {
   Settings,
   SignInStep,
   Skill,
+  Timer,
   TokenUse,
   UsageLimit,
 } from '../shared/domain.ts'
@@ -97,6 +98,8 @@ export type ProviderEvent =
   | { readonly _tag: 'ContextUsed'; readonly context: ContextFill | null }
   /** Everything the agent has running in the background now. */
   | { readonly _tag: 'BackgroundChanged'; readonly tasks: ReadonlyArray<BackgroundTask> }
+  /** What makes the agent go on by itself later. Null for nothing. */
+  | { readonly _tag: 'TimerChanged'; readonly timer: Timer | null }
   | {
       readonly _tag: 'TokensUsed'
       /** The agent's name for what `total` is the running total of: a conversation, or a subagent's. */

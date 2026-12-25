@@ -48,6 +48,7 @@ import {
   type PathChange,
   type Permission,
   type Place,
+  PROVIDER_NAMES,
   type Project,
   ProjectId,
   QueuedId,
@@ -137,6 +138,8 @@ const realOf = (path: string) => Effect.promise(() => realpath(path).catch(() =>
 const ELSEWHERE = { providerThreadId: null, context: null }
 /** For the window, while a check decides. */
 const UNSETTLED = { unread: null, state: { _tag: 'Idle', checking: true } } as const
+/** For the window, once an agent is gone. */
+const NOTHING_LEFT = { background: [], timer: null }
 /** After this long without a turn an agent is stopped. It takes some 250 MB, and seconds to come back. */
 const IDLE = 30 * 60_000
 
@@ -153,6 +156,19 @@ const gist = (detail: string) => {
   const input = detail.split('\n\n', 1)[0]?.replace(/\n\s*/g, ' ') ?? ''
   return input.length > 200 ? `${input.slice(0, 200)}…` : input
 }
+
+/** What a thread would lose with its agent although its turn is over. Null for nothing. */
+const leftIn = ({ background, provider, state, timer }: Thread, now: number) => {
+  const names = background.map(({ name }) => firstLine(name)).join(', ')
+  const running = names && `what was still running: ${names}`
+  // Claude only tells what is set when a turn isn't stopped, so this may be one that is over.
+  const isSet = timer !== null && (timer.at ?? Number.MAX_VALUE) > now
+  if (!isSet) return running ? { what: running, isWaiting: false } : null
+  const set = `the timer that ${PROVIDER_NAMES[provider]} had set`
+  // Nobody can tell a server from what the agent waits for, but with a timer it had meant to go on.
+  return { what: running ? `${set}, and ${running}` : `${set}.`, isWaiting: state._tag !== 'Failed' }
+}
+type Left = NonNullable<ReturnType<typeof leftIn>>
 
 const asLegible = (approval: Approval): Approval => {
   const by = approval.by && { by: legible(approval.by) }
@@ -190,6 +206,8 @@ const quitDuring = (approvals: ReadonlyArray<Approval>) => {
 const WORKING = 'working'
 /** One of those, with the first message since it was idle. Older builds had only the id. */
 type Working = ThreadId | readonly [ThreadId, ItemId, 'quit'?]
+/** The same for what `leftIn` tells of each. */
+const LEFT = 'left'
 /** The same for threads whose worktree is being made. */
 const PREPARING = 'preparing'
 /** The setting with what `setUnread` did. */
@@ -379,7 +397,7 @@ export class Threads extends Context.Service<
     readonly limited: Stream.Stream<ThreadId>
     /** What the last quit or a crash cut off. */
     readonly unfinished: ReadonlyArray<Work>
-    /** The threads that were working when the app crashed before this launch. */
+    /** The threads that were working when the app crashed before this launch, or waited for what ended with it. */
     readonly cutOff: ReadonlyArray<ThreadId>
     /**
      * Whether only the user can say that it goes on: they stopped it, also before a restart, or a follow-up came after
@@ -504,6 +522,13 @@ export class Threads extends Context.Service<
         yield* store.saveItems(row.id, [{ id: ItemId.make(randomUUID()), status: 'failed', content }])
         yield* store.saveThread({ ...row, unread: Date.now() })
       })
+      const saveLost = Effect.fnUntraced(function* (row: ThreadRow, how: string, { isWaiting, what }: Left) {
+        const text = `${how} ${what}`
+        if (isWaiting) return yield* saveCutOff(row, text, { _tag: 'CutOff' })
+        const content = { _tag: 'Notice', text, news: true } as const
+        yield* store.saveItems(row.id, [{ id: ItemId.make(randomUUID()), status: 'completed', content }])
+        yield* store.saveThread({ ...row, unread: Date.now() })
+      })
       /** With the worktree each has until then. */
       const savePreparing = Effect.suspend(() => {
         const waiting = [...preparing.keys()].map((id) => [id, live.get(id)?.row.worktree?.path ?? null])
@@ -531,8 +556,12 @@ export class Threads extends Context.Service<
               row.id,
               transcript.items.filter((item) => item.status === 'running'),
             )
+            const chat = SubscriptionRef.getUnsafe(workspace).threads.find(({ id }) => id === row.id)
+            const lost = chat && leftIn(chat, Date.now())
             if (workingSince !== null) yield* saveCutOff(row, quitDuring(transcript.approvals), { _tag: 'CutOff' })
+            else if (lost) yield* saveLost(row, 'Quitting ended', lost)
           }
+          yield* store.saveSetting(LEFT, '[]')
           yield* saveWorking(workingNow().map(([id, since]) => [id, since, 'quit']))
         }),
       )
@@ -559,6 +588,13 @@ export class Threads extends Context.Service<
       for (const row of crashed)
         yield* saveCutOff(row, 'The app stopped while the agent was working.', { _tag: 'CutOff' })
       if (working.length > 0) yield* saveWorking([])
+      const left = new Map<ThreadId, Left>(settingOf(LEFT))
+      for (const row of yield* store.threads) {
+        const ended = left.get(row.id)
+        if (!ended || working.some((it) => it === row.id || it[0] === row.id)) continue
+        yield* saveLost(row, 'The app stopped, which ended', ended)
+        crashed.push(row)
+      }
       const waiting: ReadonlyArray<readonly [string, string | null]> = settingOf(PREPARING)
       for (const row of yield* store.threads)
         if (waiting.some(([id, path]) => id === row.id && path === (row.worktree?.path ?? null)))
@@ -576,9 +612,20 @@ export class Threads extends Context.Service<
         threads: (yield* store.threads).map((row) => {
           // Of all that can go wrong only this has yet to go on, perhaps the next day.
           const state = stateAtStart(row, (stopped.get(row.id) ?? []).map(failIfUnsent))
-          return { ...forWindow(row), state, background: [], handed: [] }
+          return { ...forWindow(row), state, ...NOTHING_LEFT, handed: [] }
         }),
       })
+
+      // Forked after the finalizer above was added, so it ends before that says what is lost.
+      yield* SubscriptionRef.changes(workspace).pipe(
+        Stream.map(({ threads }) => {
+          const all = threads.map((thread) => [thread.id, leftIn(thread, Date.now())] as const)
+          return JSON.stringify(all.filter(([, left]) => left !== null))
+        }),
+        Stream.changes,
+        Stream.runForEach((left) => Effect.ignoreCause(store.saveSetting(LEFT, left), { log: 'Error' })),
+        Effect.forkIn(scope),
+      )
 
       const models = yield* Cache.makeWith(
         Effect.fnUntraced(function* ({ account: id, cwd }: { readonly account: AccountId; readonly cwd: string }) {
@@ -820,7 +867,7 @@ export class Threads extends Context.Service<
         thread.session = null
         if (!session) return Effect.void
         return Effect.andThen(
-          patchThread(thread.row.id, { background: [] }),
+          patchThread(thread.row.id, NOTHING_LEFT),
           Effect.forkIn(Scope.close(session.scope, Exit.void), scope),
         )
       }
@@ -1102,6 +1149,8 @@ export class Threads extends Context.Service<
           }
           case 'BackgroundChanged':
             return yield* patchThread(thread.row.id, { background: event.tasks })
+          case 'TimerChanged':
+            return yield* patchThread(thread.row.id, { timer: event.timer })
           case 'TokensUsed': {
             const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
             if (!message) return
@@ -1178,7 +1227,7 @@ export class Threads extends Context.Service<
             Effect.onError((cause) => Scope.close(sessionScope, Exit.failCause(cause))),
           )
         thread.session = { api, scope: sessionScope, grants, port, isStrange }
-        yield* patchThread(thread.row.id, { background: [] })
+        yield* patchThread(thread.row.id, NOTHING_LEFT)
         /** Not after the user picked another agent. */
         const isCurrent = () => thread.session?.api === api
 
@@ -1211,7 +1260,7 @@ export class Threads extends Context.Service<
             Effect.suspend(() => {
               if (isCurrent()) thread.session = null
               return Effect.andThen(
-                thread.session ? Effect.void : patchThread(thread.row.id, { background: [] }),
+                thread.session ? Effect.void : patchThread(thread.row.id, NOTHING_LEFT),
                 Effect.forkIn(Scope.close(sessionScope, Exit.void), scope),
               )
             }),
@@ -1625,7 +1674,7 @@ export class Threads extends Context.Service<
           }
           yield* store.saveThread({ ...row, providerThreadId: null, sharedSeen: null })
           if (aside) yield* store.setAside(row.id)
-          const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [], handed: [] }
+          const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -1699,7 +1748,7 @@ export class Threads extends Context.Service<
           yield* images.copyAll(id, fork.id)
           yield* store.saveThread(fork)
           yield* store.saveItems(fork.id, transcript.items.slice(0, index).map(interruptIfRunning))
-          const thread: Thread = { ...forWindow(fork), state: { _tag: 'Idle' }, background: [], handed: [] }
+          const thread: Thread = { ...forWindow(fork), state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -1728,7 +1777,7 @@ export class Threads extends Context.Service<
           } as const
           yield* store.saveThread({ ...row, providerThreadId, sharedSeen: null })
           yield* store.saveItems(row.id, items.map(interruptIfRunning))
-          const thread: Thread = { ...row, state: { _tag: 'Idle' }, background: [], handed: [] }
+          const thread: Thread = { ...row, state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
         }, projects.withPermit),
@@ -1813,7 +1862,7 @@ export class Threads extends Context.Service<
           else undoable.delete(id)
           yield* Effect.gen(function* () {
             yield* choose(thread, patch)
-            yield* patchThread(id, { ...patch, background: [] })
+            yield* patchThread(id, { ...patch, ...NOTHING_LEFT })
             const working = isActive(stateOf(id))
             const { scope: running } = thread
             // A message may bring the thread back before the old agent has stopped.

@@ -231,6 +231,10 @@ export type Place = typeof Place.Type
 export const BackgroundTask = Schema.Struct({ id: Schema.String, name: Schema.String })
 export type BackgroundTask = typeof BackgroundTask.Type
 
+/** What an agent set to go on by itself later: the soonest of those, in milliseconds. Null when it doesn't say when. */
+export const Timer = Schema.Struct({ at: Schema.NullOr(Schema.Number) })
+export type Timer = typeof Timer.Type
+
 /** A thread's title until its first message or the user gives it one. */
 export const NEW_THREAD = 'New chat'
 /** Another name, so that it isn't taken for one to start something else in. */
@@ -289,6 +293,8 @@ export const Thread = Schema.Struct({
   state: ThreadState,
   /** It ends with the agent. */
   background: Schema.Array(BackgroundTask),
+  /** It ends with the agent too. */
+  timer: Schema.NullOr(Timer),
 })
 export type Thread = typeof Thread.Type
 

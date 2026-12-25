@@ -9,10 +9,11 @@ import {
   query,
   type SDKMessage,
   type SDKUserMessage,
+  type SessionCronSummary,
 } from '@anthropic-ai/claude-agent-sdk/core'
 import { Context, Effect, Queue, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
-import { type ApprovalId, type ContextFill, isRefusal, UNSET } from '../../shared/domain.ts'
+import { type ApprovalId, type ContextFill, isRefusal, type Timer, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { within } from '../awakeTime.ts'
@@ -56,6 +57,12 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 const TIMERS = /^(CronCreate|ScheduleWakeup)\b/
 const setsTimer = (event: ProviderEvent) =>
   event._tag === 'ItemUpdated' && event.item.content._tag === 'Tool' && TIMERS.test(event.item.content.name)
+
+/** The soonest. `next_fire_at` is missing from the SDK's types, and an older Claude may not say it. */
+const soonestOf = (crons: ReadonlyArray<SessionCronSummary & { readonly next_fire_at?: unknown }>): Timer | null => {
+  const known = crons.flatMap(({ next_fire_at: at }) => (typeof at === 'number' ? [at] : []))
+  return crons.length === 0 ? null : { at: known.length === 0 ? null : Math.min(...known) }
+}
 
 /** In the SDK, but missing from its types. */
 interface Untyped {
@@ -107,6 +114,7 @@ export const openSession = Effect.fnUntraced(function* (
 
   /** Turned on by the call that sets one. What Claude says at the end of a turn is the truth. */
   let hasTimer = false
+  let timer: Timer | null = null
   /** Where its shell is, which stays in the folder of an earlier `cd`. By call, as only the hook before it tells. */
   const folders = new Map<string, string>()
   const asks = new Map<ApprovalId, { readonly ask: Ask; readonly resolve: (result: PermissionResult) => void }>()
@@ -145,7 +153,11 @@ export const openSession = Effect.fnUntraced(function* (
             hooks: [
               async (told) => {
                 // An older Claude doesn't say.
-                if ('session_crons' in told && told.session_crons) hasTimer = told.session_crons.length > 0
+                if (!('session_crons' in told && told.session_crons)) return {}
+                const next = soonestOf(told.session_crons)
+                hasTimer = next !== null
+                if (next?.at !== timer?.at) emit([{ _tag: 'TimerChanged', timer: next }])
+                timer = next
                 return {}
               },
             ],

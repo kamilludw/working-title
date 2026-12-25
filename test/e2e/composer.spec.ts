@@ -32,6 +32,30 @@ test('see what an agent left running, and stop it', async ({ hearthside }) => {
   await expect(running).toBeHidden()
 })
 
+test('see after a quit what it ended, and go on after a timer', async ({ hearthside }) => {
+  await hearthside.send('serve')
+  await expect(hearthside.transcript()).toContainText('It runs.')
+  await hearthside.newThread()
+  await hearthside.send('timer 60')
+  await expect(hearthside.transcript()).toContainText('I look again later.')
+  await hearthside.newThread()
+  await hearthside.restart()
+  const { page } = hearthside
+  await hearthside.sidebar().getByRole('button', { name: 'Overview' }).click()
+  const stopped = page.getByRole('region', { name: 'Stopped' })
+  const unread = page.getByRole('region', { name: 'Unread' })
+  await expect(unread).toContainText('Quitting ended what was still running: pnpm dev')
+  await expect(stopped).toContainText('Quitting ended the timer that Claude had set.')
+  await stopped.getByRole('button', { name: 'Go on: timer 60' }).click()
+  await expect(stopped).toBeHidden()
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /timer 60/ })
+    .first()
+    .click()
+  await expect(hearthside.transcript()).toContainText('echo: Go on where you stopped.', { ignoreCase: true })
+})
+
 test('queue messages while the agent works, and change or drop them', async ({ hearthside }) => {
   const message = box(hearthside)
   await hearthside.send('hold on')

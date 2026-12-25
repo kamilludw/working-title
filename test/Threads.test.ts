@@ -995,6 +995,88 @@ describe('Threads', () => {
     }),
   )
 
+  it.live('says once what a quit or a crash ended that a chat was waiting for', () =>
+    Effect.gen(function* () {
+      const { crash: _, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      const later = { _tag: 'TimerChanged', timer: { at: Date.now() + 60_000 } } as const
+      const over = { _tag: 'TimerChanged', timer: { at: Date.now() - 60_000 } } as const
+      const runs = { _tag: 'BackgroundChanged', tasks: [{ id: '1', name: 'sleep 45\nmore' }] } as const
+      const nothing = { _tag: 'BackgroundChanged', tasks: [] } as const
+      const failure = { reason: 'Used up', obstacle: { _tag: 'Limit', limit: null, resetsAt: null } } as const
+      const wait = Effect.fnUntraced(function* (threads: Service, id: ThreadId, ...left: ReadonlyArray<ProviderEvent>) {
+        yield* threads.sendTurn(id, 'a')
+        yield* stateIs(threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        for (const event of left) yield* emit(event)
+        const failed = left.some((event) => event._tag === 'TurnEnded')
+        if (!failed) yield* emit({ _tag: 'TurnEnded', failure: null })
+        yield* stateIs(threads, id, failed ? 'Failed' : 'Idle')
+        yield* threads.look([id], true)
+        yield* threads.look([], true)
+      })
+      const told = Effect.fnUntraced(function* (threads: Service, id: ThreadId) {
+        const { state, unread } = yield* threads.findThread(id)
+        const { content } = (yield* snapshot(threads, id)).items.at(-1) ?? {}
+        const obstacle = state._tag === 'Failed' ? state.obstacle?._tag : null
+        return [content && 'text' in content ? content.text : '', obstacle, unread !== null]
+      })
+      const quitWith = Effect.fnUntraced(function* (
+        before: Effect.Success<typeof launch>,
+        ...left: ReadonlyArray<ProviderEvent>
+      ) {
+        yield* wait(before.threads, id, ...left)
+        yield* before.quit
+        const next = yield* launch
+        return { next, told: yield* told(next.threads, id) }
+      })
+      const command = yield* quitWith(first, runs)
+      assert.deepStrictEqual(command.told, ['Quitting ended what was still running: sleep 45', null, true])
+      const timer = yield* quitWith(command.next, later)
+      assert.deepStrictEqual(timer.told, ['Quitting ended the timer that Codex had set.', 'CutOff', true])
+      const both = yield* quitWith(timer.next, runs, later)
+      const all = 'Quitting ended the timer that Codex had set, and what was still running: sleep 45'
+      assert.deepStrictEqual(both.told, [all, 'CutOff', true])
+      // A plan's limit has its own way to go on.
+      const limited = yield* quitWith(both.next, later, { _tag: 'TurnEnded', failure })
+      assert.deepStrictEqual(limited.told, ['Quitting ended the timer that Codex had set.', 'Limit', true])
+      const none = yield* quitWith(limited.next, runs, nothing, over)
+      assert.deepStrictEqual(none.told, ['a', null, false])
+
+      const { threads } = none.next
+      yield* wait(threads, id, runs, later)
+      const { id: archived } = yield* threads.createThread((yield* threads.findThread(id)).projectId)
+      yield* wait(threads, archived, runs)
+      yield* threads.archive(archived, true)
+      const { id: working } = yield* threads.createThread((yield* threads.findThread(id)).projectId)
+      yield* wait(threads, working, runs)
+      yield* threads.sendTurn(working, 'b')
+      yield* stateIs(threads, working, 'Running')
+      const db = new DatabaseSync(join(dir, 'data.db'))
+      const saved = () => String(db.prepare("SELECT value FROM settings WHERE key = 'left'").get()?.value)
+      yield* Effect.repeat(Effect.sleep('10 millis'), { until: () => saved().includes(working) }).pipe(soon)
+      db.close()
+
+      // The first app is still there, as a crash can't be had in one process.
+      const crashed = yield* launch
+      const ended = 'The app stopped, which ended the timer that Codex had set, and what was still running: sleep 45'
+      assert.deepStrictEqual(yield* told(crashed.threads, id), [ended, 'CutOff', true])
+      assert.deepStrictEqual((yield* told(crashed.threads, archived))[0], 'a')
+      assert.deepStrictEqual((yield* told(crashed.threads, working))[0], 'The app stopped while the agent was working.')
+      assert.sameMembers([...crashed.threads.cutOff], [id, working])
+      const count = Effect.map(snapshot(crashed.threads, id), ({ items }) => items.length)
+      const before = yield* count
+      yield* crashed.threads.look([id], true)
+      yield* crashed.quit
+      const again = yield* launch
+      assert.strictEqual((yield* snapshot(again.threads, id)).items.length, before)
+      assert.isNull((yield* again.threads.findThread(id)).unread)
+      yield* again.quit
+    }),
+  )
+
   it.live('shows the rest of a chat with something a newer version made, and leaves that as it is', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

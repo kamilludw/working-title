@@ -77,6 +77,7 @@ describe('chats', () => {
       unread: null,
       state: { _tag: 'Idle' },
       background: [],
+      timer: null,
       ...over,
     }) as Thread
   const waiting = (since: number): Partial<Thread> => ({

@@ -536,7 +536,7 @@ describe('Claude edge cases', () => {
     Effect.gen(function* () {
       const { launcher, say, sent } = scripted()
       const session = yield* openSession(OPTIONS, launcher, null, [])
-      yield* listen(session)
+      const events = yield* listen(session)
       const [, callback_id] = /"Stop":\[\{"hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
       const endWith = (session_crons?: ReadonlyArray<object>) => {
         const input = { hook_event_name: 'Stop', stop_hook_active: false, session_crons }
@@ -553,12 +553,19 @@ describe('Claude edge cases', () => {
       assert.isTrue(yield* session.isNeeded)
       assert.isTrue(yield* endWith())
       assert.isTrue(yield* endWith([{ id: '1' }]))
+      const at = (next_fire_at: number) => ({ id: '2', next_fire_at })
+      assert.isTrue(yield* endWith([{ id: '1' }, at(9), at(5)]))
+      assert.isTrue(yield* endWith([at(5)]))
       assert.isFalse(yield* endWith([]))
+      assert.deepStrictEqual(
+        events.flatMap((event) => (event._tag === 'TimerChanged' ? [event.timer] : [])),
+        [{ at: null }, { at: 5 }, null],
+      )
       // Nothing that could keep Claude from stopping.
       const answers = sent.filter(({ type }) => type === 'control_response').map((line) => line.response as Json)
       assert.deepStrictEqual(
         answers.map(({ response }) => response),
-        [{}, {}, {}],
+        [{}, {}, {}, {}, {}],
       )
     }),
   )
