@@ -192,13 +192,16 @@ const programOf = (word: string) => basename(word).replace(/(?<=.)@.*/, '')
 const runsAnything = (word: string) => RUNS_ANYTHING.has(programOf(word))
 /** A file of tests: what it is about says nothing of what it does. */
 const TESTS = /(^|\/)test_\w+\.\w+$|[._-](test|spec)\.\w+$/
+/** Gradle's `assembleRelease` only builds one, but `buildAndRelease` does more. */
+const BUILDS_RELEASE =
+  /((?:^|:)(?:assemble|build|bundle|compile|connected|install|lint|package|test)\w*)(?<!And)Release/
 /** Whether a name says that it does something grave. Of a file only its own name counts, not that of its folder. */
 const isGrave = (name: string) =>
   !TESTS.test(name) &&
   (/\.\w+$/.test(name) ? basename(name) : name)
+    .replace(BUILDS_RELEASE, '$1')
     .split(/[^a-zA-Z]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/)
-    // Gradle's `assembleRelease` only builds one.
-    .some((part) => part !== 'Release' && GRAVE_PART.test(part))
+    .some((part) => GRAVE_PART.test(part))
 const isRisky = (tool: string, args: ReadonlyArray<string>) => {
   const name = programOf(tool)
   if (name === 'git' && isForeign(args)) return true
