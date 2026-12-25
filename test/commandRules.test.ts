@@ -380,6 +380,32 @@ describe('missingRules', () => {
     ]
     expect(old.filter((rule) => isStillRule(rule, '/repo'))).toEqual(['make test', './run.sh', 'git status'])
   })
+  it('asks when a pattern could stand for a file with the name of a task or an option', () => {
+    for (const [line, rule] of [
+      ['make test d*', 'make test'],
+      ['make test S*', 'make test'],
+      ['make test ./d*', 'make test'],
+      ['uv run make test x/?', 'uv run make test'],
+      ['turbo test [d]eploy', 'turbo test'],
+      ['./run.sh d*', './run.sh'],
+      ['npm run db d*', 'npm run db'],
+      ['git diff ^x', 'git diff'],
+      ['eslint ^x', 'eslint'],
+      ['make test d^x', 'make test'],
+    ] as const)
+      expect(missing(line, rule), line).toBeNull()
+    for (const [line, rule] of [
+      ['git add s* docs/*.md', 'git add'],
+      ['git show HEAD^', 'git show'],
+      ["git log main '^x'", 'git log'],
+      ['npx eslint s*', 'npx eslint'],
+      ['pytest test_*', 'pytest'],
+      ['npm test 2>&1 | grep FAIL*', 'npm test'],
+      ['./run.sh src/*.ts', './run.sh'],
+      ["make test 'd*'", 'make test'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
+  })
   it('asks for options that run something else, write anywhere or lose something', () => {
     for (const [line, rule] of [
       ["git grep -O'touch /tmp/x;' foo", 'git grep'],

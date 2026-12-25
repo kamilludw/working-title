@@ -164,11 +164,20 @@ const isScript = (word: string) => word.includes('/') && !isAbsolute(word)
 
 /**
  * Whether a shell could turn a word into an option, or a path out of the folder: the names of files are the project's,
- * and `*` also stands for one called `--output=x`. `=zsh` is where that program is.
+ * and `*` also stands for one called `--output=x`. So does `^x` where zsh was told to. `=zsh` is where that program is.
  */
 const isWild = (written: string, word: string) =>
-  written.startsWith('=') ||
-  (/[*?[]/.test(written.replace(/'[^']*'|"[^"]*"/g, '')) && /^([-@*?[]|\w+=)|(^|\/)\.{1,2}[*?[]/.test(word))
+  /^[=^]/.test(written) || (isPattern(written) && /^([-@*?[]|\w+=)|(^|\/)\.{1,2}[*?[]/.test(word))
+const isPattern = (written: string) => /[*?[^]/.test(written.replace(/'[^']*'|"[^"]*"/g, ''))
+
+/** Whether a pattern could stand for a file called `deploy`, where that is one more thing to do. */
+const mayNameTask = (words: ReadonlyArray<string>, written: string) => {
+  const isKnown = [words, startedBy(words)].some(
+    ([tool = '']) => HARMLESS.test(tool) || tool === 'git' || ONE_WORD.has(programOf(tool)),
+  )
+  const isTasks = words.some((word) => TASKS.has(programOf(word)))
+  return !isKnown && isPattern(written) && (isTasks || !written.includes('/'))
+}
 
 interface Part {
   readonly words: ReadonlyArray<string>
@@ -209,7 +218,7 @@ export const partsOf = (line: string): ReadonlyArray<Part> | null => {
       const words = parts.at(-1)?.words ?? []
       const meant = word.replace(/'([^']*)'|"([^"]*)"/g, (_, single, double) => single ?? double)
       const isPath = words[0] === 'git' && endOfOptions(words) !== -1
-      if (!isPath && isWild(word, meant)) return null
+      if (!isPath && (isWild(word, meant) || mayNameTask(words, word))) return null
       words.push(meant)
     }
   }
@@ -233,7 +242,7 @@ const isHarmless = ({ piped, words }: Part, folder: string) => {
     return to !== '' && !to.startsWith('-') && more.length === 0 && isInside(folder, resolve(folder, to))
   }
   if (tool === 'echo' || tool === 'true' || tool === 'pwd') return true
-  return piped && /^(head|tail|grep|wc|cat)$/.test(tool) && !args.some((arg) => /\/|\.\./.test(arg))
+  return piped && HARMLESS.test(tool) && !args.some((arg) => /\/|\.\./.test(arg))
 }
 
 /** Every folder that a line goes to, when it starts in `at`. */
@@ -243,6 +252,8 @@ export const foldersOf = (line: string, at: string) => [
 ]
 
 /** Options of `git fetch` and `git pull` that are sure not to take the next word as their value. */
+/** Words after these are texts and files. */
+const HARMLESS = /^(echo|true|pwd|head|tail|grep|wc|cat)$/
 const FLAG = /^(-[apqtv]+|--(all|rebase|ff|ff-only|prune|tags|quiet|verbose|autostash|no-[\w-]+|[\w-]+=.*))$/
 /** What a server keeps the code of pull requests under, also of those from forks. */
 const PULL_REQUEST = /^(refs\/)?(pull|merge-requests)\/\d+\//
