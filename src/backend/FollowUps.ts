@@ -15,13 +15,12 @@ import { SqlClient } from 'effect/sql'
 import { isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp, SET_BY_AGENT } from '../shared/followUp.ts'
 import { Rejected } from '../shared/rejected.ts'
-import { LATE, makeSteady } from './steady.ts'
+import { LATE, makeSteady, missedText } from './steady.ts'
 import { Threads } from './Threads.ts'
 
 /** `byAgent`: the text is an agent's, which the user agreed to. */
 const Row = Schema.Struct({ ...FollowUp.fields, byAgent: Schema.BooleanFromBit })
 const decode = Schema.decodeUnknownEffect(Schema.Array(Row))
-const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 /** A form has no seconds. */
 const isSameMinute = (a: number, b: number) => Math.floor(a / 60_000) === Math.floor(b / 60_000)
@@ -105,10 +104,7 @@ export class FollowUps extends Context.Service<
         yield* remove(threadId)
         // Nobody looks in the archive.
         if ((yield* threads.findThread(threadId)).archived) yield* threads.archive(threadId, false)
-        if (isLate) {
-          const why = `This follow-up was not sent, as it was due more than 12 hours ago, at ${moment(at)}.`
-          return yield* threads.tell(threadId, `${why}\n\n${text}`)
-        }
+        if (isLate) return yield* threads.tell(threadId, missedText('follow-up was not sent', at, text))
         yield* send(followUp).pipe(
           Effect.catchCause((cause) => {
             const { message } = Option.getOrElse(Cause.findErrorOption(cause), () => ({ message: '' }))

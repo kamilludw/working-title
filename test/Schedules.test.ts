@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Exit, Layer, Scope, Stream } from 'effect'
+import { Deferred, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Exec } from '../src/backend/Exec.ts'
@@ -136,6 +136,52 @@ describe('Schedules', () => {
         yield* TestClock.adjust('1 minute')
         yield* untilCount(5)
         assert.strictEqual((yield* titles)?.length, 5)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('tell of a single one that was missed by too long, but not of one that comes again', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      yield* TestClock.setTime(at('2026-12-28T08:00'))
+      yield* Effect.gen(function* () {
+        const { id: projectId } = yield* (yield* Threads).addProject(dir)
+        const account = AccountId.make('codex')
+        const look = { id: null, projectId, message: 'look', account, permission: 'ask', on: true } as const
+        const { save } = yield* Schedules
+        yield* save({ ...look, name: 'Once', when: { _tag: 'Once', at: '2026-12-31T18:00' } })
+        yield* save({ ...look, name: 'Fridays', when: { _tag: 'Weekly', days: [5], time: '18:00' } })
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+
+      yield* TestClock.setTime(at('2027-01-04T08:00'))
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        yield* TestClock.adjust('1 minute')
+        const all = yield* Stream.runHead(
+          threads.workspace.pipe(Stream.filter((all) => all.threads.some(({ unread }) => unread !== null))),
+        )
+        const chats = Option.getOrThrow(all).threads
+        assert.deepStrictEqual(
+          chats.map(({ state, title }) => [title.split(' ')[0], state._tag]),
+          [['Once', 'Idle']],
+        )
+        const [chat] = chats
+        const items = chat && (yield* threads.peek(chat.id))?.items
+        assert.lengthOf(items ?? [], 1)
+        assert.match(JSON.stringify(items), /was not started[^"]*31[^"]*look/)
+        const [schedules] = yield* Stream.runCollect(Stream.take((yield* Schedules).all, 1))
+        assert.deepStrictEqual(
+          schedules?.map(({ on }) => on),
+          [false, true],
+        )
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust('1 minute')
+        assert.lengthOf((yield* titles) ?? [], 1)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )

@@ -17,7 +17,7 @@ import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import { nextRun, Schedule, ScheduleId, When } from '../shared/schedule.ts'
 import { dayOf } from '../shared/usage.ts'
-import { LATE, makeSteady } from './steady.ts'
+import { LATE, makeSteady, missedText } from './steady.ts'
 import { Threads } from './Threads.ts'
 import { refreshTimeZone } from './timeZone.ts'
 
@@ -62,14 +62,18 @@ export class Schedules extends Context.Service<
         )
 
       /** Nobody watches a chat that starts by itself, so that one stays to say why it couldn't. */
-      const start = Effect.fnUntraced(function* (schedule: Schedule, byItself: boolean) {
+      const start = Effect.fnUntraced(function* (
+        schedule: Schedule,
+        byItself: boolean,
+        begin: (id: ThreadId) => Effect.Effect<void, Rejected> = (id) => threads.sendTurn(id, schedule.message),
+      ) {
         const { account, id } = yield* threads.createThread(schedule.projectId, { aside: true })
         yield* Effect.gen(function* () {
           yield* threads.renameThread(id, `${schedule.name} · ${day(yield* Clock.currentTimeMillis)}`)
           // Otherwise it has copied the model of the newest chat, as every new one does.
           if (account !== schedule.account) yield* threads.configureThread(id, schedule.account, UNSET)
           yield* threads.setPermission(id, schedule.permission)
-          yield* threads.sendTurn(id, schedule.message)
+          yield* begin(id)
         }).pipe(
           Effect.onError((cause) => {
             const { message } = Option.getOrElse(Cause.findErrorOption(cause), () => ({ message: '' }))
@@ -85,13 +89,15 @@ export class Schedules extends Context.Service<
       /** The day each last ran for: on a journey west, its time comes twice on one day. */
       const ran = new Map<ScheduleId, string>()
 
-      const runOne = Effect.fnUntraced(function* (schedule: Schedule, now: number) {
+      const runOne = Effect.fnUntraced(function* (schedule: Schedule, due: number, now: number) {
         // First, so that one that can't start doesn't try again every time.
         yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly' })
         const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
-        if (recent === null || recent > now) return
-        ran.set(schedule.id, dayOf(new Date(recent)))
-        yield* start(schedule, true).pipe(
+        // Another one comes, so nobody needs to know.
+        if (recent !== null && recent > now) return
+        if (recent !== null) ran.set(schedule.id, dayOf(new Date(recent)))
+        const tell = (id: ThreadId) => threads.tell(id, missedText('schedule was not started', due, schedule.message))
+        yield* start(schedule, true, recent === null ? tell : undefined).pipe(
           Effect.catchCause((cause) => Effect.logError('a schedule could not start', cause)),
         )
       }, Effect.uninterruptible)
@@ -108,7 +114,7 @@ export class Schedules extends Context.Service<
           if (due === null) continue
           // Left out ahead of its time, so that the page doesn't promise it.
           if (dayOf(new Date(due)) <= (ran.get(schedule.id) ?? '')) yield* write({ ...schedule, since: due })
-          else if (due <= now) yield* runOne(schedule, now)
+          else if (due <= now) yield* runOne(schedule, due, now)
         }
       }).pipe(Effect.catchCause((cause) => Effect.logError('schedules could not run', cause)))
       // Often, because a timer for the exact moment would be late after the computer slept.

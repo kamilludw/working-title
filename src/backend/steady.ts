@@ -10,6 +10,11 @@ const AWAKE = 60_000
  */
 export const LATE = 12 * 3_600_000 + 2 * 60_000
 
+const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+/** What the chat says then, with the message that the agent didn't get. */
+export const missedText = (what: string, at: number, message: string) =>
+  `This ${what}, as it was due more than 12 hours ago, at ${moment(at)}.\n\n${message}`
+
 /**
  * Tells at each look whether the Mac is there to stay. It wakes for seconds in the night, which is too short for an
  * agent: what starts then is cut off, and its moment is spent. The start of the app counts as steady.
