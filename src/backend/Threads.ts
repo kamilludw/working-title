@@ -405,8 +405,8 @@ export class Threads extends Context.Service<
     /** Sends a message when the turn ends, or stops the turn for it. At once when there is none. */
     readonly queueMessage: (id: ThreadId, message: Message, when: 'afterTurn' | 'now') => Effect.Effect<void, Rejected>
     readonly unqueueMessage: (id: ThreadId, message: QueuedId) => Effect.Effect<void, Rejected>
-    /** Sends the first queued message. The others follow. */
-    readonly sendQueued: (id: ThreadId) => Effect.Effect<void, Rejected>
+    /** Sends the first queued message. The others follow. `by` when it isn't the user who sends it. */
+    readonly sendQueued: (id: ThreadId, by?: 'limit') => Effect.Effect<void, Rejected>
     /** Ends something the agent has running in the background. */
     readonly stopTask: (id: ThreadId, task: string) => Effect.Effect<void, Rejected>
     /**
@@ -1295,19 +1295,19 @@ export class Threads extends Context.Service<
         if (untimed.length < thread.row.queue.length) yield* update(thread, { queue: untimed })
         yield* Effect.forkIn(startTurn(thread, message), thread.scope)
       })
-      const beginQueued = (thread: Live, message: QueuedMessage): Effect.Effect<void> =>
+      const beginQueued = (thread: Live, message: QueuedMessage, by?: 'limit'): Effect.Effect<void> =>
         // Taken from the queue last, so that a quit in between never loses it.
         Effect.andThen(
-          beginTurn(thread, message, message.by, true),
+          beginTurn(thread, message, by, true),
           Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== message.id) })),
           // Nor sends it twice: both or neither.
         ).pipe(Effect.uninterruptible)
 
       /** The first queued message, to an agent that is idle. */
-      const sendFirst = Effect.fnUntraced(function* (thread: Live) {
+      const sendFirst = Effect.fnUntraced(function* (thread: Live, by?: 'limit') {
         yield* claimTurn(thread)
         const [next] = thread.row.queue
-        yield* next ? orGiveUp(thread, beginQueued(thread, next)) : setState(thread.row.id, { _tag: 'Idle' })
+        yield* next ? orGiveUp(thread, beginQueued(thread, next, by)) : setState(thread.row.id, { _tag: 'Idle' })
       })
 
       const stopTurn = Effect.fnUntraced(function* (thread: Live) {
@@ -2030,8 +2030,8 @@ export class Threads extends Context.Service<
           yield* update(thread, { queue: thread.row.queue.toSpliced(at, 1) }, choose)
         }),
 
-        sendQueued: Effect.fn('Threads.sendQueued')(function* (id) {
-          yield* sendFirst(yield* open(id))
+        sendQueued: Effect.fn('Threads.sendQueued')(function* (id, by) {
+          yield* sendFirst(yield* open(id), by)
         }),
 
         stopTask: Effect.fn('Threads.stopTask')(function* (id, task) {

@@ -749,6 +749,19 @@ describe('going on by itself after a limit', () => {
     }).pipe(Effect.provide(today)),
   )
 
+  it.effect('does not call it that when the user sends it', () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      yield* (yield* Preferences).set({ limits: { goOn: true } })
+      const id = yield* start(yield* temporary, 'limit 3600')
+      yield* until(id, 'Failed')
+      assert.deepStrictEqual(yield* queued(id), [own])
+      yield* threads.sendQueued(id)
+      yield* until(id, 'Idle')
+      assert.deepStrictEqual(yield* sent(id), ['user', 'user'])
+    }).pipe(Effect.provide(today)),
+  )
+
   it.effect('leaves alone what the user stopped, and ends with the switch or with another account', () =>
     Effect.gen(function* () {
       const [preferences, threads] = [yield* Preferences, yield* Threads]

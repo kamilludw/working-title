@@ -25,7 +25,7 @@ export const Continuations = Layer.effectDiscard(
         if (next?.at === undefined || next.at > now || now - next.at > LATE) continue
         if (archived || isActive(state) || tried.has(next.id)) continue
         tried.add(next.id)
-        yield* threads.sendQueued(id)
+        yield* threads.sendQueued(id, next.by)
       }
     }).pipe(Effect.catchCause((cause) => Effect.logWarning('a chat could not go on', cause)))
     // Often, because a timer for the exact moment would be late after the computer slept.
