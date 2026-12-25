@@ -4542,9 +4542,36 @@ describe('Messages', () => {
       yield* stateIs(threads, id, 'Running')
       steering.works = false
       yield* threads.queueMessage(id, say('e'), 'now')
-      yield* queueIs('e', 'c', 'd', 'later')
+      yield* queueIs('c', 'd', 'e', 'later')
       assert.deepStrictEqual((yield* threadOf(threads, id))?.handed, [])
       assert.deepStrictEqual(turnsIn(calls).slice(3), ['turn b', 'interrupt'])
+    }),
+  )
+
+  it.live('sends messages that can’t wait in their order, also those that an earlier turn left waiting', () =>
+    Effect.gen(function* () {
+      const { calls, emit, id, idOf, queueIs, steering, threads } = yield* atWork
+      steering.works = false
+      for (const text of ['b', 'c', 'd']) yield* threads.queueMessage(id, say(text), 'now')
+      yield* emit(ended)
+      yield* turnIs(calls, 'b')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      // They don't stop the turn that they waited for, but the next one does.
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt', 'turn b'])
+      steering.works = true
+      yield* threads.queueMessage(id, say('e'), 'now')
+      yield* queueIs('c', 'd', 'e', 'later')
+      assert.deepStrictEqual(turnsIn(calls).slice(3), ['interrupt'])
+      // Taking back one that this turn isn't stopped for changes nothing.
+      yield* threads.unqueueMessage(id, yield* idOf('c'))
+      yield* emit(ended)
+      yield* turnIs(calls, 'd')
+      yield* queueIs('e', 'later')
+      yield* emit(ended)
+      yield* turnIs(calls, 'e')
+      yield* emit(ended)
+      yield* turnIs(calls, 'later')
     }),
   )
 

@@ -268,8 +268,10 @@ interface Live {
   held: boolean
   /** When the agent began the turn by itself, in milliseconds. Null for one that a message began. */
   wokenAt: number | null
-  /** How many of the first queued messages can't wait for the end of the turn. */
-  steering: number
+  /** Every message that was queued to go first. They keep their order, also when a turn ends before all have gone. */
+  readonly urgent: Set<QueuedId>
+  /** Those that can't wait for the end of this turn. */
+  readonly steering: Set<QueuedId>
   /** Those of them that the turn may get as it goes. It is stopped for the others. */
   readonly handed: Set<QueuedId>
   /** When the newest message was sent, or the agent went on by itself. */
@@ -781,7 +783,8 @@ export class Threads extends Context.Service<
           stopped: false,
           held: false,
           wokenAt: null,
-          steering: 0,
+          urgent: new Set(),
+          steering: new Set(),
           handed: new Set(),
           startedAt: 0,
           endedAt: 0,
@@ -920,7 +923,7 @@ export class Threads extends Context.Service<
         // Also one that is still starting.
         thread.turn = null
         thread.stopped = true
-        thread.steering = 0
+        thread.steering.clear()
         thread.handed.clear()
         thread.workingSince = null
         for (const approval of thread.transcript.approvals)
@@ -1002,7 +1005,7 @@ export class Threads extends Context.Service<
           yield* update(thread, { unreadFrom: asked?.id ?? null })
         }
         const [next] = thread.row.queue
-        if (next && (steering > 0 || (failure === null && !stopped && !thread.held))) {
+        if (next && (steering.size > 0 || (failure === null && !stopped && !thread.held))) {
           // Never idle in between: nothing else may start a turn, and nobody has to be told that this one is done.
           yield* setState(id, { _tag: 'Starting' })
           return yield* beginQueued(thread, next)
@@ -1152,7 +1155,7 @@ export class Threads extends Context.Service<
             if (!message) return
             const { images, text, upTo } = message
             thread.handed.delete(event.id)
-            thread.steering = Math.max(0, thread.steering - 1)
+            thread.steering.delete(event.id)
             yield* setHalted(thread.row.id, false)
             thread.startedAt = Date.now()
             const content = {
@@ -1395,7 +1398,7 @@ export class Threads extends Context.Service<
         const message = thread.transcript.items.findLast(({ content }) => content._tag === 'UserMessage')
         if (message) yield* saveFiles(thread, cwd, message.id)
         if (thread.turn !== turn) return
-        if (thread.stopRequested && thread.steering === 0) return yield* endTurn(thread, null)
+        if (thread.stopRequested && thread.steering.size === 0) return yield* endTurn(thread, null)
         const left = leftIn(yield* findThread(thread.row.id), yield* Clock.currentTimeMillis)
         yield* drop(thread)
         yield* update(thread, { ...ELSEWHERE, sharedSeen: null, copyOf: null })
@@ -1442,7 +1445,7 @@ export class Threads extends Context.Service<
             yield* saveRow(thread, { sharedSeen: asFilesAtFirst(row.sharedSeen, now) })
           const seenBefore = thread.row.sharedSeen
           // Stopped for another message, it still goes: the agent has to know what came before that one.
-          const isCalledOff = () => thread.stopRequested && thread.steering === 0
+          const isCalledOff = () => thread.stopRequested && thread.steering.size === 0
           if (thread.turn !== turn) return
           if (isCalledOff()) return yield* endTurn(thread, null)
           const { providerThreadId, providerThreadOf, settings, upTo } = thread.row
@@ -1578,7 +1581,7 @@ export class Threads extends Context.Service<
         thread.stopRequested = thread.stopped = false
         thread.wokenAt = null
         if (isAttended) yield* setHalted(thread.row.id, false)
-        thread.steering = 0
+        thread.steering.clear()
         thread.startedAt = Date.now()
         const { title: before } = thread.row
         const title = before === NEW_THREAD || before === NEW_REVIEW ? titleFrom(text) || before : before
@@ -1628,7 +1631,7 @@ export class Threads extends Context.Service<
       /** Stops the turn for the first message that it can't get as it goes. */
       const makeRoom = (thread: Live) =>
         // It is queued, so if the agent can't be stopped it goes when the turn ends.
-        thread.steering - thread.handed.size === 1 ? Effect.ignore(stopTurn(thread)) : Effect.void
+        thread.steering.size - thread.handed.size === 1 ? Effect.ignore(stopTurn(thread)) : Effect.void
 
       /** Gives the turn a queued message as it goes, or else stops it for that. */
       const steer = Effect.fnUntraced(function* (thread: Live, session: Session, message: QueuedMessage) {
@@ -1776,20 +1779,23 @@ export class Threads extends Context.Service<
           return yield* sendTurn(id, message.text, message.images, undefined, message.upTo)
         if (isEmpty(message)) return yield* nothingToSend
         thread.held = false
-        const at = when === 'now' ? thread.steering : thread.row.queue.length
+        const { queue } = thread.row
+        const at = when === 'now' ? queue.findLastIndex(({ id }) => thread.urgent.has(id)) + 1 : queue.length
         // Not past a question or a plan that is being made: what the user says now takes their place.
         const canJoin =
           stateOf(id)._tag === 'Running' &&
           !thread.stopped &&
           !thread.row.planning &&
-          thread.steering === thread.handed.size
+          // Nor past one that waits.
+          queue.slice(0, at).every(({ id }) => thread.handed.has(id))
         const queued = { id: QueuedId.make(randomUUID()), ...seenIn(thread.transcript.items), ...message }
-        yield* update(thread, { queue: thread.row.queue.toSpliced(at, 0, queued) }, choose)
+        if (when === 'now') thread.urgent.add(queued.id)
+        yield* update(thread, { queue: queue.toSpliced(at, 0, queued) }, choose)
         if (when === 'afterTurn' || making) return
         // The turn ended meanwhile, and the next began with it.
         if (!thread.row.queue.some(({ id }) => id === queued.id)) return
         thread.stopped = false
-        thread.steering++
+        thread.steering.add(queued.id)
         yield* canJoin && thread.session ? steer(thread, thread.session.api, queued) : makeRoom(thread)
       })
 
@@ -2059,7 +2065,7 @@ export class Threads extends Context.Service<
             thread.session = null
             // What is queued waits.
             thread.stopped = true
-            thread.steering = 0
+            thread.steering.clear()
             yield* Scope.close(running, Exit.void)
             // Nothing else could start meanwhile, as it still counted as working. It may have been deleted, though.
             if (working && live.get(id) === thread)
@@ -2371,11 +2377,8 @@ export class Threads extends Context.Service<
           const at = thread.row.queue.findIndex((queued) => queued.id === message)
           if (at < 0 || thread.handed.has(message))
             return yield* new Rejected({ message: 'This message has been sent already.' })
-          if (at < thread.steering) {
-            thread.steering--
-            // The message that is on its way to the agent no longer has to make room.
-            if (thread.steering === 0) thread.stopRequested = false
-          }
+          // The message that is on its way to the agent no longer has to make room.
+          if (thread.steering.delete(message) && thread.steering.size === 0) thread.stopRequested = false
           yield* update(thread, { queue: thread.row.queue.toSpliced(at, 1) }, choose)
         }),
 
@@ -2410,7 +2413,7 @@ export class Threads extends Context.Service<
         interrupt: Effect.fn('Threads.interrupt')(function* (id) {
           const thread = yield* open(id)
           thread.stopped = true
-          thread.steering = 0
+          thread.steering.clear()
           yield* stopTurn(thread)
         }),
 
