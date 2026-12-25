@@ -82,8 +82,11 @@ export const STARTED = 'Started in the background.'
 const MAX_HANDED_OVER = 60_000
 /** Of that for the user's first message, which mostly says what it is all about. */
 const MAX_FIRST = 10_000
+/** The same for the newest of what says how it is to be done, when that is further back than the end that goes along. */
+const MAX_PINNED = { Proposal: 10_000, Plan: 2_000 }
 /** After the notice above when that was too much. */
-export const LEFT_OUT = 'It gets your first message and the latest ones, not all in between.'
+const leftOut = (hasPlan: boolean) =>
+  `It gets your first message${hasPlan ? ', the plan' : ''} and the latest ones, not all in between.`
 /** The lines that number the images. They get longer once it is known which ones go along. */
 const ROOM_FOR_IMAGE_LINES = 200
 /** The notices after which an agent only has a summary of what was before. */
@@ -154,6 +157,23 @@ const textOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>) =>
 const firstOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>) =>
   textOf(items.slice(0, items.findIndex(({ content }) => content._tag === 'UserMessage') + 1), attached)
 
+/** How a conversation that is too long is told: its start, and how much room that leaves for its end. */
+const startOf = (items: ReadonlyArray<Item>, attached: ReadonlyArray<ImageId>, limit = MAX_HANDED_OVER) => {
+  const first = firstOf(items, attached).slice(0, MAX_FIRST).toWellFormed()
+  const firstAt = items.findIndex(({ content }) => content._tag === 'UserMessage')
+  let start = first
+  // The older one first: it makes the end shorter, which can cut off the other.
+  const pinned = (['Proposal', 'Plan'] as const)
+    .map((tag) => ({ at: items.findLastIndex(({ content }) => content._tag === tag), most: MAX_PINNED[tag] }))
+    .sort((one, other) => one.at - other.at)
+  for (const { at, most } of pinned) {
+    if (at <= firstAt || textOf(items.slice(at), attached).length <= limit - start.length) continue
+    const text = textOf(items.slice(at, at + 1), attached)
+    start += `\n\n${text.length <= most ? text : `${text.slice(0, most).toWellFormed()}\n[…]`}`
+  }
+  return { start, room: limit - start.length, hasPlan: start !== first }
+}
+
 /**
  * The user's images before the new message, the oldest first, and whether `handOver` still tells which message each
  * belongs to. A message that was sent again has the same ones.
@@ -162,7 +182,7 @@ export const imagesToHandOver = (items: ReadonlyArray<Item>) => {
   const earlier = toHandOver(items.slice(0, -1))
   const first = firstOf(earlier, []).length
   const isShort = textOf(earlier, []).length < MAX_HANDED_OVER - ROOM_FOR_IMAGE_LINES
-  const room = MAX_HANDED_OVER - Math.min(first, MAX_FIRST) - ROOM_FOR_IMAGE_LINES
+  const { room } = startOf(earlier, [], MAX_HANDED_OVER - ROOM_FOR_IMAGE_LINES)
   const firstAt = earlier.findIndex(({ content }) => content._tag === 'UserMessage')
   const all = earlier.flatMap((item, at) => {
     const images = imagesIn(item)
@@ -185,10 +205,8 @@ export const handOver = (items: ReadonlyArray<Item>, attached: ReadonlyArray<Ima
   if (earlier.length === 0) return null
   const all = textOf(earlier, attached)
   const isWhole = all.length <= MAX_HANDED_OVER
-  const first = firstOf(earlier, attached).slice(0, MAX_FIRST)
-  const kept = isWhole
-    ? all
-    : `${first.toWellFormed()}\n\n[…]\n${all.slice(first.length - MAX_HANDED_OVER).toWellFormed()}`
+  const { hasPlan, room, start } = startOf(earlier, attached)
+  const kept = isWhole ? all : `${start}\n\n[…]\n${all.slice(-room).toWellFormed()}`
   const text = `<earlier_conversation>\nAnother agent worked on this until now. For context:\n\n${kept}\n</earlier_conversation>`
-  return { text, isWhole }
+  return { text, leftOut: isWhole ? null : leftOut(hasPlan) }
 }

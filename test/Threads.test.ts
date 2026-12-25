@@ -2319,7 +2319,7 @@ describe('Accounts', () => {
       yield* chat(rest, threads, id, 'b')
       const { items } = yield* snapshot(threads, id)
       const notices = items.flatMap(({ content }) => (content._tag === 'Notice' ? [content.text] : []))
-      assert.deepStrictEqual(notices.slice(1), [Transcript.LEFT_OUT])
+      assert.deepStrictEqual(notices.slice(1), ['It gets your first message and the latest ones, not all in between.'])
       assert.match(calls.findLast((call) => call.startsWith('turn')) ?? '', /User: the goal\n\n\[…\]\nx/)
     }),
   )

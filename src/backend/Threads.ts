@@ -1163,7 +1163,7 @@ export class Threads extends Context.Service<
               _tag: 'Notice',
               text: `${accountLabel(account, yield* accounts.all)} ${Transcript.TAKES_OVER}`,
             })
-            if (!history.isWhole) yield* addItem(thread, { _tag: 'Notice', text: Transcript.LEFT_OUT })
+            if (history.leftOut) yield* addItem(thread, { _tag: 'Notice', text: history.leftOut })
             const left = shown.length - attached.length
             if (left > 0) yield* addItem(thread, { _tag: 'Notice', text: `It doesn’t get ${left} of the images.` })
           }

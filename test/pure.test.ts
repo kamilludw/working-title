@@ -506,15 +506,53 @@ describe('handing a thread over', () => {
     const rounds = Array.from({ length: 40 }, (_, at) => [user(`question ${at}.`), agent('x'.repeat(3_000))]).flat()
     const long = items(...rounds, user('b'))
     const text = handOver(long)
-    expect(handOverAll(long)?.isWhole).toBe(false)
+    expect(handOverAll(long)?.leftOut).toBe('It gets your first message and the latest ones, not all in between.')
     expect(text?.length).toBeLessThan(60_200)
     expect(text).toMatch(/For context:\n\nUser: question 0\.\n\n\[…\]\nx+\n\nUser: question 21\./)
     expect(text).toContain('User: question 39.')
-    expect(handOverAll(items(user('a'), agent('ok'), user('b')))?.isWhole).toBe(true)
+    expect(handOverAll(items(user('a'), agent('ok'), user('b')))?.leftOut).toBeNull()
 
     const huge = handOver(items(user(`begin ${'y'.repeat(100_000)}`), agent('the end'), user('b')))
     expect(huge?.length).toBeLessThan(60_200)
     expect(huge).toMatch(/User: begin y{9000,}\n\n\[…\]\ny+\n\nAgent: the end/)
+  })
+  it('keeps the newest plan and to-do list that would be cut, before the gap', () => {
+    const proposal = (text: string): ItemContent => ({ _tag: 'Proposal', text })
+    const plan = (text: string): ItemContent => ({ _tag: 'Plan', steps: [{ text, status: 'pending' }] })
+    const replies = Array.from({ length: 300 }, (_, at) => agent(`reply ${at} ${'x'.repeat(300)}`))
+    const times = (text: string | undefined, part: string) => (text?.split(part).length ?? 0) - 1
+    const chat = items(
+      ...[user('the goal'), proposal('old way'), proposal('new way'), user('Go ahead'), plan('do it')],
+      ...replies,
+      user('b'),
+    )
+    const all = handOverAll(chat)
+    expect(all?.text).toMatch(
+      /For context:\n\nUser: the goal\n\nAgent proposed:\nnew way\n\nAgent’s plan:\n- do it \(pending\)\n\n\[…\]\n/,
+    )
+    expect(all?.text).toContain('reply 299 ')
+    expect(['new way', 'do it', 'old way'].map((part) => times(all?.text, part))).toEqual([1, 1, 0])
+    expect(all?.leftOut).toBe('It gets your first message, the plan and the latest ones, not all in between.')
+    expect(all?.text.length).toBeLessThan(60_200)
+
+    // Where the end has it anyway, it isn't said twice, but the longer start can push it out.
+    const late = handOver(items(user('the goal'), ...replies, proposal('new way'), plan('do it'), user('b')))
+    expect(['new way', 'do it'].map((part) => times(late, part))).toEqual([1, 1])
+    expect(late).toMatch(/User: the goal\n\n\[…\]/)
+    const pushed = handOver(
+      items(
+        ...[user('the goal'), proposal(`new way${'y'.repeat(9_000)}`), agent('z'.repeat(5_000)), plan('do it')],
+        agent('x'.repeat(55_000)),
+        user('b'),
+      ),
+    )
+    expect(['new way', 'do it'].map((part) => times(pushed, part))).toEqual([1, 1])
+
+    const huge = handOver(
+      items(user('the goal'), proposal('p'.repeat(30_000)), plan('q'.repeat(9_000)), ...replies, user('b')),
+    )
+    expect(huge).toMatch(/proposed:\np{9900,10000}\n\[…\]\n\nAgent’s plan:\n- q{1900,2000}\n\[…\]\n\n\[…\]\n/)
+    expect(huge?.length).toBeLessThan(60_200)
   })
   it('hands over work without words, says how it went, and respects /clear', () => {
     const run: ItemContent = { _tag: 'Command', command: 'rm x', output: '' }
@@ -550,6 +588,13 @@ describe('handing a thread over', () => {
       ...[true, true],
       ...[false, false, false, false],
     ])
+    // A plan that goes along takes its room.
+    const plan: ItemContent = { _tag: 'Proposal', text: 'p'.repeat(8_000) }
+    expect(
+      [45_000, 51_000, 51_600, 51_800, 53_000].map((length) =>
+        isTold(user('first'), plan, agent('y'.repeat(9_000)), look('look'), agent('x'.repeat(length))),
+      ),
+    ).toEqual([true, true, true, false, false])
     // The first message always goes along, but for the end of a long one.
     expect(lengths.map((length) => isTold(look('look'), agent('x'.repeat(length))))).not.toContain(false)
     expect(isTold(look('y'.repeat(9_990)), agent('x'.repeat(60_000)))).toBe(false)
