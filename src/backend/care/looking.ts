@@ -48,7 +48,7 @@ const newsIn = (pullRequest: PullRequest, seen: ReadonlySet<string>, since: numb
     // What the user has answered is dealt with.
     const answered = thread.comments.findLastIndex(({ from }) => from === 'user')
     const comments = thread.comments.slice(answered + 1).filter(({ from, id }) => from === 'team' && !seen.has(id))
-    return comments.length === 0 ? [] : [{ ...thread, comments }]
+    return comments.length === 0 ? [] : [{ ...thread, comments, leftOut: 0 }]
   }),
   // They can't be resolved, so an old one only counts while it holds up the pull request.
   reviews: pullRequest.comments.filter(
@@ -98,7 +98,7 @@ const goodNews = (pullRequest: PullRequest, seen: ReadonlySet<string>): Step => 
   ]
   const what = isApproved
     ? `approved, and ${canMerge ? 'can be merged' : 'all checks passed'}`
-    : `all checks passed${more.length === 0 ? ' and nothing is open' : ''}`
+    : `all checks passed${more.length === 0 && pullRequest.isComplete ? ' and nothing is open' : ''}`
   return {
     _tag: 'Tell',
     text: [`${what}.`, ...more].join(' '),

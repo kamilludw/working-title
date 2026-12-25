@@ -27,7 +27,7 @@ import * as Q from './queries.ts'
 
 const RepoAddress = Schema.fromJsonString(Schema.Struct({ url: Schema.String }))
 
-/** Enough for a thousand checks. */
+/** Enough for a thousand checks, or comments on code. */
 const MAX_PAGES = 10
 /** GitHub refuses questions that are too big. */
 const MAX_BRANCHES = 100
@@ -70,6 +70,39 @@ export const makeGitHub = () => {
     return checks
   })
 
+  /** With those before it, but not for ever. */
+  const withEarlier = Effect.fnUntraced(function* <A, R>(
+    last: Q.Last<A>,
+    ask: (before: string) => Effect.Effect<Q.Last<A>, GitHubError, R>,
+  ) {
+    let { nodes, pageInfo } = last
+    for (let page = 1; pageInfo.hasPreviousPage && pageInfo.startCursor !== null && page < MAX_PAGES; page++) {
+      const earlier = yield* ask(pageInfo.startCursor)
+      nodes = [...earlier.nodes, ...nodes]
+      pageInfo = earlier.pageInfo
+    }
+    return { nodes, pageInfo }
+  })
+
+  /** What the first answer about a pull request has no room for. */
+  const readRest = Effect.fnUntraced(function* (repo: Repo, raw: Q.RawPullRequest, cwd: string) {
+    const checks = yield* allChecks(repo, raw, cwd)
+    if (raw.state !== 'OPEN') return { raw, checks }
+    const { id, reviews } = raw
+    const reviewThreads = yield* withEarlier(raw.reviewThreads, (before) =>
+      Effect.map(
+        graphql(Q.MoreThreads)(repo, Q.MORE_THREADS, { id, before }, { cwd }),
+        ({ node }) => node.reviewThreads,
+      ),
+    )
+    const allReviews =
+      reviews &&
+      (yield* withEarlier(reviews, (before) =>
+        Effect.map(graphql(Q.MoreReviews)(repo, Q.MORE_REVIEWS, { id, before }, { cwd }), ({ node }) => node.reviews),
+      ))
+    return { raw: { ...raw, reviewThreads, reviews: allReviews }, checks }
+  })
+
   /** Whether a pull request comes from the branch, and not from one with the same name in another fork. */
   const isFrom = (
     branch: Branch | null,
@@ -95,9 +128,8 @@ export const makeGitHub = () => {
     const number = asked ?? branch?.pullRequest ?? null
     if (number !== null) {
       const { repository } = yield* graphql(Q.ByNumber)(repo, Q.BY_NUMBER, { owner, name, number }, { cwd })
-      const raw = repository.pullRequest
-      if (!raw) return yield* new Rejected({ message: `There is no pull request #${number}.` })
-      const checks = yield* allChecks(repo, raw, cwd)
+      if (!repository.pullRequest) return yield* new Rejected({ message: `There is no pull request #${number}.` })
+      const { checks, raw } = yield* readRest(repo, repository.pullRequest, cwd)
       return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, isFrom(here, raw)) }
     }
     if (branch === null) return { _tag: 'NoBranch', branch: null }
@@ -109,8 +141,8 @@ export const makeGitHub = () => {
     const own = repository.pullRequests.nodes.filter((raw) => raw !== null && isFrom(branch, raw))
     // The branch can have had others before.
     const raw = own.find((one) => one?.state === 'OPEN') ?? own[0]
-    const found = Effect.fnUntraced(function* (raw: Q.RawPullRequest) {
-      const checks = yield* allChecks(repo, raw, cwd)
+    const found = Effect.fnUntraced(function* (first: Q.RawPullRequest) {
+      const { checks, raw } = yield* readRest(repo, first, cwd)
       return { _tag: 'Found', pullRequest: Q.toPullRequest(raw, checks, repository, here !== null) } as const
     })
     if (raw && (raw.state === 'OPEN' || !(yield* wentOnAfter(raw.headRefOid, branch, cwd)))) return yield* found(raw)

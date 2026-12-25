@@ -1,7 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { type KeyboardEvent, type ReactNode, useState } from 'react'
+import { Fragment, type KeyboardEvent, type ReactNode, useState } from 'react'
 import { askToAddress, askToFix } from '../shared/asks.ts'
 import type { Place, ThreadId } from '../shared/domain.ts'
 import {
@@ -187,8 +187,16 @@ const CommentView = ({
   </article>
 )
 
+const MoreOnGitHub = (props: { readonly url: string; readonly children: string }) => (
+  <a className="block text-xs text-accent" href={props.url} target="_blank" rel="noreferrer">
+    {props.children} on GitHub
+  </a>
+)
+
 const Thread = (props: {
   readonly thread: ReviewThread
+  /** Of the pull request. */
+  readonly url: string
   /** Whether the files of the pull request are those of the chat. */
   readonly isHere: boolean
   readonly address: (() => Promise<boolean>) | null
@@ -247,8 +255,13 @@ const Thread = (props: {
         <Diff kind="part" diff={thread.code} className="border-b border-line bg-panel px-3 py-1.5" />
       )}
       <div className="space-y-3 px-3 py-2">
-        {thread.comments.map((comment) => (
-          <CommentView key={comment.id} comment={comment} />
+        {thread.comments.map((comment, index) => (
+          <Fragment key={comment.id}>
+            <CommentView comment={comment} />
+            {index === 0 && thread.leftOut > 0 && (
+              <MoreOnGitHub url={props.url}>{`${thread.leftOut} more`}</MoreOnGitHub>
+            )}
+          </Fragment>
         ))}
         {reply !== null && (
           <textarea
@@ -708,7 +721,7 @@ export const PullRequestView = (props: {
         fix={askAgent && isOpen ? fix : null}
         runAgain={canUpdate && isOpen ? (runs) => act({ _tag: 'RunAgain', runs }) : null}
       />
-      {threads.length > 0 && (
+      {(threads.length > 0 || !pullRequest.isComplete) && (
         <Section
           name="Review comments"
           count={threads.length}
@@ -721,12 +734,14 @@ export const PullRequestView = (props: {
               <Thread
                 key={thread.id}
                 thread={thread}
+                url={pullRequest.url}
                 isHere={pullRequest.isHere}
                 address={address([thread])}
                 act={act}
               />
             ))}
           </ul>
+          {!pullRequest.isComplete && <MoreOnGitHub url={pullRequest.url}>More</MoreOnGitHub>}
         </Section>
       )}
       {pullRequest.body.trim() !== '' && (
@@ -737,9 +752,7 @@ export const PullRequestView = (props: {
       {pullRequest.comments.length > 0 && (
         <Section name="Conversation">
           {pullRequest.olderComments > 0 && (
-            <a className="text-xs text-accent" href={pullRequest.url} target="_blank" rel="noreferrer">
-              {pullRequest.olderComments} older on GitHub
-            </a>
+            <MoreOnGitHub url={pullRequest.url}>{`${pullRequest.olderComments} older`}</MoreOnGitHub>
           )}
           <div className="space-y-4">
             {pullRequest.comments.map((comment) => (

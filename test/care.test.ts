@@ -35,7 +35,7 @@ import type { Check, PullRequest } from '../src/shared/pullRequest.ts'
 import type { Care } from '../src/shared/rpc/care.ts'
 import { WAITING, WAITING_FOR_CHAT } from '../src/shared/transcript.ts'
 import { pretending } from './agents.ts'
-import { checkRun, checksOf, FakeGh, rawPullRequest, reviewThread } from './fakeGh.ts'
+import { checkRun, checksOf, FakeGh, pageOf, rawPullRequest, reviewThread } from './fakeGh.ts'
 import { asBefore } from './oldDatabase.ts'
 import { sleepingMac } from './sleeping.ts'
 
@@ -94,7 +94,7 @@ const REPO = {
   viewerDefaultMergeMethod: 'SQUASH',
 }
 const pullRequestOf = (changes: Record<string, unknown>, isHere = true): PullRequest => {
-  const raw = rawPullRequest(changes) as unknown as RawPullRequest
+  const raw = pageOf(rawPullRequest(changes)) as unknown as RawPullRequest
   const checks = raw.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []
   return toPullRequest(
     raw,
@@ -233,6 +233,17 @@ describe('looking after a pull request', () => {
     assert.strictEqual(sentTo(messages, 200), 1)
   })
 
+  it('never says that nothing is open when it could not see everything', () => {
+    const step = stepFor({ ...pullRequestOf({ commits: PASSED }), isComplete: false })
+    assert.strictEqual(step._tag === 'Tell' && step.text, 'all checks passed.')
+  })
+  it('tells an agent the newest of many comments in a thread, and none twice', () => {
+    const all = Array.from({ length: 61 }, (_, at) => ['team', `c${at + 1}`] as const)
+    const step = stepFor(pullRequestOf(threadWith(...all)), ['c1'])
+    assert(step._tag === 'Ask')
+    assert.deepStrictEqual([step.keys.at(0), step.keys.at(-1), step.keys.length], ['c32', 'c61', 30])
+    assert.strictEqual(stepFor(pullRequestOf(threadWith(...all)), ['c1', ...step.keys])._tag, 'Wait')
+  })
   it('says once for each commit that all is well', () => {
     const good = pullRequestOf({ commits: PASSED })
     const step = stepFor(good)

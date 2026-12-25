@@ -6,6 +6,7 @@ import type {
   PullRequest,
   PullRequestInbox,
   PullRequestSummary,
+  ReviewThread,
 } from '../../shared/pullRequest.ts'
 import type { Span } from '../../shared/rpc/report.ts'
 import { ticketIn } from '../../shared/ticket.ts'
@@ -19,6 +20,15 @@ const CONTEXTS = `totalCount pageInfo { hasNextPage endCursor } nodes {
   ... on StatusContext { context state targetUrl createdAt }
 }`
 
+const COMMENT = 'id author { __typename login } authorAssociation viewerDidAuthor body'
+const EARLIER = 'pageInfo { hasPreviousPage startCursor }'
+const REVIEWS = `${EARLIER} nodes { ${COMMENT} state submittedAt }`
+const THREADS = `${EARLIER} nodes {
+  id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide viewerCanReply viewerCanResolve
+  opening: comments(first: 1) { nodes { ${COMMENT} createdAt diffHunk } }
+  comments(last: 30) { totalCount nodes { ${COMMENT} createdAt } }
+}`
+
 const PULL_REQUEST = `fragment All on PullRequest {
   id number url title body state isDraft author { login }
   baseRefName headRefName headRefOid headRepository { nameWithOwner }
@@ -28,13 +38,10 @@ const PULL_REQUEST = `fragment All on PullRequest {
     ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { name }
   } } }
   latestOpinionatedReviews(first: 20) { nodes { author { __typename login } viewerDidAuthor state } }
-  reviews(last: 50) { nodes { id author { __typename login } authorAssociation viewerDidAuthor body state submittedAt } }
+  reviews(last: 100) { ${REVIEWS} }
   labels(first: 20) { nodes { name } }
-  comments(last: 50) { totalCount nodes { id author { __typename login } authorAssociation viewerDidAuthor body createdAt isMinimized } }
-  reviewThreads(last: 100) { nodes {
-    id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide viewerCanReply viewerCanResolve
-    comments(first: 30) { nodes { id author { __typename login } authorAssociation viewerDidAuthor body createdAt diffHunk } }
-  } }
+  comments(last: 50) { totalCount nodes { ${COMMENT} createdAt isMinimized } }
+  reviewThreads(last: 100) { ${THREADS} }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { ${CONTEXTS} } } } } }
 }`
 
@@ -58,6 +65,13 @@ export const MORE_CHECKS = `query($id: ID!, $after: String!) {
   node(id: $id) { ... on PullRequest {
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100, after: $after) { ${CONTEXTS} } } } } }
   } }
+}`
+
+export const MORE_THREADS = `query($id: ID!, $before: String!) {
+  node(id: $id) { ... on PullRequest { reviewThreads(last: 100, before: $before) { ${THREADS} } } }
+}`
+export const MORE_REVIEWS = `query($id: ID!, $before: String!) {
+  node(id: $id) { ... on PullRequest { reviews(last: 100, before: $before) { ${REVIEWS} } } }
 }`
 
 const SUMMARY = `nodes { ... on PullRequest {
@@ -133,6 +147,13 @@ const { Array: List, Boolean: Flag, Int, NullOr, String: Text, Struct } = Schema
 
 /** GitHub leaves out what the user may not see. */
 const nodes = <A>(node: Schema.Decoder<A>) => Struct({ nodes: List(NullOr(node)) })
+/** The last of many. */
+const lastOf = <A>(node: Schema.Decoder<A>) =>
+  Struct({ ...nodes(node).fields, pageInfo: Struct({ hasPreviousPage: Flag, startCursor: NullOr(Text) }) })
+export interface Last<A> {
+  readonly nodes: ReadonlyArray<A | null>
+  readonly pageInfo: { readonly hasPreviousPage: boolean; readonly startCursor: string | null }
+}
 /** Null for an account that was deleted. */
 const Author = NullOr(Struct({ login: Text }))
 /** Who wrote a comment. Whoever it isn't known of is a stranger. */
@@ -185,6 +206,26 @@ const Commits = nodes(
   }),
 )
 
+const RawReviews = lastOf(Struct({ ...Written.fields, state: Text, submittedAt: NullOr(Text) }))
+const RawThreads = lastOf(
+  Struct({
+    id: Text,
+    isResolved: Flag,
+    isOutdated: Flag,
+    path: Text,
+    line: NullOr(Int),
+    originalLine: NullOr(Int),
+    startLine: NullOr(Int),
+    originalStartLine: NullOr(Int),
+    diffSide: Text,
+    startDiffSide: NullOr(Text),
+    viewerCanReply: Flag,
+    viewerCanResolve: Flag,
+    opening: nodes(Struct({ ...Written.fields, createdAt: Text, diffHunk: Text })),
+    comments: Struct({ totalCount: Int, nodes: List(NullOr(Struct({ ...Written.fields, createdAt: Text }))) }),
+  }),
+)
+
 const RawPullRequest = Struct({
   id: Text,
   number: Int,
@@ -216,29 +257,13 @@ const RawPullRequest = Struct({
   latestOpinionatedReviews: NullOr(
     nodes(Struct({ author: Written.fields.author, viewerDidAuthor: Written.fields.viewerDidAuthor, state: Text })),
   ),
-  reviews: NullOr(nodes(Struct({ ...Written.fields, state: Text, submittedAt: NullOr(Text) }))),
+  reviews: NullOr(RawReviews),
   labels: NullOr(nodes(Struct({ name: Text }))),
   comments: Struct({
     totalCount: Int,
     nodes: List(NullOr(Struct({ ...Written.fields, createdAt: Text, isMinimized: Flag }))),
   }),
-  reviewThreads: nodes(
-    Struct({
-      id: Text,
-      isResolved: Flag,
-      isOutdated: Flag,
-      path: Text,
-      line: NullOr(Int),
-      originalLine: NullOr(Int),
-      startLine: NullOr(Int),
-      originalStartLine: NullOr(Int),
-      diffSide: Text,
-      startDiffSide: NullOr(Text),
-      viewerCanReply: Flag,
-      viewerCanResolve: Flag,
-      comments: nodes(Struct({ ...Written.fields, createdAt: Text, diffHunk: Text })),
-    }),
-  ),
+  reviewThreads: RawThreads,
   commits: Commits,
 })
 export type RawPullRequest = typeof RawPullRequest.Type
@@ -270,6 +295,8 @@ export const Newest = Struct({
 export const NewestComments = Struct({
   node: Struct({ comments: nodes(Struct({ id: Text, body: Text, viewerDidAuthor: Schema.optional(Flag) })) }),
 })
+export const MoreThreads = Struct({ node: Struct({ reviewThreads: RawThreads }) })
+export const MoreReviews = Struct({ node: Struct({ reviews: RawReviews }) })
 export const MoreChecks = Struct({ node: Struct({ commits: Commits }) })
 
 const RawSummary = Struct({
@@ -462,6 +489,30 @@ const stateOf = ({ isDraft, state }: Pick<RawPullRequest, 'isDraft' | 'state'>):
 
 const CODE_LINES = 6
 
+const toThread = (raw: NonNullable<RawPullRequest['reviewThreads']['nodes'][number]>): ReviewThread => {
+  const newest = present(raw.comments)
+  const [opening] = present(raw.opening)
+  const comments = opening && newest.every(({ id }) => id !== opening.id) ? [opening, ...newest] : newest
+  return {
+    id: raw.id,
+    path: raw.path,
+    line: raw.line ?? raw.originalLine,
+    startLine: raw.startDiffSide !== raw.diffSide ? null : raw.line === null ? raw.originalStartLine : raw.startLine,
+    removed: raw.diffSide === 'LEFT',
+    outdated: raw.isOutdated,
+    code: (opening?.diffHunk ?? '')
+      .split('\n')
+      .filter((line) => !line.startsWith('@@'))
+      .slice(-CODE_LINES)
+      .join('\n'),
+    comments: comments.map((comment) => commentOf(comment, comment.createdAt)),
+    leftOut: raw.comments.totalCount - comments.length,
+    canReply: raw.viewerCanReply,
+    canResolve: raw.viewerCanResolve,
+  }
+}
+const isWhole = ({ nodes, pageInfo }: Last<unknown>) => !pageInfo.hasPreviousPage && !nodes.includes(null)
+
 export const toPullRequest = (
   raw: RawPullRequest,
   checks: ReadonlyArray<RawCheck>,
@@ -491,27 +542,7 @@ export const toPullRequest = (
     checks: toChecks(checks),
     threads: present(raw.reviewThreads)
       .filter(({ isResolved }) => !isResolved)
-      .map((thread) => ({
-        id: thread.id,
-        path: thread.path,
-        line: thread.line ?? thread.originalLine,
-        startLine:
-          thread.startDiffSide !== thread.diffSide
-            ? null
-            : thread.line === null
-              ? thread.originalStartLine
-              : thread.startLine,
-        removed: thread.diffSide === 'LEFT',
-        outdated: thread.isOutdated,
-        code: (present(thread.comments)[0]?.diffHunk ?? '')
-          .split('\n')
-          .filter((line) => !line.startsWith('@@'))
-          .slice(-CODE_LINES)
-          .join('\n'),
-        comments: present(thread.comments).map((comment) => commentOf(comment, comment.createdAt)),
-        canReply: thread.viewerCanReply,
-        canResolve: thread.viewerCanResolve,
-      })),
+      .map(toThread),
     comments: [
       ...comments
         .filter(({ isMinimized }) => !isMinimized)
@@ -524,6 +555,7 @@ export const toPullRequest = (
       ),
     ].sort((a, b) => a.at - b.at),
     olderComments: raw.comments.totalCount - comments.length,
+    isComplete: isWhole(raw.reviewThreads) && (raw.reviews === null || isWhole(raw.reviews)),
   }
 }
 

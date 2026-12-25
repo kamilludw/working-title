@@ -55,7 +55,10 @@ export const ReviewThread = Schema.Struct({
   outdated: Schema.Boolean,
   /** The end of the diff it is about, one line of it per line. */
   code: Schema.String,
+  /** The first, and then the newest. */
   comments: Schema.Array(Comment),
+  /** How many between those two only GitHub has. */
+  leftOut: Schema.Int,
   canReply: Schema.Boolean,
   canResolve: Schema.Boolean,
 })
@@ -101,6 +104,8 @@ export const PullRequest = Schema.Struct({
   comments: Schema.Array(Schema.Struct({ ...Comment.fields, verdict: Schema.NullOr(Verdict) })),
   /** How many older comments GitHub has. */
   olderComments: Schema.Int,
+  /** Whether `threads` has every open one, and `comments` every review. */
+  isComplete: Schema.Boolean,
 })
 export type PullRequest = typeof PullRequest.Type
 

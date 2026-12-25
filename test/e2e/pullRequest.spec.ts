@@ -470,6 +470,19 @@ test('a reply goes to GitHub once, also when you look elsewhere or its answer is
   expect(gitHub.changes()).toHaveLength(2)
 })
 
+test('say which comments are only on GitHub', async ({ gitHub, hearthside }) => {
+  const [opening] = reviewThread().comments.nodes
+  const nodes = Array.from({ length: 61 }, (_, at) => ({ ...opening, id: `C${at + 1}`, body: `Number ${at + 1}` }))
+  const settled = Array(1100).fill(reviewThread({ id: 'settled', isResolved: true }))
+  gitHub.set({
+    pullRequests: [rawPullRequest({ reviewThreads: { nodes: [...settled, reviewThread({ comments: { nodes } })] } })],
+  })
+  await hearthside.panel('Pull request')
+  const comments = panelOf(hearthside).getByRole('region', { name: 'Review comments' })
+  await expect(comments.getByRole('listitem')).toContainText(/Number 1\s*30 more on GitHub[\s\S]*Number 32/)
+  await expect(comments.getByRole('link', { name: 'More on GitHub', exact: true })).toBeVisible()
+})
+
 test('only comment on your own pull request', async ({ gitHub, hearthside }) => {
   gitHub.set({ pullRequests: [rawPullRequest({ viewerDidAuthor: true })] })
   await hearthside.panel('Pull request')

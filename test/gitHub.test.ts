@@ -406,6 +406,59 @@ describe('the pull request of a branch', () => {
     ),
   )
 
+  it.live('has every open thread of a busy one, and its newest comments', () =>
+    run(
+      Effect.gen(function* () {
+        const [opening] = reviewThread().comments.nodes
+        const said = Array.from({ length: 61 }, (_, at) => ({ ...opening, id: `C${at + 1}` }))
+        const settled = Array.from({ length: 120 }, (_, at) => reviewThread({ id: `T${at}`, isResolved: true }))
+        const review = (id: string, body: string) => ({
+          ...{ id, body, author: { login: 'ben' }, state: 'COMMENTED', submittedAt: '2026-12-23T13:00:00Z' },
+        })
+        const busy = (changes = {}) =>
+          rawPullRequest({
+            reviewThreads: { nodes: [reviewThread({ comments: { nodes: said } }), ...settled] },
+            reviews: { nodes: [review('first', 'Look.'), ...settled.map(({ id }) => review(id, ''))] },
+            ...changes,
+          })
+        const read = Effect.gen(function* () {
+          const found = yield* makeGitHub().read(folder, 12)
+          assert(found._tag === 'Found')
+          return found.pullRequest
+        })
+        gh.set({ pullRequests: [busy()] })
+        const { comments, isComplete, threads } = yield* read
+        assert.isTrue(isComplete)
+        assert.deepStrictEqual(
+          comments.map(({ id }) => id),
+          ['first'],
+        )
+        assert.deepStrictEqual(
+          threads.map(({ id }) => id),
+          ['PRRT_1'],
+        )
+        const [thread] = threads
+        assert.deepStrictEqual(
+          thread?.comments.slice(0, 2).map(({ id }) => id),
+          ['C1', 'C32'],
+        )
+        assert.deepStrictEqual([thread?.comments.at(-1)?.id, thread?.leftOut], ['C61', 30])
+        assert.include(thread?.code, 'const items')
+
+        // Nobody waits for what is over.
+        const before = gh.calls().length
+        gh.set({ pullRequests: [busy({ state: 'MERGED' })] })
+        assert.isFalse((yield* read).isComplete)
+        assert.lengthOf(gh.calls().slice(before), 2)
+        // Nor for ever, and what GitHub left out may be open.
+        gh.set({ pullRequests: [busy({ reviewThreads: { nodes: Array(11).fill(settled).flat() } })] })
+        assert.isFalse((yield* read).isComplete)
+        gh.set({ pullRequests: [rawPullRequest({ reviewThreads: { nodes: [null] } })] })
+        assert.isFalse((yield* read).isComplete)
+      }),
+    ),
+  )
+
   it.live('changes with gh, and only when the user saw its newest commit', () =>
     run(
       Effect.gen(function* () {
@@ -525,7 +578,8 @@ describe('the pull request of a branch', () => {
         assert.include((yield* Effect.flip(late)).message, 'Nothing was resolved.')
         assert.deepStrictEqual(gh.changes(), [])
         yield* yield* resolve(2)
-        assert.lengthOf(gh.changes(), 1)
+        yield* yield* resolve(61)
+        assert.lengthOf(gh.changes(), 2)
       }),
     ),
   )

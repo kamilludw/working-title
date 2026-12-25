@@ -89,6 +89,27 @@ export const reviewThread = (changes: Record<string, unknown> = {}) => ({
   ...changes,
 })
 
+type Nodes = { readonly nodes: ReadonlyArray<unknown> }
+/** The page of its threads and reviews that GitHub gives, by default the last ones. `before` is where another began. */
+export const pageOf = (pullRequest: { readonly reviews: Nodes; readonly reviewThreads: Nodes }, before?: string) => {
+  const last = (count: number, { nodes }: Nodes, end = nodes.length) => {
+    const start = Math.max(0, end - count)
+    const pageInfo = { hasPreviousPage: start > 0, startCursor: `${start}` }
+    return { totalCount: nodes.length, pageInfo, nodes: nodes.slice(start, end) }
+  }
+  const end = before === undefined ? undefined : Number(before)
+  const threads = last(100, pullRequest.reviewThreads, end)
+  const nodes = (threads.nodes as ReadonlyArray<{ readonly comments: Nodes } | null>).map(
+    (thread) =>
+      thread && {
+        ...thread,
+        opening: { nodes: thread.comments.nodes.slice(0, 1) },
+        comments: last(30, thread.comments),
+      },
+  )
+  return { ...pullRequest, reviews: last(100, pullRequest.reviews, end), reviewThreads: { ...threads, nodes } }
+}
+
 export interface GitHubState {
   /** What gh says instead of doing anything. */
   readonly fail?: { readonly code: number; readonly stderr: string } | null
@@ -112,7 +133,7 @@ export interface GitHubState {
 }
 
 /** Runs inside the fake `gh`: a small GitHub that remembers what was done to it. */
-const main = (dir: string, fs: typeof import('node:fs')) => {
+const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) => {
   const args = process.argv.slice(2)
   const file = `${dir}/state.json`
   const state = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -185,7 +206,7 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
       viewerDefaultMergeMethod: 'SQUASH',
     }
     const threads = state.pullRequests.flatMap((one: { reviewThreads: { nodes: unknown } }) => one.reviewThreads.nodes)
-    const thread = threads.find(({ id }: { id: string }) => id === variables.thread)
+    const thread = threads.find((one: { id: string } | null) => one?.id === variables.thread)
     if (query.includes('addPullRequestReviewThreadReply')) {
       thread.comments.nodes.push({
         id: `reply-${thread.comments.nodes.length}`,
@@ -253,12 +274,23 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
       const { nodes } = thread.comments
       return say({ data: { node: { comments: { nodes: nodes.slice(-30) } } } })
     }
+    if (query.includes('$before'))
+      return say({
+        data: {
+          node: page(
+            state.pullRequests.find(({ id }: { id: string }) => id === variables.id),
+            variables.before,
+          ),
+        },
+      })
     if (query.includes('node(id:')) return say({ data: { node: { commits: state.moreChecks } } })
     const found = state.pullRequests.filter((one: { headRefName: string }) => one.headRefName === variables.branch)
-    const asked = state.pullRequests.find((one: { number: number }) => one.number === variables.number) ?? null
+    const asked = state.pullRequests.find((one: { number: number }) => one.number === variables.number)
     const branch = variables.base?.replace('refs/heads/', '')
     const base = state.branches?.includes(branch) ? { name: branch } : null
-    const answer = query.includes('pullRequests(') ? { base, pullRequests: { nodes: found } } : { pullRequest: asked }
+    const answer = query.includes('pullRequests(')
+      ? { base, pullRequests: { nodes: found.map((one: Parameters<typeof page>[0]) => page(one)) } }
+      : { pullRequest: asked ? page(asked) : null }
     return say({ data: { repository: { ...repository, ...answer } } })
   }
   save()
@@ -269,7 +301,7 @@ export class FakeGh {
   constructor(dir: string, state: Partial<GitHubState> = {}) {
     this.dir = dir
     mkdirSync(dir, { recursive: true })
-    const script = `#!${process.execPath}\n(${main})(${JSON.stringify(dir)}, require('node:fs'))\n`
+    const script = `#!${process.execPath}\n(${main})(${JSON.stringify(dir)}, require('node:fs'), ${pageOf})\n`
     writeFileSync(join(dir, 'gh'), script)
     chmodSync(join(dir, 'gh'), 0o755)
     writeFileSync(join(dir, 'package.json'), '{"type":"commonjs"}')
