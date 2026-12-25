@@ -46,11 +46,20 @@ const planned = (turn: ReadonlyArray<Item>) => {
 /** `items` may leave out what came before the last word of an idle thread. */
 export const activityOf = (
   { id: threadId, state }: Pick<Thread, 'id' | 'state'>,
-  { approvals, items }: { readonly items: ReadonlyArray<Item>; readonly approvals: ReadonlyArray<Approval> },
+  {
+    approvals,
+    items,
+    wokenAt = null,
+  }: {
+    readonly items: ReadonlyArray<Item>
+    readonly approvals: ReadonlyArray<Approval>
+    /** When the agent began the turn by itself, without a message. */
+    readonly wokenAt?: number | null
+  },
 ): Activity => {
   const at = items.findLast((item) => item.at !== undefined)?.at ?? null
   const start = items.findLastIndex(({ content }) => content._tag === 'UserMessage' && !content.during)
-  const turn = items.slice(start + 1)
+  const turn = items.slice(start + 1).filter((item) => wokenAt === null || (item.at ?? 0) >= wokenAt)
   if (!isActive(state) || state._tag === 'AwaitingApproval') {
     // A question is about this turn: what the agent said before would seem to belong to it.
     const last = isActive(state) ? (lastWordIn(turn) ?? items[start]) : lastWordIn(items)
@@ -61,5 +70,5 @@ export const activityOf = (
   }
   const step = turn.findLast((item) => textOf(item) !== '')
   const line = planned(turn) ?? (step ? textOf(step) : '')
-  return { threadId, line, failed: false, startedAt: items[start]?.at ?? null, at, approvals: [] }
+  return { threadId, line, failed: false, startedAt: wokenAt ?? items[start]?.at ?? null, at, approvals: [] }
 }

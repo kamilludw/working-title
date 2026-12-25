@@ -22,7 +22,7 @@ export const overviewHandlers = Effect.gen(function* () {
   const read = Effect.fnUntraced(function* (id: ThreadId) {
     const thread = yield* threads.findThread(id)
     const transcript = yield* threads.peek(id)
-    return activityOf(thread, transcript ?? { items: yield* store.lastWord(id), approvals: [] })
+    return activityOf(thread, transcript ?? { items: yield* store.lastWord(id), approvals: [], wokenAt: null })
   })
   const readAll = (ids: Iterable<ThreadId>) =>
     Effect.forEach(new Set(ids), (id) => Effect.catch(read(id), () => Effect.succeed(null))).pipe(

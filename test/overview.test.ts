@@ -75,6 +75,25 @@ describe('what a chat does right now', () => {
     })
     assert.strictEqual(lineOf(running, asked(), plan, ran('ls')), '2 of 2: Fix the price')
   })
+  it('is of the turn that the agent began by itself, since it woke', () => {
+    const plan = item({ _tag: 'Plan', steps: [{ text: 'Wait for the build', status: 'running' }] })
+    const before = [asked(), plan, said('I wait for the build.')]
+    const wokenAt = at + 1
+    const told = (state: ThreadState, ...items: ReadonlyArray<Item>) =>
+      activityOf({ id, state }, { items: [...before, ...items], approvals: [], wokenAt })
+    assert.deepInclude(told(running), { line: '', startedAt: wokenAt })
+    assert.deepInclude(told(running, ran('make test')), { line: 'make test', startedAt: wokenAt })
+    const during = item({ _tag: 'UserMessage', text: 'Hurry', during: true })
+    assert.deepInclude(told(running, during, ran('ls')), { line: 'ls', startedAt: wokenAt })
+    assert.strictEqual(told(waiting(1), ran('curl')).line, 'Do it')
+    assert.isNull(told(idle).startedAt)
+    // One that the user began.
+    const [first, ...rest] = [asked(), ran('ls')]
+    assert.strictEqual(
+      activityOf({ id, state: running }, { items: [first, ...rest], approvals: [], wokenAt: null }).startedAt,
+      first.at,
+    )
+  })
   it('is the last thing said when it is over, or why it failed', () => {
     const done = [asked(), said('Looking.\n\n**Done**, see `a.ts`.'), ran('ls')]
     const activity = activityOf({ id, state: idle }, { items: done, approvals: [] })
@@ -359,6 +378,18 @@ describe('asked of the backend', () => {
           yield* threads.respond(id, approvals[0]?.id ?? ApprovalId.make(''), 'accept')
           const done = yield* until(({ line }) => line === 'You chose accept')
           assert.isNotNull(done.at)
+          const waker = yield* threads.createThread(projectId)
+          const wokenAt = Effect.map(threads.peek(waker.id), (now) => now?.wokenAt)
+          yield* threads.sendTurn(waker.id, 'wake a.txt')
+          yield* until(({ line, startedAt }) => line === 'For now.' && startedAt === null)
+          assert.isNull(yield* wokenAt)
+          const before = Date.now()
+          yield* threads.stopTask(waker.id, 'build')
+          yield* until(({ line, startedAt }) => line === 'Woke up.' && startedAt === null)
+          assert.isAtLeast((yield* wokenAt) ?? 0, before)
+          yield* threads.sendTurn(waker.id, 'hello')
+          assert.isNull(yield* wokenAt)
+          rmSync(join(folder, 'a.txt'))
           const failing = yield* threads.createThread(projectId)
           const check = (name: string, status: Item['status']): Item => ({
             id: ItemId.make(name),

@@ -210,8 +210,8 @@ interface Live {
   stopped: boolean
   /** The turn began without the user while messages were queued, so those go on waiting for the user. */
   held: boolean
-  /** The agent began the turn by itself, without a message. */
-  woken: boolean
+  /** When the agent began the turn by itself, in milliseconds. Null for one that a message began. */
+  wokenAt: number | null
   /** The agent has begun the turn for the newest message, so that is in its conversation. */
   begun: boolean
   /** How many of the first queued messages can't wait for the end of the turn. */
@@ -356,8 +356,8 @@ export class Threads extends Context.Service<
     readonly findThread: (id: ThreadId) => Effect.Effect<Thread, Rejected>
     /** Whether its agent has left something running, or a timer, that would end with it. */
     readonly isNeeded: (id: ThreadId) => Effect.Effect<boolean>
-    /** What a thread has now, if it has been opened since launch. */
-    readonly peek: (id: ThreadId) => Effect.Effect<Transcript.Transcript | null>
+    /** What a thread has now, if it has been opened since launch, and when its agent began the turn by itself. */
+    readonly peek: (id: ThreadId) => Effect.Effect<(Transcript.Transcript & Pick<Live, 'wokenAt'>) | null>
     /** Every thread in which something happens, but for text that is streamed. */
     readonly touched: Stream.Stream<ThreadId>
     /** Not for one that was archived meanwhile, unless it is leaving. */
@@ -685,7 +685,7 @@ export class Threads extends Context.Service<
           stopRequested: false,
           stopped: false,
           held: false,
-          woken: false,
+          wokenAt: null,
           begun: false,
           steering: 0,
           handed: new Set(),
@@ -861,7 +861,7 @@ export class Threads extends Context.Service<
           yield* addItem(thread, { _tag: 'Notice', text, ...(obstacle && { obstacle }) }, 'failed')
         }
         const { id } = thread.row
-        const { startedAt, steering, stopped, woken, workingSince } = thread
+        const { startedAt, steering, stopped, wokenAt, workingSince } = thread
         // It was about this turn: an agent can start the next one by itself.
         thread.stopped = false
         // What it didn't read, it never gets.
@@ -882,7 +882,7 @@ export class Threads extends Context.Service<
         const isNews = !(stopped && Date.now() - startedAt < 5_000) && isMissed(thread)
         const unread = isNews ? Date.now() : thread.row.unread
         if (isNews) yield* saveRow(thread, { unread })
-        const isDone = failure === null && !stopped && !(woken && halted.has(id))
+        const isDone = failure === null && !stopped && !(wokenAt !== null && halted.has(id))
         if (isDone && workingSince !== null && !thread.row.archived && isDecided(thread.row))
           yield* patchThread(id, UNSETTLED)
         else
@@ -960,7 +960,7 @@ export class Threads extends Context.Service<
               thread.workingSince = message?.id ?? null
               thread.startedAt = Date.now()
               thread.held = thread.row.queue.length > 0
-              thread.woken = true
+              thread.wokenAt = yield* Clock.currentTimeMillis
               yield* noteWorking
             }
             return yield* refreshRunning(thread)
@@ -1287,7 +1287,8 @@ export class Threads extends Context.Service<
       ) {
         const { images, text } = message
         thread.held = !isAttended && thread.row.queue.length > 0
-        thread.stopRequested = thread.stopped = thread.begun = thread.woken = false
+        thread.stopRequested = thread.stopped = thread.begun = false
+        thread.wokenAt = null
         if (isAttended) yield* setHalted(thread.row.id, false)
         thread.steering = 0
         thread.startedAt = Date.now()
@@ -1925,7 +1926,11 @@ export class Threads extends Context.Service<
         folderOf,
         findBeside,
         isNeeded: (id) => Effect.suspend(() => live.get(id)?.session?.api.isNeeded ?? Effect.succeed(false)),
-        peek: (id) => Effect.sync(() => live.get(id)?.transcript ?? null),
+        peek: (id) =>
+          Effect.sync(() => {
+            const thread = live.get(id)
+            return thread ? { ...thread.transcript, wokenAt: thread.wokenAt } : null
+          }),
         touched: Stream.fromPubSub(touched),
         finished: Stream.fromPubSub(finished),
         limited: Stream.fromPubSub(limited),
