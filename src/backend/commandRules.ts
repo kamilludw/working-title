@@ -180,15 +180,28 @@ interface Part {
 const endOfOptions = (words: ReadonlyArray<string>) =>
   words.findIndex((word, index) => word === '--' && !words[index - 1]?.startsWith('-'))
 
+/**
+ * A commit's message given in the line itself, up to the first line that is just the marker. In quotes the marker makes
+ * a shell take all of it as it stands. Nothing else may follow on the first line, as that would be part of the command.
+ */
+const MESSAGE = /<<'(\w+)'\n(?:[\s\S]*?\n)?\1(?=\n|$)/y
+const readsMessage = (words: ReadonlyArray<string>) => /^git commit (.* )?(-F -|--file=-)$/.test(words.join(' '))
+
 /** The commands in a line, or null when it has anything that isn't plain: then nobody can tell what it does. */
 export const partsOf = (line: string): ReadonlyArray<Part> | null => {
   const parts: Array<{ words: Array<string>; piped: boolean }> = [{ words: [], piped: false }]
   const token =
-    /\s*(?:(2>&1|2>\/dev\/null)(?=[\s|;]|$)|(&&|\|\||[|;])|((?:'[^']*'|"[^"$`\\!]*"|[^\s'"$`\\!(){}<>#~;&|])+))[ \t]*/y
-  const text = line.replace(/^[ \t\n]+|[ \t\n]+$/g, '')
+    /(?:(2>&1|2>\/dev\/null)(?=[\s|;]|$)|(&&|\|\||[|;]|\n[ \t\n]*)|((?:'[^']*'|"[^"$`\\!]*"|[^\s'"$`\\!(){}<>#~;&|])+))[ \t]*/y
+  // Spaces after a last line stay: with them it isn't the end of a message.
+  const text = line.replace(/^[ \t\n]+|\n[ \t\n]*$/g, '')
   // Any other space is part of a word for a shell, and so of the name of what runs.
-  if (/[^\S \t]/.test(text)) return null
+  if (/[^\S \t\n]/.test(text)) return null
   while (token.lastIndex < text.length) {
+    MESSAGE.lastIndex = token.lastIndex
+    if (readsMessage(parts.at(-1)?.words ?? []) && MESSAGE.test(text)) {
+      token.lastIndex = MESSAGE.lastIndex
+      continue
+    }
     const [found, silenced, separator, word] = token.exec(text) ?? []
     if (found === undefined) return null
     if (separator !== undefined) parts.push({ words: [], piped: separator === '|' })

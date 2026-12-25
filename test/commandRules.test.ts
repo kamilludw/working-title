@@ -27,7 +27,6 @@ describe('partsOf', () => {
       'npm test < in',
       'npm test <(rm x)',
       'npm test & rm x',
-      'npm test\nrm x',
       'npm test \\; rm',
       '(npm test)',
       '{ npm test; }',
@@ -44,6 +43,76 @@ describe('partsOf', () => {
       './run.sh\u00a0',
       'npm test\rx',
       'npm test 2>&1\u00a0x',
+    ])
+      expect(partsOf(line), line).toBeNull()
+  })
+  it('takes a new line for the end of a command, unless it is in quotes', () => {
+    const [test, status] = [
+      { words: ['npm', 'test'], piped: false },
+      { words: ['git', 'status'], piped: false },
+    ]
+    for (const line of ['npm test\ngit status', 'npm test \n\n \t\n  git status\n \n'])
+      expect(partsOf(line), line).toEqual([test, status])
+    for (const message of ['"Fix\n\nIt\'s; rm x"', "'Fix\n\nIt\"s; rm x'"])
+      expect(partsOf(`git commit -m ${message}\ngit status`)).toEqual([
+        { words: ['git', 'commit', '-m', message.slice(1, -1)], piped: false },
+        status,
+      ])
+    for (const line of [
+      'npm test &&\ngit status',
+      'npm test |\ncat',
+      'npm test;\ngit status',
+      'npm test\n&& git status',
+    ])
+      expect(partsOf(line), line).toBeNull()
+  })
+  it('leaves out the message that a commit reads from the line itself', () => {
+    const commit = { words: ['git', 'commit', '-q', '-F', '-'], piped: false }
+    for (const body of ["Fix\n\nIt's `x` $(rm x)\nEOF x\n EOF\n", ''])
+      expect(partsOf(`git commit -q -F - <<'EOF'\n${body}EOF`), body).toEqual([commit])
+    expect(partsOf("git add -A && git commit --file=- <<'END'\nFix\nEND\n\ngit log\nEND")).toEqual([
+      { words: ['git', 'add', '-A'], piped: false },
+      { words: ['git', 'commit', '--file=-'], piped: false },
+      { words: ['git', 'log'], piped: false },
+      { words: ['END'], piped: false },
+    ])
+    for (const line of [
+      // Runs what is in it.
+      'git commit -F - <<EOF\n$(rm x)\nEOF',
+      'git commit -F - <<"EOF"\nx\nEOF',
+      'git commit -F - <<\\EOF\nx\nEOF',
+      // Ends elsewhere, or nobody knows where.
+      "git commit -F - <<-'EOF'\nx\n\tEOF",
+      "git commit -F - <<'EOF'\nx",
+      "git commit -F - <<'EOF'",
+      "git commit -F - <<'EOF'\nx\nEOF ",
+      "git commit -F - <<'EOF'\nx\nEOF \nrm x",
+      "git commit -F - <<'EOF'\nx\n EOF",
+      "git commit -F - <<'EOF'\nx\nEOF; rm x",
+      "git commit -F - <<'EOF'\nx\nEOFF\nrm x",
+      "git commit -F - <<'E F'\nx\nE F",
+      "git commit -F - <<''\nx\n\nrm x",
+      // Goes on after it.
+      "git commit -F - <<'EOF' && rm x\nx\nEOF",
+      "git commit -F - <<'EOF' | sh\nx\nEOF",
+      "git commit -F - <<'EOF' > a\nx\nEOF",
+      "git commit -F - <<'EOF' -a\nx\nEOF",
+      "git commit -F - <<'A' <<'B'\nx\nA\ny\nB",
+      "git commit -F - <<<'EOF'\nx\nEOF",
+      // Isn't the message.
+      "git commit <<'EOF'\nx\nEOF",
+      "git commit -F - -m x <<'EOF'\nx\nEOF",
+      "git commit -F a - <<'EOF'\nx\nEOF",
+      "git -C a commit -F - <<'EOF'\nx\nEOF",
+      "git apply -F - <<'EOF'\nx\nEOF",
+      "bash <<'EOF'\nrm x\nEOF",
+      "bash -F - <<'EOF'\nrm x\nEOF",
+      "cat > x <<'EOF'\nx\nEOF",
+      "A=1 git commit -F - <<'EOF'\nx\nEOF",
+      `git commit -m "$(cat <<'EOF'\nx\nEOF\n)"`,
+      // A shell sees other lines than it seems.
+      "git commit -F - <<'EOF'\nx\r\nEOF",
+      "git commit -F - <<'EOF'\nx\rEOF\nEOF",
     ])
       expect(partsOf(line), line).toBeNull()
   })
@@ -170,8 +239,20 @@ describe('missingRules', () => {
     ] as ReadonlyArray<ReadonlyArray<string>>)
       expect(missing(line ?? ''), line).toEqual(rules)
   })
+  it('knows what a message of several lines belongs to', () => {
+    const commit = "git commit -F - <<'EOF'\nFix\n\nrm x\nEOF"
+    expect(missing('git commit -m "Fix\n\nBody"')).toEqual(['git commit'])
+    expect(missing(`npm test && ${commit}\ngit log -1`, 'git commit')).toEqual(['npm test', 'git log'])
+    expect(missing(commit, 'git commit')).toEqual([])
+    for (const more of ['git push', 'rm x', 'bash', 'npm test\nrm x', './../x'])
+      expect(missing(`${commit}\n${more}`, 'git commit', 'npm test'), more).toBeNull()
+  })
   it('has none for what could be anything, is grave, or is not known', () => {
     for (const line of [
+      'npm test\nrm x',
+      'npm test\n\ngit push',
+      'npm test "\n"\nrm x',
+      'cd ..\nnpm test',
       'node -e "console.log(1)"',
       'node --test',
       'npx tsx a.ts',
