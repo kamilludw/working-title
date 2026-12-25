@@ -43,11 +43,11 @@ describe('@ mentions', () => {
     expect(filesMatching(all, 'service-7/handler', 1)[0]).toMatch(/^apps\/service-7/)
     expect(filesMatching(all, 'zzz', 8)).toEqual([])
     filesMatching(all, 'e', 8)
-    const start = performance.now()
+    const start = process.cpuUsage()
     filesMatching(all, 'e', 8)
     filesMatching(all, 'handler', 8)
-    // Generous, for a busy machine: it takes about 15 ms each.
-    expect(performance.now() - start).toBeLessThan(300)
+    // Generous, and in processor time, for a busy machine: it takes about 15 ms each.
+    expect(process.cpuUsage(start).user / 1000).toBeLessThan(300)
   })
 })
 

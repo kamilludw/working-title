@@ -178,12 +178,12 @@ describe('finding files', () => {
     )
     const find = makeFinder(many, [])
     for (const query of ['b', 'bu', 'but', 'button4', 'button49', 'button49999', 'src/components']) {
-      const start = performance.now()
+      const start = process.cpuUsage()
       const found = find(query)
-      const took = performance.now() - start
+      const took = process.cpuUsage(start).user / 1000
       if (process.env.TIMES) console.log(query, took.toFixed(1))
       assert.isAbove(found.length, 0)
-      // Generous: other tests run at the same time.
+      // Generous, and of its own processor time: other programs run at the same time.
       assert.isBelow(took, 400)
     }
   })

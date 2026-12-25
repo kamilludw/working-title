@@ -52,10 +52,10 @@ describe('tables', () => {
   })
   it('of 100,000 lines are quick', () => {
     const text = `a,b,c\n${Array.from({ length: 100_000 }, (_, n) => `${n},"x, ${n}",z`).join('\n')}`
-    const start = performance.now()
+    const start = process.cpuUsage()
     assert.lengthOf(arrange(readTable('a.csv', text), '99', { column: 0, descending: true }), 3_691)
-    // Generous: other tests run at the same time.
-    assert.isBelow(performance.now() - start, 1_500)
+    // Generous, and of its own processor time: other programs run at the same time.
+    assert.isBelow(process.cpuUsage(start).user / 1000, 1_500)
   })
 })
 

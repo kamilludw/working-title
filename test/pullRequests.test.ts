@@ -101,9 +101,9 @@ describe('texts', () => {
   })
   it('takes no time for HTML that never ends', () => {
     const children = ['<a', '<!--'].map((part) => ({ type: 'html', value: `<div ${part.repeat(32_000)}` }))
-    const before = performance.now()
+    const before = process.cpuUsage()
     textOfHtml()({ type: 'root', children })
-    assert.isBelow(performance.now() - before, 200)
+    assert.isBelow(process.cpuUsage(before).user / 1000, 200)
   })
 })
 
