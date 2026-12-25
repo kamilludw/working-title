@@ -15,7 +15,8 @@ export const resolve = ({ defaults, models }: Catalog, settings: Settings) => {
     },
     /** What was chosen here, but isn't offered any more. */
     gone: {
-      model: settings.model !== null && models.length > 0 && model === undefined,
+      // Claude's "default" is left out of the list when it is one of the others, and still works.
+      model: settings.model !== null && settings.model !== 'default' && models.length > 0 && model === undefined,
       effort: settings.effort !== null && model !== undefined && !model.efforts.includes(settings.effort),
     },
   }

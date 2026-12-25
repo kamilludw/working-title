@@ -355,6 +355,8 @@ describe('settings', () => {
     // Set by hand in the user's own settings, and the list may only have another name for it.
     expect(gone({}, undefined, { ...UNSET, model: 'full-id', effort: 'x' })).toEqual({ model: false, effort: false })
     expect(gone({ model: 'big' }, [])).toEqual({ model: false, effort: false })
+    // Claude's own name for one of the listed models, so it may be missing while it still works.
+    expect(gone({ model: 'default' })).toEqual({ model: false, effort: false })
   })
   it('survive a change of model as far as the new one allows', () => {
     const all = { model: 'big', effort: 'max', speed: 'fast', ultracode: true }
