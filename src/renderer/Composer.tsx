@@ -29,7 +29,7 @@ import { CompletionMenu } from './CompletionMenu.tsx'
 import { report } from './call.ts'
 import { relativeTo } from './files/links.ts'
 import { Icon, IconButton } from './Icon.tsx'
-import { readImage } from './imageFile.ts'
+import { isUsable, readImage } from './imageFile.ts'
 import { markedIn, withTemplates } from './matching.ts'
 import { mentionAt, mentionFile, putFiles } from './mentions.ts'
 import { once } from './once.ts'
@@ -49,13 +49,14 @@ export const renameCommand = ({ images, text }: Message) => {
   return command === '/rename' && images.length === 0 ? rest.join(' ') : null
 }
 
-const isImage = ({ type }: File) => type.startsWith('image/')
-const imagesIn = (data: DataTransfer) => [...data.files].filter(isImage)
+/** Others are named by their path, which agents can do more with. What was copied from a page has none. */
+const isPicture = (file: File) =>
+  isUsable(file) || (file.type.startsWith('image/') && window.bridge.pathOf(file) === '')
 
 /** A table from a spreadsheet comes with a picture of it. The name of a copied file is no more than that. */
 const isText = (data: DataTransfer) => {
   const text = data.getData('text/plain')
-  return text !== '' && !imagesIn(data).some(({ name }) => text.includes(name))
+  return text !== '' && ![...data.files].some(({ name }) => text.includes(name))
 }
 
 /** How soon a second Escape has to follow, in milliseconds. */
@@ -237,6 +238,10 @@ export const Composer = (props: {
     const { caret, text: next } = putFiles(text, { from, to }, short)
     put(next, { from: caret, to: caret })
   }
+  const take = (files: ReadonlyArray<File>) => {
+    void addImages(files.filter(isPicture))
+    putPaths(files.filter((file) => !isPicture(file)).map(window.bridge.pathOf))
+  }
   /** Adds an earlier message to what is in the box by then, if anything. */
   const edit = (message: Message) => {
     setImages((added) => [...message.images, ...added])
@@ -351,8 +356,7 @@ export const Composer = (props: {
             const files = [...event.dataTransfer.files]
             if (files.length === 0) return
             event.preventDefault()
-            void addImages(files.filter(isImage))
-            putPaths(files.filter((file) => !isImage(file)).map(window.bridge.pathOf))
+            take(files)
           }}
         >
           <CompletionMenu
@@ -401,10 +405,10 @@ export const Composer = (props: {
             onChange={({ target }) => change(target.value, target.selectionStart)}
             onSelect={({ currentTarget }) => setCaret(currentTarget.selectionStart)}
             onPaste={(event) => {
-              const files = imagesIn(event.clipboardData)
+              const files = [...event.clipboardData.files]
               if (files.length === 0 || isText(event.clipboardData)) return
               event.preventDefault()
-              void addImages(files)
+              take(files)
             }}
             onKeyDown={onKeyDown}
             onPointerDown={() => setPicking(null)}

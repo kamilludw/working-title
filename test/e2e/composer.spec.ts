@@ -582,30 +582,60 @@ test('a click beside a dialog closes it, and does nothing to what is behind', as
   }
 })
 
-test('drop files to name them', async ({ hearthside }) => {
-  const { page } = hearthside
-  hearthside.write('src/price.ts', '')
-  writeFileSync(join(hearthside.home, 'the log.txt'), '')
-  await box(hearthside).fill('see now')
-  await box(hearthside).evaluate((element) => {
-    ;(element as HTMLTextAreaElement).setSelectionRange(3, 3)
+/** Drops or pastes files of the disk. Only files that were chosen know where they are, as those from Finder do. */
+const giveFiles = async ({ page }: Hearthside, how: 'paste' | 'drop', paths: ReadonlyArray<string>, text = '') => {
+  await page.evaluate(() => {
     const files = document.createElement('input')
     files.type = 'file'
     files.multiple = true
-    files.id = 'dropped'
+    files.id = 'given'
     document.body.append(files)
   })
-  // Only files that were chosen know where they are, as dropped ones do.
-  await page
-    .locator('#dropped')
-    .setInputFiles([join(hearthside.project, 'src/price.ts'), join(hearthside.home, 'the log.txt')])
-  await box(hearthside).evaluate((element) => {
-    const data = new DataTransfer()
-    for (const file of document.querySelector<HTMLInputElement>('#dropped')?.files ?? []) data.items.add(file)
-    element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }))
-  })
+  await page.locator('#given').setInputFiles([...paths])
+  await box({ page } as Hearthside).evaluate(
+    (element, { how, text }) => {
+      const data = new DataTransfer()
+      if (text) data.items.add(text, 'text/plain')
+      const given = document.querySelector<HTMLInputElement>('#given')
+      for (const file of given?.files ?? []) data.items.add(file)
+      given?.remove()
+      const options = { bubbles: true, cancelable: true }
+      element.dispatchEvent(
+        how === 'paste'
+          ? new ClipboardEvent('paste', { ...options, clipboardData: data })
+          : new DragEvent('drop', { ...options, dataTransfer: data }),
+      )
+    },
+    { how, text },
+  )
+}
+
+test('drop files to name them', async ({ hearthside }) => {
+  hearthside.write('src/price.ts', '')
+  writeFileSync(join(hearthside.home, 'the log.txt'), '')
+  await box(hearthside).fill('see now')
+  await box(hearthside).evaluate((element) => (element as HTMLTextAreaElement).setSelectionRange(3, 3))
+  await giveFiles(hearthside, 'drop', [join(hearthside.project, 'src/price.ts'), join(hearthside.home, 'the log.txt')])
   await expect(box(hearthside)).toHaveValue(`see src/price.ts "${join(hearthside.home, 'the log.txt')}" now`)
   await expect(box(hearthside)).toBeFocused()
+})
+
+test('files copied in Finder, and pictures that can’t be added, become paths too', async ({ hearthside }) => {
+  hearthside.write('a.pdf', '')
+  hearthside.write('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>')
+  hearthside.write('photo.heic', 'x')
+  hearthside.write('huge.png', 'x'.repeat(10 * 1024 * 1024 + 1))
+  const at = (name: string) => join(hearthside.project, name)
+  await giveFiles(hearthside, 'paste', [at('a.pdf')], 'a.pdf')
+  await expect(box(hearthside)).toHaveValue('a.pdf ')
+  await box(hearthside).fill('')
+  await giveFiles(hearthside, 'paste', [at('photo.heic')], 'photo.heic')
+  await expect(box(hearthside)).toHaveValue('photo.heic ')
+  await box(hearthside).fill('')
+  await giveFiles(hearthside, 'drop', [at('logo.svg'), at('huge.png')])
+  await expect(box(hearthside)).toHaveValue('logo.svg huge.png ')
+  await expect(hearthside.page.getByRole('alert')).toBeHidden()
+  await expect(hearthside.page.getByRole('list', { name: 'Images' })).toBeHidden()
 })
 
 test('read what the agent did', async ({ hearthside }) => {

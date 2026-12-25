@@ -3,6 +3,9 @@ import { IMAGE_TYPES, MAX_ADDED, MAX_KEPT, MAX_SIDE } from '../shared/images.ts'
 const NOT_USABLE = 'Only PNG, JPEG, GIF and WebP images of up to 10 MB can be added.'
 const TYPES: ReadonlyArray<string> = Object.values(IMAGE_TYPES)
 
+/** Whether it can go along as a picture, as far as its name and size tell. */
+export const isUsable = ({ size, type }: File) => TYPES.includes(type) && size <= MAX_ADDED
+
 const base64Of = async (image: Blob) => {
   const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
@@ -46,7 +49,7 @@ export const partsOf = (fullWidth: number, fullHeight: number) => {
  * user.
  */
 export const readImage = async (file: File) => {
-  if (!TYPES.includes(file.type) || file.size > MAX_ADDED) throw new Error(NOT_USABLE)
+  if (!isUsable(file)) throw new Error(NOT_USABLE)
   const bitmap = await createImageBitmap(file).catch(() => {
     throw new Error('This image could not be read.')
   })
