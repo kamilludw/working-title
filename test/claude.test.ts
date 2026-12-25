@@ -907,6 +907,9 @@ describe('Claude set-up', () => {
       expect(allowed('edit', cwd)).toEqual(skills)
     }
     expect(options('edit')).not.toHaveProperty('allowDangerouslySkipPermissions')
+    // While planning too: by default a model would say yes to commands then.
+    for (const permission of ['ask', 'edit', 'full'] as const)
+      expect(options(permission).settings.useAutoModeDuringPlan, permission).toBe(false)
     expect(options('full')).toMatchObject({
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,

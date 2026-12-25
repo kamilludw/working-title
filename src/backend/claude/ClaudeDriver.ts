@@ -17,6 +17,7 @@ import { type ApprovalId, type ContextFill, type ItemId, isRefusal, type Timer, 
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { within } from '../awakeTime.ts'
+import { mayFillFile } from '../commandRules.ts'
 import { nestedInstructions } from '../context/nestedInstructions.ts'
 import {
   COMPACT,
@@ -155,8 +156,13 @@ export const openSession = Effect.fnUntraced(function* (
             matcher: 'Bash',
             hooks: [
               async (told) => {
-                if (told.hook_event_name === 'PreToolUse') folders.set(told.tool_use_id, told.cwd)
-                return {}
+                if (told.hook_event_name !== 'PreToolUse') return {}
+                folders.set(told.tool_use_id, told.cwd)
+                // To Claude that is an edit, so a yes to those would cover it, although a plan changes nothing yet.
+                if (!isPlanning || !mayFillFile(String(Object(told.tool_input).command))) return {}
+                const permissionDecisionReason = 'It may write to a file, although Claude is only planning.'
+                const { hook_event_name: hookEventName } = told
+                return { hookSpecificOutput: { hookEventName, permissionDecision: 'ask', permissionDecisionReason } }
               },
             ],
           },

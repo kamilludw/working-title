@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isStillRule, missingRules, partsOf } from '../src/backend/commandRules.ts'
+import { isStillRule, mayFillFile, missingRules, partsOf } from '../src/backend/commandRules.ts'
 
 const missing = (line: string, ...allowed: ReadonlyArray<string>) => {
   const rules = missingRules(line, allowed, '/repo')
@@ -69,6 +69,41 @@ describe('partsOf', () => {
       'git log main..x',
     ])
       expect(partsOf(line), line).not.toBeNull()
+  })
+})
+
+describe('mayFillFile', () => {
+  it('knows every way to send output to a file', () => {
+    for (const line of [
+      ...['echo x > a', 'echo x >a', 'cat a >> b', 'ls 2> a', 'ls 2>a', 'echo x >| a', 'echo x &> a', 'echo x >& a'],
+      ...['> a', 'cd b && echo x > a', 'cat < a > b', 'echo x >&1a', 'echo x > /dev/nullx', 'echo x > /dev/null/../a'],
+      ...[
+        'ls 2>&1 > a',
+        'ls 2>/dev/null >a',
+        `echo "it's" > a`,
+        `echo 'a"b' > c`,
+        `echo "$(ls > a)"`,
+        'echo "`ls > a`"',
+      ],
+      // Nobody can tell here at a glance where a quote ends.
+      ...['echo \\" > a \\"', "ls # '\necho x > a # '", "ls #' > a '", 'echo x\n> a'],
+    ])
+      expect(mayFillFile(line), line).toBe(true)
+  })
+  it('leaves the rest alone', () => {
+    for (const line of [
+      ...[
+        'ls',
+        'cat < a',
+        'ls 2>&1',
+        'ls 2>&1 | head',
+        'ls 2>/dev/null; pwd',
+        'ls > /dev/null 2>&1',
+        'cmp a b >/dev/null',
+      ],
+      ...[`grep "=>" src`, `grep '->' a | wc -l`, `git log --format='<%an>'`],
+    ])
+      expect(mayFillFile(line), line).toBe(false)
   })
 })
 

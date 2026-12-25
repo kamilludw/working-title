@@ -113,6 +113,8 @@ export const queryOptions = (input: {
     settingsDelivery: 'initialize',
     settings: {
       autoMemoryDirectory: input.context.memoryDir,
+      // By default a model, not the user, says yes to commands and web requests while Claude plans.
+      useAutoModeDuringPlan: false,
       // Otherwise Claude's thinking arrives as empty blocks.
       showThinkingSummaries: true,
       ...(input.askedOnly?.length && {

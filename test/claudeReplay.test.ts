@@ -1025,6 +1025,26 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('asks before a command fills a file while Claude plans, whatever was allowed before', () =>
+    Effect.gen(function* () {
+      const decided = Effect.fnUntraced(function* (planning: boolean, command: string) {
+        const { launcher, say, sent } = scripted()
+        const session = yield* openSession(OPTIONS, launcher, null, [])
+        yield* session.sendTurn('one', UNSET, [], [], planning)
+        const [, callback_id] =
+          /"PreToolUse":\[\{"matcher":"Bash","hookCallbackIds":\["(\w+)"\]/.exec(JSON.stringify(sent[0])) ?? []
+        const call = { tool_name: 'Bash', tool_use_id: 'a', cwd: '/', tool_input: { command } }
+        const input = { hook_event_name: 'PreToolUse', ...call }
+        say({ type: 'control_request', request_id: 'h', request: { subtype: 'hook_callback', callback_id, input } })
+        yield* settle
+        return /"permissionDecision":"(\w+)"/.exec(JSON.stringify(sent))?.[1]
+      }, Effect.scoped)
+      assert.strictEqual(yield* decided(true, 'echo x > a'), 'ask')
+      assert.isUndefined(yield* decided(true, 'ls 2>&1'))
+      assert.isUndefined(yield* decided(false, 'echo x > a'))
+    }),
+  )
+
   it.effect('says in which folder a command would run, as far as Claude told', () =>
     Effect.gen(function* () {
       const { launcher, say, sent } = scripted()

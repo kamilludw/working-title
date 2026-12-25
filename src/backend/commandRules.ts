@@ -203,6 +203,12 @@ export const partsOf = (line: string): ReadonlyArray<Part> | null => {
   return parts.every(({ words }) => words.length > 0) ? parts : null
 }
 
+/** Whether a line may send output to a file. Quotes only count where it is plain which ones belong together. */
+export const mayFillFile = (line: string) =>
+  />(?!(&\d|[ \t]*\/dev\/null)(?![^\s;|&]))/.test(
+    /[\\#\n]/.test(line) ? line : line.replace(/'[^']*'|"[^"$`]*"/g, "''"),
+  )
+
 /** Changes nothing and shows nothing from outside the folder. */
 const isHarmless = ({ piped, words }: Part, folder: string) => {
   const [tool = '', ...args] = words
