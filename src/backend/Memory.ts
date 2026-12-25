@@ -14,6 +14,19 @@ const INSTRUCTIONS = '~/.agents/AGENTS.md'
 const PROJECT = 'project instructions'
 /** The same as it was when the agent's process started. */
 const PROJECT_AT_FIRST = 'project instructions at first'
+/** Which folder those are of, as JSON. */
+const WHERE = 'project folder'
+interface Where {
+  readonly folder: string
+  /** Files that the chat knows from another folder and that this one hasn't. */
+  readonly elsewhere: Hashes
+}
+type Hashes = Readonly<Record<string, string>>
+/** Null in a chat from before this. */
+const whereIn = (seen: Seen | null): Where | null => {
+  const where = seen?.[WHERE]
+  return typeof where === 'string' ? JSON.parse(where) : null
+}
 
 /**
  * What a chat knows of the shared files, by name: the text of the instructions and the index, and when each other file
@@ -29,6 +42,7 @@ export const afterStartingOver = (seen: Seen | null, readsFiles: boolean): Seen 
   const first = seen?.[PROJECT_AT_FIRST]
   return {
     ...(readsFiles ? seen : first !== undefined && { [PROJECT]: first, [PROJECT_AT_FIRST]: first }),
+    ...(seen?.[WHERE] !== undefined && { [WHERE]: seen[WHERE] }),
     [INSTRUCTIONS]: FIRST_ONES,
   }
 }
@@ -88,14 +102,24 @@ const instructionsNews = (before: string | number | undefined, text: string | nu
   return `<instructions_changed>\n${told}\n</instructions_changed>`
 }
 
+const hasMoved = (where: Where | null, cwd: string) => where !== null && where.folder !== cwd
+
 /** Only which files: both agents can read them, and what a project says must not arrive in the user's name. */
-const projectNews = (cwd: string, before: string | number | undefined, now: string | number | undefined) => {
+const projectNews = (
+  cwd: string,
+  before: string | number | undefined,
+  where: Where | null,
+  now: string | number | undefined,
+) => {
   if (typeof before !== 'string' || typeof now !== 'string' || before === now) return null
-  const [old, current]: ReadonlyArray<Record<string, string>> = [JSON.parse(before), JSON.parse(now)]
+  const [old, current]: readonly [Hashes, Hashes] = [JSON.parse(before), JSON.parse(now)]
+  const known = { ...where?.elsewhere, ...old }
   const list = (names: ReadonlyArray<string>) =>
     names.map((name) => `- ${join(cwd, name).replace(/[<>\r\n]/g, '_')}`).join('\n')
-  const changed = Object.keys(current ?? {}).filter((name) => current?.[name] !== old?.[name])
-  const removed = Object.keys(old ?? {}).filter((name) => !(name in (current ?? {})))
+  const changed = Object.keys(current).filter((name) => current[name] !== known[name])
+  // A worktree lacks what git ignores, which still counts.
+  const removed = hasMoved(where, cwd) ? [] : Object.keys(old).filter((name) => !(name in current))
+  if (changed.length + removed.length === 0) return null
   const told = [
     changed.length > 0 &&
       `These files with instructions of the project are new or changed since you read them, so what you know of them is out of date. Read each one now, before you answer or do anything else: it replaces what you had from it.\n${list(changed)}`,
@@ -106,16 +130,18 @@ const projectNews = (cwd: string, before: string | number | undefined, now: stri
 
 /** What an agent is told about files that changed behind its back, or null when none did. `seen` is null when it may know nothing of them. */
 export const newsOf = (cwd: string, dir: string, seen: Seen | null, now: Seen) => {
-  const split = ({ [INSTRUCTIONS]: instructions, [PROJECT]: project, [PROJECT_AT_FIRST]: _, ...memory }: Seen) => ({
-    instructions,
-    project,
-    memory,
-  })
+  const split = ({
+    [INSTRUCTIONS]: instructions,
+    [PROJECT]: project,
+    [PROJECT_AT_FIRST]: _,
+    [WHERE]: __,
+    ...memory
+  }: Seen) => ({ instructions, project, memory })
   const [old, current] = [seen && split(seen), split(now)]
   const knowsMemory = old !== null && (old.instructions !== FIRST_ONES || Object.keys(old.memory).length > 0)
   const news = [
     instructionsNews(old?.instructions, current.instructions),
-    projectNews(cwd, old?.project, current.project),
+    projectNews(cwd, old?.project, whereIn(seen), current.project),
     memoryNews(dir, knowsMemory ? old.memory : null, current.memory),
   ]
   return news.filter((part) => part !== null).join('\n\n') || null
@@ -134,20 +160,30 @@ const fromBefore = (seen: Seen, now: Seen, indexAt: number | undefined, isOlder:
 const hashOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16)
 
 /** Not by time: a checkout writes files anew without changing them. */
-const hashesOf = async (cwd: string) => {
+const hashesOf = async (cwd: string): Promise<Hashes> => {
   const files = await Promise.all(
     (await instructionFiles(cwd)).map(async (path) => [relative(cwd, path), hashOf(await textOf(path))]),
   )
-  return JSON.stringify(Object.fromEntries(files))
+  return Object.fromEntries(files)
 }
 
 /** A stranger's code tells an agent nothing, so the chat goes on knowing what it knew. */
 const projectSeen = async (cwd: string, seen: Seen | null, isStrange: boolean): Promise<Seen> => {
-  const { [PROJECT]: before, [PROJECT_AT_FIRST]: first } = seen ?? {}
+  const { [PROJECT]: before, [PROJECT_AT_FIRST]: first, [WHERE]: where } = seen ?? {}
   if (isStrange)
-    return before === undefined || first === undefined ? {} : { [PROJECT]: before, [PROJECT_AT_FIRST]: first }
-  const now = await hashesOf(cwd)
-  return { [PROJECT]: now, [PROJECT_AT_FIRST]: first ?? now }
+    return before === undefined || first === undefined
+      ? {}
+      : { [PROJECT]: before, [PROJECT_AT_FIRST]: first, ...(where !== undefined && { [WHERE]: where }) }
+  const hashes = await hashesOf(cwd)
+  const was = whereIn(seen)
+  const left: Hashes = hasMoved(was, cwd) && typeof before === 'string' ? JSON.parse(before) : {}
+  const elsewhere = Object.entries({ ...was?.elsewhere, ...left }).filter(([name]) => !(name in hashes))
+  const now = JSON.stringify(hashes)
+  return {
+    [PROJECT]: now,
+    [PROJECT_AT_FIRST]: first ?? now,
+    [WHERE]: JSON.stringify({ folder: cwd, elsewhere: Object.fromEntries(elsewhere) } satisfies Where),
+  }
 }
 
 /** Agents only read the shared context when they start, so this tells the open chats what changed in it. */

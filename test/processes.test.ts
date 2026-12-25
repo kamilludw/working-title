@@ -504,6 +504,45 @@ describe('Memory', () => {
     }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
   )
 
+  it.live('takes no instruction file for gone because the chat went to a worktree without it', () =>
+    Effect.gen(function* () {
+      const memory = yield* Memory
+      const app = folder()
+      const tree = join(app, '.claude/worktrees/try-it')
+      mkdirSync(join(tree, '.git'), { recursive: true })
+      const write = (dir: string, name: string, text: string) => writeFileSync(join(dir, name), text)
+      const check = (dir: string, seen: Seen | null, isStrange = false) => memory.check(dir, seen, null, isStrange)
+      write(app, 'AGENTS.md', 'one')
+      write(app, 'CLAUDE.local.md', 'mine')
+      write(tree, 'AGENTS.md', 'one')
+      const { seen: began } = yield* check(app, null)
+      const there = yield* check(tree, began)
+      assert.isNull(there.news)
+      const strange = yield* check(tree, there.seen, true)
+      const still = yield* check(tree, strange.seen)
+      assert.isNull(still.news)
+      assert.isNull((yield* check(app, still.seen)).news)
+
+      write(tree, 'AGENTS.md', 'two')
+      const { news } = yield* check(tree, began)
+      assert.include(news, `\n- ${tree}/AGENTS.md\n</project_instructions_changed>`)
+      assert.notInclude(news, 'gone')
+      write(app, 'CLAUDE.local.md', 'mine, changed')
+      const back = yield* check(app, still.seen)
+      assert.include(back.news, `\n- ${app}/CLAUDE.local.md\n</project_instructions_changed>`)
+
+      // Codex forgets what it was told, but not where it is.
+      const again = yield* check(tree, afterStartingOver(back.seen, false))
+      assert.notInclude(again.news, 'gone')
+
+      rmSync(join(app, 'CLAUDE.local.md'))
+      const gone = `These are gone, so what you had from them no longer counts.\n- ${app}/CLAUDE.local.md`
+      assert.include((yield* check(app, back.seen)).news, gone)
+      const { 'project folder': _, ...older } = back.seen
+      assert.include((yield* check(app, older)).news, gone)
+    }).pipe(Effect.provide(Memory.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+  )
+
   it.live('says nothing of the instructions in a stranger’s code, and goes on from the own ones after it', () =>
     Effect.gen(function* () {
       const memory = yield* Memory
