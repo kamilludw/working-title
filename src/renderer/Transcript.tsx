@@ -54,7 +54,9 @@ const EAGER = 20
 
 /** How high a row will be, more or less, so that the scroll bar is right before the row is there. */
 const heightOf = ({ items: [{ content }, ...others] }: Row) =>
-  others.length === 0 && 'text' in content ? 24 * Math.ceil((content.text.length + 1) / 90) : 32
+  others.length === 0 && 'text' in content && content._tag !== 'Reasoning'
+    ? 24 * Math.ceil((content.text.length + 1) / 90)
+    : 32
 
 /** Tells an element, once, that it is near what is in sight. */
 type WhenNear = (element: Element, near: () => void) => () => void

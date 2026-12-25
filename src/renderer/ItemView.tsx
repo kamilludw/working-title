@@ -25,7 +25,7 @@ import { PassOn } from './PassOn.tsx'
 import { Picture } from './Picture.tsx'
 import { PlanView } from './PlanView.tsx'
 import { Prose } from './Prose.tsx'
-import { type Row, summaryOf } from './rows.ts'
+import { lineOf, type Row, summaryOf } from './rows.ts'
 import { StayContext } from './stay.ts'
 
 const STATUS: Record<ItemStatus, string | null> = {
@@ -293,9 +293,19 @@ const ItemView = ({
       )
     case 'Reasoning':
       return (
-        <div className="text-muted">
+        <Details
+          {...details}
+          status={status === 'running' ? 'completed' : status}
+          className="px-3 py-2 text-muted"
+          summary={
+            <span data-repeated className="flex-1 truncate text-muted">
+              <span className="mr-2 text-text">{status === 'running' ? 'Thinking' : 'Thought'}</span>
+              {lineOf(content.text, status)}
+            </span>
+          }
+        >
           <Prose text={content.text} />
-        </div>
+        </Details>
       )
     case 'Plan':
       return <PlanView steps={content.steps} />

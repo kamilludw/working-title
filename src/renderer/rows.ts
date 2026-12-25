@@ -1,7 +1,7 @@
-import type { Item, ItemId } from '../shared/domain.ts'
+import type { Item, ItemId, ItemStatus } from '../shared/domain.ts'
 import { beginsTurn } from '../shared/transcript.ts'
 
-/** What the transcript shows as one thing: an item, or several commands and tools in a row. */
+/** What the transcript shows as one thing: an item, or several commands, tools and thoughts in a row. */
 export interface Row {
   /** Stays when more items join. */
   readonly key: string
@@ -13,7 +13,7 @@ const isSilent = ({ content }: Item) =>
   (content._tag === 'Plan' && content.steps.length === 0)
 /** Whatever went wrong or still runs stays in sight. */
 const isFoldable = ({ content, status }: Item) =>
-  status === 'completed' && (content._tag === 'Command' || content._tag === 'Tool')
+  status === 'completed' && ['Command', 'Tool', 'Reasoning'].includes(content._tag)
 
 export const toRows = (items: ReadonlyArray<Item>): ReadonlyArray<Row> => {
   const rows: Array<{ readonly key: string; readonly items: [Item, ...Array<Item>] }> = []
@@ -50,7 +50,18 @@ export const replyAtEnd = (items: ReadonlyArray<Item>, from: ItemId | null = nul
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** Like "Ran 6 commands, read 3 files". */
+/** The line of a thought to read without opening it: the newest while it goes on, then the first, as plain text. */
+export const lineOf = (text: string, status: ItemStatus) =>
+  (
+    text
+      .split('\n')
+      .filter((line) => /[\p{L}\p{N}]/u.test(line))
+      .at(status === 'running' ? -1 : 0) ?? ''
+  )
+    .replace(/^\s*(?:#+|>|[-*+]|\d+\.)\s+/, '')
+    .replace(/\*\*|`/g, '')
+
+/** Like "Ran 6 commands, read 3 files". Thoughts only count when there is nothing else. */
 export const summaryOf = (items: ReadonlyArray<Item>) => {
   let [commands, searches, others] = [0, 0, 0]
   const files = new Set<string>()
@@ -69,5 +80,5 @@ export const summaryOf = (items: ReadonlyArray<Item>) => {
   ]
     .filter(Boolean)
     .join(', ')
-  return text.charAt(0).toUpperCase() + text.slice(1)
+  return text === '' ? 'Thought' : text.charAt(0).toUpperCase() + text.slice(1)
 }

@@ -334,3 +334,36 @@ test('a step that you open stays under the pointer once the chat no longer fits'
   await expect(latest).toBeHidden()
   expect((await box(line)).y).toBeLessThan(y)
 })
+
+test('a thought is one line, until you open it or look for something in it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  const line = log.locator('summary', { hasText: /^(Thinking|Thought)/ })
+  const parts = Array.from({ length: 60 }, (_, at) => `Reason ${at + 1}, and more.`)
+  const height = async () => (await box(line)).height
+  await hearthside.send(`think **Looking at \`shop.ts\`**\n\n${parts.join('\n\n')}\n\n${'The last one. '.repeat(40)}`)
+  await expect(line).toContainText('ThinkingThe last one.')
+  const before = await height()
+  expect(before).toBeLessThan(40)
+  hearthside.goOn()
+  await expect(log).toContainText('Done at last.')
+  await expect(line).toHaveText('ThoughtLooking at shop.ts')
+  expect(await height()).toBe(before)
+  const thought = log.getByText('Reason 30, and more.')
+  await expect(thought).toHaveCount(0)
+  await expect(log.locator('[data-item]').last()).toBeInViewport()
+
+  await page.keyboard.press('Meta+f')
+  await page.keyboard.type('Reason 30,')
+  await expect(page.getByRole('search')).toContainText('2 of 2')
+  await expect(thought).toBeInViewport()
+  await page.keyboard.press('Escape')
+  await expect(thought).toHaveCount(1)
+
+  await hearthside.newThread()
+  await hearthside
+    .sidebar()
+    .getByRole('button', { name: /^Claude.* think/ })
+    .click()
+  await expect(line.locator('xpath=..')).toHaveAttribute('open', '')
+})

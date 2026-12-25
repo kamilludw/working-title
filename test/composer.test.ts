@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { finderFor, termFor } from '../src/renderer/finding.ts'
 import { filesMatching, mentionAt, mentionFile, putFiles } from '../src/renderer/mentions.ts'
-import { ownMessage, summaryOf, toRows } from '../src/renderer/rows.ts'
+import { lineOf, ownMessage, summaryOf, toRows } from '../src/renderer/rows.ts'
 import { diffLines } from '../src/shared/diffLines.ts'
 import { type Item, type ItemContent, ItemId, type ItemStatus } from '../src/shared/domain.ts'
 
@@ -12,6 +12,7 @@ const item = (id: string, content: ItemContent, status: ItemStatus = 'completed'
 })
 const run = (id: string, status?: ItemStatus) => item(id, { _tag: 'Command', command: id, output: '' }, status)
 const tool = (id: string, name: string) => item(id, { _tag: 'Tool', name, input: '', output: '' })
+const thinks = (id: string, status?: ItemStatus) => item(id, { _tag: 'Reasoning', text: id }, status)
 const says = (id: string, text: string) => item(id, { _tag: 'AgentMessage', text })
 
 describe('@ mentions', () => {
@@ -70,6 +71,13 @@ describe('transcript rows', () => {
       ['now', 1],
     ])
   })
+  it('fold a thought with the steps around it once it is over', () => {
+    const rows = (...items: ReadonlyArray<Item>) => toRows(items).map(({ items }) => items.map(({ id }) => id))
+    expect(rows(run('a'), thinks('b'), run('c'))).toEqual([['a', 'b', 'c']])
+    expect(rows(thinks('a'), says('b', 'b'))).toEqual([['a'], ['b']])
+    expect(rows(run('a'), thinks('b', 'running'))).toEqual([['a'], ['b']])
+    expect(rows(run('a'), thinks('b', 'interrupted'))).toEqual([['a'], ['b']])
+  })
   it('lead from one of the user’s messages to the next', () => {
     const asks = (id: string) => item(id, { _tag: 'UserMessage', text: id })
     const rows = toRows([
@@ -91,6 +99,15 @@ describe('transcript rows', () => {
     const items = [run('a'), run('b'), tool('c', 'Read /x'), tool('d', 'Read /x'), tool('e', 'Grep foo')]
     expect(summaryOf(items)).toBe('Ran 2 commands, read 1 file, searched once')
     expect(summaryOf([tool('a', 'jira · search'), tool('b', 'Skill pdf')])).toBe('Used 2 tools')
+    expect(summaryOf([thinks('a'), run('b')])).toBe('Ran 1 command')
+    expect(summaryOf([thinks('a'), thinks('b')])).toBe('Thought')
+  })
+  it('have one line of a thought: the newest, then the first', () => {
+    const text = '\n**Looking at `rows.ts`**\n\nIt has __all__ of them.\n\n- Now the *tests*\n\n'
+    expect(lineOf(text, 'completed')).toBe('Looking at rows.ts')
+    expect(lineOf(text, 'interrupted')).toBe('Looking at rows.ts')
+    expect(lineOf(text, 'running')).toBe('Now the *tests*')
+    expect(lineOf('…', 'running')).toBe('')
   })
 })
 
