@@ -79,10 +79,13 @@ describe('what the user is asked to allow', () => {
   it('has nothing in it that can’t be seen', () => {
     expect(legible('echo \u2067 done ; rm -rf work #\u2069')).toBe('echo \\u{2067} done ; rm -rf work #\\u{2069}')
     expect(legible('a\u200bb\u00a0c\u00add\u3164e\u{e0041}')).toBe('a\\u{200b}b\\u{a0}c\\u{ad}d\\u{3164}e\\u{e0041}')
+    // Text can hide in those, so only what makes a flag is left.
+    expect(legible('🏴\u{e0072}\u{e007f} 1\ufe0f')).toBe('🏴\\u{e0072}\\u{e007f} 1\\u{fe0f}')
     expect(legible('npm test\r\u001b[2Kls\u2028x')).toBe('npm test\\u{d}\\u{1b}[2Kls\\u{2028}x')
   })
   it('stays as it is otherwise', () => {
-    for (const text of ['a\n\tb', 'a\r\nb', 'naïve “x” — 你好', '👩🏽‍💻 ❤️ 👨‍👩‍👧']) expect(legible(text)).toBe(text)
+    for (const text of ['a\n\tb', 'a\r\nb', 'naïve “x” — 你好', '👩🏽‍💻 ❤️ 👨‍👩‍👧', '1️⃣ #️⃣ 🏴󠁧󠁢󠁥󠁮󠁧󠁿'])
+      expect(legible(text)).toBe(text)
   })
 })
 
