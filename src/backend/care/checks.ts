@@ -297,6 +297,8 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     },
     Effect.catchCause((cause) => Effect.logWarning('no check later', cause)),
   )
+  // Before what an unfinished turn owes joins it: that is for after the next turn.
+  const due = store.owing()
   // One by one, so that the next turn of a thread finds what the one before it owes.
   yield* threads.finished.pipe(
     Stream.merge(Stream.fromIterable(threads.unfinished.map((work): Finished => ({ ...work, isDone: false })))),
@@ -323,7 +325,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
     yield* owe(threadId, null)
     yield* threads.tell(threadId, LONG_AGO)
   })
-  for (const owed of store.owing())
+  for (const owed of due)
     yield* goOn(owed).pipe(Effect.catchCause((cause) => Effect.logWarning('a check did not go on', cause)))
 
   return {
