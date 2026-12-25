@@ -555,6 +555,24 @@ describe('language servers', () => {
     )
   })
 
+  it.live('don’t hold up Prettier while only TypeScript starts', () => {
+    script(join(root, 'node_modules/.bin/typescript-language-server'), 'exec sleep 60')
+    script(join(root, 'node_modules/.bin/prettier'), 'echo pretty')
+    write('package.json', '{ "devDependencies": { "prettier": "3" } }')
+    write('a.ts', '')
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const a = yield* opened(handlers, 'a.ts', 'one  \n')
+        yield* a.until(({ servers }) => servers.length > 0)
+        const edits = yield* handlers
+          .FormatDocument({ place, path: 'a.ts', tabSize: 2, insertSpaces: true, onSave: true })
+          .pipe(Effect.timeout('10 seconds'))
+        assert.strictEqual(edits[0]?.text, 'pretty\n')
+        assert.strictEqual(a.state(), 'Starting')
+      }),
+    )
+  })
+
   it.live('answer about unsaved text and other files', () => {
     installLanguageServer(root)
     write('a.ts', 'old\n')

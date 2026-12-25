@@ -200,9 +200,7 @@ export const useActions = (
       save: async () => {
         const view = views.get(file)
         const known = openDocuments.get(file)
-        const servers = known?.state()?.servers
-        const isReady = servers && (servers.length === 0 || servers.some(({ state }) => state._tag === 'Ready'))
-        if (registry.get(formatOnSaveAtom) && view && known && isReady && registry.get(unsavedAtom(file))) {
+        if (registry.get(formatOnSaveAtom) && view && known?.state() && registry.get(unsavedAtom(file))) {
           const answer = await Promise.race([
             formatting(view, known, true),
             new Promise<null>((late) => setTimeout(late, 1_500, null)),

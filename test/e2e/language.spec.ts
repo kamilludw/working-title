@@ -478,6 +478,26 @@ test('formats with the project’s Prettier, and says once why it couldn’t', a
   expect(onDisk('tidy.css')).toBe('a {}\nb1, b2, b {}\nc {}\n')
 })
 
+test('formats with Prettier when TypeScript ended', async ({ hearthside }) => {
+  const { bar, editor, onDisk, open, page } = await setUp(hearthside)
+  const prettier = join(hearthside.project, 'node_modules/.bin/prettier')
+  hearthside.write('package.json', '{ "devDependencies": { "prettier": "3" } }')
+  const script = (body: string) => writeFileSync(prettier, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  script(`sed -e 's/  */ /g'`)
+  hearthside.write('tidy.ts', 'one   two\n')
+  await open('tidy.ts')
+  await expect(bar).toHaveText('TypeScript')
+  await page.keyboard.press('Meta+k')
+  await page.keyboard.type('Format on save')
+  await page.keyboard.press('Enter')
+  await editor.locator('.cm-line').first().click()
+  await page.keyboard.press('Home')
+  await page.keyboard.type('CRASH ')
+  await expect(bar).toContainText('TypeScript failed')
+  await page.keyboard.press('Meta+s')
+  await expect.poll(() => onDisk('tidy.ts')).toBe('CRASH one two\n')
+})
+
 test('leaves a file alone that changed while its fixes were listed', async ({ hearthside }) => {
   const { bar, editor, goTo, onDisk, open, page } = await setUp(hearthside)
   hearthside.write('fix.ts', 'BAD\nfine\n')

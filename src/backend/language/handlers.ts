@@ -668,10 +668,11 @@ export const languageHandlers = Effect.gen(function* () {
       const text = document.text ?? ''
       const askThose = (withOwnStyle: boolean) =>
         ask(
-          document,
+          // Only these are waited for.
+          { ...document, servers: document.servers.filter(({ server }) => server.ownStyle === withOwnStyle) },
           'textDocument/formatting',
           () => ({ textDocument: { uri: uriIn(root, file) }, options: { tabSize, insertSpaces } }),
-          (able) => able.filter(({ ownStyle }) => ownStyle === withOwnStyle).slice(-1),
+          (able) => able.slice(-1),
         )
       const [chosen] = yield* askThose(false)
       // Null is what Biome says when its formatter is off, and others when the text is fine as it is.
