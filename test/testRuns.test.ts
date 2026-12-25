@@ -209,6 +209,9 @@ describe('what runs a test', () => {
     assert.isFalse(passed('x/a.test.mjs', '✔ x/a.test.mjs (64.1ms)', 'ℹ tests 1', 'ℹ suites 0', 'ℹ pass 1'))
     assert.isTrue(passed('test_a.py', '====== 1 passed, 2 skipped in 0.01s ======'))
     assert.isFalse(passed('test_a.py', '====== 2 skipped in 0.01s ======'))
+    // With pytest-sugar.
+    assert.isTrue(passed('test_a.py', 'Results (0.02s):', '       1 passed', '       2 skipped'))
+    assert.isFalse(passed('test_a.py', 'Results (0.02s):', '       2 skipped'))
     assert.isTrue(passed('a_test.go', '=== RUN   TestA', '--- PASS: TestA (0.00s)', 'PASS', 'ok  \tx\t0.4s'))
     // After what the test printed without a line break.
     assert.isTrue(passed('a_test.go', '=== RUN   TestA', 'hello--- PASS: TestA (0.00s)', 'PASS', 'ok  \tx\t0.4s'))

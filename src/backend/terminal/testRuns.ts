@@ -62,7 +62,8 @@ export const nameFilter = (runner: Runner, names: ReadonlyArray<TestName>, isGro
 // biome-ignore lint/suspicious/noControlCharactersInRegex: that is what colours are made of.
 const CONTROLS = /\x1b\[[\d;?]*[A-Za-z]/g
 const PASSED = {
-  python: /\b[1-9]\d* (?:passed|xfailed|xpassed)\b.* in \d/,
+  /** Its own summary, then that of pytest-sugar, which has a line for each count. */
+  python: /\b[1-9]\d* (?:passed|xfailed|xpassed)\b.* in \d|^[ \t]*[1-9]\d* (?:passed|xfailed|xpassed)\b/m,
   /** Not always at the start of a line: what the test printed may come first. */
   go: /--- PASS: \S+ \(/,
   /** Vitest and Jest, then Playwright. */
