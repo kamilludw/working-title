@@ -41,7 +41,7 @@ import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
 import { linkSkills } from './skills.ts'
-import { type Ask, makeConversation, PLAN_SHOWN, proposalOf, translateAsk } from './translate.ts'
+import { ASK_PLAINLY, type Ask, makeConversation, PLAN_SHOWN, proposalOf, translateAsk } from './translate.ts'
 import { readUsage } from './usage.ts'
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -117,6 +117,11 @@ export const openSession = Effect.fnUntraced(function* (
             return resolve(PLAN_SHOWN)
           }
           const ask = translateAsk(name, toolInput, details, options.cwd, folders.get(details.toolUseID))
+          if (!ask) {
+            const text = 'Claude asked something that Hearthside can’t show. It was told to ask in plain text.'
+            emit([{ _tag: 'Notice', text }])
+            return resolve(ASK_PLAINLY)
+          }
           const { id } = ask.approval
           asks.set(id, { ask, resolve })
           details.signal.addEventListener('abort', () => {

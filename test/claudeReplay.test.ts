@@ -623,6 +623,27 @@ describe('Claude edge cases', () => {
     }),
   )
 
+  it.effect('has a question that it can’t show asked in plain text, and says so', () =>
+    Effect.gen(function* () {
+      const { launcher, say, sent } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const events = yield* listen(session)
+      const request = {
+        subtype: 'can_use_tool',
+        tool_name: 'AskUserQuestion',
+        input: { ask: 'Which?' },
+        tool_use_id: 'q',
+      }
+      say(running)
+      yield* settle
+      say({ type: 'control_request', request_id: 'r', request })
+      yield* settle
+      const text = 'Claude asked something that Hearthside can’t show. It was told to ask in plain text.'
+      assert.deepStrictEqual(events, [{ _tag: 'TurnStarted' }, { _tag: 'Notice', text }])
+      assert.include(JSON.stringify(sent.at(-1)), '"behavior":"deny"')
+    }),
+  )
+
   it.effect('says in which folder a command would run, as far as Claude told', () =>
     Effect.gen(function* () {
       const { launcher, say, sent } = scripted()

@@ -11,13 +11,14 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PermissionUpdate, SDKMessage } from '@anthropic-ai/claude-agent-sdk/core'
+import { Schema } from 'effect'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { queryOptions, resolveServers } from '../src/backend/claude/config.ts'
 import { findClaudeSkills, linkSkills } from '../src/backend/claude/skills.ts'
 import { makeConversation, translateAction, translateAsk } from '../src/backend/claude/translate.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { signInNotice } from '../src/backend/SharedContext.ts'
-import { ApprovalId, type Permission } from '../src/shared/domain.ts'
+import { ApprovalId, Item, type Permission } from '../src/shared/domain.ts'
 
 const message = (value: object) =>
   ({ parent_tool_use_id: null, session_id: 's', uuid: 'u', ...value }) as unknown as SDKMessage
@@ -208,6 +209,21 @@ describe('Claude items', () => {
       feed(toolUse('t', 'Bash', { command: 'make' }), toolResult('t', 'early\nIt was moved', {}, left('early'))),
     )
     expect(timedOut?.content).toMatchObject({ output: 'early\nStarted in the background.' })
+  })
+  it('takes an end it doesn’t know for a stop, and keeps what Claude says of it', () => {
+    const killed = message({
+      ...{ type: 'system', subtype: 'task_notification', tool_use_id: 't' },
+      ...{ status: 'killed', summary: 'Out of memory' },
+    })
+    expect(feed(killed)).toEqual([{ _tag: 'CommandEnded', itemId: 't', status: 'interrupted', said: 'Out of memory' }])
+    const started = message({
+      ...{ type: 'system', subtype: 'task_started', tool_use_id: 't' },
+      ...{ task_type: 'local_agent', is_backgrounded: true },
+    })
+    const agent = toolUse('t', 'Agent', { description: 'Look', prompt: 'Look' })
+    const item = items(feed(agent, started, killed)).at(-1)
+    expect(item).toMatchObject({ status: 'interrupted', content: { result: 'Out of memory' } })
+    expect(Schema.is(Item)(item)).toBe(true)
   })
   it('says when Claude switches to another model, unless only a subagent does', () => {
     const switched = (scope: string) =>
@@ -402,7 +418,9 @@ describe('Claude requests', () => {
         { question: 'Which fruit?', header: 'Fruit', options, multiSelect: true },
       ],
     }
-    const { answer, approval } = translateAsk('AskUserQuestion', input, { toolUseID: 't' }, '/r')
+    const ask = translateAsk('AskUserQuestion', input, { toolUseID: 't' }, '/r')
+    if (!ask) return expect.fail()
+    const { answer, approval } = ask
     const question = { options, open: true, secret: false }
     expect(approval).toEqual({
       _tag: 'Questions',
@@ -417,6 +435,23 @@ describe('Claude requests', () => {
       updatedInput: { ...input, answers: { 'Which colour?': 'teal', 'Which fruit?': 'Blue, Red' } },
     })
     expect(answer('decline')).toMatchObject({ behavior: 'deny' })
+  })
+  it('shows a question without descriptions', () => {
+    const input = { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B', description: 'b' }] }] }
+    expect(translateAsk('AskUserQuestion', input, { toolUseID: 't' }, '/r')?.approval).toMatchObject({
+      _tag: 'Questions',
+      questions: [
+        {
+          options: [
+            { label: 'A', description: '' },
+            { label: 'B', description: 'b' },
+          ],
+        },
+      ],
+    })
+  })
+  it('has no card for a question it can’t read', () => {
+    expect(translateAsk('AskUserQuestion', { ask: 'Which?' }, { toolUseID: 't' }, '/r')).toBeNull()
   })
   it('tells why the user said no', () => {
     const { answer } = ask('Bash', { command: 'npm i' })
@@ -463,8 +498,8 @@ describe('Claude requests', () => {
   })
   it('says where a command runs when an earlier one left the project', () => {
     const at = (folder?: string) => {
-      const { approval } = translateAsk('Bash', { command: 'rm -rf build' }, { toolUseID: 't' }, '/r', folder)
-      return approval._tag === 'Action' && approval.detail
+      const approval = translateAsk('Bash', { command: 'rm -rf build' }, { toolUseID: 't' }, '/r', folder)?.approval
+      return approval?._tag === 'Action' && approval.detail
     }
     expect(at('/r/docs/trap')).toBe('rm -rf build\n\nin /r/docs/trap')
     expect(at('/r')).toBe('rm -rf build')

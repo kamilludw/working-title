@@ -148,6 +148,9 @@ const modelName = (id: string) => {
     : null
 }
 
+/** How background work ended. A newer Claude can have more words for it. */
+const ENDS: Partial<Record<string, ItemStatus>> = { completed: 'completed', failed: 'failed', stopped: 'interrupted' }
+
 /** What a tool's result holds when a Stop or a "no" ended it. Its text then only tells Claude what to do next. */
 const REJECTED = 'User rejected tool use'
 
@@ -428,11 +431,11 @@ export const makeConversation = (
       case 'task_notification': {
         const id = message.tool_use_id
         if (id === undefined) return []
-        const status = ({ completed: 'completed', failed: 'failed', stopped: 'interrupted' } as const)[message.status]
+        const status = ENDS[message.status] ?? 'interrupted'
         const tool = tools.get(id)
         if (tool && reporting.delete(id)) return [updated(id, status, withResult(tool, message.summary, undefined))]
         // For one that was stopped, the summary is only its description.
-        const said = status === 'interrupted' ? '' : message.summary
+        const said = message.status === 'stopped' ? '' : message.summary
         return [{ _tag: 'CommandEnded', itemId: ItemId.make(id), status, said }]
       }
       case 'compact_boundary':
@@ -563,7 +566,7 @@ const askInput = decode(
       Struct({
         question: Str,
         multiSelect: optionalKey(Schema.Boolean),
-        options: Schema.Array(Struct({ label: Str, description: Str })),
+        options: Schema.Array(Struct({ label: Str, description: optionalKey(Str) })),
       }),
     ),
   }),
@@ -584,6 +587,12 @@ export const PLAN_SHOWN: PermissionResult = {
   behavior: 'deny',
   message:
     'The user is reading the plan and will reply in their next message. End your turn now, without repeating the plan.',
+}
+
+/** For a question in a shape that the app doesn't know: a yes to it would be no answer. */
+export const ASK_PLAINLY: PermissionResult = {
+  behavior: 'deny',
+  message: 'This question can’t be shown here. Ask it in plain text, and end your turn to wait for the answer.',
 }
 
 type Action = Extract<Approval, { _tag: 'Action' }>
@@ -669,22 +678,25 @@ export const translateAction = (
   }
 }
 
+/** Null for a question that can't be read. */
 export const translateAsk = (
   name: string,
   input: Record<string, unknown>,
   options: AskOptions,
   cwd: string,
   shellAt?: string,
-): Ask => {
-  const asked = name === ASK ? askInput(input) : null
-  if (!asked) return translateAction(name, input, options, cwd, shellAt)
+): Ask | null => {
+  if (name !== ASK) return translateAction(name, input, options, cwd, shellAt)
+  const asked = askInput(input)
+  if (!asked) return null
   return {
     approval: {
       _tag: 'Questions',
       id: ApprovalId.make(options.toolUseID),
       questions: asked.questions.map(({ multiSelect: many = false, options, question }) => {
         // Claude finds an answer by the text of its question.
-        return { id: question, text: question, options, many, open: true, secret: false }
+        const choices = options.map(({ description = '', label }) => ({ label, description }))
+        return { id: question, text: question, options: choices, many, open: true, secret: false }
       }),
     },
     answer: (answer) => {
