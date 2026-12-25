@@ -130,8 +130,11 @@ const packageIn = async (root: string, folder: string): Promise<Package | null> 
 
 const configsOf = (tool: string) =>
   ['ts', 'js', 'mts', 'mjs', 'cjs', 'cts', 'json'].map((ending) => `${tool}.config.${ending}`)
-/** Whether a configuration of Vite is one of Vitest too. Most are for the build only. */
-const isForTests = async (path: string) => /\btest\s*:/.test((await textOf(path)) ?? '')
+/**
+ * Whether a configuration of Vite is one of Vitest too. Most are for the build only, where `test` can be what the files
+ * of a chunk have to match: a pattern or a function.
+ */
+const isForTests = async (path: string) => /\btest\s*:\s*(?![\s/'"`(]|\w+\s*=>)/.test((await textOf(path)) ?? '')
 
 const refuse = (message: string) => new Rejected({ message })
 

@@ -263,7 +263,10 @@ describe('what runs a test', () => {
       ])
       // One for the build only says nothing about tests.
       write('apps/shop/package.json', '{}')
-      write('apps/shop/vite.config.ts', 'export default { build: {} }')
+      write(
+        'apps/shop/vite.config.ts',
+        `export default { groups: [{ test: /react/ }, { test: 'x' }, { test: (id) => id }, { test: id => id }] }`,
+      )
       write('apps/shop/a.test.ts', `import { it } from 'vitest'`)
       write('package.json', JSON.stringify({ devDependencies: { jest: '1', vitest: '1' } }))
       const start = Effect.map(line(file('apps/shop/a.test.ts')), ([cwd]) => cwd)
