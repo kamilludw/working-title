@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
@@ -16,6 +25,7 @@ import {
   runBranchAction,
 } from '../src/backend/git/branches.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
+import { markAsFork } from '../src/backend/worktrees/head.ts'
 import type { BranchAction } from '../src/shared/rpc/branches.ts'
 import { Commit, type WayBack } from '../src/shared/rpc/git.ts'
 
@@ -132,6 +142,58 @@ describe('branches', () => {
       assert.strictEqual(text('a.txt'), 'one\nTWO\nthree\n')
       assert.match(yield* refusal(run(to('nope'))), /no branch nope/)
       assert.match(yield* refusal(run(to('--detach'))), /no branch/)
+    }))
+
+  test('of a fork run no hooks here, and don’t come into a worktree of your own', ({
+    commit,
+    folder,
+    git,
+    root,
+    run,
+  }) =>
+    Effect.gen(function* () {
+      const ran = join(folder, 'ran')
+      const hook = (says: string) => {
+        mkdirSync(join(root, '.husky'), { recursive: true })
+        writeFileSync(join(root, '.husky/post-checkout'), `#!/bin/sh\necho ${says} >> ${ran}\n`, { mode: 0o755 })
+      }
+      hook('mine')
+      commit('Mine', {})
+      git('switch', '-qc', 'pr-8-fix')
+      hook('theirs')
+      commit('Theirs', {})
+      git('switch', '-q', 'main')
+      git('config', 'branch.pr-8-fix.remote', 'origin')
+      git('config', 'branch.pr-8-fix.merge', 'refs/pull/8/head')
+      git('config', 'core.hooksPath', '.husky')
+      const own = join(folder, 'shop-own')
+      git('worktree', 'add', '-q', '-b', 'own', own)
+      writeFileSync(ran, '')
+      const start = { _tag: 'Base', name: 'pr-8-fix' } as const
+      const make = (name: string, start: Extract<BranchAction, { _tag: 'NewBranch' }>['start']) =>
+        ({ _tag: 'NewBranch', name, start, stash: false }) as const
+
+      const there = (action: BranchAction) => Stream.runDrain(runBranchAction(own, action))
+      assert.match(yield* refusal(there(to('pr-8-fix'))), /pr-8-fix comes from a fork/)
+      assert.match(yield* refusal(there(make('on-it', start))), /pr-8-fix comes from a fork/)
+      assert.strictEqual(git('-C', own, 'branch', '--show-current'), 'own')
+
+      yield* run(to('pr-8-fix'))
+      yield* run(make('from-here', { _tag: 'Here' }))
+      yield* run(to('main'))
+      yield* run(make('on-it', start))
+      assert.strictEqual(git('branch', '--show-current'), 'on-it')
+      assert.strictEqual(readFileSync(ran, 'utf8'), 'mine\n')
+
+      // One that has a stranger's code already may get more of it.
+      yield* Effect.promise(() => markAsFork(own))
+      yield* there(to('pr-8-fix'))
+      assert.strictEqual(git('-C', own, 'branch', '--show-current'), 'pr-8-fix')
+      // What starts at a branch that is open in such a one has that code too.
+      git('-C', own, 'switch', '-qc', 'copy')
+      writeFileSync(ran, '')
+      yield* run(make('on-copy', { _tag: 'Base', name: 'copy' }))
+      assert.strictEqual(readFileSync(ran, 'utf8'), '')
     }))
 
   test('are not switched when changes are in the way, unless those are stashed', ({

@@ -4,11 +4,12 @@ import { Rejected } from '../../shared/rejected.ts'
 import type { Branch, BranchAction, BranchEvent, Replaced } from '../../shared/rpc/branches.ts'
 import { Commit, type WayBack } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
-import { addsNothing, branchFrom, defaultBranch } from '../worktrees/repo.ts'
+import { gitDirOf, isFromFork, sharedGitDir } from '../worktrees/head.ts'
+import { addsNothing, branchFrom, defaultBranch, hasForksCode } from '../worktrees/repo.ts'
 import { dropStash } from './actions.ts'
 import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
-import { git, loudGit, tryGit } from './git.ts'
+import { git, loudGit, NO_HOOKS, tryGit } from './git.ts'
 import { findBranch, untilConflicts } from './operations.ts'
 import { readStopped } from './stopped.ts'
 
@@ -206,8 +207,27 @@ export const filesInTheWay = (said: string) => [
   ...new Set([...said.matchAll(IN_THE_WAY)].flatMap(([, files = '']) => lines(files).map((file) => file.slice(1)))),
 ]
 
+/**
+ * Without hooks when `source`, the branch whose code comes, is a stranger's. Not at all in a worktree of the user's: what
+ * runs there already, such as an agent with the project's own settings, would get that code.
+ */
+const hooksFor = Effect.fnUntraced(function* (root: string, source: string) {
+  if (!(yield* hasForksCode(root, source))) return []
+  const isOwnWorktree = yield* Effect.promise(
+    async () => (await sharedGitDir(await gitDirOf(root))) !== null && !(await isFromFork(root)),
+  )
+  if (isOwnWorktree) return yield* fail(`${source} comes from a fork. Open it in a worktree of its own.`)
+  return NO_HOOKS
+})
+
 /** Runs `git switch`. When changes are in its way, `stash` puts them away first, and brings them back if that is no help. */
-const switchTo = Effect.fnUntraced(function* (root: string, args: ReadonlyArray<string>, name: string, stash: boolean) {
+const switchTo = Effect.fnUntraced(function* (
+  root: string,
+  args: ReadonlyArray<string>,
+  name: string,
+  stash: boolean,
+  hooks: ReadonlyArray<string> = [],
+) {
   const old = yield* commitAt(root, 'HEAD')
   const branch = yield* readBranch(root)
   const way = Effect.gen(function* () {
@@ -216,7 +236,7 @@ const switchTo = Effect.fnUntraced(function* (root: string, args: ReadonlyArray<
     const isAlone = (yield* count(root, old, '--not', '--branches', '--tags', ...PUSHED)) > 0
     return isAlone ? ({ _tag: 'Loose', commit: old } satisfies WayBack) : null
   })
-  const run = Stream.concat(said(loudGit(['switch', ...args], { cwd: root })), done(way))
+  const run = Stream.concat(said(loudGit([...hooks, 'switch', ...args], { cwd: root })), done(way))
   if (!stash)
     return run.pipe(
       Stream.catch((error) => {
@@ -256,7 +276,7 @@ const switchBranch = Effect.fnUntraced(function* (
   const ref = `refs/${isRemote ? 'remotes' : 'heads'}/${name}`
   if (name.startsWith('-') || (yield* commitAt(root, ref)) === null)
     return yield* fail(`There is no branch ${name} any more.`)
-  if (!isRemote) return yield* switchTo(root, ['--no-guess', name], name, stash)
+  if (!isRemote) return yield* switchTo(root, ['--no-guess', name], name, stash, yield* hooksFor(root, name))
   const remotes = lines(yield* git(['remote'], { cwd: root }))
   const remote = remotes.find((it) => name.startsWith(`${it}/`)) ?? ''
   const own = name.slice(remote.length + 1)
@@ -271,13 +291,18 @@ const newBranch = Effect.fnUntraced(function* (
   if ((yield* commitAt(root, `refs/heads/${branch}`)) !== null)
     return yield* fail(`There is a branch ${branch} already.`)
   const args = ['--no-track', '-c', branch]
-  if (start._tag === 'Here') return yield* switchTo(root, args, branch, stash)
-  if (start._tag === 'At') return yield* switchTo(root, [...args, start.commit], branch, stash)
+  if (start._tag !== 'Base') {
+    const here = yield* readBranch(root)
+    // It is here already, so there is nothing to refuse.
+    const hooks = here !== null && (yield* hasForksCode(root, here)) ? NO_HOOKS : []
+    return yield* switchTo(root, start._tag === 'At' ? [...args, start.commit] : args, branch, stash, hooks)
+  }
   const { fetch, ref } = yield* findBranch(root, start.name)
+  const hooks = ref.startsWith('refs/heads/') ? yield* hooksFor(root, start.name) : []
   // Without a network it starts from what was fetched last.
   const fetched =
     fetch === null ? Stream.empty : said(loudGit(fetch, { cwd: root }).pipe(Stream.catch(() => Stream.empty)))
-  return Stream.concat(fetched, Stream.unwrap(switchTo(root, [...args, ref], branch, stash)))
+  return Stream.concat(fetched, Stream.unwrap(switchTo(root, [...args, ref], branch, stash, hooks)))
 })
 
 const renameBranch = Effect.fnUntraced(function* (root: string, name: string, to: string) {

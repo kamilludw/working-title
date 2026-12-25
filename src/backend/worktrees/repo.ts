@@ -410,6 +410,13 @@ export const baseOf = Effect.fnUntraced(function* (cwd: string, branch: string |
   return toHere.ahead < toServer.ahead ? here : noted
 })
 
+/** Whether a branch has a stranger's code, by itself or by the worktree it is open in. */
+export const hasForksCode = Effect.fnUntraced(function* (cwd: string, branch: string) {
+  if (yield* followsPull(cwd, branch)) return true
+  const folder = yield* openIn(cwd, branch)
+  return folder !== undefined && (yield* Effect.promise(() => isFromFork(folder.path)))
+})
+
 /** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */
 const readStart = Effect.fnUntraced(function* (cwd: string, name: string) {
   const short = onServer(name)
@@ -422,9 +429,7 @@ const readStart = Effect.fnUntraced(function* (cwd: string, name: string) {
   if (!isHere && !(yield* exists(cwd, `${REMOTE}${name}`)))
     return yield* new Rejected({ message: `There is no branch ${name} here.` })
   if (!isHere) return { base: name, isThere, isFork: false }
-  const folder = yield* openIn(cwd, short)
-  const isMarked = folder !== undefined && (yield* Effect.promise(() => isFromFork(folder.path)))
-  return { base: short, isThere, isFork: isMarked || (yield* followsPull(cwd, short)) }
+  return { base: short, isThere, isFork: yield* hasForksCode(cwd, short) }
 })
 
 /**
