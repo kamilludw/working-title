@@ -70,6 +70,21 @@ test('a table with many columns scrolls instead of squeezing them, one with a fe
   expect(await isWide(said.getByRole('table').locator('..'))).toBe(false)
 })
 
+test('a path in a table with many columns stays whole, in its own cell', async ({ hearthside }) => {
+  await resize(hearthside, 1100)
+  const path = 'src/renderer/files/useFollowUpsInThread.tsx'
+  const why = 'It keeps what the user wrote until the message is sent, and then some more of it'
+  await say(
+    hearthside,
+    `| # | File | Line | Severity | Fix | Tests |\n${'| --- '.repeat(6)}|\n| 1 | \`${path}\` | 12 | high | ${why} | ${why} |\n\nThe end.`,
+    'The end.',
+  )
+  const link = reply(hearthside).getByRole('button', { name: path })
+  const [inner, cell] = [await box(link), await box(link.locator('xpath=ancestor::td'))]
+  expect(inner.x + inner.width).toBeLessThanOrEqual(cell.x + cell.width)
+  expect(inner.height).toBeLessThan(30)
+})
+
 test('the items of a list with blank lines stand apart, those of another one do not', async ({ hearthside }) => {
   await say(
     hearthside,
