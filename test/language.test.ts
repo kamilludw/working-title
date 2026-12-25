@@ -802,6 +802,25 @@ describe('language servers', () => {
     )
   })
 
+  it.live('say once what has to change, also when two of them know it', () => {
+    for (const name of ['a', 'b']) {
+      installLanguageServer(join(root, name))
+      write(`${name}/index.ts`, 'from ./price\n')
+    }
+    write('price.ts', '')
+    return live((handlers) =>
+      Effect.gen(function* () {
+        for (const name of ['a', 'b'])
+          yield* (yield* opened(handlers, `${name}/index.ts`, 'from ./price\n')).until(isReady)
+        const { edits } = yield* handlers.EditsForMove({ place, path: 'price.ts', to: 'cost.ts' })
+        assert.sameMembers(
+          edits.files.map(({ edits, path }) => `${path} ${edits.length}`),
+          ['a/index.ts 1', 'b/index.ts 1'],
+        )
+      }),
+    )
+  })
+
   it.live('give the text of a definition outside the folder, but only of code', () => {
     writePackages()
     const top = root

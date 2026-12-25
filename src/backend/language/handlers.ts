@@ -619,8 +619,9 @@ export const languageHandlers = Effect.gen(function* () {
         }),
       )
       const isMoved = (path: string) => path === file || path.startsWith(`${file}/`)
-      const files = answers
-        .flatMap(({ answer }) => protocol.readWorkspaceEdit(root, answer ?? {}) ?? [])
+      const all = answers.flatMap(({ answer }) => protocol.readWorkspaceEdit(root, answer ?? {}) ?? [])
+      // Each package can have a TypeScript of its own, and they say the same about a file.
+      const files = [...new Map(all.map((one) => [one.path, one])).values()]
         .filter(({ path }) => !isAbsolute(path) && !isPackage(path))
         .map(({ edits, path }) => ({ edits, path: isMoved(path) ? target + path.slice(file.length) : path }))
       return { edits: { files, askedAt }, complete: answers.every(({ complete }) => complete) }
