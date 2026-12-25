@@ -482,6 +482,60 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(line, rule), line).toEqual([])
   })
+  it('asks when what npm and the like start is given something grave, be it a program or a script', () => {
+    for (const [rule, args] of [
+      ['pnpm cdk', 'deploy --all'],
+      ['pnpm cdk', 'destroy --force'],
+      ['pnpm cdk', '--app x deploy'],
+      ['pnpm prisma', 'migrate reset'],
+      ['pnpm prisma', 'db push --force-reset'],
+      ['pnpm prisma', 'db seed --reset'],
+      ['yarn prisma', 'migrate reset'],
+      ['bun prisma', 'migrate reset'],
+      ['bun seed.ts', '--reset'],
+      ['pnpm wrangler', 'delete'],
+      ['pnpm drizzle-kit', 'drop'],
+      ['pnpm changeset', 'publish'],
+      ['yarn workspace web cdk', 'deploy'],
+      ['yarn workspaces run cdk', 'deploy'],
+      ['npm run cdk', 'deploy'],
+      ['npm run cdk', '-- deploy'],
+      ['npm run-script db', '-- --drop'],
+      ['npm run info', '-- --wipe'],
+      ['npm start', '-- --reset-db'],
+    ] as const) {
+      expect(missing(rule, rule), rule).toEqual([])
+      expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toBeNull()
+    }
+    for (const [rule, args] of [
+      ['pnpm cdk', 'synth --all'],
+      ['pnpm cdk', 'diff'],
+      ['pnpm prisma', 'generate'],
+      ['pnpm prisma', 'migrate dev --name add_users'],
+      ['pnpm wrangler', 'dev --port 80'],
+      ['pnpm changeset', 'status'],
+      ['pnpm storybook', 'build'],
+      ['pnpm build', 'web'],
+      ['pnpm build', 'api --release'],
+      ['pnpm build', '--filter deploy'],
+      ['pnpm vite', 'build --force'],
+      ['pnpm lint', 'api'],
+      ['pnpm lint', 'deploy --fix'],
+      ['pnpm e2e', 'login'],
+      ['pnpm why', 'release-it'],
+      ['pnpm jest', '--resetMocks deploy'],
+      ['yarn test:unit', 'reset'],
+      ['yarn workspace web test', 'deploy'],
+      ['yarn workspaces run test', 'deploy'],
+      ['bun test', 'reset'],
+      ['npm t', 'login'],
+      ['npm test', '-- --resetMocks deploy'],
+      ['npm run dev', '-- --port 80 --reset-cache'],
+      ['npm run build', '-- --release src/deploy.ts'],
+      ['npm view', 'release'],
+    ] as const)
+      expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
+  })
   it('names the task of a script or program that takes some', () => {
     for (const [line, rule] of [
       ['uv run dbt test --select orders', 'uv run dbt test'],

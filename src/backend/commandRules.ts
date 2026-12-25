@@ -230,6 +230,8 @@ const isForeign = ([command = '', ...args]: ReadonlyArray<string>) => {
   )
 }
 
+/** Scripts that are given names of tests or of parts of the project. */
+const ABOUT_TESTS = /^(t|tst|test|e2e|lint)\b/
 const NPM_SCRIPTS = /^(run|run-script|t|tst|test|start|stop|restart)$/
 /**
  * What follows `npm pack` when it is sure to name no package, whose scripts would run. After any other option nobody can
@@ -327,17 +329,33 @@ const startedBy = ([tool = '', ...args]: ReadonlyArray<string>) => {
 }
 const isSelected = (program: string, args: ReadonlyArray<string>, index: number) =>
   SELECTS.test(`${program} ${args[index - 1]}`)
+/** Whether these start a script of the project, or a program under the same name: nobody can tell which. */
+const isScriptOrProgram = ([tool = '', first = '', second = '']: ReadonlyArray<string>) => {
+  if (!/^(npm|pnpm|yarn|bun)$/.test(tool)) return false
+  const isRun = /^run(-script)?$/.test(first)
+  // Bun runs files too, which are judged by themselves.
+  if (tool === 'bun' && isScript(isRun ? second : first)) return false
+  return isRun || NPM_SCRIPTS.test(first) || !(NPM.has(first) || WRAPPERS.has(first) || first === 'workspaces')
+}
+/** Whether an argument of such a one is a grave task or option. */
+const hasGrave = (program: string, args: ReadonlyArray<string>) =>
+  args.some(
+    (arg, index) =>
+      isGraveOption(arg) ||
+      (isTask(arg) &&
+        !isSelected(program, args, index) &&
+        (isGraveTask(arg) || (GRAVE.test(arg) && !NAMES_PART.test(`${program} ${arg}`)))),
+  )
 /** Whether what a runner starts would be asked if it stood there by itself. Of a program nobody knows, names tell. */
 const startsGrave = (words: ReadonlyArray<string>) => {
   const [started = '', ...args] = startedBy(words)
   const program = programOf(started)
   if (TASKS.has(program)) return isRisky(started, args)
   if (TWO_WORDS.has(program)) return args.length > 0 && ruleOf([program, ...args]) === null
-  return (
-    RUNS_PROGRAM.test(words.join(' ')) &&
-    !ONE_WORD.has(program) &&
-    args.some((arg, index) => !arg.startsWith('-') && !isSelected(program, args, index) && isGrave(arg))
-  )
+  if (ONE_WORD.has(program)) return false
+  if (RUNS_PROGRAM.test(words.join(' ')))
+    return args.some((arg, index) => !arg.startsWith('-') && !isSelected(program, args, index) && isGrave(arg))
+  return isScriptOrProgram(words) && !ABOUT_TESTS.test(started) && hasGrave(started, args)
 }
 
 const ruleFrom = (words: ReadonlyArray<string>) =>
