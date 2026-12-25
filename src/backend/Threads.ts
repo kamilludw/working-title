@@ -2019,7 +2019,8 @@ export class Threads extends Context.Service<
           // Waiting for it would look as if nothing happened.
           if (preparing.has(id)) return yield* beingMade
           yield* claimTurn(thread)
-          yield* orGiveUp(thread, beginTurn(thread, unsent, unsent.by, true))
+          // The app's own “Go on” is the user's now, unlike what an agent has set.
+          yield* orGiveUp(thread, beginTurn(thread, unsent, unsent.by === 'limit' ? undefined : unsent.by, true))
           return unsent
         }),
 

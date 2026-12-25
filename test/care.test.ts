@@ -1940,6 +1940,14 @@ describe('a chat that looks after its pull request', () => {
         assert.isBelow((yield* Clock.currentTimeMillis) - archivedAt, 3_600_000)
         yield* threads.archive(id, false)
         yield* inTime(isUnderway)
+        // Nor while its queue waits for the user.
+        yield* threads.sendTurn(id, 'wait')
+        yield* until(threads.findThread(id), ({ state }) => state._tag === 'Running')
+        yield* threads.queueMessage(id, { text: 'later', images: [] }, 'afterTurn')
+        yield* threads.interrupt(id)
+        const stoppedAt = yield* Clock.currentTimeMillis
+        yield* inTime(Effect.map(isUnderway, (is) => !is))
+        assert.isBelow((yield* Clock.currentTimeMillis) - stoppedAt, 3_600_000)
         yield* quit
       }),
     120_000,
