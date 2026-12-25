@@ -86,10 +86,10 @@ export const takeSide = Effect.fnUntraced(function* (root: string, path: string,
   if (!isOpen) return yield* new Rejected({ message: `${path} has no conflict any more.` })
   if (yield* isEdited(root, path, [current?.id, incoming?.id])) yield* (yield* Desktop).trash(yield* fileIn(root, path))
   const taken = side === 'current' ? current : incoming
-  if (taken === undefined) return yield* onPaths(root, ['rm', '-q', '--ignore-unmatch'], [path])
+  if (taken === undefined) return yield* onPaths(root, ['rm', '-q', '--ignore-unmatch', '--sparse'], [path])
   yield* git(['checkout-index', '--force', `--stage=${STAGES[side]}`, '-z', '--stdin'], {
     cwd: root,
     input: `${path}\0`,
   })
-  yield* onPaths(root, ['add', '-A'], [path])
+  yield* onPaths(root, ['add', '-A', '--sparse'], [path])
 })

@@ -308,6 +308,18 @@ describe('updating a branch', () => {
       assert.strictEqual(text('.env'), 'example\n')
     }))
 
+  test('is solved with one side outside of a sparse checkout too', (repo) =>
+    Effect.gen(function* () {
+      const { commit, git, read, run, text, theirs } = repo
+      commit('Mine', { 'a.txt': 'one\nmine\nthree\n', 'gone.txt': null })
+      theirs({ 'a.txt': 'one\ntheirs\nthree\n', 'gone.txt': 'y\n' })
+      git('sparse-checkout', 'set', '--no-cone', '/*', '!/a.txt', '!/gone.txt')
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'merge' })
+      yield* run({ _tag: 'TakeSide', path: 'a.txt', side: 'current' })
+      yield* run({ _tag: 'TakeSide', path: 'gone.txt', side: 'current' })
+      assert.deepStrictEqual([(yield* read).conflicts, text('a.txt')], [[], 'one\nmine\nthree\n'])
+    }))
+
   test('offers the way back to a commit that aborting a later pick drops', (repo) =>
     Effect.gen(function* () {
       const { commit, git, goBack, moved, tryTo, write } = repo
