@@ -12,10 +12,10 @@ import { Icon, IconButton } from '../Icon.tsx'
 import { Palette } from '../Palette.tsx'
 import { documentStateAtom } from './documents.ts'
 import { problemsIn } from './extension.ts'
-import { fixesAtom, noteAtom } from './state.ts'
+import { FROM_FORK, fixesAtom, noteAtom } from './state.ts'
 import type { Actions } from './useActions.ts'
 
-const Server = ({ name, state }: DocumentState['servers'][number]) => {
+const Server = ({ name, state }: NonNullable<DocumentState['servers']>[number]) => {
   if (state._tag === 'Ready') return <span className="shrink-0 text-muted">{name}</span>
   if (state._tag === 'Starting') return <span className="shrink-0 text-muted">{name} is starting…</span>
   return (
@@ -81,12 +81,13 @@ export const LanguageBar = (props: { readonly place: Place; readonly path: strin
   ])
 
   const servers = state?.servers ?? []
+  const isOff = state?.servers === null
   const readOnly = isPackage(file)
-  if (servers.length === 0 && !readOnly && note === null) return null
+  if (servers.length === 0 && !isOff && !readOnly && note === null) return null
   const problems = buffer && servers.length > 0 ? problemsIn(buffer) : []
   const errors = problems.filter(({ severity }) => severity === 'error').length
   const cursor = buffer?.selection.main.head ?? 0
-  const message = note ?? problems.find(({ from, to }) => from <= cursor && cursor <= to)?.message
+  const message = note ?? (isOff ? FROM_FORK : problems.find(({ from, to }) => from <= cursor && cursor <= to)?.message)
   // A message needs the room more than the names of servers that are fine.
   const named = servers.filter(({ state }) => message === undefined || state._tag !== 'Ready')
   return (

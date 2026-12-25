@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { Effect } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { Exec } from '../Exec.ts'
-import { isFromFork } from '../worktrees/head.ts'
+import { seemsStrange } from '../worktrees/repo.ts'
 import { isExecutable, toolFolders } from './known.ts'
 
 /** The nearest one that a project itself asks for. npm also puts those there that only a package of it needs. */
@@ -27,7 +27,7 @@ export const prettied = Effect.fn('language.prettied')(function* (
   text: string,
   timeout: number,
 ) {
-  if (yield* Effect.promise(() => isFromFork(root))) return null
+  if (yield* seemsStrange(root)) return null
   const found = yield* Effect.promise(() => findPrettier(root, file))
   if (!found) return null
   // From its project's folder: only there it looks for `.prettierignore`.

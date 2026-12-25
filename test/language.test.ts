@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -461,7 +462,7 @@ describe('language servers', () => {
     yield* handlers.SyncDocument({ place, path, text })
     return {
       close: Fiber.interrupt(fiber),
-      state: () => seen.now?.servers.map(({ state }) => state._tag).join(),
+      state: () => seen.now?.servers?.map(({ state }) => state._tag).join() ?? 'none may run',
       problems: () =>
         seen.now?.problems.flatMap(({ items, version }) => items.map((item) => `${version} ${item.message}`)),
       until: (look: (state: DocumentState) => boolean) =>
@@ -474,7 +475,8 @@ describe('language servers', () => {
     }
   })
   const isReady = ({ servers }: DocumentState) =>
-    servers.length > 0 && servers.every(({ state }) => state._tag === 'Ready')
+    servers !== null && servers.length > 0 && servers.every(({ state }) => state._tag === 'Ready')
+  const isOff = ({ servers }: DocumentState) => servers === null
   const live = (test: (handlers: Handlers) => Effect.Effect<void, unknown, import('effect').Scope.Scope>) =>
     Effect.flatMap(languageHandlers, test).pipe(Effect.scoped, Effect.provide(services()), Effect.orDie)
   const isAlive = (pid: number) => {
@@ -539,10 +541,59 @@ describe('language servers', () => {
         write('a.ts', '')
         const own = yield* opened(handlers, 'a.ts', 'BAD\n')
         yield* own.until(isReady)
-        assert.deepStrictEqual([fork.state(), toldFork()], ['', []])
+        assert.deepStrictEqual([fork.state(), toldFork()], ['none may run', []])
       }),
     ),
   )
+
+  it.live('stop, as Prettier does, while a stranger’s branch is checked out in the project’s folder', () => {
+    const told = installLanguageServer(root, { formats: false })
+    script(join(root, 'node_modules/.bin/prettier'), 'touch ran; echo pretty')
+    write('package.json', '{ "devDependencies": { "prettier": "3" } }')
+    write('.gitignore', 'node_modules\nran\n')
+    write('a.ts', 'ours\n')
+    const git = (...args: ReadonlyArray<string>) =>
+      execFileSync('git', ['-c', 'user.name=Kim', '-c', 'user.email=kim@example.com', ...args], { cwd: root })
+    git('init', '-qb', 'main')
+    git('add', '.')
+    git('commit', '-qm', 'Ours')
+    git('switch', '-qc', 'theirs')
+    write('a.ts', 'theirs\n')
+    git('commit', '-qam', 'Theirs')
+    git('switch', '-q', 'main')
+    return live((handlers) =>
+      Effect.gen(function* () {
+        const format = handlers.FormatDocument({ place, path: 'a.ts', tabSize: 2, insertSpaces: true, onSave: true })
+        const formatted = Effect.map(format, (edits) => [edits.length, existsSync(join(root, 'ran'))])
+        const a = yield* opened(handlers, 'a.ts', 'BAD\n')
+        yield* a.until(({ problems }) => problems.length > 0)
+        assert.deepStrictEqual(yield* formatted, [1, true])
+        rmSync(join(root, 'ran'))
+        const [first] = told()
+        assert.ok(first)
+
+        git('switch', '-q', 'theirs')
+        // As `gh pr checkout` does, only after that.
+        git('config', 'branch.theirs.merge', 'refs/pull/7/head')
+        const b = yield* opened(handlers, 'b.ts', 'BAD\n')
+        yield* b.until(isOff)
+        yield* a.until(isOff)
+        assert.deepStrictEqual(a.problems(), [])
+        yield* Effect.promise(() => until(() => !isAlive(first.pid)))
+        const heard = told().length
+        assert.deepStrictEqual(yield* formatted, [0, false])
+        yield* a.close
+        const again = yield* opened(handlers, 'a.ts', 'BAD\n')
+        yield* again.until(isOff)
+        assert.strictEqual(told().length, heard)
+
+        git('switch', '-q', 'main')
+        yield* again.until(({ problems }) => problems.length > 0)
+        assert.strictEqual(again.state(), 'Ready')
+        assert.deepStrictEqual(yield* formatted, [1, true])
+      }),
+    )
+  })
 
   it.live('format on save only as the project wants it', () => {
     installLanguageServer(root)
@@ -594,7 +645,7 @@ describe('language servers', () => {
       Effect.gen(function* () {
         write('a.ts', '')
         const a = yield* opened(handlers, 'a.ts', 'one  \n')
-        yield* a.until(({ servers }) => servers[1]?.state._tag === 'Ready')
+        yield* a.until(({ servers }) => servers?.[1]?.state._tag === 'Ready')
         const format = handlers.FormatDocument({ place, path: 'a.ts', tabSize: 2, insertSpaces: true, onSave: true })
         assert.deepStrictEqual(yield* format, [])
         write('package.json', '{ "devDependencies": { "prettier": "3" } }')
@@ -618,7 +669,7 @@ describe('language servers', () => {
     return live((handlers) =>
       Effect.gen(function* () {
         const a = yield* opened(handlers, 'a.ts', 'one  \n')
-        yield* a.until(({ servers }) => servers.length > 0)
+        yield* a.until(({ servers }) => servers !== null && servers.length > 0)
         const edits = yield* handlers
           .FormatDocument({ place, path: 'a.ts', tabSize: 2, insertSpaces: true, onSave: true })
           .pipe(Effect.timeout('10 seconds'))
@@ -695,7 +746,7 @@ describe('language servers', () => {
         const a = yield* opened(handlers, 'a.ts', 'BAD')
         yield* a.until(({ problems }) => problems.length > 0)
         yield* handlers.SyncDocument({ place, path: 'a.ts', text: 'BAD CRASH' })
-        const { problems, servers } = yield* a.until(({ servers }) => servers[0]?.state._tag === 'Failed')
+        const { problems, servers } = yield* a.until(({ servers }) => servers?.[0]?.state._tag === 'Failed')
         assert.deepStrictEqual(servers, [{ name: 'TypeScript', state: { _tag: 'Failed', why: 'out of ideas' } }])
         // Nobody would ever take them back.
         assert.deepStrictEqual(problems, [])
@@ -768,8 +819,8 @@ describe('language servers', () => {
     return live((handlers) =>
       Effect.gen(function* () {
         const a = yield* opened(handlers, 'a.ts', 'x')
-        const { servers } = yield* a.until(({ servers }) => servers[0]?.state._tag === 'Failed')
-        assert.deepStrictEqual(servers[0]?.state, {
+        const { servers } = yield* a.until(({ servers }) => servers?.[0]?.state._tag === 'Failed')
+        assert.deepStrictEqual(servers?.[0]?.state, {
           _tag: 'Failed',
           why: `This Mac can’t run ${file}. Install it again?`,
         })
@@ -784,8 +835,8 @@ describe('language servers', () => {
     return live((handlers) =>
       Effect.gen(function* () {
         const a = yield* opened(handlers, 'a.ts', 'x')
-        const { servers } = yield* a.until(({ servers }) => servers[0]?.state._tag === 'Failed')
-        assert.deepStrictEqual(servers[0]?.state, { _tag: 'Failed', why: 'no luck' })
+        const { servers } = yield* a.until(({ servers }) => servers?.[0]?.state._tag === 'Failed')
+        assert.deepStrictEqual(servers?.[0]?.state, { _tag: 'Failed', why: 'no luck' })
         const left = Number(readFileSync(join(home, 'pid'), 'utf8'))
         yield* Effect.promise(() => until(() => !isAlive(left)))
       }),

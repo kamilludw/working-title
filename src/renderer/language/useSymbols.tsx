@@ -10,6 +10,7 @@ import { Icon } from '../Icon.tsx'
 import { openFile } from '../openFile.ts'
 import type { Choice } from '../Palette.tsx'
 import { openDocuments } from './documents.ts'
+import { FROM_FORK } from './state.ts'
 
 /** By the level of a heading. */
 const INDENTS = ['', '', 'ml-4', 'ml-8', 'ml-12', 'ml-16', 'ml-20']
@@ -48,7 +49,8 @@ export const useSymbols = (place: Place, query: string) => {
       }
     }
     const known = openDocuments.get(`${folder}/${shown}`)
-    if (!known?.state()?.servers.length)
+    if (known?.state()?.servers === null) return setFound({ scope, symbols: [], note: FROM_FORK })
+    if (!known?.state()?.servers?.length)
       return setFound({ scope, symbols: [], note: 'Open a file with a language server first.' })
     if (scope === 'project' && asked === '') return setFound({ scope, symbols: [], note: 'Type a name.' })
     let wanted = true

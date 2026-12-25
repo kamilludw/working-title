@@ -19,6 +19,7 @@ import { listFiles } from '../files/list.ts'
 import { type Env, type EnvChange, FolderEnv, isLeftover, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
 import { Ports } from '../worktrees/Ports.ts'
+import { seemsStrange } from '../worktrees/repo.ts'
 import { makeOutputLog, type Reader } from './outputLog.ts'
 import { endTerminal, folderOfProcess, isInForeground, listJobs } from './processes.ts'
 import { commandLine, hasCommand, isInstalled, packageCommands, rootCommands } from './projectCommands.ts'
@@ -321,7 +322,9 @@ export const terminalHandlers = Effect.gen(function* () {
       if (command.kind !== 'test' && !(yield* hasCommand(root, command)))
         return yield* new Rejected({ message: `${command.name} is no longer in this project.` })
       const line = yield* command.kind === 'test' ? testLine(root, command) : commandLine(root, command)
-      const env = terminalEnv(yield* ownLogin, yield* folderEnv(line.cwd))
+      const isStrange = yield* Effect.provideService(seemsStrange(line.cwd), Exec, exec)
+      // A stranger's code chooses no versions or variables.
+      const env = terminalEnv(yield* ownLogin, isStrange ? {} : yield* folderEnv(line.cwd))
       if (!(yield* isInstalled(line.file, env.PATH ?? '')))
         return yield* new Rejected({ message: `${basename(line.file)} is not installed.` })
       // Tests are asked for again because the code is new. Two runs at once could want the same port or files.

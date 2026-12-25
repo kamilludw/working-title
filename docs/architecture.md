@@ -84,6 +84,7 @@ flowchart LR
 ## Language servers
 - A small client in the backend, JSON-RPC over stdio. One server per real folder and program, shared by the chats in it. `known.ts` has the table of languages and programs: looked for in `node_modules/.bin` from the file's folder up to the chat's, then on the login PATH.
 - The editor sends the whole text, in order, and gets a number for it. Problems say which text they are about, and the editor moves them along with what was typed since, so none is ever drawn at a wrong place.
+- None runs while a fork's branch is checked out, also in the project's folder. `HEAD` is looked at every 2 s, and before a server is told of changed files (ADR 192).
 - What the watcher sees is passed on to servers that asked for it: agents write files that no editor has open.
 - TypeScript only knows the packages of open files. For references and renames the backend opens those that have the name, and closes them again (`uses.ts`, ADR 136).
 - A definition outside the folder is answered with its text, as the window can't ask for a file there (ADR 137).

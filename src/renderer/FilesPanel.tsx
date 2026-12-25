@@ -149,7 +149,7 @@ const HistoryButtons = ({ path, place }: { readonly place: Place; readonly path:
 const OutlineButton = ({ file, path }: { readonly file: string; readonly path: string }) => {
   const setQuickOpen = useAtomSet(quickOpenAtom)
   const state = useAtomValue(documentStateAtom(file))
-  if (!isMarkdown(path) && !state?.servers.length) return null
+  if (!isMarkdown(path) && !state?.servers?.length) return null
   return <IconButton icon="outline" label="Outline" title="Outline" onClick={() => setQuickOpen('@')} />
 }
 

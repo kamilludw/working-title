@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { access, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { Effect, Fiber, FiberSet, Queue, Stream } from 'effect'
+import { Effect, Fiber, FiberSet, Queue, Schedule, Stream } from 'effect'
 import type { Place } from '../../shared/domain.ts'
 import { applyChanges, changedLines, linesWith, partsAt, toChanges } from '../../shared/edits.ts'
 import { isPackage } from '../../shared/paths.ts'
@@ -22,7 +22,8 @@ import { toChange, toWrite } from '../files/paths.ts'
 import { Watcher } from '../files/Watcher.ts'
 import { type Env, LoginEnv } from '../LoginEnv.ts'
 import { Threads } from '../Threads.ts'
-import { isFromFork } from '../worktrees/head.ts'
+import { headStamp } from '../worktrees/head.ts'
+import { isStrange } from '../worktrees/repo.ts'
 import { bestOf } from './completions.ts'
 import { type FoundServer, findServers, languageOf } from './known.ts'
 import { prettied } from './prettier.ts'
@@ -52,6 +53,8 @@ const MOVE_TIMEOUT = '20 seconds'
 const ON_SAVE = 1_500
 /** How long a server may take to hear of a change on disk, in milliseconds. */
 const NEWS_DELAY = 300
+/** How often to look whether another branch is checked out. */
+const LOOK = '2 seconds'
 
 interface Running {
   readonly key: string
@@ -166,6 +169,8 @@ export const languageHandlers = Effect.gen(function* () {
   const running = new Map<string, Running>()
   const documents = new Map<string, Document & { users: number }>()
   const stopping = new Set<Promise<void>>()
+  /** Whose code each folder had, and its `headStamp` then. No stamp when git couldn't say, so that it is asked again. */
+  const whose = new Map<string, { readonly stamp: string | null; readonly isStrange: boolean }>()
   let nextList = 1
 
   const stop = (one: Running) => {
@@ -212,11 +217,16 @@ export const languageHandlers = Effect.gen(function* () {
         Effect.flatMap(
           watcher.changes(root),
           Stream.runForEach((paths) =>
-            Effect.promise(async () => {
-              const files = [...new Set(paths)].filter((path) => path !== '' && !path.split(sep).includes('.git'))
-              const events = await Promise.all(files.map((file) => eventFor(root, file)))
-              if (files.length > 0) server.filesChanged(events.flat())
-            }),
+            Effect.andThen(
+              look(root),
+              Effect.promise(async () => {
+                // A stranger's code has come.
+                if (running.get(key) !== one) return
+                const files = [...new Set(paths)].filter((path) => path !== '' && !path.split(sep).includes('.git'))
+                const events = await Promise.all(files.map((file) => eventFor(root, file)))
+                if (files.length > 0) server.filesChanged(events.flat())
+              }),
+            ),
           ),
         ),
       ),
@@ -248,25 +258,54 @@ export const languageHandlers = Effect.gen(function* () {
 
   const textOf = ({ file, language, text, version }: Document) =>
     text === null ? null : { file, language, version, text }
-  const attach = (document: Document) =>
-    Effect.promise(() => isFromFork(document.root)).pipe(
-      Effect.flatMap((isFork) =>
-        // Also the user's own ones can run a project's code: its build scripts, or its copy of TypeScript.
-        isFork
-          ? Effect.succeed([])
-          : findServers(document.root, document.file, (program) => running.has(keyOf(document.root, program))),
-      ),
-      Effect.zip(login),
-      Effect.map(([found, env]) => {
-        // Nobody may be left who wants them.
-        if (documents.get(join(document.root, document.file)) !== document) return
-        document.servers = found.map((server) => obtain(server, document.root, env))
-        const text = textOf(document)
-        if (text) for (const { server } of document.servers) server.sync(text)
-        for (const listener of document.listeners) listener()
-      }),
-      Effect.provideContext(context),
+  /** Finds out whose code a folder has. Its servers end once that is a stranger's, and start when it is gone. */
+  const judge = Effect.fnUntraced(function* (root: string) {
+    const stamp = yield* Effect.promise(() => headStamp(root))
+    const now = yield* isStrange(root).pipe(
+      Effect.map((isStrange) => ({ stamp, isStrange })),
+      Effect.orElseSucceed(() => ({ stamp: null, isStrange: whose.get(root)?.isStrange ?? true })),
     )
+    const before = whose.get(root)?.isStrange
+    whose.set(root, now)
+    if (now.isStrange === before) return
+    const open = [...documents.values()].filter((document) => document.root === root)
+    if (!now.isStrange) {
+      // Before the first answer, each does that itself.
+      if (before) for (const document of open) run(attach(document))
+      return
+    }
+    for (const document of open) {
+      document.servers = []
+      for (const listener of document.listeners) listener()
+    }
+    for (const one of [...running.values()]) if (one.root === root) stop(one)
+  }, Effect.provideContext(context))
+  const look = (root: string) =>
+    Effect.flatMap(
+      Effect.promise(() => headStamp(root)),
+      (stamp) => (whose.get(root)?.stamp === stamp ? Effect.void : judge(root)),
+    )
+  const attach: (document: Document) => Effect.Effect<void> = Effect.fnUntraced(function* (document) {
+    const { file, root } = document
+    yield* judge(root)
+    const mayRun = () => whose.get(root)?.isStrange === false
+    // Also the user's own ones can run a project's code: its build scripts, or its copy of TypeScript.
+    const found = mayRun() ? yield* findServers(root, file, (program) => running.has(keyOf(root, program))) : []
+    const env = yield* login
+    // Nobody may be left who wants them.
+    if (documents.get(join(root, file)) !== document) return
+    // The branch can have changed meanwhile, also there and back.
+    if (mayRun() && document.servers.length === 0) document.servers = found.map((server) => obtain(server, root, env))
+    const text = textOf(document)
+    if (text) for (const { server } of document.servers) server.sync(text)
+    for (const listener of document.listeners) listener()
+  }, Effect.provideContext(context))
+  run(
+    Effect.suspend(() => {
+      const roots = new Set([...documents.values(), ...running.values()].map(({ root }) => root))
+      return Effect.forEach(roots, look, { concurrency: 'unbounded', discard: true })
+    }).pipe(Effect.repeat(Schedule.spaced(LOOK)), Effect.asVoid),
+  )
   const open = (root: string, file: string, language: string) => {
     const key = join(root, file)
     const known = documents.get(key)
@@ -293,14 +332,16 @@ export const languageHandlers = Effect.gen(function* () {
     }
   }
 
-  const stateOf = ({ file, servers }: Document): DocumentState => {
+  const stateOf = ({ file, root, servers }: Document): DocumentState => {
     const triggersOf = (method: string) =>
       servers
         .flatMap(({ server }) => server.optionsOf(method).triggerCharacters)
         .flat()
         .join('')
     return {
-      servers: servers.map(({ server }) => ({ name: server.name, state: server.state() })),
+      servers: whose.get(root)?.isStrange
+        ? null
+        : servers.map(({ server }) => ({ name: server.name, state: server.state() })),
       triggers: {
         completion: triggersOf('textDocument/completion'),
         signature: triggersOf('textDocument/signatureHelp'),
@@ -688,6 +729,7 @@ export const languageHandlers = Effect.gen(function* () {
     }: At & { readonly tabSize: number; readonly insertSpaces: boolean; readonly onSave: boolean }) {
       const document = yield* documentAt(at)
       const { file, root } = document
+      yield* look(root)
       const text = document.text ?? ''
       const askThose = (withOwnStyle: boolean) =>
         ask(

@@ -31,7 +31,7 @@ const hover = (file: string, show: ShowProse) =>
   hoverTooltip(async (view, at) => {
     const word = view.state.wordAt(at)
     const known = openDocuments.get(file)
-    if (!word || !known?.state()?.servers.length) return null
+    if (!word || !known?.state()?.servers?.length) return null
     const answer = await known.ask((client, open) =>
       client('Hover', { ...open, position: positionIn(view.state.doc, at) }),
     )
@@ -74,7 +74,7 @@ const complete =
   async (context: CompletionContext): Promise<CompletionResult | null> => {
     const known = openDocuments.get(file)
     const state = known?.state()
-    if (!known || !state?.servers.length) return null
+    if (!known || !state?.servers?.length) return null
     const word = context.matchBefore(WORD)
     const before = context.state.sliceDoc(context.pos - 1, context.pos)
     const typed = !word && before !== '' && state.triggers.completion.includes(before) ? before : null
@@ -259,11 +259,11 @@ export const languageHelp = (
   Prec.highest(keymap.of([{ key: 'Tab', run: acceptCompletion }])),
   // Another cursor is added with ⌥ then.
   EditorView.clickAddsSelectionRange.of((event) =>
-    openDocuments.get(file)?.state()?.servers.length ? event.altKey : event.metaKey,
+    openDocuments.get(file)?.state()?.servers?.length ? event.altKey : event.metaKey,
   ),
   EditorView.domEventHandlers({
     mousedown: (event, view) => {
-      if (!event.metaKey || event.button !== 0 || !openDocuments.get(file)?.state()?.servers.length) return false
+      if (!event.metaKey || event.button !== 0 || !openDocuments.get(file)?.state()?.servers?.length) return false
       const at = view.posAtCoords({ x: event.clientX, y: event.clientY })
       if (at === null) return false
       event.preventDefault()

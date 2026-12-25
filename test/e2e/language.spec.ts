@@ -87,6 +87,21 @@ test('problems follow the text, and go to the chat', async ({ hearthside }) => {
   await expect(message).toBeFocused()
 })
 
+test('says why there is nothing while a fork’s branch is checked out', async ({ hearthside }) => {
+  const { bar, editor, open, page } = await setUp(hearthside)
+  await open('total.ts')
+  await expect(bar).toContainText('2 problems')
+  hearthside.git('switch', '-qc', 'patch')
+  hearthside.git('config', 'branch.patch.merge', 'refs/pull/7/head')
+  await expect(bar).toHaveText('From a fork: language servers and formatting are off.')
+  await expect(editor.locator('.cm-lintRange-error')).toHaveCount(0)
+  await editor.locator('.cm-line').first().click()
+  await page.keyboard.press('Shift+Alt+f')
+  await expect(bar).toHaveText('From a fork: language servers and formatting are off.')
+  hearthside.git('switch', '-q', 'main')
+  await expect(bar).toContainText('2 problems')
+})
+
 test('what a name is, where it is from and where it is used', async ({ hearthside }) => {
   const { bar, editor, goTo, open, page, panel } = await setUp(hearthside)
   await open('total.ts')

@@ -16,7 +16,7 @@ import { draftAtom, revealAtom } from '../ui.ts'
 import { type Answer, openDocuments, positionIn, rangeIn } from './documents.ts'
 import { problemsIn } from './extension.ts'
 import type { OutsideFile } from './Outside.tsx'
-import { fixesAtom, startsAtom } from './state.ts'
+import { FROM_FORK, fixesAtom, startsAtom } from './state.ts'
 import { useApply } from './useApply.ts'
 
 /** The agent reads longer ones itself. */
@@ -101,6 +101,7 @@ export const useActions = (
         const known = openDocuments.get(file)
         if (!view) return
         const servers = known?.state()?.servers
+        if (servers === null) return say(FROM_FORK)
         if (!known || !servers || (needsServer && servers.length === 0)) return say('No language server for this file.')
         say(null)
         void work(view, known)

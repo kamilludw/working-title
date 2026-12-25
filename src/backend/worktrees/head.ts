@@ -36,6 +36,24 @@ export const isFromFork = (folder: string) =>
     )
 
 /**
+ * Another text once `folder` may have another branch, or git's configuration may say something else of it. Reads files,
+ * as it is asked for all the time.
+ */
+export const headStamp = async (folder: string): Promise<string> => {
+  const dir = await gitDirOf(folder).catch(() => null)
+  if (dir === null) return folder === dirname(folder) ? '' : headStamp(dirname(folder))
+  const shared = (await sharedGitDir(dir).catch(() => null)) ?? dir
+  const [head, changedAt] = await Promise.all([
+    readFile(join(dir, 'HEAD'), 'utf8').catch(() => ''),
+    stat(join(shared, 'config')).then(
+      ({ mtimeMs }) => mtimeMs,
+      () => 0,
+    ),
+  ])
+  return `${changedAt} ${head}`
+}
+
+/**
  * Whether git in a folder below `top` could take that, or one between, for a repository without files of its own, whose
  * config and hooks came with a commit. Also when a link leads out of `top`.
  */

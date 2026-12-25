@@ -762,6 +762,18 @@ describe('the environment of a folder', () => {
       yield* until(() => seen.text.includes('[20 41230 test gone]'))
     }),
   )
+
+  live('is left out while a stranger’s branch is checked out', () =>
+    Effect.gen(function* () {
+      const files = { 'package.json': '{"scripts":{"dev":"x"}}', 'bin/npm': '#!/bin/sh\necho "[$NODE]"\n' }
+      const { open, root, watch } = yield* setup(files, { folderEnv: () => ({ NODE: 'theirs' }) })
+      execFileSync('git', ['init', '-qb', 'patch'], { cwd: root })
+      execFileSync('git', ['config', 'branch.patch.merge', 'refs/pull/7/head'], { cwd: root })
+      const { seen } = yield* watch(yield* open({ kind: 'script', name: 'dev', folder: '' }))
+      yield* until(() => /\[.*\]/.test(seen.text))
+      assert.include(seen.text, '[]')
+    }),
+  )
 })
 
 describe('ports of a worktree', () => {

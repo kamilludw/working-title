@@ -23,6 +23,8 @@ export const movingAtom = Atom.family((_folder: string) =>
 
 const shownNoteAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 let fading: ReturnType<typeof setTimeout> | undefined
+/** Why a file has no servers, where a stranger's code is checked out. */
+export const FROM_FORK = 'From a fork: language servers and formatting are off.'
 /** A word about the last action, for a moment. */
 export const noteAtom = Atom.writable(
   (get) => get(shownNoteAtom),
