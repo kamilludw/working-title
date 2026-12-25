@@ -786,7 +786,12 @@ test('see when the chosen model or effort is no longer offered, until another on
   await effort.selectOption('max')
   await expect(effort).not.toContainText('not offered')
   await hearthside.app.close()
-  choose({ model: 'retired', effort: 'max' })
+  const model = 'hf.co/bartowski/Qwen2.5-Coder-14B-Instruct-GGUF:Q4_K_M'
+  choose({ model, effort: 'max' })
   await hearthside.launch()
-  await expect(hearthside.page.getByRole('button', { name: 'Model: retired (not offered)' })).toBeVisible()
+  const picker = hearthside.page.getByRole('button', { name: `Model: ${model} (not offered)` })
+  // The name is cut off, these words must not be.
+  const isCut = (element: Element) => element.scrollWidth > element.clientWidth
+  expect(await picker.getByText(model).evaluate(isCut)).toBe(true)
+  expect(await picker.getByText('not offered').evaluate(isCut)).toBe(false)
 })

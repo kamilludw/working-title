@@ -93,6 +93,8 @@ export const ModelMenu = (props: {
   readonly account: AccountId
   readonly current: string | null
   readonly label: string
+  /** Stays readable when the label is cut off. */
+  readonly mark?: string
   readonly disabled: boolean
   /** `note` says why there are no models. */
   readonly lists: ReadonlyArray<{
@@ -119,7 +121,7 @@ export const ModelMenu = (props: {
         type="button"
         popoverTarget={id}
         aria-haspopup="menu"
-        aria-label={`Model: ${props.label}`}
+        aria-label={`Model: ${props.label}${props.mark ? ` ${props.mark}` : ''}`}
         title="Which agent and model answer the next message"
         disabled={props.disabled}
         className="flex items-center gap-2 rounded py-1 enabled:hover:text-text"
@@ -127,6 +129,7 @@ export const ModelMenu = (props: {
       >
         <ProviderIcon provider={props.provider} />
         <span className="max-w-60 truncate">{props.label}</span>
+        {props.mark && <span className="shrink-0 whitespace-nowrap">{props.mark}</span>}
         <Icon name="chevron" className="rotate-90" />
       </button>
       <div

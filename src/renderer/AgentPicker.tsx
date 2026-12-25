@@ -55,7 +55,7 @@ export const PermissionSelect = ({
   </span>
 )
 
-const NOT_OFFERED = ' (not offered)'
+const NOT_OFFERED = '(not offered)'
 
 const isEmpty = (result: AsyncResult.AsyncResult<Catalog, unknown>) =>
   AsyncResult.isSuccess(result) && result.value.models.length === 0
@@ -110,7 +110,7 @@ export const AgentPicker = ({
 
   const { efforts = [], speeds = [], ultracode = false } = now?.model ?? {}
   const [normal, fast] = speeds
-  const model = (now?.model?.name ?? id ?? `${PROVIDER_NAMES[provider]} default`) + (now?.gone.model ? NOT_OFFERED : '')
+  const model = now?.model?.name ?? id ?? `${PROVIDER_NAMES[provider]} default`
   const hasTwo = accounts.filter((other) => other.provider === provider).length > 1
   return (
     <>
@@ -119,6 +119,7 @@ export const AgentPicker = ({
         account={thread.account}
         current={id}
         label={account ? (hasTwo ? `${model} · ${account.name}` : model) : 'Account removed'}
+        {...(now?.gone.model && { mark: NOT_OFFERED })}
         disabled={disabled}
         lists={modelLists(accounts, results, thread.account)}
         onPick={pick}
@@ -141,7 +142,7 @@ export const AgentPicker = ({
           >
             {!efforts.includes(shown.effort ?? '') && (
               <option value={shown.effort ?? ''}>
-                {(shown.effort ?? 'Default effort') + (now?.gone.effort ? NOT_OFFERED : '')}
+                {(shown.effort ?? 'Default effort') + (now?.gone.effort ? ` ${NOT_OFFERED}` : '')}
               </option>
             )}
             {efforts.map((effort) => (
