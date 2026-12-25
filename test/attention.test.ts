@@ -595,7 +595,7 @@ describe('what the user hears about', () => {
       title: 't',
       state: { _tag: 'AwaitingApproval', since: 0, approvalId },
     } as Thread
-    const ask = (detail: string, reason: string | null = null, changes: ReadonlyArray<FileChange> = []) =>
+    const ask = (detail: string, reason: string | null = null, changes: ReadonlyArray<FileChange> = [], by?: string) =>
       Announcements.notification(
         thread,
         null,
@@ -610,6 +610,7 @@ describe('what the user hears about', () => {
               changes,
               reason,
               options: ['accept', 'decline'],
+              ...(by && { by }),
             },
           ],
         },
@@ -637,6 +638,10 @@ describe('what the user hears about', () => {
       approvalId,
     })
     assert.deepInclude(ask('npm test\n\nin /repo', 'It writes to /tmp.'), { approvalId })
+    assert.deepInclude(ask('make test', null, [], 'Check it'), {
+      body: 'Asked by the subagent “Check it”\nRun this?\nmake test',
+      approvalId,
+    })
   })
 
   it('is the end of a reply, without its markup', () => {

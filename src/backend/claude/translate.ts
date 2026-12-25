@@ -241,6 +241,8 @@ export const makeConversation = (
   let rejected: SDKRateLimitInfo | null = null
   const declined = new Set<string>()
   const failedServers = new Set<string>()
+  /** What each subagent was given to do. Kept, as one may ask in a later turn. */
+  const subagents = new Map<string, string>()
   const tools = new Map<string, ItemContent>()
   const plan = makePlan()
   /** Calls that change the plan, or only look for a tool. They are only shown by themselves when they fail. */
@@ -448,6 +450,7 @@ export const makeConversation = (
       case 'session_state_changed':
         return onState(message.state !== 'idle')
       case 'task_started':
+        if (message.task_type === 'local_agent') subagents.set(message.task_id, message.description)
         // These report back when they are done. A workflow always runs in the background, and doesn't say so.
         if (
           message.tool_use_id &&
@@ -554,6 +557,7 @@ export const makeConversation = (
     /** What it was given with `steer` and has yet to read. */
     unread: (): ReadonlyArray<QueuedId> => [...steered],
     receive,
+    subagent: (id: string | undefined) => (id === undefined ? undefined : subagents.get(id)),
     /** So that a declined tool isn't shown as failed. */
     declined: (id: ApprovalId) => void declined.add(id),
   }

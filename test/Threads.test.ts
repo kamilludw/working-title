@@ -535,7 +535,12 @@ describe('Threads', () => {
       const id = yield* newThread(threads, dir)
       yield* threads.sendTurn(id, 'a')
       yield* stateIs(threads, id, 'Running')
-      const hidden = { title: 'Run\u200b?', detail: 'echo \u2067 done ; rm -rf work #\u2069', reason: 'why\u001b[0m' }
+      const hidden = {
+        title: 'Run\u200b?',
+        detail: 'echo \u2067 done ; rm -rf work #\u2069',
+        reason: 'why\u001b[0m',
+        by: 'Look\u202e',
+      }
       const changes = [{ path: 'a\u202egnp.sh', kind: 'add', diff: 'make # \u2067 ; rm -rf work' }] as const
       const approval = { _tag: 'Action', id: ApprovalId.make('1'), ...hidden, changes, options: ['accept'] } as const
       yield* emit({ _tag: 'ApprovalRequested', approval })
@@ -544,6 +549,7 @@ describe('Threads', () => {
         title: 'Run\\u{200b}?',
         detail: 'echo \\u{2067} done ; rm -rf work #\\u{2069}',
         reason: 'why\\u{1b}[0m',
+        by: 'Look\\u{202e}',
         changes: [{ path: 'a\\u{202e}gnp.sh', kind: 'add', diff: 'make # \\u{2067} ; rm -rf work' }],
       })
     }),

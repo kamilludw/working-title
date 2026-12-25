@@ -1,6 +1,7 @@
 import { Effect, FiberMap, Layer, Option, Stream } from 'effect'
 import {
   type AccountId,
+  askedBy,
   isActive,
   isChecking,
   needsModel,
@@ -120,11 +121,14 @@ export const notification = (
   if (state._tag === 'AwaitingApproval') {
     const approval = approvals.find(({ id }) => id === state.approvalId)
     if (!approval) return { ...about, body: 'Needs an answer.', approvalId: null }
-    if (approval._tag === 'Questions')
-      return { ...about, body: cut(approval.questions.map(({ text }) => text).join('\n')), approvalId: null }
+    const from = approval.by ? [askedBy(approval.by)] : []
+    if (approval._tag === 'Questions') {
+      const asked = [...from, ...approval.questions.map(({ text }) => text)]
+      return { ...about, body: cut(asked.join('\n')), approvalId: null }
+    }
     const { id, options, reason, title } = approval
     // Without blank lines, which would push the rest out of sight.
-    const lines = [title, askedIn(approval), reason]
+    const lines = [...from, title, askedIn(approval), reason]
       .filter(Boolean)
       .join('\n')
       .split(/\n(?:[ \t]*\n)*/)

@@ -159,6 +159,7 @@ export const openSession = Effect.fnUntraced(function* (
             emit([{ _tag: 'Notice', text }])
             return resolve(ASK_PLAINLY)
           }
+          const by = conversation.subagent(details.agentID)
           const { id } = ask.approval
           asks.set(id, { ask, resolve })
           details.signal.addEventListener('abort', () => {
@@ -166,7 +167,13 @@ export const openSession = Effect.fnUntraced(function* (
             resolve(ask.answer('decline'))
             emit([{ _tag: 'ApprovalResolved', id }])
           })
-          emit([{ _tag: 'ApprovalRequested', approval: ask.approval, command: ask.command ?? null }])
+          emit([
+            {
+              _tag: 'ApprovalRequested',
+              approval: { ...ask.approval, ...(by && { by }) },
+              command: ask.command ?? null,
+            },
+          ])
         }),
     },
   })

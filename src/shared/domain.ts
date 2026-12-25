@@ -413,6 +413,8 @@ export const isRefusal = Schema.is(Refusal)
 export const Answer = Schema.Union([Decision, Refusal, Answers])
 export type Answer = typeof Answer.Type
 
+/** The subagent that asks, by its task. Without it, it is the agent itself or not known. */
+const by = Schema.optionalKey(Schema.String)
 /** What an agent waits for the user for. */
 export const Approval = Schema.Union([
   Schema.TaggedStruct('Action', {
@@ -428,10 +430,12 @@ export const Approval = Schema.Union([
     item: Schema.optionalKey(ItemId),
     /** What `acceptInProject` adds to what the project allows. */
     rules: Schema.optionalKey(Schema.Array(Schema.String)),
+    by,
   }),
-  Schema.TaggedStruct('Questions', { id: ApprovalId, questions: Schema.Array(Question) }),
+  Schema.TaggedStruct('Questions', { id: ApprovalId, questions: Schema.Array(Question), by }),
 ])
 export type Approval = typeof Approval.Type
+export const askedBy = (name: string) => `Asked by the subagent “${name}”`
 
 /** What a thread's transcript is made of. The first event of every subscription is a `Snapshot`. */
 export const ThreadEvent = Schema.Union([

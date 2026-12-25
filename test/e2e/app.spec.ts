@@ -116,6 +116,22 @@ test('a new project starts with a chat, one that has chats with its page', async
   await expect(row('New chat')).toHaveCount(1)
 })
 
+test('see which subagent asks', async () => {
+  await pickFolder(dir, true)
+  await newThread()
+  const line = 'Asked by the subagent “Check the migrations”'
+  await send('approve for a subagent')
+  const card = page.getByRole('region', { name: 'Run this command?' })
+  await expect(card).toContainText(line)
+  await card.getByRole('button', { name: 'Allow once' }).click()
+  await send('ask for a subagent')
+  await expect(page.getByRole('form', { name: 'Questions' })).toContainText(line)
+  await page.getByRole('button', { name: 'Skip' }).click()
+  await send('approve this')
+  await expect(card).toBeVisible()
+  await expect(card).not.toContainText('Asked by')
+})
+
 test('approve and decline a command', async () => {
   await pickFolder(dir, true)
   await newThread()

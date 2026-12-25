@@ -1,7 +1,7 @@
 import { useAtom } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
 import { useState } from 'react'
-import type { Answer, Approval, Question, ThreadId } from '../shared/domain.ts'
+import { type Answer, type Approval, askedBy, type Question, type ThreadId } from '../shared/domain.ts'
 
 interface Choice {
   readonly labels: ReadonlyArray<string>
@@ -90,7 +90,7 @@ export const QuestionCard = (props: {
   readonly approval: Extract<Approval, { _tag: 'Questions' }>
   readonly onAnswer: (answer: Answer) => Promise<boolean>
 }) => {
-  const { id, questions } = props.approval
+  const { by, id, questions } = props.approval
   const [choices, setChoices] = useAtom(choicesAtom(JSON.stringify([props.threadId, props.approval])))
   const [busy, setBusy] = useState(false)
   const answers = questions.map((question) => [question.id, answersOf(choices[question.id] ?? NOTHING)] as const)
@@ -111,6 +111,7 @@ export const QuestionCard = (props: {
         if (isReady && !busy) void answer(Object.fromEntries(answers))
       }}
     >
+      {by && <p className="text-muted">{askedBy(by)}</p>}
       {questions.map((question) => (
         <QuestionField
           key={question.id}

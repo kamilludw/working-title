@@ -8,6 +8,7 @@ import {
   type Approval,
   type ApprovalId,
   accountLabel,
+  askedBy,
   type Decision,
   type Item,
   isActive,
@@ -145,6 +146,7 @@ const ApprovalCard = (props: {
           ))}
         </MoreBelow>
       )}
+      {approval.by && <p className="text-muted">{askedBy(approval.by)}</p>}
       {approval.reason && <p className="text-muted">{approval.reason}</p>}
       <div className="flex flex-wrap gap-2">
         {approval.options.map((option) => (

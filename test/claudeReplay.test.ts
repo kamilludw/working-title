@@ -12,6 +12,7 @@ import { queryOptions } from '../src/backend/claude/config.ts'
 import { writeDraft } from '../src/backend/claude/draft.ts'
 import { listModels } from '../src/backend/claude/models.ts'
 import type { Launcher } from '../src/backend/claude/process.ts'
+import { makeConversation } from '../src/backend/claude/translate.ts'
 import { readUsage } from '../src/backend/claude/usage.ts'
 import type { ProviderEvent, Session } from '../src/backend/Driver.ts'
 import type { SharedContext } from '../src/backend/SharedContext.ts'
@@ -226,6 +227,22 @@ for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-steer-suba
       assert.strictEqual(summary(events).at(-1), 'TurnEnded ok')
     }).pipe(Effect.scoped, soon),
   )
+
+// Not by a replay: that says all at once, so a request overtakes what tells of its subagent.
+for (const file of readdirSync(FIXTURES).filter((name) => /^claude-.*-(turns|steer-subagent)/.test(name)))
+  it(`${file}: names the subagents that ask, and only those`, () => {
+    const conversation = makeConversation('s', [], '/plans')
+    const asked = new Map<unknown, string | undefined>()
+    for (const line of readFileSync(join(FIXTURES, file), 'utf8').split('\n')) {
+      if (!line.startsWith('< ')) continue
+      const message = JSON.parse(line.slice(2))
+      if (message.request?.subtype === 'can_use_tool')
+        asked.set(message.request.tool_use_id, conversation.subagent(message.request.agent_id))
+      else if (!message.type.startsWith('control_')) conversation.receive(message)
+    }
+    const named = [...asked].filter(([, by]) => by !== undefined)
+    assert.deepStrictEqual(named, file.includes('subagent') ? [['nap', 'Helper']] : [['run-3', 'Helper']])
+  })
 
 /** A Claude that is signed in and answers requests, except where `silent`; the test says the rest. */
 const scripted = (
@@ -789,6 +806,40 @@ describe('Claude edge cases', () => {
       assert.deepStrictEqual(
         events.flatMap((event) => (event._tag === 'ApprovalRequested' ? [event.command] : [])),
         ['/r/docs', null].map((cwd) => ({ line: 'git status', cwd })),
+      )
+    }),
+  )
+
+  it.effect('says which subagent asks', () =>
+    Effect.gen(function* () {
+      const { launcher, say } = scripted()
+      const events = yield* listen(yield* openSession(OPTIONS, launcher, null, []))
+      const started = (task_id: string, description: string, more: object) =>
+        say({ type: 'system', subtype: 'task_started', task_id, description, task_type: 'local_agent', ...more })
+      const ask = (tool_use_id: string, agent_id?: string, tool_name = 'Bash', input: object = { command: 'ls' }) =>
+        say({
+          type: 'control_request',
+          request_id: tool_use_id,
+          request: { subtype: 'can_use_tool', tool_name, input, tool_use_id, agent_id },
+        })
+      say(running)
+      started('one', 'Check the migrations', {})
+      started('two', 'Read the schema', { parent_task_id: 'one' })
+      started('shell', 'Wait', { task_type: 'local_bash' })
+      yield* settle
+      ask('a')
+      ask('b', 'one')
+      ask('c', 'two')
+      ask('d', 'unknown')
+      ask('e', 'shell')
+      const questions = [
+        { question: 'Which?', header: 'W', options: [{ label: 'A', description: '' }], multiSelect: false },
+      ]
+      ask('f', 'one', 'AskUserQuestion', { questions })
+      yield* settle
+      assert.deepStrictEqual(
+        events.flatMap((event) => (event._tag === 'ApprovalRequested' ? [event.approval.by] : [])),
+        [undefined, 'Check the migrations', 'Read the schema', undefined, undefined, 'Check the migrations'],
       )
     }),
   )
