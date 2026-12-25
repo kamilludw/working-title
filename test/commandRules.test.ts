@@ -338,6 +338,13 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(line, rule), line).toEqual([])
   })
+  it('has none for a tool that runs whatever code it is given', () => {
+    for (const command of ["runner 'User.delete_all'", 'r x.rb', 'console', 'c', 'dbconsole', 'db'])
+      for (const tool of ['rails', 'bin/rails', 'bundle exec rails', 'bundle exec bin/rails'])
+        expect(missing(`${tool} ${command}`, tool), `${tool} ${command}`).toBeNull()
+    for (const line of ['bin/rails test test/runner_test.rb', 'bin/rails routes -c users'])
+      expect(missing(line, 'bin/rails'), line).toEqual([])
+  })
   it('judges what a runner starts as if it stood there by itself', () => {
     for (const [line, rule] of [
       ['bundle exec rake db:drop', 'bundle exec rake'],

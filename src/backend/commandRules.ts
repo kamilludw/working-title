@@ -109,6 +109,8 @@ const GRAVE_PART = /^(deploy|publish|unpublish|release|push|drop|destroy|delete|
 /** What other tools call it when they install, or run whatever follows. */
 const GRAVE_COMMAND =
   /^(pnpm (up|un|it|install-test)|yarn (up|global|workspaces (foreach|focus))|bun a|go get|uv (pip )?sync|poetry sync|mix (do|\w+\.(get|update|install))|(uv|dotnet) tool run)( |$)/
+/** What Rails does with any code or query. */
+const RAILS_ANYTHING = /^(runner|r|console|c|dbconsole|db)$/
 /** What Composer calls it. It takes any start of these too. */
 const COMPOSER =
   'require update upgrade install reinstall remove uninstall global config create-project self-update selfupdate'.split(
@@ -224,6 +226,7 @@ const isRisky = (tool: string, args: ReadonlyArray<string>) => {
     )
       return true
   }
+  if (name === 'rails' && RAILS_ANYTHING.test(args.find((arg) => !arg.startsWith('-')) ?? '')) return true
   // Its other arguments are files and names.
   if (name === 'rails' && args.some((arg) => /^\w+:\w/.test(arg) && isGrave(arg))) return true
   return options.some((arg) => RISKY.get(name)?.test(arg))
