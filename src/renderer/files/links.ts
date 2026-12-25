@@ -43,8 +43,8 @@ export const fileIn = (folder: string, text: string): Location | null => {
   const name = nameOf(relative)
   // A function call, such as `render()`. Folders may have parentheses.
   if (/[()]/.test(name)) return null
-  // `map` is JSON to the editor, but nearly always a function here.
-  const isFile = isCode(name) && !name.endsWith('.map')
+  // `map` is JSON to the editor, but nearly always a function here, and `.zshrc` the one in the home folder.
+  const isFile = isCode(name) && !/\.map$|^\.(?:zsh|bash|z?profile)/.test(name)
   const known = path.includes('/') ? line !== undefined || /.\.\w{1,12}$|^\.\w/.test(name) || isFile : isFile
   return known ? { path: relative, line } : null
 }

@@ -25,7 +25,6 @@ import {
   unfoldAll,
   unfoldCode,
 } from '@codemirror/language'
-import { languages } from '@codemirror/language-data'
 import {
   gotoLine,
   highlightSelectionMatches,
@@ -50,6 +49,7 @@ import {
 import { tags } from '@lezer/highlight'
 import { editorFind, openFind } from './editorFind.ts'
 import { drawIcon } from './Icon.tsx'
+import { languages } from './languages.ts'
 
 const colours = HighlightStyle.define([
   { tag: [tags.comment, tags.meta], color: 'var(--muted)' },

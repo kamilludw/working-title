@@ -1,6 +1,6 @@
 import { LanguageDescription } from '@codemirror/language'
-import { languages } from '@codemirror/language-data'
 import { classHighlighter, highlightCode } from '@lezer/highlight'
+import { languages } from './languages.ts'
 
 export interface Token {
   readonly text: string
