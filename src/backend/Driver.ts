@@ -167,12 +167,15 @@ export interface Adopted {
   readonly items: ReadonlyArray<Item>
 }
 
+/** The one of the agents' own commands that is offered. A skill with that name comes before it. */
+export const COMPACT: Skill = { name: 'compact', description: 'Shorten this chat to free up space' }
+
 export interface ProviderDriver {
   /** The session, and any process behind it that nothing else uses, lives as long as the scope. */
   readonly start: (config: SessionConfig) => Effect.Effect<Session, ProviderError, Scope.Scope>
   /** The models the user can pick in a project. Slow: it may have to start the agent. */
   readonly models: (cwd: string, home: Home) => Effect.Effect<Catalog, ProviderError>
-  /** The skills that are installed for a project, without the agent's own commands. Slow too. */
+  /** The skills that are installed for a project, and `COMPACT`. Slow too. */
   readonly skills: (cwd: string, home: Home) => Effect.Effect<ReadonlyArray<Skill>, ProviderError>
   /** Asks once. The agent has no tools, may do nothing, doesn't see the project, and keeps nothing. */
   readonly draft: (request: DraftRequest, home: Home) => Effect.Effect<string, ProviderError>

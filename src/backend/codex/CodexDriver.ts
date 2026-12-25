@@ -7,6 +7,7 @@ import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { askedOnlyInClaude, findClaudeSkills } from '../claude/skills.ts'
 import {
+  COMPACT,
   type DraftRequest,
   type Home,
   missingFrom,
@@ -69,6 +70,8 @@ const Steered = Schema.Struct({
 const isSteered = Schema.is(Steered)
 const isCompaction = Schema.is(Schema.Struct({ item: Schema.Struct({ type: Schema.Literal('contextCompaction') }) }))
 
+const isShortening = (text: string) => /^\/compact(\s|$)/.test(text)
+
 const CLASH = /mcp_servers\.([\w-]+)/
 
 /** Opens one conversation on a running app-server. */
@@ -119,6 +122,8 @@ export const openSession = Effect.fnUntraced(function* (
   let turnId: string | null = null
   let stopWanted = false
   let introduced = false
+  /** Whether Codex has nothing of the conversation yet. */
+  let isBlank = resume === null
   /** Codex keeps the mode for later turns. That of an old conversation is unknown. */
   let mayPlan = resume !== null
   /** From sending a message until its turn ends. */
@@ -242,6 +247,38 @@ export const openSession = Effect.fnUntraced(function* (
     ]
   })
 
+  /** What `/compact` does. Codex takes that only as a request of its own. */
+  const shorten = Effect.fnUntraced(function* (
+    text: string,
+    before: ReadonlyArray<string>,
+    images: ReadonlyArray<string>,
+  ) {
+    if (text.trim() !== '/compact' || images.length > 0)
+      return yield* new ProviderError({ message: 'Send /compact by itself: Codex takes no text or images with it.' })
+    if (isBlank && before.length === 0) {
+      yield* tell('There is nothing to shorten yet.')
+      yield* Queue.offer(own, { _tag: 'TurnEnded', failure: null })
+      return
+    }
+    if (before.length > 0) {
+      const items = before.map((text) => ({
+        type: 'message',
+        role: 'user',
+        content: [{ type: 'input_text', text }],
+      }))
+      yield* server.request('thread/inject_items', { threadId: thread.id, items }, Schema.Unknown)
+    }
+    isBlank = false
+    open = true
+    yield* server
+      .request('thread/compact/start', { threadId: thread.id }, Schema.Unknown)
+      .pipe(Effect.tapError(() => Effect.sync(() => (open = false))))
+  })
+  const hasOwnCompact = listSkills(server, params.cwd).pipe(
+    Effect.map((skills) => skills.some(({ name }) => name === COMPACT.name)),
+    Effect.orElseSucceed(() => false),
+  )
+
   return {
     providerThreadId: thread.id,
     events: Stream.fromIterable([...notices, ...clashes].map((text): ProviderEvent => ({ _tag: 'Notice', text }))).pipe(
@@ -270,6 +307,7 @@ export const openSession = Effect.fnUntraced(function* (
     sendTurn: (text, settings, before, images = [], planning = false) =>
       Effect.gen(function* () {
         stopWanted = false
+        if (isShortening(text) && !(yield* hasOwnCompact)) return yield* shorten(text, before, images)
         const input = [
           ...[...(introduced ? [] : intro), ...before].map((text) => ({ type: 'text', text, text_elements: [] })),
           ...(yield* inputOf(text, images)),
@@ -291,12 +329,14 @@ export const openSession = Effect.fnUntraced(function* (
           .request('turn/start', { threadId: thread.id, input, ...turnSettings(settings), ...mode }, Schema.Unknown)
           .pipe(Effect.tapError(() => Effect.sync(() => (open = false))))
         introduced = true
+        isBlank = false
       }),
     steer: (id, text, images) =>
       Effect.gen(function* () {
         // The next turn may begin with this very message.
         const expectedTurnId = turnId
-        if (expectedTurnId === null) return yield* new ProviderError({ message: 'There is no turn.' })
+        if (expectedTurnId === null || isShortening(text))
+          return yield* new ProviderError({ message: 'Codex can’t take a message now.' })
         const input = yield* inputOf(text, images)
         yield* server.request(
           'turn/steer',
@@ -461,7 +501,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     ),
     skills: Effect.fn('CodexDriver.skills')(function* (cwd, home) {
       const skills = yield* listSkills(yield* projectServer(cwd, home), cwd)
-      return skills.map(({ description, name }) => ({ name, description }))
+      return [...skills.map(({ description, name }) => ({ name, description })), COMPACT]
     }, Effect.scoped),
     start: Effect.fn('CodexDriver.start')(
       function* ({ cwd, env: extra, grants, home, permission, resume, tools }) {

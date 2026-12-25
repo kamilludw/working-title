@@ -874,6 +874,86 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  describe('/compact', () => {
+    const skill = { name: 'compact', description: '', path: '/s', enabled: true }
+    const open = Effect.fnUntraced(function* (resume: string | null, skills: ReadonlyArray<object> = []) {
+      const codex = yield* scripted({
+        ...signedIn,
+        'thread/resume': signedIn['thread/start'],
+        'skills/list': { data: [{ skills }] },
+      })
+      const session = yield* openSession(codex.server, PARAMS, resume, [], ['intro'])
+      return { ...codex, session, ...(yield* listen(session)) }
+    })
+    const textsOf = (params: Json | undefined) => ((params?.input ?? []) as ReadonlyArray<Json>).map(({ text }) => text)
+
+    it.effect('has Codex shorten the chat, with what it had yet to hear', () =>
+      Effect.gen(function* () {
+        const { crash, events, push, requests, session } = yield* open('old')
+        yield* session.sendTurn('/compact ', UNSET, ['missed'])
+        assert.deepStrictEqual(
+          requests('thread/inject_items').map(({ params }) => params),
+          [
+            {
+              threadId: 't',
+              items: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'missed' }] }],
+            },
+          ],
+        )
+        assert.deepStrictEqual(
+          requests('thread/compact/start').map(({ params }) => params),
+          [{ threadId: 't' }],
+        )
+        yield* push(started)
+        yield* push(completed)
+        yield* settle
+        assert.deepStrictEqual(summary(events), ['TurnStarted', 'TurnEnded ok'])
+        yield* session.sendTurn('go on', UNSET, [])
+        assert.deepStrictEqual(
+          requests('turn/start').map(({ params }) => textsOf(params)),
+          [['intro', 'go on']],
+        )
+        yield* crash
+      }),
+    )
+
+    it.effect('says so in a chat that has nothing yet, and when it comes with more', () =>
+      Effect.gen(function* () {
+        const { crash, events, requests, session } = yield* open(null)
+        yield* session.sendTurn('/compact', UNSET, [])
+        yield* settle
+        assert.deepStrictEqual(events, [
+          { _tag: 'Notice', text: 'There is nothing to shorten yet.' },
+          { _tag: 'TurnEnded', failure: null },
+        ])
+        const more = yield* Effect.flip(session.sendTurn('/compact keep the plan', UNSET, []))
+        assert.include(more.message, 'by itself')
+        yield* Effect.flip(session.sendTurn('/compact', UNSET, [], ['/a.png']))
+        assert.lengthOf(requests('thread/compact/start'), 0)
+        assert.lengthOf(requests('turn/start'), 0)
+        yield* crash
+      }),
+    )
+
+    it.effect('is left to a skill of that name, and never joins a turn as text', () =>
+      Effect.gen(function* () {
+        const { crash, push, requests, session } = yield* open('old', [skill])
+        yield* session.sendTurn('/compact it', UNSET, [])
+        yield* session.sendTurn('/compacted.md is odd', UNSET, [])
+        assert.lengthOf(requests('thread/compact/start'), 0)
+        assert.deepStrictEqual(
+          requests('turn/start').map(({ params }) => textsOf(params).at(-1)),
+          ['$compact it', '/compacted.md is odd'],
+        )
+        yield* push(started)
+        yield* settle
+        yield* Effect.flip(session.steer(QueuedId.make('a'), '/compact', []))
+        assert.lengthOf(requests('turn/steer'), 0)
+        yield* crash
+      }),
+    )
+  })
+
   it.effect('says so when it can’t look a skill up, but not for a path', () =>
     Effect.gen(function* () {
       const { crash, requests, server } = yield* scripted({ ...signedIn, 'skills/list': { data: 'odd' } })

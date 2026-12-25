@@ -17,6 +17,7 @@ import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
 import { within } from '../awakeTime.ts'
 import {
+  COMPACT,
   type DraftRequest,
   type Home,
   missingFrom,
@@ -414,7 +415,8 @@ export const make = (bridges: string) =>
       const commands = yield* askClaude(options, yield* makeLauncher, 'list its skills', (claude) =>
         claude.supportedCommands(),
       )
-      return commands.filter(({ builtin }) => !builtin).map(({ description, name }) => ({ name, description }))
+      const skills = commands.filter(({ builtin }) => !builtin)
+      return [...skills.map(({ description, name }) => ({ name, description })), COMPACT]
     }, Effect.scoped)
     const usage = Effect.fn('ClaudeDriver.usage')(function* (home: Home) {
       const env = yield* login
