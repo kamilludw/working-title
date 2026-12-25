@@ -31,7 +31,6 @@ import * as SharedContext from '../SharedContext.ts'
 import { seemsStrange } from '../worktrees/repo.ts'
 import * as AppServer from './AppServer.ts'
 import { skippedInstructions } from './claudeMd.ts'
-import { bare } from './command.ts'
 import {
   draftParams,
   introFor,
