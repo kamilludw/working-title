@@ -187,7 +187,10 @@ export const ProjectView = (props: {
                 </span>
               ) : (
                 <>
-                  <p className="text-muted">Agents run these without asking, whatever follows them.</p>
+                  <p className="text-muted">
+                    Agents run these without asking, whatever follows, unless that is another task that needs its own
+                    yes, as after <code>uv run dbt</code>.
+                  </p>
                   <ul data-keep>
                     {project.allowed.map((rule) => (
                       <li key={rule} className="flex items-center gap-2">
