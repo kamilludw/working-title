@@ -375,3 +375,18 @@ test('what is typed after Stop goes into the message box', async ({ hearthside }
   await page.keyboard.type('-')
   await expect(message(hearthside)).toHaveValue('a-b')
 })
+
+test('a click on Send or Queue leaves the focus in the message box', async ({ hearthside }) => {
+  for (const [name, text] of [
+    ['Send', 'wait'],
+    ['Queue', 'next'],
+  ] as const) {
+    await message(hearthside).fill(text)
+    await button(hearthside, name).click()
+    await expect(message(hearthside)).toHaveValue('')
+    await expect(message(hearthside)).toBeFocused()
+  }
+  await message(hearthside).fill('/rename')
+  await button(hearthside, 'Queue').click()
+  await expect(hearthside.page.getByRole('textbox', { name: 'Name' })).toBeFocused()
+})

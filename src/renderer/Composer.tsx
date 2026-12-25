@@ -414,7 +414,11 @@ export const Composer = (props: {
             disabled={blocked}
             className="h-11 rounded-lg bg-accent px-4 text-bg disabled:opacity-40"
             title={active ? 'Send when the agent is done (⌘⏎ sends now)' : undefined}
-            onClick={() => void send((message) => props.onSend(message, false))}
+            onClick={() => {
+              // For what comes to mind next.
+              input.current?.focus()
+              void send((message) => props.onSend(message, false))
+            }}
           >
             {active || making ? 'Queue' : 'Send'}
           </button>
