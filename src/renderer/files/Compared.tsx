@@ -15,16 +15,17 @@ const otherOf = (place: Place, folder: string, against: Against) => {
   switch (against._tag) {
     case 'Clipboard':
       return Atom.make(AsyncResult.success({ name: 'Clipboard', text: against.text }))
+    case 'Disk':
     case 'File': {
-      const { path } = against
+      const { _tag, path } = against
       const onDisk = Backend.runtime.atom(
         Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchFile', { place, path })))),
       )
       return Atom.make((get) => {
         // With what isn't saved, if it is open.
-        const open = get(bufferAtom(`${folder}/${path}`))
+        const open = _tag === 'File' ? get(bufferAtom(`${folder}/${path}`)) : null
         return AsyncResult.map(get(onDisk), (content) => ({
-          name: path,
+          name: _tag === 'File' ? path : 'On disk',
           text: open?.doc.toString() ?? (content._tag === 'Text' ? content.text : null),
         }))
       })

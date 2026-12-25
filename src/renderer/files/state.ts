@@ -12,7 +12,11 @@ import { NO_TABS, nameOf, type Side, type Tabs, within } from './tabs.ts'
 
 /** What a file can be compared with. */
 export type Against =
-  { readonly _tag: 'File'; readonly path: string } | { readonly _tag: 'Clipboard'; readonly text: string } | VersionOf
+  | { readonly _tag: 'File'; readonly path: string }
+  /** The same file, as somebody else has written it. */
+  | { readonly _tag: 'Disk'; readonly path: string }
+  | { readonly _tag: 'Clipboard'; readonly text: string }
+  | VersionOf
 
 export const folderIn = ({ projects, threads }: Workspace, { projectId, threadId }: Place) =>
   threads.find(({ id }) => id === threadId)?.worktree?.path ?? projects.find(({ id }) => id === projectId)?.path

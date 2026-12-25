@@ -1,4 +1,4 @@
-import { isolateHistory } from '@codemirror/commands'
+import { invertedEffects, isolateHistory, redoDepth } from '@codemirror/commands'
 import {
   type ChangeSpec,
   Compartment,
@@ -15,6 +15,7 @@ import type { FileVersion } from '../../shared/rpc/files.ts'
 import { editorSetup, folding, indentationOf, indentWith } from '../editor.ts'
 import { blameSlot } from './blame.ts'
 import { changeMarks } from './changeMarks.ts'
+import { merge } from './merge.ts'
 
 /** A file as it is on disk. Without a version it isn't there. */
 export interface Disk {
@@ -27,14 +28,29 @@ export interface Base {
   readonly version: FileVersion | null
   /** Null for unsaved text of an earlier run, until the file has been read again. */
   readonly text: Text | null
-  /** What somebody else has made of the file since, while there is unsaved text. The user decides which one stays. */
+  /** What somebody else has made of the file since, when that can't be merged. The user decides which one stays. */
   readonly theirs: Disk | null
 }
 
 const setBase = StateEffect.define<Base>()
+/** The text was made from this now, which may be older than what is on disk. */
+const rebase = StateEffect.define<Pick<Base, 'version' | 'text'>>()
+const rebased = ({ text, theirs, version }: Base, on: Pick<Base, 'version' | 'text'>): Base => {
+  const newest = theirs ?? { text: text?.toString() ?? '', version }
+  return { ...on, theirs: newest.version === on.version ? null : newest }
+}
 const baseField = StateField.define<Base>({
   create: () => ({ version: null, text: null, theirs: null }),
-  update: (base, { effects }) => effects.findLast((effect) => effect.is(setBase))?.value ?? base,
+  update: (before, { effects }) =>
+    effects.reduce(
+      (base, effect) => (effect.is(setBase) ? effect.value : effect.is(rebase) ? rebased(base, effect.value) : base),
+      before,
+    ),
+  // Without a merge the text lacks what somebody else wrote. The next save must not remove that unasked.
+  provide: (field) =>
+    invertedEffects.of(({ effects, startState }) =>
+      effects.some((effect) => effect.is(rebase)) ? [rebase.of(startState.field(field))] : [],
+    ),
 })
 const nameSlot = new Compartment()
 const wrapSlot = new Compartment()
@@ -82,7 +98,7 @@ export const withWrap = (on: boolean): TransactionSpec => ({
 /** What only works while the editor is on screen, such as completions. */
 export const withHelp = (help: Extension): TransactionSpec => ({ effects: helpSlot.reconfigure(help) })
 /** What `transaction` says about the file on disk. */
-export const basesIn = ({ effects }: Transaction) => effects.filter((effect) => effect.is(setBase))
+export const basesIn = ({ effects }: Transaction) => effects.filter((effect) => effect.is(setBase) || effect.is(rebase))
 /** The buffer of an editor that is closed, for another one that goes on with its own cursor and help. */
 export const inherit = (buffer: EditorState, own: EditorState) =>
   buffer.update({ selection: own.selection, effects: helpSlot.reconfigure(helpSlot.get(own) ?? []) }).state
@@ -107,7 +123,20 @@ export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null =>
   const settled = setBase.of({ version: disk.version, text, theirs: null })
   if (disk.version === base.version) return base.text === null || base.theirs ? { effects: settled } : null
   if (buffer.doc.eq(text)) return { effects: settled }
-  if (isUnsaved(buffer)) return { effects: setBase.of({ ...base, theirs: disk }) }
+  if (isUnsaved(buffer)) {
+    // Already asked about.
+    if (disk.version === base.theirs?.version) return null
+    const asking = setBase.of({ ...base, theirs: disk })
+    // A merge would end what can be redone: text of the user that is nowhere else.
+    const changes = base.text && disk.version !== null && redoDepth(buffer) === 0 && merge(base.text, buffer.doc, text)
+    if (!changes) return { effects: asking }
+    if (changes.length === 0) return { effects: settled }
+    return {
+      changes,
+      effects: [asking, rebase.of({ version: disk.version, text })],
+      annotations: isolateHistory.of('full'),
+    }
+  }
   return {
     changes: changeTo(buffer.doc, disk.text),
     effects: settled,

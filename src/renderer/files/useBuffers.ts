@@ -71,9 +71,12 @@ export const useBuffers = (place: Place) => {
       const meanwhile = saving.get(file) ?? null
       saving.delete(file)
       for (const content of [...refused, meanwhile]) if (content) read(path, content)
-      // For another text, the file itself asks what to do.
+      const left = registry.get(bufferAtom(file))
       if (refused.some(({ _tag }) => _tag !== 'Text' && _tag !== 'Missing'))
         setError(`${path} is no longer a text file, so it was not saved.`)
+      // For another text, the file itself asks what to do, unless both could be merged.
+      else if (refused.length > 0 && left && isUnsaved(left) && !baseOf(left).theirs)
+        setError(`${path} changed on disk too. The editor has both changes now: save again.`)
       return sent && refused.length === 0
     }
 

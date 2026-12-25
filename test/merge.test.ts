@@ -1,0 +1,173 @@
+import { redo, undo } from '@codemirror/commands'
+import type { EditorState, TransactionSpec } from '@codemirror/state'
+import { assert, describe, it } from '@effect/vitest'
+import { baseOf, bufferOf, isUnsaved, keepMine, meet, restored, saved, textOf } from '../src/renderer/files/buffer.ts'
+import { merge } from '../src/renderer/files/merge.ts'
+import { FileVersion } from '../src/shared/rpc/files.ts'
+
+const v = (text: string) => FileVersion.make(text)
+const disk = (text: string, version: string) => ({ text, version: v(version) })
+const apply = (state: EditorState, spec: TransactionSpec | null) => (spec === null ? state : state.update(spec).state)
+const run = (command: typeof undo, state: EditorState) => {
+  let after = state
+  command({ state, dispatch: (transaction) => (after = transaction.state) })
+  return after
+}
+const merged = (base: string, mine: string, theirs: string) => {
+  const changes = merge(textOf(base), textOf(mine), textOf(theirs))
+  return changes && bufferOf('a', disk(mine, '1')).update({ changes }).state.doc.toString()
+}
+
+describe('two versions of a file', () => {
+  it('become one when they changed different lines', () => {
+    assert.strictEqual(merged('a\nb\nc\nd\n', 'A\nb\nc\nd\n', 'a\nb\nc\nD\n'), 'A\nb\nc\nD\n')
+    assert.strictEqual(merged('a\nb\nc', 'new\na\nb\nc', 'a\nb\nc\nlast'), 'new\na\nb\nc\nlast')
+    assert.strictEqual(merged('a\nb\nc', 'A\nb\nc', 'a\nb'), 'A\nb')
+    assert.strictEqual(merged('a\nb\nc', 'a\nb\nC', 'b\nc'), 'b\nC')
+    assert.strictEqual(merged('a\nb', 'a\nB', 'a\nb'), 'a\nB')
+  })
+
+  it('stay two when the changes touch', () => {
+    assert.isNull(merged('a\nb\nc', 'A\nb\nc', 'AA\nb\nc'))
+    assert.isNull(merged('a\nb\nc', 'A\nb\nc', 'a\nB\nc'))
+    assert.isNull(merged('a\nb\nc', 'a\nx\nb\nc', 'a\ny\nb\nc'))
+    assert.isNull(merged('a\nb\nc\nd', 'a\nd', 'a\nb\nx\nc\nd'))
+    assert.isNull(merged('a\n', 'a\nmine\n', 'a\ntheirs\n'))
+    assert.isNull(merged('a\nb', 'a\nB', ''))
+  })
+
+  // Any other seed has to do as well.
+  let seed = 7
+  const below = (count: number) => {
+    seed = (seed * 48_271) % 2_147_483_647
+    return seed % count
+  }
+  /** What stands before each line, and whether that is still there. The last is what stands at the end. */
+  type Edits = ReadonlyArray<{ readonly before: ReadonlyArray<string>; readonly kept: boolean }>
+  const edited = (length: number, who: string): Edits => {
+    const every = 1 + below(12)
+    return Array.from({ length: length + 1 }, (_, at) => ({
+      before: below(every) === 0 ? Array.from({ length: 1 + below(3) }, (_, nth) => `${who} ${at} ${nth}`) : [],
+      kept: at === length || below(every) !== 0,
+    }))
+  }
+  const written = (base: ReadonlyArray<string>, edits: Edits) =>
+    edits.flatMap(({ before, kept }, at) => [...before, ...(kept ? base.slice(at, at + 1) : [])])
+  /** Without a line, it is one that is empty. */
+  const text = (lines: ReadonlyArray<string>) => lines.join('\n')
+  /** The places between lines that a change is at. */
+  const placesOf = (edits: Edits) =>
+    new Set(edits.flatMap(({ before, kept }, at) => (kept ? (before.length > 0 ? [at] : []) : [at, at + 1])))
+
+  it('never lose a line, whatever the changes are', () => {
+    let count = 0
+    for (let round = 0; round < 20_000; round++) {
+      const base = Array.from({ length: 1 + below(14) }, (_, at) => `line ${at}`)
+      const [mine, theirs] = [edited(base.length, 'mine'), edited(base.length, 'theirs')]
+      const [mineText, theirText] = [text(written(base, mine)), text(written(base, theirs))]
+      const both = mine.map(({ before, kept }, at) => ({
+        before: [...before, ...(theirs[at]?.before ?? [])],
+        kept: kept && theirs[at]?.kept === true,
+      }))
+      const result = merged(text(base), mineText, theirText)
+      const isApart = placesOf(mine).isDisjointFrom(placesOf(theirs))
+      if (result !== null) {
+        assert.strictEqual(result, text(written(base, both)))
+        count++
+      } else assert.isFalse(isApart && written(base, mine).length > 0 && written(base, theirs).length > 0)
+    }
+    assert.isAbove(count, 2_000)
+  })
+
+  it('never lose a line among many that are the same', () => {
+    const lines = () => Array.from({ length: below(9) }, () => ['', '}', 'x'][below(3)] ?? '')
+    const change = (base: ReadonlyArray<string>, own: string) =>
+      base.flatMap((line) => [[line], [line], [line], [], [own], [line, own], [line, line]][below(7)] ?? [])
+    let count = 0
+    for (let round = 0; round < 20_000; round++) {
+      const base = [...lines(), 'x', ...lines()]
+      const [mine, theirs] = [change(base, 'mine'), change(base, 'theirs')]
+      const result = merged(text(base), text(mine), text(theirs))
+      if (result === null) continue
+      count++
+      // Lines count as often as the base has them, and what each side added and took away.
+      const all = Map.groupBy([...base, ...mine, ...theirs], (line) => line).keys()
+      const times = (lines: ReadonlyArray<string>, line: string) => lines.filter((other) => other === line).length
+      const of = (lines: ReadonlyArray<string>) => text(lines).split('\n')
+      for (const line of all)
+        assert.strictEqual(
+          times(result.split('\n'), line),
+          times(of(mine), line) + times(of(theirs), line) - times(of(base), line),
+          JSON.stringify({ base, mine, theirs, result }),
+        )
+    }
+    assert.isAbove(count, 1_000)
+  })
+})
+
+describe('unsaved text and a change on disk', () => {
+  const start = bufferOf('a.ts', disk('a\nb\nc\n', '1'))
+  const mine = start.update({ changes: { from: 0, insert: 'my ' }, userEvent: 'input.type' }).state
+  const theirs = disk('a\nb\nC\n', '2')
+
+  it('are merged in one step, unsaved, that undo takes back', () => {
+    const both = apply(mine, meet(mine, theirs))
+    assert.strictEqual(both.doc.toString(), 'my a\nb\nC\n')
+    assert.isTrue(isUnsaved(both))
+    assert.isNull(baseOf(both).theirs)
+    assert.strictEqual(baseOf(both).version, v('2'))
+
+    // Now it asks, or the next save would remove what nobody may have seen go.
+    const back = run(undo, both)
+    assert.strictEqual(back.doc.toString(), 'my a\nb\nc\n')
+    assert.deepStrictEqual(baseOf(back).theirs, theirs)
+    assert.strictEqual(baseOf(back).version, v('1'))
+    // Reading the same again doesn't merge again, nor does what comes next.
+    assert.isNull(meet(back, theirs))
+    assert.deepStrictEqual(baseOf(apply(back, meet(back, disk('a\nb\nCC\n', '3')))).theirs, disk('a\nb\nCC\n', '3'))
+
+    const again = run(redo, back)
+    assert.strictEqual(again.doc.toString(), 'my a\nb\nC\n')
+    assert.isNull(baseOf(again).theirs)
+    assert.strictEqual(baseOf(again).version, v('2'))
+    assert.strictEqual(run(undo, run(undo, again)).doc.toString(), 'a\nb\nc\n')
+  })
+
+  it('ask once a merge is undone that was saved, or was followed by another', () => {
+    const both = apply(mine, meet(mine, theirs))
+    const kept = apply(both, saved(both.doc, v('3')))
+    assert.deepStrictEqual(baseOf(run(undo, kept)).theirs, disk('my a\nb\nC\n', '3'))
+
+    const more = disk('a\nb\nC\nd\n', '3')
+    const twice = apply(both, meet(both, more))
+    assert.isNull(baseOf(twice).theirs)
+    const once = run(undo, twice)
+    assert.strictEqual(once.doc.toString(), 'my a\nb\nC\n')
+    assert.deepStrictEqual(baseOf(once).theirs, more)
+    const none = run(undo, once)
+    assert.deepStrictEqual(baseOf(none).theirs, more)
+    assert.deepStrictEqual(baseOf(run(redo, none)).theirs, more)
+    assert.isNull(baseOf(run(redo, run(redo, none))).theirs)
+    // Whoever keeps theirs has seen it.
+    assert.isNull(baseOf(apply(once, keepMine(more))).theirs)
+  })
+
+  it('ask while there is something to redo, which a merge would end', () => {
+    const undone = run(undo, mine.update({ changes: { from: 9, insert: 'long thoughts' } }).state)
+    const asked = apply(undone, meet(undone, theirs))
+    assert.deepStrictEqual(baseOf(asked).theirs, theirs)
+    assert.include(run(redo, asked).doc.toString(), 'long thoughts')
+  })
+
+  it('ask when the file is gone, or what it was isn’t known', () => {
+    assert.isNotNull(baseOf(apply(mine, meet(mine, { text: '', version: null }))).theirs)
+    const back = restored('a.ts', disk('my a\nb\nc\n', '1'))
+    assert.isNotNull(baseOf(apply(back, meet(back, theirs))).theirs)
+  })
+
+  it('leave nothing to undo when only the bytes are others', () => {
+    const now = apply(mine, meet(mine, disk('a\nb\nc\n', '2')))
+    assert.isNull(baseOf(now).theirs)
+    assert.strictEqual(run(undo, now).doc.toString(), 'a\nb\nc\n')
+  })
+})

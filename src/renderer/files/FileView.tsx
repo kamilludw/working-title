@@ -358,6 +358,11 @@ export const FileView = (props: {
         {theirs && (
           <div role="alert" className="flex items-center gap-3 border-b border-line bg-panel px-3 py-1 text-xs">
             <span className="flex-1 text-warn">{missing ? 'Deleted on disk' : 'Changed on disk'}</span>
+            {!missing && (
+              <button type="button" className="hover:underline" onClick={() => setAgainst({ _tag: 'Disk', path })}>
+                Compare
+              </button>
+            )}
             <button type="button" className="hover:underline" onClick={() => buffers.takeTheirs(path)}>
               {missing ? 'Close' : 'Reload'}
             </button>

@@ -83,6 +83,52 @@ test('browse, edit and save, next to an agent that changes the same files', asyn
   await expect(asks).toBeHidden()
 })
 
+test('unsaved text and an agent’s change become one, or can be compared', async ({ hearthside }) => {
+  const { page } = hearthside
+  hearthside.write('both.ts', 'top\n2\n3\n4\n5\n6\nbottom\n')
+  await openWide(hearthside)
+  await item(hearthside, 'both.ts').click()
+  await expect(editor(hearthside)).toBeFocused()
+  await page.keyboard.type('MINE ')
+  hearthside.write('both.ts', 'top\n2\n3\n4\n5\n6\nbottom AGENT\n')
+  await expect(editor(hearthside)).toContainText('bottom AGENT')
+  await expect(editor(hearthside)).toContainText('MINE top')
+  await expect(tab(hearthside, 'both.ts, not saved')).toBeVisible()
+  const asks = panel(hearthside).getByRole('alert')
+  await expect(asks).toBeHidden()
+
+  // Undone, it asks.
+  await page.keyboard.press('Meta+z')
+  await expect(asks).toContainText('Changed on disk')
+  await expect(editor(hearthside)).not.toContainText('AGENT')
+  await page.keyboard.press('Meta+Shift+z')
+  await expect(asks).toBeHidden()
+  await page.keyboard.press('Meta+s')
+  await expect.poll(() => read(hearthside, 'both.ts')).toBe('MINE top\n2\n3\n4\n5\n6\nbottom AGENT\n')
+
+  await page.keyboard.type('my ')
+  hearthside.write('both.ts', 'agent’s top\n2\n')
+  await asks.getByRole('button', { name: 'Compare' }).click()
+  await expect(panel(hearthside)).toContainText('− On disk')
+  await expect(panel(hearthside)).toContainText('agent’s top')
+  await expect(panel(hearthside)).toContainText('MINE my top')
+  await page.keyboard.press('Escape')
+  await expect(editor(hearthside)).toContainText('MINE my top')
+  await asks.getByRole('button', { name: 'Reload' }).click()
+
+  // In two halves both have it, and undo works from either.
+  await editor(hearthside).focus()
+  await page.keyboard.press('Meta+ArrowUp')
+  await page.keyboard.type('mine ')
+  await page.keyboard.press('Meta+\\')
+  await expect(editor(hearthside)).toHaveCount(2)
+  hearthside.write('both.ts', 'agent’s top\n2\nend\n')
+  for (const half of [0, 1]) await expect(editor(hearthside).nth(half)).toHaveText(/mine agent’s top.*end/s)
+  await page.keyboard.press('Meta+z')
+  for (const half of [0, 1]) await expect(editor(hearthside).nth(half)).not.toContainText('end')
+  await expect(asks).toHaveCount(2)
+})
+
 test('unsaved text survives other chats, panels and a restart, and closing asks', async ({ hearthside }) => {
   const { page } = hearthside
   await hearthside.panel('Files')
