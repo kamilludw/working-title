@@ -12,7 +12,17 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { Approval, Obstacle, Place, Project, Provider, Thread, ThreadId } from '../../shared/domain.ts'
+import {
+  type Account,
+  type Approval,
+  accountLabel,
+  type Obstacle,
+  type Place,
+  type Project,
+  type Provider,
+  type Thread,
+  type ThreadId,
+} from '../../shared/domain.ts'
 import { continuesAt, GO_ON, isTimed, stoppedBy } from '../../shared/limits.ts'
 import { momentOf } from '../../shared/obstacleText.ts'
 import type { BranchPullRequest } from '../../shared/rpc/overview.ts'
@@ -350,9 +360,11 @@ const GoOn = (props: {
 /** What the button of each of them does. */
 const GoOnTogether = (props: {
   readonly threads: ReadonlyArray<Thread>
+  readonly accounts: ReadonlyArray<Account>
   readonly resetsAt: number
   readonly onGone: () => void
 }) => {
+  const account = props.accounts.find(({ id }) => id === props.threads[0]?.account)
   const at = continuesAt(props.resetsAt)
   const isOver = useIsOver(at)
   const call = useCall()
@@ -383,7 +395,9 @@ const GoOnTogether = (props: {
       className={`${BUTTON} aria-disabled:opacity-50`}
       onClick={() => void goOn()}
     >
-      {isOver ? 'Continue all' : `Continue all at ${momentOf(at)}`}
+      Continue {props.threads.length}
+      {account && ` on ${accountLabel(account, props.accounts)}`}
+      {!isOver && ` at ${momentOf(at)}`}
     </button>
   )
 }
@@ -391,6 +405,7 @@ const GoOnTogether = (props: {
 /** All chats of all projects, by what the user has to do. */
 export const Overview = (props: {
   readonly projects: ReadonlyArray<Project>
+  readonly accounts: ReadonlyArray<Account>
   readonly onOpen: (id: ThreadId, panel?: 'pullRequest') => void
   readonly onPin: (id: ThreadId, on: boolean) => void
   readonly onMarkUnread: (id: ThreadId) => void
@@ -611,7 +626,7 @@ export const Overview = (props: {
         {groups?.length === 0 && <p className="px-2 text-muted">No chats yet.</p>}
         {groups?.map((group) => (
           <section key={group.name} aria-label={group.name}>
-            <div className="flex items-center gap-3 px-2 pb-1 text-xs">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pb-1 text-xs">
               <h2 className="flex gap-2 text-muted">
                 {group.name}
                 <span className="tabular-nums">{group.chats.length}</span>
@@ -622,6 +637,7 @@ export const Overview = (props: {
                     key={key}
                     threads={threads}
                     resetsAt={resetsAt}
+                    accounts={props.accounts}
                     onGone={() => threads[0] && focus(threads[0].id)}
                   />
                 ))}

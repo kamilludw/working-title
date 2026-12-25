@@ -419,6 +419,7 @@ export const App = () => {
                 />
               ) : (
                 <Overview
+                  accounts={accounts}
                   projects={projects}
                   onOpen={(id, panel) => {
                     openThread(id)
