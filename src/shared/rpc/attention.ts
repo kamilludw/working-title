@@ -4,19 +4,22 @@ import { ItemId, ThreadId } from '../domain.ts'
 import { PreferenceChanges, Preferences } from '../preferences.ts'
 import { Rejected } from '../rejected.ts'
 
-/** A chat with something that has all the words: what was said, if any of that has them, or else the newest. */
+/**
+ * A chat that has all the words, and where: an item with all of them, first of all what was said, or else the one with
+ * the most. Null when only the names of the chat and its project have them.
+ */
 export const Hit = Schema.Struct({
   threadId: ThreadId,
-  itemId: ItemId,
-  /** The words and what is around them, on one line. */
+  itemId: Schema.NullOr(ItemId),
+  /** The words and what is around them, on one line. Empty without an item. */
   snippet: Schema.String,
   /** In milliseconds. Null for what is older than the search itself. */
   at: Schema.NullOr(Schema.Number),
-  /** How many others there are in the chat. */
+  /** How many other items of the chat have all the words. */
   more: Schema.Number,
 })
 export type Hit = typeof Hit.Type
-/** Newest first. `cut` when there may be others. */
+/** Those with all the words in one item first, each time the newest first. `cut` when there may be others. */
 export const Hits = Schema.Struct({ hits: Schema.Array(Hit), cut: Schema.Boolean })
 export type Hits = typeof Hits.Type
 

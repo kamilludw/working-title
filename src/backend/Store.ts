@@ -54,10 +54,10 @@ export type ThreadRow = typeof ThreadRow.Type
 const withUltracode = (row: ThreadRow): ThreadRow =>
   row.settings.effort === 'ultra' ? { ...row, settings: { ...row.settings, effort: null, ultracode: true } } : row
 
-/** What a search found: the whole text of an item. */
+/** What a search found: the whole text of an item. No item when the names of the chat and its project have the words. */
 const Found = Schema.Struct({
   threadId: ThreadId,
-  itemId: ItemId,
+  itemId: Schema.NullOr(ItemId),
   at: Schema.NullOr(Schema.Number),
   text: Schema.String,
   more: Schema.Number,
@@ -346,6 +346,7 @@ const fillGaps = Effect.gen(function* () {
 
 /** Whether the index knows it: that is made of runs of three letters. */
 const isLong = (word: string) => [...word].length >= 3
+const quoted = (word: string) => `"${word.replaceAll('"', '""')}"`
 
 const isDiskFull = (error: unknown): boolean =>
   error instanceof Error &&
@@ -412,8 +413,9 @@ export class Store extends Context.Service<
       report: Extract<ProviderEvent, { _tag: 'TokensUsed' }>,
     ) => Effect.Effect<void>
     /**
-     * The chats with an item that contains every one of the words, of which at least one needs three letters. The one
-     * with the newest such item is first. `cut` when there may be others.
+     * The chats that have every one of the words, of which at least one needs three letters. First those with all of
+     * them in one item, the newest such item first. Then, if there is room, those that have some elsewhere: in other
+     * items, their title or the name of their project. `cut` when there may be others.
      */
     readonly search: (
       words: ReadonlyArray<string>,
@@ -426,6 +428,87 @@ export class Store extends Context.Service<
     Store,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
+      /** The chats with an item that has all the words. */
+      const inOneItem = Effect.fnUntraced(function* (long: ReadonlyArray<string>, short: ReadonlyArray<string>) {
+        // What an item is, and its text, are inside its JSON: without short words, only read for the chats that are listed.
+        return yield* decodeFound(
+          yield* sql`WITH
+            hits AS MATERIALIZED (
+              SELECT items.seq, threadId
+              FROM item_search JOIN items ON items.seq = item_search.rowid JOIN item_texts ON item_texts.seq = items.seq
+              WHERE ${sql.and([
+                sql`item_search MATCH ${long.map(quoted).join(' ')}`,
+                ...short.map((word) => sql`instr(lower(item_texts.text), lower(${word})) > 0`),
+              ])}
+              ORDER BY item_search.rowid DESC LIMIT ${GROUPED}
+            ),
+            chats AS MATERIALIZED (
+              SELECT threadId, max(seq) AS newest, count(*) - 1 AS more FROM hits
+              GROUP BY threadId ORDER BY newest DESC LIMIT ${LISTED + 1}
+            ),
+            shown AS MATERIALIZED (
+              SELECT newest, more, coalesce(
+                max(CASE WHEN json ->> '$.content._tag' IN ('UserMessage', 'AgentMessage', 'Proposal', 'Answers')
+                  THEN seq END),
+                newest
+              ) AS seq
+              FROM chats JOIN hits USING (threadId) JOIN items USING (seq) GROUP BY chats.threadId
+            )
+            SELECT items.threadId, items.id AS itemId, items.at, item_texts.text, more
+            FROM shown JOIN items USING (seq) JOIN item_texts USING (seq) ORDER BY newest DESC`,
+        )
+      })
+      /** The other chats that have each of the words somewhere, with the item that has the most of them. */
+      const spreadOver = Effect.fnUntraced(function* (
+        long: ReadonlyArray<string>,
+        short: ReadonlyArray<string>,
+        others: ReadonlyArray<typeof Found.Type>,
+      ) {
+        const known = new Set(others.map(({ threadId }) => threadId))
+        const all = yield* sql<{ id: ThreadId; title: string; project: string }>`
+          SELECT threads.id, title, name AS project FROM threads JOIN projects ON projects.id = projectId
+          ORDER BY threads.rowid DESC`
+        let left = all.filter(({ id }) => !known.has(id))
+        // The longest is the rarest, mostly, and what is left of the chats is all that is looked through for the next.
+        for (const word of [...long.toSorted((a, b) => b.length - a.length), ...short]) {
+          const lower = word.toLowerCase()
+          const isNamed = ({ project, title }: (typeof all)[number]) =>
+            title.toLowerCase().includes(lower) || project.toLowerCase().includes(lower)
+          const unnamed = JSON.stringify(left.flatMap((chat) => (isNamed(chat) ? [] : chat.id)))
+          const rows = yield* isLong(word)
+            ? sql<{ id: ThreadId }>`SELECT DISTINCT threadId AS id FROM items
+                WHERE threadId IN (SELECT value FROM json_each(${unnamed}))
+                  AND seq IN (SELECT rowid FROM item_search WHERE item_search MATCH ${quoted(word)})`
+            : sql<{ id: ThreadId }>`SELECT value AS id FROM json_each(${unnamed}) WHERE EXISTS (
+                SELECT 1 FROM items JOIN item_texts USING (seq)
+                WHERE threadId = value AND instr(lower(text), lower(${word})) > 0
+              )`
+          const having = new Set(rows.map(({ id }) => id))
+          left = left.filter((chat) => isNamed(chat) || having.has(chat.id))
+          if (left.length === 0) return []
+        }
+        const found = yield* decodeFound(
+          yield* sql`WITH best AS (
+              SELECT items.seq, row_number() OVER (
+                PARTITION BY threadId ORDER BY count(*) DESC, items.seq DESC
+              ) AS nth
+              FROM json_each(${JSON.stringify(long.map(quoted))}) AS word
+                CROSS JOIN item_search JOIN items ON items.seq = item_search.rowid
+              WHERE item_search MATCH word.value
+                AND threadId IN (SELECT value FROM json_each(${JSON.stringify(left.map(({ id }) => id))}))
+              GROUP BY items.seq
+            )
+            SELECT threadId, items.id AS itemId, at, text, 0 AS more
+            FROM best JOIN items USING (seq) JOIN item_texts USING (seq)
+            WHERE nth = 1 ORDER BY seq DESC LIMIT ${LISTED + 1}`,
+        )
+        const inItems = new Set(found.map(({ threadId }) => threadId))
+        const byName = left.flatMap(({ id }) =>
+          inItems.has(id) ? [] : { threadId: id, itemId: null, at: null, text: '', more: 0 },
+        )
+        // With more than are listed, some of these have an item too, and are left out below.
+        return [...found, ...byName]
+      })
       return Store.of({
         accounts: sql`SELECT * FROM accounts ORDER BY rowid`.pipe(Effect.flatMap(decodeAccounts), Effect.orDie),
         addAccount: (account) => sql`INSERT INTO accounts ${sql.insert(account)}`.pipe(Effect.asVoid, Effect.orDie),
@@ -597,36 +680,11 @@ export class Store extends Context.Service<
         search: (words) => {
           const [long, short] = [words.filter(isLong), words.filter((word) => !isLong(word))]
           if (long.length === 0) return Effect.succeed({ found: [], cut: false })
-          const all = long.map((word) => `"${word.replaceAll('"', '""')}"`).join(' ')
           return Effect.gen(function* () {
-            // What an item is, and its text, are inside its JSON: without short words, only read for the chats that are listed.
-            const found = yield* decodeFound(
-              yield* sql`WITH
-                hits AS MATERIALIZED (
-                  SELECT items.seq, threadId
-                  FROM item_search JOIN items ON items.seq = item_search.rowid JOIN item_texts ON item_texts.seq = items.seq
-                  WHERE ${sql.and([
-                    sql`item_search MATCH ${all}`,
-                    ...short.map((word) => sql`instr(lower(item_texts.text), lower(${word})) > 0`),
-                  ])}
-                  ORDER BY item_search.rowid DESC LIMIT ${GROUPED}
-                ),
-                chats AS MATERIALIZED (
-                  SELECT threadId, max(seq) AS newest, count(*) - 1 AS more FROM hits
-                  GROUP BY threadId ORDER BY newest DESC LIMIT ${LISTED + 1}
-                ),
-                shown AS MATERIALIZED (
-                  SELECT newest, more, coalesce(
-                    max(CASE WHEN json ->> '$.content._tag' IN ('UserMessage', 'AgentMessage', 'Proposal', 'Answers')
-                      THEN seq END),
-                    newest
-                  ) AS seq
-                  FROM chats JOIN hits USING (threadId) JOIN items USING (seq) GROUP BY chats.threadId
-                )
-                SELECT items.threadId, items.id AS itemId, items.at, item_texts.text, more
-                FROM shown JOIN items USING (seq) JOIN item_texts USING (seq) ORDER BY newest DESC`,
-            )
-            const grouped = found.reduce((sum, { more }) => sum + 1 + more, 0)
+            const inOne = yield* inOneItem(long, short)
+            const grouped = inOne.reduce((sum, { more }) => sum + 1 + more, 0)
+            const spread = inOne.length > LISTED ? [] : yield* spreadOver(long, short, inOne)
+            const found = [...inOne, ...spread]
             return { found: found.slice(0, LISTED), cut: found.length > LISTED || grouped === GROUPED }
           }).pipe(Effect.orDie)
         },

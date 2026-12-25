@@ -2,15 +2,7 @@ import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useContext, useEffect, useRef, useState } from 'react'
-import {
-  type ItemId,
-  isActive,
-  type Project,
-  type ProjectId,
-  SCRATCH,
-  type ThreadId,
-  type Workspace,
-} from '../shared/domain.ts'
+import { isActive, type Project, type ProjectId, SCRATCH, type ThreadId, type Workspace } from '../shared/domain.ts'
 import { goToArea, keepFocus, useLostRows } from './areas.ts'
 import { walkRows } from './arrows.ts'
 import { BackendStopped } from './BackendStopped.tsx'
@@ -478,8 +470,8 @@ export const App = () => {
       {helping && <Shortcuts onChange={() => setSettings('shortcuts')} onClose={() => setHelping(false)} />}
       {searching && (
         <ChatSearch
-          onOpen={(threadId: ThreadId, itemId: ItemId) => {
-            setTarget({ threadId, itemId })
+          onOpen={(threadId, itemId) => {
+            setTarget(itemId && { threadId, itemId })
             setCompared(null)
             openThread(threadId)
           }}

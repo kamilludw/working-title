@@ -756,6 +756,40 @@ describe('search', () => {
     }),
   )
 
+  it.live('finds a chat that has the words in different places, after those with all in one', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const { newThread, store, threads } = yield* launch
+      const [split, named] = [yield* newThread, yield* newThread]
+      const [whole, other] = [yield* newThread, yield* newThread]
+      const ask = (text: string) => item('q', { _tag: 'UserMessage', text })
+      const reply = (text: string) => item('r', { _tag: 'AgentMessage', text })
+      yield* store.saveItems(whole, [ask('why does the basket lose an ostrich?')])
+      yield* store.saveItems(split, [ask('why is the basket empty?'), reply('The ostrich ate it, my mv says.')])
+      yield* store.saveItems(named, [ask('look'), reply('It was the ostrich.')])
+      yield* store.saveItems(other, [ask('the basket')])
+      yield* threads.renameThread(named, 'Basket total')
+      const find = (query: string) =>
+        Effect.map(store.search(wordsIn(query)), ({ found }) =>
+          found.map(({ itemId, threadId }): [ThreadId, string | null] => [threadId, itemId]),
+        )
+      assert.deepStrictEqual(yield* find('basket ostrich'), [
+        [whole, 'q'],
+        [named, 'r'],
+        [split, 'r'],
+      ])
+      // The one with the most of them is shown.
+      assert.deepStrictEqual(yield* find('basket ostrich says'), [[split, 'r']])
+      assert.deepStrictEqual(yield* find('empty mv'), [[split, 'q']])
+      assert.deepStrictEqual(yield* find('basket total'), [[named, null]])
+      assert.deepStrictEqual(yield* find(`empty ${basename(dir)}`), [[split, 'q']])
+      assert.deepStrictEqual(yield* find('basket ostrich nowhere'), [])
+      assert.deepStrictEqual(yield* find('mv'), [])
+      yield* threads.deleteThread(named)
+      assert.deepStrictEqual(yield* find('basket total'), [])
+    }),
+  )
+
   it.live('finds a chat by a short word, however many newer matches the long one has', () =>
     Effect.gen(function* () {
       const { launch } = yield* setup
@@ -798,7 +832,7 @@ describe('search', () => {
       yield* first.store.saveItems(id, [item('a', { _tag: 'Answers', answers }), command(0)])
       const found = (store: typeof first.store) =>
         Effect.forEach(['postgres', 'colour', 'needle'], (word) =>
-          Effect.map(store.search([word]), ({ found }) => found.map(({ itemId }) => itemId)),
+          Effect.map(store.search([word]), ({ found }) => found.map(({ itemId }): string | null => itemId)),
         )
       assert.deepStrictEqual(yield* found(first.store), [['a'], ['a'], ['c0']])
       yield* first.quit
