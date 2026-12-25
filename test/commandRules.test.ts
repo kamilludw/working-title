@@ -611,12 +611,13 @@ describe('missingRules', () => {
     for (const test of ['pnpm test', 'pnpm t', 'pnpm tst'])
       for (const more of [
         ...['--filter api', '--filter=api', '-F api', '-filter api', '--filter-prod api', 'src/a.test.ts --filter api'],
-        ...['-r', '-sr', '--recursive', '--recurs', '-w', '--workspace-root'],
+        ...['-r', '-sr', '--recursive', '--rec', '-w', '--workspace-root'],
       ])
         expect(missing(`${test} ${more}`, test), `${test} ${more}`).toBeNull()
     for (const [line, rule] of [
       ['pnpm test --run src/a.test.ts', 'pnpm test'],
       ['pnpm test --reporter=dot --watch -t basket', 'pnpm test'],
+      ['pnpm test --record', 'pnpm test'],
       ['pnpm test -- --filter api -r', 'pnpm test'],
       // The script gets those.
       ['pnpm run test --filter api', 'pnpm run test'],

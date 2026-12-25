@@ -344,7 +344,7 @@ const MORE_PACKAGES = /^-[a-zA-Z]*[Fw]|^-+(filter|include-w|w$|workspace-r)/
 /** The one script for which plain pnpm does that too: what follows any other goes to the script. */
 const PNPM_TEST = /^t(e?st)?$/
 /** The same for every package. */
-const ALL_PACKAGES = /^-[a-zA-Z]*r|^-+recurs/
+const ALL_PACKAGES = /^-[a-zA-Z]*r|^-+rec(u|$)/
 
 /** What a runner starts, with its arguments. */
 const startedBy = ([tool = '', ...args]: ReadonlyArray<string>) => {
