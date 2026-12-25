@@ -4,8 +4,8 @@ export const FORMULA = '\uE000'
 /** The marks of the lists and quotes that a line is in. */
 const PREFIX = /^[ \t]*(?:(?:>|[-*+]|\d+[.)])[ \t]+)*/
 const CODE = /^(?:`{3,}(?=[^`]*$)|~{3,})/
-/** Code comes first, as nothing in it is a formula. */
-const IN_LINE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(?<!\\)\\\([^`]+?\\\)/g
+/** Code and the addresses of links come first, as nothing in them is a formula. */
+const IN_LINE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\]\((?:<[^>]*>|(?:\\.|[^\\\s)])*)|(?<!\\)\\\([^`]+?\\\)/g
 
 /** What comes after the first closing mark in a line. */
 const afterEnd = (text: string, mark: string) => (mark === '$$' ? /\$\$(.*)$/ : /(?<!\\)\\\](.*)$/).exec(text)?.[1]
@@ -48,7 +48,7 @@ export const markFormulas = (text: string): string => {
         continue
       }
     }
-    marked.push(line.replace(IN_LINE, (found, ticks) => (ticks === undefined ? `\`${FORMULA}${found}\`` : found)))
+    marked.push(line.replace(IN_LINE, (found) => (found.startsWith('\\(') ? `\`${FORMULA}${found}\`` : found)))
   }
   return marked.join('\n')
 }

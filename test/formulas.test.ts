@@ -64,6 +64,7 @@ describe('formulas in a reply', () => {
     ['in a diff of Markdown', text('```diff', '- ```', '\\[x\\]', '```')],
     ['as brackets in a text', '\\[WIP\\] Done, \\[a\\](b)'],
     ['as notes', text('\\[1\\] Smith', '\\[2\\] Jones, see \\[1\\]')],
+    ['in the address of a link', '[a](https://x.org/A_\\(b\\)) and [c](<src/\\(d e\\)/f.ts>)'],
     ['with a backslash of its own', '\\\\(x\\\\)'],
     ['as prices and variables', 'From $5 to $6, `echo $$`, $$ or $$'],
     ['with code before its end', text('\\[ x', '```', '\\]', '```')],
