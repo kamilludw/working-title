@@ -1,6 +1,6 @@
 import { useAtomValue } from '@effect/atom-react'
 import { AsyncResult } from 'effect/reactivity'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { NotificationPreferences } from '../shared/preferences.ts'
 import { About } from './About.tsx'
 import { type Call, preferencesAtom } from './backend.ts'
@@ -19,6 +19,13 @@ const SWITCHES: ReadonlyArray<{
 export const NotificationSettings = ({ call }: { readonly call: (request: Call) => Promise<boolean> }) => {
   const preferences = useAtomValue(preferencesAtom)
   const [saving, setSaving] = useState(false)
+  const [refused, setRefused] = useState(false)
+  useEffect(() => {
+    const read = () => void window.bridge.areNotificationsRefused().then(setRefused)
+    read()
+    window.addEventListener('focus', read)
+    return () => window.removeEventListener('focus', read)
+  }, [])
   if (!AsyncResult.isSuccess(preferences)) return null
   const { notifications } = preferences.value
   const set = async (changed: Partial<NotificationPreferences>) => {
@@ -29,6 +36,11 @@ export const NotificationSettings = ({ call }: { readonly call: (request: Call) 
   return (
     <div data-keep>
       <p className="pb-2 text-muted">What macOS notifies you of. Only about chats that you aren’t looking at.</p>
+      {refused && (
+        <p className="pb-2 text-warn">
+          macOS didn’t show the last one. Allow Hearthside in System Settings → Notifications.
+        </p>
+      )}
       <div className="space-y-3">
         {SWITCHES.map(({ about, key, label }) => (
           <div key={key}>

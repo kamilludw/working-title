@@ -227,6 +227,32 @@ test('choose what to hear about', async ({ hearthside }) => {
   await expect.poll(() => notifications(hearthside)).toMatchObject([{ silent: false, title: 'shop · hello' }])
 })
 
+test('see in the settings that macOS refuses notifications', async ({ hearthside }) => {
+  const { app, page } = hearthside
+  const refused = page.getByText('macOS didn’t show the last one.')
+  const last = (event: string) =>
+    app.evaluate((_, event) => {
+      const { notifications } = globalThis as unknown as Shared
+      notifications.at(-1)?.emit(event as 'show')
+    }, event)
+  await hearthside.send('hello')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Notifications' }).click()
+  await expect(page.getByRole('switch')).toHaveCount(3)
+  await expect(refused).toBeHidden()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await leaveWindow(page)
+  await hearthside.send('again')
+  await expect.poll(async () => (await notifications(hearthside)).length).toBeGreaterThan(0)
+  await last('failed')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Notifications' }).click()
+  await expect(refused).toBeVisible()
+  await last('show')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(refused).toBeHidden()
+})
+
 test('pin and archive chats, and go through them with the keyboard', async ({ hearthside }) => {
   const { page } = hearthside
   const titles = () =>

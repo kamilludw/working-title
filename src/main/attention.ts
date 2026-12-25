@@ -23,6 +23,9 @@ export const makeAttention = (app: {
   /** Also keeps them from being collected as garbage, and their clicks with them. */
   const shown = new Map<ThreadId, Notification>()
 
+  /** Whether macOS refused the last one that it said anything about. */
+  let refused = false
+
   const withdraw = (id: ThreadId) => {
     shown.get(id)?.close()
     shown.delete(id)
@@ -42,7 +45,13 @@ export const makeAttention = (app: {
       if (approvalId !== null && chosen) app.answer({ _tag: 'Answer', threadId, approvalId, decision: chosen.decision })
     })
     // macOS only shows them for a signed app, and when the user allows it.
-    notification.on('failed', (_, error) => console.error('The notification was not shown.', error))
+    notification.on('failed', (_, error) => {
+      refused = true
+      console.error('The notification was not shown.', error)
+    })
+    notification.on('show', () => {
+      refused = false
+    })
     shown.set(threadId, notification)
     notification.show()
   }
@@ -54,6 +63,7 @@ export const makeAttention = (app: {
   }
 
   return {
+    isRefused: () => refused,
     receive: (message: ToMain) => {
       switch (message._tag) {
         case 'BusyChats':

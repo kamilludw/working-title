@@ -598,6 +598,7 @@ const general = (): General => {
     openAtLogin: !app.isPackaged ? null : status === 'requires-approval' ? 'needsApproval' : openAtLogin ? 'on' : 'off',
   }
 }
+ipcMain.handle('notifications-refused', (event) => isOurs(event) && attention.isRefused())
 ipcMain.handle('general', (event) => (isOurs(event) ? general() : null))
 ipcMain.handle('set-quick-ask', (event, wanted: unknown) => {
   if (!isOurs(event)) return null

@@ -95,6 +95,8 @@ const bridge = {
   confirmStop: (program: string): Promise<boolean> => ipcRenderer.invoke('confirm-stop', program),
   appearance: (): Promise<Appearance> => ipcRenderer.invoke('appearance'),
   setAppearance: (appearance: Appearance): Promise<void> => ipcRenderer.invoke('set-appearance', appearance),
+  /** Whether macOS refused to show the last notification. */
+  areNotificationsRefused: (): Promise<boolean> => ipcRenderer.invoke('notifications-refused'),
   /** Null in Quick ask's window, as these are the settings of the main one. */
   general: (): Promise<General | null> => ipcRenderer.invoke('general'),
   setQuickAsk: (keys: QuickAskKeys | null): Promise<General | null> => ipcRenderer.invoke('set-quick-ask', keys),
