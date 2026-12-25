@@ -522,6 +522,46 @@ test('send images', async ({ hearthside }) => {
   await expect(large).toBeHidden()
 })
 
+test('Enter waits for a picture that is still being added', async ({ hearthside }) => {
+  const adding = hearthside.page.getByText('Adding…')
+  await hearthside.beforeAnswers(async () => {
+    await give(hearthside, 'paste', 100)
+    await expect(adding).toBeVisible()
+    await box(hearthside).pressSequentially('what is this?')
+    await box(hearthside).press('Enter')
+    await expect(box(hearthside)).toHaveValue('what is this?')
+  })
+  await expect(hearthside.transcript()).toContainText('[images: 1]')
+  await expect(box(hearthside)).toHaveValue('')
+
+  // Whoever goes on typing isn't done.
+  await hearthside.beforeAnswers(async () => {
+    await give(hearthside, 'paste', 100)
+    await expect(adding).toBeVisible()
+    await box(hearthside).press('Enter')
+    await box(hearthside).pressSequentially('and')
+  })
+  await expect(hearthside.page.getByRole('button', { name: 'Remove image' })).toBeVisible()
+  await expect(box(hearthside)).toHaveValue('and')
+
+  // Without one of its pictures the question may mean nothing.
+  await hearthside.beforeAnswers(async () => {
+    await box(hearthside).evaluate(async (element) => {
+      const data = new DataTransfer()
+      const canvas = new OffscreenCanvas(9, 9)
+      canvas.getContext('2d')
+      const good = await canvas.convertToBlob({ type: 'image/png' })
+      for (const part of [good, 'broken']) data.items.add(new File([part], 'a.png', { type: 'image/png' }))
+      element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+    })
+    await expect(adding).toBeVisible()
+    await box(hearthside).press('Enter')
+  })
+  await expect(hearthside.page.getByRole('alert')).toContainText('could not be read')
+  await expect(hearthside.page.getByRole('button', { name: 'Remove image' })).toHaveCount(2)
+  await expect(box(hearthside)).toHaveValue('and')
+})
+
 test('a tall picture comes in parts that can be read', async ({ hearthside }) => {
   const images = () => hearthside.page.getByRole('list', { name: 'Images' }).locator('img')
   const sizes = () =>

@@ -196,21 +196,24 @@ export const Composer = (props: {
     setText((typed) => [text, typed].filter(Boolean).join('\n\n'))
     setImages((added) => [...images, ...added])
   }
-  /** The text that Enter was pressed on before the list was there. Whatever the user does next takes that back. */
-  const [picking, setPicking] = useState<string | null>(null)
+  /**
+   * The text that Enter was pressed on before the list, or an image, was there. Whatever the user does next takes that
+   * back.
+   */
+  const [early, setEarly] = useState<{ readonly text: string; readonly now: boolean } | null>(null)
   useEffect(() => {
-    if (picking === null || completing.isLoading) return
-    setPicking(null)
-    if (picking !== text) return
+    if (early === null || completing.isLoading || adding > 0) return
+    setEarly(null)
+    if (early.text !== text) return
     if (choice && choice.id !== query) choose(choice.id)
-    else void send((message) => props.onSend(message, false))
-  }, [picking, completing.isLoading])
+    else void send((message) => props.onSend(message, early.now))
+  }, [early, completing.isLoading, adding])
   const addImages = async (files: ReadonlyArray<File>) => {
     setAdding((n) => n + files.length)
     const added: Array<ImageId> = []
     const read = await Promise.allSettled(files.map(readImage))
     // In one request: the next image that works would take away what was wrong with this one.
-    await call((client) =>
+    const isSaved = await call((client) =>
       Effect.forEach(
         read.flatMap((image) =>
           image.status === 'fulfilled' ? image.value.parts.map((base64) => ({ ...image.value, base64 })) : [],
@@ -226,6 +229,8 @@ export const Composer = (props: {
     )
     const unread = read.find((image) => image.status === 'rejected')
     if (unread) report(registry, new Set(['AddImage']), Exit.fail(unread.reason))
+    // The message may mean nothing without it.
+    if (unread || !isSaved) setEarly(null)
     setImages((before) => [...before, ...added])
     setAdding((n) => n - files.length)
   }
@@ -278,7 +283,7 @@ export const Composer = (props: {
   }
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const { key, metaKey } = event
-    if (isAct(event)) setPicking(null)
+    if (isAct(event)) setEarly(null)
     if (!metaKey && inMenu(event)) return event.preventDefault()
     // `isComposing`: Enter also confirms a word in Japanese, Chinese and Korean input.
     if (event.nativeEvent.isComposing) return
@@ -300,7 +305,7 @@ export const Composer = (props: {
       event.preventDefault()
       // An Enter held down from elsewhere, say after renaming the thread, must not send the draft.
       if (event.repeat) return
-      if (completing.isLoading && !choice && !metaKey) setPicking(text)
+      if (adding > 0 || (completing.isLoading && !choice && !metaKey)) setEarly({ text, now: metaKey })
       else void send((message) => props.onSend(message, metaKey))
     }
   }
@@ -411,11 +416,11 @@ export const Composer = (props: {
               take(files)
             }}
             onKeyDown={onKeyDown}
-            onPointerDown={() => setPicking(null)}
+            onPointerDown={() => setEarly(null)}
             onBlur={({ currentTarget }) => {
               // Only the window lost it, to another app.
               if (document.activeElement === currentTarget) return
-              setPicking(null)
+              setEarly(null)
               setClosed(true)
             }}
           />
