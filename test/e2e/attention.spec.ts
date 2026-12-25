@@ -100,16 +100,16 @@ test('hear about chats out of sight, and answer from outside the window', async 
   expect(await notifications(hearthside)).toEqual([])
   expect((await trayMenu(hearthside)).slice(0, 6)).toEqual([
     'Needs you',
-    'approve this',
+    'shop · approve this',
     'Working',
-    'slow one',
+    'shop · slow one',
     '-',
     'Open',
   ])
   await leaveWindow(page)
   await expect
     .poll(() => notifications(hearthside))
-    .toEqual([{ title: 'slow one', body: 'Done at last.', silent: true, actions: [] }])
+    .toEqual([{ title: 'shop · slow one', body: 'Done at last.', silent: true, actions: [] }])
   await expect(row(hearthside, 'slow one')).toContainText('Unread')
 
   // Opening it is reading it.
@@ -131,7 +131,7 @@ test('hear about chats out of sight, and answer from outside the window', async 
   await hearthside.send('approve more')
   await expect(page.getByRole('button', { name: 'Allow once' })).toBeVisible()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await trayMenu(hearthside, 'slow one')
+  await trayMenu(hearthside, 'shop · slow one')
   await expect(heading(page, 'slow one')).toBeVisible()
   await page.getByRole('button', { name: 'Decline' }).click()
   await expect.poll(() => badge(hearthside)).toBe('1')
@@ -144,7 +144,7 @@ test('hear about chats out of sight, and answer from outside the window', async 
     .poll(() => notifications(hearthside))
     .toEqual([
       {
-        title: 'slow one',
+        title: 'shop · slow one',
         body: 'Run this command?\nmake test\nNeeds network access',
         silent: true,
         actions: ['Allow once', 'Decline'],
@@ -158,7 +158,7 @@ test('hear about chats out of sight, and answer from outside the window', async 
   await expect.poll(() => badge(hearthside)).toBe('1')
   await expect
     .poll(() => notifications(hearthside))
-    .toEqual([{ title: 'slow one', body: 'You chose decline', silent: true, actions: [] }])
+    .toEqual([{ title: 'shop · slow one', body: 'You chose decline', silent: true, actions: [] }])
 })
 
 test('choose what to hear about', async ({ hearthside }) => {
@@ -182,7 +182,7 @@ test('choose what to hear about', async ({ hearthside }) => {
   await hearthside.send('hello')
   await expect(row(hearthside, 'hello')).toContainText('Unread')
   await hearthside.send('approve this')
-  await expect.poll(() => notifications(hearthside)).toMatchObject([{ silent: false, title: 'hello' }])
+  await expect.poll(() => notifications(hearthside)).toMatchObject([{ silent: false, title: 'shop · hello' }])
 })
 
 test('pin and archive chats, and go through them with the keyboard', async ({ hearthside }) => {
@@ -435,9 +435,9 @@ test('the menu bar says how many more chats there are, and leads to them', async
     await hearthside.send(`approve ${count}`)
     await expect(heading(hearthside.page, `approve ${count}`)).toBeVisible()
     await expect.poll(() => badge(hearthside)).toBe(String(count))
-    if (count === 8) expect((await trayMenu(hearthside)).slice(8, 11)).toEqual(['approve 8', '-', 'Open'])
+    if (count === 8) expect((await trayMenu(hearthside)).slice(8, 11)).toEqual(['shop · approve 8', '-', 'Open'])
   }
-  expect((await trayMenu(hearthside)).slice(8, 12)).toEqual(['approve 8', '2 more…', '-', 'Open'])
+  expect((await trayMenu(hearthside)).slice(8, 12)).toEqual(['shop · approve 8', '2 more…', '-', 'Open'])
   await hearthside.page.getByRole('button', { name: 'Settings', exact: true }).click()
   await trayMenu(hearthside, '2 more…')
   await expect(heading(hearthside.page, 'Overview')).toBeVisible()

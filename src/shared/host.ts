@@ -4,8 +4,15 @@ import type { ApprovalId, ThreadId } from './domain.ts'
 export interface BusyChat {
   readonly threadId: ThreadId
   readonly title: string
+  /** The name of its project. Null for a chat without one. */
+  readonly project: string | null
   readonly needsYou: boolean
 }
+
+export const shorten = (text: string, length: number) => (text.length > length ? `${text.slice(0, length)}…` : text)
+/** What a chat is called outside the window. The project comes first, as macOS cuts the end. */
+export const fullTitle = (project: string | null, title: string) =>
+  project === null ? title : `${shorten(project, 24)} · ${title}`
 
 /** How the backend ends when a full disk kept it from starting. The number that the system has for that. */
 export const DISK_FULL = 28

@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Effect, Exit, Layer, Option, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
@@ -21,12 +21,14 @@ import {
   type FileChange,
   type Item,
   ItemId,
+  ProjectId,
   type Retry,
+  SCRATCH,
   type Thread,
   ThreadId,
   type Workspace,
 } from '../src/shared/domain.ts'
-import type { Answer, ToMain } from '../src/shared/host.ts'
+import { type Answer, fullTitle, type ToMain } from '../src/shared/host.ts'
 import { soon } from './soon.ts'
 
 const setup = Effect.gen(function* () {
@@ -101,7 +103,7 @@ const setup = Effect.gen(function* () {
 describe('what the user hears about', () => {
   it.live('is a chat that finished out of sight, until it is opened', () =>
     Effect.gen(function* () {
-      const { launch } = yield* setup
+      const { dir, launch } = yield* setup
       const first = yield* launch
       const id = yield* first.newThread
       yield* first.threads.look([id], true)
@@ -113,7 +115,14 @@ describe('what the user hears about', () => {
       yield* first.threads.sendTurn(id, 'unseen')
       yield* first.until(() => first.news().length > 0)
       assert.deepStrictEqual(first.news(), [
-        { _tag: 'Notify', threadId: id, title: 'seen', body: 'Echo: unseen', sound: false, approvalId: null },
+        {
+          _tag: 'Notify',
+          threadId: id,
+          title: `${basename(dir)} · seen`,
+          body: 'Echo: unseen',
+          sound: false,
+          approvalId: null,
+        },
       ])
       assert.isNumber((yield* first.threadOf(id))?.unread)
       yield* first.quit
@@ -218,16 +227,19 @@ describe('what the user hears about', () => {
 
   it.live('is a question, which the notification can answer', () =>
     Effect.gen(function* () {
-      const { launch } = yield* setup
+      const { dir, launch } = yield* setup
       const { answer, busy, news, newThread, threads, until } = yield* launch
       const threadId = yield* newThread
       yield* threads.sendTurn(threadId, 'approve this')
       yield* until(() => news().length > 0)
       const [asked] = news()
-      assert.deepInclude(asked, { title: 'approve this', body: 'Run this command?\nmake test\nNeeds network access' })
+      assert.deepInclude(asked, {
+        title: `${basename(dir)} · approve this`,
+        body: 'Run this command?\nmake test\nNeeds network access',
+      })
       assert.deepStrictEqual(busy(), {
         _tag: 'BusyChats',
-        chats: [{ threadId, title: 'approve this', needsYou: true }],
+        chats: [{ threadId, title: 'approve this', project: basename(dir), needsYou: true }],
         working: false,
       })
       if (asked?._tag !== 'Notify' || asked.approvalId === null) return assert.fail('no answers')
@@ -360,7 +372,7 @@ describe('what the user hears about', () => {
     const bodyOf = (...items: ReadonlyArray<Item>) => bodyIn({ _tag: 'Idle' }, ...items)
     const bodyIn = (state: Thread['state'], ...items: ReadonlyArray<Item>) => {
       const thread = { id: ThreadId.make('t'), title: 't', state } as Thread
-      const told = Announcements.notification(thread, { items, approvals: [] }, false)
+      const told = Announcements.notification(thread, null, { items, approvals: [] }, false)
       return told._tag === 'Notify' && told.body
     }
     const said = item({ _tag: 'AgentMessage', text: 'All tests pass.' }, 'completed')
@@ -386,6 +398,7 @@ describe('what the user hears about', () => {
     const ask = (detail: string, reason: string | null = null, changes: ReadonlyArray<FileChange> = []) =>
       Announcements.notification(
         thread,
+        null,
         {
           items: [],
           approvals: [
@@ -583,17 +596,34 @@ describe('search', () => {
   })
 })
 
+it('names the project first, and cuts what is too long', () => {
+  assert.strictEqual(fullTitle('shop', 'Fix the tests'), 'shop · Fix the tests')
+  assert.strictEqual(fullTitle(null, 'Fix the tests'), 'Fix the tests')
+  assert.strictEqual(fullTitle('a'.repeat(30), 'Fix the tests'), `${'a'.repeat(24)}… · Fix the tests`)
+  const chat = (projectId: ProjectId) =>
+    ({ id: ThreadId.make('t'), title: 't', projectId, state: { _tag: 'Running' } }) as Thread
+  const shop = ProjectId.make('shop')
+  const projects = [shop, SCRATCH].map((id) => ({ id, name: `the ${id}`, path: '/', allowed: [] }))
+  assert.deepStrictEqual(
+    Announcements.busyChats({ projects, threads: [chat(shop), chat(SCRATCH)] }).map(({ project }) => project),
+    ['the shop', null],
+  )
+})
+
 it('lists the chats that need the user first, in the order they began to wait', () => {
   const thread = (id: string, state: Thread['state']) => ({ id: ThreadId.make(id), title: id, state }) as Thread
   const waiting = (id: string, since: number) =>
     thread(id, { _tag: 'AwaitingApproval', since, approvalId: 'a' } as Thread['state'])
   assert.deepStrictEqual(
-    Announcements.busyChats([
-      thread('idle', { _tag: 'Idle' }),
-      thread('busy', { _tag: 'Running' }),
-      waiting('second', 2),
-      waiting('first', 1),
-    ]).map(({ title }) => title),
+    Announcements.busyChats({
+      projects: [],
+      threads: [
+        thread('idle', { _tag: 'Idle' }),
+        thread('busy', { _tag: 'Running' }),
+        waiting('second', 2),
+        waiting('first', 1),
+      ],
+    }).map(({ title }) => title),
     ['first', 'second', 'busy'],
   )
 })

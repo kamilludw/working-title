@@ -1,6 +1,6 @@
 import { type MenuItemConstructorOptions, Notification } from 'electron'
 import type { ThreadId } from '../shared/domain.ts'
-import type { Answer, BusyChat, ToMain } from '../shared/host.ts'
+import { type Answer, type BusyChat, fullTitle, shorten, type ToMain } from '../shared/host.ts'
 
 /** More would push the rest of the menu out of sight. */
 const IN_MENU = 8
@@ -76,8 +76,8 @@ export const makeAttention = (app: {
         if (members.length === 0) return []
         return [
           { type: 'header', label },
-          ...members.map(({ threadId, title }) => ({
-            label: title.length > 60 ? `${title.slice(0, 60)}…` : title,
+          ...members.map(({ project, threadId, title }) => ({
+            label: fullTitle(project, shorten(title, 60)),
             click: () => app.openThread(threadId),
           })),
         ]

@@ -1,6 +1,6 @@
 import { Effect, Layer, Option, Stream } from 'effect'
-import { isActive, isChecking, type Thread, type ThreadId, type Workspace } from '../shared/domain.ts'
-import type { Answer, BusyChat, ToMain } from '../shared/host.ts'
+import { isActive, isChecking, SCRATCH, type Thread, type ThreadId, type Workspace } from '../shared/domain.ts'
+import { type Answer, type BusyChat, fullTitle, type ToMain } from '../shared/host.ts'
 import { checkIn, type Transcript } from '../shared/transcript.ts'
 import { Preferences } from './Preferences.ts'
 import { askedIn } from './questions.ts'
@@ -41,8 +41,17 @@ const newsIn = ({ archived, state, unread }: Thread) => {
   return `finished ${unread}`
 }
 
-export const busyChats = (threads: ReadonlyArray<Thread>): ReadonlyArray<BusyChat> => {
-  const chat = ({ id, title }: Thread, needsYou: boolean): BusyChat => ({ threadId: id, title, needsYou })
+type Chats = Pick<Workspace, 'projects' | 'threads'>
+const projectOf = ({ projects }: Pick<Chats, 'projects'>, { projectId }: Thread) =>
+  projectId === SCRATCH ? null : (projects.find(({ id }) => id === projectId)?.name ?? null)
+
+export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat> => {
+  const chat = (thread: Thread, needsYou: boolean): BusyChat => ({
+    threadId: thread.id,
+    title: thread.title,
+    project: projectOf({ projects }, thread),
+    needsYou,
+  })
   const waiting = threads.flatMap((thread) =>
     thread.state._tag === 'AwaitingApproval' ? [{ thread, ...thread.state }] : [],
   )
@@ -65,8 +74,13 @@ export const isWorking = (threads: ReadonlyArray<Thread>) =>
     return state._tag === 'Starting' || state._tag === 'Running'
   })
 
-export const notification = (thread: Thread, { approvals, items }: Transcript, sound: boolean): ToMain => {
-  const about = { _tag: 'Notify', threadId: thread.id, title: thread.title, sound } as const
+export const notification = (
+  thread: Thread,
+  project: string | null,
+  { approvals, items }: Transcript,
+  sound: boolean,
+): ToMain => {
+  const about = { _tag: 'Notify', threadId: thread.id, title: fullTitle(project, thread.title), sound } as const
   const { state } = thread
   if (state._tag === 'AwaitingApproval') {
     const approval = approvals.find(({ id }) => id === state.approvalId)
@@ -120,11 +134,15 @@ export const layer = (main: MainPort) =>
       /** The news of each thread that has been dealt with. */
       const told = new Map<ThreadId, string>()
       let busy = ''
-      let all: ReadonlyArray<Thread> = []
+      let all: Chats = { projects: [], threads: [] }
       let isUnderway = false
 
       const tellBusy = () => {
-        const message = { _tag: 'BusyChats', chats: busyChats(all), working: isUnderway || isWorking(all) } as const
+        const message = {
+          _tag: 'BusyChats',
+          chats: busyChats(all),
+          working: isUnderway || isWorking(all.threads),
+        } as const
         const next = JSON.stringify(message)
         if (next !== busy) main.postMessage(message)
         busy = next
@@ -148,26 +166,28 @@ export const layer = (main: MainPort) =>
         // Deleted since, perhaps.
         const first = yield* Effect.option(Stream.runHead(threads.watch(thread.id)))
         const snapshot = Option.getOrUndefined(Option.flatten(first))
-        if (snapshot?._tag === 'Snapshot') main.postMessage(notification(thread, snapshot, sound))
+        if (snapshot?._tag === 'Snapshot')
+          main.postMessage(notification(thread, projectOf(all, thread), snapshot, sound))
       })
 
       const onWorkspace = Effect.fnUntraced(function* (workspace: Workspace, index: number) {
-        all = workspace.threads
+        all = workspace
+        const { threads: chats } = workspace
         tellBusy()
         // What was unread when the app was closed is no news, but that it crashed is.
         if (index === 0) {
-          for (const thread of all) {
+          for (const thread of chats) {
             const news = newsIn(thread)
             if (news !== null && !threads.cutOff.includes(thread.id)) told.set(thread.id, news)
           }
         }
-        const present = new Set(all.map(({ id }) => id))
+        const present = new Set(chats.map(({ id }) => id))
         for (const threadId of told.keys())
           if (!present.has(threadId)) {
             told.delete(threadId)
             main.postMessage({ _tag: 'Withdraw', threadId })
           }
-        yield* Effect.forEach(all, announce, { discard: true })
+        yield* Effect.forEach(chats, announce, { discard: true })
       })
 
       yield* threads.workspace.pipe(Stream.mapEffect(onWorkspace), Stream.runDrain, Effect.forkScoped)
