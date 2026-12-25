@@ -1418,7 +1418,7 @@ export class Threads extends Context.Service<
           // What costs extra is chosen for each thread.
           const settings = latest ? { ...latest.settings, speed: null, ultracode: null } : UNSET
           // Nor may a new thread do anything before the user says so.
-          const permission = latest && latest.permission !== 'full' ? latest.permission : 'ask'
+          const permission = !aside && latest && latest.permission !== 'full' ? latest.permission : 'ask'
           const row = {
             id: ThreadId.make(randomUUID()),
             projectId,

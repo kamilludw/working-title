@@ -2183,6 +2183,7 @@ describe('Accounts', () => {
       const { id: work } = yield* accounts.add('claude')
       const id = yield* newThread(threads, dir)
       yield* threads.configureThread(id, work, UNSET)
+      yield* threads.setPermission(id, 'edit')
       const other = join(dir, 'other')
       mkdirSync(other)
       const elsewhere = yield* newThread(threads, other)
@@ -2190,8 +2191,10 @@ describe('Accounts', () => {
       assert.strictEqual((yield* threads.createThread(project.id)).account, work)
       // Another agent that was only asked for a review is not what the user works with.
       const review = yield* threads.createThread(project.id, { aside: true })
+      assert.strictEqual(review.permission, 'ask')
       yield* threads.configureThread(review.id, CODEX, UNSET)
-      assert.strictEqual((yield* threads.createThread(project.id)).account, work)
+      const { account, permission } = yield* threads.createThread(project.id)
+      assert.deepStrictEqual([account, permission], [work, 'edit'])
       yield* threads.removeAccount(work)
       // The newest one left that still has its account.
       assert.strictEqual(
