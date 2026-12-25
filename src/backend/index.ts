@@ -5,6 +5,7 @@ import { Cause, Effect, Layer, Logger, ManagedRuntime } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { RpcMiddleware, RpcServer } from 'effect/rpc'
 import type { MessagePortMain } from 'electron'
+import { DISK_FULL } from '../shared/host.ts'
 import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { BackendRpc } from '../shared/rpc.ts'
 import { Accounts } from './Accounts.ts'
@@ -46,7 +47,7 @@ import { Preferences } from './Preferences.ts'
 import { readProjectContext } from './projectContext.ts'
 import { reportHandlers } from './report.ts'
 import { Schedules } from './Schedules.ts'
-import { Store, whyFailed } from './Store.ts'
+import { hadNoRoom, Store, whyFailed } from './Store.ts'
 import { scratchHandlers } from './scratch.ts'
 import { startHandlers } from './start/handlers.ts'
 import { Threads } from './Threads.ts'
@@ -229,7 +230,8 @@ runtime.runPromise(Effect.void).catch((error) => {
   if (stopping) return
   console.error(error)
   log(`could not start: ${describeError(error)}`)
-  process.exit(1)
+  // A message could get lost on the way out.
+  process.exit(hadNoRoom(error, dataDir) ? DISK_FULL : 1)
 })
 
 /** Logs why a request died, and gives the window a reason it can show. */

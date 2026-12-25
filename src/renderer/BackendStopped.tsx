@@ -1,13 +1,15 @@
 import { useState } from 'react'
 
 /** Shown in place of everything: without the backend nothing in the window works. */
-export const BackendStopped = () => {
+export const BackendStopped = ({ diskFull }: { readonly diskFull: boolean }) => {
   const [restarting, setRestarting] = useState(false)
   return (
     <main className="drag flex h-full flex-col items-center justify-center gap-4">
       <div role="alert" className="text-center">
         <h1 className="font-semibold">Hearthside’s background process stopped</h1>
-        <p className="text-muted">Agents and terminals stopped with it.</p>
+        <p className="text-muted">
+          {diskFull ? 'The disk is full. Free some space, then try again.' : 'Agents and terminals stopped with it.'}
+        </p>
       </div>
       <div className="flex gap-2">
         <button

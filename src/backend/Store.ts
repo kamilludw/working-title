@@ -20,6 +20,7 @@ import {
   UNSET,
   Worktree,
 } from '../shared/domain.ts'
+import { hasNoRoom } from '../shared/room.ts'
 import { usedSince } from '../shared/usage.ts'
 import { backUpBefore } from './backup.ts'
 import type { ProviderEvent } from './Driver.ts'
@@ -327,18 +328,26 @@ const fillGaps = Effect.gen(function* () {
 /** Whether the index knows it: that is made of runs of three letters. */
 const isLong = (word: string) => [...word].length >= 3
 
-/** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */
+const isDiskFull = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error.message.includes('database or disk is full') ||
+    isDiskFull(error instanceof SqlError.SqlError ? error.reason.cause : error.cause))
+
+/** Whether it was for want of room that nothing could start. */
+export const hadNoRoom = (error: unknown, folder: string) => isDiskFull(error) || hasNoRoom(folder)
+
 /** What to tell the user when something ended in `cause`, which may be that the database takes nothing. */
 export const whyFailed = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)
   if (!(error instanceof SqlError.SqlError)) return Cause.prettyErrors(cause)[0]?.message ?? 'Unknown error'
   const { cause: origin } = error.reason
   const message = origin instanceof Error ? origin.message : error.message
-  return message.includes('database or disk is full')
+  return isDiskFull(error)
     ? 'The disk is full. Free some space, then try again.'
     : `This could not be saved. ${message}`
 }
 
+/** Local database. Failures are defects: with a broken disk or schema there is nothing useful to recover to. */
 export class Store extends Context.Service<
   Store,
   {

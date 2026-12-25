@@ -7,6 +7,9 @@ export interface BusyChat {
   readonly needsYou: boolean
 }
 
+/** How the backend ends when a full disk kept it from starting. The number that the system has for that. */
+export const DISK_FULL = 28
+
 /** What the backend asks of the main process. */
 export type ToMain =
   /** All chats that work or need the user, those that need them first. `working`: the Mac should stay awake for them. */

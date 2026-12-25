@@ -30,10 +30,11 @@ import { VERSION } from '../shared/build.ts'
 import { type Shortcuts, shortcutsWith } from '../shared/commands.ts'
 import type { ThreadId } from '../shared/domain.ts'
 import { type General, QUICK_ASK_KEYS } from '../shared/general.ts'
-import type { ToMain } from '../shared/host.ts'
+import { DISK_FULL, type ToMain } from '../shared/host.ts'
 import { appendToLog, logFileIn } from '../shared/logFile.ts'
 import { fileNameFor } from '../shared/markdown.ts'
 import { ITEM_ACTIONS, type ItemAction } from '../shared/menu.ts'
+import { hasNoRoom } from '../shared/room.ts'
 import { acceleratorOf } from '../shared/shortcuts.ts'
 import { makeAttention } from './attention.ts'
 import { makeAwake } from './awake.ts'
@@ -61,6 +62,8 @@ let tray: Tray | null = null
 let backend: UtilityProcess | null = null
 let quitting = false
 const crashes: Array<number> = []
+/** Whether that is why the backend is gone. */
+let diskFull = false
 
 /** Each resolves to what went wrong, or an empty text. */
 const DESKTOP: Readonly<Record<DesktopRequest['action'], (path: string) => Promise<string>>> = {
@@ -98,6 +101,7 @@ const startBackend = () => {
   })
   child.on('exit', (code) => {
     backend = null
+    diskFull = code === DISK_FULL
     attention.reset()
     if (quitting) return
     appendToLog(LOG_FILE, `stopped with code ${code}`)
@@ -106,7 +110,7 @@ const startBackend = () => {
     crashes.push(now)
     // Nobody is there to press Restart, and schedules and queued messages count on it.
     if (isHidden() && crashes.filter((at) => at > now - 60_000).length < 3) return restartBackend()
-    window?.webContents.send('backend-stopped')
+    window?.webContents.send('backend-stopped', diskFull)
   })
 }
 const restartBackend = () => {
@@ -364,7 +368,7 @@ const openWindow = () => {
 
 ipcMain.on('connect', (event) => {
   if (!isOurs(event) && !quickAsk.isOurs(event)) return
-  if (!backend) return event.sender.send('backend-stopped')
+  if (!backend) return event.sender.send('backend-stopped', diskFull)
   const { port1, port2 } = new MessageChannelMain()
   backend.postMessage('connect', [port1])
   event.sender.postMessage('port', null, [port2])
@@ -721,8 +725,12 @@ ipcMain.handle('confirm-close-file', async (event, name: string) => {
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }])
 
 // A second instance would sweep the first one's agents and write to the same database.
-if (!app.requestSingleInstanceLock()) app.quit()
-else {
+if (!app.requestSingleInstanceLock()) {
+  // On a full disk nobody gets the lock, and the app would be gone without a word.
+  if (hasNoRoom(app.getPath('userData')))
+    dialog.showErrorBox('The disk is full', 'Free some space, then open Hearthside again.')
+  app.quit()
+} else {
   app.on('second-instance', () => {
     if (app.isReady()) showWindow()
   })

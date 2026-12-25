@@ -102,8 +102,8 @@ const bridge = {
     /** Closes it, and shows a chat in the main window. */
     open: (threadId: ThreadId): Promise<void> => ipcRenderer.invoke('quick-ask-open', threadId),
   },
-  /** The backend is gone, and every request with it. */
-  onBackendStopped: listenTo<[]>('backend-stopped'),
+  /** The backend is gone, and every request with it. Says whether a full disk kept it from starting. */
+  onBackendStopped: listenTo<[boolean]>('backend-stopped'),
   /** Loads the page again too. */
   restartBackend: (): Promise<void> => ipcRenderer.invoke('restart-backend'),
   /** In Finder. */

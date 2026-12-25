@@ -1090,6 +1090,24 @@ test('say so when the database is damaged', async () => {
   expect(readFileSync(join(dir, 'data/logs/backend.log'), 'utf8')).toMatch(/could not start: \w*Error/)
 })
 
+test('say so when a full disk keeps everything from starting', async () => {
+  await expect(page.getByText('Add a project folder to start.')).toBeVisible()
+  const script = join(dir, 'full.cjs')
+  writeFileSync(script, 'process.exit(28)')
+  const pid = await app.evaluate(({ app, utilityProcess }, script) => {
+    const { fork } = utilityProcess
+    utilityProcess.fork = () => fork(script)
+    return app.getAppMetrics().find(({ name }) => name === 'Hearthside backend')?.pid
+  }, script)
+  process.kill(pid ?? 0, 'SIGKILL')
+  await expect(page.getByRole('alert')).toContainText('Agents and terminals stopped')
+  await page.getByRole('button', { name: 'Restart' }).click()
+  await expect(page.getByRole('alert')).toContainText('The disk is full. Free some space')
+  // It is gone before a new page asks for it.
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText('The disk is full. Free some space')
+})
+
 test('the page is locked down', async () => {
   expect(await page.evaluate(() => typeof (globalThis as Record<string, unknown>).require)).toBe('undefined')
   expect(

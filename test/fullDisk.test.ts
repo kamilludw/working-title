@@ -2,10 +2,14 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { SqliteClient } from '@effect/sql-sqlite-node'
+import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
 import { afterEach, assert, beforeEach, describe, it, vi } from 'vitest'
 import { versionOf } from '../src/backend/files/content.ts'
 import { rejected, saveText } from '../src/backend/files/files.ts'
 import { replaceIn } from '../src/backend/files/replace.ts'
+import { hadNoRoom } from '../src/backend/Store.ts'
 
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof fs>()
@@ -51,6 +55,19 @@ describe('a full disk', () => {
     assert.strictEqual(read('a.txt'), 'old')
     assert.strictEqual((await saveText(dir, 'a.txt', 'new', version))._tag, 'Saved')
     assert.strictEqual(read('a.txt'), 'new')
+  })
+
+  it('is told from other reasons why nothing starts', async () => {
+    const failing = (statement: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`PRAGMA max_page_count = 1`
+        return yield* Effect.flip(sql.unsafe(statement))
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: join(dir, 'data.db') })), Effect.runPromise)
+    const full = await failing('CREATE TABLE a (b)')
+    assert.isTrue(hadNoRoom(full, dir))
+    assert.isTrue(hadNoRoom(new Error('It did not start.', { cause: full }), dir))
+    assert.isFalse(hadNoRoom(await failing('SELECT * FROM nothing'), dir))
   })
 
   it('ends a replacement in many files', async () => {

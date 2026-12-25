@@ -98,8 +98,8 @@ export const App = () => {
     trail.current = visit(trail.current, opened)
   }, [opened])
 
-  const [stopped, setStopped] = useState(false)
-  useEffect(() => window.bridge.onBackendStopped(() => setStopped(true)), [])
+  const [stopped, setStopped] = useState<{ readonly diskFull: boolean } | null>(null)
+  useEffect(() => window.bridge.onBackendStopped((diskFull) => setStopped({ diskFull })), [])
   const [fullScreen, setFullScreen] = useState(false)
   useEffect(() => window.bridge.onFullScreen(setFullScreen), [])
 
@@ -315,7 +315,7 @@ export const App = () => {
       : []),
   ])
 
-  if (stopped || AsyncResult.isFailure(workspace)) return <BackendStopped />
+  if (stopped || AsyncResult.isFailure(workspace)) return <BackendStopped diskFull={stopped?.diskFull ?? false} />
   if (!AsyncResult.isSuccess(workspace)) return null
   const { accounts, grants, projects, threads }: Workspace = workspace.value
   const thread = threads.find(({ id }) => id === opened)
