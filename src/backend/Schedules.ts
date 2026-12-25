@@ -155,8 +155,8 @@ export class Schedules extends Context.Service<
           const since = isKept ? current.since : yield* Clock.currentTimeMillis
           if (schedule.on && nextRun(schedule.when, since) === null)
             return yield* new Rejected({ message: 'That time has passed. Choose a later one.' })
-          // Another time may be for later today.
-          const ranFor = isSameTime ? current.ranFor : null
+          // Another time may be for later today, and one for a single date has no other day to run on.
+          const ranFor = isSameTime && schedule.when._tag === 'Weekly' ? current.ranFor : null
           yield* write({ ...schedule, name, id: id ?? ScheduleId.make(randomUUID()), since, ranFor })
         }, changing.withPermit),
         remove: (id) =>

@@ -464,6 +464,51 @@ describe('Schedules', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('run a single one again that is switched on again while its time is still to come', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      const { TZ } = process.env
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (TZ === undefined) delete process.env.TZ
+          else process.env.TZ = TZ
+        }),
+      )
+      process.env.TZ = 'Europe/London'
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      yield* Effect.gen(function* () {
+        const { id: projectId } = yield* (yield* Threads).addProject(dir)
+        const { all, save } = yield* Schedules
+        const when = { _tag: 'Once', at: '2026-12-23T08:03' } as const
+        const [id, account] = [ScheduleId.make('Look'), AccountId.make('codex')]
+        const look = {
+          id,
+          projectId,
+          name: 'Look',
+          message: 'look',
+          account,
+          permission: 'ask',
+          when,
+          on: true,
+        } as const
+        yield* save(look)
+        yield* TestClock.adjust('5 minutes')
+        yield* untilCount(1)
+        process.env.TZ = 'America/New_York'
+        yield* save(look)
+        yield* TestClock.adjust('1 minute')
+        // What the page shows as the next run.
+        const [[saved] = []] = yield* Stream.runCollect(Stream.take(all, 1))
+        assert.strictEqual(saved && nextRun(when, saved.since), at('2026-12-23T08:03'))
+        yield* TestClock.adjust('5 hours')
+        yield* untilCount(2)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('leave alone what the user’s next new chat starts with', () =>
     Effect.gen(function* () {
       const dir = yield* Effect.acquireRelease(

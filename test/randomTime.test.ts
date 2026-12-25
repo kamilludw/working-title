@@ -233,7 +233,7 @@ const play = Effect.fnUntraced(
         const isSame = JSON.stringify(when) === JSON.stringify(plan.when)
         const on = what === 'pause' ? !plan.on : what === 'plan' || plan.on
         const since = isSame && on && plan.on ? plan.since : moment
-        const ranFor = isSame ? plan.ranFor : ''
+        const ranFor = isSame && when._tag === 'Weekly' ? plan.ranFor : ''
         // Its time may have passed while it was off.
         plans[at] = { ...plan, when, since, ranFor, on: on && nextRun(when, since) !== null, message: `s${++count}_` }
         yield* Effect.provide(app.schedules.save(plans[at]), mac.layer)
