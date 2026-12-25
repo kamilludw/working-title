@@ -1027,6 +1027,8 @@ export class Threads extends Context.Service<
                 ({ content }) => content._tag === 'UserMessage' && !content.during,
               )
               thread.workingSince = message?.id ?? null
+              // Stop can come just after the turn before it had ended.
+              thread.stopped = false
               thread.startedAt = Date.now()
               thread.held = thread.row.queue.length > 0
               thread.wokenAt = yield* Clock.currentTimeMillis

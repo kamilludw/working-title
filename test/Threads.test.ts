@@ -3315,6 +3315,28 @@ describe('Messages', () => {
       yield* lastIs(calls, 'interrupt')
       // The agent still has to know what came before.
       assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt'])
+  it.live('does not say that a reply was stopped when Stop came just after the one before', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      yield* threads.interrupt(id)
+      // Something it left running wakes it.
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* stateIs(threads, id, 'Running')
+      yield* emit({ _tag: 'ItemUpdated', item: reply('completed', 'All of it.') })
+      yield* emit(ended)
+      yield* stateIs(threads, id, 'Idle')
+      assert.notInclude(JSON.stringify((yield* snapshot(threads, id)).items), 'Stopped.')
+    }),
+  )
+
       yield* emit({ _tag: 'TurnStarted' })
       yield* emit(ended)
       yield* stateIs(threads, id, 'Running')
