@@ -356,3 +356,22 @@ test('what is typed after a dialog closes goes on where it was', async ({ hearth
   }
   await expect(message).toHaveValue('abc')
 })
+
+test('what is typed after Stop goes into the message box', async ({ hearthside }) => {
+  const { page } = hearthside
+  const stop = button(hearthside, 'Stop')
+  await hearthside.send('wait')
+  await stop.click()
+  await page.keyboard.type('Rather ')
+  await expect(stop).toBeHidden()
+  await expect(hearthside.transcript()).toContainText('Stopped.')
+  await page.keyboard.type('this')
+  await expect(message(hearthside)).toHaveValue('Rather this')
+
+  await hearthside.send('wait')
+  await message(hearthside).fill('ab')
+  await page.keyboard.press('ArrowLeft')
+  await stop.click()
+  await page.keyboard.type('-')
+  await expect(message(hearthside)).toHaveValue('a-b')
+})

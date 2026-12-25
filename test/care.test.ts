@@ -534,7 +534,12 @@ describe('checks after a turn', () => {
         yield* threads.look([queued], true)
         yield* threads.look([], true)
         writeFileSync(go, '')
-        assert.deepStrictEqual(yield* lastly(queued, 'check failed'), ['user', 'pullRequest', 'check failed'])
+        assert.deepStrictEqual(yield* lastly(queued, 'check failed'), [
+          'user',
+          'Stopped.',
+          'pullRequest',
+          'check failed',
+        ])
         yield* until(unread(queued), (at) => at !== null)
         yield* quit
       }),
@@ -972,7 +977,7 @@ describe('checks after a turn', () => {
         assert.deepStrictEqual(yield* next.story(stopped), ['user', 'check interrupted'])
         const quit = 'The app was quit while the agent was working.'
         assert.deepStrictEqual(yield* next.story(wentOn), ['user', 'check interrupted', 'user', quit])
-        assert.deepStrictEqual(yield* next.story(halted), ['user', 'check interrupted', 'user'])
+        assert.deepStrictEqual(yield* next.story(halted), ['user', 'check interrupted', 'user', 'Stopped.'])
         const crash = 'The fake agent crashed.'
         assert.deepStrictEqual(yield* next.story(failed), ['user', 'check interrupted', 'user', crash])
         // What they left unchecked is still due after their next turn.
@@ -1015,7 +1020,7 @@ describe('checks after a turn', () => {
         yield* first.idle(stopped)
         yield* first.settled
         // Not at once: only the user says that it goes on.
-        assert.deepStrictEqual(yield* first.story(stopped), ['user'])
+        assert.deepStrictEqual(yield* first.story(stopped), ['user', 'Stopped.'])
         yield* threads.sendTurn(stopped, 'hello')
         yield* first.lastly(stopped, 'check failed')
         for (const why of ['crash', 'limit']) {
@@ -1108,7 +1113,7 @@ describe('checks after a turn', () => {
         const stopped = yield* waiting
         yield* first.threads.interrupt(stopped)
         yield* first.idle(stopped)
-        assert.deepStrictEqual(yield* goOn(first, stopped), ['user', 'user'])
+        assert.deepStrictEqual(yield* goOn(first, stopped), ['user', 'Stopped.', 'user'])
         const cutOff = yield* waiting
         yield* first.quit
         const next = yield* launch
@@ -1732,7 +1737,7 @@ describe('a chat that looks after its pull request', () => {
         yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Running')
         yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
         yield* first.threads.interrupt(id)
-        assert.deepStrictEqual(yield* first.lastly(id, 'has news'), ['user', NEWS])
+        assert.deepStrictEqual(yield* first.lastly(id, 'has news'), ['user', 'Stopped.', NEWS])
         yield* first.quit
 
         const looked = () => gitHub.calls().length
@@ -1740,14 +1745,14 @@ describe('a chat that looks after its pull request', () => {
         const next = yield* launch
         yield* next.until(Effect.sync(looked), (calls) => calls > before)
         yield* Effect.promise(() => setTimeout(500))
-        assert.deepStrictEqual(yield* next.story(id), ['user', NEWS])
+        assert.deepStrictEqual(yield* next.story(id), ['user', 'Stopped.', NEWS])
         yield* next.threads.sendTurn(id, 'wait')
         yield* next.until(next.threads.findThread(id), ({ state }) => state._tag === 'Running')
         yield* next.quit
 
         const last = yield* launch
         const quit = 'The app was quit while the agent was working.'
-        assert.deepStrictEqual(yield* last.lastly(id, 'has news'), ['user', NEWS, 'user', quit, NEWS])
+        assert.deepStrictEqual(yield* last.lastly(id, 'has news'), ['user', 'Stopped.', NEWS, 'user', quit, NEWS])
         yield* last.threads.sendTurn(id, 'hello')
         yield* last.idle(id)
         // Rather than waiting for the next look.
@@ -1778,14 +1783,19 @@ describe('a chat that looks after its pull request', () => {
         db.close()
 
         const next = yield* launch
-        assert.deepStrictEqual(yield* next.until(next.story(id), (all) => all.length > 2), ['user', NEWS, NEWS])
+        assert.deepStrictEqual(yield* next.until(next.story(id), (all) => all.length > 3), [
+          'user',
+          'Stopped.',
+          NEWS,
+          NEWS,
+        ])
         yield* next.care.SendNews({ threadId: id })
-        assert.deepStrictEqual(yield* next.lastly(id, 'pullRequest'), ['user', NEWS, NEWS, 'pullRequest'])
+        assert.deepStrictEqual(yield* next.lastly(id, 'pullRequest'), ['user', 'Stopped.', NEWS, NEWS, 'pullRequest'])
         yield* next.idle(id)
         // There is none any more.
         yield* next.care.SendNews({ threadId: id })
         yield* Effect.promise(() => setTimeout(500))
-        assert.deepStrictEqual(yield* next.story(id), ['user', NEWS, NEWS, 'pullRequest'])
+        assert.deepStrictEqual(yield* next.story(id), ['user', 'Stopped.', NEWS, NEWS, 'pullRequest'])
         yield* next.quit
       }),
     120_000,
@@ -1834,7 +1844,7 @@ describe('a chat that looks after its pull request', () => {
         const next = yield* launch
         const quit = 'The app was quit while the agent was working.'
         for (const [id, before] of [
-          [stopped, ['user']],
+          [stopped, ['user', 'Stopped.']],
           [cutOff, ['user', quit]],
         ] as const) {
           yield* next.threads.sendTurn(id, `write ${id}.txt`, [], 'later')
@@ -1906,7 +1916,7 @@ describe('a chat that looks after its pull request', () => {
         gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
         const next = yield* launch
         assert.strictEqual(halted(), JSON.stringify([on]))
-        const news = ['user', 'Pull request #12 has news. The agent gets it once you go on.']
+        const news = ['user', 'Stopped.', 'Pull request #12 has news. The agent gets it once you go on.']
         assert.deepStrictEqual(yield* next.lastly(on, 'has news'), news)
         yield* next.threads.sendTurn(on, 'hello')
         yield* next.idle(on)
@@ -2095,6 +2105,7 @@ describe('a chat that looks after its pull request', () => {
         yield* TestClock.adjust('2 seconds')
         assert.deepStrictEqual(yield* lastly(id, 'all checks passed'), [
           'user',
+          'Stopped.',
           'Pull request #12: all checks passed and nothing is open.',
         ])
         assert.isNumber((yield* threads.findThread(id)).unread)
@@ -2107,7 +2118,7 @@ describe('a chat that looks after its pull request', () => {
           'Pull request #12: approved, and can be merged. Not in it: 1 unpushed commit, 1 uncommitted file.',
         )
         yield* care.LookAfter({ threadId: id, pullRequest: null })
-        assert.strictEqual((yield* story(id)).length, 3)
+        assert.strictEqual((yield* story(id)).length, 4)
         yield* quit
       }),
     120_000,

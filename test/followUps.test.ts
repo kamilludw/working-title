@@ -166,7 +166,7 @@ describe('FollowUps', () => {
         assert.deepStrictEqual(yield* waiting, ['and now?'])
         yield* threads.interrupt(id)
         yield* pass('1 minute')
-        assert.deepStrictEqual(yield* said(id), ['wait', 'and now?'])
+        assert.deepStrictEqual(yield* said(id), ['wait', '(Stopped.)', 'and now?'])
         // What waits for the user since Stop still does.
         yield* until(id, 'Idle')
         const { queue } = yield* threads.findThread(id)
@@ -530,7 +530,7 @@ describe('FollowUps', () => {
         yield* threads.interrupt(id)
         yield* until(id, 'Idle')
         yield* pass('1 minute')
-        assert.deepStrictEqual(yield* said(id), ['wait', 'and then?'])
+        assert.deepStrictEqual(yield* said(id), ['wait', '(Stopped.)', 'and then?'])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )

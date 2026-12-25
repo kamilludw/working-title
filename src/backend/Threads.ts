@@ -896,6 +896,10 @@ export class Threads extends Context.Service<
         }
         const { id } = thread.row
         const { startedAt, steering, stopped, wokenAt, workingSince } = thread
+        const last = thread.transcript.items.at(-1)
+        // A step says so itself, and so does what the app sent. Other text just ends.
+        const isTold = last?.status === 'interrupted' && (!('text' in last.content) || 'by' in last.content)
+        if (stopped && failure === null && !isTold) yield* addItem(thread, { _tag: 'Notice', text: 'Stopped.' })
         // It was about this turn: an agent can start the next one by itself.
         thread.stopped = false
         // What it didn't read, it never gets.

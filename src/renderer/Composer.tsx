@@ -394,8 +394,12 @@ export const Composer = (props: {
             type="button"
             className="h-11 rounded-lg border border-line px-4 hover:bg-panel"
             title="Stop (Esc twice)"
-            // Send was here a moment ago.
-            onClick={once(props.onStop)}
+            onClick={(event) => {
+              // Send was here a moment ago.
+              once(props.onStop)(event)
+              // At once: when the button goes, the user may be elsewhere.
+              input.current?.focus()
+            }}
           >
             Stop
           </button>

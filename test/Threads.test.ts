@@ -3269,6 +3269,41 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('says that a reply was stopped, once, unless a step says so', () =>
+    Effect.gen(function* () {
+      const { dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const first = yield* launch
+      const id = yield* newThread(first.threads, dir)
+      const stopped = { _tag: 'Notice', text: 'Stopped.' }
+      const said = (threads: Service) =>
+        Effect.map(snapshot(threads, id), ({ items }) => items.filter(({ content }) => content._tag === 'Notice'))
+      const stopWith = Effect.fnUntraced(function* (item: Item) {
+        yield* first.threads.sendTurn(id, 'a')
+        yield* stateIs(first.threads, id, 'Running')
+        yield* emit({ _tag: 'TurnStarted' })
+        yield* emit({ _tag: 'ItemUpdated', item })
+        yield* snapshotIs(first.threads, id, ({ items }) => items.some((other) => other.id === item.id))
+        yield* first.threads.interrupt(id)
+        yield* emit(ended)
+        yield* stateIs(first.threads, id, 'Idle')
+      })
+      const command = { _tag: 'Command', command: 'make', output: '' } as const
+      yield* stopWith({ id: ItemId.make('step'), status: 'running', content: command })
+      assert.deepStrictEqual(yield* said(first.threads), [])
+      // The agent may have told so itself.
+      yield* stopWith({ id: ItemId.make('told'), status: 'interrupted', content: command })
+      assert.deepStrictEqual(yield* said(first.threads), [])
+      yield* stopWith(reply('running', 'half a sen'))
+      yield* first.quit
+
+      const { threads } = yield* launch
+      const last = (yield* snapshot(threads, id)).items.at(-1)
+      assert.deepStrictEqual([last?.status, last?.content], ['completed', stopped])
+      assert.strictEqual((yield* said(threads)).length, 1)
+    }),
+  )
+
   it.live('stops the turn for a message that can’t wait, also when it is still starting or the agent dies of it', () =>
     Effect.gen(function* () {
       const { calls, crash, dir, emit, launch, ready } = yield* setup
@@ -3280,9 +3315,12 @@ describe('Messages', () => {
       yield* lastIs(calls, 'interrupt')
       // The agent still has to know what came before.
       assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt'])
+      yield* emit({ _tag: 'TurnStarted' })
       yield* emit(ended)
       yield* stateIs(threads, id, 'Running')
       assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt', 'turn b'])
+      // The message says why.
+      assert.notInclude(JSON.stringify((yield* snapshot(threads, id)).items), 'Stopped.')
       yield* emit({ _tag: 'TurnStarted' })
 
       yield* threads.queueMessage(id, say('later'), 'afterTurn')
