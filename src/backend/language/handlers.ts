@@ -672,17 +672,19 @@ export const languageHandlers = Effect.gen(function* () {
           'textDocument/formatting',
           () => ({ textDocument: { uri: uriIn(root, file) }, options: { tabSize, insertSpaces } }),
           (able) => able.filter(({ ownStyle }) => ownStyle === withOwnStyle).slice(-1),
-        ).pipe(Effect.map((answers) => (answers[0] ? { edits: protocol.readTextEdits(answers[0].answer) } : null)))
-      const chosen = yield* askThose(false)
-      if (chosen) return chosen.edits
+        )
+      const [chosen] = yield* askThose(false)
+      // Null is what Biome says when its formatter is off, and others when the text is fine as it is.
+      if (chosen?.answer) return protocol.readTextEdits(chosen.answer)
       const pretty = yield* prettied(root, file, text, onSave ? ON_SAVE : 30_000).pipe(Effect.provideContext(context))
       if (pretty !== null) {
         const end = { line: text.split('\n').length, character: 0 }
         return pretty === text ? [] : [{ range: { start: { line: 0, character: 0 }, end }, text: pretty }]
       }
       if (onSave) return []
-      const other = yield* askThose(true)
-      return other ? other.edits : yield* new Rejected({ message: 'No formatter for this file.' })
+      const [other] = yield* askThose(true)
+      if (!other && !chosen) return yield* new Rejected({ message: 'No formatter for this file.' })
+      return protocol.readTextEdits(other?.answer)
     }),
 
     QuickFixes: Effect.fnUntraced(function* ({ range, ...at }: At & { readonly range: Range }) {

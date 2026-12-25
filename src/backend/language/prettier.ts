@@ -17,7 +17,10 @@ const findPrettier = async (root: string, file: string) => {
   return null
 }
 
-/** The text as the project's own Prettier writes it. Null without one, or where a stranger's code would run. */
+/**
+ * The text as the project's own Prettier writes it. Null without one, for a file it doesn't know, or where a stranger's
+ * code would run.
+ */
 export const prettied = Effect.fn('language.prettied')(function* (
   root: string,
   file: string,
@@ -33,6 +36,8 @@ export const prettied = Effect.fn('language.prettied')(function* (
   const { code, stderr, stdout } = yield* exec
     .run(found.program, ['--stdin-filepath', join(root, file)], options)
     .pipe(Effect.mapError(({ message }) => new Rejected({ message: message.replace(found.program, 'Prettier') })))
+  // Such as Go, in a project of both.
+  if (stderr.includes('No parser could be inferred')) return null
   if (code !== 0) {
     const [why = ''] = stderr.split('\n')
     return yield* new Rejected({

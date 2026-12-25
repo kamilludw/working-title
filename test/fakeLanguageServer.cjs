@@ -1,12 +1,12 @@
 /**
  * A language server in which every word is a symbol, and `def word` its definition. BAD is an error, MEH a warning and
  * CRASH the end. It logs what it is told, one JSON message a line. Uses and moves wait while there is a file with the
- * log's name and `.hold`.
+ * log's name and `.hold`. Without `formats` it says it can format, and then answers null, as Biome does when that is off.
  */
 const { appendFileSync, existsSync, readdirSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { fileURLToPath, pathToFileURL } = require('node:url')
-const { log, pull, versions } = JSON.parse(process.argv[2])
+const { formats, log, pull, versions } = JSON.parse(process.argv[2])
 const root = process.cwd()
 const texts = new Map()
 const send = (message) => {
@@ -132,7 +132,7 @@ const answers = {
     return { changes: Object.fromEntries(changes) }
   },
   'textDocument/formatting': ({ textDocument }) =>
-    find(textOf(textDocument.uri), / +$/g).map(({ range }) => ({ range, newText: '' })),
+    formats ? find(textOf(textDocument.uri), / +$/g).map(({ range }) => ({ range, newText: '' })) : null,
   'textDocument/documentSymbol': ({ textDocument }) =>
     symbols(textDocument.uri).map(({ range, word }) => ({ name: word, kind: 12, range, selectionRange: range })),
   'workspace/symbol': ({ query }) =>

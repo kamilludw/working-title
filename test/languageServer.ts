@@ -13,13 +13,13 @@ export interface Told {
 /** Puts it in the project's own tools, as `typescript-language-server` unless said otherwise. Gives what it was told. */
 export const installLanguageServer = (
   root: string,
-  { command = 'typescript-language-server', pull = false, versions = true } = {},
+  { command = 'typescript-language-server', formats = true, pull = false, versions = true } = {},
 ) => {
   const bin = join(root, 'node_modules', '.bin')
   const log = join(dirname(root), `${command}.log`)
   mkdirSync(bin, { recursive: true })
   writeFileSync(log, '')
-  const quoted = JSON.stringify({ log, pull, versions })
+  const quoted = JSON.stringify({ formats, log, pull, versions })
   writeFileSync(join(bin, command), `#!/bin/sh\nexec '${process.execPath}' '${SERVER}' '${quoted}'\n`)
   chmodSync(join(bin, command), 0o755)
   return (): ReadonlyArray<Told> =>

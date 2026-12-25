@@ -530,6 +530,31 @@ describe('language servers', () => {
     )
   })
 
+  it.live('leave formatting to Prettier when they don’t do it', () => {
+    installLanguageServer(root, { command: 'biome', formats: false })
+    // It never gets ready.
+    script(join(root, 'node_modules/.bin/typescript-language-server'), 'exec sleep 60')
+    const prettier = join(root, 'node_modules/.bin/prettier')
+    return live((handlers) =>
+      Effect.gen(function* () {
+        write('a.ts', '')
+        const a = yield* opened(handlers, 'a.ts', 'one  \n')
+        yield* a.until(({ servers }) => servers[1]?.state._tag === 'Ready')
+        const format = handlers.FormatDocument({ place, path: 'a.ts', tabSize: 2, insertSpaces: true, onSave: true })
+        assert.deepStrictEqual(yield* format, [])
+        write('package.json', '{ "devDependencies": { "prettier": "3" } }')
+        script(prettier, 'echo pretty')
+        assert.deepStrictEqual(
+          (yield* format).map(({ text }) => text),
+          ['pretty\n'],
+        )
+        // Such as Go in a project of both. gopls and rust-analyzer say null for what is fine as it is.
+        script(prettier, `echo '[error] No parser could be inferred for file "a.go".' >&2; exit 2`)
+        assert.deepStrictEqual(yield* format, [])
+      }),
+    )
+  })
+
   it.live('answer about unsaved text and other files', () => {
     installLanguageServer(root)
     write('a.ts', 'old\n')
