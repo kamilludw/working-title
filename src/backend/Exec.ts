@@ -3,6 +3,7 @@ import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promi
 import { Context, Effect, Layer } from 'effect'
 import { Rejected } from '../shared/rejected.ts'
 import { signalGroup } from './AgentProcesses.ts'
+import { afterAwake } from './awakeTime.ts'
 import { LoginEnv } from './LoginEnv.ts'
 import { realGit } from './realGit.ts'
 
@@ -15,7 +16,7 @@ export interface ExecOptions {
   readonly cwd: string
   readonly input?: string
   readonly env?: Readonly<Record<string, string>>
-  /** In milliseconds. 30 seconds unless said otherwise. */
+  /** In milliseconds, while the Mac is awake. 30 seconds unless said otherwise. */
   readonly timeout?: number
   /** Gets what it prints as it comes, both kinds, for tools that take long. */
   readonly onOutput?: (text: string) => void
@@ -73,15 +74,15 @@ export class Exec extends Context.Service<
               signalGroup(pid, 'SIGKILL')
               await isGoneWithin(1_000)
             }
-            const timer = setTimeout(stop, timeout)
+            const cancel = afterAwake(timeout, stop)
             const fail = (why: string) => {
-              clearTimeout(timer)
+              cancel()
               resume(new Rejected({ message: `${command} ${why}` }))
             }
             const end = (code: number | null, signal: NodeJS.Signals | null) => {
               if (stopped) return fail('took too long or said too much, and was stopped.')
               if (code === null) return fail(`was ended by ${signal}.`)
-              clearTimeout(timer)
+              cancel()
               resume(Effect.succeed({ code, ...output }))
             }
             for (const name of ['stdout', 'stderr'] as const)
@@ -105,7 +106,7 @@ export class Exec extends Context.Service<
             // What it left running, such as a server, may hold on to its output for ever.
             child.on('exit', async (code, signal) => {
               if (stopped) return
-              clearTimeout(timer)
+              cancel()
               const said = () => output.stdout.length + output.stderr.length
               for (const last = performance.now() + LONGEST; performance.now() < last; ) {
                 const before = said()
@@ -123,7 +124,7 @@ export class Exec extends Context.Service<
             child.stdin?.on('error', () => {})
             child.stdin?.end(input ?? '')
             return Effect.promise(() => {
-              clearTimeout(timer)
+              cancel()
               return stop()
             })
           })

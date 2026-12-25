@@ -1,6 +1,7 @@
 import { Deferred, Effect, Exit, Queue, Schema, type Scope, Stream } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { AgentProcesses } from '../AgentProcesses.ts'
+import { within } from '../awakeTime.ts'
 import { ProviderError } from '../Driver.ts'
 import type { Env } from '../LoginEnv.ts'
 
@@ -125,17 +126,12 @@ export const make = Effect.fnUntraced(function* (transport: Transport) {
         const waiting = yield* Deferred.make<unknown, ProviderError>()
         pending.set(id, waiting)
         yield* send({ id, method, params })
-        const answer = yield* Deferred.await(waiting).pipe(
-          Effect.timeoutOrElse({
-            duration: '60 seconds',
-            orElse: () =>
-              Effect.andThen(
-                Effect.logWarning(`Codex did not answer ${method}`),
-                new ProviderError({ message: 'Codex didn’t answer. Try again.' }),
-              ),
-          }),
-          Effect.ensuring(Effect.sync(() => pending.delete(id))),
-        )
+        const answer = yield* within(Deferred.await(waiting), 60_000, () =>
+          Effect.andThen(
+            Effect.logWarning(`Codex did not answer ${method}`),
+            new ProviderError({ message: 'Codex didn’t answer. Try again.' }),
+          ),
+        ).pipe(Effect.ensuring(Effect.sync(() => pending.delete(id))))
         return yield* Schema.decodeUnknownEffect(result)(answer).pipe(
           Effect.tapError(() => Effect.logWarning(`Codex gave an unexpected answer to ${method}`)),
           Effect.mapError(

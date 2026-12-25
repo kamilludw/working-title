@@ -14,6 +14,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import { type ApprovalId, type ContextUse, isRefusal, UNSET } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
 import { pastProxies } from '../appTools/access.ts'
+import { within } from '../awakeTime.ts'
 import {
   type DraftRequest,
   type Home,
@@ -202,14 +203,10 @@ export const openSession = Effect.fnUntraced(function* (
     Effect.forkScoped,
   )
 
-  const { account } = yield* Effect.tryPromise({
-    try: () => claude.initializationResult(),
-    catch: failed,
-  }).pipe(
-    Effect.timeoutOrElse({
-      duration: '60 seconds',
-      orElse: () => new ProviderError({ message: 'Claude didn’t start in time. Try again.' }),
-    }),
+  const { account } = yield* within(
+    Effect.tryPromise({ try: () => claude.initializationResult(), catch: failed }),
+    60_000,
+    () => new ProviderError({ message: 'Claude didn’t start in time. Try again.' }),
   )
   yield* requireSignIn(account)
 
@@ -222,23 +219,19 @@ export const openSession = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         const flags = flagSettings(settings)
         if (JSON.stringify(flags) !== applied) {
-          yield* Effect.tryPromise({ try: () => claude.applyFlagSettings(flags), catch: failed }).pipe(
-            Effect.timeoutOrElse({
-              duration: '10 seconds',
-              orElse: () =>
-                new ProviderError({ message: 'Claude didn’t take the new model settings in time. Try again.' }),
-            }),
+          yield* within(
+            Effect.tryPromise({ try: () => claude.applyFlagSettings(flags), catch: failed }),
+            10_000,
+            () => new ProviderError({ message: 'Claude didn’t take the new model settings in time. Try again.' }),
           )
           applied = JSON.stringify(flags)
         }
         if (planning !== isPlanning) {
           const mode = planning ? 'plan' : (options.permissionMode ?? 'default')
-          yield* Effect.tryPromise({ try: () => claude.setPermissionMode(mode), catch: failed }).pipe(
-            Effect.timeoutOrElse({
-              duration: '10 seconds',
-              orElse: () =>
-                new ProviderError({ message: 'Claude didn’t switch Plan first on or off in time. Try again.' }),
-            }),
+          yield* within(
+            Effect.tryPromise({ try: () => claude.setPermissionMode(mode), catch: failed }),
+            10_000,
+            () => new ProviderError({ message: 'Claude didn’t switch Plan first on or off in time. Try again.' }),
           )
           isPlanning = planning
         }

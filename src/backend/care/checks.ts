@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Cause, Effect, FiberMap, Option, Queue, Semaphore, Stream } from 'effect'
 import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
+import { within } from '../awakeTime.ts'
 import { Exec } from '../Exec.ts'
 import { readBranch, readRemotes } from '../github/branch.ts'
 import { type Env, LoginEnv } from '../LoginEnv.ts'
@@ -133,7 +134,7 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
         said += `\n${message}`
         return Effect.succeed('failed' as const)
       }),
-      Effect.timeoutOption(`${MINUTES} minutes`),
+      (checking) => within(Effect.asSome(checking), MINUTES * 60_000, () => Effect.succeedNone),
       Effect.onInterrupt(() => Effect.ignore(put('interrupted'))),
     )
     if (Option.isSome(result)) {
