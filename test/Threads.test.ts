@@ -3294,6 +3294,17 @@ describe('Messages', () => {
       // The agent may have told so itself.
       yield* stopWith({ id: ItemId.make('told'), status: 'interrupted', content: command })
       assert.deepStrictEqual(yield* said(first.threads), [])
+      // Another that ran beside it may have ended.
+      yield* first.threads.sendTurn(id, 'a')
+      yield* stateIs(first.threads, id, 'Running')
+      yield* emit({ _tag: 'TurnStarted' })
+      yield* emit({ _tag: 'ItemUpdated', item: { id: ItemId.make('long'), status: 'running', content: command } })
+      yield* emit({ _tag: 'ItemUpdated', item: { id: ItemId.make('short'), status: 'completed', content: command } })
+      yield* snapshotIs(first.threads, id, ({ items }) => items.at(-1)?.id === 'short')
+      yield* first.threads.interrupt(id)
+      yield* emit(ended)
+      yield* stateIs(first.threads, id, 'Idle')
+      assert.deepStrictEqual(yield* said(first.threads), [])
       yield* stopWith(reply('running', 'half a sen'))
       yield* first.quit
 
@@ -3304,17 +3315,6 @@ describe('Messages', () => {
     }),
   )
 
-  it.live('stops the turn for a message that can’t wait, also when it is still starting or the agent dies of it', () =>
-    Effect.gen(function* () {
-      const { calls, crash, dir, emit, launch, ready } = yield* setup
-      const { threads } = yield* launch
-      const id = yield* newThread(threads, dir)
-      yield* threads.sendTurn(id, 'a')
-      yield* threads.queueMessage(id, say('b'), 'now')
-      yield* Deferred.succeed(ready, undefined)
-      yield* lastIs(calls, 'interrupt')
-      // The agent still has to know what came before.
-      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt'])
   it.live('does not say that a reply was stopped when Stop came just after the one before', () =>
     Effect.gen(function* () {
       const { dir, emit, launch, ready } = yield* setup
@@ -3337,6 +3337,17 @@ describe('Messages', () => {
     }),
   )
 
+  it.live('stops the turn for a message that can’t wait, also when it is still starting or the agent dies of it', () =>
+    Effect.gen(function* () {
+      const { calls, crash, dir, emit, launch, ready } = yield* setup
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* threads.queueMessage(id, say('b'), 'now')
+      yield* Deferred.succeed(ready, undefined)
+      yield* lastIs(calls, 'interrupt')
+      // The agent still has to know what came before.
+      assert.deepStrictEqual(turnsIn(calls), ['turn a', 'interrupt'])
       yield* emit({ _tag: 'TurnStarted' })
       yield* emit(ended)
       yield* stateIs(threads, id, 'Running')
