@@ -543,6 +543,14 @@ test('a tall picture comes in parts that can be read', async ({ hearthside }) =>
   await expect(hint).toBeHidden()
 })
 
+test('a wide picture is shown whole, in the box and in the chat', async ({ hearthside }) => {
+  await give(hearthside, 'paste', 420, 'image/png', 140)
+  const picture = hearthside.page.getByRole('button', { name: 'Enlarge image' }).locator('img')
+  await expect(picture).toHaveCSS('object-fit', 'contain')
+  await box(hearthside).press('Enter')
+  await expect(hearthside.transcript().locator('img')).toHaveCSS('object-fit', 'contain')
+})
+
 test('see what a tool returned', async ({ hearthside }) => {
   const log = hearthside.transcript()
   await hearthside.send('screenshot please')

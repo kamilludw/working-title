@@ -40,7 +40,7 @@ export const Picture = (props: { readonly threadId: ThreadId; readonly id: Image
   return (
     <>
       <button type="button" aria-label="Enlarge image" className="block cursor-zoom-in" onClick={() => setLarge(true)}>
-        <img src={result.value} alt="" className={`object-cover ${box}`} />
+        <img src={result.value} alt="" className={`bg-bg object-contain ${box}`} />
       </button>
       {large && <Enlarged src={result.value} onClose={() => setLarge(false)} />}
     </>
