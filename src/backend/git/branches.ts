@@ -5,7 +5,15 @@ import type { Branch, BranchAction, BranchEvent, Replaced } from '../../shared/r
 import { Commit, type WayBack } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
 import { gitDirOf, isFromFork, sharedGitDir } from '../worktrees/head.ts'
-import { addsNothing, branchFrom, defaultBranch, hasForksCode, isStrange, noteFork } from '../worktrees/repo.ts'
+import {
+  addsNothing,
+  branchFrom,
+  defaultBranch,
+  forgetFork,
+  hasForksCode,
+  isStrange,
+  noteFork,
+} from '../worktrees/repo.ts'
 import { dropStash } from './actions.ts'
 import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
@@ -295,9 +303,12 @@ const newBranch = Effect.fnUntraced(function* (
   if ((yield* commitAt(root, `refs/heads/${branch}`)) !== null)
     return yield* fail(`There is a branch ${branch} already.`)
   const args = ['--no-track', '-c', branch]
-  // Otherwise it would count as the user's own from then on.
+  const forgetUnlessMade = Effect.gen(function* () {
+    if ((yield* commitAt(root, `refs/heads/${branch}`)) === null) yield* forgetFork(root, branch)
+  }).pipe(Effect.ignore)
+  // Before it is there: it would count as the user's own until then, and language servers would start.
   const noted = (made: Events, isFork: boolean): Events =>
-    isFork ? Stream.tap(made, (event) => (event._tag === 'Done' ? noteFork(root, branch) : Effect.void)) : made
+    isFork ? Stream.unwrap(Effect.as(noteFork(root, branch), made)).pipe(Stream.onExit(() => forgetUnlessMade)) : made
   if (start._tag !== 'Base') {
     // It is here already, so there is nothing to refuse.
     const isFork = yield* isStrange(root)

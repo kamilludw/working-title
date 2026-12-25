@@ -26,7 +26,7 @@ import {
 } from '../src/backend/git/branches.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
-import { hasForksCode } from '../src/backend/worktrees/repo.ts'
+import { hasForksCode, isStrange } from '../src/backend/worktrees/repo.ts'
 import type { BranchAction } from '../src/shared/rpc/branches.ts'
 import { Commit, type WayBack } from '../src/shared/rpc/git.ts'
 
@@ -206,8 +206,24 @@ describe('branches', () => {
 
       git('fetch', '-q', '.', 'pr-8-fix')
       git('checkout', '-q', 'FETCH_HEAD')
-      yield* run(make('of-their-commit', { _tag: 'Here' }))
+      // Known from the first moment: what looks at the folder meanwhile may start things.
+      const strange: Array<boolean> = []
+      yield* Stream.runForEach(runBranchAction(root, make('of-their-commit', { _tag: 'Here' })), () =>
+        Effect.map(isStrange(root), (it) => strange.push(it)),
+      )
+      assert.isAbove(strange.length, 1)
+      assert.notInclude(strange, false)
       assert.isTrue(yield* hasForksCode(root, 'of-their-commit'))
+      // One that wasn't made leaves nothing behind for another of that name.
+      git('tag', 'theirs')
+      git('switch', '-q', '--detach', 'theirs')
+      writeFileSync(join(root, '.husky/post-checkout'), 'changed')
+      const blocked = yield* run(make('later', { _tag: 'At', commit: Commit.make(git('rev-parse', 'main')) }))
+      assert.strictEqual(blocked._tag, 'Blocked')
+      git('checkout', '-q', '.')
+      yield* run(to('main'))
+      yield* run(make('later', { _tag: 'Here' }))
+      assert.isFalse(yield* hasForksCode(root, 'later'))
       yield* run(to('main'))
 
       // One that has a stranger's code already may get more of it.
