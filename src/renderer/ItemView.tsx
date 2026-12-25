@@ -50,6 +50,9 @@ const useOpen = (of: ReadonlyArray<ItemId>, isRevealed: boolean) => {
   return [open, toggle] as const
 }
 
+/** Keeps what is in sight where it is, though more of it comes: at the end, the transcript would go on to the new end. */
+export const StayContext = createContext(() => {})
+
 /** One line that opens. What is in it only exists while it is open: a long chat has megabytes of output. */
 const Details = (props: {
   readonly summary: ReactNode
@@ -61,18 +64,23 @@ const Details = (props: {
   readonly children: ReactNode
 }) => {
   const [open, toggle] = useOpen(props.of, props.revealed)
+  const stay = useContext(StayContext)
   const asked = useContext(AskedContext)
   const isWaiting = props.status === 'running' && props.of.some((id) => asked.includes(id))
   const status = isWaiting ? 'waiting' : props.status && STATUS[props.status]
   const colour = isWaiting ? 'text-warn' : props.status === 'failed' ? 'text-bad' : 'text-muted'
   return (
-    <details
-      className="rounded-lg border border-line"
-      open={open}
-      // React also tells it about those inside it.
-      onToggle={(event) => event.target === event.currentTarget && toggle(event.newState === 'open')}
-    >
-      <summary className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs">
+    <details className="rounded-lg border border-line" open={open}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a summary is a button, also for the keyboard. */}
+      <summary
+        className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs"
+        // Not `onToggle`: that comes later, and also when it is drawn open.
+        onClick={(event) => {
+          event.preventDefault()
+          stay()
+          flushSync(() => toggle(!open))
+        }}
+      >
         <Icon name="chevron" className={`text-muted ${open ? 'rotate-90' : ''}`} />
         {props.summary}
         {status && <span className={colour}>{status}</span>}
@@ -91,9 +99,6 @@ const Code = ({ children, repeated }: { readonly children: ReactNode; readonly r
 const Output = ({ children }: { readonly children: string }) => (
   <pre className="max-h-96 overflow-auto font-mono text-xs whitespace-pre-wrap">{children}</pre>
 )
-
-/** Keeps what is in sight where it is, though more of it comes: at the end, the transcript would go on to the new end. */
-export const StayContext = createContext(() => {})
 
 /** What the user wrote, with only its start in sight when it is long. */
 const OwnText = (props: { readonly id: ItemId; readonly text: string; readonly revealed: boolean }) => {

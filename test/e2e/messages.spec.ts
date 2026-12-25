@@ -191,3 +191,52 @@ test('keep a question open while other things come up', async ({ hearthside }) =
   await expect(card).toHaveCount(0)
   await expect(hearthside.transcript()).toContainText('Echo: later')
 })
+
+test('a step that you open at the end of a chat stays under the pointer', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  const latest = page.getByRole('button', { name: 'Jump to latest' })
+  const line = (text: string) => log.locator('summary', { hasText: text })
+  const opens = async (text: string) => {
+    await expect(latest).toBeHidden()
+    const { y } = await box(line(text))
+    await line(text).click()
+    await expect(line(text).locator('xpath=..')).toHaveAttribute('open', '')
+    await page.waitForTimeout(300)
+    expect((await box(line(text))).y).toBe(y)
+  }
+  await say(hearthside, Array.from({ length: 60 }, (_, at) => `Part ${at + 1}.`).join('\n\n'), 'Part 60.')
+  await hearthside.send('work')
+  await expect(line('make test')).toBeVisible()
+  // A single line of output is hardly more than nothing.
+  for (const text of ['make test', 'make lint', 'Changed src/price.ts', 'Ran 1 command, read 1 file']) {
+    await opens(text)
+    await line(text).click()
+    await expect(line(text).locator('xpath=..')).not.toHaveAttribute('open')
+  }
+  await opens('Ran 1 command, read 1 file')
+  await expect(latest).toBeVisible()
+  await latest.click()
+  await opens('Read src/price.ts')
+
+  // What comes meanwhile doesn't move it either.
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await hearthside.send('hold')
+  await expect(log.getByText('Working…')).toBeInViewport()
+  await opens('make lint')
+  const { y } = await box(line('make lint'))
+  hearthside.goOn()
+  await expect(log).toContainText('Done at last.')
+  expect((await box(line('make lint'))).y).toBe(y)
+  await latest.click()
+
+  // Closed again at the end, it goes on with the chat. The same with the keyboard.
+  await hearthside.send('hold')
+  await expect(log.getByText('Working…')).toBeInViewport()
+  await line('Changed src/price.ts').press('Enter')
+  await expect(latest).toBeVisible()
+  await line('Changed src/price.ts').press('Enter')
+  await expect(latest).toBeHidden()
+  hearthside.goOn()
+  await expect(log.getByText('Done at last.').last()).toBeInViewport()
+})

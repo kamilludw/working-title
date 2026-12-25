@@ -45,7 +45,8 @@ const startOfReply = (items: ReadonlyArray<Item>): Reading | null => {
   return reply && { key: reply.id, offset: ABOVE, mayFit: true }
 }
 
-const isAtEnd = ({ clientHeight, scrollHeight, scrollTop }: Element) => scrollHeight - scrollTop - clientHeight < 40
+const below = ({ clientHeight, scrollHeight, scrollTop }: Element) => scrollHeight - scrollTop - clientHeight
+const isAtEnd = (element: Element) => below(element) < 40
 
 /** Rows at the end, and on both sides of a match, that don't wait: a screenful, however small they are. */
 const EAGER = 20
@@ -211,8 +212,8 @@ export const Transcript = ({
   }
   const stay = useCallback(() => {
     setFollowing(false)
-    // It may all fit, and then this is still the end.
-    requestAnimationFrame(onScroll)
+    // It may all fit, and then this is still the end. Not when only nearly: following would move it by the rest.
+    requestAnimationFrame(() => scroller.current && below(scroller.current) < 1 && setFollowing(true))
   }, [])
 
   /** What the user looks for. Null while they don't. */
