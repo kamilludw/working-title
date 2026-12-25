@@ -74,21 +74,32 @@ export const endTerminal = Effect.fnUntraced(function* (first: number) {
 })
 
 /**
- * What a shell runs in the background or has stopped. Not what goes by its own name: those are mostly parts of its
- * prompt.
+ * What a shell runs in the background or has stopped. Not what has its very command line: those are parts of the shell
+ * itself, mostly of its prompt.
  */
-export const jobsOf = (shell: number, all: ReadonlyArray<Process>) => {
-  const own = all.find(({ pid }) => pid === shell)
-  return all.filter(
-    ({ group, name, parent, tty }) =>
-      own !== undefined && parent === shell && tty === own.tty && group !== own.group && name !== own.name,
-  )
-}
-export const listJobs = (shell: number) =>
-  list.pipe(
-    Effect.map((all) => jobsOf(shell, all)),
-    Effect.orElseSucceed(() => []),
-  )
+export const listJobs = Effect.fnUntraced(
+  function* (shell: number) {
+    const all = yield* list
+    const own = all.find(({ pid }) => pid === shell)
+    const jobs = all.filter(
+      ({ group, parent, tty }) => own !== undefined && parent === shell && tty === own.tty && group !== own.group,
+    )
+    if (jobs.length === 0) return []
+    const pids = [shell, ...jobs.map(({ pid }) => pid)].join(',')
+    const { stdout } = yield* (yield* Exec).run('/bin/ps', ['-ww', '-o', 'pid=,args=', '-p', pids], {
+      cwd: '/',
+      timeout: 5_000,
+    })
+    const lines = new Map(
+      stdout.split('\n').map((line) => {
+        const [pid, ...command] = line.trim().split(' ')
+        return [Number(pid), command.join(' ')]
+      }),
+    )
+    return jobs.filter(({ pid }) => lines.has(pid) && lines.get(pid) !== lines.get(shell))
+  },
+  Effect.orElseSucceed(() => []),
+)
 
 /** Whether a terminal's first process has the keyboard, and not something it started. */
 export const isInForeground = Effect.fnUntraced(function* (first: number) {

@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Fiber, Layer, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
@@ -396,7 +396,8 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
       Effect.gen(function* () {
         // What a startup file leaves running is not the user's.
         const startup = 'set -m\ntail -f /dev/null &\n'
-        const { api, list, open, type, watch } = yield* setup({ '.profile': startup, '.zshrc': startup }, { SHELL })
+        const files = { '.profile': startup, '.zshrc': startup, 'job.sh': 'echo it runs\nsleep 312\necho\n' }
+        const { api, list, open, type, watch } = yield* setup(files, { SHELL })
         const atPrompt = Effect.gen(function* () {
           const id = yield* open()
           const { seen } = yield* watch(id)
@@ -411,7 +412,11 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
         })
         assert.isNull(yield* afterTyping('cd src'))
         assert.isNull(yield* afterTyping('sleep 0 & sleep 0.3'))
+        // Looks like a helper of the prompt.
+        assert.isNull(yield* afterTyping('(sleep 312; true) & sleep 0.3'))
         assert.strictEqual(yield* afterTyping('sleep 312 & true'), 'sleep')
+        const name = basename(SHELL)
+        assert.strictEqual(yield* afterTyping(`${SHELL} job.sh & sleep 0.3`), name)
 
         const { id } = yield* atPrompt
         const nameNow = () => list().find((one) => one.id === id)?.name
@@ -420,6 +425,13 @@ require("fs").writeFileSync("detached.pid", String(child.pid)); setInterval(() =
         yield* type(id, '\x1a')
         yield* until(() => nameNow() !== 'sleep')
         assert.strictEqual(yield* api.CloseTerminal({ terminalId: id, ask: true }), 'sleep')
+
+        const script = yield* atPrompt
+        yield* type(script.id, `${SHELL} job.sh\r`)
+        yield* until(() => script.seen.text.includes('it runs'))
+        yield* type(script.id, '\x1a')
+        yield* until(() => /stopped|suspended/i.test(script.seen.text))
+        assert.strictEqual(yield* api.CloseTerminal({ terminalId: script.id, ask: true }), name)
       }),
     )
 
