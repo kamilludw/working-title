@@ -201,13 +201,16 @@ const isForeign = ([command = '', ...args]: ReadonlyArray<string>) => {
 }
 
 const NPM_SCRIPTS = /^(run|run-script|t|tst|test|start|stop|restart)$/
+/**
+ * What follows `npm pack` when it is sure to name no package, whose scripts would run. After any other option nobody can
+ * tell: `--cache` takes the next one as its value, and `--json=x` packs `x`.
+ */
+const PACKS_OWN =
+  /^( --(json|dry-run|silent|ignore-scripts|workspaces|include-workspace-root)| -ws| (-w|--workspace|--pack-destination)[ =][^\s-]\S*)*$/
 /** Whether npm would run a package or a program that isn't the one it seems to be about. */
 const isStrangers = ([command = '', ...args]: ReadonlyArray<string>) => {
   if (NPM_SCRIPTS.test(command)) return false
-  const isValue = (index: number) => /^(--pack-destination|--workspace|-w)$/.test(args[index - 1] ?? '')
-  // It also runs the scripts of what it packs.
-  if (command === 'pack' && args.some((arg, index) => arg === '--' || !(arg.startsWith('-') || isValue(index))))
-    return true
+  if (command === 'pack' && !PACKS_OWN.test(args.map((arg) => ` ${arg}`).join(''))) return true
   const end = endOfOptions(args)
   const isExec = command === 'exec' || command === 'x'
   const risky = isExec ? ['package', 'registry', 'cache', 'git'] : ['git', 'browser']
