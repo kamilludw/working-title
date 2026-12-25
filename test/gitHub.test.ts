@@ -442,7 +442,7 @@ describe('the pull request of a branch', () => {
         const now = yield* gitHub.read(folder, 12)
         assert(now._tag === 'Found')
         assert.strictEqual(now.pullRequest.threads[0]?.comments[1]?.body, '@done "it"')
-        yield* gitHub.change(folder, 12, { _tag: 'Resolve', reviewThread: 'PRRT_1' })
+        yield* gitHub.change(folder, 12, { _tag: 'Resolve', reviewThread: 'PRRT_1', lastComment: 'PRRC_1' })
         const then = yield* gitHub.read(folder, 12)
         assert(then._tag === 'Found')
         assert.deepStrictEqual(then.pullRequest.threads, [])
@@ -496,6 +496,35 @@ describe('the pull request of a branch', () => {
         assert.strictEqual(lost.message, 'GitHub took too long to answer.')
         const unknown = yield* Effect.flip(reply('reply-1', (input) => (input === '' ? 'all' : 'nothing')))
         assert.strictEqual(unknown.message, 'GitHub took too long to answer. It may have been sent.')
+        assert.lengthOf(gh.changes(), 1)
+      }),
+    ),
+  )
+
+  it.live('resolves a thread only with the comments that the user saw', () =>
+    run(
+      Effect.gen(function* () {
+        const [first] = reviewThread().comments.nodes
+        const comments = (count: number) => ({
+          nodes: Array.from({ length: count }, (_, at) => ({ ...first, id: `C${at + 1}` })),
+        })
+        const has = (count: number) =>
+          gh.set({
+            pullRequests: [rawPullRequest({ reviewThreads: { nodes: [reviewThread({ comments: comments(count) })] } })],
+          })
+        const resolve = Effect.fnUntraced(function* (seen: number) {
+          has(seen)
+          const gitHub = makeGitHub()
+          const found = yield* gitHub.read(folder, 12)
+          assert(found._tag === 'Found')
+          const lastComment = found.pullRequest.threads[0]?.comments.at(-1)?.id ?? null
+          return gitHub.change(folder, 12, { _tag: 'Resolve', reviewThread: 'PRRT_1', lastComment })
+        })
+        const late = yield* resolve(1)
+        has(2)
+        assert.include((yield* Effect.flip(late)).message, 'Nothing was resolved.')
+        assert.deepStrictEqual(gh.changes(), [])
+        yield* yield* resolve(2)
         assert.lengthOf(gh.changes(), 1)
       }),
     ),

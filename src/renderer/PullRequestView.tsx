@@ -215,7 +215,7 @@ const Thread = (props: {
   }
   const resolve = async () => {
     setResolving(true)
-    await props.act({ _tag: 'Resolve', reviewThread: thread.id })
+    await props.act({ _tag: 'Resolve', reviewThread: thread.id, lastComment })
     setResolving(false)
   }
   const onKeyDown = (event: KeyboardEvent) => {

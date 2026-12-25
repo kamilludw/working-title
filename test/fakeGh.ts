@@ -249,7 +249,10 @@ const main = (dir: string, fs: typeof import('node:fs')) => {
       })
       return say({ data: { repository: Object.fromEntries(answers) } })
     }
-    if (query.includes('on PullRequestReviewThread')) return say({ data: { node: thread ?? null } })
+    if (query.includes('on PullRequestReviewThread')) {
+      const { nodes } = thread.comments
+      return say({ data: { node: { comments: { nodes: nodes.slice(-30) } } } })
+    }
     if (query.includes('node(id:')) return say({ data: { node: { commits: state.moreChecks } } })
     const found = state.pullRequests.filter((one: { headRefName: string }) => one.headRefName === variables.branch)
     const asked = state.pullRequests.find((one: { number: number }) => one.number === variables.number) ?? null

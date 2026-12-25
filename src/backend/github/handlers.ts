@@ -202,6 +202,10 @@ export const makeGitHub = () => {
       graphql(Q.Newest)(repo, Q.NEWEST, { owner, name, number }, { cwd }),
       ({ repository }) => repository.pullRequest,
     )
+    const commentsAfter = (seen: { readonly reviewThread: string; readonly lastComment: string | null }) =>
+      Effect.map(graphql(Q.NewestComments)(repo, Q.NEWEST_COMMENTS, { thread: seen.reviewThread }, { cwd }), (newest) =>
+        Q.commentsAfter(seen.lastComment, newest),
+      )
     switch (action._tag) {
       case 'SetDraft':
         return yield* pr('ready', ...(action.draft ? ['--undo'] : []))
@@ -220,13 +224,16 @@ export const makeGitHub = () => {
         if (body.trim() === '') return yield* new Rejected({ message: 'A reply can’t be empty.' })
         return yield* sendOnce(
           graphql(Q.Replied)(repo, Q.REPLY, { thread, body }, { cwd }),
-          Effect.map(graphql(Q.NewestReplies)(repo, Q.NEWEST_REPLIES, { thread }, { cwd }), (newest) =>
-            Q.isAnsweredWith(newest, action),
+          Effect.map(commentsAfter(action), (newer) =>
+            newer.some((it) => it.viewerDidAuthor && Q.isSame(it.body, body)),
           ),
         )
       }
-      case 'Resolve':
+      case 'Resolve': {
+        if ((yield* commentsAfter(action)).some(({ viewerDidAuthor }) => !viewerDidAuthor))
+          return yield* new Rejected({ message: 'There is a newer comment. Nothing was resolved.' })
         return yield* graphql(Q.Resolved)(repo, Q.RESOLVE, { thread: action.reviewThread }, { cwd })
+      }
       case 'Review': {
         const { body, comments, headSha: commit, verdict } = action
         if (verdict !== 'approve' && body.trim() === '' && comments.length === 0)

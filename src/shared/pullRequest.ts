@@ -178,7 +178,8 @@ export const PullRequestAction = Schema.Union([
     lastComment: Schema.NullOr(Schema.String),
     body: Schema.String,
   }),
-  Schema.TaggedStruct('Resolve', { reviewThread: Schema.String }),
+  /** Not when somebody else said something after `lastComment`. */
+  Schema.TaggedStruct('Resolve', { reviewThread: Schema.String, lastComment: Schema.NullOr(Schema.String) }),
   /**
    * Of the commit `headSha`, which the user saw. With newer ones nothing is sent, nor when one of the `comments` could
    * end up at other lines. Only an approval can go without words.
