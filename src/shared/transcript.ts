@@ -69,6 +69,16 @@ export const checkIn = (items: ReadonlyArray<Item>) => {
   return last?.content._tag === 'Check' ? { ...last, content: last.content } : null
 }
 
+/**
+ * Whether it tells how a chat stands: something the agent said, why it went no further, what the app had to tell, or
+ * that the newest `check` failed. `Store.lastWord` has the same in SQL.
+ */
+export const isLastWord = ({ content, id, status }: Item, check: ReturnType<typeof checkIn>) =>
+  content._tag === 'AgentMessage' ||
+  content._tag === 'Proposal' ||
+  (content._tag === 'Notice' && (content.news === true || status === 'failed')) ||
+  (check?.status === 'failed' && id === check.id)
+
 /** The output of a check that has yet to start, as too many others run. */
 export const WAITING = 'Waiting for other checks…'
 

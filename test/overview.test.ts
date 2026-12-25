@@ -30,6 +30,7 @@ import {
 } from '../src/shared/domain.ts'
 import { BUSY, limitText, momentOf, OFFLINE } from '../src/shared/obstacleText.ts'
 import type { Activity } from '../src/shared/rpc/overview.ts'
+import { checkIn, isLastWord } from '../src/shared/transcript.ts'
 import { checkRun, checksOf, FakeGh, rawPullRequest } from './fakeGh.ts'
 
 const id = ThreadId.make('t')
@@ -90,6 +91,15 @@ describe('what a chat does right now', () => {
       line: 'The app was quit',
       failed: false,
     })
+  })
+  it('is what the app had to tell, until the agent says something newer', () => {
+    const news = item({ _tag: 'Notice', text: 'Pull request #12: it can be merged.', news: true })
+    const told = [asked(), said('Pushed.'), news]
+    assert.deepInclude(activityOf({ id, state: idle }, { items: told, approvals: [] }), {
+      line: 'Pull request #12: it can be merged.',
+      failed: false,
+    })
+    assert.strictEqual(lineOf(idle, ...told, asked(), said('Merged.')), 'Merged.')
   })
   it('is of the turn that waits for an answer, or else what the user asked', () => {
     const asks = waiting(1)
@@ -375,6 +385,35 @@ describe('asked of the backend', () => {
       writeFileSync(join(folder, 'README.md'), 'One\nTwo\n')
       writeFileSync(join(folder, 'new.md'), 'New\n')
       assert.deepStrictEqual(yield* overview.ReadDiffTotals({ place }), { files: 2, added: 3, removed: 1 })
+    }).pipe(Effect.scoped),
+  )
+
+  it.live('finds the same last word in the database as in a chat that is open', () =>
+    Effect.gen(function* () {
+      const context = yield* launch()
+      const [store, threads] = [Context.get(context, Store), Context.get(context, Threads)]
+      const { id } = yield* threads.createThread((yield* threads.addProject(folder)).id)
+      const contents: ReadonlyArray<readonly [ItemContent, Item['status']]> = [
+        [{ _tag: 'UserMessage', text: 'Do it' }, 'completed'],
+        [{ _tag: 'AgentMessage', text: 'Done.' }, 'completed'],
+        [{ _tag: 'Proposal', text: 'A plan' }, 'completed'],
+        [{ _tag: 'Command', command: 'ls', output: '' }, 'failed'],
+        [{ _tag: 'Notice', text: 'Claude takes over' }, 'completed'],
+        [{ _tag: 'Notice', text: 'No network' }, 'failed'],
+        [{ _tag: 'Notice', text: 'It can be merged.', news: true }, 'completed'],
+        [{ _tag: 'Check', command: 'pnpm test', output: '' }, 'failed'],
+        [{ _tag: 'Check', command: 'pnpm test', output: '' }, 'completed'],
+      ]
+      const items: Array<Item> = []
+      // Each after each, as a check only counts until the next message or check.
+      for (const [content, status] of contents.flatMap((first) => contents.flatMap((second) => [first, second]))) {
+        const item: Item = { id: ItemId.make(`${items.length}`), status, content }
+        items.push(item)
+        yield* store.saveItems(id, [item])
+        const check = checkIn(items)
+        const expected = items.findLast((it) => isLastWord(it, check))
+        assert.deepStrictEqual((yield* store.lastWord(id))[0]?.id, expected?.id, `after ${items.length}`)
+      }
     }).pipe(Effect.scoped),
   )
 

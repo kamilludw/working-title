@@ -13,7 +13,7 @@ import {
 import { type Answer, type BusyChat, fullTitle, PAGE_GONE, type ToMain } from '../shared/host.ts'
 import { limitOf } from '../shared/limits.ts'
 import { limitText, progressOf } from '../shared/obstacleText.ts'
-import { checkIn, type Transcript } from '../shared/transcript.ts'
+import { checkIn, isLastWord, type Transcript } from '../shared/transcript.ts'
 import { Preferences } from './Preferences.ts'
 import { askedIn } from './questions.ts'
 import { Threads } from './Threads.ts'
@@ -97,12 +97,7 @@ export const isWorking = (threads: ReadonlyArray<Thread>) =>
 /** The last thing in a transcript that is worth telling. */
 const lastIn = (items: Transcript['items']) => {
   const check = checkIn(items)
-  return items.findLast(
-    ({ content, id, status }) =>
-      content._tag === 'AgentMessage' ||
-      (content._tag === 'Notice' && (content.news || status === 'failed')) ||
-      (check?.status === 'failed' && id === check.id),
-  )?.content
+  return items.findLast((item) => isLastWord(item, check))?.content
 }
 /** The limit that is all there is to tell. */
 const limitIn = (thread: Thread, items: Transcript['items']) => {
@@ -144,7 +139,7 @@ export const notification = (
   if (limit) return { ...about, body: limitText(limit, false), approvalId: null }
   const last = lastIn(items)
   const said =
-    last?._tag === 'AgentMessage'
+    last?._tag === 'AgentMessage' || last?._tag === 'Proposal'
       ? lastWords(last.text)
       : last?._tag === 'Notice'
         ? last.text

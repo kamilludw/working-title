@@ -604,6 +604,8 @@ describe('what the user hears about', () => {
     assert.strictEqual(bodyOf(check('failed'), said), 'All tests pass.')
     const gaveUp = item({ _tag: 'Notice', text: 'Stopped fixing: no.', news: true }, 'completed')
     assert.strictEqual(bodyOf(said, check('failed'), gaveUp), 'Stopped fixing: no.')
+    const plan = item({ _tag: 'Proposal', text: '# Plan\n\nThen run the tests.' }, 'completed')
+    assert.strictEqual(bodyOf(said, plan), 'Then run the tests.')
     const reason = 'The agent crashed.'
     const crash = item({ _tag: 'Notice', text: reason }, 'failed')
     assert.strictEqual(bodyIn({ _tag: 'Failed', reason }, said, crash), reason)

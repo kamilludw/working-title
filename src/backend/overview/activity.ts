@@ -1,6 +1,6 @@
 import { type Approval, errandLine, type Item, isActive, type Thread } from '../../shared/domain.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
-import { checkIn } from '../../shared/transcript.ts'
+import { checkIn, isLastWord } from '../../shared/transcript.ts'
 import { checkFailed, lastWords } from '../Announcements.ts'
 
 const LONGEST = 300
@@ -30,15 +30,9 @@ const textOf = ({ content, status }: Item): string => {
   }
 }
 
-/** What tells how a chat stands: the last thing said, why it went no further, or a check that failed. */
 const lastWordIn = (items: ReadonlyArray<Item>) => {
   const check = checkIn(items)
-  const isOne = ({ content, id, status }: Item) =>
-    content._tag === 'AgentMessage' ||
-    content._tag === 'Proposal' ||
-    (content._tag === 'Notice' && status === 'failed') ||
-    (check?.status === 'failed' && id === check.id)
-  return items.findLast((item) => isOne(item) && textOf(item) !== '')
+  return items.findLast((item) => isLastWord(item, check) && textOf(item) !== '')
 }
 
 /** Its plan says more than each of the many steps on the way, and is calmer to look at. */
@@ -61,7 +55,8 @@ export const activityOf = (
     // A question is about this turn: what the agent said before would seem to belong to it.
     const last = isActive(state) ? (lastWordIn(turn) ?? items[start]) : lastWordIn(items)
     const failed =
-      (last?.content._tag === 'Notice' && last.content.obstacle?._tag !== 'CutOff') || last?.content._tag === 'Check'
+      last?.status === 'failed' &&
+      ((last.content._tag === 'Notice' && last.content.obstacle?._tag !== 'CutOff') || last.content._tag === 'Check')
     return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals }
   }
   const step = turn.findLast((item) => textOf(item) !== '')
