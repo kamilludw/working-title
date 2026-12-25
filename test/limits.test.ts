@@ -582,7 +582,7 @@ describe('going on after a limit', () => {
           yield* threads.configureThread(id, AccountId.make('codex'), UNSET)
         }),
       )
-      const fork = yield* during(
+      const forks = yield* during(
         Effect.gen(function* () {
           const threads = yield* Threads
           assert.deepStrictEqual(yield* obstacleOf(id), { _tag: 'CutOff' })
@@ -591,13 +591,17 @@ describe('going on after a limit', () => {
           yield* threads.sendAgain(first)
           yield* until(id, 'Idle')
           yield* until(first, 'Idle')
-          const last = (yield* threads.peek(id))?.items.findLast(({ content }) => content._tag === 'UserMessage')
-          return (yield* threads.forkThread(id, last?.id ?? ItemId.make(''))).id
+          return yield* Effect.forEach([id, first], (one) =>
+            Effect.gen(function* () {
+              const last = (yield* threads.peek(one))?.items.findLast(({ content }) => content._tag === 'UserMessage')
+              return (yield* threads.forkThread(one, last?.id ?? ItemId.make(''))).id
+            }),
+          )
         }),
       )
       yield* during(
         Effect.gen(function* () {
-          for (const one of [id, first, fork]) assert.strictEqual(yield* obstacleOf(one), 'Idle')
+          for (const one of [id, first, ...forks]) assert.strictEqual(yield* obstacleOf(one), 'Idle')
         }),
       )
     }),

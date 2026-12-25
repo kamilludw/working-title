@@ -82,7 +82,7 @@ type Owner = Pick<Thread, 'account' | 'providerThreadOf'>
 /** Whether an obstacle still keeps a thread from going on. A limit is no longer about this account after a switch. */
 export const isInTheWay = ({ account, providerThreadOf }: Owner, obstacle: Obstacle) =>
   obstacle._tag === 'CutOff'
-    ? // A fork only has it in what it copied.
+    ? // A fork by an older version has it in what it copied.
       obstacle.unsent === true || providerThreadOf !== null
     : providerThreadOf === account ||
       // A new sign-in is how to go on after this one, not the end of it.

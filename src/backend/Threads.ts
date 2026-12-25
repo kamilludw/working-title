@@ -1905,7 +1905,7 @@ export class Threads extends Context.Service<
               Effect.catchCause((cause) => Effect.logWarning('checkpoints not copied', cause)),
             )
           yield* store.saveThread(fork)
-          yield* store.saveItems(fork.id, items.map(interruptIfRunning))
+          yield* store.saveItems(fork.id, items.map(interruptIfRunning).map(asHistory))
           const thread: Thread = { ...forWindow(fork), state: { _tag: 'Idle' }, ...NOTHING_LEFT, handed: [] }
           yield* SubscriptionRef.update(workspace, (w) => ({ ...w, threads: [thread, ...w.threads] }))
           return thread
@@ -2475,6 +2475,13 @@ export class Threads extends Context.Service<
  */
 const failIfUnsent = (item: Item): Item =>
   item.status === 'running' && item.content._tag === 'UserMessage' ? { ...item, status: 'failed' } : item
+
+/** In a fork: what stopped the first chat doesn't stop this one. Not failed either, or it would turn red. */
+const asHistory = (item: Item): Item => {
+  if (item.content._tag !== 'Notice' || !item.content.obstacle) return item
+  const { obstacle: _, ...content } = item.content
+  return { ...item, status: 'completed', content }
+}
 
 /** A plan is never cut off: it is as far as it got. */
 const interruptIfRunning = (item: Item): Item => {
