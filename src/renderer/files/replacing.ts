@@ -4,11 +4,12 @@ import { Effect } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { useContext } from 'react'
 import type { Place } from '../../shared/domain.ts'
-import type { Change } from '../../shared/edits.ts'
+import { applyChanges, type Change } from '../../shared/edits.ts'
 import { inverseOf, MAX_MATCHES, replacementFor } from '../../shared/replace.ts'
 import type { FileVersion, Replaceable, ReplaceResult } from '../../shared/rpc/files.ts'
 import { Backend } from '../backend.ts'
 import { useCall } from '../call.ts'
+import { baseOf } from './buffer.ts'
 import { bufferAtom, folderAtom, optionsAtom, queryAtom, searchFolderAtom, tabsAtom, unsavedAtom } from './state.ts'
 import { allOpen, isIn } from './tabs.ts'
 import type { Buffers } from './useBuffers.ts'
@@ -156,7 +157,13 @@ export const useReplace = (place: Place, buffers: Buffers) => {
           refused.push(...result.refused)
           for (const { path, version } of result.done) {
             const step = onDisk.find(({ file }) => file.path === path)?.step
-            if (step) finish(step, { _tag: 'Disk', version })
+            if (!step) continue
+            // The backend tells nothing of a file that had another text only for a moment, as when this is undone.
+            const buffer = registry.get(bufferAtom(fileOf(path)))
+            const base = buffer && baseOf(buffer)
+            if (base?.text && step.source._tag === 'Disk' && base.version === step.source.version)
+              buffers.read(path, { _tag: 'Text', version, text: applyChanges(base.text.toString(), step.changes) })
+            finish(step, { _tag: 'Disk', version })
           }
         }),
       )
