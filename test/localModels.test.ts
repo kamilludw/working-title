@@ -5,21 +5,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NodeServices } from '@effect/platform-node'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Stream } from 'effect'
+import { Effect, Fiber, Layer, Schedule, Stream } from 'effect'
 import { AgentProcesses } from '../src/backend/AgentProcesses.ts'
 import * as CodexDriver from '../src/backend/codex/CodexDriver.ts'
 import { findRuntime } from '../src/backend/codex/localModels.ts'
 import { LoginEnv } from '../src/backend/LoginEnv.ts'
-import { UNSET } from '../src/shared/domain.ts'
+import { QueuedId, UNSET } from '../src/shared/domain.ts'
 
 interface Seen {
   readonly url: string
   readonly login: string | undefined
   readonly model: unknown
+  readonly body: string
 }
 
-/** Answers like a runtime. */
-const runtime = (answers: Readonly<Record<string, unknown>>) =>
+/** Answers like a runtime, once `ready` says so. */
+const runtime = (answers: Readonly<Record<string, unknown>>, ready = Promise.resolve()) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
       const seen: Array<Seen> = []
@@ -27,8 +28,9 @@ const runtime = (answers: Readonly<Record<string, unknown>>) =>
         const body = (await request.toArray()).join('')
         const { headers, url = '' } = request
         if (request.method === 'POST')
-          seen.push({ url, login: headers.authorization, model: body && JSON.parse(body).model })
+          seen.push({ url, login: headers.authorization, model: body && JSON.parse(body).model, body })
         if (url === '/v1/responses') {
+          await ready
           const content = [{ type: 'output_text', text: 'Hi from here' }]
           const usage = { input_tokens: 10, output_tokens: 3, total_tokens: 13 }
           for (const event of [
@@ -75,64 +77,92 @@ describe('findRuntime', () => {
 
 const CHATGPT = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
 
+/** The real Codex, in a home of its own, with a made-up runtime. */
+const codexWith = (url: string) =>
+  Effect.gen(function* () {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'local-')))
+    const before = process.env.HOME
+    process.env.HOME = dir
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        process.env.HOME = before
+        rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      }),
+    )
+    const home = join(dir, 'local')
+    mkdirSync(home)
+    // Or else it downloads OpenAI's list of plugins now and then, which takes a minute.
+    writeFileSync(join(home, 'config.toml'), '[features]\nplugins = false\n')
+    const env = Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin', HOME: dir }))
+    const services = yield* Layer.build(
+      AgentProcesses.layer(join(dir, 'agents')).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(env)),
+    )
+    const driver = yield* Effect.provide(
+      CodexDriver.make(findRuntime([{ name: 'Fake', url, context: '/ps' }])),
+      services,
+    )
+    const session = driver.start({ cwd: dir, home, resume: null, permission: 'ask', grants: [], tools: null })
+    return { models: driver.models(dir, home), session: Effect.provide(session, services) }
+  })
+
 describe.skipIf(!existsSync(CHATGPT))('the real Codex', () => {
   it.live(
     'works with a local model, without a login',
     () =>
       Effect.gen(function* () {
-        const dir = realpathSync(mkdtempSync(join(tmpdir(), 'local-')))
-        const before = process.env.HOME
-        process.env.HOME = dir
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            process.env.HOME = before
-            rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-          }),
-        )
-        const home = join(dir, 'local')
-        mkdirSync(home)
-        // Or else it downloads OpenAI's list of plugins now and then, which takes a minute.
-        writeFileSync(join(home, 'config.toml'), '[features]\nplugins = false\n')
         const { seen, url } = yield* runtime(list('small:1', 'big:2'))
-        const env = Layer.succeed(LoginEnv, Effect.succeed({ PATH: '/usr/bin:/bin', HOME: dir }))
-        yield* Effect.gen(function* () {
-          const driver = yield* CodexDriver.make(findRuntime([{ name: 'Fake', url, context: '/ps' }]))
-          const { defaults, models } = yield* driver.models(dir, home)
-          assert.deepStrictEqual([defaults.model, ...models.map(({ id }) => id)], ['small:1', 'small:1', 'big:2'])
-          const session = yield* driver.start({
-            cwd: dir,
-            home,
-            resume: null,
-            permission: 'ask',
-            grants: [],
-            tools: null,
-          })
-          for (const model of [null, 'big:2']) {
-            yield* session.sendTurn('hello', { ...UNSET, model }, [])
-            const events = yield* session.events.pipe(
-              Stream.takeUntil(({ _tag }) => _tag === 'TurnEnded'),
-              Stream.runCollect,
-            )
-            assert.include(JSON.stringify(events), 'Hi from here')
-            assert.notInclude(JSON.stringify(events), '"Notice"')
-            const used = events.find(({ _tag }) => _tag === 'ContextUsed')
-            assert.isBelow(used?._tag === 'ContextUsed' ? (used.context?.size ?? 0) : 0, 32_769)
-          }
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(
-            AgentProcesses.layer(join(dir, 'agents')).pipe(
-              Layer.provideMerge(NodeServices.layer),
-              Layer.provideMerge(env),
-            ),
-          ),
-        )
+        const codex = yield* codexWith(url)
+        const { defaults, models } = yield* codex.models
+        assert.deepStrictEqual([defaults.model, ...models.map(({ id }) => id)], ['small:1', 'small:1', 'big:2'])
+        const session = yield* codex.session
+        for (const model of [null, 'big:2']) {
+          yield* session.sendTurn('hello', { ...UNSET, model }, [])
+          const events = yield* session.events.pipe(
+            Stream.takeUntil(({ _tag }) => _tag === 'TurnEnded'),
+            Stream.runCollect,
+          )
+          assert.include(JSON.stringify(events), 'Hi from here')
+          assert.notInclude(JSON.stringify(events), '"Notice"')
+          const used = events.find(({ _tag }) => _tag === 'ContextUsed')
+          assert.isBelow(used?._tag === 'ContextUsed' ? (used.context?.size ?? 0) : 0, 32_769)
+        }
         assert.deepStrictEqual(
           seen.map(({ login, model, url }) => [url, login, model]),
           [
             ['/v1/responses', undefined, 'small:1'],
             ['/v1/responses', undefined, 'big:2'],
           ],
+        )
+      }).pipe(Effect.scoped),
+    120_000,
+  )
+
+  it.live(
+    'reads a message sent during a turn in that turn, once, and says so',
+    () =>
+      Effect.gen(function* () {
+        let answer = () => {}
+        const { seen, url } = yield* runtime(list('small:1'), new Promise((done) => (answer = done)))
+        const session = yield* (yield* codexWith(url)).session
+        yield* session.sendTurn('hello', UNSET, [])
+        const id = QueuedId.make('second-thought')
+        const turn = yield* Effect.forkScoped(
+          session.events.pipe(
+            Stream.takeUntil(({ _tag }) => _tag === 'TurnEnded'),
+            Stream.runCollect,
+          ),
+        )
+        // The turn has to begin first.
+        yield* session.steer(id, 'And be brief', []).pipe(Effect.retry(Schedule.spaced('50 millis')))
+        answer()
+        const events = yield* Fiber.join(turn)
+        assert.deepStrictEqual(
+          events.filter(({ _tag }) => _tag === 'Steered'),
+          [{ _tag: 'Steered', id }],
+        )
+        assert.deepStrictEqual(
+          seen.map(({ body }) => body.split('And be brief').length - 1),
+          [0, 1],
         )
       }).pipe(Effect.scoped),
     120_000,
