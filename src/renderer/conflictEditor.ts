@@ -1,8 +1,8 @@
 import { isolateHistory } from '@codemirror/commands'
 import { type EditorState, type Extension, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view'
+import { findConflicts, type MarkedConflict, type Taken, taking } from '../shared/conflictMarks.ts'
 import type { Stopped } from '../shared/rpc/git.ts'
-import { findConflicts, type MarkedConflict, type Taken, taking } from './conflictMarks.ts'
 
 export type Sides = Pick<Stopped, 'current' | 'incoming'>
 

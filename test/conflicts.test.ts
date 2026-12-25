@@ -320,6 +320,48 @@ describe('what stopped halfway', () => {
     }))
 })
 
+describe('staging a conflict', () => {
+  test('is refused while the file has marks', ({ commit, folder, git, read, refusal, run, text, tryTo, write }) =>
+    Effect.gen(function* () {
+      const large = 'x'.repeat(99).concat('\n').repeat(20_000)
+      commit('Mine', {
+        ...{ 'a.txt': 'one\nmine\nthree\n', 'other.txt': 'mine\n', 'gone.txt': 'mine\n', 'picture.bin': 'mine\0' },
+        'large.txt': `mine\n${large}`,
+      })
+      git('checkout', '-q', 'main')
+      commit('Theirs', {
+        ...{ 'a.txt': 'one\ntheirs\nthree\n', 'other.txt': 'theirs\n', 'gone.txt': null, 'picture.bin': 'theirs\0' },
+        'large.txt': `theirs\n${large}`,
+      })
+      git('checkout', '-q', 'feature')
+      tryTo('merge', 'main')
+      const all = ['a.txt', 'gone.txt', 'large.txt', 'other.txt', 'picture.bin']
+      assert.deepStrictEqual((yield* read).conflicts, all)
+
+      write('a.txt', 'one\nboth\nthree\n')
+      // Nothing of it, when it is only one of them.
+      const refused = yield* refusal({ _tag: 'Stage', paths: ['a.txt', 'other.txt', 'large.txt'] })
+      assert.strictEqual(refused, 'Conflict marks are left in other.txt, large.txt')
+      assert.deepStrictEqual((yield* read).conflicts, all)
+      // One mark that was overlooked is enough.
+      write('other.txt', 'both\n>>>>>>> main\n')
+      assert.include(yield* refusal({ _tag: 'Stage', paths: ['other.txt'] }), 'other.txt')
+
+      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+      yield* run({ _tag: 'Stage', paths: ['picture.bin'] })
+      rmSync(join(folder, 'shop/gone.txt'))
+      yield* run({ _tag: 'Stage', paths: ['gone.txt'] })
+      write('large.txt', large)
+      write('other.txt', 'Both\n=======\n')
+      // Where there is no conflict, a text may have such lines.
+      write('about marks.txt', text('other.txt').concat('<<<<<<< here\n'))
+      yield* run({ _tag: 'Stage', paths: ['large.txt', 'other.txt', 'about marks.txt'] })
+      assert.deepStrictEqual((yield* read).conflicts, [])
+      yield* run({ _tag: 'Continue' })
+      assert.strictEqual((yield* read).stopped, null)
+    }))
+})
+
 describe('a side of a file', () => {
   test('is taken when the other deleted it or git can’t merge it', (repo) =>
     Effect.gen(function* () {

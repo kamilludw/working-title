@@ -1,11 +1,14 @@
-import { lstat } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Effect } from 'effect'
+import { findConflicts } from '../../shared/conflictMarks.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Conflict } from '../../shared/rpc/conflicts.ts'
 import type { FileVersion } from '../../shared/rpc/files.ts'
 import type { ConflictSide } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
 import { readContent, rejected, saveText } from '../files/files.ts'
+import { isBinary } from './changes.ts'
 import { fileIn } from './diff.ts'
 import { git, onPaths } from './git.ts'
 
@@ -45,6 +48,24 @@ export const readConflict = Effect.fnUntraced(function* (root: string, path: str
 /** Also when somebody staged the file meanwhile: what the user typed last has to go somewhere. */
 export const saveConflict = (root: string, path: string, text: string, version: FileVersion) =>
   Effect.tryPromise({ try: () => saveText(root, path, text, version), catch: rejected(path) })
+
+const hasMarks = async (at: string) => {
+  if (!(await lstat(at)).isFile()) return false
+  const content = await readFile(at)
+  if (isBinary(content)) return false
+  const { conflicts, loose } = findConflicts(content.toString())
+  return conflicts.length + loose > 0
+}
+/** Fails when one of these has a conflict and still its marks: staged, git would commit them. */
+export const refuseMarks = Effect.fnUntraced(function* (root: string, paths: ReadonlyArray<string>) {
+  const listed = (yield* git(['diff', '--name-only', '--diff-filter=U', '-z'], { cwd: root })).split('\0')
+  const conflicted = paths.filter((path) => listed.includes(path))
+  // One that is gone or can't be read has none.
+  const marked = yield* Effect.filter(conflicted, (path) =>
+    Effect.promise(() => hasMarks(join(root, path)).catch(() => false)),
+  )
+  if (marked.length > 0) return yield* new Rejected({ message: `Conflict marks are left in ${marked.join(', ')}` })
+})
 
 /** Whether somebody changed the file since git put a copy there. */
 const isEdited = Effect.fnUntraced(function* (root: string, path: string, copies: ReadonlyArray<string | undefined>) {

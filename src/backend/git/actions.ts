@@ -3,7 +3,7 @@ import { Rejected } from '../../shared/rejected.ts'
 import type { Commit, GitAction } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
 import { findTarget, readStatus } from './changes.ts'
-import { takeSide } from './conflicts.ts'
+import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn } from './diff.ts'
 import { git, loudGit, onPaths, tryGit } from './git.ts'
 import { abort, goOn, update } from './operations.ts'
@@ -99,7 +99,7 @@ export const runAction = (
       return quiet(
         action.paths === null
           ? Effect.flatten(stagingAll(root))
-          : onPaths(root, ['add', '-A', '--sparse'], action.paths),
+          : Effect.andThen(refuseMarks(root, action.paths), onPaths(root, ['add', '-A', '--sparse'], action.paths)),
       )
     case 'Unstage':
       return quiet(onPaths(root, ['reset', '-q'], action.paths))

@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
-import { findConflicts, taking } from '../src/renderer/conflictMarks.ts'
 import { askToSolve } from '../src/renderer/conflicts.ts'
+import { findConflicts, taking } from '../src/shared/conflictMarks.ts'
 
 const take = (text: string, taken: Parameters<typeof taking>[2]) => {
   const [conflict] = findConflicts(text).conflicts
