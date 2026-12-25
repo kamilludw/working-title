@@ -93,7 +93,7 @@ const StepLine = ({ content }: { readonly content: Extract<Item['content'], { _t
   )
 
 const Output = ({ children }: { readonly children: string }) => (
-  <pre className="max-h-96 overflow-auto font-mono text-xs whitespace-pre-wrap">{children}</pre>
+  <pre className="max-h-96 overflow-auto font-mono text-xs wrap-normal whitespace-pre-wrap">{children}</pre>
 )
 
 /** What the user wrote, with only its start in sight when it is long. */
@@ -106,7 +106,7 @@ const OwnText = (props: { readonly id: ItemId; readonly text: string; readonly r
     <>
       {(open ? parts : (start ?? parts)).map((part, at) =>
         part._tag === 'Text' ? (
-          <p key={at} className="wrap-anywhere whitespace-pre-wrap">
+          <p key={at} className="whitespace-pre-wrap">
             {part.text}
           </p>
         ) : (
@@ -307,7 +307,7 @@ const ItemView = ({
               <dt className="text-muted">
                 <InlineCode text={question} />
               </dt>
-              <dd className={answer === null ? 'text-muted' : 'wrap-anywhere'}>
+              <dd className={answer === null ? 'text-muted' : ''}>
                 <InlineCode text={answer ?? 'Skipped'} />
               </dd>
             </div>
@@ -316,9 +316,7 @@ const ItemView = ({
       )
     case 'Notice':
       return (
-        <p
-          className={`whitespace-pre-wrap wrap-anywhere ${status === 'failed' && !content.obstacle ? 'text-bad' : 'text-muted'}`}
-        >
+        <p className={`whitespace-pre-wrap ${status === 'failed' && !content.obstacle ? 'text-bad' : 'text-muted'}`}>
           {content.text}
         </p>
       )

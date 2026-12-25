@@ -570,7 +570,7 @@ const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QD
 
 const LAYOUTS: Question = {
   id: 'layout',
-  text: 'Which layout?',
+  text: 'Which layout for packages/checkout/src/components/CustomerDeliveryAddressFormValidationMessages.test.tsx?',
   options: [
     { label: 'Beside', description: '', preview: `\`\`\`\n+${'-'.repeat(200)}+\n| list | page |\n\`\`\`` },
     { label: 'Below', description: 'One column', preview: `\u202e| list\n${'| page\n'.repeat(60)}` },

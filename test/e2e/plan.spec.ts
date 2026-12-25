@@ -35,6 +35,9 @@ test('answer what the agent asks, also after a look elsewhere, or skip it', asyn
 })
 
 test('see what each option would look like', async ({ hearthside }) => {
+  const chat = hearthside.transcript().locator('..')
+  const isWide = () => chat.evaluate((it) => it.scrollWidth > it.clientWidth)
+  await hearthside.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(640, 700))
   await hearthside.send('ask with previews')
   const card = hearthside.page.getByRole('form', { name: 'Questions' })
   const [beside, below] = [card.locator('pre').first(), card.locator('pre').last()]
@@ -45,9 +48,12 @@ test('see what each option would look like', async ({ hearthside }) => {
   expect(await beside.evaluate((box) => box.scrollWidth > box.clientWidth)).toBe(true)
   expect(await below.evaluate((box) => box.scrollHeight > box.clientHeight && box.clientHeight < 400)).toBe(true)
   expect(await card.evaluate((it) => it.scrollWidth <= it.clientWidth)).toBe(true)
+  expect(await isWide()).toBe(false)
   await card.getByRole('radio', { name: 'Beside', exact: true }).check()
   await card.getByRole('button', { name: 'Answer' }).click()
   await expect(hearthside.page.getByRole('main')).toContainText('You said {"layout":["Beside"]}')
+  await expect(chat.locator('dl')).toContainText('Which layout for')
+  expect(await isWide()).toBe(false)
 })
 
 test('plan first, change the plan, then build it here or in a new chat', async ({ hearthside }) => {

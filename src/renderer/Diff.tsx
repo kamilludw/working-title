@@ -12,7 +12,7 @@ const COLOURS: Readonly<Record<DiffLine['kind'], string>> = {
   place: 'text-muted',
 }
 
-const LOW = 'max-h-96 overflow-auto'
+const LOW = 'max-h-96 overflow-auto wrap-normal'
 
 export const Diff = (props: {
   readonly diff: string

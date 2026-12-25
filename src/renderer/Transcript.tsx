@@ -423,7 +423,7 @@ export const Transcript = ({
           role="log"
           aria-label="Transcript"
           // The room for a scroll bar comes off the edges, so that the text is as wide as the message box.
-          className="mx-auto max-w-[calc(48rem-var(--bars))] space-y-4 px-[calc((2.5rem-var(--bars))/2)] py-6"
+          className="mx-auto max-w-[calc(48rem-var(--bars))] space-y-4 wrap-anywhere px-[calc((2.5rem-var(--bars))/2)] py-6"
         >
           <StayContext value={stay}>
             {rows.map((row, at) => (

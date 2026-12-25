@@ -125,7 +125,7 @@ const ApprovalCard = (props: {
       aria-label={approval.title}
       data-waiting={approval.id}
       tabIndex={-1}
-      className="space-y-2 rounded-lg border border-warn p-3"
+      className="space-y-2 rounded-lg border border-warn p-3 wrap-anywhere"
     >
       <h3 className="font-semibold">{approval.title}</h3>
       {(detail || changes.length > 0) && (

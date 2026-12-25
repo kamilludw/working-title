@@ -152,7 +152,7 @@ export const QuestionCard = (props: {
       aria-label="Questions"
       data-waiting={id}
       tabIndex={-1}
-      className="space-y-3 rounded-lg border border-warn p-3"
+      className="space-y-3 rounded-lg border border-warn p-3 wrap-anywhere"
       onSubmit={(event) => {
         event.preventDefault()
         if (isReady && !busy) void answer(Object.fromEntries(answers))
