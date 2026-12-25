@@ -1640,7 +1640,8 @@ export class Threads extends Context.Service<
             thread.steering = 0
             yield* Scope.close(running, Exit.void)
             // Nothing else could start meanwhile, as it still counted as working. It may have been deleted, though.
-            if (working && live.get(id) === thread) yield* endTurn(thread, null)
+            if (working && live.get(id) === thread)
+              yield* endTurn(thread, { reason: 'Stopped when the chat was put away.', obstacle: { _tag: 'CutOff' } })
           }).pipe(Effect.uninterruptible, Effect.forkIn(scope), Effect.flatMap(Fiber.join))
         }),
 

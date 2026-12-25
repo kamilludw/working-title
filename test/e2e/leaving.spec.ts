@@ -17,6 +17,8 @@ test('a deleted chat can come back for a moment, and then is gone', async ({ hea
   // It is open again, and its agent was stopped.
   await expect(hearthside.transcript()).toContainText('wait for me')
   await expect(sidebar()).not.toContainText('Working')
+  await hearthside.page.getByRole('button', { name: 'Go on', exact: true }).click()
+  await expect(hearthside.transcript()).toContainText('echo: Go on where you stopped.')
 
   await row().click()
   await expect(sidebar()).toContainText('Deleted wait for me')

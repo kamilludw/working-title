@@ -1072,7 +1072,6 @@ describe('a chat that looks after its pull request', () => {
         yield* first.care.LookAfter({ threadId: archived, pullRequest: null })
         yield* first.threads.archive(id, false)
         yield* first.care.LookAfter({ threadId: id, pullRequest: 12 })
-        yield* first.idle(id)
         yield* first.quit
 
         const asked = gitHub.calls().length

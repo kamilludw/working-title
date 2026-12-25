@@ -1365,8 +1365,14 @@ describe('Threads', () => {
       yield* Fiber.join(archiving)
       assert.deepStrictEqual(calls, ['start null', 'turn a', 'closed'])
       const archived = yield* threadOf(first.threads, id)
-      assert.deepStrictEqual([archived?.archived, archived?.unread, archived?.state._tag], [true, null, 'Idle'])
-      assert.strictEqual((yield* snapshot(first.threads, id)).items.at(-1)?.status, 'interrupted')
+      // Brought back, say after a slip, it can go on.
+      const state = {
+        _tag: 'Failed',
+        reason: 'Stopped when the chat was put away.',
+        obstacle: { _tag: 'CutOff' },
+      } as const
+      assert.deepStrictEqual([archived?.archived, archived?.unread, archived?.state], [true, null, state])
+      assert.strictEqual((yield* snapshot(first.threads, id)).items.at(-2)?.status, 'interrupted')
       yield* first.quit
 
       const { threads } = yield* launch
@@ -1390,6 +1396,8 @@ describe('Threads', () => {
       yield* threads.archive(id, true)
       assert.strictEqual(calls.at(-1), 'closed')
       assert.deepStrictEqual((yield* threadOf(threads, id))?.background, [])
+      // It had nothing to go on with.
+      assert.deepStrictEqual((yield* threadOf(threads, id))?.state, { _tag: 'Idle' })
       yield* threads.sendTurn(id, 'd')
       yield* stateIs(threads, id, 'Running')
       yield* rest.emit({ _tag: 'ItemUpdated', item: reply('completed', 'back') })
