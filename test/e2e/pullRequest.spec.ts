@@ -632,6 +632,13 @@ test('go on with a reply when somebody resolves the comment meanwhile', async ({
   await expect(reply).toBeFocused()
   await hearthside.page.keyboard.type(', yes,')
   await expect(reply).toHaveValue('Because, yes, of the end.')
+  // Emptied, to write it anew.
+  await hearthside.page.keyboard.press('ControlOrMeta+a')
+  await hearthside.page.keyboard.press('Backspace')
+  await expect(reply).toHaveValue('')
+  await expect(reply).toBeFocused()
+  await hearthside.page.keyboard.type('It ends there.')
+  await expect(reply).toHaveValue('It ends there.')
   await expect(thread.getByRole('button')).toHaveText(['basket.ts:3', 'Send', 'Cancel'])
   await thread.getByRole('button', { name: 'Send' }).click()
   await expect(thread).toBeHidden()
