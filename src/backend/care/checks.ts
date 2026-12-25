@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Cause, Clock, Effect, FiberMap, Option, Queue, Semaphore, Stream } from 'effect'
+import { PUSH_IT } from '../../shared/asks.ts'
 import { type Item, ItemId, isActive, type ThreadId } from '../../shared/domain.ts'
 import { failureAsText } from '../../shared/failure.ts'
 import { WAITING } from '../../shared/transcript.ts'
@@ -11,7 +12,7 @@ import { type Finished, Threads, type Work } from '../Threads.ts'
 import { Ports } from '../worktrees/Ports.ts'
 import { isStrange } from '../worktrees/repo.ts'
 import type { CareStore } from './CareStore.ts'
-import { afterFailure, wasFixing } from './fixing.ts'
+import { afterFailure, isForPullRequest, wasFixing } from './fixing.ts'
 
 const MINUTES = 15
 /** So many run at once: ten chats that finish together would only slow each other down, until the time is up. */
@@ -80,19 +81,19 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
 
   /** Hands a check that failed to the agent, or says why it gives up. False when it did neither. */
   const fix = Effect.fnUntraced(function* (id: ThreadId) {
-    const { fixingSince } = store.of(id)
+    const { fixingSince, pullRequest } = store.of(id)
     // Queued messages wait for the user, and would go with it.
     if (fixingSince === null || (yield* threads.findThread(id)).queue.length > 0) return false
-    const next = afterFailure(yield* itemsOf(id), fixingSince)
+    const items = yield* itemsOf(id)
+    const next = afterFailure(items, fixingSince)
     if (next === null) return false
     if (next._tag === 'GiveUp') yield* giveUp(id, next.why)
-    else
-      yield* threads.sendTurn(
-        id,
-        `${failureAsText(`The check \`${next.command}\``, next.output)}\nFix what it found.`,
-        [],
-        'check',
-      )
+    else {
+      const fixIt = `${failureAsText(`The check \`${next.command}\``, next.output)}\nFix what it found.`
+      // Or the pull request would never get what mends it.
+      const isPushed = pullRequest?.since != null && isForPullRequest(items)
+      yield* threads.sendTurn(id, isPushed ? `${fixIt}\n\n${PUSH_IT}` : fixIt, [], 'check')
+    }
     return true
   }, Effect.uninterruptible)
 

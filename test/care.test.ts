@@ -9,7 +9,7 @@ import { Clock, Context, Effect, Exit, Fiber, Layer, Option, Scope, Stream } fro
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import * as Announcements from '../src/backend/Announcements.ts'
-import { afterFailure } from '../src/backend/care/fixing.ts'
+import { afterFailure, isForPullRequest } from '../src/backend/care/fixing.ts'
 import { careHandlers } from '../src/backend/care/handlers.ts'
 import { MESSAGES, messageAbout, nextStep, sentTo } from '../src/backend/care/looking.ts'
 import { Exec } from '../src/backend/Exec.ts'
@@ -75,6 +75,14 @@ describe('a check that failed', () => {
     assert.isNull(afterFailure([said(), failed('a'), said()], 0))
     assert.isNull(afterFailure([said(), item({ _tag: 'Check', command: 'x', output: '' })], 0))
     assert.isNull(afterFailure([], 0))
+  })
+  it('belongs to the pull request until somebody else asks for something', () => {
+    const rounds = [said(), said('pullRequest'), failed('a')]
+    assert.isTrue(isForPullRequest(rounds))
+    assert.isTrue(isForPullRequest([...rounds, said('check'), failed('b')]))
+    assert.isFalse(isForPullRequest([...rounds, said(), failed('b')]))
+    assert.isFalse(isForPullRequest([...rounds, said(), failed('b'), said('check'), failed('c')]))
+    assert.isFalse(isForPullRequest([]))
   })
 })
 
@@ -1815,6 +1823,36 @@ describe('a chat that looks after its pull request', () => {
         )
         yield* care.LookAfter({ threadId: id, pullRequest: null })
         assert.strictEqual((yield* story(id)).length, 3)
+        yield* quit
+      }),
+    120_000,
+  )
+
+  it.live(
+    'is asked to push what mends its check too, for as long as it looks after it',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [rawPullRequest({})] })
+        const { care, itemsOf, lastly, newThread, projectId, quit, threads } = yield* launch
+        const lines = 'wc -l < fixes.txt'
+        yield* care.SetCheckCommand({
+          projectId,
+          command: `touch fixes.txt; ${lines}; test $(${lines}) -ge 2 && rm fixes.txt`,
+        })
+        const asked = Effect.fnUntraced(function* (isLookedAfter: boolean) {
+          const id = yield* newThread
+          yield* care.SetFixing({ threadId: id, on: true })
+          yield* care.LookAfter({ threadId: id, pullRequest: 12 })
+          if (!isLookedAfter) yield* care.LookAfter({ threadId: id, pullRequest: null })
+          yield* threads.sendTurn(id, `write ${id}.txt`, [], 'pullRequest')
+          yield* lastly(id, 'check completed')
+          return (yield* itemsOf(id)).flatMap(({ content }) =>
+            content._tag === 'UserMessage' && content.by === 'check' ? [content.text.includes('push this branch')] : [],
+          )
+        })
+        assert.deepStrictEqual(yield* asked(false), [false, false])
+        assert.deepStrictEqual(yield* asked(true), [true, true])
         yield* quit
       }),
     120_000,

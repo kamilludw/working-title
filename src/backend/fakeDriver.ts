@@ -407,7 +407,7 @@ const driver = (provider: Provider): ProviderDriver => ({
               case 'say':
                 return yield* finish(message.slice(4))
               default:
-                if (message.endsWith('Fix what it found.')) appendFileSync(join(cwd, 'fixes.txt'), 'one\n')
+                if (/^Fix what it found\.$/m.test(message)) appendFileSync(join(cwd, 'fixes.txt'), 'one\n')
                 yield* finish(`${resume === null ? 'Echo' : 'Resumed echo'}: ${text}`)
             }
           }),

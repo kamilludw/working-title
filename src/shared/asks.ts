@@ -8,6 +8,10 @@ export const quoted = (text: string) => {
 }
 export const oneLine = (text: string) => text.replace(/[\s`]+/g, ' ').trim()
 
+/** The end of what an agent that looks after a pull request is asked. */
+export const PUSH_IT =
+  'When it is done and checked, commit it and push this branch, without force. Don’t merge the pull request, and post nothing on GitHub.'
+
 /** Asks an agent to repair a check. `log` is null when there is none. */
 export const askToFix = ({ number }: PullRequest, check: Check, log: string | null) =>
   [

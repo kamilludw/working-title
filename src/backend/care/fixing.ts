@@ -7,14 +7,15 @@ export const TRIES = 3
 type Said = Extract<ItemContent, { _tag: 'UserMessage' }>
 const messageIn = ({ content }: Item): Said | null => (content._tag === 'UserMessage' ? content : null)
 
-/** What came after the last message that wasn't about a failed check, nor before the moment `since`. */
-const roundsOf = (items: ReadonlyArray<Item>, since: number) => {
-  const start = items.findLastIndex((item) => {
+/** Where the last message is that wasn't about a failed check. */
+const findRequest = (items: ReadonlyArray<Item>) =>
+  items.findLastIndex((item) => {
     const message = messageIn(item)
     return message !== null && message.by !== 'check'
   })
-  return items.slice(start + 1).filter(({ at = 0 }) => at >= since)
-}
+/** What came after that, but not before the moment `since`. */
+const roundsOf = (items: ReadonlyArray<Item>, since: number) =>
+  items.slice(findRequest(items) + 1).filter(({ at = 0 }) => at >= since)
 const isSent = (item: Item) => messageIn(item)?.by === 'check'
 
 /** What it says apart from how long it took, and when, which is never the same. */
@@ -48,4 +49,10 @@ export const afterFailure = (items: ReadonlyArray<Item>, since: number): AfterFa
 export const wasFixing = (items: ReadonlyArray<Item>) => {
   const last = items.findLast((item) => messageIn(item) !== null)
   return last !== undefined && isSent(last)
+}
+
+/** Whether it all began with news of a pull request. */
+export const isForPullRequest = (items: ReadonlyArray<Item>) => {
+  const request = items[findRequest(items)]
+  return request !== undefined && messageIn(request)?.by === 'pullRequest'
 }

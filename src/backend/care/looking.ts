@@ -1,4 +1,4 @@
-import { askToAddress, askToFix, oneLine, quoted } from '../../shared/asks.ts'
+import { askToAddress, askToFix, oneLine, PUSH_IT, quoted } from '../../shared/asks.ts'
 import type { Item } from '../../shared/domain.ts'
 import type { Check, PullRequest, ReviewThread } from '../../shared/pullRequest.ts'
 
@@ -145,6 +145,6 @@ export const messageAbout = (pullRequest: PullRequest, news: News, logs: Readonl
           `Pull request #${pullRequest.number} has conflicts with \`${base}\`. Fetch it, merge it into this branch and solve them.`,
         ]
       : []),
-    'When it is done and checked, commit it and push this branch, without force. Don’t merge the pull request, and post nothing on GitHub.',
+    PUSH_IT,
   ].join('\n\n')
 }
