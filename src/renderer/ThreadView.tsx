@@ -24,6 +24,7 @@ import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/lim
 import { progressOf } from '../shared/obstacleText.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
+import { askForFocus } from './areas.ts'
 import { type Call, transcriptAtom } from './backend.ts'
 import { withoutGaps } from './blankRuns.ts'
 import { CareSwitches } from './Care.tsx'
@@ -318,20 +319,28 @@ export const ThreadView = ({
     document.querySelector<HTMLElement>(`[data-waiting="${CSS.escape(card.id)}"]`)?.focus()
     setTarget(null)
   }, [target, approvals, told])
-  /** The button that had the focus is gone then. */
-  const thenFocus = async (going: Promise<boolean>) => {
-    if (await going) input.current?.focus()
+  /** For what takes away the button that has the focus: a function that moves it once that is done. */
+  const passFocus = () => {
+    const mayFocus = askForFocus()
+    return (card?: HTMLElement) => {
+      // Null once something else is open, which may have cards of its own.
+      if (input.current && mayFocus()) (card ?? input.current).focus()
+    }
+  }
+  const thenFocus = async (go: () => Promise<boolean>) => {
+    const moveOn = passFocus()
+    if (await go()) moveOn()
   }
   const continueWith = async (account: Account, settings: Settings) => {
     const message = takeOver(items)
     return (await configure(account, settings)) && send(message, false)
   }
   const respond = async (approvalId: ApprovalId, answer: Answer) => {
+    const moveOn = passFocus()
     const done = await call((client) => client('Respond', { threadId, approvalId, answer }))
-    // The button that had the focus is gone now.
-    if (done) (nextCard(approvalId) ?? input.current)?.focus()
-    // This one too, and its text is back in the box.
-    else if (isRefusal(answer)) input.current?.focus()
+    if (done) moveOn(nextCard(approvalId))
+    // The text is back in the box.
+    else if (isRefusal(answer)) moveOn()
     return done
   }
 
@@ -341,9 +350,10 @@ export const ThreadView = ({
   const last = transcript?.items.findLast(({ content }) => ['UserMessage', 'Proposal'].includes(content._tag))?.content
   const proposal = thread.planning && last?._tag === 'Proposal' ? last.text : null
   const build = async () => {
+    const moveOn = passFocus()
     void plan(false)
     await send({ text: 'Go ahead with this plan.', images: [] }, false)
-    input.current?.focus()
+    moveOn()
   }
   const buildElsewhere = (proposal: string) =>
     call((client) =>
@@ -411,15 +421,15 @@ export const ThreadView = ({
               obstacle={obstacle}
               thread={thread}
               accounts={accounts}
-              onGoOn={() => void thenFocus(send(GO_ON, false))}
-              onWait={() => void thenFocus(call((client) => client('ContinueAfterLimit', { threadId })))}
-              onSwitch={(account, settings) => void thenFocus(continueWith(account, settings))}
+              onGoOn={() => void thenFocus(() => send(GO_ON, false))}
+              onWait={() => void thenFocus(() => call((client) => client('ContinueAfterLimit', { threadId })))}
+              onSwitch={(account, settings) => void thenFocus(() => continueWith(account, settings))}
             />
           </div>
         )}
         {unsent && (
           <div data-asks>
-            <button type="button" className={CARD_BUTTON} onClick={() => void thenFocus(sendAgain())}>
+            <button type="button" className={CARD_BUTTON} onClick={() => void thenFocus(sendAgain)}>
               Try again
             </button>
           </div>
@@ -475,8 +485,9 @@ export const ThreadView = ({
           thread={thread}
           call={call}
           onChange={async (request) => {
+            const moveOn = passFocus()
             const done = await save({}, request)
-            if (done) input.current?.focus()
+            if (done) moveOn()
             return done
           }}
         />

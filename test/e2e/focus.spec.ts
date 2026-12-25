@@ -245,6 +245,47 @@ test('the focus stays in the panel and in the terminal', async ({ hearthside }) 
   await isIn('Terminal')
 })
 
+test('an answer that takes a while leaves the keyboard where you went', async ({ hearthside }) => {
+  const { page } = hearthside
+  const message = page.getByLabel('Message', { exact: true })
+  const commit = page.getByLabel('Commit message')
+  hearthside.write('README.md', '# The shop\n')
+  await hearthside.panel('Changes')
+  for (const text of ['Say ', 'when']) {
+    await hearthside.send('approve both')
+    await expect(page.getByRole('button', { name: 'Allow once' })).toHaveCount(2)
+    await hearthside.beforeAnswers(async () => {
+      await page.getByRole('button', { name: 'Allow once' }).first().click()
+      await commit.click()
+      await page.keyboard.press('End')
+      await page.keyboard.type(text)
+    })
+    await expect(page.getByRole('button', { name: 'Allow once' })).toHaveCount(1)
+    await expect(commit).toBeFocused()
+    await page.getByRole('button', { name: 'Allow once' }).press('Enter')
+    // Whoever stays gets the message box.
+    await expect(message).toBeFocused()
+  }
+  await expect(commit).toHaveValue('Say when')
+
+  await hearthside.send('approve both')
+  await page.getByRole('button', { name: 'Allow once' }).first().click()
+  await expect(page.getByRole('region', { name: 'Run the second command?' })).toBeFocused()
+  await message.fill('Not like that')
+  await page.getByRole('button', { name: 'Decline and say why' }).click()
+  await expect(message).toBeFocused()
+
+  await hearthside.send('busy')
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+  await hearthside.beforeAnswers(async () => {
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await commit.click()
+  })
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeHidden()
+  await page.waitForTimeout(500)
+  await expect(commit).toBeFocused()
+})
+
 test('⇧Tab goes back to what asks something above the message box', async ({ hearthside }) => {
   const { page } = hearthside
   const plan = page.getByRole('switch', { name: 'Plan first' })
