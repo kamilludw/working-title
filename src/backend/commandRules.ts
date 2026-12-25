@@ -341,6 +341,11 @@ const packagesIn = (args: ReadonlyArray<string>): number => {
 /** Options that add packages, which pnpm also takes after its own commands. */
 const MORE_PACKAGES = /^-[a-zA-Z]*[Fw]|^-+(filter|include-w|w$|workspace-r)/
 
+/** The one script for which plain pnpm does that too: what follows any other goes to the script. */
+const PNPM_TEST = /^t(est)?$/
+/** The same for every package. */
+const ALL_PACKAGES = /^-[a-zA-Z]*r|^-+recurs/
+
 /** What a runner starts, with its arguments. */
 const startedBy = ([tool = '', ...args]: ReadonlyArray<string>) => {
   if (!RUNNERS.has(tool)) return []
@@ -498,6 +503,11 @@ const ruleOf = ([tool = '', ...args]: ReadonlyArray<string>): string | null => {
   if (tool === 'pnpm' && second === 'audit' && args.includes('--fix')) return null
   const packages = tool === 'pnpm' ? packagesIn(args) : 0
   if (packages > 0) return ruleInPackages(args.slice(0, packages), args.slice(packages))
+  if (tool === 'pnpm' && PNPM_TEST.test(second)) {
+    const end = endOfOptions(args)
+    const options = end === -1 ? args : args.slice(0, end)
+    if (options.some((arg) => MORE_PACKAGES.test(arg) || ALL_PACKAGES.test(arg))) return null
+  }
   if (GRAVE_COMMAND.test([tool, ...args].join(' ')) || startsGrave([tool, ...args])) return null
   if (tool === 'yarn' && /^workspaces?$/.test(second)) {
     const where = second === 'workspace' ? 2 : 1

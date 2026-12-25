@@ -607,6 +607,27 @@ describe('missingRules', () => {
     expect(missing('pnpm --filter web test', 'pnpm -r test', 'pnpm test', 'pnpm --filter api test')).toHaveLength(1)
     expect(missing('pnpm test', 'pnpm --filter web test')).toEqual(['pnpm test'])
   })
+  it('asks when more packages come after pnpm’s own test', () => {
+    for (const test of ['pnpm test', 'pnpm t'])
+      for (const more of [
+        ...['--filter api', '--filter=api', '-F api', '-filter api', '--filter-prod api', 'src/a.test.ts --filter api'],
+        ...['-r', '-sr', '--recursive', '--recurs', '-w', '--workspace-root'],
+      ])
+        expect(missing(`${test} ${more}`, test), `${test} ${more}`).toBeNull()
+    for (const [line, rule] of [
+      ['pnpm test --run src/a.test.ts', 'pnpm test'],
+      ['pnpm test --reporter=dot --watch -t basket', 'pnpm test'],
+      ['pnpm test -- --filter api -r', 'pnpm test'],
+      // The script gets those.
+      ['pnpm run test --filter api', 'pnpm run test'],
+      ['pnpm build --filter api', 'pnpm build'],
+      ['pnpm e2e -r', 'pnpm e2e'],
+      // They only read.
+      ['pnpm list --filter api', 'pnpm list'],
+      ['pnpm why x -r', 'pnpm why'],
+    ] as const)
+      expect(missing(line, rule), line).toEqual([])
+  })
   it('has none for packages that are not plainly named, nor for what is grave or runs anything in them', () => {
     for (const packages of ['--filter web', '--filter=web', '-F web', '-r', '--recursive', '-r --filter web'])
       for (const rest of [
