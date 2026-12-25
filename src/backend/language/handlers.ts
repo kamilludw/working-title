@@ -34,6 +34,7 @@ import {
   goFilesNaming,
   hasPackages,
   isExportedAs,
+  isGoPrivate,
   isLocal,
   nameAt,
   spread,
@@ -413,9 +414,10 @@ export const languageHandlers = Effect.gen(function* () {
     const asked = work(definitions)
     if (!server) {
       const answer = yield* asked
-      if (document.language !== 'go') return { answer, complete: true }
+      const text = document.text ?? ''
+      if (document.language !== 'go' || isGoPrivate(text, position)) return { answer, complete: true }
       const [definedIn = document.file] = definitions.map(({ uri }) => protocol.pathOf(root, uri))
-      const name = nameAt(document.text ?? '', position)
+      const name = nameAt(text, position)
       // gopls only knows the module of the file, and those of a go.work, and doesn't say so.
       const others = yield* goFilesNaming(root, document.file, definedIn ?? document.file, name).pipe(
         Effect.provideContext(context),

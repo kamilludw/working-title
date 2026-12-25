@@ -23,6 +23,12 @@ export const isLocal = (text: string, { character, line }: Position) => {
   return /(?:^\s+|\(\s*)(?:const|let)\s+$|\((?:[^(){}]*,)?\s*(?:\.{3})?$/.test(before) && !/\bdeclare\b/.test(text)
 }
 
+/** Whether Go keeps the name there to its package: it has no capital, and isn't that of a package others can import. */
+export const isGoPrivate = (text: string, position: Position) => {
+  const line = text.split('\n', position.line + 1)[position.line] ?? ''
+  return !/^\p{Lu}/u.test(nameAt(text, position)) && !/^\s*package\s+(?!main\b)/.test(line)
+}
+
 /** Whether a file exports what is there under another name, by which others then know it. */
 export const isExportedAs = (lines: ReadonlyArray<string>, { character, line }: Position) => {
   const at = lines[line] ?? ''
@@ -85,8 +91,6 @@ export const filesImporting = (root: string, path: string) => {
  * names the one it is defined in.
  */
 export const goFilesNaming = Effect.fnUntraced(function* (root: string, file: string, definedIn: string, name: string) {
-  // Go keeps other names to their package.
-  if (!/^\p{Lu}/u.test(name)) return []
   const nearestFirst = (yield* filesWith(root, ['-e', '^module '], [':(glob)**/go.mod'])).sort(
     (a, b) => b.length - a.length,
   )

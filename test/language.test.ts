@@ -26,7 +26,7 @@ import { connect } from '../src/backend/language/connection.ts'
 import { applyEdits, languageHandlers } from '../src/backend/language/handlers.ts'
 import { findServers, installedServers, toolFolders } from '../src/backend/language/known.ts'
 import * as protocol from '../src/backend/language/protocol.ts'
-import { isExportedAs, isLocal, nameAt, spread } from '../src/backend/language/uses.ts'
+import { isExportedAs, isGoPrivate, isLocal, nameAt, spread } from '../src/backend/language/uses.ts'
 import { globToRegExp } from '../src/backend/language/watched.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { markAsFork } from '../src/backend/worktrees/head.ts'
@@ -318,6 +318,17 @@ describe('uses of a name', () => {
     const before = text.slice(0, text.indexOf('|')).split('\n')
     return { text: text.replace('|', ''), position: at(before.length - 1, before.at(-1)?.length ?? 0) }
   }
+  it('stay in a Go package without a capital, but for its own name', () => {
+    for (const [code, expected] of [
+      ['func |add() {}', true],
+      ['func |Add() {}', false],
+      ['package |money // sums', false],
+      ['package |main', true],
+    ] as const) {
+      const { position, text } = marked(code)
+      assert.strictEqual(isGoPrivate(text, position), expected, code)
+    }
+  })
   it('are of a whole name', () => {
     assert.strictEqual(nameAt('a\nconst $größe1 = 2', at(1, 9)), '$größe1')
     assert.strictEqual(nameAt('a b', at(0, 1)), 'a')
@@ -936,10 +947,10 @@ describe('language servers', () => {
 
   it.live('say when another Go module may use it too', () => {
     installLanguageServer(root, { command: 'gopls' })
-    const text = 'def Add def Sub def add\n'
+    const text = 'def Add def Sub def add\npackage money\n'
     write('go.mod', '// A separate module so that tools stay out.\nmodule x.dev/money\n')
     write('money.go', text)
-    write('api/main.go', 'Add add\n')
+    write('api/main.go', 'Add add money\n')
     write('other/o.go', 'Sub\n')
     write('other/go.mod', 'module x.dev/other\n')
     return live((handlers) =>
@@ -953,6 +964,7 @@ describe('language servers', () => {
         write('api/go.mod', 'module x.dev/api\n\nrequire x.dev/money v0.0.0\n')
         assert.isFalse(yield* isComplete(Add))
         assert.isFalse((yield* handlers.RenameSymbol({ ...Add, name: 'Sum' })).complete)
+        assert.isFalse(yield* isComplete({ ...Add, position: at(1, 8) }))
         // No other package can know it.
         assert.isTrue(yield* isComplete(add))
         // That module doesn't know this one.
