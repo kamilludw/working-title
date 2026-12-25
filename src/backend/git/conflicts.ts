@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 import { findConflicts } from '../../shared/conflictMarks.ts'
 import { Rejected } from '../../shared/rejected.ts'
 import type { Conflict } from '../../shared/rpc/conflicts.ts'
-import type { FileVersion } from '../../shared/rpc/files.ts'
+import type { FileStyle, FileVersion } from '../../shared/rpc/files.ts'
 import type { ConflictSide } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
 import { readContent, rejected, saveText } from '../files/files.ts'
@@ -46,8 +46,8 @@ export const readConflict = Effect.fnUntraced(function* (root: string, path: str
 })
 
 /** Also when somebody staged the file meanwhile: what the user typed last has to go somewhere. */
-export const saveConflict = (root: string, path: string, text: string, version: FileVersion) =>
-  Effect.tryPromise({ try: () => saveText(root, path, text, version), catch: rejected(path) })
+export const saveConflict = (root: string, path: string, text: string, version: FileVersion, style: FileStyle) =>
+  Effect.tryPromise({ try: () => saveText(root, path, text, version, style), catch: rejected(path) })
 
 const hasMarks = async (at: string) => {
   if (!(await lstat(at)).isFile()) return false

@@ -164,7 +164,12 @@ export const useReplace = (place: Place, buffers: Buffers) => {
             const base = buffer && baseOf(buffer)
             if (base?.text && step.source._tag === 'Disk' && base.version === step.source.version)
               buffers.read(path, {
-                content: { _tag: 'Text', version, text: applyChanges(base.text.toString(), step.changes) },
+                content: {
+                  _tag: 'Text',
+                  version,
+                  text: applyChanges(base.text.toString(), step.changes),
+                  style: base.style,
+                },
                 writeNumber,
               })
             finish(step, { _tag: 'Disk', version })

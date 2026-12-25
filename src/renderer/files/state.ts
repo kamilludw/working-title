@@ -70,7 +70,8 @@ const writeDraft = (file: string) => {
   waiting.delete(file)
   drafts.delete(file)
   if (!buffer) return keep(draftKey(file), null)
-  const draft: Draft = { text: buffer.doc.toString(), version: baseOf(buffer).version }
+  const { style, version } = baseOf(buffer)
+  const draft: Draft = { text: buffer.doc.toString(), version, style }
   keep(draftKey(file), JSON.stringify(draft))
 }
 /** Soon, and not for every key: a file can be large. */

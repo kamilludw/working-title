@@ -73,9 +73,9 @@ export const useBuffers = (place: Place) => {
       if (!buffer || !isUnsaved(buffer)) return true
       saving.set(file, null)
       const refused: Array<FileContent> = []
-      const { version } = baseOf(buffer)
+      const { style, version } = baseOf(buffer)
       const sent = await call((client) =>
-        client('SaveFile', { place, path, text: buffer.doc.toString(), version }).pipe(
+        client('SaveFile', { place, path, text: buffer.doc.toString(), version, style }).pipe(
           Effect.tap((result) =>
             Effect.sync(() => {
               if (result._tag === 'Saved') {

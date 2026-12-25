@@ -128,6 +128,35 @@ describe('text files', () => {
     assert.strictEqual(read('mixed.txt'), 'a\r\nb\nc\rd\ne')
   })
 
+  it('get back what an empty, a deleted or a half converted file can’t tell', async () => {
+    const dos = '\uFEFFa\r\nb\r\n'
+    write('dos.txt', dos)
+    chmodSync(join(root, 'dos.txt'), 0o755)
+    const { style, text, version } = await textOf('dos.txt')
+    assert.deepStrictEqual(style, { bom: true, crlf: true, mode: 0o755 })
+    const emptied = await saveText(root, 'dos.txt', '', version, style)
+    if (emptied._tag !== 'Saved') return assert.fail()
+    await saveText(root, 'dos.txt', text, emptied.version, style)
+    assert.strictEqual(read('dos.txt'), dos)
+
+    rmSync(join(root, 'dos.txt'))
+    await saveText(root, 'dos.txt', text, null, style)
+    assert.strictEqual(read('dos.txt'), dos)
+    assert.strictEqual(statSync(join(root, 'dos.txt')).mode & 0o777, 0o755)
+
+    write('dos.txt', `${dos}lf\n`)
+    const mixed = await textOf('dos.txt')
+    assert.isNull(mixed.style.crlf)
+    await saveText(root, 'dos.txt', `${mixed.text}c`, mixed.version, style)
+    assert.strictEqual(read('dos.txt'), `${dos}lf\nc`)
+    await saveText(root, 'dos.txt', 'my a\nb\n', (await textOf('dos.txt')).version, style)
+    assert.strictEqual(read('dos.txt'), '\uFEFFmy a\r\nb\r\n')
+    // What the file does tell counts.
+    write('dos.txt', 'a\nb\n')
+    await saveText(root, 'dos.txt', 'c\n', (await textOf('dos.txt')).version, style)
+    assert.strictEqual(read('dos.txt'), 'c\n')
+  })
+
   it('are never overwritten after somebody else changed them', async () => {
     write('a.txt', 'one')
     const { version } = await textOf('a.txt')

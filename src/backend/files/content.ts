@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
-import { type FileContent, FileVersion } from '../../shared/rpc/files.ts'
+import { type FileContent, type FileStyle, FileVersion, styleAfter } from '../../shared/rpc/files.ts'
 
 const MB = 1024 * 1024
 /** Not SVG: that is text, and the window can draw it from there. */
@@ -30,10 +30,14 @@ const older = new TextDecoder('windows-1252')
 /** No text has these control characters, whatever its letters are. */
 const isBinary = (bytes: Buffer) => bytes.some((byte) => byte < 32 && ![9, 10, 12, 13, 27].includes(byte))
 
-/** What has to come back when a text is saved. A file with several kinds of line endings keeps them in its text. */
-const formatOf = (raw: string) => ({
-  bom: raw.startsWith(BOM),
-  crlf: raw.includes('\r\n') && !/(^|[^\r])\n|\r(?!\n)/.test(raw),
+const crlfIn = (raw: string) => {
+  if (raw.includes('\r')) return /(^|[^\r])\n|\r(?!\n)/.test(raw) ? null : true
+  return raw.includes('\n') ? false : null
+}
+const styleOf = (raw: string, mode: number | null): FileStyle => ({
+  bom: raw === '' ? null : raw.startsWith(BOM),
+  crlf: crlfIn(raw),
+  mode,
 })
 
 export const versionOf = (bytes: Uint8Array) => FileVersion.make(createHash('sha1').update(bytes).digest('base64'))
@@ -47,7 +51,7 @@ const decoded = (bytes: Buffer) => {
   }
 }
 
-export const contentOf = (path: string, bytes: Buffer): FileContent => {
+export const contentOf = (path: string, bytes: Buffer, mode: number | null = null): FileContent => {
   const type = imageType(path)
   if (type) return { _tag: 'Image', url: `data:${type};base64,${bytes.toString('base64')}` }
   const binary = { _tag: 'Unreadable', why: 'Not a text file.' } as const
@@ -57,15 +61,18 @@ export const contentOf = (path: string, bytes: Buffer): FileContent => {
     if (isBinary(bytes)) return binary
     return { _tag: 'ReadOnly', text: older.decode(bytes).replaceAll('\r\n', '\n'), why: 'Not UTF-8, so only to read.' }
   }
-  const { bom, crlf } = formatOf(raw)
-  const plain = bom ? raw.slice(1) : raw
-  const text = crlf ? plain.replaceAll('\r\n', '\n') : plain
+  const style = styleOf(raw, mode)
+  const plain = style.bom ? raw.slice(1) : raw
+  const text = style.crlf ? plain.replaceAll('\r\n', '\n') : plain
   if (bytes.length > CHANGED) return { _tag: 'ReadOnly', text, why: 'Larger than 2 MB, so only to read.' }
-  return { _tag: 'Text', text, version: versionOf(bytes) }
+  return { _tag: 'Text', text, version: versionOf(bytes), style }
 }
 
-/** The bytes for `text` in place of `old`, with its byte order mark and line endings. */
-export const encode = (text: string, old: Buffer) => {
-  const { bom, crlf } = formatOf(old.toString('utf8'))
-  return Buffer.from((bom ? BOM : '') + (crlf ? text.replace(/\r?\n/g, '\r\n') : text))
+/** The bytes for `text` in place of `old`, with its byte order mark and line endings, or those that it had `before`. */
+export const encode = (text: string, old: Buffer, before: FileStyle) => {
+  const style = styleOf(old.toString('utf8'), null)
+  const { bom, crlf } = styleAfter(style, before)
+  // It comes from a file with several kinds, and has them.
+  const isMixed = style.crlf === null && text.includes('\r')
+  return Buffer.from((bom ? BOM : '') + (crlf && !isMixed ? text.replace(/\r?\n/g, '\r\n') : text))
 }

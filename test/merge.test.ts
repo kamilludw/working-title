@@ -14,10 +14,10 @@ import {
   textOf,
 } from '../src/renderer/files/buffer.ts'
 import { merge } from '../src/renderer/files/merge.ts'
-import { FileVersion } from '../src/shared/rpc/files.ts'
+import { FileVersion, NO_STYLE } from '../src/shared/rpc/files.ts'
 
 const v = (text: string) => FileVersion.make(text)
-const disk = (text: string, version: string) => ({ text, version: v(version) })
+const disk = (text: string, version: string) => ({ text, version: v(version), style: NO_STYLE })
 const apply = (state: EditorState, spec: TransactionSpec | null) => (spec === null ? state : state.update(spec).state)
 const run = (command: typeof undo, state: EditorState) => {
   let after = state
@@ -219,6 +219,23 @@ describe('unsaved text and a change on disk', () => {
     // Of a file that was gone, and kept.
     const kept = apply(mine, keepMine(GONE))
     assert.deepStrictEqual(baseOf(apply(kept, meet(kept, latin))).theirs, latin)
+  })
+
+  it('know how the file was written, also once that can’t be told any more', () => {
+    const dos = { bom: true, crlf: true, mode: 0o755 }
+    const styleIn = (state: EditorState) => baseOf(state).style
+    const opened = bufferOf('a.bat', { ...disk('a\n', '1'), style: dos })
+    const typed = opened.update({ changes: { from: 0, insert: 'my ' } }).state
+    for (const other of [GONE, { ...disk('', '2'), style: { bom: null, crlf: null, mode: null } }]) {
+      const asked = apply(typed, meet(typed, other))
+      assert.deepStrictEqual(styleIn(asked), dos)
+      assert.deepStrictEqual(styleIn(apply(asked, keepMine(other))), dos)
+    }
+    const unix = { bom: false, crlf: false, mode: 0o644 }
+    assert.deepStrictEqual(styleIn(apply(opened, meet(opened, { ...disk('b\n', '2'), style: unix }))), unix)
+    // Only the mode is another one.
+    const mode = { ...disk('a\n', '1'), style: { ...dos, mode: 0o700 } }
+    assert.deepStrictEqual(styleIn(apply(typed, meet(typed, mode))), mode.style)
   })
 
   it('leave nothing to undo when only the bytes are others', () => {

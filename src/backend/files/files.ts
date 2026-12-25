@@ -7,8 +7,10 @@ import {
   type FileContent,
   type FileKind,
   type FileNow,
+  type FileStyle,
   FilesRpc,
   type FileVersion,
+  NO_STYLE,
   opensOutside,
   type SaveResult,
   type Written,
@@ -59,7 +61,7 @@ const contentAt = async (path: string, find: () => Promise<string>): Promise<Fil
     if (info.isDirectory()) return { _tag: 'Unreadable', why: 'This is a folder.' }
     // Reading a pipe would wait for ever.
     if (!info.isFile()) return { _tag: 'Unreadable', why: 'Not a text file.' }
-    return tooLarge(info.size) ?? contentOf(path, await readFile(real))
+    return tooLarge(info.size) ?? contentOf(path, await readFile(real), info.mode & 0o777)
   } catch (error) {
     if (isGone(error)) return { _tag: 'Missing' }
     const why = unreadable(error, 'file')
@@ -108,14 +110,16 @@ export const saveText = async (
   path: string,
   text: string,
   version: FileVersion | null,
+  /** For what the file can't tell, as when it is empty or gone. */
+  style: FileStyle = NO_STYLE,
 ): Promise<SaveResult> => {
   const file = await toWrite(root, path)
   const changed = async (): Promise<SaveResult> => ({ _tag: 'Changed', now: await readContent(root, path) })
   if (version === null) {
-    const bytes = Buffer.from(text)
+    const bytes = encode(text, Buffer.alloc(0), style)
     await mkdir(dirname(file), { recursive: true })
     try {
-      await writeFile(file, bytes, { flag: 'wx' })
+      await writeFile(file, bytes, { flag: 'wx', ...(style.mode !== null && { mode: style.mode }) })
     } catch (error) {
       if (codeOf(error) === 'EEXIST') return changed()
       throw error
@@ -127,7 +131,7 @@ export const saveText = async (
     throw error
   })
   if (old === null || versionOf(old) !== version) return changed()
-  const bytes = encode(text, old)
+  const bytes = encode(text, old, style)
   await overwrite(file, bytes, old)
   return { _tag: 'Saved', version: versionOf(bytes), writeNumber: noteWrite(root, path) }
 }
@@ -212,8 +216,8 @@ export const filesHandlers = Effect.gen(function* () {
           ),
       ),
     WatchFile: ({ path, place }) => watching({ path, place }, concerns, (root) => io(path, () => readNow(root, path))),
-    SaveFile: ({ path, place, text, version }) =>
-      inFolder(place, (root) => io(path, () => saveText(root, path, text, version))),
+    SaveFile: ({ path, place, style, text, version }) =>
+      inFolder(place, (root) => io(path, () => saveText(root, path, text, version, style))),
     CreateFile: ({ kind, path, place }) => inFolder(place, (root) => io(path, () => create(root, path, kind))),
     MoveFile: ({ path, place, to }) =>
       Effect.gen(function* () {

@@ -21,8 +21,9 @@ import { runBranchAction } from '../src/backend/git/branches.ts'
 import { readChanges } from '../src/backend/git/changes.ts'
 import { readConflict, saveConflict } from '../src/backend/git/conflicts.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
-import { FileVersion } from '../src/shared/rpc/files.ts'
+import { FileVersion, NO_STYLE } from '../src/shared/rpc/files.ts'
 import { Commit, type GitAction, type Repository, type Shown, type WayBack } from '../src/shared/rpc/git.ts'
+
 
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
@@ -217,16 +218,16 @@ describe('updating a branch', () => {
       const conflict = yield* readConflict(root, 'a.txt')
       assert(conflict._tag === 'Text')
       assert.match(conflict.text, /^one\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> /)
-      const saved = yield* saveConflict(root, 'a.txt', 'one\nboth\nthree\n', conflict.version)
+      const saved = yield* saveConflict(root, 'a.txt', 'one\nboth\nthree\n', conflict.version, NO_STYLE)
       assert.strictEqual(saved._tag, 'Saved')
       // Not on top of what somebody else made of it.
-      const late = yield* saveConflict(root, 'a.txt', 'late\n', conflict.version)
+      const late = yield* saveConflict(root, 'a.txt', 'late\n', conflict.version, NO_STYLE)
       assert.strictEqual(late._tag, 'Changed')
       yield* run({ _tag: 'Stage', paths: ['a.txt'] })
       assert.deepStrictEqual(yield* readConflict(root, 'a.txt'), { _tag: 'Solved' })
       // An agent may stage it while the user is still typing.
       const solved = saved._tag === 'Saved' ? saved.version : conflict.version
-      assert.strictEqual((yield* saveConflict(root, 'a.txt', 'one\nall\nthree\n', solved))._tag, 'Saved')
+      assert.strictEqual((yield* saveConflict(root, 'a.txt', 'one\nall\nthree\n', solved, NO_STYLE))._tag, 'Saved')
       assert.strictEqual(text('a.txt'), 'one\nall\nthree\n')
       yield* run({ _tag: 'Stage', paths: ['a.txt'] })
       assert.strictEqual((yield* read).stopped?.kind, 'merge')
@@ -982,7 +983,7 @@ describe('a side of a file', () => {
     Effect.gen(function* () {
       const version = FileVersion.make('')
       for (const path of ['../server.git/config', '.git/config']) {
-        assert.isNotEmpty((yield* Effect.flip(saveConflict(root, path, 'x', version))).message)
+        assert.isNotEmpty((yield* Effect.flip(saveConflict(root, path, 'x', version, NO_STYLE))).message)
         assert.include((yield* Effect.flip(readConflict(root, path))).message, 'not a file of this repository')
         assert.isNotEmpty(yield* refusal({ _tag: 'TakeSide', path, side: 'current' }))
       }

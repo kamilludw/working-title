@@ -31,9 +31,27 @@ export const opensOutside = (path: string) =>
 export const FileVersion = Schema.String.pipe(Schema.brand('FileVersion'))
 export type FileVersion = typeof FileVersion.Type
 
+/**
+ * How a file is written, besides its text. Null for what it doesn't tell: an empty one has no line endings, and one with
+ * several kinds has them in its text.
+ */
+export const FileStyle = Schema.Struct({
+  bom: Schema.NullOr(Schema.Boolean),
+  crlf: Schema.NullOr(Schema.Boolean),
+  mode: Schema.NullOr(Schema.Number),
+})
+export type FileStyle = typeof FileStyle.Type
+export const NO_STYLE: FileStyle = { bom: null, crlf: null, mode: null }
+/** What `style` tells, and otherwise what was known before. */
+export const styleAfter = (style: FileStyle, before: FileStyle): FileStyle => ({
+  bom: style.bom ?? before.bom,
+  crlf: style.crlf ?? before.crlf,
+  mode: style.mode ?? before.mode,
+})
+
 export const FileContent = Schema.Union([
   /** Lines end with `\n` when they all end the same way in the file. */
-  Schema.TaggedStruct('Text', { text: Schema.String, version: FileVersion }),
+  Schema.TaggedStruct('Text', { text: Schema.String, version: FileVersion, style: FileStyle }),
   /** To look at only: without a version, so nothing can be written in its place. */
   Schema.TaggedStruct('ReadOnly', { text: Schema.String, why: Schema.String }),
   Schema.TaggedStruct('Image', { url: Schema.String }),
@@ -134,8 +152,8 @@ export const FilesRpc = RpcGroup.make(
   /** Tells again after each write by the app, also what it told before: somebody may have put that back at once. */
   Rpc.make('WatchFile', { payload: at, success: FileNow, error: Rejected, stream: true }),
   Rpc.make('SaveFile', {
-    /** `version`: what the text was made from. Null for a file that isn't there. */
-    payload: { ...at, text: Schema.String, version: Schema.NullOr(FileVersion) },
+    /** `version`: what the text was made from. Null for a file that isn't there. `style` is for what the disk can't tell. */
+    payload: { ...at, text: Schema.String, version: Schema.NullOr(FileVersion), style: FileStyle },
     success: SaveResult,
     error: Rejected,
   }),

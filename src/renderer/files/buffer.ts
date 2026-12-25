@@ -13,7 +13,7 @@ import {
   type TransactionSpec,
 } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import type { FileVersion } from '../../shared/rpc/files.ts'
+import { type FileStyle, type FileVersion, NO_STYLE, styleAfter } from '../../shared/rpc/files.ts'
 import { editorSetup, folding, indentationOf, indentWith } from '../editor.ts'
 import { blameSlot } from './blame.ts'
 import { changeMarks } from './changeMarks.ts'
@@ -22,6 +22,7 @@ import { merge } from './merge.ts'
 export interface OnDisk {
   readonly text: string
   readonly version: FileVersion
+  readonly style: FileStyle
 }
 /** Nothing that can be edited, and why. Null when there is no file. */
 export interface NoText {
@@ -36,6 +37,8 @@ export const GONE: NoText = { text: null, version: null, why: null }
 export interface Draft {
   readonly text: string
   readonly version: FileVersion | null
+  /** Not in drafts of an older app. */
+  readonly style?: FileStyle
 }
 
 /** What the text in an editor was made from. */
@@ -45,22 +48,25 @@ export interface Base {
   readonly text: Text | null
   /** What somebody else has made of the file since, when that can't be merged. The user decides which one stays. */
   readonly theirs: Disk | null
+  /** As the file last told. An empty one, or one that is gone, doesn't. */
+  readonly style: FileStyle
 }
+type Origin = Pick<Base, 'version' | 'text' | 'style'>
 
 const setBase = StateEffect.define<Base>()
 /** The text was made from this now, which may be older than what is on disk. */
-const rebase = StateEffect.define<Pick<Base, 'version' | 'text'>>()
-const rebased = ({ text, theirs, version }: Base, on: Pick<Base, 'version' | 'text'>): Base => {
-  const newest = theirs ?? (text && version !== null ? { text: text.toString(), version } : GONE)
+const rebase = StateEffect.define<Origin>()
+const rebased = ({ style, text, theirs, version }: Base, on: Origin): Base => {
+  const newest = theirs ?? (text && version !== null ? { text: text.toString(), version, style } : GONE)
   return { ...on, theirs: newest.version === on.version ? null : newest }
 }
 const baseField = StateField.define<Base>({
-  create: () => ({ version: null, text: null, theirs: null }),
+  create: () => ({ version: null, text: null, theirs: null, style: NO_STYLE }),
   update: (before, { effects }) =>
-    effects.reduce(
-      (base, effect) => (effect.is(setBase) ? effect.value : effect.is(rebase) ? rebased(base, effect.value) : base),
-      before,
-    ),
+    effects.reduce((base, effect) => {
+      const next = effect.is(setBase) ? effect.value : effect.is(rebase) ? rebased(base, effect.value) : null
+      return next ? { ...next, style: styleAfter(next.style, base.style) } : base
+    }, before),
   // Without a merge the text lacks what somebody else wrote. The next save must not remove that unasked.
   provide: (field) =>
     invertedEffects.of(({ effects, startState }) =>
@@ -93,11 +99,11 @@ const create = (name: string, text: string, base: Base) =>
   })
 
 /** An editor for a file that was just read. Its state holds the text, the history and what is on disk. */
-export const bufferOf = (name: string, { text, version }: Draft) =>
-  create(name, text, { version, text: textOf(text), theirs: null })
+export const bufferOf = (name: string, { style = NO_STYLE, text, version }: Draft) =>
+  create(name, text, { version, text: textOf(text), theirs: null, style })
 /** With unsaved text of an earlier run. */
-export const restored = (name: string, { text, version }: Draft) =>
-  create(name, text, { version, text: null, theirs: null })
+export const restored = (name: string, { style = NO_STYLE, text, version }: Draft) =>
+  create(name, text, { version, text: null, theirs: null, style })
 
 export const baseOf = (buffer: EditorState) => buffer.field(baseField)
 export const isUnsaved = (buffer: EditorState) => {
@@ -150,8 +156,10 @@ export const asideOf = ({ doc, selection }: EditorState, changes: ChangeSet): Tr
 export const changeTo = (state: EditorState, text: string) =>
   asideOf(state, state.changes(differences(state.doc, text)))
 
-const settle = ({ text, version }: Disk) =>
-  setBase.of({ version, text: text === null ? null : textOf(text), theirs: null })
+const settle = (disk: Disk) => {
+  const known = disk.text === null ? { text: null, style: NO_STYLE } : { text: textOf(disk.text), style: disk.style }
+  return setBase.of({ version: disk.version, theirs: null, ...known })
+}
 const isSame = (one: Disk, other: Disk) =>
   one.version === other.version && (one.text === null && one.why) === (other.text === null && other.why)
 
@@ -160,7 +168,9 @@ export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null =>
   const base = baseOf(buffer)
   const settled = settle(disk)
   if (disk.version === base.version && (disk.text !== null || disk.why === null))
-    return base.theirs || (base.text === null && disk.text !== null) ? { effects: settled } : null
+    return base.theirs || (disk.text !== null && (base.text === null || disk.style.mode !== base.style.mode))
+      ? { effects: settled }
+      : null
   const asking = setBase.of({ ...base, theirs: disk })
   const isAsked = base.theirs !== null && isSame(disk, base.theirs)
   if (disk.text === null) return isAsked ? null : { effects: asking }
@@ -175,7 +185,7 @@ export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null =>
     if (changes.length === 0) return { effects: settled }
     return {
       ...asideOf(buffer, buffer.changes(changes)),
-      effects: [asking, rebase.of({ version: disk.version, text })],
+      effects: [asking, rebase.of({ version: disk.version, text, style: disk.style })],
       annotations: isolateHistory.of('full'),
     }
   }
@@ -189,8 +199,8 @@ export const meet = (buffer: EditorState, disk: Disk): TransactionSpec | null =>
 
 /** The text of `sent` was written, and may have been changed since. */
 export const saved = (buffer: EditorState, sent: EditorState, version: FileVersion): TransactionSpec => {
-  const written: Base = { version, text: sent.doc, theirs: null }
   const base = baseOf(buffer)
+  const written: Base = { version, text: sent.doc, theirs: null, style: base.style }
   // A merge was undone meanwhile, so the text lacks what was in it when it was sent.
   const isOlder = base.version !== baseOf(sent).version
   return { effects: setBase.of(isOlder ? rebased(written, base) : written) }

@@ -74,11 +74,11 @@ const useConflictEditor = (place: Place, prefix: string, path: string, disk: OnD
     clearTimeout(timer.current)
     const now = registry.get(buffer)
     if (now === null || !isUnsaved(now)) return true
-    const { theirs, version } = baseOf(now)
+    const { style, theirs, version } = baseOf(now)
     if (theirs || version === null) return false
     isSaving.current = true
     await call((client) =>
-      client('SaveConflict', { place, path, text: now.doc.toString(), version }).pipe(
+      client('SaveConflict', { place, path, text: now.doc.toString(), version, style }).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
             if (result._tag === 'Saved') change((state) => saved(state, now, result.version))

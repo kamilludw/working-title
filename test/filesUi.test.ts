@@ -34,14 +34,14 @@ import {
   type Tabs,
 } from '../src/renderer/files/tabs.ts'
 import { matchIn } from '../src/shared/edits.ts'
-import { FileVersion } from '../src/shared/rpc/files.ts'
+import { FileVersion, NO_STYLE } from '../src/shared/rpc/files.ts'
 
 const v = (text: string) => FileVersion.make(text)
 const apply = (state: EditorState, spec: TransactionSpec | null) => (spec === null ? state : state.update(spec).state)
 const typed = (state: EditorState, insert: string) => state.update({ changes: { from: 0, insert } }).state
 
 describe('unsaved text', () => {
-  const start = bufferOf('a.ts', { text: 'one\ntwo\n', version: v('1') })
+  const start = bufferOf('a.ts', { text: 'one\ntwo\n', version: v('1'), style: NO_STYLE })
 
   it('is found in both halves, and only in the folder that is asked for', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
@@ -58,7 +58,7 @@ describe('unsaved text', () => {
 
   it('follows the disk while untouched, with the cursor where it was', () => {
     const there = start.update({ selection: { anchor: 5 } }).state
-    const now = apply(there, meet(there, { text: 'zero\none\ntwo\n', version: v('2') }))
+    const now = apply(there, meet(there, { text: 'zero\none\ntwo\n', version: v('2'), style: NO_STYLE }))
     assert.strictEqual(now.doc.toString(), 'zero\none\ntwo\n')
     assert.strictEqual(now.selection.main.head, 10)
     assert.isFalse(isUnsaved(now))
@@ -67,7 +67,7 @@ describe('unsaved text', () => {
 
   it('waits for the user when somebody else changed the file', () => {
     const mine = typed(start, 'my ')
-    const theirs = { text: 'agent\n', version: v('2') }
+    const theirs = { text: 'agent\n', version: v('2'), style: NO_STYLE }
     const asked = apply(mine, meet(mine, theirs))
     assert.strictEqual(asked.doc.toString(), 'my one\ntwo\n')
     assert.deepStrictEqual(baseOf(asked).theirs, theirs)
@@ -86,7 +86,7 @@ describe('unsaved text', () => {
     assert.isTrue(isUnsaved(taken))
 
     // The agent took its change back.
-    assert.isNull(baseOf(apply(asked, meet(asked, { text: 'one\ntwo\n', version: v('1') }))).theirs)
+    assert.isNull(baseOf(apply(asked, meet(asked, { text: 'one\ntwo\n', version: v('1'), style: NO_STYLE }))).theirs)
   })
 
   it('is saved as it was sent, also when the user typed on', () => {
@@ -94,22 +94,25 @@ describe('unsaved text', () => {
     const later = typed(sent, 'b')
     const now = apply(later, saved(later, sent, v('2')))
     assert.isTrue(isUnsaved(now))
-    assert.isNull(meet(now, { text: sent.doc.toString(), version: v('2') }))
-    assert.isFalse(isUnsaved(apply(sent, meet(sent, { text: sent.doc.toString(), version: v('2') }))))
+    assert.isNull(meet(now, { text: sent.doc.toString(), version: v('2'), style: NO_STYLE }))
+    assert.isFalse(isUnsaved(apply(sent, meet(sent, { text: sent.doc.toString(), version: v('2'), style: NO_STYLE }))))
   })
 
   it('comes back after a restart', () => {
-    const back = restored('a.ts', { text: 'mine', version: v('1') })
+    const back = restored('a.ts', { text: 'mine', version: v('1'), style: NO_STYLE })
     assert.isTrue(isUnsaved(back))
-    const same = apply(back, meet(back, { text: 'one', version: v('1') }))
+    const same = apply(back, meet(back, { text: 'one', version: v('1'), style: NO_STYLE }))
     assert.isTrue(isUnsaved(same))
     assert.isNull(baseOf(same).theirs)
-    assert.isNotNull(baseOf(apply(back, meet(back, { text: 'two', version: v('2') }))).theirs)
-    assert.isFalse(isUnsaved(apply(back, meet(back, { text: 'mine', version: v('2') }))))
+    assert.isNotNull(baseOf(apply(back, meet(back, { text: 'two', version: v('2'), style: NO_STYLE }))).theirs)
+    assert.isFalse(isUnsaved(apply(back, meet(back, { text: 'mine', version: v('2'), style: NO_STYLE }))))
   })
 
   it('keeps odd line endings', () => {
-    assert.strictEqual(bufferOf('a', { text: 'a\r\nb\nc\rd', version: v('1') }).doc.toString(), 'a\r\nb\nc\rd')
+    assert.strictEqual(
+      bufferOf('a', { text: 'a\r\nb\nc\rd', version: v('1'), style: NO_STYLE }).doc.toString(),
+      'a\r\nb\nc\rd',
+    )
   })
 })
 
