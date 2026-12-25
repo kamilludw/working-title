@@ -45,6 +45,12 @@ const components: Components = {
     ),
   // Loading a remote image would tell its server that, and when, the user read this.
   img: ({ alt }) => <span>[image: {alt}]</span>,
+  // A wide one scrolls by itself, as code does.
+  table: ({ children }) => (
+    <div className="overflow-x-auto">
+      <table>{children}</table>
+    </div>
+  ),
   pre: ({ children, node }) => {
     const [code] = node?.children ?? []
     if (code?.type !== 'element' || code.tagName !== 'code') return <pre>{children}</pre>
