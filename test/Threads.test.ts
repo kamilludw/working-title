@@ -590,8 +590,10 @@ describe('Threads', () => {
       if (approvals[0]) yield* emit({ _tag: 'ApprovalRequested', approval: { ...approvals[0], id: '5' as never } })
       yield* threads.disallow(project.id, 'npm test')
       yield* ask('4', 'npm test')
-      yield* Effect.sleep('20 millis')
-      assert.lengthOf((yield* snapshot(threads, id)).approvals, 3)
+      yield* snapshot(threads, id).pipe(
+        Effect.repeat({ until: ({ approvals }) => approvals.length === 3, schedule: Schedule.spaced('20 millis') }),
+        soon,
+      )
     }),
   )
 
@@ -684,6 +686,55 @@ describe('Threads', () => {
       const [approval] = (yield* snapshot(threads, id)).approvals
       assert.notProperty(approval, 'rules')
       assert.deepInclude(approval, { options })
+    }),
+  )
+
+  it.live('asks for an allowed command while a fork’s branch is checked out in the project folder', () =>
+    Effect.gen(function* () {
+      const { calls, dir, emit, launch, ready } = yield* setup
+      yield* Deferred.succeed(ready, undefined)
+      const git = (...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd: dir })
+      git('init', '-q', '-b', 'main')
+      git('-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '-q', '--allow-empty', '-m', 'first')
+      git('branch', 'theirs')
+      // As gh does it for a pull request from a fork.
+      git('config', 'branch.theirs.remote', 'origin')
+      git('config', 'branch.theirs.merge', 'refs/pull/12/head')
+      const { threads } = yield* launch
+      const id = yield* newThread(threads, dir)
+      yield* threads.sendTurn(id, 'a')
+      yield* stateIs(threads, id, 'Running')
+      const ask = (n: string) =>
+        emit({
+          _tag: 'ApprovalRequested',
+          approval: {
+            ...{ _tag: 'Action', id: n as never, title: 't', detail: 'npm test', reason: null },
+            options: ['accept', 'decline'],
+          },
+          command: { line: 'npm test', cwd: null },
+        })
+      yield* ask('1')
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      yield* threads.respond(id, '1' as never, 'acceptInProject')
+      yield* stateIs(threads, id, 'Running')
+      git('switch', '-q', 'theirs')
+      yield* ask('2')
+      yield* stateIs(threads, id, 'AwaitingApproval')
+      const [approval] = (yield* snapshot(threads, id)).approvals
+      assert.notProperty(approval, 'rules')
+      yield* threads.respond(id, '2' as never, 'accept')
+      yield* stateIs(threads, id, 'Running')
+      git('switch', '-q', 'main')
+      yield* ask('3')
+      const answers = () => calls.filter((call) => call.startsWith('respond'))
+      yield* Effect.sync(answers).pipe(
+        Effect.repeat({ until: (all) => all.length === 3, schedule: Schedule.spaced('20 millis') }),
+        soon,
+      )
+      assert.deepStrictEqual(
+        answers(),
+        [1, 2, 3].map((n) => `respond ${n} "accept"`),
+      )
     }),
   )
 

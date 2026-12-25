@@ -83,8 +83,9 @@ import { afterStartingOver, Memory } from './Memory.ts'
 import { answeredItem, askedIn, refusedItem } from './questions.ts'
 import { Store, type ThreadRow, whyFailed } from './Store.ts'
 import { titleFrom } from './title.ts'
-import { isFromFork, mayHideRepo } from './worktrees/head.ts'
+import { mayHideRepo } from './worktrees/head.ts'
 import { Ports } from './worktrees/Ports.ts'
+import { isStrange } from './worktrees/repo.ts'
 
 const gone = new Rejected({ message: 'This chat no longer exists.' })
 const beingMade = new Rejected({ message: 'This chat’s worktree is still being made.' })
@@ -871,10 +872,10 @@ export class Threads extends Context.Service<
           const { id: threadId, projectId } = thread.row
           const { allowed } = yield* findProject(projectId)
           const folder = yield* folderOf({ projectId, threadId })
-          // What the user allowed was their own project's code, not a stranger's under the same name.
-          if (yield* Effect.promise(() => isFromFork(folder))) return approval
           const rules = missingRules(command.line, allowed, folder, command.cwd)
           if (rules === null) return approval
+          // What the user allowed was their own project's code, not a stranger's under the same name.
+          if (yield* Effect.provideService(isStrange(folder), Exec, exec)) return approval
           for (const at of foldersOf(command.line, command.cwd ?? folder))
             if (yield* Effect.promise(() => mayHideRepo(folder, at))) return approval
           if (rules.length === 0 && thread.session) {
