@@ -40,6 +40,7 @@ import * as History from './askHistory.ts'
 import { instructHelper, queryOptions, resolveServers, settingsFor } from './config.ts'
 import { partsOf } from './contextParts.ts'
 import { writeDraft } from './draft.ts'
+import { endOfOutput } from './longOutput.ts'
 import { flagSettings, listModels } from './models.ts'
 import { type Launcher, makeLauncher } from './process.ts'
 import { readStatus, requireSignIn, signOut } from './signIn.ts'
@@ -221,8 +222,8 @@ export const openSession = Effect.fnUntraced(function* (
 
   let isGapTold = false
   /** Claude changes under us. One message in a new shape must not cost the rest, least of all the end of the turn. */
-  const receive = (message: SDKMessage) =>
-    Effect.try({ try: () => conversation.receive(message).map(withParts), catch: (error) => error }).pipe(
+  const receive = (message: SDKMessage, end: string | null) =>
+    Effect.try({ try: () => conversation.receive(message, end).map(withParts), catch: (error) => error }).pipe(
       Effect.catch((error) => {
         const gap = isGapTold ? [] : [{ _tag: 'Notice', text: missingFrom(CLAUDE.name) } as const]
         isGapTold = true
@@ -235,7 +236,7 @@ export const openSession = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         // The old ones don't fit into what is left.
         if (message.type === 'system' && message.subtype === 'compact_boundary') parts = undefined
-        const received: ReadonlyArray<ProviderEvent> = yield* receive(message)
+        const received: ReadonlyArray<ProviderEvent> = yield* receive(message, yield* endOfOutput(message))
         hasTimer ||= received.some(setsTimer)
         emit(received)
         const told = received.findLast((event) => event._tag === 'ContextUsed')

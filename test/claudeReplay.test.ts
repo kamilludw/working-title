@@ -327,6 +327,53 @@ describe('Claude edge cases', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.live('reads the end of output that was too long for Claude, and goes on where it can’t', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(join(tmpdir(), 'output-'))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true })),
+      )
+      const file = (name: string, text: string) => {
+        writeFileSync(join(dir, name), text)
+        return join(dir, name)
+      }
+      const paths = [
+        file('lines', `${'é line\n'.repeat(20_000)}THE END\n`),
+        file('one', `${'é'.repeat(80_000)}!`),
+        file('short', 'all\nof it\n'),
+        dir,
+        join(dir, 'gone'),
+      ]
+      const { launcher, say } = scripted()
+      const session = yield* openSession(OPTIONS, launcher, null, [])
+      const about = { uuid: 'a', parent_tool_use_id: null, session_id: 's' }
+      say(running, init)
+      for (const [index, persistedOutputPath] of paths.entries()) {
+        const id = `t${index}`
+        const use = { type: 'tool_use', id, name: 'Bash', input: { command: 'x' } }
+        const result = { type: 'tool_result', tool_use_id: id, content: '<persisted-output>' }
+        say({ ...about, type: 'assistant', message: { content: [use] } })
+        const value = { stdout: 'start', stderr: '', persistedOutputPath }
+        say({ ...about, type: 'user', message: { role: 'user', content: [result] }, tool_use_result: value })
+      }
+      say(idle)
+      const events = yield* session.events.pipe(
+        Stream.takeUntil((event) => event._tag === 'TurnEnded'),
+        Stream.runCollect,
+      )
+      const [lines = '', one = '', ...rest] = [...events].flatMap((event) =>
+        event._tag === 'ItemUpdated' && event.item.status === 'completed' && event.item.content._tag === 'Command'
+          ? [event.item.content.output]
+          : [],
+      )
+      assert.match(lines, /^\[…\]\n(é line\n)+THE END\n$/)
+      assert.match(one, /^\[…\]\né+!$/)
+      for (const text of [lines, one]) assert.isBelow(text.length, 100_000)
+      const cut = 'start\nClaude cut this output off here.'
+      assert.deepStrictEqual(rest, ['all\nof it\n', cut, cut])
+    }).pipe(Effect.scoped, soon),
+  )
+
   it.effect('gives the reason when Claude dies while starting', () =>
     Effect.gen(function* () {
       const { crash, launcher } = scripted({}, 'initialize')

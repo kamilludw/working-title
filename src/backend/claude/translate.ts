@@ -56,6 +56,7 @@ const Hunk = Struct({
 const fileResult = decode(Struct({ type: optionalKey(Str), structuredPatch: Schema.Array(Hunk) }))
 const textBlock = decode(Struct({ type: Schema.Literal('text'), text: Str }))
 const leftRunning = decode(Struct({ stdout: Str, backgroundTaskId: Str }))
+const tooLong = decode(Struct({ stdout: Str, persistedOutputPath: Str }))
 const agentInput = decode(Struct({ description: Str, prompt: Str }))
 const agentResult = decode(Struct({ content: Schema.Array(Schema.Unknown) }))
 const launched = decode(Struct({ status: Schema.Literal('async_launched') }))
@@ -118,10 +119,19 @@ const contentOf = (name: string, raw: unknown): ItemContent => {
   return { _tag: 'Tool', name: toolName(name, input), input: JSON.stringify(input, null, 2), output: '' }
 }
 
-const withResult = (content: ItemContent, output: string, value: unknown): ItemContent => {
+const CUT = 'Claude cut this output off here.'
+/** Of a command that failed, Claude keeps 30,000 characters and then leaves out all but the first and last 5,000. */
+const lacksEnd = (output: string) =>
+  Number(/\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n/.exec(output)?.[1]) >= 20_000
+
+const withResult = (content: ItemContent, output: string, value: unknown, end: string | null = null): ItemContent => {
   switch (content._tag) {
     case 'Command': {
+      const long = tooLong(value)
+      // The output itself is only the start then, in a tag that is meant for Claude.
+      if (long) return { ...content, output: end ?? `${long.stdout}\n${CUT}` }
       const left = leftRunning(value)
+      if (!left && lacksEnd(output)) return { ...content, output: `${output}\n${CUT}` }
       // The rest is for Claude, and isn't true for long.
       return { ...content, output: left ? [left.stdout, STARTED].filter(Boolean).join('\n') : output }
     }
@@ -395,7 +405,7 @@ export const makeConversation = (
     })
   }
 
-  const onUser = (message: SDKUserMessage): ReadonlyArray<ProviderEvent> => {
+  const onUser = (message: SDKUserMessage, end: string | null): ReadonlyArray<ProviderEvent> => {
     const { content } = message.message
     if (typeof content === 'string') return []
     return content.flatMap((part) => {
@@ -418,7 +428,7 @@ export const makeConversation = (
       }
       if (part.is_error && declined.has(part.tool_use_id)) return [updated(part.tool_use_id, 'declined', tool)]
       if (part.is_error && message.tool_use_result === REJECTED) return [updated(part.tool_use_id, 'interrupted', tool)]
-      const result = withResult(tool, toText(part.content), message.tool_use_result)
+      const result = withResult(tool, toText(part.content), message.tool_use_result, end)
       const event = updated(part.tool_use_id, part.is_error ? 'failed' : 'completed', result)
       const seen = imagesIn(part.content)
       return [seen.length > 0 ? { ...event, seen } : event]
@@ -503,7 +513,8 @@ export const makeConversation = (
     }
   }
 
-  const receive = (message: SDKMessage): ReadonlyArray<ProviderEvent> => {
+  /** `end` is that of output which was too long for Claude to pass on. */
+  const receive = (message: SDKMessage, end: string | null = null): ReadonlyArray<ProviderEvent> => {
     if ('parent_tool_use_id' in message && message.parent_tool_use_id !== null)
       return onSubagent(message.parent_tool_use_id, message)
     const told = lifecycle(message)
@@ -516,7 +527,7 @@ export const makeConversation = (
       case 'assistant':
         return onAssistant(message)
       case 'user':
-        return onUser(message)
+        return onUser(message, end)
       case 'conversation_reset':
         used = null
         return [notice(CLEARED), STARTED_OVER, { _tag: 'ContextUsed', context: null }]

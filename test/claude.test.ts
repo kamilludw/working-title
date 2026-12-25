@@ -163,6 +163,25 @@ describe('Claude items', () => {
     expect(run(true)).toMatchObject({ status: 'declined', content: { output: '' } })
     expect(run(false)).toMatchObject({ status: 'failed', content: { output: 'no' } })
   })
+  it('shows the end of long output, or says that it is missing, but never what Claude is told of it', () => {
+    const output = (content: string, value: unknown, extra: object = {}, end?: string) => {
+      const conversation = makeConversation('s', [], '/home/plans')
+      conversation.receive(toolUse('t', 'Bash', { command: 'seq 1 20000' }))
+      const [item] = items(conversation.receive(toolResult('t', content, extra, value), end))
+      return item?.content._tag === 'Command' ? item.content.output : item
+    }
+    const saved = { stdout: '1\n2', stderr: '', persistedOutputPath: '/x.txt', persistedOutputSize: 108_902 }
+    const tag = '<persisted-output>\nOutput too large\n</persisted-output>'
+    expect(output(tag, saved, {}, '[…]\n20000')).toBe('[…]\n20000')
+    expect(output(tag, saved)).toBe('1\n2\nClaude cut this output off here.')
+    expect(output('1\n2', { stdout: '1\n2', stderr: '' })).toBe('1\n2')
+    // Claude cuts at 30,000 characters first, and then takes out the middle.
+    const failed = (cut: number) => `Exit code 1\n1\n\n... [${cut} characters truncated] ...\n\n9`
+    expect(output(failed(20_012), 'Error', { is_error: true })).toBe(
+      `${failed(20_012)}\nClaude cut this output off here.`,
+    )
+    expect(output(failed(5_000), 'Error', { is_error: true })).toBe(failed(5_000))
+  })
   it('tells a stopped tool from a failed one, and leaves out what Claude tells itself', () => {
     const [, stopped] = items(
       feed(
