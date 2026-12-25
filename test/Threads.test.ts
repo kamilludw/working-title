@@ -4034,6 +4034,39 @@ describe('Messages', () => {
     }),
   )
 
+  const question = (name: string) => ({
+    id: ItemId.make(name),
+    status: 'completed' as const,
+    content: {
+      _tag: 'AgentMessage' as const,
+      text: name,
+      asks: [{ id: 'q', text: name, options: [], many: false, open: true, secret: false }],
+    },
+  })
+  const asksIs = (threads: Service, id: ThreadId, asks: boolean) =>
+    threadOf(threads, id).pipe(
+      Effect.flatMap((thread) => {
+        const state = thread?.state
+        return state?._tag === 'Running' && (state.asks !== undefined) === asks ? Effect.void : Effect.fail(state)
+      }),
+      Effect.retry(Schedule.spaced('5 millis')),
+      soon,
+    )
+
+  it.live('no longer needs the user once the agent has read the answer, until it asks again', () =>
+    Effect.gen(function* () {
+      const { emit, id, queueIs, read, threads } = yield* atWork
+      yield* emit({ _tag: 'ItemUpdated', item: question('Which database?') })
+      yield* asksIs(threads, id, true)
+      yield* threads.queueMessage(id, say('SQLite'), 'now')
+      yield* read('SQLite')
+      yield* queueIs('later')
+      yield* asksIs(threads, id, false)
+      yield* emit({ _tag: 'ItemUpdated', item: question('Which parts?') })
+      yield* asksIs(threads, id, true)
+    }),
+  )
+
   it.live('sends a message that the turn did not read once it ends, or its agent dies', () =>
     Effect.gen(function* () {
       const { calls, crash, emit, id, queueIs, threads } = yield* atWork

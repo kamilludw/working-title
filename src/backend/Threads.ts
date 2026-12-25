@@ -1130,7 +1130,7 @@ export class Threads extends Context.Service<
               Effect.andThen(
                 addItem(thread, content),
                 Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== event.id) })),
-              ).pipe(Effect.andThen(tellHanded(thread)), Effect.andThen(refreshRunning(thread))),
+              ).pipe(Effect.andThen(tellHanded(thread)), Effect.andThen(Effect.suspend(() => refreshRunning(thread)))),
             )
           }
           case 'Retrying':
