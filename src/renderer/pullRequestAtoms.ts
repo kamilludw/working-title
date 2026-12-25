@@ -46,5 +46,7 @@ interface ReviewDraft {
 }
 /** A review that isn't sent yet, by the address of its pull request. Null while the user isn't writing one. */
 export const reviewAtom = Atom.family((url: string) => saved<ReviewDraft | null>(`review-${url}`, null))
+/** Whether it is being sent, by the same address: the panel may close meanwhile. */
+export const sendingAtom = Atom.family((_: string) => Atom.make(false).pipe(Atom.keepAlive))
 /** Whether new pull requests start as a draft, as the user had it last. */
 export const startAsDraftAtom = Atom.family((projectId: ProjectId) => saved(`pr-draft-${projectId}`, true))

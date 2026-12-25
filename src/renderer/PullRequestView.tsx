@@ -19,7 +19,7 @@ import { FinishChat } from './FinishChat.tsx'
 import { FileLink } from './files/FileLink.tsx'
 import { Icon, IconButton, type IconName } from './Icon.tsx'
 import { Prose } from './Prose.tsx'
-import { replyAtom, reviewAtom } from './pullRequestAtoms.ts'
+import { replyAtom, reviewAtom, sendingAtom } from './pullRequestAtoms.ts'
 import { ago, duration, textOfHtml } from './pullRequests.ts'
 import { useReviewInNewChat } from './reviewInNewChat.ts'
 import { TicketLink } from './TicketLink.tsx'
@@ -283,15 +283,20 @@ const ReviewBox = (props: {
   readonly isNew: boolean
   readonly act: (action: PullRequestAction) => Promise<boolean>
 }) => {
-  const { act, busy, isNew, pullRequest } = props
+  const { act, isNew, pullRequest } = props
   const { headSha, isMine, state, url } = pullRequest
+  const [sending, setSending] = useAtom(sendingAtom(url))
+  const busy = props.busy || sending
   const [draft, setDraft] = useAtom(reviewAtom(url))
   if (draft === null) return null
   const isOpen = state === 'open' || state === 'draft'
   const isEmpty = draft.body.trim() === ''
   const isOld = draft.headSha !== headSha
   const send = async (verdict: Extract<PullRequestAction, { _tag: 'Review' }>['verdict']) => {
-    if (await act({ _tag: 'Review', verdict, ...draft })) setDraft(null)
+    setSending(true)
+    const done = await act({ _tag: 'Review', verdict, ...draft })
+    setSending(false)
+    if (done) setDraft(null)
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.key !== 'Escape' || !isEmpty) return

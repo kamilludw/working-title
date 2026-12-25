@@ -227,6 +227,24 @@ test('give a review, of the commit that was seen', async ({ gitHub, hearthside }
   expect(gitHub.changes()).toHaveLength(1)
 })
 
+test('a review that is being sent stays so while the panel is closed', async ({ gitHub, hearthside }) => {
+  gitHub.set({ pullRequests: [rawPullRequest()] })
+  await hearthside.panel('Pull request')
+  const panel = panelOf(hearthside)
+  await panel.getByRole('button', { name: 'Review…' }).click()
+  await panel.getByLabel('Your review').fill('This loses one.')
+  await hearthside.beforeAnswers(async () => {
+    await panel.getByRole('button', { name: 'Request changes' }).click()
+    await hearthside.panel('Pull request')
+    await expect(panel).toBeHidden()
+    await hearthside.panel('Pull request')
+    await expect(panel.getByLabel('Your review')).toHaveJSProperty('readOnly', true)
+    await expect(panel.getByRole('button', { name: 'Request changes' })).toBeDisabled()
+  })
+  await expect(panel.getByLabel('Your review')).toBeHidden()
+  expect(gitHub.changes()).toHaveLength(1)
+})
+
 test('only comment on your own pull request', async ({ gitHub, hearthside }) => {
   gitHub.set({ pullRequests: [rawPullRequest({ viewerDidAuthor: true })] })
   await hearthside.panel('Pull request')
