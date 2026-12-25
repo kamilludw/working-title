@@ -628,6 +628,37 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('ends with a login that no longer works, as the process would keep it, but not for local models', () =>
+    Effect.gen(function* () {
+      const failed = (codexErrorInfo: string) => ({
+        method: 'turn/completed',
+        params: {
+          threadId: 't',
+          turn: { id: '1', status: 'failed', error: { message: 'Sign in again.', codexErrorInfo } },
+        },
+      })
+      const { push, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const ended = yield* Effect.forkChild(Effect.flip(Stream.runDrain(session.events)), { startImmediately: true })
+      yield* push(started)
+      yield* push(failed('badRequest'))
+      yield* settle
+      assert.isUndefined(ended.pollUnsafe())
+      yield* push(failed('unauthorized'))
+      const error = yield* Fiber.join(ended)
+      assert.deepEqual([error.message, error.isSignedOut], ['Sign in again.', true])
+
+      const local = yield* scripted(signedIn)
+      const config = { ...PARAMS.config, model_provider: 'ollama' }
+      const { events } = yield* listen(
+        yield* openSession(local.server, { ...PARAMS, config } as typeof PARAMS, null, []),
+      )
+      yield* local.push(failed('unauthorized'))
+      yield* settle
+      assert.deepStrictEqual(events, [{ _tag: 'TurnEnded', failure: { reason: 'Sign in again.' } }])
+    }),
+  )
+
   it.effect('kills a Codex that ignores Stop', () =>
     Effect.gen(function* () {
       const { push, server } = yield* scripted({ ...signedIn, 'turn/interrupt': () => SILENCE })

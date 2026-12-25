@@ -1041,7 +1041,11 @@ export class Threads extends Context.Service<
             const lost = message && !thread.begun ? putItem(thread, { ...message, status: 'failed' }) : Effect.void
             return Effect.andThen(
               Effect.ignoreCause(lost, { log: 'Error' }),
-              endTurn(thread, { reason: error.message }),
+              // Without a beginning the message can be sent again, which is better.
+              endTurn(thread, {
+                reason: error.message,
+                ...(error.isSignedOut && thread.begun && { obstacle: { _tag: 'SignedOut' } }),
+              }),
             )
           }),
           Effect.catchCauseIf(Cause.hasDies, (cause) =>

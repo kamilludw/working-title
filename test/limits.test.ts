@@ -495,6 +495,27 @@ describe('going on after a limit', () => {
     }),
   )
 
+  it.effect('gives Codex a new process after a login that no longer works', () =>
+    Effect.gen(function* () {
+      const threads = yield* Threads
+      const id = yield* start(yield* temporary, 'hello')
+      yield* until(id, 'Idle')
+      yield* threads.configureThread(id, AccountId.make('codex'), UNSET)
+      yield* threads.sendTurn(id, 'hello')
+      yield* until(id, 'Idle')
+      yield* threads.sendTurn(id, 'expired')
+      yield* until(id, 'Failed')
+      const state = (yield* threadOf(id))?.state
+      assert.deepStrictEqual(state?._tag === 'Failed' && state.obstacle, { _tag: 'SignedOut' })
+      yield* threads.sendTurn(id, GO_ON.text)
+      yield* until(id, 'Idle')
+      const said = (yield* threads.peek(id))?.items.flatMap(({ content }) =>
+        content._tag === 'AgentMessage' ? [content.text] : [],
+      )
+      assert.include(said?.at(-1), `Resumed echo: ${GO_ON.text}`)
+    }).pipe(Effect.provide(Layer.unwrap(Effect.map(temporary, layerOn)))),
+  )
+
   it.effect('is no different for a chat that a quit cut off: looking at it is not going on', () =>
     Effect.gen(function* () {
       const dir = yield* temporary

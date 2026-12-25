@@ -275,11 +275,15 @@ const driver = (provider: Provider): ProviderDriver => ({
                   _tag: 'TurnEnded',
                   failure: { reason: 'API Error: 529 Overloaded.', obstacle: { _tag: 'Busy' } },
                 })
-              case 'expired':
-                return yield* emit({
-                  _tag: 'TurnEnded',
-                  failure: { reason: 'API Error: 401 The login has expired.', obstacle: { _tag: 'SignedOut' } },
-                })
+              case 'expired': {
+                const reason = 'API Error: 401 The login has expired.'
+                // Only Claude reads a new login while it runs.
+                if (provider === 'codex') {
+                  yield* Queue.fail(events, new ProviderError({ message: reason, isSignedOut: true }))
+                  return
+                }
+                return yield* emit({ _tag: 'TurnEnded', failure: { reason, obstacle: { _tag: 'SignedOut' } } })
+              }
               case 'retry':
                 return yield* emit({ _tag: 'Retrying', retry: { _tag: 'Busy', attempt: 3, of: 10 } })
               case 'delegate': {

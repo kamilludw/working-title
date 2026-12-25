@@ -31,7 +31,7 @@ export class ProviderError extends Schema.TaggedError<ProviderError>()('Provider
   message: Schema.String,
   /** The agent no longer has the conversation it was to go on with. */
   isLost: Schema.optionalKey(Schema.Boolean),
-  /** The account has no login. */
+  /** The account has no login, or one that no longer works. */
   isSignedOut: Schema.optionalKey(Schema.Boolean),
 }) {}
 

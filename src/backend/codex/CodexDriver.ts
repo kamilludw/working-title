@@ -239,6 +239,13 @@ export const openSession = Effect.fnUntraced(function* (
       // Only subagents can still be waiting here.
       for (const { ask, requestId } of asks.values()) yield* server.reply(requestId, ask.answer('decline'))
       asks.clear()
+      const { failure } = event
+      if (failure?.obstacle?._tag === 'SignedOut') {
+        // The app has no sign-in for these.
+        if ('model_provider' in params.config) return { ...event, failure: { reason: failure.reason } }
+        // This process would keep the login that it started with.
+        return yield* new ProviderError({ message: failure.reason, isSignedOut: true })
+      }
     }
     return event
   })
