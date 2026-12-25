@@ -62,7 +62,8 @@ const change = (edit: (servers: Json) => Effect.Effect<Json, Rejected>) =>
     const mcpServers = yield* edit(servers)
     yield* Effect.tryPromise({
       try: () => replaceFile(file(), `${JSON.stringify({ ...all, mcpServers }, null, 2)}\n`),
-      catch: () => new Rejected({ message: 'Could not write ~/.agents/mcp.json.' }),
+      catch: (error) =>
+        error instanceof Rejected ? error : new Rejected({ message: 'Could not write ~/.agents/mcp.json.' }),
     })
   }).pipe(changing.withPermit)
 

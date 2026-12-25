@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, readlink, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Effect, Semaphore } from 'effect'
@@ -20,10 +20,18 @@ export const attempt = <A>(what: string, run: () => Promise<A>) =>
     catch: (error) => (error instanceof Rejected ? error : new Rejected({ message: `Could not ${what}: ${error}` })),
   })
 
+/** Where to write: behind a link. Null when nothing is there yet. */
+const targetOf = async (path: string) => {
+  const target = await realpath(path).catch(missing)
+  const link = target === null ? await readlink(path).catch(() => null) : null
+  if (link !== null)
+    throw new Rejected({ message: `${basename(path)} is a link to ${link}, which isn’t there. Nothing was saved.` })
+  return target
+}
 /** Whole or not at all: an agent may read it at any moment. A link stays a link. */
 export const replaceFile = async (path: string, text: string | Uint8Array) => {
   await mkdir(dirname(path), { recursive: true })
-  const target = await realpath(path).catch(() => path)
+  const target = (await targetOf(path)) ?? path
   const next = join(dirname(target), `.${basename(target)}.${randomUUID()}`)
   const mode = (await stat(target).catch(missing))?.mode
   await writeFile(next, text, mode === undefined ? {} : { mode })

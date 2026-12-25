@@ -68,6 +68,34 @@ describe('shared docs', () => {
     }).pipe(Effect.scoped),
   )
 
+  it.effect('save through a link, but never over one whose file is gone', () =>
+    Effect.gen(function* () {
+      const { dir, read, write } = yield* home
+      const doc = { _tag: 'Instructions' } as const
+      write('dot/AGENTS.md', 'old')
+      mkdirSync(join(dir, '.agents'))
+      const link = join(dir, '.agents/AGENTS.md')
+      symlinkSync('../dot/AGENTS.md', link)
+      const { version } = yield* readDoc(doc, none)
+      yield* saveDoc(doc, { version, text: 'new' }, none)
+      assert.strictEqual(read('dot/AGENTS.md'), 'new')
+      rmSync(join(dir, 'dot/AGENTS.md'))
+      symlinkSync('../dot/mcp.json', join(dir, '.agents/mcp.json'))
+      const errors = [
+        yield* Effect.flip(saveDoc(doc, { version: null, text: 'x' }, none)),
+        yield* Effect.flip(addMcpServer({ name: 'x', runs: 'y', needs: [] })),
+      ]
+      assert.deepStrictEqual(
+        errors.map(({ message }) => message),
+        ['AGENTS.md', 'mcp.json'].map(
+          (name) => `${name} is a link to ../dot/${name}, which isn’t there. Nothing was saved.`,
+        ),
+      )
+      assert.strictEqual(readlinkSync(link), '../dot/AGENTS.md')
+      assert.deepStrictEqual(readdirSync(join(dir, 'dot')), [])
+    }).pipe(Effect.scoped),
+  )
+
   it.effect('list notes and skills, and stay inside their folders', () =>
     Effect.gen(function* () {
       const { dir, write } = yield* home
@@ -261,6 +289,7 @@ describe('shared docs', () => {
       write(`${shop}/clash2`, 'a')
       write(`${shop}/tea.md.1000.old`, 'older')
       write(`${shop}/.tea.md.half`, 'being written')
+      write(`${shop}/linked.md`, 'newer')
       write('dot/style.md', 'style')
       for (const [name, to] of [
         ['style.md', '../../../dot/style.md'],
@@ -271,12 +300,24 @@ describe('shared docs', () => {
       write(`${store}/topics/deploy.md`, 'new')
       write(`${store}/MEMORY.md`, '- [Deploy](topics/deploy.md) — better\n')
       write(`${store}/clash`, 'b')
+      symlinkSync('nowhere.md', join(dir, `${store}/linked.md`))
       write(`${store}/clash2/b.md`, 'b')
       yield* moveMemory(join(dir, 'shop'), join(dir, 'store'))
       const files = () => (readdirSync(join(dir, store ?? ''), { recursive: true }) as Array<string>).sort()
       const all = files()
       assert.deepStrictEqual(all, [
-        ...['MEMORY.md', 'clash', 'clash2', 'clash2/b.md', 'dot', 'dot/style.md', 'gone.md', 'prices.bin', 'style.md'],
+        ...[
+          'MEMORY.md',
+          'clash',
+          'clash2',
+          'clash2/b.md',
+          'dot',
+          'dot/style.md',
+          'gone.md',
+          'linked.md',
+          'prices.bin',
+          'style.md',
+        ],
         ...['topics', 'topics/deploy.md', 'topics/ports.md'],
       ])
       assert.strictEqual(read(`${store}/topics/deploy.md`), 'new')
@@ -287,6 +328,7 @@ describe('shared docs', () => {
       assert.deepStrictEqual([...readFileSync(join(dir, `${store}/prices.bin`))], [0xff, 0, 0xfe])
       assert.strictEqual(readlinkSync(join(dir, `${store}/style.md`)), '../../../dot/style.md')
       assert.strictEqual(read(`${store}/style.md`), 'style')
+      assert.strictEqual(readlinkSync(join(dir, `${store}/linked.md`)), 'nowhere.md')
       // Back again: nothing is lost, and nothing kept twice.
       yield* moveMemory(join(dir, 'store'), join(dir, 'shop'))
       assert.strictEqual(yield* findMemory(join(dir, 'shop')), join(dir, store ?? ''))

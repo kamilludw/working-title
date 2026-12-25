@@ -94,8 +94,9 @@ const bringNewer = async (from: string, to: string) => {
   await utimes(to, theirs.at, theirs.at)
 }
 
-/** The other way round: a file where this one has a folder. */
-const unlessInTheWay = (error: NodeJS.ErrnoException) => {
+/** The other way round, a file where this one has a folder, or a link to what is gone. */
+const unlessInTheWay = (error: NodeJS.ErrnoException | Rejected) => {
+  if (error instanceof Rejected) return
   if (error.code !== 'ENOTDIR' && error.code !== 'EEXIST') throw error
 }
 
@@ -104,7 +105,7 @@ const joinMemory = async (from: string, to: string) => {
   const indexes = await Promise.all([from, to].map(readIndex))
   for (const name of await filesIn(from)) await bringNewer(join(from, name), join(to, name)).catch(unlessInTheWay)
   // Both may have notes that the newer index doesn't know.
-  for (const index of indexes) await addLines(to, index, await filesIn(to))
+  for (const index of indexes) await addLines(to, index, await filesIn(to)).catch(unlessInTheWay)
 }
 
 /**
