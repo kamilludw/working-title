@@ -135,8 +135,9 @@ const canWriteOnlyMemory = (permission: Permission, grants: ReadonlyArray<Grant>
   permission === 'ask' && grants.includes('memory')
 
 /**
- * What Codex has to be told when a session starts. With `memoryOnly` it tells its model that the project can be changed
- * too, which then gives up when that fails, instead of asking. Not in the instructions: those only reach new conversations.
+ * What Codex has to be told when a session starts. Its model sometimes gives up on a folder that is read-only, instead of
+ * asking. With `memoryOnly` it always did, as Codex then says that the project can be changed too. Not in the
+ * instructions: those only reach new conversations.
  */
 export const introFor = (
   memoryDir: string,
@@ -145,9 +146,9 @@ export const introFor = (
   tools: AppAccess | null,
 ) => [
   ...(tools ? [`<app>\n${APP_INTRO}\n</app>`] : []),
-  ...(canWriteOnlyMemory(permission, grants)
+  ...(permission === 'ask'
     ? [
-        `<permissions>\nOnly the shared memory in ${memoryDir} can be changed without approval. The current folder is read-only: to change anything in it, request approval, as with any other folder.\n</permissions>`,
+        `<permissions>\n${canWriteOnlyMemory(permission, grants) ? `Only the shared memory in ${memoryDir} can be changed without approval. ` : ''}The current folder is read-only: to change anything in it, request approval, as with any other folder.\n</permissions>`,
       ]
     : []),
 ]
