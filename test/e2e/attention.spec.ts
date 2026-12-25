@@ -500,6 +500,26 @@ test('open what a search found at its words, and go on from there', async ({ hea
   await expect(find).toHaveValue('')
 })
 
+test('what a search opened stays put when the chat gets another match before it', async ({ hearthside }) => {
+  const { page } = hearthside
+  const log = hearthside.transcript()
+  await hearthside.send(`work please\n\n${'line\n\n'.repeat(100)}`)
+  await expect(log.getByText('make test')).toBeVisible()
+  await page.keyboard.press('Meta+Shift+k')
+  await page.keyboard.type('src price')
+  await expect(page.getByRole('dialog', { name: 'Search all chats' }).getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  const marked = () => page.evaluate(() => CSS.highlights.get('find-now')?.size ?? 0)
+  await expect.poll(marked).toBe(1)
+  await expect.poll(marked).toBe(0)
+  // The plan, which has the word too, comes back into the transcript.
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(log.getByText('2 of 3:')).toHaveCount(1)
+  expect(await marked()).toBe(0)
+  await page.keyboard.press('Meta+f')
+  await expect(page.getByRole('search')).toContainText('3 of 4')
+})
+
 test('the shortcut for the next chat that waits lands on what it asks', async ({ hearthside }) => {
   const { page } = hearthside
   const message = page.getByLabel('Message', { exact: true })

@@ -220,6 +220,8 @@ export const Transcript = ({
   const isFinding = query !== null
   /** Which match is in sight. Those that arrive meanwhile come after it. */
   const [at, setAt] = useState(0)
+  /** What a search in all chats led to. It counts as the match until the user looks for more, whatever comes before it. */
+  const [led, setLed] = useState<ItemId | null>(null)
   /** Changes when the user asks for the field again. */
   const [asked, setAsked] = useState(0)
   /** The message of the user's that was gone to last. `top` is where that led to: near the end it isn't at the top edge. */
@@ -228,7 +230,7 @@ export const Transcript = ({
   const [finder, setFinder] = useState(NOTHING)
   const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
   const found = useMemo(() => finder.lookIn(items), [items, finder])
-  const match = useMemo(() => found.matchAt(at), [found, at])
+  const match = useMemo(() => (led === null ? found.matchAt(at) : { item: led, nth: 0 }), [found, at, led])
   const lookFor = (query: string) => {
     clearTimeout(typing.current)
     const next = finderFor(query)
@@ -242,6 +244,11 @@ export const Transcript = ({
       title: 'Find in chat',
       when: () => !isElsewhere(),
       run: () => {
+        if (led !== null) {
+          const index = items.findIndex(({ id }) => id === led)
+          setAt(finder.lookIn(items.slice(0, Math.max(0, index))).count)
+          setLed(null)
+        }
         // What a search in all chats led here for, if it did.
         setQuery((query) => query ?? finder.query)
         setAsked(Date.now())
@@ -259,12 +266,11 @@ export const Transcript = ({
   if (target?.threadId === threadId && target !== shown && rowOf(target.itemId) >= 0) {
     setShown(target)
     if (target.query !== undefined) {
-      const index = items.findIndex(({ id }) => id === target.itemId)
-      const item = items[index]
-      const next = finderFor((item && termFor(item, target.query)) ?? '')
+      const item = items.find(({ id }) => id === target.itemId)
+      const term = item ? termFor(item, target.query) : null
       setQuery(null)
-      setFinder(next)
-      setAt(next.lookIn(items.slice(0, index)).count)
+      setFinder(finderFor(term ?? ''))
+      setLed(term === null ? null : target.itemId)
     }
   }
   const place = (scroller: Element, log: Element) => {
