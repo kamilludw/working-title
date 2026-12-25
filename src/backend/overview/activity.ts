@@ -1,4 +1,5 @@
 import { type Approval, errandLine, type Item, isActive, type Thread } from '../../shared/domain.ts'
+import { askingIn } from '../../shared/openQuestions.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
 import { checkIn, isLastWord } from '../../shared/transcript.ts'
 import { checkFailed, lastWords } from '../Announcements.ts'
@@ -68,6 +69,8 @@ export const activityOf = (
       ((last.content._tag === 'Notice' && last.content.obstacle?._tag !== 'CutOff') || last.content._tag === 'Check')
     return { threadId, line: last ? textOf(last) : '', failed, startedAt: null, at, approvals }
   }
+  const [asked] = askingIn(items)
+  if (asked) return { threadId, line: textOf(asked), failed: false, startedAt: null, at, approvals: [] }
   const step = turn.findLast((item) => textOf(item) !== '')
   const line = planned(turn) ?? (step ? textOf(step) : '')
   return { threadId, line, failed: false, startedAt: wokenAt ?? items[start]?.at ?? null, at, approvals: [] }

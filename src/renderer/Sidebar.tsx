@@ -2,6 +2,7 @@ import { useAtom, useAtomValue } from '@effect/atom-react'
 import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import {
   type Account,
+  askedAt,
   isChecking,
   needsModel,
   type Project,
@@ -53,7 +54,7 @@ const statusOf = (thread: Thread): Status | null => {
   } = thread
   if (!archived && next?.at !== undefined && next.at > Date.now())
     return { label: `Goes on at ${momentOf(next.at)}`, className: 'bg-muted' }
-  if (needsModel(thread)) return STATUS.AwaitingApproval
+  if (askedAt(state) !== null || needsModel(thread)) return STATUS.AwaitingApproval
   if (isChecking(state)) return CHECKING
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Limit') return LIMITED
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Busy') return BUSY
@@ -66,8 +67,7 @@ const statusOf = (thread: Thread): Status | null => {
 
 /** What a closed project tells about its threads. */
 const statusOfAll = (threads: ReadonlyArray<Thread>) => {
-  if (threads.some((thread) => thread.state._tag === 'AwaitingApproval' || needsModel(thread)))
-    return STATUS.AwaitingApproval
+  if (threads.some((thread) => askedAt(thread.state) !== null || needsModel(thread))) return STATUS.AwaitingApproval
   return threads.some(({ unread }) => unread !== null) ? UNREAD : null
 }
 

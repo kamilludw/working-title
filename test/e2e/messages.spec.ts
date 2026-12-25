@@ -130,3 +130,42 @@ test('a long message of yours stays in sight when it is folded again above a lon
   await expect(own.getByRole('button', { name: 'Show all' })).toBeInViewport()
   await expect(own.getByText('Part 1.')).toBeInViewport()
 })
+
+test('answer what the agent asks while it goes on, or once it has finished', async ({ hearthside }) => {
+  const { page } = hearthside
+  const card = page.getByRole('form', { name: 'Questions' })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await hearthside.newThread()
+  await hearthside.send('ask aside')
+  await expect(card.getByRole('radio', { name: 'SQLite' })).toBeVisible()
+  // The card says all there is.
+  await expect(page.getByText('Which database?')).toHaveCount(1)
+  await expect(hearthside.sidebar()).toContainText('Needs you')
+  await expect(button('Stop')).toBeVisible()
+  await expect(button('Answer')).toBeDisabled()
+  await card.getByRole('radio', { name: 'SQLite' }).check()
+  await card.getByRole('checkbox', { name: 'API' }).check()
+  await card.getByRole('checkbox', { name: 'Docs' }).check()
+  await button('Answer').click()
+  await expect(hearthside.transcript()).toContainText('Echo: Which database?')
+  await expect(hearthside.transcript()).toContainText('API, Docs')
+  await expect(card).toHaveCount(0)
+  await expect(hearthside.sidebar()).not.toContainText('Needs you')
+
+  await hearthside.send('ask aside one')
+  await expect(button('Send')).toBeVisible()
+  await card.getByRole('radio', { name: 'Postgres' }).check()
+  await button('Answer').click()
+  await expect(hearthside.transcript()).toContainText('Echo: Postgres')
+
+  // A message of one's own is an answer too.
+  await hearthside.send('ask aside one')
+  await expect(card).toBeVisible()
+  await hearthside.send('neither')
+  await expect(hearthside.transcript()).toContainText('Echo: neither')
+  await expect(card).toHaveCount(0)
+
+  await hearthside.send('ask aside one')
+  await button('Skip').click()
+  await expect(hearthside.transcript()).toContainText('Echo: Decide that yourself.')
+})

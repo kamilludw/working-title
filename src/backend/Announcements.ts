@@ -1,6 +1,7 @@
 import { Clock, Effect, FiberMap, Layer, Option, Stream } from 'effect'
 import {
   type AccountId,
+  askedAt,
   askedBy,
   isActive,
   isChecking,
@@ -14,6 +15,7 @@ import type { FollowUp } from '../shared/followUp.ts'
 import { type Answer, type BusyChat, fullTitle, PAGE_GONE, type ToMain } from '../shared/host.ts'
 import { limitOf } from '../shared/limits.ts'
 import { limitText, progressOf } from '../shared/obstacleText.ts'
+import { openQuestions } from '../shared/openQuestions.ts'
 import { checkIn, isLastWord, type Transcript } from '../shared/transcript.ts'
 import { FollowUps } from './FollowUps.ts'
 import { Preferences } from './Preferences.ts'
@@ -53,6 +55,7 @@ const newsIn = (thread: Thread) => {
   const { archived, state, unread } = thread
   if (archived) return null
   if (state._tag === 'AwaitingApproval') return `question ${state.approvalId}`
+  if (askedAt(state) !== null) return `question ${askedAt(state)}`
   if (needsModel(thread)) return 'model'
   // Whether it is finished is for the check to say.
   if (isChecking(state) || unread === null) return null
@@ -70,16 +73,20 @@ export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat>
     project: projectOf({ projects }, thread),
     needsYou,
   })
-  const waiting = threads.flatMap((thread) =>
-    thread.state._tag === 'AwaitingApproval' ? [{ thread, ...thread.state }] : [],
-  )
+  const waiting = threads.flatMap((thread) => {
+    const since = askedAt(thread.state)
+    return since === null ? [] : [{ thread, since }]
+  })
   return [
     ...waiting.sort((a, b) => a.since - b.since).map(({ thread }) => chat(thread, true)),
     ...threads.filter(needsModel).map((thread) => chat(thread, true)),
     ...threads
       .filter(
         (thread) =>
-          (['Starting', 'Running'].includes(thread.state._tag) && !needsModel(thread)) || isChecking(thread.state),
+          (['Starting', 'Running'].includes(thread.state._tag) &&
+            !needsModel(thread) &&
+            askedAt(thread.state) === null) ||
+          isChecking(thread.state),
       )
       .map((thread) => chat(thread, false)),
   ]
@@ -161,6 +168,10 @@ export const notification = (
     const isAnswerable = options.includes('accept') && options.includes('decline')
     return { ...about, body: question, approvalId: isAnswerable ? id : null }
   }
+  if (askedAt(state) !== null) {
+    const asked = openQuestions(items).map(({ text }) => text)
+    return { ...about, body: cut(asked.join('\n')), approvalId: null }
+  }
   if (needsModel(thread)) return { ...about, body: progressOf(thread.provider, state), approvalId: null }
   const limit = limitIn(thread, items)
   if (limit) return { ...about, body: limitText(limit, false), approvalId: null }
@@ -215,7 +226,7 @@ export const layer = (main: MainPort) =>
       const tell = Effect.fnUntraced(function* (thread: Thread) {
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
         if (threads.isLookedAt(thread.id)) return
-        if (thread.state._tag === 'AwaitingApproval' || needsModel(thread)) {
+        if (askedAt(thread.state) !== null || needsModel(thread)) {
           if (!needsYou) return
           // Below others it may be out of sight.
           const isOnly = busyChats(all).filter(({ needsYou }) => needsYou).length === 1

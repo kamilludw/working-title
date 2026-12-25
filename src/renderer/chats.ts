@@ -1,4 +1,5 @@
 import {
+  askedAt,
   isActive,
   isChecking,
   NEW_THREAD,
@@ -144,9 +145,10 @@ export const nextAfter = (chats: ReadonlyArray<Thread>, leaving: ThreadId) => {
 /** The chat that has waited longest for an answer, or else to be read. Never the open one, so that asking again goes on. */
 export const nextNeeding = (threads: ReadonlyArray<Thread>, opened: string | null): ThreadId | undefined => {
   const others = threads.filter(({ archived, id }) => !archived && id !== opened)
-  const waiting = others.flatMap(({ id, state }) =>
-    state._tag === 'AwaitingApproval' ? [{ id, since: state.since }] : [],
-  )
+  const waiting = others.flatMap(({ id, state }) => {
+    const since = askedAt(state)
+    return since === null ? [] : [{ id, since }]
+  })
   const unread = others.flatMap(({ id, unread }) => (unread === null ? [] : [{ id, since: unread }]))
   return (waiting.length > 0 ? waiting : unread).sort((a, b) => a.since - b.since)[0]?.id
 }

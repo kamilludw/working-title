@@ -24,7 +24,12 @@ const { String: Str, NullOr, Struct, Literal, optionalKey } = Schema
 const nullable = <S extends Schema.Constraint>(schema: S) => optionalKey(NullOr(schema))
 
 const CodexItem = Schema.Union([
-  Struct({ type: Literal('agentMessage'), id: Str, text: Str }),
+  Struct({
+    type: Literal('agentMessage'),
+    id: Str,
+    text: Str,
+    questions: nullable(Schema.Array(Struct({ title: Str, options: nullable(Schema.Array(Str)) }))),
+  }),
   Struct({ type: Literal('plan'), id: Str, text: Str }),
   Struct({ type: Literal('reasoning'), id: Str, summary: Schema.Array(Str) }),
   Struct({ type: Literal('commandExecution'), id: Str, command: Str, status: Str, aggregatedOutput: nullable(Str) }),
@@ -122,7 +127,20 @@ const endOf = (item: CodexItem): ItemStatus => {
 const contentOf = (item: CodexItem): ItemContent => {
   switch (item.type) {
     case 'agentMessage':
-      return { _tag: 'AgentMessage', text: withoutDirectives(item.text) }
+      return {
+        _tag: 'AgentMessage',
+        text: withoutDirectives(item.text),
+        ...(item.questions?.length && {
+          asks: item.questions.map(({ options, title }, index) => ({
+            id: String(index),
+            text: title,
+            options: (options ?? []).map((label) => ({ label, description: '' })),
+            many: false,
+            open: true,
+            secret: false,
+          })),
+        }),
+      }
     case 'plan':
       return { _tag: 'Proposal', text: item.text }
     case 'reasoning':

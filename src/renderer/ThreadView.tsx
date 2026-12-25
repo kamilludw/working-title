@@ -6,7 +6,7 @@ import {
   type Account,
   type Answer,
   type Approval,
-  type ApprovalId,
+  ApprovalId,
   accountLabel,
   askedBy,
   type Decision,
@@ -22,6 +22,7 @@ import {
 } from '../shared/domain.ts'
 import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { progressOf } from '../shared/obstacleText.ts'
+import { answersAsText, askingIn, DECIDE_YOURSELF, openQuestions } from '../shared/openQuestions.ts'
 import { toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
@@ -186,6 +187,9 @@ export const ApprovalView = (props: {
     <ApprovalCard approval={props.approval} boxOf={props.boxOf} onDecide={props.onAnswer} />
   )
 
+/** The card of what the agent asks while it goes on. */
+const ASIDE = ApprovalId.make('aside')
+
 /** Whether a step has yet to do anything. Until then the card that asks for it says all there is. */
 const isUntouched = ({ content, status }: Item) =>
   status === 'running' && !('output' in content && content.output !== '')
@@ -280,6 +284,12 @@ export const ThreadView = ({
     controls.current?.follow()
     return call((client) => client('SendTurn', { threadId, message, when: now ? 'now' : 'afterTurn' }))
   }
+  /** The agent goes on meanwhile, so it gets the answer as a message. */
+  const answerAside = (answer: Answer) => {
+    const text =
+      typeof answer === 'string' || isRefusal(answer) ? DECIDE_YOURSELF : answersAsText(openQuestions(asking), answer)
+    return send({ text, images: [] }, true)
+  }
   const sendAgain = async () => {
     if (!(await saving.current)) return false
     controls.current?.follow()
@@ -306,21 +316,28 @@ export const ThreadView = ({
       ? items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
       : undefined
   const approvals = transcript?.approvals
+  // Not once an answer is on its way.
+  const asking = useMemo(() => (thread.queue.length > 0 ? [] : askingIn(items)), [transcript, thread.queue.length])
   const asked = useMemo(
     () => approvals?.flatMap((it) => (it._tag === 'Action' && it.item ? [it.item] : [])) ?? [],
     [approvals],
   )
   const told = useMemo(
-    () => items.filter((item) => item !== elsewhere && !(asked.includes(item.id) && isUntouched(item))),
-    [transcript, elsewhere],
+    () =>
+      items.filter(
+        (item) => item !== elsewhere && !asking.includes(item) && !(asked.includes(item.id) && isUntouched(item)),
+      ),
+    [transcript, elsewhere, asking],
   )
   // What the user chose elsewhere may be a step that only its card shows. Left alone, it would be gone to once answered.
   const [target, setTarget] = useAtom(targetAtom)
   useEffect(() => {
     if (target?.threadId !== threadId || told.some(({ id }) => id === target.itemId)) return
-    const card = approvals?.find((it) => it._tag === 'Action' && it.item === target.itemId)
+    const card = asking.some(({ id }) => id === target.itemId)
+      ? ASIDE
+      : approvals?.find((it) => it._tag === 'Action' && it.item === target.itemId)?.id
     if (!card) return
-    document.querySelector<HTMLElement>(`[data-waiting="${CSS.escape(card.id)}"]`)?.focus()
+    document.querySelector<HTMLElement>(`[data-waiting="${CSS.escape(card)}"]`)?.focus()
     setTarget(null)
   }, [target, approvals, told])
   /** For what takes away the button that has the focus: a function that moves it once that is done. */
@@ -423,6 +440,13 @@ export const ThreadView = ({
             onAnswer={(answer) => respond(approval.id, answer)}
           />
         ))}
+        {asking.length > 0 && (
+          <QuestionCard
+            threadId={threadId}
+            approval={{ _tag: 'Questions', id: ASIDE, questions: openQuestions(asking) }}
+            onAnswer={answerAside}
+          />
+        )}
         {obstacle && !unsent && (
           <div data-asks>
             <ObstacleCard

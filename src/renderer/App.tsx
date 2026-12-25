@@ -2,7 +2,15 @@ import { RegistryContext, useAtom, useAtomSet, useAtomValue } from '@effect/atom
 import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { useContext, useEffect, useRef, useState } from 'react'
-import { isActive, type Project, type ProjectId, SCRATCH, type ThreadId, type Workspace } from '../shared/domain.ts'
+import {
+  askedAt,
+  isActive,
+  type Project,
+  type ProjectId,
+  SCRATCH,
+  type ThreadId,
+  type Workspace,
+} from '../shared/domain.ts'
 import { goToArea, keepFocus, useLostRows } from './areas.ts'
 import { walkRows } from './arrows.ts'
 import { BackendStopped } from './BackendStopped.tsx'
@@ -272,8 +280,7 @@ export const App = () => {
     {
       id: 'next-needing',
       run: () => {
-        const isWaiting = (id: ThreadId) =>
-          chats.some((chat) => chat.id === id && chat.state._tag === 'AwaitingApproval')
+        const isWaiting = (id: ThreadId) => chats.some((chat) => chat.id === id && askedAt(chat.state) !== null)
         const next = nextNeeding(chats, opened) ?? [openedThread?.id].find((id) => id && isWaiting(id))
         openThread(next)
         if (!next || !isWaiting(next)) return

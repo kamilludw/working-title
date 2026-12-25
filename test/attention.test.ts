@@ -118,6 +118,40 @@ const setup = Effect.gen(function* () {
 })
 
 describe('what the user hears about', () => {
+  it.live('is a question of an agent that goes on meanwhile, once', () =>
+    Effect.gen(function* () {
+      const { dir, launch } = yield* setup
+      const first = yield* launch
+      const id = yield* first.newThread
+      yield* first.threads.look([], true)
+      yield* first.threads.sendTurn(id, 'ask aside')
+      yield* first.until(() => first.news().length > 0)
+      const [told] = first.news()
+      assert.deepInclude(told, { _tag: 'Notify', threadId: id, body: 'Which database?\nWhich parts first?' })
+      const state = (yield* first.threadOf(id))?.state
+      assert.isTrue(state?._tag === 'Running' && state.asks !== undefined)
+      // It works, so the Mac stays awake for it.
+      yield* first.until(() => {
+        const busy = first.busy()
+        return busy?._tag === 'BusyChats' && busy.working && busy.chats.some(({ needsYou }) => needsYou)
+      })
+
+      yield* first.threads.queueMessage(id, { text: 'SQLite', images: [] }, 'now')
+      yield* first.until(() => first.news().some(({ _tag }) => _tag === 'Withdraw'))
+      yield* first.idle(id)
+      const after = yield* first.threads.watch(id).pipe(Stream.runHead)
+      const items = Option.isSome(after) && after.value._tag === 'Snapshot' ? after.value.items : []
+      // It got the answer in the same turn.
+      assert.deepInclude(
+        items.map(({ content }) => content),
+        { _tag: 'UserMessage', text: 'SQLite', during: true },
+      )
+      assert.strictEqual(first.news().filter((it) => it._tag === 'Notify' && it.body.startsWith('Which')).length, 1)
+      yield* first.quit
+      void dir
+    }),
+  )
+
   it.live('is a chat that finished out of sight, until it is opened', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

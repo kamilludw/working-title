@@ -68,6 +68,7 @@ import {
 } from '../shared/domain.ts'
 import { SET_BY_AGENT } from '../shared/followUp.ts'
 import { continuesAt, GO_ON, limitReached, obstacleIn, stateAtStart, unsentIn } from '../shared/limits.ts'
+import { askingIn } from '../shared/openQuestions.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import * as Transcript from '../shared/transcript.ts'
@@ -896,10 +897,14 @@ export class Threads extends Context.Service<
         if (failure?.obstacle?._tag === 'Limit' && !stopped && !wasHalted) yield* PubSub.publish(limited, id)
       })
 
+      const asksOf = (thread: Live) => {
+        const [asking] = askingIn(thread.transcript.items)
+        return asking && { asks: asking.at ?? 0 }
+      }
       const refreshRunning = (thread: Live) => {
         const { id } = thread.row
         const [approval] = thread.transcript.approvals
-        if (!approval) return setState(id, { _tag: 'Running' })
+        if (!approval) return setState(id, { _tag: 'Running', ...asksOf(thread) })
         const before = stateOf(id)
         const since = before._tag === 'AwaitingApproval' ? before.since : Date.now()
         return setState(id, { _tag: 'AwaitingApproval', since, approvalId: approval.id })
@@ -989,17 +994,19 @@ export class Threads extends Context.Service<
               Effect.andThen(
                 addItem(thread, content),
                 Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== event.id) })),
-              ).pipe(Effect.andThen(tellHanded(thread))),
+              ).pipe(Effect.andThen(tellHanded(thread)), Effect.andThen(refreshRunning(thread))),
             )
           }
           case 'Retrying':
             if (stateOf(thread.row.id)._tag !== 'Running') return
             return yield* event.retry === null
               ? refreshRunning(thread)
-              : setState(thread.row.id, { _tag: 'Running', retry: event.retry })
+              : setState(thread.row.id, { _tag: 'Running', retry: event.retry, ...asksOf(thread) })
           case 'ItemUpdated':
             yield* goesOn(thread)
-            return yield* putItem(thread, event.seen ? yield* withImages(thread, event.item, event.seen) : event.item)
+            yield* putItem(thread, event.seen ? yield* withImages(thread, event.item, event.seen) : event.item)
+            if (event.item.content._tag === 'AgentMessage' && event.item.content.asks) yield* refreshRunning(thread)
+            return
           case 'CommandEnded': {
             const item = thread.transcript.items.findLast(({ id }) => id === event.itemId)
             // One that still runs is about to get its result, which says more.

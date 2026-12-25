@@ -1424,6 +1424,55 @@ describe('Codex edge cases', () => {
   )
 })
 
+describe('a question that Codex asks as it goes on', () => {
+  // As Codex 0.171 sends it.
+  const asked = (questions: unknown) => ({
+    threadId: 't',
+    turnId: '1',
+    item: {
+      type: 'agentMessage',
+      id: 'call_1',
+      text: 'Which do you like better?\n- Tea\n- Coffee',
+      phase: 'final_answer',
+      delivery: 'async',
+      questions,
+    },
+  })
+  const contentFor = (questions: unknown) => {
+    const event = translateNotification('item/completed', asked(questions))
+    return event?._tag === 'ItemUpdated' ? event.item.content : null
+  }
+
+  it('comes with its options, and room for another answer', () => {
+    const text = 'Which do you like better?\n- Tea\n- Coffee'
+    assert.deepStrictEqual(
+      contentFor([
+        { title: 'Which do you like better?', options: ['Tea', 'Coffee'] },
+        { title: 'Why?', options: null },
+      ]),
+      {
+        _tag: 'AgentMessage',
+        text,
+        asks: [
+          {
+            id: '0',
+            text: 'Which do you like better?',
+            options: [
+              { label: 'Tea', description: '' },
+              { label: 'Coffee', description: '' },
+            ],
+            many: false,
+            open: true,
+            secret: false,
+          },
+          { id: '1', text: 'Why?', options: [], many: false, open: true, secret: false },
+        ],
+      },
+    )
+    for (const none of [null, []]) assert.deepStrictEqual(contentFor(none), { _tag: 'AgentMessage', text })
+  })
+})
+
 describe('a draft of Codex', () => {
   const request = { instructions: 'Be short.', text: 'What changed?', settings: { ...UNSET, model: 'luna' } }
   const own = { 'config/read': { config: { mcp_servers: { mail: { command: 'mail' } } } } }

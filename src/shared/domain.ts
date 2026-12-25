@@ -194,7 +194,8 @@ export const ThreadState = Schema.Union([
   /** `checking`: a check decides whether the agent goes on, so it isn't known yet whether this is the end. */
   Schema.TaggedStruct('Idle', { checking: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.TaggedStruct('Starting', {}),
-  Schema.TaggedStruct('Running', { retry: Schema.optionalKey(Retry) }),
+  /** `asks`, in milliseconds, is when it asked something that it goes on without. */
+  Schema.TaggedStruct('Running', { retry: Schema.optionalKey(Retry), asks: Schema.optionalKey(Schema.Number) }),
   /** `since`, in milliseconds, is when it first had a question. `approvalId` is the oldest one still open. */
   Schema.TaggedStruct('AwaitingApproval', { since: Schema.Number, approvalId: ApprovalId }),
   Schema.TaggedStruct('Failed', Failure.fields),
@@ -202,6 +203,9 @@ export const ThreadState = Schema.Union([
 export type ThreadState = typeof ThreadState.Type
 
 export const isActive = (state: ThreadState) => state._tag !== 'Idle' && state._tag !== 'Failed'
+/** Since when the user has a question to answer, in milliseconds. Null when there is none. */
+export const askedAt = (state: ThreadState) =>
+  state._tag === 'AwaitingApproval' ? state.since : state._tag === 'Running' ? (state.asks ?? null) : null
 /** Whether its local model is gone. Only the user starts that again, so it may wait for ever. */
 export const needsModel = ({ provider, state }: Pick<Thread, 'provider' | 'state'>) =>
   provider === 'local' && state._tag === 'Running' && state.retry?._tag === 'Offline'
@@ -336,6 +340,18 @@ const ERRANDS: Record<Errand, { readonly sent: string; readonly lost: string }> 
 export const errandLine = (by: Errand, status: ItemStatus) =>
   ERRANDS[by][status === 'failed' || status === 'interrupted' ? 'lost' : 'sent']
 
+export const Question = Schema.Struct({
+  id: Schema.String,
+  text: Schema.String,
+  options: Schema.Array(Schema.Struct({ label: Schema.String, description: Schema.String })),
+  /** Whether more than one option can be chosen. */
+  many: Schema.Boolean,
+  /** Whether the user can also say something else. */
+  open: Schema.Boolean,
+  secret: Schema.Boolean,
+})
+export type Question = typeof Question.Type
+
 export const ItemContent = Schema.Union([
   Schema.TaggedStruct('UserMessage', {
     text: Schema.String,
@@ -345,7 +361,11 @@ export const ItemContent = Schema.Union([
     /** The agent got it while it worked on the message before, with which the files are kept. */
     during: Schema.optionalKey(Schema.Literal(true)),
   }),
-  Schema.TaggedStruct('AgentMessage', { text: Schema.String }),
+  Schema.TaggedStruct('AgentMessage', {
+    text: Schema.String,
+    /** What it would like to know while it goes on. The text says it too. The next message is the answer. */
+    asks: Schema.optionalKey(Schema.Array(Question)),
+  }),
   Schema.TaggedStruct('Reasoning', { text: Schema.String }),
   Schema.TaggedStruct('Command', { command: Schema.String, output: Schema.String }),
   /** The project's check command, which the app ran after a turn. `completed` when it passed. */
@@ -401,17 +421,6 @@ export type Item = typeof Item.Type
 export const Decision = Schema.Literals(['accept', 'acceptForSession', 'acceptInProject', 'decline'])
 export type Decision = typeof Decision.Type
 
-export const Question = Schema.Struct({
-  id: Schema.String,
-  text: Schema.String,
-  options: Schema.Array(Schema.Struct({ label: Schema.String, description: Schema.String })),
-  /** Whether more than one option can be chosen. */
-  many: Schema.Boolean,
-  /** Whether the user can also say something else. */
-  open: Schema.Boolean,
-  secret: Schema.Boolean,
-})
-export type Question = typeof Question.Type
 /** By the id of the question: the labels that were chosen, and what the user wrote. */
 export const Answers = Schema.Record(Schema.String, Schema.Array(Schema.String))
 export type Answers = typeof Answers.Type

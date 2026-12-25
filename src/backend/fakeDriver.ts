@@ -192,7 +192,7 @@ const driver = (provider: Provider): ProviderDriver => ({
             const heard = before.filter((news) => !news.startsWith('<not_received>'))
             const text = [...heard, message, ...(images.length > 0 ? [`[images: ${images.length}]`] : [])].join('\n\n')
             const word = text.split(' ', 1)[0]
-            isWaiting = word === 'wait'
+            isWaiting = word === 'wait' || message === 'ask aside'
             yield* emit({ _tag: 'TurnStarted' })
             if (planning) {
               const content = { _tag: 'Proposal', text: `## Plan\n1. ${text}\n2. Test it` } as const
@@ -325,6 +325,15 @@ const driver = (provider: Provider): ProviderDriver => ({
                 return
               }
               case 'ask':
+                if (message.startsWith('ask aside')) {
+                  const content = {
+                    _tag: 'AgentMessage',
+                    text: QUESTIONS.map(({ text }) => text).join('\n'),
+                    asks: message.endsWith(' one') ? QUESTIONS.slice(0, 1) : QUESTIONS,
+                  } as const
+                  yield* emit({ _tag: 'ItemUpdated', item: { id: id('aside'), status: 'completed', content } })
+                  return yield* isWaiting ? Effect.void : finish('Answer when you like.')
+                }
                 return yield* emit({
                   _tag: 'ApprovalRequested',
                   approval: {
