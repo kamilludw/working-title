@@ -4,7 +4,7 @@ import { partsOf } from '../src/backend/claude/contextParts.ts'
 import { estimateParts } from '../src/renderer/contextParts.ts'
 import { modelLists } from '../src/renderer/modelLists.ts'
 import { type Account, AccountId, type Item, type ItemContent, ItemId } from '../src/shared/domain.ts'
-import { GOES_ON, handOver, SUMMARISED, TAKES_OVER } from '../src/shared/transcript.ts'
+import { GOES_ON, handOver, SUMMARISED, TAKES_OVER, TOOK_OVER } from '../src/shared/transcript.ts'
 
 const row = (id: string, tokens: number, kind = 'used') => ({ id, name: id, tokens, kind })
 
@@ -101,14 +101,14 @@ describe('what probably fills the context of Codex', () => {
       { _tag: 'Notice', text: SUMMARISED.claude },
       { _tag: 'Command', command: text(100), output: text(9_000) },
       { _tag: 'UserMessage', text: text(50) },
-      { _tag: 'Notice', text: `Codex ${TAKES_OVER}` },
+      { _tag: 'Notice', text: `Codex ${TOOK_OVER}` },
       { _tag: 'AgentMessage', text: text(10) },
     )
     const told = Math.round(
       (handOver(chat.slice(0, 4), { from: null, to: 'codex', since: null })?.text.length ?? 0) / 4,
     )
     expect(told).toBeGreaterThan(300)
-    expect(told).toBeLessThan(400)
+    expect(told).toBeLessThan(800)
     expect(estimateParts(chat, 5_000).map(({ name, tokens }) => [name, tokens])).toEqual([
       ['Instructions, tools and thinking', 4_940 - told],
       ['Conversation before it took over', told],
@@ -130,13 +130,13 @@ describe('what probably fills the context of Codex', () => {
       { _tag: 'AgentMessage', text: text(10) },
     )
     const told = Math.round((handOver(chat.slice(2, 6), joined)?.text.length ?? 0) / 4)
-    expect(told).toBeLessThan(150)
+    expect(told).toBeLessThan(550)
     const [rest, ...parts] = estimateParts(chat, 5_000).map(({ name, tokens }) => [name, tokens])
     expect(rest?.[0]).toBe('Instructions, tools and thinking')
     expect(parts).toEqual([
       ['Commands and their output', 1_000],
-      ['Your messages', 230],
       ['Conversation before it took over', told],
+      ['Your messages', 230],
       ['Its replies', 10],
     ])
   })
@@ -145,7 +145,7 @@ describe('what probably fills the context of Codex', () => {
     const chat = items(
       { _tag: 'Command', command: text(100), output: text(900) },
       { _tag: 'UserMessage', text: text(50) },
-      { _tag: 'Notice', text: `Claude ${TAKES_OVER}` },
+      { _tag: 'Notice', text: `Claude ${TOOK_OVER}` },
       { _tag: 'UserMessage', text: text(50) },
       { _tag: 'AgentMessage', text: text(10) },
     )

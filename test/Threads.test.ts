@@ -2076,7 +2076,7 @@ describe('Threads', () => {
       )
       assert.match(
         calls.findLast((call) => call.startsWith('turn')) ?? '',
-        /<earlier_conversation>\nYou worked on this until now.*User: a\n\nCodex: re: a.* b$/s,
+        /<earlier_conversation>\nYou \(“Codex” below\) worked on this until now.*User: a\n\nCodex: re: a.* b$/s,
       )
     }),
   )
@@ -2746,7 +2746,7 @@ describe('Accounts', () => {
       assert.include(notice, 'Codex · Work takes over.')
       assert.match(
         calls.findLast((call) => call.startsWith('turn')) ?? '',
-        /^turn <earlier_conversation>\nYou worked on this.*User: a\n\nCodex: re: a/s,
+        /^turn <earlier_conversation>\nYou \(“Codex” below\) worked on this.*User: a\n\nCodex: re: a/s,
       )
     }),
   )
@@ -2889,7 +2889,7 @@ describe('Accounts', () => {
       assert.deepStrictEqual(lost.starts().slice(-2), ['start provider-1', 'start null'])
       assert.match(lost.last(), whole)
       assert.include((yield* lost.notices).at(-1), 'Codex starts anew. It gets the messages above')
-      assert.include(lost.last(), 'You and Claude worked on this until now.')
+      assert.include(lost.last(), 'You (“Codex” below) and Claude worked on this until now.')
       // Only that one was lost.
       assert.deepStrictEqual(Object.keys((yield* lost.thread)?.away ?? {}), [CLAUDE])
 
