@@ -7,7 +7,7 @@ import * as AppServer from '../src/backend/codex/AppServer.ts'
 import { openSession, writeDraft } from '../src/backend/codex/CodexDriver.ts'
 import { threadParams } from '../src/backend/codex/config.ts'
 import { listModels } from '../src/backend/codex/models.ts'
-import { itemId } from '../src/backend/codex/translate.ts'
+import { itemId, translateRequest } from '../src/backend/codex/translate.ts'
 import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
 import { ProviderError, type Session } from '../src/backend/Driver.ts'
@@ -251,6 +251,75 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it('lets a rule of the project answer only for a command, and shows what else is asked', () => {
+    const ask = (rest: object) => {
+      const params = { threadId: 't', turnId: '1', itemId: 'c', command: 'npm test', cwd: '/repo', ...rest }
+      const method = 'item/commandExecution/requestApproval'
+      const asked = translateRequest({ _tag: 'Request', id: 1, method, params, subagent: false }, new Map())
+      if (asked._tag !== 'Ask' || asked.approval._tag !== 'Action') return assert.fail(asked._tag)
+      const { detail, item, options, title } = asked.approval
+      return { title, detail, item, options: [...options], rule: asked.command?.line }
+    }
+    const plain: ReturnType<typeof ask> = {
+      title: 'Run this command?',
+      detail: 'npm test\n\nin /repo',
+      item: itemId('1', 'c'),
+      options: ['accept', 'acceptForSession', 'decline'],
+      rule: 'npm test',
+    }
+    const nothing = { network: { enabled: null }, fileSystem: { read: [], write: null } }
+    for (const rest of [
+      {},
+      { kind: 'command', additionalPermissions: null, availableDecisions: ['accept', { odd: {} }, 'cancel'] },
+      { additionalPermissions: {} },
+      { additionalPermissions: nothing },
+    ])
+      assert.deepStrictEqual(ask(rest), plain)
+
+    const only = { options: ['accept' as const, 'decline' as const], rule: undefined }
+    assert.deepStrictEqual(ask({ kind: 'writeStdin' }), {
+      ...{ ...plain, ...only },
+      title: 'Type into a running terminal?',
+      item: undefined,
+    })
+    assert.deepStrictEqual(ask({ kind: 'new' }), { ...plain, ...only, title: 'Allow this?' })
+    const more = (additionalPermissions: unknown) => ask({ additionalPermissions })
+    const write = { path: { type: 'path', path: '/etc' }, access: 'write' }
+    assert.deepStrictEqual(
+      more({ network: { enabled: true }, fileSystem: { read: ['/a'], write: ['/etc'], entries: [write] } }),
+      { ...plain, ...only, detail: `${plain.detail}\n\nAlso allows: network, reading /a, writing to /etc` },
+    )
+    for (const odd of [{ camera: true }, { fileSystem: { entries: [{ ...write, access: 'deny' }] } }, 'all'])
+      assert.deepStrictEqual(more(odd), {
+        ...{ ...plain, ...only },
+        detail: `${plain.detail}\n\nAlso allows: ${JSON.stringify(odd)}`,
+      })
+    assert.deepInclude(ask({ command: null }), {
+      detail: 'Codex didn’t say which command.\n\nin /repo',
+      rule: undefined,
+    })
+  })
+
+  it('takes only what has nothing to fill in for a question of yes or no', () => {
+    const ask = (mode: string, requestedSchema: unknown) => {
+      const params = { threadId: 't', serverName: 's', message: 'Which project?', mode, requestedSchema }
+      const request = {
+        _tag: 'Request',
+        id: 1,
+        method: 'mcpServer/elicitation/request',
+        params,
+        subagent: false,
+      } as const
+      return translateRequest(request, new Map())._tag
+    }
+    for (const mode of ['form', 'openai/form', 'openaiForm']) {
+      assert.strictEqual(ask(mode, { type: 'object', properties: {} }), 'Ask')
+      for (const odd of [undefined, 'x', { fields: ['key'] }, { properties: { key: {} } }])
+        assert.strictEqual(ask(mode, odd), 'Refuse')
+    }
+    assert.strictEqual(ask('new', { properties: {} }), 'Refuse')
+  })
+
   it.effect('fails events and pending requests when Codex dies', () =>
     Effect.gen(function* () {
       const { crash, server } = yield* scripted(signedIn)
@@ -287,7 +356,10 @@ describe('Codex edge cases', () => {
         yield* push({
           id: 3,
           method: 'mcpServer/elicitation/request',
-          params: { threadId: 't', mode: 'form', serverName: 's', message: 'm', _meta: 'odd' },
+          params: {
+            ...{ threadId: 't', mode: 'form', serverName: 's', message: 'm', _meta: 'odd' },
+            requestedSchema: { type: 'object', properties: {} },
+          },
         })
         // Not a shell that is known, so it says which.
         yield* push({

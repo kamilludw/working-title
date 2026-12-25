@@ -272,19 +272,53 @@ export const translateNotification = (
 }
 
 const CommandApproval = Struct({
+  /** An older Codex only asks for commands, and doesn't say so. */
+  kind: optionalKey(Schema.Unknown),
   turnId: Str,
   itemId: Str,
   command: nullable(Str),
   cwd: nullable(Str),
   reason: nullable(Str),
   networkApprovalContext: nullable(Struct({ host: Str })),
+  additionalPermissions: optionalKey(Schema.Unknown),
 })
+const Paths = nullable(Schema.Array(Str))
+const Extra = Struct({
+  network: nullable(Struct({ enabled: nullable(Schema.Boolean) })),
+  fileSystem: nullable(
+    Struct({
+      read: Paths,
+      write: Paths,
+      entries: nullable(
+        Schema.Array(
+          Struct({ path: Struct({ type: Literal('path'), path: Str }), access: Schema.Literals(['read', 'write']) }),
+        ),
+      ),
+    }),
+  ),
+})
+/** What a command may do besides, in words. As it came when there is anything in it that has none. */
+const describeExtra = (raw: unknown) => {
+  const extra = Schema.decodeUnknownOption(NullOr(Extra), { onExcessProperty: 'error' })(raw ?? null)
+  if (Option.isNone(extra)) return JSON.stringify(raw)
+  const { fileSystem, network } = extra.value ?? {}
+  const entries = fileSystem?.entries ?? []
+  // Codex tells the same paths in both ways.
+  const pathsFor = (access: 'read' | 'write') =>
+    new Set([...(fileSystem?.[access] ?? []), ...entries.flatMap((it) => (it.access === access ? it.path.path : []))])
+  return [
+    ...(network?.enabled ? ['network'] : []),
+    ...[...pathsFor('read')].map((path) => `reading ${path}`),
+    ...[...pathsFor('write')].map((path) => `writing to ${path}`),
+  ].join(', ')
+}
 const FileApproval = Struct({ turnId: Str, itemId: Str, reason: nullable(Str), grantRoot: nullable(Str) })
+/** Without fields to fill in, this is a yes/no question: how Codex asks before running an MCP tool. */
 const Elicitation = Struct({
-  mode: Str,
+  mode: Schema.Literals(['form', 'openai/form', 'openaiForm']),
   serverName: Str,
   message: Str,
-  requestedSchema: optionalKey(Struct({ properties: optionalKey(Schema.Record(Str, Schema.Unknown)) })),
+  requestedSchema: Struct({ properties: Schema.Record(Str, Schema.Unknown) }),
   _meta: optionalKey(Schema.Unknown),
 })
 const ToolCall = Struct({ codex_approval_kind: Literal('mcp_tool_call'), tool_params: Schema.Unknown })
@@ -361,21 +395,33 @@ export const translateRequest = (
   switch (method) {
     case 'item/commandExecution/requestApproval':
       return Schema.decodeUnknownOption(CommandApproval)(params).pipe(
-        Option.map(({ command, cwd, itemId: item, networkApprovalContext, reason, turnId }) => ({
-          ...ask(
-            networkApprovalContext
-              ? // Without the step: that may be running already.
-                { title: 'Allow network access?', detail: networkApprovalContext.host, reason: reason ?? null }
-              : {
-                  title: 'Run this command?',
-                  detail: lines(command && bare(command), cwd && `in ${cwd}`),
-                  reason: reason ?? null,
-                  item: itemId(turnId, item),
-                },
-            (decision) => ({ result: { decision } }),
-          ),
-          ...(command && !networkApprovalContext && { command: { line: bare(command), cwd: cwd ?? null } }),
-        })),
+        Option.map(
+          ({ command, cwd, itemId: item, kind = 'command', networkApprovalContext: network, ...rest }): Ask => {
+            const reason = rest.reason ?? null
+            const extra = describeExtra(rest.additionalPermissions)
+            const also = extra && `Also allows: ${extra}`
+            const reply = (decision: Decision): Reply => ({ result: { decision } })
+            // Without the step: that may be running already.
+            if (network)
+              return ask({ title: 'Allow network access?', detail: lines(network.host, also), reason }, reply)
+            const isTyping = kind === 'writeStdin'
+            const what = command && (isTyping ? command : bare(command))
+            const detail = lines(what || 'Codex didn’t say which command.', cwd && `in ${cwd}`, also)
+            const step = { item: itemId(rest.turnId, item) }
+            if (kind === 'command' && !extra)
+              return {
+                ...ask({ title: 'Run this command?', detail, reason, ...step }, reply),
+                ...(command && { command: { line: bare(command), cwd: cwd ?? null } }),
+              }
+            // More than a command, so no rule of the project may answer it.
+            const title = isTyping
+              ? 'Type into a running terminal?'
+              : kind === 'command'
+                ? 'Run this command?'
+                : 'Allow this?'
+            return ask({ title, detail, reason, ...(!isTyping && step) }, reply, ['accept', 'decline'])
+          },
+        ),
         Option.getOrElse(() =>
           refuse('Declined a command request this app could not read.', { result: { decision: 'decline' } }),
         ),
@@ -400,8 +446,7 @@ export const translateRequest = (
     case 'mcpServer/elicitation/request': {
       const decline: Reply = { result: { action: 'decline', content: null, _meta: null } }
       return Schema.decodeUnknownOption(Elicitation)(params).pipe(
-        // Without fields to fill in, this is a yes/no question: how Codex asks before running an MCP tool.
-        Option.filter((e) => e.mode !== 'url' && Object.keys(e.requestedSchema?.properties ?? {}).length === 0),
+        Option.filter((e) => Object.keys(e.requestedSchema.properties).length === 0),
         Option.map((e) =>
           ask(
             {

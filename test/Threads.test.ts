@@ -575,10 +575,12 @@ describe('Threads', () => {
       const [project] = (yield* Stream.runHead(threads.workspace).pipe(Effect.map(Option.getOrThrow))).projects
       if (!project) return assert.fail()
       assert.deepStrictEqual(project.allowed, ['npm test'])
+      // It asks for more than the command.
+      if (approvals[0]) yield* emit({ _tag: 'ApprovalRequested', approval: { ...approvals[0], id: '5' as never } })
       yield* threads.disallow(project.id, 'npm test')
       yield* ask('4', 'npm test')
       yield* Effect.sleep('20 millis')
-      assert.lengthOf((yield* snapshot(threads, id)).approvals, 2)
+      assert.lengthOf((yield* snapshot(threads, id)).approvals, 3)
     }),
   )
 
