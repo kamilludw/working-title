@@ -144,6 +144,8 @@ const COMPOSER =
 const INSTALLS_BARE = /(^|\/)\.?bin\/(bundle|composer|yarn)$/
 /** Options with the name of a test or a package after them, not of a task. */
 const NAMED = /^(\S+ --(tests|filter|projects)|turbo -F|nx -p|mvnw? -pl)$/
+/** The same for programs that nobody knows. */
+const SELECTS = /^(\S+ --(select|exclude|filter)|dbt -s)$/
 /** With these nx takes tasks anywhere. After a task of its own it takes a project. */
 const NX_TASKS = /^(-|(run|run-many|affected)$)/
 
@@ -315,6 +317,8 @@ const startedBy = ([tool = '', ...args]: ReadonlyArray<string>) => {
   if (!RUNNERS.has(tool)) return []
   return WRAPPERS.has(args[0] ?? '') ? args.slice(1) : args
 }
+const isSelected = (program: string, args: ReadonlyArray<string>, index: number) =>
+  SELECTS.test(`${program} ${args[index - 1]}`)
 /** Whether what a runner starts would be asked if it stood there by itself. Of a program nobody knows, names tell. */
 const startsGrave = (words: ReadonlyArray<string>) => {
   const [started = '', ...args] = startedBy(words)
@@ -324,7 +328,7 @@ const startsGrave = (words: ReadonlyArray<string>) => {
   return (
     RUNS_PROGRAM.test(words.join(' ')) &&
     !ONE_WORD.has(program) &&
-    args.some((arg) => !arg.startsWith('-') && isGrave(arg))
+    args.some((arg, index) => !arg.startsWith('-') && !isSelected(program, args, index) && isGrave(arg))
   )
 }
 
@@ -335,15 +339,18 @@ const ruleFrom = (words: ReadonlyArray<string>) =>
 
 /** Not a file, a number or an option. */
 const isTask = (arg: string) => /^[a-z][\w:+-]*$/i.test(arg)
-const isGraveTask = (task: string) =>
-  isGrave(task) || GRAVE_TASK.test(task) || task.split(/[^a-zA-Z]+/).some((part) => GRAVE_TASK_PART.test(part))
+const isGraveTask = (task: string, between = /[^a-zA-Z]+/) =>
+  isGrave(task) || GRAVE_TASK.test(task) || task.split(between).some((part) => GRAVE_TASK_PART.test(part))
 /** The rule for a script or program that nobody knows, `start`, which goes with the task it is given. */
 const ruleWithTask = (start: ReadonlyArray<string>, args: ReadonlyArray<string>): string | null => {
   const program = programOf(start.at(-1) ?? '')
   if (args.some((arg) => GRAVE_OPTION.test(arg) || (program === 'dbt' && /^-[a-z]*f/.test(arg)))) return null
-  const tasks = args.filter(isTask)
-  if (tasks.some(isGraveTask)) return null
   const [first = ''] = args
+  // As with `cargo test`, the rest are names of tests.
+  if (program === 'nextest' && first === 'run') return ruleFrom([...start, first])
+  const tasks = args.filter((arg, index) => isTask(arg) && !isSelected(program, args, index))
+  // After a task, `fresh_orders` is the name of a test or a model.
+  if (tasks.some((task) => isGraveTask(task, isTask(first) && task !== first ? /[^a-zA-Z_]+/ : undefined))) return null
   if (!isTask(first)) {
     // The rule can't name a task that comes after options.
     const hasTask = args.some(

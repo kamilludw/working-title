@@ -618,6 +618,25 @@ describe('missingRules', () => {
     ] as const)
       expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
   })
+  it('takes the name of a test or a model after a task for what it is', () => {
+    for (const [rule, args] of [
+      ['uv run dbt test', '--select fresh_orders'],
+      ['uv run dbt run', '--select drop_offs'],
+      ['uv run dbt run', '-s drop_offs'],
+      ['uv run dbt run', '--exclude console'],
+      ['cargo nextest run', 'fresh_start'],
+      ['cargo nextest run', 'console'],
+      ['./manage.py test', 'fresh_start'],
+    ] as const)
+      expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toEqual([])
+    for (const [rule, args] of [
+      ['uv run dbt run', '--select orders --full-refresh'],
+      ['scripts/db.sh all', 'wipe'],
+      ['scripts/db.sh all', 'wipe-cache'],
+      ['scripts/db.sh all', 'migrate:fresh'],
+    ] as const)
+      expect(missing(`${rule} ${args}`, rule), `${rule} ${args}`).toBeNull()
+  })
   it('names the task of artisan, however it is started', () => {
     for (const tool of ['./artisan', 'php artisan', 'php ./artisan', './vendor/bin/sail artisan']) {
       expect(missing(`${tool} test --filter=a`), tool).toEqual([`${tool} test`])
