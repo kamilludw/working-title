@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -619,6 +619,34 @@ describe('worktrees', () => {
           nested: null,
         })
         assert.deepStrictEqual(yield* Repo.listWorktrees(dir, []), [])
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
+  it.live('go with the lock that Claude left on them, but not while it runs', () =>
+    Effect.gen(function* () {
+      const { add, git, shop, tools } = yield* setup
+      yield* Effect.gen(function* () {
+        const lock = (path: string, pid: number | undefined) =>
+          git(
+            shop,
+            'worktree',
+            'lock',
+            '--reason',
+            `claude session x (pid ${pid} start Fri Dec 25 14:16:22 2026)`,
+            path,
+          )
+        const [left, used] = [yield* add('left'), yield* add('used')]
+        lock(left, spawnSync('/usr/bin/true').pid)
+        lock(used, process.pid)
+        const fixed = (yield* Repo.listWorktrees(shop, [])).map((it) => [it.branch, it.fixed])
+        assert.deepStrictEqual(Object.fromEntries(fixed), { main: 'main', left: null, used: null })
+        yield* Repo.removeWorktree(shop, left, false)
+        assert.isFalse(existsSync(left))
+        const { message } = yield* Effect.flip(Repo.removeWorktree(shop, used, true))
+        assert.strictEqual(message, 'Claude still runs there.')
+        assert.isTrue(existsSync(used))
+        assert.include(git(shop, 'worktree', 'list', '--porcelain'), `locked claude session x (pid ${process.pid} `)
       }).pipe(Effect.provide(tools))
     }),
   )

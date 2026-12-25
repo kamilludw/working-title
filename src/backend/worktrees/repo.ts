@@ -38,7 +38,8 @@ export const parseWorktrees = (output: string) =>
               branch: branch?.replace('refs/heads/', '') ?? null,
               commit: HEAD ?? '',
               isMain: index === 0,
-              locked: locked !== undefined,
+              /** Why, which may be nothing. Null when it isn't. */
+              lock: locked ?? null,
             },
           ],
     )
@@ -73,21 +74,36 @@ const outermost = Effect.fnUntraced(function* (folder: string) {
   }
 })
 
-/** The worktrees of the repo at `cwd`, the one used last first. `projects` are folders that have to stay. Empty outside a repo. */
-export const listWorktrees = Effect.fnUntraced(function* (cwd: string, projects: ReadonlyArray<string>) {
+/** The process of the Claude that locked a worktree by going there. It unlocks it when it leaves, but not when it ends. */
+const claudeIn = (lock: string | null) => Number(/^claude session .*\(pid (\d+)/.exec(lock ?? '')?.[1] ?? 0)
+const isRunning = (pid: number) => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
+const readWorktrees = Effect.fnUntraced(function* (cwd: string) {
   const { code, stdout } = yield* tryGit(['worktree', 'list', '--porcelain', '-z'], { cwd })
   if (code !== 0) return []
   const known = parseWorktrees(stdout)
   for (const it of known) if (it.isMain && existsSync(it.path)) it.path = yield* withFiles(it.path)
-  const parsed = yield* Effect.promise(() =>
+  return yield* Effect.promise(() =>
     Promise.all(known.map(async (it) => ({ ...it, path: await realpath(it.path).catch(() => it.path) }))),
   )
+})
+
+/** The worktrees of the repo at `cwd`, the one used last first. `projects` are folders that have to stay. Empty outside a repo. */
+export const listWorktrees = Effect.fnUntraced(function* (cwd: string, projects: ReadonlyArray<string>) {
+  const parsed = yield* readWorktrees(cwd)
   const inside = (path: string) => (other: string) => other.startsWith(path + sep)
-  const fixedBy = ({ isMain, locked, path }: (typeof parsed)[number]): ListedWorktree['fixed'] => {
+  const fixedBy = ({ isMain, lock, path }: (typeof parsed)[number]): ListedWorktree['fixed'] => {
     if (isMain) return 'main'
     if (projects.includes(path)) return 'project'
     if ([...projects, ...parsed.map((other) => other.path)].some(inside(path))) return 'parent'
-    return locked ? 'locked' : null
+    // Whether Claude still runs there only counts once the app has stopped its own.
+    return lock === null || claudeIn(lock) ? null : 'locked'
   }
   const listed = yield* Effect.promise(() =>
     Promise.all(
@@ -690,11 +706,17 @@ export const checkOutPullRequest = Effect.fnUntraced(function* (
 }, withoutTheirHooks)
 
 /** What `inspect` found must be known to the user. With submodules git wants force, also when they are clean. */
-export const removeWorktree = (cwd: string, path: string, force: boolean) =>
-  git(['worktree', 'remove', ...(force || hasSubmodules(path) ? ['--force'] : []), '--', path], {
+export const removeWorktree = Effect.fnUntraced(function* (cwd: string, path: string, force: boolean) {
+  const claude = claudeIn((yield* readWorktrees(cwd)).find((other) => other.path === path)?.lock ?? null)
+  if (claude) {
+    if (isRunning(claude)) return yield* new Rejected({ message: 'Claude still runs there.' })
+    yield* git(['worktree', 'unlock', '--', path], { cwd })
+  }
+  yield* git(['worktree', 'remove', ...(force || hasSubmodules(path) ? ['--force'] : []), '--', path], {
     cwd,
     timeout: FOLDER_TIMEOUT,
   })
+})
 
 /** Forced, as git doesn't see that a squashed branch is merged. */
 export const deleteBranch = (cwd: string, branch: string) =>
