@@ -16,6 +16,7 @@ import { type ThreadId, UNSET } from '../shared/domain.ts'
 import { Rejected } from '../shared/rejected.ts'
 import { nameFrom } from '../shared/rpc.ts'
 import { nextRun, Schedule, ScheduleId, When } from '../shared/schedule.ts'
+import { makeSteady } from './steady.ts'
 import { Threads } from './Threads.ts'
 
 const Row = Schema.Struct({
@@ -92,8 +93,10 @@ export class Schedules extends Context.Service<
           )
       }, Effect.uninterruptible)
 
+      const isSteady = makeSteady()
       const runDue = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
+        if (!isSteady(now)) return
         // Those of a deleted project are gone.
         yield* reload
         for (const schedule of SubscriptionRef.getUnsafe(all)) {

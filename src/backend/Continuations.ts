@@ -1,5 +1,6 @@
 import { Clock, Effect, Layer, Option, Schedule as Repeat, Stream } from 'effect'
 import { isActive, type QueuedId } from '../shared/domain.ts'
+import { makeSteady } from './steady.ts'
 import { Threads } from './Threads.ts'
 
 /** Later than this, the user has moved on, and an agent that starts by itself would be a surprise. */
@@ -11,8 +12,10 @@ export const Continuations = Layer.effectDiscard(
     const threads = yield* Threads
     /** One that can't go waits for the user from then on. */
     const tried = new Set<QueuedId>()
+    const isSteady = makeSteady()
     const sendDue = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
+      if (!isSteady(now)) return
       const workspace = Option.getOrThrow(yield* Stream.runHead(threads.workspace))
       for (const { archived, id, queue, state } of workspace.threads) {
         const [next] = queue

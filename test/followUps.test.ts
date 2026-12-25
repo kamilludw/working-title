@@ -18,6 +18,7 @@ import { AccountId, ItemId, type ThreadId, type ThreadState, type Workspace } fr
 import type { FollowUp } from '../src/shared/followUp.ts'
 import { GO_ON } from '../src/shared/limits.ts'
 import { Rejected } from '../src/shared/rejected.ts'
+import { sleepingMac } from './sleeping.ts'
 
 const at = (text: string) => new Date(text).getTime()
 
@@ -243,6 +244,35 @@ describe('FollowUps', () => {
         const first = yield* Stream.runHead((yield* Threads).watch(id))
         assert.lengthOf(JSON.stringify(first).match(/"text":"and now\?"/g) ?? [], 1)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('wait after a sleep until the Mac is there to stay, and let “Continue at …” go first', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const now = Date.now()
+      yield* TestClock.setTime(now)
+      const mac = yield* sleepingMac
+      yield* Effect.gen(function* () {
+        const [followUps, threads] = [yield* FollowUps, yield* Threads]
+        const { id } = yield* chat(dir)
+        yield* threads.sendTurn(id, 'limit 3600')
+        yield* until(id, 'Failed')
+        yield* threads.continueAfterLimit(id)
+        yield* followUps.save({ threadId: id, text: 'and now?', at: now + 5_400_000 })
+        yield* pass('1 minute')
+        for (let wake = 0; wake < 4; wake++) {
+          yield* mac.sleep(1_800_000)
+          yield* pass('25 seconds')
+        }
+        assert.lengthOf((yield* threads.findThread(id)).queue, 1)
+        assert.deepStrictEqual(yield* waiting, ['and now?'])
+        yield* pass('1 minute')
+        yield* until(id, 'Idle')
+        yield* pass('1 minute')
+        assert.deepStrictEqual((yield* said(id)).slice(-2), [GO_ON.text, 'and now?'])
+        assert.deepStrictEqual(yield* waiting, [])
+      }).pipe(Effect.provide(layerOn(dir).pipe(Layer.provide(mac.layer))), Effect.scoped)
     }).pipe(Effect.scoped),
   )
 

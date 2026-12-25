@@ -15,6 +15,7 @@ import { Store } from '../src/backend/Store.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { AccountId, isActive } from '../src/shared/domain.ts'
 import { nextRun, ScheduleId, type When } from '../src/shared/schedule.ts'
+import { sleepingMac } from './sleeping.ts'
 
 const at = (text: string) => new Date(text).getTime()
 
@@ -193,6 +194,32 @@ describe('Schedules', () => {
         const first = yield* Stream.runHead(threads.watch(chat.id))
         assert.match(JSON.stringify(first), /"text":"look"/)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('wait after a sleep until the Mac is there to stay', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      const mac = yield* sleepingMac
+      yield* Effect.gen(function* () {
+        const { id: projectId } = yield* (yield* Threads).addProject(dir)
+        const when = { _tag: 'Once', at: '2026-12-23T08:30' } as const
+        const account = AccountId.make('codex')
+        const look = { projectId, name: 'Look', message: 'look', account, permission: 'ask', on: true } as const
+        yield* (yield* Schedules).save({ id: null, ...look, when })
+        for (let wake = 0; wake < 3; wake++) {
+          yield* mac.sleep(3_600_000)
+          yield* TestClock.adjust('25 seconds')
+        }
+        const [saved] = yield* Stream.runCollect(Stream.take((yield* Schedules).all, 1))
+        assert.isTrue(saved?.[0]?.on)
+        yield* TestClock.adjust('1 minute')
+        yield* untilCount(1)
+      }).pipe(Effect.provide(layerOn(dir).pipe(Layer.provide(mac.layer))), Effect.scoped)
     }).pipe(Effect.scoped),
   )
 

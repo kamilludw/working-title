@@ -15,6 +15,7 @@ import { SqlClient } from 'effect/sql'
 import { isActive, type QueuedId, type Thread, type ThreadId } from '../shared/domain.ts'
 import { FollowUp, SET_BY_AGENT } from '../shared/followUp.ts'
 import { Rejected } from '../shared/rejected.ts'
+import { makeSteady } from './steady.ts'
 import { Threads } from './Threads.ts'
 
 /** `byAgent`: the text is an agent's, which the user agreed to. */
@@ -120,8 +121,11 @@ export class FollowUps extends Context.Service<
         // A quit in between would lose it. This way the chat has it, and says that it was cut off.
       }, Effect.uninterruptible)
 
+      const isSteady = makeSteady()
       const sendDue = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
+        // Those wait then too, so their minute is yet to come.
+        if (!isSteady(now)) return continuing.clear()
         // Those of a deleted chat are gone.
         yield* reload
         for (const followUp of SubscriptionRef.getUnsafe(all)) {
