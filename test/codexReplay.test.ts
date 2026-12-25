@@ -701,6 +701,35 @@ describe('Codex edge cases', () => {
     }),
   )
 
+  it.effect('has Stop end a subagent too that Codex tells of only after the turn', () =>
+    Effect.gen(function* () {
+      const { push, requests, sent, server } = yield* scripted({
+        ...signedIn,
+        'thread/read': SILENCE,
+        'thread/backgroundTerminals/list': { data: [{ itemId: 'c', processId: 'p', command: 'make' }] },
+        'thread/backgroundTerminals/terminate': { terminated: true },
+      })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      yield* session.sendTurn('hi', UNSET, [])
+      yield* push(started)
+      yield* push({ method: 'turn/started', params: { threadId: 'child', turn: { id: '9' } } })
+      yield* settle
+      yield* session.interrupt
+      yield* push({ method: 'turn/completed', params: { threadId: 't', turn: { id: '1', status: 'interrupted' } } })
+      yield* settle
+      assert.strictEqual(summary(events).at(-1), 'TurnEnded ok')
+      const { id } = sent.find(({ method }) => method === 'thread/read') ?? assert.fail()
+      yield* push({ id, result: { thread: { parentThreadId: 't' } } })
+      yield* settle
+      assert.deepStrictEqual(requests('turn/interrupt').at(-1)?.params, { threadId: 'child', turnId: '9' })
+      assert.deepStrictEqual(
+        requests('thread/backgroundTerminals/terminate').map(({ params }) => params),
+        [{ threadId: 'child', processId: 'p' }],
+      )
+    }),
+  )
+
   it.effect('gives its own advice about a sign-in only for the MCP servers it knows', () =>
     Effect.gen(function* () {
       const { push, server } = yield* scripted({

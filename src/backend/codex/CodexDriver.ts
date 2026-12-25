@@ -247,7 +247,9 @@ export const openSession = Effect.fnUntraced(function* (
 
   const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {
     if (message._tag === 'Request') return yield* onRequest(message)
-    running.hear(message)
+    const begun = running.hear(message)
+    // Codex can tell of a subagent only after the turn that Stop ended.
+    if (begun !== null && stopWanted && turnId === null) yield* Effect.forkIn(running.endIn(begun), scope)
     const isSignedOut = message.method === MCP_STATUS && JSON.stringify(message.params).includes(SIGNED_OUT)
     const told = translateNotification(message.method, message.params, isSignedOut ? yield* ourServers : [])
     const event = yield* readable(told, !message.subagent)

@@ -33,10 +33,11 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
       ({ terminated }) => terminated === true,
     )
 
-  const hear = ({ method, params, subagent }: Incoming) => {
+  /** Gives the subagent that it says began a turn. */
+  const hear = ({ method, params, subagent }: Incoming): string | null => {
     if (method === 'item/started' || method === 'item/completed') {
       const command = Option.getOrNull(commandIn(params))
-      if (!command) return
+      if (!command) return null
       const { item, threadId, turnId } = command
       if (method === 'item/completed') {
         commands.delete(item.id)
@@ -44,10 +45,14 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
       } else commands.set(item.id, { threadId, step: itemId(turnId, item.id), isOld: false })
     } else if (subagent && (method === 'turn/started' || method === 'turn/completed')) {
       const at = Option.getOrNull(turnIn(params))
-      if (!at) return
-      if (method === 'turn/started') subagents.set(at.threadId, at.turn.id)
-      else subagents.delete(at.threadId)
+      if (!at) return null
+      if (method === 'turn/completed') subagents.delete(at.threadId)
+      else {
+        subagents.set(at.threadId, at.turn.id)
+        return at.threadId
+      }
     }
+    return null
   }
 
   /** Ends what a thread began in this turn. Gives what still runs there, or null when Codex doesn't say. */
@@ -95,6 +100,7 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
 
   return {
     hear,
+    endIn,
     endTurn,
     /** Asks for all that runs in the background, also what the turn waits for. */
     look: Effect.tap(list(conversation), (all) => Effect.sync(() => (terminals = all))),
