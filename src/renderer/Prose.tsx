@@ -25,6 +25,8 @@ const plugins = [remarkGfm, limitMarkdown, wholeRows, lineBreaks]
  * without a fence. Without that, addresses are only made links once it is parsed: `_` in one can then be Markdown.
  */
 const LONG = 20_000
+const hasLongParagraph = (text: string) =>
+  text.length > LONG && text.split(/\n\s*\n/).some(({ length }) => length > LONG)
 function lateAddresses(this: { readonly data: () => object }) {
   const data: { micromarkExtensions?: Array<object> } = this.data()
   data.micromarkExtensions ??= []
@@ -122,7 +124,11 @@ export const Prose = (props: {
     <div className="prose">
       {blocks.map((block, at) => (
         <Boundary key={at} of={block} instead={() => <p className="whitespace-pre-wrap">{block}</p>}>
-          <Block remarkPlugins={block.length > LONG ? forLong : all} components={components} urlTransform={addressOf}>
+          <Block
+            remarkPlugins={hasLongParagraph(block) ? forLong : all}
+            components={components}
+            urlTransform={addressOf}
+          >
             {block}
           </Block>
         </Boundary>

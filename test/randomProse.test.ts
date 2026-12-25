@@ -84,3 +84,8 @@ it('draws a long text full of brackets at once, with its links', () => {
   // Generous, and in processor time, for a busy machine: it takes about 100 ms, and took over a second.
   expect(process.cpuUsage(start).user / 1000).toBeLessThan(500)
 })
+
+it('has every address as a link in a long text of short paragraphs', () => {
+  const text = `<p>\n\nOpen http://localhost:3000/*a*/b\n\n${'Some words.\n\n'.repeat(2_000)}`
+  expect(draw(text)).toContain('<a href="http://localhost:3000/*a*/b"')
+})
