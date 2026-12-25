@@ -6,7 +6,9 @@ import { Boundary } from './Boundary.tsx'
 import { blocksOf } from './blocks.ts'
 import { CodeBlock } from './CodeBlock.tsx'
 import { Diagram } from './Diagram.tsx'
+import { Formula } from './Formula.tsx'
 import { FileLink, InLink } from './files/FileLink.tsx'
+import { FORMULA, markFormulas } from './formulas.ts'
 import { keepLines } from './keepLines.ts'
 import { limitMarkdown } from './limitMarkdown.ts'
 import { lineBreaks } from './lineBreaks.ts'
@@ -39,12 +41,14 @@ const components: Components = {
     ),
   // Only code in a line: `pre` draws the blocks.
   code: ({ children }) =>
-    typeof children === 'string' ? (
+    typeof children !== 'string' ? (
+      <code>{children}</code>
+    ) : children.startsWith(FORMULA) ? (
+      <Formula code={children.slice(FORMULA.length)} />
+    ) : (
       <FileLink text={children}>
         <code>{children}</code>
       </FileLink>
-    ) : (
-      <code>{children}</code>
     ),
   // Loading a remote image would tell its server that, and when, the user read this.
   img: ({ alt }) => <span>[image: {alt}]</span>,
@@ -60,7 +64,8 @@ const components: Components = {
     const text = code.children.map((child) => (child.type === 'text' ? child.value : '')).join('')
     const [name = ''] = [code.properties.className].flat()
     const block = { language: String(name).replace(/^language-/, ''), code: text.replace(/\n$/, '') }
-    return block.language === 'mermaid' ? <Diagram code={block.code} /> : <CodeBlock {...block} />
+    if (block.language === 'mermaid') return <Diagram code={block.code} />
+    return block.language === 'math' ? <Formula code={block.code} /> : <CodeBlock {...block} />
   },
 }
 
@@ -86,7 +91,9 @@ export const Prose = (props: {
     [props.keepsLines, props.plugins, address],
   )
   // Other plugins may need the whole text, and that one doesn't grow.
-  const blocks = props.plugins ? [props.text] : blocksOf(props.keepsLines ? widenFences(props.text) : props.text)
+  const blocks = props.plugins
+    ? [props.text]
+    : blocksOf(props.keepsLines ? markFormulas(widenFences(props.text)) : props.text)
   return (
     <div className="prose">
       {blocks.map((block, at) => (

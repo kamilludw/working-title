@@ -99,7 +99,10 @@ export const finderFor = (query: string): Finder => {
 export const rangesIn = (element: Element, query: string): ReadonlyArray<Range> => {
   const wanted = lettersOf(query)
   const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, (node) =>
-    node.parentElement?.closest('time, [data-repeated]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    // Of a formula only its source counts, which is there too but not shown.
+    node.parentElement?.closest('time, [data-repeated], semantics > :not(annotation)')
+      ? NodeFilter.FILTER_REJECT
+      : NodeFilter.FILTER_ACCEPT,
   )
   let text = ''
   const places: Array<readonly [Text, number]> = []
@@ -119,8 +122,9 @@ export const rangesIn = (element: Element, query: string): ReadonlyArray<Range> 
     const [first, last] = [places[at], places[at + wanted.length - 1]]
     if (!first || !last) return []
     const range = new Range()
-    range.setStart(...first)
-    range.setEnd(last[0], last[1] + 1)
+    const [start, end] = [first, last].map(([node]) => node.parentElement?.closest('math'))
+    start ? range.setStartBefore(start) : range.setStart(...first)
+    end ? range.setEndAfter(end) : range.setEnd(last[0], last[1] + 1)
     return [range]
   })
 }

@@ -379,6 +379,27 @@ test('a step that you open at the end of a chat stays under the pointer', async 
   await expect(log.getByText('Done at last.').last()).toBeInViewport()
 })
 
+test('formulas are drawn, and one that is broken shows its source', async ({ hearthside }) => {
+  const { page } = hearthside
+  await say(
+    hearthside,
+    'Let \\(x_i\\) be `\\(y\\)`.\n\n\\[\n\\sum_{i=1}^{n} x_i\n=\n1\n\\]\n\nNot \\(\\frac{a\\).\n\nThe x end.',
+    'The x end.',
+  )
+  const said = reply(hearthside)
+  await expect(said.locator('math')).toHaveCount(2)
+  await expect(said.locator('math[display=block]')).toBeVisible()
+  await expect(said.locator('code')).toHaveText(['\\(y\\)', '\\(\\frac{a\\)'])
+  // Found where it is, though a formula is there twice: drawn, and as its source.
+  await page.keyboard.press('Meta+f')
+  await page.keyboard.type('x end')
+  const found = () => page.evaluate(() => [...(CSS.highlights.get('find-now') ?? [])].map(String))
+  await expect.poll(found).toEqual(['x end'])
+  await page.keyboard.press('Meta+a')
+  await page.keyboard.type('sum')
+  await expect.poll(async () => (await found()).join()).toContain('∑')
+})
+
 test('a <br> in a table starts a new line', async ({ hearthside }) => {
   await say(hearthside, '| Pros |\n| --- |\n| • Fast<br>• Small |', 'Small')
   const cell = reply(hearthside).getByRole('cell')
