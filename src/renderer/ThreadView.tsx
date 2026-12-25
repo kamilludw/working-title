@@ -43,7 +43,7 @@ import { once } from './once.ts'
 import { PlanView } from './PlanView.tsx'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { PanelButtons } from './panels.tsx'
-import { QuestionCard } from './QuestionCard.tsx'
+import { QuestionCard, useForgetChoices } from './QuestionCard.tsx'
 import { RenameInput } from './RenameInput.tsx'
 import { comparedAtom, twinAtom } from './startAtoms.ts'
 import { ThreadTicket } from './TicketLink.tsx'
@@ -328,6 +328,7 @@ export const ThreadView = ({
     )
   }
   const { asking, card: aside } = useAside(thread, transcript, (message) => send(message, true))
+  useForgetChoices(threadId, transcript?.approvals.length === 0 && asking.length === 0)
   const sendAgain = async () => {
     if (!(await saving.current)) return false
     controls.current?.follow()

@@ -34,3 +34,34 @@ test('a template from a message is still being written after a look at another c
   await away()
   await expect(form).toBeHidden()
 })
+
+test('answers that were not sent yet are still there after a reload, until nothing is asked', async ({
+  hearthside,
+}) => {
+  const { page } = hearthside
+  const own = page.getByPlaceholder('Something else').first()
+  const ui = page.getByRole('checkbox', { name: 'UI' })
+  await hearthside.send('ask')
+  await own.fill('MariaDB')
+  await ui.check()
+  await page.reload()
+  await expect(own).toHaveValue('MariaDB')
+  await expect(ui).toBeChecked()
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('answers-')))
+  expect(await kept()).toHaveLength(1)
+  await page.getByRole('button', { name: 'Answer', exact: true }).click()
+  await expect(ui).toBeHidden()
+  await expect.poll(kept).toHaveLength(0)
+  // Also when the agent is stopped.
+  await hearthside.send('ask')
+  await own.fill('SQLite')
+  expect(await kept()).toHaveLength(1)
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(ui).toBeHidden()
+  await expect.poll(kept).toHaveLength(0)
+  // A password is never written down.
+  await hearthside.send('ask for a password')
+  await page.getByLabel('Which password?').fill('hunter2')
+  expect(await kept()).toHaveLength(0)
+  await page.getByRole('button', { name: 'Skip' }).click()
+})

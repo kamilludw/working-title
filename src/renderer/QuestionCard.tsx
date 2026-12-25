@@ -1,9 +1,10 @@
-import { useAtom } from '@effect/atom-react'
+import { useAtom, useAtomSet } from '@effect/atom-react'
 import { Atom } from 'effect/reactivity'
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { type Answer, type Approval, askedBy, type Question, type ThreadId } from '../shared/domain.ts'
 import { InlineCode } from './InlineCode.tsx'
 import { once } from './once.ts'
+import { saved } from './saved.ts'
 
 interface Choice {
   readonly labels: ReadonlyArray<string>
@@ -13,11 +14,19 @@ interface Choice {
 }
 const NOTHING: Choice = { labels: [], own: '', isOwn: false }
 
-/**
- * Kept while the user looks something up in another chat. By chat and what is asked: agents count their questions from 0,
- * and again in each session.
- */
-const choicesAtom = Atom.family((_: string) => Atom.make<Readonly<Record<string, Choice>>>({}).pipe(Atom.keepAlive))
+type Choices = Readonly<Record<string, Choice>>
+const NONE: Choices = {}
+/** What is chosen and not yet sent in a chat, kept as its message is. */
+const choicesAtom = Atom.family((threadId: ThreadId) => saved(`answers-${threadId}`, NONE))
+/** The same for passwords, which are never written to the disk. */
+const secretsAtom = Atom.family((_: ThreadId) => Atom.make(NONE).pipe(Atom.keepAlive))
+/** For when nothing is asked any more: an agent that stops takes its questions along. */
+export const useForgetChoices = (threadId: ThreadId, asksNothing: boolean) => {
+  const setChoices = useAtomSet(choicesAtom(threadId))
+  useEffect(() => {
+    if (asksNothing) setChoices(NONE)
+  }, [asksNothing, setChoices])
+}
 
 const answersOf = ({ isOwn, labels, own }: Choice) => [...labels, ...(isOwn && own.trim() !== '' ? [own.trim()] : [])]
 
@@ -114,14 +123,24 @@ export const QuestionCard = (props: {
   readonly onAnswer: (answer: Answer) => Promise<boolean>
 }) => {
   const { by, id, questions } = props.approval
-  // More questions can join the first one, and must not empty the card.
-  const [choices, setChoices] = useAtom(choicesAtom(JSON.stringify([props.threadId, id, questions[0]])))
+  const [choices, setChoices] = useAtom(choicesAtom(props.threadId))
+  const [secrets, setSecrets] = useAtom(secretsAtom(props.threadId))
+  // By what is asked, as agents count their questions from 0, and again in each session. More questions can join the
+  // first one, and must not empty the card.
+  const card = JSON.stringify([id, questions[0]])
+  const choiceOf = (question: Question) => (question.secret ? secrets : choices)[`${card} ${question.id}`] ?? NOTHING
+  const choose = (question: Question, choice: Choice) =>
+    (question.secret ? setSecrets : setChoices)((now) => ({ ...now, [`${card} ${question.id}`]: choice }))
+  const forget = (now: Choices) => Object.fromEntries(Object.entries(now).filter(([key]) => !key.startsWith(card)))
   const [busy, setBusy] = useState(false)
-  const answers = questions.map((question) => [question.id, answersOf(choices[question.id] ?? NOTHING)] as const)
+  const answers = questions.map((question) => [question.id, answersOf(choiceOf(question))] as const)
   const isReady = answers.every(([, given]) => given.length > 0)
   const answer = async (answer: Answer) => {
     setBusy(true)
-    if (await props.onAnswer(answer)) setChoices({})
+    if (await props.onAnswer(answer)) {
+      setChoices(forget)
+      setSecrets(forget)
+    }
     // Also then, as an answer that waits in the queue can be taken back.
     setBusy(false)
   }
@@ -142,8 +161,8 @@ export const QuestionCard = (props: {
           key={question.id}
           name={`${id}/${question.id}`}
           question={question}
-          choice={choices[question.id] ?? NOTHING}
-          onChange={(choice) => setChoices({ ...choices, [question.id]: choice })}
+          choice={choiceOf(question)}
+          onChange={(choice) => choose(question, choice)}
         />
       ))}
       <div className="flex gap-2">
