@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import * as sync from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,6 +16,10 @@ vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof fs>()
   return { ...real, statfs: vi.fn(real.statfs), writeFile: vi.fn(real.writeFile) }
 })
+vi.mock('node:fs', async (original) => {
+  const real = await original<typeof sync>()
+  return { ...real, writeFileSync: vi.fn(real.writeFileSync) }
+})
 
 let dir: string
 beforeEach(() => {
@@ -23,6 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.mocked(fs.statfs).mockReset()
   vi.mocked(fs.writeFile).mockReset()
+  vi.mocked(sync.writeFileSync).mockReset()
   rmSync(dir, { recursive: true, force: true })
 })
 const isFull = () => Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
@@ -67,7 +73,15 @@ describe('a full disk', () => {
     const full = await failing('CREATE TABLE a (b)')
     assert.isTrue(hadNoRoom(full, dir))
     assert.isTrue(hadNoRoom(new Error('It did not start.', { cause: full }), dir))
-    assert.isFalse(hadNoRoom(await failing('SELECT * FROM nothing'), dir))
+    const other = await failing('SELECT * FROM nothing')
+    const before = readdirSync(dir)
+    assert.isFalse(hadNoRoom(other, dir))
+    assert.deepStrictEqual(readdirSync(dir), before)
+    // The system may still speak of free megabytes then.
+    vi.mocked(sync.writeFileSync).mockImplementationOnce(() => {
+      throw isFull()
+    })
+    assert.isTrue(hadNoRoom(other, dir))
   })
 
   it('ends a replacement in many files', async () => {
