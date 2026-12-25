@@ -15,7 +15,7 @@ export const Comparison = Schema.Union([
   Schema.TaggedStruct('Unstaged', {}),
   /** From where the branch started to the files. */
   Schema.TaggedStruct('SinceBase', { commit: Commit }),
-  /** From what was kept before a chat's newest message to the files. */
+  /** From what was kept before one of a chat's messages to the files. */
   Schema.TaggedStruct('SinceMessage', { commit: Commit }),
   /** What one commit did. `parent` is null for the first one of all. */
   Schema.TaggedStruct('InCommit', { commit: Commit, parent: Schema.NullOr(Commit) }),

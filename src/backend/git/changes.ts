@@ -12,7 +12,7 @@ import {
   type Distance,
 } from '../../shared/rpc/git.ts'
 import { addsNothing, countUnpushed, PARENT } from '../worktrees/repo.ts'
-import { findCheckpoint, indexSince, indexWith } from './checkpoints.ts'
+import { type Checkpoint, findCheckpoint, findEarlier, indexSince, indexWith } from './checkpoints.ts'
 import { git, tryGit } from './git.ts'
 import { readStopped } from './stopped.ts'
 
@@ -208,19 +208,15 @@ export const readCommitted = Effect.fnUntraced(function* (
   return { comparison, ...cut(yield* readGroup(root, comparison)) } satisfies ChangedGroup
 })
 
-/** What a chat's newest message changed. Without a message there is nothing to compare with. */
+/** What changed since a chat's newest message, or since one before it when that was only a question. */
 interface Turn {
   readonly thread: ThreadId
-  readonly message: ItemId | null
+  /** Those that asked for something new, newest first. */
+  readonly messages: ReadonlyArray<ItemId>
 }
-const readTurn = Effect.fnUntraced(function* (
-  root: string,
-  { message, thread }: Turn,
-  conflicted: ReadonlyArray<string>,
-) {
-  const kept = message && (yield* findCheckpoint(root, thread, message))
-  if (!kept) return null
-  const comparison = { _tag: 'SinceMessage', commit: Commit.make(kept.commit) } as const
+const readSince = Effect.fnUntraced(function* (kept: Checkpoint, conflicted: ReadonlyArray<string>) {
+  const { commit, root } = kept
+  const comparison = { _tag: 'SinceMessage', commit: Commit.make(commit) } as const
   const changed = yield* readGroup(root, comparison, yield* indexSince(kept))
   // That index knows of no conflicts, and one can leave a file as it was.
   const conflicts = conflicted.map((path): ChangedFile => {
@@ -232,6 +228,18 @@ const readTurn = Effect.fnUntraced(function* (
   )
   return { comparison, ...cut(files) } satisfies ChangedGroup
 }, Effect.scoped)
+const readTurn = Effect.fnUntraced(function* (
+  root: string,
+  { messages, thread }: Turn,
+  conflicted: ReadonlyArray<string>,
+) {
+  const [newest] = messages
+  const kept = newest && (yield* findCheckpoint(root, thread, newest))
+  if (!kept) return null
+  const turn = yield* readSince(kept, conflicted)
+  const earlier = turn.files.length === 0 ? yield* findEarlier(root, thread, messages) : null
+  return earlier ? yield* readSince(earlier, conflicted) : turn
+})
 
 type Status = ReturnType<typeof parseStatus>
 

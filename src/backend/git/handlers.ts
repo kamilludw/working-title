@@ -51,19 +51,24 @@ const asksAnew = ({ content, status }: Item) =>
   status !== 'running' &&
   content.by !== 'check' &&
   content.by !== 'pullRequest'
-/** The newest message that asked a chat's agent for something new, and every next one. */
-export const newestAsked = (threads: Pick<Threads['Service'], 'watch'>, id: ThreadId) =>
+/** The messages that asked a chat's agent for something new, newest first, and again with every next one. */
+export const askedIn = (threads: Pick<Threads['Service'], 'watch'>, id: ThreadId) =>
   threads.watch(id).pipe(
     Stream.scan(
-      (): ItemId | null => null,
-      (newest, event) => {
-        if (event._tag === 'Snapshot') return event.items.findLast(asksAnew)?.id ?? null
-        return event._tag === 'ItemUpserted' && asksAnew(event.item) ? event.item.id : newest
+      (): ReadonlyArray<ItemId> => [],
+      (asked, event) => {
+        if (event._tag === 'Snapshot')
+          return event.items
+            .filter(asksAnew)
+            .map(({ id }) => id)
+            .toReversed()
+        if (event._tag !== 'ItemUpserted' || !asksAnew(event.item) || asked.includes(event.item.id)) return asked
+        return [event.item.id, ...asked]
       },
     ),
     // The seed.
     Stream.drop(1),
-    Stream.changes,
+    Stream.changesWith((a, b) => a.join() === b.join()),
   )
 
 /** What answers `GitRpc`. */
@@ -91,7 +96,7 @@ export const gitHandlers = Effect.gen(function* () {
               ? reading(scope)
               : thread === null
                 ? Stream.fail(new Rejected({ message: 'Only a chat has a last turn.' }))
-                : Stream.switchMap(newestAsked(threads, thread), (message) => reading({ thread, message }))
+                : Stream.switchMap(askedIn(threads, thread), (messages) => reading({ thread, messages }))
           return changes.pipe(
             // Most of what an agent touches is ignored by git or already in the list.
             Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),

@@ -21,7 +21,7 @@ import { runAction } from '../src/backend/git/actions.ts'
 import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
 import { saveCheckpoint } from '../src/backend/git/checkpoints.ts'
 import { fileIn, makeDiffReader, makeVersionsReader } from '../src/backend/git/diff.ts'
-import { newestAsked } from '../src/backend/git/handlers.ts'
+import { askedIn } from '../src/backend/git/handlers.ts'
 import { slowGitHandlers } from '../src/backend/git/slowHandlers.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
@@ -107,10 +107,10 @@ describe('the last turn', () => {
         { _tag: 'Snapshot' as const, items: [message('1'), message('2'), message('3', 'check')], approvals: [] },
         ...later.map((item) => ({ _tag: 'ItemUpserted' as const, item })),
       )
-      const began = yield* Stream.runCollect(newestAsked({ watch: () => events }, ThreadId.make('t')))
+      const began = yield* Stream.runCollect(askedIn({ watch: () => events }, ThreadId.make('t')))
       assert.deepStrictEqual(
-        began,
-        ['2', '5', '7'].map((id) => ItemId.make(id)),
+        began.map((ids) => ids.join('')),
+        ['21', '521', '7521'],
       )
     }),
   )
@@ -316,7 +316,7 @@ describe('changes', () => {
     Effect.gen(function* () {
       const [thread, message] = [ThreadId.make('t1'), ItemId.make('m1')]
       const since = (message: ItemId | null) =>
-        Effect.map(readChanges(root, null, { thread, message }), (changes) => {
+        Effect.map(readChanges(root, null, { thread, messages: message ? [message] : [] }), (changes) => {
           assert(changes._tag === 'Repository')
           return changes
         })
@@ -364,6 +364,36 @@ describe('changes', () => {
       assert.isFalse((yield* since(null)).turnKept)
     }))
 
+  test('since a message are those since an earlier one when it only asked', ({ root, write }) =>
+    Effect.gen(function* () {
+      const thread = ThreadId.make('t1')
+      const messages: Array<ItemId> = []
+      const send = (id: string) => {
+        messages.unshift(ItemId.make(id))
+        return saveCheckpoint(root, thread, ItemId.make(id))
+      }
+      const turn = Effect.map(readChanges(root, null, { thread, messages }), (changes) => {
+        assert(changes._tag === 'Repository' && changes.turnKept)
+        return changes.groups.flatMap(({ files }) => files.map(short))
+      })
+      yield* send('ask')
+      yield* send('ask again')
+      assert.deepStrictEqual(yield* turn, [])
+      yield* send('write one')
+      write('one.txt', 'one\n')
+      yield* send('why?')
+      assert.deepStrictEqual(yield* turn, ['added one.txt +1 -0'])
+      // Nothing was kept for it, as at a time without git.
+      messages.splice(1, 0, ItemId.make('lost'))
+      yield* send('and why?')
+      assert.deepStrictEqual(yield* turn, ['added one.txt +1 -0'])
+      write('two.txt', 'two\n')
+      assert.deepStrictEqual(yield* turn, ['added two.txt +1 -0'])
+      // Undone, what is left is of the round before.
+      rmSync(join(root, 'two.txt'))
+      assert.deepStrictEqual(yield* turn, ['added one.txt +1 -0'])
+    }))
+
   test('since a message name every conflict, also one that left the file as it was', ({ git, root, write }) =>
     Effect.gen(function* () {
       const [thread, message] = [ThreadId.make('t1'), ItemId.make('m1')]
@@ -378,7 +408,7 @@ describe('changes', () => {
       try {
         git(...as, 'merge', '-q', 'theirs')
       } catch {}
-      const read = Effect.map(readChanges(root, null, { thread, message }), (changes) => {
+      const read = Effect.map(readChanges(root, null, { thread, messages: [message] }), (changes) => {
         assert(changes._tag === 'Repository')
         return changes.groups.flatMap(({ files }) => files.map(({ path, status }) => `${status} ${path}`))
       })

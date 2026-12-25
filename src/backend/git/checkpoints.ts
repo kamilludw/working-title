@@ -106,7 +106,26 @@ export const findCheckpoint = Effect.fnUntraced(function* (cwd: string, thread: 
   const about = yield* Effect.orElseSucceed(readAbout(text), () => ({ root, leftOut: paths(text) }))
   return about.root === root ? { root, commit, leftOut: about.leftOut } : null
 })
-type Checkpoint = NonNullable<Effect.Success<ReturnType<typeof findCheckpoint>>>
+/** What was kept before the newest of the `older` messages at which the files were others than at the first one. */
+export const findEarlier = Effect.fnUntraced(function* (
+  root: string,
+  thread: ThreadId,
+  [newest, ...older]: ReadonlyArray<ItemId>,
+) {
+  const format = '--format=%(refname) %(tree)'
+  const refs = (yield* git(['for-each-ref', format, `${refsOf(thread)}/`], { cwd: root })).split('\n')
+  const trees = new Map(refs.map((line) => [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)]))
+  const treeOf = (message: ItemId | undefined) => message && trees.get(refOf(thread, message))
+  const now = treeOf(newest)
+  for (const message of older) {
+    const tree = treeOf(message)
+    if (tree === undefined || tree === now) continue
+    const found = yield* findCheckpoint(root, thread, message)
+    if (found) return found
+  }
+  return null
+})
+export type Checkpoint = NonNullable<Effect.Success<ReturnType<typeof findCheckpoint>>>
 const find = Effect.fnUntraced(function* (cwd: string, thread: ThreadId, message: ItemId) {
   const found = yield* findCheckpoint(cwd, thread, message)
   if (found) return found
