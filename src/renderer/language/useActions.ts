@@ -203,13 +203,13 @@ export const useActions = (
         if (registry.get(formatOnSaveAtom) && view && known?.state() && registry.get(unsavedAtom(file))) {
           const answer = await Promise.race([
             formatting(view, known, true),
-            new Promise<null>((late) => setTimeout(late, 1_500, null)),
+            new Promise<Answer<never>>((late) => setTimeout(late, 1_500, { _tag: 'Failed', why: 'It took too long.' })),
           ])
-          if (answer?._tag === 'Answer' && answer.value?.length && answer.doc.eq(view.state.doc))
+          if (answer._tag === 'Answer' && answer.value?.length && answer.doc.eq(view.state.doc))
             buffers.edit(path, [...answer.value])
           const isSaved = await buffers.save(path)
           // Once: it often says no more than that the code isn't finished.
-          if (isSaved && answer?._tag === 'Failed' && !hasFailed) {
+          if (isSaved && answer._tag === 'Failed' && !hasFailed) {
             hasFailed = true
             say(`Saved, but not formatted. ${answer.why}`)
           }

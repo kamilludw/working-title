@@ -478,7 +478,7 @@ test('formats with the project’s Prettier, and says once why it couldn’t', a
   expect(onDisk('tidy.css')).toBe('a {}\nb1, b2, b {}\nc {}\n')
 })
 
-test('formats with Prettier when TypeScript ended', async ({ hearthside }) => {
+test('formats with Prettier when TypeScript ended, and says when it takes too long', async ({ hearthside }) => {
   const { bar, editor, onDisk, open, page } = await setUp(hearthside)
   const prettier = join(hearthside.project, 'node_modules/.bin/prettier')
   hearthside.write('package.json', '{ "devDependencies": { "prettier": "3" } }')
@@ -496,6 +496,12 @@ test('formats with Prettier when TypeScript ended', async ({ hearthside }) => {
   await expect(bar).toContainText('TypeScript failed')
   await page.keyboard.press('Meta+s')
   await expect.poll(() => onDisk('tidy.ts')).toBe('CRASH one two\n')
+
+  script('sleep 30')
+  await page.keyboard.type('and  ')
+  await page.keyboard.press('Meta+s')
+  await expect(bar.getByRole('status')).toHaveText('Saved, but not formatted. It took too long.')
+  expect(onDisk('tidy.ts')).toBe('CRASH and  one two\n')
 })
 
 test('leaves a file alone that changed while its fixes were listed', async ({ hearthside }) => {
