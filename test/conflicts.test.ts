@@ -367,6 +367,22 @@ describe('updating a branch', () => {
       assert.strictEqual(text('other.txt'), 'mine\n')
     }))
 
+  test('goes on when a later commit makes a folder of a file that was just staged', (repo) =>
+    Effect.gen(function* () {
+      const { commit, read, root, run, text, theirs, write } = repo
+      commit('File', { 'a.txt': 'one\nmine\nthree\n', util: 'mine\n' })
+      rmSync(join(root, 'util'))
+      mkdirSync(join(root, 'util'))
+      commit('Folder', { 'util/index': 'mine\n' })
+      theirs({ 'a.txt': 'one\ntheirs\nthree\n' })
+      yield* run({ _tag: 'Update', base: 'origin/main', how: 'rebase' })
+      write('a.txt', 'solved\n')
+      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+      yield* run({ _tag: 'Continue' })
+      assert.isNull((yield* read).stopped)
+      assert.deepStrictEqual([text('a.txt'), text('util/index')], ['solved\n', 'mine\n'])
+    }))
+
   test('offers no way back to a loose commit that it is still at', ({ commit, git, moved, tryTo }) =>
     Effect.gen(function* () {
       const theirs = commit('Theirs', { 'a.txt': 'theirs\n' })

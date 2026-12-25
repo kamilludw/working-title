@@ -10,6 +10,11 @@ export const emptyTree = (root: string) =>
 const treeHere = Effect.fnUntraced(function* (root: string) {
   return (yield* commitAt(root, 'HEAD')) ?? (yield* emptyTree(root))
 })
+/** The names of all files in the last commit, and of all that are staged. */
+const listCommitted = Effect.fnUntraced(function* (root: string) {
+  return yield* git(['ls-tree', '-rz', '--name-only', '--full-tree', yield* treeHere(root)], { cwd: root })
+})
+const listStaged = (root: string) => git(['ls-files', '-z'], { cwd: root })
 
 /** What git is going to write. Without an `id` it doesn't stay. */
 interface Written {
@@ -53,16 +58,18 @@ export const NOTHING: Lost = { paths: [], ignored: [], all: [] }
  * Which of the user's own files git would replace with `written`, without a word: those that it ignores, and staged ones
  * whose name is a folder there, or the other way round. Any others it refuses by itself, and names them all.
  */
-const findLost = Effect.fnUntraced(function* (root: string, written: ReadonlyArray<Written>) {
+const findLost = Effect.fnUntraced(function* (
+  root: string,
+  written: ReadonlyArray<Written>,
+  listKnown: typeof listStaged = listCommitted,
+) {
   if (written.length === 0) return NOTHING
   const isThere = yield* Effect.promise(() =>
     Promise.all(written.map(async ({ path }) => !(await standingAt(root, path).next()).done)),
   )
   const taken = written.filter((_, index) => isThere[index])
   if (taken.length === 0) return NOTHING
-  const listing = ['ls-tree', '-rz', '--name-only', '--full-tree', yield* treeHere(root)]
-  const tracked = yield* git(listing, { cwd: root })
-  const known = new Set(tracked.split('\0').map(fold))
+  const known = new Set((yield* listKnown(root)).split('\0').map(fold))
   const own = yield* Effect.promise(() =>
     Promise.all(
       taken.map(async ({ id, path }) => {
@@ -145,7 +152,7 @@ export const refuseLossOfAbort = Effect.fnUntraced(function* (root: string, to: 
   if (isRebase) yield* refuse(yield* changedUnseen(root, ASSUMED))
   const { all } = yield* lostToReset(root, to)
   if (all.length === 0) return
-  const staged = new Set((yield* git(['ls-files', '-z'], { cwd: root })).split('\0'))
+  const staged = new Set((yield* listStaged(root)).split('\0'))
   yield* refuse(all.filter((path) => !staged.has(path)))
 })
 
@@ -153,5 +160,6 @@ export const refuseLossOfAbort = Effect.fnUntraced(function* (root: string, to: 
 export const refuseLossOfRepeat = Effect.fnUntraced(function* (root: string, commits: string) {
   const args = ['log', '--no-merges', '--format=', '--diff-filter=d', ...RAW, commits, '--']
   const passing = readRaw(yield* git(args, { cwd: root })).map(({ path }) => ({ path, id: null }))
-  yield* refuse((yield* findLost(root, passing)).paths)
+  // Nothing else is staged before an update, and Continue commits what is.
+  yield* refuse((yield* findLost(root, passing, listStaged)).paths)
 })
