@@ -177,6 +177,8 @@ export const openSession = Effect.fnUntraced(function* (
   let mayPlan = resume !== null
   /** From sending a message, or from a turn that Codex begins by itself, until that ends. */
   let open = false
+  /** The end of a turn that Codex's goal is about to follow with the next. */
+  let held: ProviderEvent | null = null
 
   const stop = (id: string) =>
     server.request('turn/interrupt', { threadId: thread.id, turnId: id }, Schema.Unknown).pipe(
@@ -227,6 +229,22 @@ export const openSession = Effect.fnUntraced(function* (
   const own = yield* Queue.make<ProviderEvent>()
   const tell = (text: string) => Queue.offer(own, { _tag: 'Notice', text })
 
+  const stopGoal = Effect.suspend(() => {
+    if (!hasGoal) return Effect.void
+    hasGoal = false
+    return endGoal(thread.id).pipe(
+      Effect.flatMap(tell),
+      Effect.catch(({ message }) => Effect.logWarning(`Codex did not end its goal: ${message}`)),
+    )
+  })
+  const release = Effect.suspend(() => {
+    const end = held
+    if (end === null) return Effect.void
+    held = null
+    open = false
+    return Queue.offer(own, end)
+  })
+
   const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {
     if (message._tag === 'Request') return yield* onRequest(message)
     running.hear(message)
@@ -239,8 +257,10 @@ export const openSession = Effect.fnUntraced(function* (
     else if (message.subagent) return open ? subagents.did(message.params, event) : null
     if (message.method === 'item/completed' && isSteered(message.params))
       return { _tag: 'Steered', id: message.params.item.clientId as QueuedId } satisfies ProviderEvent
-    if (message.method === GOAL_CHANGED) hasGoal = isActiveGoal(message.params)
-    if (message.method === 'thread/goal/cleared') hasGoal = false
+    if (message.method === GOAL_CHANGED || message.method === 'thread/goal/cleared') {
+      hasGoal = isActiveGoal(message.params)
+      if (!hasGoal) yield* release
+    }
     const named = subagents.named(message.params)
     if (named) return named
 
@@ -257,30 +277,42 @@ export const openSession = Effect.fnUntraced(function* (
       turnId = message.params.turn.id
       open = true
       if (stopWanted) yield* Effect.forkIn(Effect.ignore(stop(turnId)), scope)
+      if (held !== null) {
+        held = null
+        return null
+      }
     }
     if (event?._tag === 'TurnEnded') {
       // Before anything says that the turn is over. It may have ended by itself just as the user stopped it.
       const isStopped = stopWanted || isInterrupted(message.params)
       const goesOn = yield* running.endTurn(isStopped)
-      if (isStopped && hasGoal)
-        yield* endGoal(thread.id).pipe(
-          Effect.flatMap(tell),
-          Effect.catch(({ message }) => Effect.logWarning(`Codex did not end its goal: ${message}`)),
-        )
+      const end = { ...event, ...(goesOn.length > 0 && { goesOn }) }
+      if (isStopped) yield* stopGoal
       turnId = null
-      open = false
       changes.clear()
       // Only subagents can still be waiting here.
       for (const { ask, requestId } of asks.values()) yield* server.reply(requestId, ask.answer('decline'))
       asks.clear()
       const { failure } = event
+      if (hasGoal && failure === null && !isStopped) {
+        held = end
+        yield* Effect.forkIn(
+          Effect.delay(
+            Effect.suspend(() => (held === end ? release : Effect.void)),
+            '3 seconds',
+          ),
+          scope,
+        )
+        return null
+      }
+      open = false
       if (failure?.obstacle?._tag === 'SignedOut') {
         // The app has no sign-in for these.
         if ('model_provider' in params.config) return { ...event, failure: { reason: failure.reason } }
         // This process would keep the login that it started with.
         return yield* new ProviderError({ message: failure.reason, isSignedOut: true })
       }
-      return { ...event, ...(goesOn.length > 0 && { goesOn }) }
+      return end
     }
     if (event?._tag === 'ItemUpdated' && event.item.status === 'failed' && running.wasEnded(event.item.id))
       return { ...event, item: { ...event.item, status: 'interrupted' as const } }
@@ -292,7 +324,7 @@ export const openSession = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       for (const { ask, requestId } of asks.values()) yield* server.reply(requestId, ask.answer('decline'))
       asks.clear()
-      if (open && turnId === null)
+      if (open && turnId === null && held === null)
         yield* incoming.pipe(
           Stream.mapEffect(translate),
           Stream.takeUntil(() => turnId !== null || !open),
@@ -433,7 +465,7 @@ export const openSession = Effect.fnUntraced(function* (
       if (turnId !== null) return stop(turnId)
       // One that doesn't even begin is stuck too.
       const giveUp = Effect.suspend(() => (stopWanted && open && turnId === null ? server.kill : Effect.void))
-      return Effect.asVoid(Effect.forkIn(Effect.delay(giveUp, '5 seconds'), scope))
+      return Effect.andThen(Effect.forkIn(Effect.delay(giveUp, '5 seconds'), scope), stopGoal)
     }),
     respond: (id, answer) =>
       Effect.suspend(() => {

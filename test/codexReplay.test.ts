@@ -669,7 +669,7 @@ describe('Codex edge cases', () => {
       )
       // Not the server of an earlier turn.
       assert.sameMembers(ended(requests), ['p-slow', 'p-deep'])
-      assert.deepStrictEqual(events.at(-1), { _tag: 'TurnEnded', failure: null })
+      assert.deepStrictEqual(events.at(-1), { _tag: 'TurnEnded', failure: null, goesOn: [itemId('1', 'server')] })
       yield* push(item('t', 'slow', 'failed'))
       yield* settle
       assert.deepStrictEqual(summary(events.slice(-1)), ['Command interrupted'])
@@ -1526,6 +1526,61 @@ describe('Codex edge cases', () => {
         )
         assert.deepStrictEqual(summary(events), [...notices])
       }
+    }),
+  )
+
+  it.effect('works until its goal is reached, not until the next of its turns ends', () =>
+    Effect.gen(function* () {
+      const goal = (status: string) => ({
+        method: 'thread/goal/updated',
+        params: { threadId: 't', turnId: '1', goal: { objective: 'Tidy up', status } },
+      })
+      const turn = (method: string, id: string, status: string) => ({
+        method,
+        params: { threadId: 't', turn: { id, status } },
+      })
+      const { push, requests, server } = yield* scripted(signedIn)
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      const say = (...messages: ReadonlyArray<object>) => Effect.andThen(Effect.forEach(messages, push), settle)
+      const begin = Effect.andThen(session.sendTurn('hi', UNSET, []), say(started, goal('active')))
+      const told = () => summary(events.splice(0))
+
+      yield* begin
+      yield* say(completed)
+      yield* TestClock.adjust('1 second')
+      yield* say(turn('turn/started', '2', 'inProgress'))
+      yield* TestClock.adjust('9 seconds')
+      assert.deepStrictEqual(told(), ['TurnStarted'])
+      yield* say(goal('complete'), turn('turn/completed', '2', 'completed'))
+      assert.deepStrictEqual(told(), ['TurnEnded ok'])
+
+      yield* begin
+      yield* say(completed)
+      assert.deepStrictEqual(told(), ['TurnStarted'])
+      yield* TestClock.adjust('3 seconds')
+      yield* settle
+      assert.deepStrictEqual(told(), ['TurnEnded ok'])
+
+      yield* begin
+      yield* say(completed, goal('blocked'))
+      assert.deepStrictEqual(told(), ['TurnStarted', 'TurnEnded ok'])
+
+      // Stopped between two turns.
+      yield* begin
+      yield* say(completed)
+      yield* session.interrupt
+      yield* say(turn('turn/started', '2', 'inProgress'))
+      assert.deepStrictEqual(requests('turn/interrupt').at(-1)?.params, { threadId: 't', turnId: '2' })
+      yield* say(turn('turn/completed', '2', 'interrupted'))
+      assert.lengthOf(requests('thread/goal/clear'), 1)
+      assert.sameMembers(told(), ['TurnStarted', 'TurnEnded ok', 'Notice'])
+
+      yield* begin
+      yield* say(completed)
+      yield* session.interrupt
+      yield* say({ method: 'thread/goal/cleared', params: { threadId: 't' } })
+      assert.sameMembers(told(), ['TurnStarted', 'TurnEnded ok', 'Notice'])
     }),
   )
 

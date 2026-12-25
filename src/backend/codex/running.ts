@@ -74,7 +74,7 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
       Effect.catch((error) => Effect.as(Effect.logWarning(`Codex did not end what it runs: ${error.message}`), null)),
     )
 
-  /** Gives the commands of this turn that go on after it. */
+  /** Gives the commands that go on after it. */
   const endTurn = Effect.fnUntraced(function* (isStopped: boolean) {
     const now = [...commands].filter(([, { isOld }]) => !isOld)
     const threads = new Set([...subagents.keys(), ...now.map(([, { threadId }]) => threadId)])
@@ -85,12 +85,12 @@ export const makeRunning = (server: Pick<AppServer, 'request'>, conversation: st
           })
         : [],
     ).get(conversation)
-    for (const [id, command] of now) commands.set(id, { ...command, isOld: true })
-    return now.flatMap(([id, { step, threadId }]) =>
-      threadId === conversation && (!left || left.some((it) => it.itemId === undefined || it.itemId === id))
-        ? [step]
-        : [],
+    const isLeft = (id: string) => !left || left.some((it) => it.itemId === undefined || it.itemId === id)
+    const goesOn = [...commands].flatMap(([id, { isOld, step, threadId }]) =>
+      threadId === conversation && (isOld || isLeft(id)) ? [step] : [],
     )
+    for (const [id, command] of now) commands.set(id, { ...command, isOld: true })
+    return goesOn
   })
 
   return {
