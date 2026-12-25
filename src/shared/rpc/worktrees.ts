@@ -64,7 +64,7 @@ export const WorktreeState = Schema.Struct({
   /** Against the default branch, null without one. */
   ahead: Schema.NullOr(Schema.Number),
   behind: Schema.NullOr(Schema.Number),
-  /** Whether the default branch has the work of its branch, also when that was squashed. */
+  /** Whether the default branch, or the one it started from, has the work of its branch, also when that was squashed. */
   merged: Schema.Boolean,
   /** Commits that no server is known to have, 0 once merged. Null without a server. */
   unpushed: Schema.NullOr(Schema.Number),

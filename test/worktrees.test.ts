@@ -313,6 +313,48 @@ describe('worktrees', () => {
     }),
   )
 
+  it.live('tells work that was merged into the branch it started from, or into main', () =>
+    Effect.gen(function* () {
+      const { commit, dir, fakeGh, git, shop, stateOf, tools } = yield* setup
+      const colleague = join(dir, 'colleague')
+      git(dir, 'clone', '-q', 'remote.git', 'colleague')
+      git(colleague, 'switch', '-qc', 'release/2.4')
+      commit(colleague, { 'release.txt': '' })
+      git(colleague, 'push', '-q', 'origin', 'release/2.4')
+      yield* Effect.gen(function* () {
+        git(shop, 'fetch', '-q')
+        const [fresh, open, squashed, main, github] = yield* Effect.forEach(
+          ['fresh', 'open', 'squashed', 'to-main', 'github'],
+          (branch) =>
+            Repo.addWorktree(shop, branch, Effect.void, { _tag: 'Branch', name: 'origin/release/2.4' }).pipe(
+              Effect.map(({ worktree }) => worktree.path),
+            ),
+        )
+        if (!fresh || !open || !squashed || !main || !github) return
+        for (const folder of [open, squashed, main, github]) commit(folder, { [`${folder.at(-1)}.txt`]: '1' })
+        git(squashed, 'push', '-q', 'origin', 'squashed')
+        git(colleague, 'fetch', '-q')
+        git(colleague, 'merge', '-q', '--squash', 'origin/squashed')
+        git(colleague, 'commit', '-qm', 'Squashed')
+        git(colleague, 'push', '-q', 'origin', 'release/2.4')
+        const merged = (path: string) => Effect.map(stateOf(path), (state) => state.merged)
+        assert.isFalse(yield* merged(squashed))
+        git(shop, 'fetch', '-q')
+        assert.isTrue(yield* merged(squashed))
+        // Its commits that main lacks are those of the release.
+        for (const path of [fresh, open, main, github]) assert.isFalse(yield* merged(path), path)
+        assert.strictEqual((yield* stateOf(fresh)).ahead, 1)
+        const commitOf = git(github, 'rev-parse', 'HEAD')
+        fakeGh(`echo "$*" | grep -q -- '--head=github --base=release/2.4' && echo ${commitOf}; exit 0`)
+        assert.isTrue(yield* merged(github))
+        assert.isFalse(yield* merged(open))
+        git(shop, 'merge', '-q', '--no-ff', 'to-main')
+        git(shop, 'push', '-q', 'origin', 'main')
+        assert.isTrue(yield* merged(main))
+      }).pipe(Effect.provide(tools))
+    }),
+  )
+
   it.live('counts the commits that no server has, unless they are merged or there is no server', () =>
     Effect.gen(function* () {
       const { add, commit, git, shop, stateOf, tools } = yield* setup

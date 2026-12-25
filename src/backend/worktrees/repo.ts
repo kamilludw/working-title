@@ -134,12 +134,12 @@ export const addsNothing = Effect.fnUntraced(function* (cwd: string, commit: str
 export interface PushedBranch {
   readonly branch: string
   readonly commit: string
-  /** The default branch, by its name on the remote. */
+  /** The branch it is meant for, by its name on the remote. */
   readonly base: string
 }
 type OnGitHub = (branch: PushedBranch) => Effect.Effect<boolean>
 
-/** Whether GitHub merged a pull request with this commit into the default branch. */
+/** Whether GitHub merged a pull request with this commit into `base`. */
 export const mergedOnGitHub = Effect.fnUntraced(
   function* (cwd: string, { base, branch, commit }: PushedBranch) {
     const exec = yield* Exec
@@ -208,7 +208,13 @@ export const countUnpushed = Effect.fnUntraced(function* (cwd: string, commit: s
   return count === 0 || (yield* git(['remote'], { cwd })) !== '' ? count : null
 })
 
-/** `cwd` is another folder of the repo, as this one may be gone. */
+const distance = Effect.fnUntraced(function* (cwd: string, base: string, commit: string) {
+  const counts = yield* git(['rev-list', '--left-right', '--count', `${base}...${commit}`, '--'], { cwd })
+  const [behind = 0, ahead = 0] = counts.trim().split('\t').map(Number)
+  return { ahead, behind }
+})
+
+/** `cwd` is another folder of the repo, as this one may be gone. `base` is the default branch. */
 export const inspect = Effect.fnUntraced(function* (
   cwd: string,
   worktree: ListedWorktree,
@@ -239,9 +245,13 @@ export const inspect = Effect.fnUntraced(function* (
   const committedAt = Number(yield* git(['log', '-1', '--format=%ct', commit, '--'], { cwd })) * 1000
   if (base === null)
     return { ...none, unpushed: yield* countUnpushed(cwd, commit), committedAt } satisfies WorktreeState
-  const counts = yield* git(['rev-list', '--left-right', '--count', `${base}...${commit}`, '--'], { cwd })
-  const [behind = 0, ahead = 0] = counts.trim().split('\t').map(Number)
-  const merged = yield* isMerged(cwd, worktree, base, ahead, onGitHub)
+  const { ahead, behind } = yield* distance(cwd, base, commit)
+  const noted = yield* notedBase(cwd, branch)
+  const merged =
+    (yield* isMerged(cwd, worktree, base, ahead, onGitHub)) ||
+    (noted !== null &&
+      noted !== base &&
+      (yield* isMerged(cwd, worktree, noted, (yield* distance(cwd, noted, commit)).ahead, onGitHub)))
   const unpushed = merged ? 0 : yield* countUnpushed(cwd, commit)
   return { loss, ahead, behind, merged, unpushed, committedAt } satisfies WorktreeState
 })
@@ -380,17 +390,17 @@ export const PARENT = 'hearthside-parent'
 
 const onServer = (name: string) => name.replace(/^origin\//, '')
 
-/**
- * What a branch is meant for: the one it started from, as `addWorktree` or gh notes it, or else the default one. Nobody
- * notes a start that only exists here.
- */
+/** Null when nobody noted it, as for a start that only exists here, or when it is gone. */
+const notedBase = Effect.fnUntraced(function* (cwd: string, branch: string | null) {
+  if (branch === null) return null
+  const { code, stdout } = yield* tryGit(['config', '--get', `branch.${branch}.gh-merge-base`], { cwd })
+  const base = `origin/${stdout.trim()}`
+  return code === 0 && (yield* exists(cwd, `${REMOTE}${base}`)) ? base : null
+})
+
+/** What a branch is meant for: the one it started from, as `addWorktree` or gh notes it, or else the default one. */
 export const baseOf = Effect.fnUntraced(function* (cwd: string, branch: string | null) {
-  if (branch !== null) {
-    const noted = yield* tryGit(['config', '--get', `branch.${branch}.gh-merge-base`], { cwd })
-    const base = `origin/${noted.stdout.trim()}`
-    if (noted.code === 0 && (yield* exists(cwd, `${REMOTE}${base}`))) return base
-  }
-  return yield* defaultBranch(cwd)
+  return (yield* notedBase(cwd, branch)) ?? (yield* defaultBranch(cwd))
 })
 
 /** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */
