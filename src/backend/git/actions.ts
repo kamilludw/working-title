@@ -181,7 +181,7 @@ const run = (root: string, action: Exclude<GitAction, { _tag: 'Update' }>): Emit
     case 'Unstash':
       return Stream.unwrap(
         Effect.as(
-          findStash(root, action.commit),
+          Effect.andThen(findStash(root, action.commit), refuseLossOfMerge(root, action.commit, `${action.commit}^1`)),
           Stream.concat(
             // By its hash, which stays the same whatever other worktrees do meanwhile.
             loudGit(['stash', 'apply', '--index', action.commit], { cwd: root }),

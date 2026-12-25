@@ -271,6 +271,20 @@ describe('stashes', () => {
       assert.strictEqual((yield* listStashes(root)).length, 1)
     }))
 
+  test('stay when they would replace a file that git ignores', ({ commit, git, refusal, root, write }) =>
+    Effect.gen(function* () {
+      commit('First', { 'a.ts': 'one\n', '.gitignore': '.env\n' })
+      write('.env', 'old\n')
+      git('add', '-f', '.env')
+      git('stash', 'push', '-q')
+      write('.env', 'mine\n')
+      const [stash] = yield* listStashes(root)
+      assert(stash)
+      assert.include(yield* refusal({ _tag: 'Unstash', commit: stash.commit, drop: true }), 'overwrite .env')
+      assert.strictEqual(readFileSync(join(root, '.env'), 'utf8'), 'mine\n')
+      assert.strictEqual((yield* listStashes(root)).length, 1)
+    }))
+
   test('are only dropped if they are the one', ({ commit, git, root, write }) =>
     Effect.gen(function* () {
       commit('First', { 'a.ts': 'one\n' })
