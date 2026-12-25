@@ -138,7 +138,8 @@ export const RESOLVE = `mutation($thread: ID!) {
 }`
 export const NEWEST = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    id baseRefName headRefOid viewerLatestReview { id body }
+    id baseRefName headRefOid
+    reviews(last: 30) { nodes { id body state viewerDidAuthor comments(first: 1) { nodes { replyTo { id } } } } }
   } }
 }`
 export const REVIEW_COMMIT = `mutation($id: ID!, $commit: GitObjectID!, $event: PullRequestReviewEvent!, $body: String!, $threads: [DraftPullRequestReviewThread]) {
@@ -147,6 +148,7 @@ export const REVIEW_COMMIT = `mutation($id: ID!, $commit: GitObjectID!, $event: 
   }
 }`
 export const EVENT = { approve: 'APPROVE', requestChanges: 'REQUEST_CHANGES', comment: 'COMMENT' } as const
+const STATE = { approve: 'APPROVED', requestChanges: 'CHANGES_REQUESTED', comment: 'COMMENTED' } as const
 export const Replied = Schema.Struct({ addPullRequestReviewThreadReply: Schema.Struct({}) })
 export const Resolved = Schema.Struct({ resolveReviewThread: Schema.Struct({}) })
 export const Reviewed = Schema.Struct({ addPullRequestReview: Schema.Struct({}) })
@@ -297,13 +299,24 @@ export const ByBranch = Struct({
     pullRequests: nodes(RawPullRequest),
   }),
 })
+const NewestReviews = NullOr(
+  nodes(
+    Struct({
+      id: Text,
+      body: Text,
+      state: Text,
+      viewerDidAuthor: Flag,
+      comments: nodes(Struct({ replyTo: NullOr(Struct({ id: Text })) })),
+    }),
+  ),
+)
 export const Newest = Struct({
   repository: Struct({
     pullRequest: Struct({
       id: Text,
       baseRefName: Text,
       headRefOid: Text,
-      viewerLatestReview: NullOr(Struct({ id: Text, body: Text })),
+      reviews: NewestReviews,
     }),
   }),
 })
@@ -368,6 +381,22 @@ export const hasCommit = ({ repository }: typeof CommitsOf.Type, tip: Tip) =>
 export const commentsAfter = (lastComment: string | null, { node }: typeof NewestComments.Type) => {
   const comments = present(node.comments)
   return comments.slice(comments.findIndex(({ id }) => id === lastComment) + 1)
+}
+/** Whether the user's review came between two answers. GitHub also makes one, without words, of every reply. */
+export const hasNewReview = (
+  before: typeof NewestReviews.Type,
+  now: typeof NewestReviews.Type,
+  sent: { readonly verdict: keyof typeof STATE; readonly body: string },
+) => {
+  const known = new Set(present(before).map(({ id }) => id))
+  return present(now).some(
+    ({ body, comments, id, state, viewerDidAuthor }) =>
+      viewerDidAuthor &&
+      !known.has(id) &&
+      state === STATE[sent.verdict] &&
+      isSame(body, sent.body) &&
+      present(comments).every(({ replyTo }) => replyTo === null),
+  )
 }
 const nameOf = (author: typeof Author.Type) => author?.login ?? 'ghost'
 const TEAM = ['OWNER', 'MEMBER', 'COLLABORATOR']

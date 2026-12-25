@@ -109,7 +109,11 @@ export const pageOf = (pullRequest: { readonly reviews: Nodes; readonly reviewTh
         comments: last(30, thread.comments),
       },
   )
-  return { ...pullRequest, reviews: last(100, pullRequest.reviews, end), reviewThreads: { ...threads, nodes } }
+  const reviews = last(100, pullRequest.reviews, end)
+  const withComments = (reviews.nodes as ReadonlyArray<object | null>).map(
+    (review) => review && { viewerDidAuthor: false, comments: { nodes: [] }, ...review },
+  )
+  return { ...pullRequest, reviews: { ...reviews, nodes: withComments }, reviewThreads: { ...threads, nodes } }
 }
 
 export interface GitHubState {
@@ -225,6 +229,18 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
         createdAt: '2026-12-23T16:00:00Z',
         diffHunk: '',
       })
+      const { nodes } = state.pullRequests.find((one: { reviewThreads: { nodes: ReadonlyArray<unknown> } }) =>
+        one.reviewThreads.nodes.includes(thread),
+      ).reviews
+      nodes.push({
+        id: `answer-${nodes.length}`,
+        author: { __typename: 'User', login: 'ana' },
+        viewerDidAuthor: true,
+        body: '',
+        state: 'COMMENTED',
+        submittedAt: '2026-12-23T16:00:00Z',
+        comments: { nodes: [{ replyTo: { id: 'x' } }] },
+      })
       save()
       return say({ data: { addPullRequestReviewThreadReply: { comment: { id: 'x' } } } })
     }
@@ -250,6 +266,7 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
         viewerDidAuthor: true,
         body: variables.body,
         state: now,
+        comments: { nodes: variables.threads.slice(0, 1).map(() => ({ replyTo: null })) },
       }
       one.reviews.nodes.push({ ...review, submittedAt: '2026-12-23T16:00:00Z' })
       if (now !== 'COMMENTED') {
@@ -308,13 +325,11 @@ const main = (dir: string, fs: typeof import('node:fs'), page: typeof pageOf) =>
     if (query.includes('node(id:')) return say({ data: { node: { commits: state.moreChecks } } })
     const found = state.pullRequests.filter((one: { headRefName: string }) => one.headRefName === variables.branch)
     const asked = state.pullRequests.find((one: { number: number }) => one.number === variables.number)
-    const viewerLatestReview =
-      asked?.reviews.nodes.findLast((one: { viewerDidAuthor?: true }) => one.viewerDidAuthor) ?? null
     const branch = variables.base?.replace('refs/heads/', '')
     const base = state.branches?.includes(branch) ? { name: branch } : null
     const answer = query.includes('pullRequests(')
       ? { base, pullRequests: { nodes: found.map((one: Parameters<typeof page>[0]) => page(one)) } }
-      : { pullRequest: asked ? { ...page(asked), viewerLatestReview } : null }
+      : { pullRequest: asked ? page(asked) : null }
     return say({ data: { repository: { ...repository, ...answer } } })
   }
   save()

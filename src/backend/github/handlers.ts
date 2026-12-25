@@ -309,7 +309,7 @@ export const makeGitHub = () => {
           return yield* new Rejected({ message: 'Say what you think first.' })
         // Before the question for the newest commit, or it could be the diff of a newer one than that.
         const diff = comments.length === 0 ? '' : yield* pr('diff', '--color=never')
-        const { headRefOid, id, viewerLatestReview: before } = yield* newest
+        const { headRefOid, id, reviews: before } = yield* newest
         // GitHub takes a review of an older commit too.
         if (headRefOid !== commit)
           return yield* new Rejected({ message: 'There are newer commits than you saw. Nothing was sent.' })
@@ -324,10 +324,7 @@ export const makeGitHub = () => {
         const review = { id, commit, event: Q.EVENT[verdict], body, threads }
         return yield* sendOnce(
           graphql(Q.Reviewed)(repo, Q.REVIEW_COMMIT, review, { cwd }),
-          Effect.map(
-            newest,
-            ({ viewerLatestReview: now }) => now !== null && now.id !== before?.id && Q.isSame(now.body, body),
-          ),
+          Effect.map(newest, ({ reviews }) => Q.hasNewReview(before, reviews, action)),
         )
       }
       case 'AskAgain': {

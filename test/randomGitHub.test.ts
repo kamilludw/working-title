@@ -43,7 +43,12 @@ const play = Effect.fnUntraced(function* (seed: number) {
     ...{ id: `T${++count}`, isResolved, comments: { nodes: [said('ben', 'Why?')] } },
   })
   const threads = [threadOf(false)]
-  const reviews: Array<ReturnType<typeof said>> = []
+  const reviews: Array<unknown> = []
+  /** GitHub makes a review of a reply too. */
+  const replyTo = (nodes: Array<unknown>, body: string) => {
+    nodes.push(said('me', body))
+    reviews.push({ ...said('me', ''), comments: { nodes: [{ replyTo: { id: 'C1' } }] } })
+  }
   /** The runs of workflows, and whether each is over. */
   const runs = new Map([1, 2, 3].map((run) => [run, true]))
   let [base, sha] = ['main', '0'.repeat(40)]
@@ -56,7 +61,7 @@ const play = Effect.fnUntraced(function* (seed: number) {
     const thread = threads.find(({ id }) => id === asked.thread)
     const nodes = thread?.comments.nodes ?? []
     if (query.includes('ThreadReply(')) {
-      nodes.push(said('me', asked.body ?? ''))
+      replyTo(nodes, asked.body ?? '')
       done.push('reply')
       return { addPullRequestReviewThreadReply: {} }
     }
@@ -66,7 +71,7 @@ const play = Effect.fnUntraced(function* (seed: number) {
       return { resolveReviewThread: {} }
     }
     if (query.includes('addPullRequestReview(')) {
-      reviews.push(said('me', asked.body ?? ''))
+      reviews.push({ ...said('me', asked.body ?? ''), state: asked.event === 'APPROVE' ? 'APPROVED' : 'COMMENTED' })
       done.push('review')
       return { addPullRequestReview: {} }
     }
@@ -74,7 +79,7 @@ const play = Effect.fnUntraced(function* (seed: number) {
     const now = { baseRefName: base, headRefOid: sha, reviewThreads: { nodes: threads }, reviews: { nodes: reviews } }
     const page = pageOf(rawPullRequest(now), asked.before)
     if (asked.before !== undefined) return { node: page }
-    return { repository: { ...REPO, pullRequest: { ...page, viewerLatestReview: reviews.at(-1) ?? null } } }
+    return { repository: { ...REPO, pullRequest: page } }
   }
   const says = (stdout: string): Output => ({ code: 0, stdout, stderr: '' })
   const fails = (stderr: string): Output => ({ code: 1, stdout: '', stderr })
@@ -93,8 +98,11 @@ const play = Effect.fnUntraced(function* (seed: number) {
     const { query, variables } = JSON.parse(input)
     const how = query.includes('mutation') ? trouble : null
     if (how) trouble = null
+    const data = how === 'before' ? null : answer(query, variables)
+    // The user's agent, before the app can look.
+    if (how && query.includes('addPullRequestReview(') && roll(2) === 0)
+      replyTo(threads[0]?.comments.nodes ?? [], 'Ok.')
     if (how === 'before') return fails('gh: HTTP 502')
-    const data = answer(query, variables)
     return how === 'after' ? fails('gh: HTTP 502') : says(JSON.stringify({ data }))
   }
   const exec: typeof Exec.Service = {
@@ -158,7 +166,11 @@ const play = Effect.fnUntraced(function* (seed: number) {
       case 7:
         return thread && (yield* send((body) => ({ _tag: 'Reply', ...seen, body })))
       case 8:
-        return yield* send((body) => ({ _tag: 'Review', verdict: 'comment', body, headSha, comments: [] }))
+        return yield* send((body) =>
+          roll(2) === 0
+            ? { _tag: 'Review', verdict: 'approve', body: '', headSha, comments: [] }
+            : { _tag: 'Review', verdict: 'comment', body, headSha, comments: [] },
+        )
       case 9: {
         const [, [did]] = yield* press({ _tag: 'Resolve', ...seen })
         const newest = thread?.comments.findLast(({ from }) => from !== 'user')?.id

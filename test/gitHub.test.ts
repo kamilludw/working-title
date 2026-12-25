@@ -814,7 +814,8 @@ describe('the pull request of a branch', () => {
       const removed = { path: 'né w.ts', line: 20, quote: 'line 20', removed: true, file: before, text: 'Keep it.' }
       return { added, removed }
     }
-    type Comments = Extract<PullRequestAction, { _tag: 'Review' }>['comments']
+    type Review = Extract<PullRequestAction, { _tag: 'Review' }>
+    type Comments = Review['comments']
     const review = (comments: Comments, changes: { readonly headSha?: string } = {}) =>
       makeGitHub().change(folder, 12, { _tag: 'Review', verdict: 'comment', body: '', headSha, comments, ...changes })
 
@@ -837,6 +838,39 @@ describe('the pull request of a branch', () => {
               },
             ],
           )
+        }),
+      ),
+    )
+
+    it.live('are not mistaken for a reply that came while GitHub’s answer was lost', () =>
+      run(
+        Effect.gen(function* () {
+          const { added } = setUp()
+          gh.set({ pullRequests: [rawPullRequest({ reviewThreads: { nodes: [reviewThread()] } })] })
+          const exec = yield* Exec
+          const reply = { _tag: 'Reply', reviewThread: 'PRRT_1', lastComment: null, body: 'Done.' } as const
+          const arrives = (isThere: boolean, wanted: Pick<Review, 'verdict' | 'body' | 'comments'>) =>
+            makeGitHub()
+              .change(folder, 12, { _tag: 'Review', headSha, ...wanted })
+              .pipe(
+                Effect.provideService(Exec, {
+                  run: (command, args, options) => {
+                    const all = exec.run(command, args, options)
+                    if (!options.input?.includes('addPullRequestReview(')) return all
+                    return (isThere ? Effect.asVoid(all) : Effect.void).pipe(
+                      Effect.andThen(makeGitHub().change(folder, 12, reply).pipe(Effect.orDie)),
+                      Effect.provideService(Exec, exec),
+                      Effect.andThen(Effect.fail(new Rejected({ message: 'gh took too long, and was stopped.' }))),
+                    )
+                  },
+                }),
+                Effect.match({ onSuccess: () => true, onFailure: () => false }),
+              )
+          for (const isThere of [false, true]) {
+            assert.strictEqual(yield* arrives(isThere, { verdict: 'approve', body: '', comments: [] }), isThere)
+            assert.strictEqual(yield* arrives(isThere, { verdict: 'comment', body: 'Nice.', comments: [] }), isThere)
+            assert.strictEqual(yield* arrives(isThere, { verdict: 'comment', body: '', comments: [added] }), isThere)
+          }
         }),
       ),
     )
