@@ -1,6 +1,6 @@
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Context, Effect, RcMap, Schedule, Schema, Stream } from 'effect'
+import { Context, Effect, Queue, RcMap, Schedule, Schema, Stream } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import type { ApprovalId, ItemId } from '../../shared/domain.ts'
 import { AgentProcesses } from '../AgentProcesses.ts'
@@ -158,6 +158,10 @@ export const openSession = Effect.fnUntraced(function* (
     return { _tag: 'Notice', text: missingFrom(CODEX.name) } satisfies ProviderEvent
   })
 
+  /** What the app itself has to say. */
+  const own = yield* Queue.make<ProviderEvent>()
+  const tell = (text: string) => Queue.offer(own, { _tag: 'Notice', text })
+
   const translate = Effect.fnUntraced(function* (message: AppServer.Incoming) {
     if (message._tag === 'Request') return yield* onRequest(message)
     const isSignedOut = message.method === MCP_STATUS && JSON.stringify(message.params).includes(SIGNED_OUT)
@@ -229,6 +233,7 @@ export const openSession = Effect.fnUntraced(function* (
           Stream.flattenIterable,
           Stream.filter((event) => event !== null),
           Stream.merge(backgroundChanges, { haltStrategy: 'left' }),
+          Stream.merge(Stream.fromQueue(own), { haltStrategy: 'left' }),
         ),
       ),
     ),
@@ -239,7 +244,7 @@ export const openSession = Effect.fnUntraced(function* (
           ...[...(introduced ? [] : intro), ...before].map((text) => ({ type: 'text', text, text_elements: [] })),
           ...images.map((path) => ({ type: 'localImage', path })),
           // A blank text says nothing, and Codex refuses an empty one.
-          ...(text.trim() === '' ? [] : yield* messageInput(server, params.cwd, text)),
+          ...(text.trim() === '' ? [] : yield* messageInput(server, params.cwd, text, tell)),
         ]
         const mode = (planning || mayPlan) && {
           collaborationMode: {

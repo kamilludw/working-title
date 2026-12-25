@@ -1,10 +1,11 @@
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 import { type Item, PROVIDER_NAMES } from '../../shared/domain.ts'
 import { type Conversation, ConversationId } from '../../shared/rpc/bringIn.ts'
 import { shorten } from '../bringIn/shorten.ts'
 import { type Adopted, ProviderError } from '../Driver.ts'
 import type { AppServer } from './AppServer.ts'
 import type { ThreadParams } from './config.ts'
+import { each } from './each.ts'
 import { itemId, translateNotification } from './translate.ts'
 
 const { NullOr, Number: Num, String: Str, Struct, Unknown, optionalKey } = Schema
@@ -35,9 +36,6 @@ const UserMessage = Struct({
   id: Str,
   content: Schema.Array(Struct({ type: Str, text: optionalKey(Str) })),
 })
-/** Codex adds things almost weekly, so what doesn't fit is left out. */
-const each = <A>(schema: Schema.Decoder<A>, values: ReadonlyArray<unknown>) =>
-  values.flatMap((value) => Option.toArray(Schema.decodeUnknownOption(schema)(value)))
 
 /** Codex in an editor puts what is open there before the message. */
 const withoutEditor = (text: string) =>

@@ -7,6 +7,8 @@ import * as AppServer from '../src/backend/codex/AppServer.ts'
 import { openSession, writeDraft } from '../src/backend/codex/CodexDriver.ts'
 import { threadParams } from '../src/backend/codex/config.ts'
 import { listModels } from '../src/backend/codex/models.ts'
+import { readStatus } from '../src/backend/codex/signIn.ts'
+import { listSkills } from '../src/backend/codex/skills.ts'
 import { itemId, translateRequest } from '../src/backend/codex/translate.ts'
 import { readUsage } from '../src/backend/codex/usage.ts'
 import type { ProviderEvent } from '../src/backend/Driver.ts'
@@ -765,6 +767,57 @@ describe('Codex edge cases', () => {
       )
       assert.strictEqual(requests('skills/list').length, 2)
       yield* crash
+    }),
+  )
+
+  it.effect('says so when it can’t look a skill up, but not for a path', () =>
+    Effect.gen(function* () {
+      const { crash, requests, server } = yield* scripted({ ...signedIn, 'skills/list': { data: 'odd' } })
+      const session = yield* openSession(server, PARAMS, null, [])
+      const { events } = yield* listen(session)
+      yield* session.sendTurn('/deploy now', UNSET, [])
+      yield* session.sendTurn('/tmp/a.log is odd', UNSET, [])
+      yield* settle
+      const text = 'The skills could not be read, so /deploy was sent as plain text.'
+      assert.deepStrictEqual(events, [{ _tag: 'Notice', text }])
+      assert.lengthOf(requests('turn/start'), 2)
+      yield* crash
+    }),
+  )
+
+  it.effect('leaves out what it can’t read of a list, and keeps the rest', () => {
+    const logged: Array<string> = []
+    return Effect.gen(function* () {
+      const skill = { name: 'pdf', description: null, path: '/p', enabled: true }
+      const { server } = yield* scripted({
+        ...signedIn,
+        'skills/list': { data: [{ skills: [{ name: 'odd' }, skill] }] },
+        'model/list': { data: [{ model: 1 }, { model: 'sol', displayName: 'Sol', serviceTiers: null }] },
+        'config/read': { config: {} },
+      })
+      assert.deepStrictEqual(yield* listSkills(server, '/'), [{ ...skill, description: '' }])
+      const { models } = yield* listModels(server, '/')
+      assert.deepStrictEqual(models, [
+        {
+          ...{ id: 'sol', name: 'Sol', efforts: [], defaultEffort: null },
+          ...{ speeds: [], defaultSpeed: 'default', ultracode: false },
+        },
+      ])
+      assert.deepStrictEqual(logged, [
+        'Warn left out 1 of the skills of Codex, which can’t be read',
+        'Warn left out 1 of the models of Codex, which can’t be read',
+      ])
+    }).pipe(Effect.provide(Logger.layer([makeLogger((text) => logged.push(text))])))
+  })
+
+  it.effect('needs to know of an account only whether there is one', () =>
+    Effect.gen(function* () {
+      const account = { email: 'me@example.com', workspaceName: null, planType: { name: 'new' } }
+      const { server } = yield* scripted({ ...signedIn, 'account/read': { account, requiresOpenaiAuth: true } })
+      yield* openSession(server, PARAMS, null, [])
+      assert.deepStrictEqual(yield* readStatus(server), { _tag: 'SignedIn', as: 'me@example.com' })
+      const { server: odd } = yield* scripted({ 'account/read': { account, requiresOpenaiAuth: 'maybe' } })
+      assert.include((yield* Effect.flip(openSession(odd, PARAMS, null, []))).message, 'can’t read')
     }),
   )
 

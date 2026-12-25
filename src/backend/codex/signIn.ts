@@ -3,9 +3,9 @@ import type { AccountStatus } from '../../shared/domain.ts'
 import { ProviderError } from '../Driver.ts'
 import type { AppServer } from './AppServer.ts'
 
-const Optional = Schema.optionalKey(Schema.NullOr(Schema.String))
+/** Every chat waits for this, so what only names the account is not asked to fit. */
 const Account = Schema.Struct({
-  account: Schema.NullOr(Schema.Struct({ email: Optional, workspaceName: Optional, planType: Optional })),
+  account: Schema.NullOr(Schema.Unknown),
   requiresOpenaiAuth: Schema.Boolean,
 })
 const readAccount = (server: AppServer) => server.request('account/read', { refreshToken: false }, Account)
@@ -19,6 +19,7 @@ export const requireSignIn = Effect.fnUntraced(function* (server: AppServer) {
 export const readStatus = Effect.fnUntraced(function* (server: AppServer) {
   const { account, requiresOpenaiAuth } = yield* readAccount(server)
   if (account === null && requiresOpenaiAuth) return { _tag: 'SignedOut', command: null } satisfies AccountStatus
-  const as = [account?.email, account?.workspaceName, account?.planType].filter(Boolean).join(' · ') || null
+  const { email, planType, workspaceName } = Object(account) as Record<string, unknown>
+  const as = [email, workspaceName, planType].filter((it) => typeof it === 'string' && it !== '').join(' · ') || null
   return { _tag: 'SignedIn', as } satisfies AccountStatus
 })
