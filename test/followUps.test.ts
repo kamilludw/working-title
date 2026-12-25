@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Layer, Option, Stream } from 'effect'
+import { Deferred, Duration, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Continuations } from '../src/backend/Continuations.ts'
@@ -21,11 +21,11 @@ import { Rejected } from '../src/shared/rejected.ts'
 
 const at = (text: string) => new Date(text).getTime()
 
-const layerOn = (dir: string) =>
+const layerOn = (dir: string, threads = Threads.layer) =>
   // One after the other, as in the app: which is first to look after a start matters.
   Continuations.pipe(
     Layer.provideMerge(FollowUps.layer),
-    Layer.provideMerge(Threads.layer),
+    Layer.provideMerge(threads),
     Layer.provide(Accounts.layer(join(dir, 'accounts'))),
     Layer.provide(fakeDriver.layer),
     Layer.provide(
@@ -205,6 +205,43 @@ describe('FollowUps', () => {
         assert.isFalse(archived)
         assert.isNumber(unread)
         assert.deepStrictEqual(yield* waiting, [])
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('are still in the chat, once, when the app quits while they go', () =>
+    Effect.gen(function* () {
+      const dir = yield* folder
+      const sending = yield* Deferred.make<void>()
+      const slow = Layer.effect(
+        Threads,
+        Effect.map(Threads, (threads) =>
+          Threads.of({
+            ...threads,
+            sendTurn: (...message) =>
+              Deferred.succeed(sending, undefined).pipe(
+                Effect.andThen(Effect.promise(() => new Promise((done) => setTimeout(done, 50)))),
+                Effect.andThen(threads.sendTurn(...message)),
+              ),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(Threads.layer))
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      const app = yield* Scope.make()
+      const id = yield* Effect.gen(function* () {
+        const { id } = yield* chat(dir)
+        yield* (yield* FollowUps).save({ threadId: id, text: 'and now?', at: at('2026-12-23T08:10') })
+        yield* TestClock.adjust('11 minutes')
+        yield* Deferred.await(sending)
+        return id
+      }).pipe(Effect.provide(yield* Layer.buildWithScope(layerOn(dir, slow), app)))
+      yield* Scope.close(app, Exit.void)
+
+      yield* Effect.gen(function* () {
+        yield* pass('1 minute')
+        assert.deepStrictEqual(yield* waiting, [])
+        const first = yield* Stream.runHead((yield* Threads).watch(id))
+        assert.lengthOf(JSON.stringify(first).match(/"text":"and now\?"/g) ?? [], 1)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )

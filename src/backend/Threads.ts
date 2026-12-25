@@ -1131,7 +1131,8 @@ export class Threads extends Context.Service<
         Effect.andThen(
           beginTurn(thread, message),
           Effect.suspend(() => update(thread, { queue: thread.row.queue.filter(({ id }) => id !== message.id) })),
-        )
+          // Nor sends it twice: both or neither.
+        ).pipe(Effect.uninterruptible)
 
       /** The first queued message, to an agent that is idle. */
       const sendFirst = Effect.fnUntraced(function* (thread: Live) {

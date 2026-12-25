@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk/core'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Option, Stream } from 'effect'
+import { Deferred, Effect, Exit, Layer, Option, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Continuations } from '../src/backend/Continuations.ts'
@@ -297,7 +297,7 @@ describe('usage', () => {
   })
 })
 
-const layerOn = (dir: string) =>
+const layerOn = (dir: string, store = Store.layer(join(dir, 'data.db'))) =>
   Continuations.pipe(
     Layer.provideMerge(Threads.layer),
     Layer.provide(Accounts.layer(join(dir, 'accounts'))),
@@ -307,7 +307,7 @@ const layerOn = (dir: string) =>
     ),
     Layer.provide(Images.layer(join(dir, 'images'))),
     Layer.provide(Exec.layer.pipe(Layer.provide(Layer.succeed(LoginEnv, Effect.succeed(process.env as Env))))),
-    Layer.provideMerge(Store.layer(join(dir, 'data.db'))),
+    Layer.provideMerge(store),
     Layer.fresh,
   )
 const temporary = Effect.acquireRelease(
@@ -365,6 +365,47 @@ describe('going on after a limit', () => {
           Stream.takeUntil(({ threads }) => threads.find((thread) => thread.id === id)?.queue.length === 0),
           Stream.runDrain,
         )
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }),
+  )
+
+  it.effect('goes once, also when the app quits just then', () =>
+    Effect.gen(function* () {
+      const dir = yield* temporary
+      yield* TestClock.setTime(Date.now())
+      const going = yield* Deferred.make<void>()
+      const file = Store.layer(join(dir, 'data.db'))
+      const slow = Layer.effect(
+        Store,
+        Effect.map(Store, (store) =>
+          Store.of({
+            ...store,
+            saveItems: (id, items) =>
+              Effect.andThen(
+                store.saveItems(id, items),
+                items.some(({ content }) => content._tag === 'UserMessage' && content.text === GO_ON.text)
+                  ? Effect.andThen(
+                      Deferred.succeed(going, undefined),
+                      Effect.promise(() => new Promise((done) => setTimeout(done, 50))),
+                    )
+                  : Effect.void,
+              ),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(file))
+      const app = yield* Scope.make()
+      const id = yield* Effect.gen(function* () {
+        const id = yield* start(dir, 'limit 60')
+        yield* until(id, 'Failed')
+        yield* (yield* Threads).continueAfterLimit(id)
+        yield* TestClock.adjust('5 minutes')
+        yield* Deferred.await(going)
+        return id
+      }).pipe(Effect.provide(yield* Layer.buildWithScope(layerOn(dir, slow), app)))
+      yield* Scope.close(app, Exit.void)
+
+      yield* Effect.gen(function* () {
+        assert.deepEqual((yield* threadOf(id))?.queue, [])
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }),
   )

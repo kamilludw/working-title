@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Stream } from 'effect'
+import { Deferred, Effect, Exit, Layer, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import { Exec } from '../src/backend/Exec.ts'
@@ -44,9 +44,9 @@ describe('nextRun', () => {
 })
 
 describe('Schedules', () => {
-  const layerOn = (dir: string) =>
+  const layerOn = (dir: string, threads = Threads.layer) =>
     Schedules.layer.pipe(
-      Layer.provideMerge(Threads.layer),
+      Layer.provideMerge(threads),
       Layer.provide(Accounts.layer(join(dir, 'accounts'))),
       Layer.provide(fakeDriver.layer),
       Layer.provide(
@@ -64,6 +64,16 @@ describe('Schedules', () => {
       Effect.map(([workspace]) => workspace?.threads.map(({ permission, title }) => `${title} ${permission}`)),
     ),
   )
+
+  /** Starting takes real time, which the clock of the test doesn't wait for. */
+  const untilTitles = (isDone: (titles: ReadonlyArray<string>) => boolean) =>
+    Effect.flatMap(Threads, (threads) =>
+      threads.workspace.pipe(
+        Stream.takeUntil((all) => isDone(all.threads.map(({ permission, title }) => `${title} ${permission}`))),
+        Stream.runDrain,
+      ),
+    )
+  const untilCount = (count: number) => untilTitles(({ length }) => length >= count)
 
   it.effect('start a chat when due, once after being missed, and not at all when that was long ago', () =>
     Effect.gen(function* () {
@@ -94,9 +104,10 @@ describe('Schedules', () => {
         yield* TestClock.adjust('1 hour')
         assert.deepStrictEqual(yield* titles, [])
         yield* TestClock.adjust('31 minutes')
+        yield* untilTitles(([first]) => /^Checks · .*23.* edit$/.test(first ?? ''))
         assert.strictEqual((yield* titles)?.length, 1)
-        assert.match((yield* titles)?.[0] ?? '', /^Checks · .*23.* edit$/)
         yield* TestClock.adjust('2 hours')
+        yield* untilCount(2)
         assert.strictEqual((yield* titles)?.length, 2)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
 
@@ -104,6 +115,7 @@ describe('Schedules', () => {
       yield* TestClock.setTime(at('2026-12-24T10:00'))
       yield* Effect.gen(function* () {
         yield* TestClock.adjust('1 minute')
+        yield* untilCount(3)
         assert.strictEqual((yield* titles)?.length, 3)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
 
@@ -113,6 +125,7 @@ describe('Schedules', () => {
         yield* TestClock.adjust('1 minute')
         assert.strictEqual((yield* titles)?.length, 3)
         yield* TestClock.adjust('2 hours')
+        yield* untilCount(4)
         assert.strictEqual((yield* titles)?.length, 4)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
 
@@ -120,7 +133,65 @@ describe('Schedules', () => {
       yield* TestClock.setTime(at('2026-12-31T10:00'))
       yield* Effect.gen(function* () {
         yield* TestClock.adjust('1 minute')
+        yield* untilCount(5)
         assert.strictEqual((yield* titles)?.length, 5)
+      }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('keep the one chat, with its message, when the app quits while it starts', () =>
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), 'schedules-')))),
+        (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+      )
+      const starting = yield* Deferred.make<void>()
+      const slow = Layer.effect(
+        Threads,
+        Effect.map(Threads, (threads) =>
+          Threads.of({
+            ...threads,
+            renameThread: (id, title) =>
+              Deferred.succeed(starting, undefined).pipe(
+                Effect.andThen(Effect.promise(() => new Promise((done) => setTimeout(done, 50)))),
+                Effect.andThen(threads.renameThread(id, title)),
+              ),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(Threads.layer))
+      yield* TestClock.setTime(at('2026-12-23T08:00'))
+      const app = yield* Scope.make()
+      yield* Effect.gen(function* () {
+        const { id: projectId } = yield* (yield* Threads).addProject(dir)
+        const when = { _tag: 'Once', at: '2026-12-23T08:10' } as const
+        const account = AccountId.make('codex')
+        const look = {
+          id: null,
+          projectId,
+          name: 'Look',
+          message: 'look',
+          account,
+          permission: 'ask',
+          on: true,
+        } as const
+        yield* (yield* Schedules).save({ ...look, when })
+        yield* TestClock.adjust('11 minutes')
+        yield* Deferred.await(starting)
+      }).pipe(Effect.provide(yield* Layer.buildWithScope(layerOn(dir, slow), app)))
+      yield* Scope.close(app, Exit.void)
+
+      yield* Effect.gen(function* () {
+        const threads = yield* Threads
+        yield* TestClock.adjust('1 minute')
+        const [workspace] = yield* Stream.runCollect(Stream.take(threads.workspace, 1))
+        assert.deepStrictEqual(
+          workspace?.threads.map(({ title }) => title.split(' ')[0]),
+          ['Look'],
+        )
+        const [chat] = workspace?.threads ?? []
+        if (!chat) return assert.fail('no chat')
+        const first = yield* Stream.runHead(threads.watch(chat.id))
+        assert.match(JSON.stringify(first), /"text":"look"/)
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }).pipe(Effect.scoped),
   )
@@ -151,6 +222,10 @@ describe('Schedules', () => {
         assert.match((yield* Effect.flip(schedules.run(id))).message, /was removed/)
         assert.deepStrictEqual(yield* titles, [])
         yield* TestClock.adjust('3 hours')
+        yield* threads.workspace.pipe(
+          Stream.takeUntil((all) => all.threads.some(({ unread }) => unread !== null)),
+          Stream.runDrain,
+        )
         const [workspace] = yield* Stream.runCollect(Stream.take(threads.workspace, 1))
         const [chat] = workspace?.threads ?? []
         if (!chat) return assert.fail('no chat')

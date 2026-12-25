@@ -72,16 +72,25 @@ export class Schedules extends Context.Service<
           yield* threads.sendTurn(id, schedule.message)
         }).pipe(
           Effect.onError((cause) => {
-            const why = Option.getOrNull(Cause.findErrorOption(cause))
+            const { message } = Option.getOrElse(Cause.findErrorOption(cause), () => ({ message: '' }))
             return Effect.ignore(
-              byItself && why
-                ? threads.tell(id, `This schedule could not start. ${why.message}`)
-                : threads.deleteThread(id),
+              byItself ? threads.tell(id, `This schedule could not start. ${message}`) : threads.deleteThread(id),
             )
           }),
         )
         return id
-      })
+        // A quit in between would lose it. This way the chat is there, and says that it was cut off.
+      }, Effect.uninterruptible)
+
+      const runOne = Effect.fnUntraced(function* (schedule: Schedule, now: number) {
+        // First, so that one that can't start doesn't try again every time.
+        yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly' })
+        const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
+        if (recent !== null && recent <= now)
+          yield* start(schedule, true).pipe(
+            Effect.catchCause((cause) => Effect.logError('a schedule could not start', cause)),
+          )
+      }, Effect.uninterruptible)
 
       const runDue = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
@@ -89,14 +98,7 @@ export class Schedules extends Context.Service<
         yield* reload
         for (const schedule of SubscriptionRef.getUnsafe(all)) {
           const due = schedule.on ? nextRun(schedule.when, schedule.since) : null
-          if (due === null || due > now) continue
-          // First, so that one that can't start doesn't try again every time.
-          yield* write({ ...schedule, since: now, on: schedule.when._tag === 'Weekly' })
-          const recent = nextRun(schedule.when, Math.max(schedule.since, now - LATE))
-          if (recent !== null && recent <= now)
-            yield* start(schedule, true).pipe(
-              Effect.catchCause((cause) => Effect.logError('a schedule could not start', cause)),
-            )
+          if (due !== null && due <= now) yield* runOne(schedule, now)
         }
       }).pipe(Effect.catchCause((cause) => Effect.logError('schedules could not run', cause)))
       // Often, because a timer for the exact moment would be late after the computer slept.

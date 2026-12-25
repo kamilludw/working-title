@@ -101,12 +101,31 @@ export class FollowUps extends Context.Service<
           : threads.sendTurn(threadId, text, [], 'later')
       })
 
+      const goNow = Effect.fnUntraced(function* (followUp: typeof Row.Type, isLate: boolean) {
+        const { at, text, threadId } = followUp
+        // First, so that one that can't be sent doesn't try again every time.
+        yield* remove(threadId)
+        // Nobody looks in the archive.
+        if ((yield* threads.findThread(threadId)).archived) yield* threads.archive(threadId, false)
+        if (isLate) {
+          const why = `This follow-up was not sent, as it was due more than 12 hours ago, at ${moment.format(at)}.`
+          return yield* threads.tell(threadId, `${why}\n\n${text}`)
+        }
+        yield* send(followUp).pipe(
+          Effect.catchCause((cause) => {
+            const { message } = Option.getOrElse(Cause.findErrorOption(cause), () => ({ message: '' }))
+            return threads.tell(threadId, `This follow-up could not be sent. ${message}\n\n${text}`)
+          }),
+        )
+        // A quit in between would lose it. This way the chat has it, and says that it was cut off.
+      }, Effect.uninterruptible)
+
       const sendDue = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis
         // Those of a deleted chat are gone.
         yield* reload
         for (const followUp of SubscriptionRef.getUnsafe(all)) {
-          const { at, text, threadId } = followUp
+          const { at, threadId } = followUp
           if (at > now) continue
           const thread = yield* threads.findThread(threadId)
           const isLate = now - at > LATE && waited.get(threadId) !== at
@@ -116,21 +135,7 @@ export class FollowUps extends Context.Service<
             if (isBusy || !isLate) waited.set(threadId, at)
             continue
           }
-          // First, so that one that can't be sent doesn't try again every time.
-          yield* remove(threadId)
-          // Nobody looks in the archive.
-          if (thread.archived) yield* threads.archive(threadId, false)
-          if (isLate) {
-            const why = `This follow-up was not sent, as it was due more than 12 hours ago, at ${moment.format(at)}.`
-            yield* threads.tell(threadId, `${why}\n\n${text}`)
-            continue
-          }
-          yield* send(followUp).pipe(
-            Effect.catchCause((cause) => {
-              const { message } = Option.getOrElse(Cause.findErrorOption(cause), () => ({ message: '' }))
-              return threads.tell(threadId, `This follow-up could not be sent. ${message}\n\n${text}`)
-            }),
-          )
+          yield* goNow(followUp, isLate)
         }
       }).pipe(Effect.catchCause((cause) => Effect.logError('follow-ups could not be sent', cause)))
       // Often, because a timer for the exact moment would be late after the computer slept.
