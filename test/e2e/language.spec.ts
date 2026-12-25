@@ -447,7 +447,21 @@ test('formats when it saves, once that is on', async ({ hearthside }) => {
   await page.keyboard.press('End')
   await page.keyboard.type('two  ')
   await page.keyboard.press('Meta+s')
-  await expect.poll(() => onDisk('tidy.ts')).toBe('one   two\n')
+  let isSlow = false
+  await expect
+    .poll(
+      async () => {
+        // On a busy Mac formatting can take too long, which it says once.
+        isSlow ||= (await bar.getByRole('status').textContent())?.includes('It took too long.') === true
+        if (isSlow && onDisk('tidy.ts') !== 'one   two\n') {
+          await page.keyboard.type(' ')
+          await page.keyboard.press('Meta+s')
+        }
+        return onDisk('tidy.ts')
+      },
+      { intervals: [500, 3_000] },
+    )
+    .toBe('one   two\n')
 })
 
 test('formats with the project’s Prettier, and says once why it couldn’t', async ({ hearthside }) => {
