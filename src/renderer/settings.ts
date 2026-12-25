@@ -13,6 +13,11 @@ export const resolve = ({ defaults, models }: Catalog, settings: Settings) => {
       speed: settings.speed ?? preset ?? model?.defaultSpeed ?? null,
       ultracode: settings.ultracode ?? defaults.ultracode ?? false,
     },
+    /** What was chosen here, but isn't offered any more. */
+    gone: {
+      model: settings.model !== null && models.length > 0 && model === undefined,
+      effort: settings.effort !== null && model !== undefined && !model.efforts.includes(settings.effort),
+    },
   }
 }
 

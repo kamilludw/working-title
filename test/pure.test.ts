@@ -308,6 +308,16 @@ describe('settings', () => {
       ultracode: false,
     })
   })
+  it('tell what the chat chose and the agent no longer offers', () => {
+    const gone = (settings: Partial<Settings>, models = catalog.models, defaults = catalog.defaults) =>
+      resolve({ models, defaults }, { ...UNSET, ...settings }).gone
+    expect(gone({ model: 'big', effort: 'max' })).toEqual({ model: false, effort: false })
+    expect(gone({ model: 'big', effort: 'xhigh' })).toEqual({ model: false, effort: true })
+    expect(gone({ model: 'retired', effort: 'max' })).toEqual({ model: true, effort: false })
+    // Set by hand in the user's own settings, and the list may only have another name for it.
+    expect(gone({}, undefined, { ...UNSET, model: 'full-id', effort: 'x' })).toEqual({ model: false, effort: false })
+    expect(gone({ model: 'big' }, [])).toEqual({ model: false, effort: false })
+  })
   it('survive a change of model as far as the new one allows', () => {
     const all = { model: 'big', effort: 'max', speed: 'fast', ultracode: true }
     expect(withModel(all, model)).toEqual(all)

@@ -55,6 +55,8 @@ export const PermissionSelect = ({
   </span>
 )
 
+const NOT_OFFERED = ' (not offered)'
+
 const isEmpty = (result: AsyncResult.AsyncResult<Catalog, unknown>) =>
   AsyncResult.isSuccess(result) && result.value.models.length === 0
 
@@ -108,7 +110,7 @@ export const AgentPicker = ({
 
   const { efforts = [], speeds = [], ultracode = false } = now?.model ?? {}
   const [normal, fast] = speeds
-  const model = now?.model?.name ?? id ?? `${PROVIDER_NAMES[provider]} default`
+  const model = (now?.model?.name ?? id ?? `${PROVIDER_NAMES[provider]} default`) + (now?.gone.model ? NOT_OFFERED : '')
   const hasTwo = accounts.filter((other) => other.provider === provider).length > 1
   return (
     <>
@@ -124,7 +126,11 @@ export const AgentPicker = ({
       {efforts.length > 0 && (
         <span
           className="relative flex items-center has-enabled:hover:text-text"
-          title="How long it thinks. More gives better answers, but slower, and uses more of your plan."
+          title={
+            now?.gone.effort
+              ? `${model} doesn’t offer this level, so the agent may ignore it.`
+              : 'How long it thinks. More gives better answers, but slower, and uses more of your plan.'
+          }
         >
           <select
             aria-label="Effort"
@@ -134,7 +140,9 @@ export const AgentPicker = ({
             onChange={(event) => set({ effort: event.target.value || null })}
           >
             {!efforts.includes(shown.effort ?? '') && (
-              <option value={shown.effort ?? ''}>{shown.effort ?? 'Default effort'}</option>
+              <option value={shown.effort ?? ''}>
+                {(shown.effort ?? 'Default effort') + (now?.gone.effort ? NOT_OFFERED : '')}
+              </option>
             )}
             {efforts.map((effort) => (
               <option key={effort}>{effort}</option>

@@ -769,3 +769,24 @@ test('a chat stays in line with the message box when it gets a scroll bar', asyn
     expect(await log.evaluate(({ parentElement: it }) => it && it.scrollWidth - it.clientWidth)).toBe(0)
   }
 })
+
+test('see when the chosen model or effort is no longer offered, until another one is picked', async ({
+  hearthside,
+}) => {
+  await hearthside.app.close()
+  const choose = (settings: object) => {
+    const db = new DatabaseSync(join(hearthside.home, 'data', 'data.db'))
+    db.prepare('UPDATE threads SET settings = ?').run(JSON.stringify({ speed: null, ultracode: null, ...settings }))
+    db.close()
+  }
+  choose({ model: 'opus', effort: 'xhigh' })
+  await hearthside.launch()
+  const effort = hearthside.page.getByRole('combobox', { name: 'Effort' })
+  await expect(effort.locator('option:checked')).toHaveText('xhigh (not offered)')
+  await effort.selectOption('max')
+  await expect(effort).not.toContainText('not offered')
+  await hearthside.app.close()
+  choose({ model: 'retired', effort: 'max' })
+  await hearthside.launch()
+  await expect(hearthside.page.getByRole('button', { name: 'Model: retired (not offered)' })).toBeVisible()
+})
