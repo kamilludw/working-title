@@ -15,10 +15,11 @@ pnpm dev
 
 `pnpm run install-app` builds the app and puts it in Applications; run it again after a `git pull` to update. It is signed for this Mac only, and uses the same data as `pnpm dev`, so run one at a time.
 
-To go back to an older build, quit the app and install that build, but don't open it yet. If the newer one changed the database, which it also does under `pnpm dev`, it first copied it to `data.db.<number>`; the highest number is the newest copy. For 6217ac8 it is `data.db.24`. Put that back first. Later chats and messages are then only in a new folder, `newer-<date>`:
+To go back to an older build, quit the app and install that build, but don't open it yet. If the newer one changed the database, which it also does under `pnpm dev`, it first copied it to `data.db.<number>`; the highest number is the newest copy. For 6217ac8 it is `data.db.24`. Without any such file it was never changed: just open the older build. Otherwise put that back first. Later chats and messages are then only in a new folder, `newer-<date>`:
 
 ```sh
 cd ~/Library/Application\ Support/Hearthside &&
+[ -e data.db.24 ] &&
 newer=newer-$(date +%Y%m%d-%H%M%S) &&
 mkdir $newer &&
 for file in data.db data.db-wal data.db-shm; do [ ! -e $file ] || mv $file $newer; done &&
