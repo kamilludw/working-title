@@ -360,7 +360,11 @@ describe('going on after a limit', () => {
         yield* TestClock.adjust(HOUR)
         assert.strictEqual((yield* threadOf(id))?.queue.length, 1)
         yield* TestClock.adjust('2 minutes')
-        assert.strictEqual((yield* threadOf(id))?.queue.length, 0)
+        // The clock of the test doesn't wait for the files that are read first.
+        yield* (yield* Threads).workspace.pipe(
+          Stream.takeUntil(({ threads }) => threads.find((thread) => thread.id === id)?.queue.length === 0),
+          Stream.runDrain,
+        )
       }).pipe(Effect.provide(layerOn(dir)), Effect.scoped)
     }),
   )
