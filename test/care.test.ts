@@ -694,6 +694,30 @@ describe('checks after a turn', () => {
   )
 
   it.live(
+    'leave the chat finished when putting files back ends them',
+    () =>
+      Effect.gen(function* () {
+        const { folder, launch } = yield* setup
+        const { care, itemsOf, lastly, newThread, projectId, quit, threads, told, until } = yield* launch
+        yield* care.SetCheckCommand({ projectId, command: waitFor(join(folder, '..', 'go')) })
+        const id = yield* newThread
+        yield* care.SetFixing({ threadId: id, on: true })
+        yield* threads.sendTurn(id, 'write a.txt')
+        yield* lastly(id, 'check running')
+        const message = (yield* itemsOf(id)).find(({ content }) => content._tag === 'UserMessage')
+        assert(message)
+        yield* threads.restoreFiles(id, message.id)
+        yield* until(threads.findThread(id), ({ state }) => state._tag === 'Idle' && !state.checking)
+        yield* until(Effect.sync(told), (all) => all.length > 0)
+        yield* Effect.promise(() => setTimeout(500))
+        assert.lengthOf(told(), 1)
+        assert.isNumber((yield* threads.findThread(id)).unread)
+        yield* quit
+      }),
+    60_000,
+  )
+
+  it.live(
     'tell after a restart what a quit kept them from',
     () =>
       Effect.gen(function* () {

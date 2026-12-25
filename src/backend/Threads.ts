@@ -1226,6 +1226,14 @@ export class Threads extends Context.Service<
         if (isMissed(thread)) yield* change(thread, { unread: Date.now() })
       })
 
+      const settle = Effect.fn('Threads.settle')(function* (id: ThreadId) {
+        const thread = live.get(id)
+        if (!thread || !isChecking(stateOf(id))) return
+        const unread = isMissed(thread) ? Date.now() : isSetUnread(thread.row) ? thread.row.unread : null
+        yield* patchThread(id, { unread, state: { _tag: 'Idle' } })
+        yield* Effect.ignoreCause(saveRow(thread, { unread }), { log: 'Error' })
+      })
+
       /** Keeps everything else from starting a turn, or says why there can't be one now. */
       const claimTurn = Effect.fnUntraced(function* (thread: Live) {
         const { id, projectId } = thread.row
@@ -1521,6 +1529,8 @@ export class Threads extends Context.Service<
               return yield* new Rejected({ message: `Wait until “${other.title}” is done: it works in this folder.` })
           const before = stateOf(id)
           if (!(yield* claim(id))) return yield* new Rejected({ message: 'This chat is still working.' })
+          // Its check has ended with this, so nothing else would settle it.
+          const putBack = Effect.andThen(setState(id, before), settle(id))
           thread.stopped = false
           const waiting = new Set(thread.row.queue.map(({ id }) => id))
           const undo = ItemId.make(randomUUID())
@@ -1536,12 +1546,10 @@ export class Threads extends Context.Service<
               Effect.suspend(() => {
                 // Sent meanwhile, to a thread that only seemed to work.
                 const sent = thread.row.queue.find((queued) => !waiting.has(queued.id))
-                return sent && !thread.stopped && live.get(id) === thread
-                  ? beginQueued(thread, sent)
-                  : setState(id, before)
+                return sent && !thread.stopped && live.get(id) === thread ? beginQueued(thread, sent) : putBack
               }),
             ),
-            Effect.onError(() => setState(id, before)),
+            Effect.onError(() => putBack),
             // Also when the window that asked for it is gone.
             Effect.uninterruptible,
           )
@@ -1893,13 +1901,7 @@ export class Threads extends Context.Service<
           yield* open(id)
           yield* patchThread(id, UNSETTLED)
         }),
-        settle: Effect.fn('Threads.settle')(function* (id) {
-          const thread = live.get(id)
-          if (!thread || !isChecking(stateOf(id))) return
-          const unread = isMissed(thread) ? Date.now() : isSetUnread(thread.row) ? thread.row.unread : null
-          yield* patchThread(id, { unread, state: { _tag: 'Idle' } })
-          yield* Effect.ignoreCause(saveRow(thread, { unread }), { log: 'Error' })
-        }),
+        settle,
         tell: Effect.fn('Threads.tell')(function* (id, text) {
           yield* addItem(yield* open(id), { _tag: 'Notice', text, news: true })
           yield* markUnread(id)
