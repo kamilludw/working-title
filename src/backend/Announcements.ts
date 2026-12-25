@@ -1,8 +1,9 @@
-import { Effect, Layer, Option, Stream } from 'effect'
+import { Effect, FiberMap, Layer, Option, Stream } from 'effect'
 import {
   type AccountId,
   isActive,
   isChecking,
+  needsModel,
   SCRATCH,
   type Thread,
   type ThreadId,
@@ -10,13 +11,15 @@ import {
 } from '../shared/domain.ts'
 import { type Answer, type BusyChat, fullTitle, type ToMain } from '../shared/host.ts'
 import { limitOf } from '../shared/limits.ts'
-import { limitText } from '../shared/obstacleText.ts'
+import { limitText, progressOf } from '../shared/obstacleText.ts'
 import { checkIn, type Transcript } from '../shared/transcript.ts'
 import { Preferences } from './Preferences.ts'
 import { askedIn } from './questions.ts'
 import { Threads } from './Threads.ts'
 
 const LONGEST = 180
+/** Restarting the program that has the local model takes less, and is no news. */
+const MODEL_IS_GONE = '30 seconds'
 /** What asks, the command, its folder and the reason. */
 const MOST_LINES = 4
 
@@ -43,9 +46,11 @@ const cut = (text: string) => (text.length <= LONGEST ? text : `${text.slice(0, 
  * What there is to tell about a thread: the first of these that holds. The same key means the same news. Null when there
  * is nothing.
  */
-const newsIn = ({ archived, state, unread }: Thread) => {
+const newsIn = (thread: Thread) => {
+  const { archived, state, unread } = thread
   if (archived) return null
   if (state._tag === 'AwaitingApproval') return `question ${state.approvalId}`
+  if (needsModel(thread)) return 'model'
   // Whether it is finished is for the check to say.
   if (isChecking(state) || unread === null) return null
   return `finished ${unread}`
@@ -67,8 +72,12 @@ export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat>
   )
   return [
     ...waiting.sort((a, b) => a.since - b.since).map(({ thread }) => chat(thread, true)),
+    ...threads.filter(needsModel).map((thread) => chat(thread, true)),
     ...threads
-      .filter(({ state }) => state._tag === 'Starting' || state._tag === 'Running' || isChecking(state))
+      .filter(
+        (thread) =>
+          (['Starting', 'Running'].includes(thread.state._tag) && !needsModel(thread)) || isChecking(thread.state),
+      )
       .map((thread) => chat(thread, false)),
   ]
 }
@@ -78,9 +87,9 @@ export const busyChats = ({ projects, threads }: Chats): ReadonlyArray<BusyChat>
  * local model is gone: only the user starts that again.
  */
 export const isWorking = (threads: ReadonlyArray<Thread>) =>
-  threads.some(({ provider, state }) => {
-    const waitsFor = state._tag === 'Running' ? state.retry?._tag : undefined
-    if (waitsFor === 'Limit' || (waitsFor === 'Offline' && provider === 'local')) return false
+  threads.some((thread) => {
+    const { state } = thread
+    if ((state._tag === 'Running' && state.retry?._tag === 'Limit') || needsModel(thread)) return false
     return state._tag === 'Starting' || state._tag === 'Running'
   })
 
@@ -126,6 +135,7 @@ export const notification = (
     const isAnswerable = options.includes('accept') && options.includes('decline')
     return { ...about, body: question, approvalId: isAnswerable ? id : null }
   }
+  if (needsModel(thread)) return { ...about, body: progressOf(thread.provider, state), approvalId: null }
   const limit = limitIn(thread, items)
   if (limit) return { ...about, body: limitText(limit, false), approvalId: null }
   const last = lastIn(items)
@@ -157,6 +167,8 @@ export const layer = (main: MainPort) =>
       const told = new Map<ThreadId, string>()
       /** By account, the limit that was announced last. */
       const limits = new Map<AccountId, string>()
+      /** What is told unless it changes before. */
+      const late = yield* FiberMap.make<ThreadId>()
       let busy = ''
       let all: Chats = { projects: [], threads: [] }
       let isUnderway = false
@@ -172,18 +184,11 @@ export const layer = (main: MainPort) =>
         busy = next
       }
 
-      const announce = Effect.fnUntraced(function* (thread: Thread) {
-        const news = newsIn(thread)
-        const before = told.get(thread.id) ?? null
-        if (news === before) return
-        // It is no longer true, whether or not something replaces it.
-        if (before !== null) main.postMessage({ _tag: 'Withdraw', threadId: thread.id })
-        if (news === null) return void told.delete(thread.id)
-        told.set(thread.id, news)
+      /** Unless something keeps quiet about it. Whatever isn't sure to be known already is told. */
+      const tell = Effect.fnUntraced(function* (thread: Thread) {
         const { finished, needsYou, sound } = (yield* preferences.current).notifications
-        // What keeps quiet about it. Whatever isn't sure to be known already is announced.
         if (threads.isLookedAt(thread.id)) return
-        if (thread.state._tag === 'AwaitingApproval') {
+        if (thread.state._tag === 'AwaitingApproval' || needsModel(thread)) {
           if (!needsYou || threads.seesQuestions()) return
         } else {
           // An earlier turn, once it goes on after a question.
@@ -199,6 +204,23 @@ export const layer = (main: MainPort) =>
         if (limit && limits.get(thread.account) === limit.key) return
         main.postMessage(notification(thread, projectOf(all, thread), snapshot, sound))
         if (limit) limits.set(thread.account, limit.key)
+      })
+
+      const announce = Effect.fnUntraced(function* (thread: Thread) {
+        const news = newsIn(thread)
+        const before = told.get(thread.id) ?? null
+        if (news === before) return
+        yield* FiberMap.remove(late, thread.id)
+        // It is no longer true, whether or not something replaces it.
+        if (before !== null) main.postMessage({ _tag: 'Withdraw', threadId: thread.id })
+        if (news === null) return void told.delete(thread.id)
+        told.set(thread.id, news)
+        if (!needsModel(thread)) return yield* tell(thread)
+        const later = Effect.suspend(() => {
+          const now = all.threads.find(({ id }) => id === thread.id)
+          return now ? tell(now) : Effect.void
+        })
+        yield* FiberMap.run(late, thread.id, Effect.delay(later, MODEL_IS_GONE))
       })
 
       const onWorkspace = Effect.fnUntraced(function* (workspace: Workspace, index: number) {

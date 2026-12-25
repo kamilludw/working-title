@@ -148,6 +148,7 @@ describe('the overview', () => {
         chat('question', waiting(3)),
         chat('young', running),
         chat('working', running),
+        chat('without its model', { _tag: 'Running', retry: { _tag: 'Offline' } }, { provider: 'local' }),
         chat('making', idle),
         chat('being checked', { _tag: 'Idle', checking: true }),
         chat('read later', { _tag: 'Failed', reason: 'x' }, { unread: 4 }),
@@ -176,7 +177,7 @@ describe('the overview', () => {
     assert.deepStrictEqual(
       groups.map(({ chats, name }) => [name, chats.map(({ since, thread }) => `${thread.id} ${since}`)]),
       [
-        ['Needs you', ['question 3', 'late question 9']],
+        ['Needs you', ['question 3', 'late question 9', 'without its model null']],
         [
           'Stopped',
           ['cut off 6', 'cut off, seen 5', 'cut off, moved 4.5', 'at its limit 4', 'cut off before its first turn 3'],

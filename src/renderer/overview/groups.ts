@@ -1,4 +1,4 @@
-import { isChecking, type Thread, type ThreadId } from '../../shared/domain.ts'
+import { isChecking, needsModel, type Thread, type ThreadId } from '../../shared/domain.ts'
 import { continuesAt, isTimed, limitOf, stoppedBy } from '../../shared/limits.ts'
 import { BUSY, limitText, OFFLINE, progressOf, signedOutText } from '../../shared/obstacleText.ts'
 import type { Activity } from '../../shared/rpc/overview.ts'
@@ -44,6 +44,7 @@ export const groupsOf = (
       const activity = activities.get(id)
       const chat = { thread, activity }
       if (state._tag === 'AwaitingApproval') return { ...chat, name: 'Needs you', since: state.since }
+      if (needsModel(thread)) return { ...chat, name: 'Needs you', since: null }
       if (state._tag === 'Starting' || state._tag === 'Running' || isChecking(state) || making.has(id))
         return { ...chat, name: 'Working', since: activity?.startedAt ?? null }
       // Also once it was looked at, or it would seem to be finished.

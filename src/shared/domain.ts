@@ -202,6 +202,9 @@ export const ThreadState = Schema.Union([
 export type ThreadState = typeof ThreadState.Type
 
 export const isActive = (state: ThreadState) => state._tag !== 'Idle' && state._tag !== 'Failed'
+/** Whether its local model is gone. Only the user starts that again, so it may wait for ever. */
+export const needsModel = ({ provider, state }: Pick<Thread, 'provider' | 'state'>) =>
+  provider === 'local' && state._tag === 'Running' && state.retry?._tag === 'Offline'
 export const isChecking = (state: ThreadState) => state._tag === 'Idle' && state.checking === true
 
 /** A folder with its own checkout of the project's repo, next to the project's. */

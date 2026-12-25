@@ -3,6 +3,7 @@ import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import {
   type Account,
   isChecking,
+  needsModel,
   type Project,
   type ProjectId,
   SCRATCH,
@@ -43,9 +44,16 @@ const BUSY: Status = { label: 'Service was busy', className: 'bg-muted' }
 const OFFLINE: Status = { label: 'No connection', className: 'bg-muted' }
 const SIGNED_OUT: Status = { label: 'Signed out', className: 'bg-muted' }
 const CUT_OFF: Status = { label: 'Cut off', className: 'bg-muted' }
-const statusOf = ({ archived, queue: [next], state, unread }: Thread): Status | null => {
+const statusOf = (thread: Thread): Status | null => {
+  const {
+    archived,
+    queue: [next],
+    state,
+    unread,
+  } = thread
   if (!archived && next?.at !== undefined && next.at > Date.now())
     return { label: `Goes on at ${momentOf(next.at)}`, className: 'bg-muted' }
+  if (needsModel(thread)) return STATUS.AwaitingApproval
   if (isChecking(state)) return CHECKING
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Limit') return LIMITED
   if (state._tag === 'Failed' && state.obstacle?._tag === 'Busy') return BUSY
@@ -58,7 +66,8 @@ const statusOf = ({ archived, queue: [next], state, unread }: Thread): Status | 
 
 /** What a closed project tells about its threads. */
 const statusOfAll = (threads: ReadonlyArray<Thread>) => {
-  if (threads.some(({ state }) => state._tag === 'AwaitingApproval')) return STATUS.AwaitingApproval
+  if (threads.some((thread) => thread.state._tag === 'AwaitingApproval' || needsModel(thread)))
+    return STATUS.AwaitingApproval
   return threads.some(({ unread }) => unread !== null) ? UNREAD : null
 }
 

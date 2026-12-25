@@ -3,7 +3,20 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Context, Deferred, Effect, Exit, Layer, Option, Schedule, Scope, Stream, SubscriptionRef } from 'effect'
+import {
+  Context,
+  Deferred,
+  type Duration,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Schedule,
+  Scope,
+  Stream,
+  SubscriptionRef,
+} from 'effect'
+import { TestClock } from 'effect/testing'
 import { Accounts } from '../src/backend/Accounts.ts'
 import * as Announcements from '../src/backend/Announcements.ts'
 import { Exec } from '../src/backend/Exec.ts'
@@ -30,6 +43,7 @@ import {
 } from '../src/shared/domain.ts'
 import { type Answer, fullTitle, type ToMain } from '../src/shared/host.ts'
 import { momentOf } from '../src/shared/obstacleText.ts'
+import { DEFAULT_PREFERENCES } from '../src/shared/preferences.ts'
 import { soon } from './soon.ts'
 
 const setup = Effect.gen(function* () {
@@ -474,6 +488,83 @@ describe('what the user hears about', () => {
       assert.deepStrictEqual(news().slice(2), [...again, ...asked, 'Withdraw', ...finished])
       yield* quit
     }),
+  )
+
+  it.effect(
+    'is a local model that stays away, but not one that is back in a moment, nor a service without a network',
+    () =>
+      Effect.gen(function* () {
+        const running: Thread['state'] = { _tag: 'Running' }
+        const offline = (): Thread['state'] => ({ _tag: 'Running', retry: { _tag: 'Offline' } })
+        const workspace = yield* SubscriptionRef.make<Workspace>({
+          accounts: [],
+          grants: [],
+          projects: [],
+          threads: [],
+        })
+        const said: Array<ToMain> = []
+        const wait = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 30)))
+        const show = (provider: Thread['provider'], state: Thread['state']) =>
+          Effect.andThen(
+            SubscriptionRef.update(workspace, (all) => ({
+              ...all,
+              threads: [
+                { id: ThreadId.make('t'), title: 't', archived: false, unread: null, provider, state } as Thread,
+              ],
+            })),
+            wait,
+          )
+        let seesQuestions = false
+        yield* Layer.build(
+          Announcements.layer({ postMessage: (message) => said.push(message), on: () => {}, off: () => {} }).pipe(
+            Layer.provide(
+              Layer.mock(Threads, {
+                cutOff: [],
+                unfinished: [],
+                workspace: SubscriptionRef.changes(workspace),
+                isUnderway: Stream.make(false),
+                isLookedAt: () => false,
+                seesQuestions: () => seesQuestions,
+                isSetUnread: () => false,
+                watch: () => Stream.succeed({ _tag: 'Snapshot', items: [], approvals: [] }),
+              }),
+            ),
+            Layer.provide(Layer.mock(Preferences, { current: Effect.succeed(DEFAULT_PREFERENCES) })),
+          ),
+        )
+        const told = () => said.flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
+        const pass = (time: Duration.Input) => Effect.andThen(TestClock.adjust(time), wait)
+        const needsYou = () => {
+          const message = said.findLast(({ _tag }) => _tag === 'BusyChats')
+          return message?._tag === 'BusyChats' && message.chats[0]?.needsYou
+        }
+        for (const provider of ['claude', 'codex'] as const) {
+          yield* show(provider, offline())
+          assert.isFalse(needsYou())
+          yield* pass('1 hour')
+          yield* show(provider, running)
+        }
+        yield* show('local', offline())
+        assert.isTrue(needsYou())
+        yield* pass('20 seconds')
+        yield* show('local', running)
+        assert.isFalse(needsYou())
+        yield* pass('1 minute')
+        yield* show('local', offline())
+        yield* pass('20 seconds')
+        assert.deepStrictEqual(told(), [])
+        // It tries again all the time.
+        yield* show('local', offline())
+        yield* pass('10 seconds')
+        assert.lengthOf(told(), 1)
+        assert.match(told()[0] ?? '', /^The local model doesn’t answer\. Start Ollama/)
+        yield* show('local', running)
+        assert.strictEqual(said.findLast(({ _tag }) => _tag !== 'BusyChats')?._tag, 'Withdraw')
+        seesQuestions = true
+        yield* show('local', offline())
+        yield* pass('1 minute')
+        assert.lengthOf(told(), 1)
+      }),
   )
 
   it('is that the check failed, rather than what the agent said before it', () => {
