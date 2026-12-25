@@ -386,6 +386,26 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('is a plan limit again once a turn went well, also for what the app sends by itself', () =>
+    Effect.gen(function* () {
+      const { news, newThread, threads, until } = yield* (yield* setup).launch
+      const told = () =>
+        news().flatMap((it) => (it._tag === 'Notify' && it.body.startsWith('Plan') ? [it.threadId] : []))
+      const [one, two] = [yield* newThread, yield* newThread]
+      const limit = 'limit 2100-01-01T12:00:00'
+      yield* threads.sendTurn(one, limit)
+      yield* until(() => told().length === 1)
+      yield* threads.sendTurn(one, 'hello')
+      yield* threads.workspace.pipe(
+        Stream.takeUntil((all) => all.threads.find(({ id }) => id === one)?.state._tag === 'Idle'),
+        Stream.runDrain,
+      )
+      yield* threads.sendTurn(two, limit, [], 'pullRequest')
+      yield* until(() => told().length === 2)
+      assert.deepStrictEqual(told(), [one, two])
+    }),
+  )
+
   it.live('is a plan limit for the next chat when they looked at the first', () =>
     Effect.gen(function* () {
       const { news, newThread, threads, until } = yield* (yield* setup).launch

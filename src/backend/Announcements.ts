@@ -258,9 +258,11 @@ export const layer = (main: MainPort) =>
         const { threads: chats } = workspace
         for (const { account, id, state } of chats) {
           const limit = limits.get(account)
-          if (!limit || !isActive(state)) continue
           const before = all.threads.find((thread) => thread.id === id)
-          if (before && !isActive(before.state)) limit.tried.add(id)
+          if (!limit || !before || isActive(state) === isActive(before.state)) continue
+          if (isActive(state)) limit.tried.add(id)
+          // It ended without running into it, so that was over.
+          else if (state._tag === 'Idle' && limit.tried.has(id)) limits.delete(account)
         }
         all = workspace
         yield* tellBusy
