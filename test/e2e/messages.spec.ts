@@ -277,11 +277,12 @@ test('an answer that the agent has yet to read answers only what you saw', async
   const card = page.getByRole('form', { name: 'Questions' })
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await hearthside.newThread()
-  await hearthside.send('ask aside twice')
+  await hearthside.send('ask aside later')
   await button('Allow once').click()
   await card.getByRole('textbox', { name: 'Which database?' }).fill('unread SQLite')
   await button('Answer').click()
   await expect(page.getByText('unread SQLite')).toBeVisible()
+  hearthside.goOn()
   const isSecondOnly = async () => {
     await expect(card.getByText('Which parts first?')).toBeVisible()
     await expect(card.getByText('Which database?')).toHaveCount(0)
@@ -291,7 +292,7 @@ test('an answer that the agent has yet to read answers only what you saw', async
   await expect(card).toHaveCount(0)
   await hearthside
     .sidebar()
-    .getByRole('button', { name: /^Claude.* ask aside twice/ })
+    .getByRole('button', { name: /^Claude.* ask aside later/ })
     .click()
   await isSecondOnly()
   await card.getByRole('checkbox', { name: 'API' }).check()

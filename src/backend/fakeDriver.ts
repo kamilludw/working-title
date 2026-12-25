@@ -23,7 +23,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, `approve for a subagent` for one, `approve both` two commands at once, `approve twice` the second one after the first answer), `ask` has questions (`ask otherwise` other ones with the same ids, `ask with previews` one with sketches, `ask for a subagent` those of one, `ask aside` goes on without the answer, `ask aside one` has a single one, `ask aside twice` the second one a moment after a command is approved), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `hold` until there is a file `~/go-on`, which it removes, `crash` kills the provider, `settings` shows
+ * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, `approve for a subagent` for one, `approve both` two commands at once, `approve twice` the second one after the first answer), `ask` has questions (`ask otherwise` other ones with the same ids, `ask with previews` one with sketches, `ask for a subagent` those of one, `ask aside` goes on without the answer, `ask aside one` has a single one, `ask aside twice` the second one a moment after a command is approved, `ask aside later` once there is a file `~/go-on`), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `hold` until there is a file `~/go-on`, which it removes, `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file, `outside /path` to one anywhere, as a change, `say text` replies with only that, `think text` thinks that until there is a `~/go-on` and then replies (`rethink text` after ten commands), `enter /path` goes to work in another folder (`enter /path name` makes a file there with a command), `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one (`wake a limit` runs into the plan's limit then), `serve` leaves a dev server running, `timer 60` sets one for in so many minutes, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, or at a time like `2026-12-31T09:30` (`limit` alone doesn't say when), `busy` into a service that is, `offline` into one that can’t be reached, `expired` into a login that no longer works, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `retry` waits for one, `nearly` uses up most of the plan (`nearly 100` all of it). Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer, with
@@ -34,6 +34,11 @@ const HOUR = 3_600_000
 let turns = 0
 /** Of the 5 hours, in percent. */
 let used = 80
+const goOn = join(homedir(), 'go-on')
+const untilGoOn = Effect.sleep('50 millis').pipe(
+  Effect.repeat({ until: () => existsSync(goOn) }),
+  Effect.andThen(Effect.promise(() => rm(goOn))),
+)
 const loginOf = (home: string) => join(home, 'login')
 const isSignedIn = (home: Home) =>
   home === null ? !existsSync(join(homedir(), 'signed-out')) : home.endsWith('local') || existsSync(loginOf(home))
@@ -232,11 +237,8 @@ const driver = (provider: Provider): ProviderDriver => ({
                       },
                     })
                 if (isThought) yield* emit(thought('running'))
-                const goOn = join(homedir(), 'go-on')
-                const held = Effect.sleep('50 millis').pipe(Effect.repeat({ until: () => existsSync(goOn) }))
-                const release = Effect.promise(() => rm(goOn))
                 const done = isThought ? emit(thought('completed')) : Effect.void
-                yield* Effect.forkIn(Effect.all([held, release, done, finish('Done at last.')]), scope)
+                yield* Effect.forkIn(Effect.all([untilGoOn, done, finish('Done at last.')]), scope)
                 return
               }
               case 'serve':
@@ -367,10 +369,11 @@ const driver = (provider: Provider): ProviderDriver => ({
                     } as const
                     return emit({ _tag: 'ItemUpdated', item: { id: id(name), status: 'completed', content } })
                   }
-                  if (message === 'ask aside twice') {
+                  if (message === 'ask aside twice' || message === 'ask aside later') {
                     isWaiting = true
+                    const moment = message.endsWith(' twice') ? Effect.sleep('2 seconds') : untilGoOn
                     afterFirst = Effect.asVoid(
-                      Effect.forkIn(Effect.delay(aside('second', QUESTIONS.slice(1)), '2 seconds'), scope),
+                      Effect.forkIn(Effect.andThen(moment, aside('second', QUESTIONS.slice(1))), scope),
                     )
                     yield* aside('aside', QUESTIONS.slice(0, 1))
                     return yield* emit({
