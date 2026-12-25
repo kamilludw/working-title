@@ -5,11 +5,11 @@ import type { Branch, BranchAction, BranchEvent, Replaced } from '../../shared/r
 import { Commit, type WayBack } from '../../shared/rpc/git.ts'
 import type { Exec } from '../Exec.ts'
 import { gitDirOf, isFromFork, sharedGitDir } from '../worktrees/head.ts'
-import { addsNothing, branchFrom, defaultBranch, hasForksCode, noteFork } from '../worktrees/repo.ts'
+import { addsNothing, branchFrom, defaultBranch, hasForksCode, isStrange, noteFork } from '../worktrees/repo.ts'
 import { dropStash } from './actions.ts'
 import { readStatus } from './changes.ts'
 import { QUIET } from './checkpoints.ts'
-import { git, loudGit, NO_HOOKS, tryGit } from './git.ts'
+import { git, Hookless, loudGit, tryGit } from './git.ts'
 import { findBranch, untilConflicts } from './operations.ts'
 import { readStopped } from './stopped.ts'
 
@@ -208,25 +208,28 @@ export const filesInTheWay = (said: string) => [
 ]
 
 /**
- * Without hooks when `source`, the branch whose code comes, is a stranger's. Not at all in a worktree of the user's: what
- * runs there already, such as an agent with the project's own settings, would get that code.
+ * Whether `source`, the branch whose code comes, is a stranger's. Refuses that in a worktree of the user's: what runs there
+ * already, such as an agent with the project's own settings, would get that code.
  */
-const hooksFor = Effect.fnUntraced(function* (root: string, source: string) {
-  if (!(yield* hasForksCode(root, source))) return []
+const bringsForksCode = Effect.fnUntraced(function* (root: string, source: string) {
+  if (!(yield* hasForksCode(root, source))) return false
   const isOwnWorktree = yield* Effect.promise(
     async () => (await sharedGitDir(await gitDirOf(root))) !== null && !(await isFromFork(root)),
   )
   if (isOwnWorktree) return yield* fail(`${source} comes from a fork. Open it in a worktree of its own.`)
-  return NO_HOOKS
+  return true
 })
 
-/** Runs `git switch`. When changes are in its way, `stash` puts them away first, and brings them back if that is no help. */
+/**
+ * Runs `git switch`. When changes are in its way, `stash` puts them away first, and brings them back if that is no help.
+ * `hookless` is for the switch alone, whose hooks come with the branch it goes to.
+ */
 const switchTo = Effect.fnUntraced(function* (
   root: string,
   args: ReadonlyArray<string>,
   name: string,
   stash: boolean,
-  hooks: ReadonlyArray<string> = [],
+  hookless = false,
 ) {
   const old = yield* commitAt(root, 'HEAD')
   const branch = yield* readBranch(root)
@@ -236,7 +239,8 @@ const switchTo = Effect.fnUntraced(function* (
     const isAlone = (yield* count(root, old, '--not', '--branches', '--tags', ...PUSHED)) > 0
     return isAlone ? ({ _tag: 'Loose', commit: old } satisfies WayBack) : null
   })
-  const run = Stream.concat(said(loudGit([...hooks, 'switch', ...args], { cwd: root })), done(way))
+  const change = loudGit(['switch', ...args], { cwd: root }).pipe(Stream.provideService(Hookless, hookless))
+  const run = Stream.concat(said(change), done(way))
   if (!stash)
     return run.pipe(
       Stream.catch((error) => {
@@ -276,7 +280,7 @@ const switchBranch = Effect.fnUntraced(function* (
   const ref = `refs/${isRemote ? 'remotes' : 'heads'}/${name}`
   if (name.startsWith('-') || (yield* commitAt(root, ref)) === null)
     return yield* fail(`There is no branch ${name} any more.`)
-  if (!isRemote) return yield* switchTo(root, ['--no-guess', name], name, stash, yield* hooksFor(root, name))
+  if (!isRemote) return yield* switchTo(root, ['--no-guess', name], name, stash, yield* bringsForksCode(root, name))
   const remotes = lines(yield* git(['remote'], { cwd: root }))
   const remote = remotes.find((it) => name.startsWith(`${it}/`)) ?? ''
   const own = name.slice(remote.length + 1)
@@ -292,23 +296,21 @@ const newBranch = Effect.fnUntraced(function* (
     return yield* fail(`There is a branch ${branch} already.`)
   const args = ['--no-track', '-c', branch]
   // Otherwise it would count as the user's own from then on.
-  const noted = (made: Events, hooks: ReadonlyArray<string>): Events =>
-    hooks.length === 0
-      ? made
-      : Stream.tap(made, (event) => (event._tag === 'Done' ? noteFork(root, branch) : Effect.void))
+  const noted = (made: Events, isFork: boolean): Events =>
+    isFork ? Stream.tap(made, (event) => (event._tag === 'Done' ? noteFork(root, branch) : Effect.void)) : made
   if (start._tag !== 'Base') {
     const here = yield* readBranch(root)
     // It is here already, so there is nothing to refuse.
-    const hooks = here !== null && (yield* hasForksCode(root, here)) ? NO_HOOKS : []
+    const isFork = here !== null && (yield* hasForksCode(root, here))
     const from = start._tag === 'At' ? [start.commit] : []
-    return noted(yield* switchTo(root, [...args, ...from], branch, stash, hooks), hooks)
+    return noted(yield* switchTo(root, [...args, ...from], branch, stash, isFork), isFork)
   }
   const { fetch, ref } = yield* findBranch(root, start.name)
-  const hooks = ref.startsWith('refs/heads/') ? yield* hooksFor(root, start.name) : []
+  const isFork = ref.startsWith('refs/heads/') && (yield* bringsForksCode(root, start.name))
   // Without a network it starts from what was fetched last.
   const fetched =
     fetch === null ? Stream.empty : said(loudGit(fetch, { cwd: root }).pipe(Stream.catch(() => Stream.empty)))
-  return Stream.concat(fetched, noted(Stream.unwrap(switchTo(root, [...args, ref], branch, stash, hooks)), hooks))
+  return Stream.concat(fetched, noted(Stream.unwrap(switchTo(root, [...args, ref], branch, stash, isFork)), isFork))
 })
 
 const renameBranch = Effect.fnUntraced(function* (root: string, name: string, to: string) {
@@ -435,8 +437,7 @@ const goBack = Effect.fnUntraced(function* (root: string, way: WayBack) {
   }
 })
 
-/** Ends with `Done` or `Blocked`, unless it fails. */
-export const runBranchAction = (root: string, action: BranchAction): Events => {
+const runAny = (root: string, action: BranchAction): Events => {
   switch (action._tag) {
     case 'Switch':
       return Stream.unwrap(switchBranch(root, action))
@@ -471,3 +472,9 @@ export const runBranchAction = (root: string, action: BranchAction): Events => {
       return Stream.unwrap(goBack(root, action.way))
   }
 }
+
+/** Ends with `Done` or `Blocked`, unless it fails. */
+export const runBranchAction = (root: string, action: BranchAction): Events =>
+  Stream.unwrap(
+    Effect.map(isStrange(root), (hookless) => Stream.provideService(runAny(root, action), Hookless, hookless)),
+  )

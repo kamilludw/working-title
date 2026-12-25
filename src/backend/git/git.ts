@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util'
-import { Effect, Queue, Stream } from 'effect'
+import { Context, Effect, Queue, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { Exec, type ExecOptions } from '../Exec.ts'
 import { isFromFork } from '../worktrees/head.ts'
@@ -18,11 +18,18 @@ const PLAIN = ['-c', 'core.quotePath=false', '-c', 'log.showSignature=false']
 /** A repo can bring its own hooks. */
 export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null']
 
+/**
+ * Whether git leaves out the repo's hooks, for an action where a stranger's branch is checked out in a folder without a
+ * mark. Found out once, by `isStrange`, as asking for it takes git too.
+ */
+export const Hookless = Context.Reference<boolean>('hearthside/backend/Hookless', { defaultValue: () => false })
+
 /** Runs git and returns whatever it says and how it ended. In a worktree with a stranger's code, without its hooks. */
 export const tryGit = Effect.fnUntraced(function* (args: ReadonlyArray<string>, options: ExecOptions) {
   const exec = yield* Exec
   // Not only for commits: staging a file runs one too.
-  const hooks = (yield* Effect.promise(() => isFromFork(options.cwd))) ? NO_HOOKS : []
+  const isHookless = (yield* Hookless) || (yield* Effect.promise(() => isFromFork(options.cwd)))
+  const hooks = isHookless ? NO_HOOKS : []
   return yield* exec.run('git', ['--no-pager', ...PLAIN, ...hooks, ...args], {
     ...options,
     env: { ...ENV, ...options.env },

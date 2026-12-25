@@ -7,6 +7,7 @@ import type { ListedWorktree, WorktreeState } from '../../shared/rpc/worktrees.t
 import { ticketIn } from '../../shared/ticket.ts'
 import { Exec } from '../Exec.ts'
 import { git, NO_HOOKS, tryGit } from '../git/git.ts'
+import { readNote } from '../git/stopped.ts'
 import { readRemotes, remotesIn, repoIn } from '../github/branch.ts'
 import { gitDirOf, isFromFork, markAsFork } from './head.ts'
 
@@ -434,12 +435,22 @@ export const hasForksCode = Effect.fnUntraced(function* (cwd: string, branch: st
   return folder !== undefined && (yield* Effect.promise(() => isFromFork(folder.path)))
 })
 
+/** The branch whose code a folder has, as a full reference. While a rebase is stopped, git only notes which that is. */
+const branchIn = Effect.fnUntraced(function* (folder: string) {
+  // Not `readHead`: a project can be a folder inside the repo.
+  const head = yield* tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: folder })
+  if (head.code === 0) return head.stdout.trim()
+  const gitDir = yield* tryGit(['rev-parse', '--absolute-git-dir'], { cwd: folder })
+  if (gitDir.code !== 0) return null
+  const note = (name: string) => readNote(gitDir.stdout.trim(), `${name}/head-name`)
+  return (yield* note('rebase-merge')) ?? (yield* note('rebase-apply'))
+})
+
 /** Whether the code in a folder is a stranger's: by its mark, or by the branch there. The main checkout never has the mark. */
 export const isStrange = Effect.fnUntraced(function* (folder: string) {
   if (yield* Effect.promise(() => isFromFork(folder))) return true
-  // Not `readHead`: a project can be a folder inside the repo.
-  const { code, stdout } = yield* tryGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: folder })
-  return code === 0 && (yield* hasForksCode(folder, stdout.trim().slice(LOCAL.length)))
+  const branch = yield* branchIn(folder)
+  return branch?.startsWith(LOCAL) === true && (yield* hasForksCode(folder, branch.slice(LOCAL.length)))
 })
 
 /** The branch to start at: as it is on the remote, unless the one here has commits that it lacks. */

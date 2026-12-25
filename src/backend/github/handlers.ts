@@ -6,8 +6,9 @@ import { Rejected } from '../../shared/rejected.ts'
 import type { BranchPullRequests } from '../../shared/rpc/overview.ts'
 import type { Span } from '../../shared/rpc/report.ts'
 import type { Exec } from '../Exec.ts'
-import { git } from '../git/git.ts'
+import { git, Hookless } from '../git/git.ts'
 import { Threads } from '../Threads.ts'
+import { isStrange } from '../worktrees/repo.ts'
 import {
   type Branch,
   branchNamed,
@@ -176,7 +177,7 @@ export const makeGitHub = () => {
     const isFork = branch.repo !== fullName(repo)
     if (branch.name === base && !isFork)
       return yield* new Rejected({ message: 'A branch can’t have a pull request to itself.' })
-    yield* push(branch, cwd)
+    yield* push(branch, cwd).pipe(Effect.provideService(Hookless, yield* isStrange(cwd)))
     const head = isFork && branch.repo !== null ? `${branch.repo.split('/')[0]}:${branch.name}` : branch.name
     const options = [`--title=${title}`, `--base=${base}`, `--head=${head}`, '--body-file=-']
     yield* gh(['pr', 'create', repoArg(repo), ...options, ...(wanted.draft ? ['--draft'] : [])], {

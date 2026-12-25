@@ -616,6 +616,57 @@ describe('git actions', () => {
       assert.deepStrictEqual(listed(yield* read()), {})
     }))
 
+  test('run no hooks on a fork’s branch in the project folder', ({ folder, git, root, run, write }) =>
+    Effect.gen(function* () {
+      const ran = join(folder, 'ran')
+      const hooks = ['post-index-change', 'pre-commit', 'post-merge', 'post-rewrite']
+      for (const name of hooks) {
+        write(`.hooks/${name}`, `#!/bin/sh\necho ${name} >> '${ran}'\n`)
+        chmodSync(join(root, '.hooks', name), 0o755)
+      }
+      git('add', '.')
+      git('commit', '-qm', 'Hooks')
+      git('branch', 'pr-8-fix')
+      git('config', 'branch.pr-8-fix.merge', 'refs/pull/8/head')
+      write('new.txt', 'x\n')
+      write('a.txt', 'main\ntwo\n')
+      git('add', '.')
+      git('commit', '-qm', 'More')
+      git('branch', 'base')
+      git('switch', '-q', 'pr-8-fix')
+      const work = Effect.gen(function* () {
+        // Whatever the test does itself.
+        git('config', 'core.hooksPath', '.hooks')
+        write('long.txt', 'new\n')
+        yield* run({ _tag: 'Stage', paths: ['long.txt'] })
+        yield* run({ _tag: 'Commit', message: 'Two', amend: null, all: false })
+        write('long.txt', 'newer\n')
+        yield* run({ _tag: 'Stash', name: '' })
+        yield* run({ _tag: 'Update', base: 'base', how: 'merge' })
+        git('config', '--unset', 'core.hooksPath')
+      })
+      yield* work
+      // While a rebase is stopped, no branch is checked out.
+      git('reset', '-q', '--hard', 'main~1')
+      write('a.txt', 'theirs\ntwo\n')
+      git('commit', '-qam', 'Theirs')
+      git('config', 'core.hooksPath', '.hooks')
+      yield* run({ _tag: 'Update', base: 'base', how: 'rebase' })
+      write('a.txt', 'both\ntwo\n')
+      yield* run({ _tag: 'Stage', paths: ['a.txt'] })
+      yield* run({ _tag: 'Continue' })
+      git('config', '--unset', 'core.hooksPath')
+      assert.strictEqual(git('branch', '--show-current'), 'pr-8-fix')
+      assert.isFalse(existsSync(ran))
+
+      git('switch', '-qc', 'mine', 'main~1')
+      yield* work
+      assert.sameMembers(
+        [...new Set(readFileSync(ran, 'utf8').trim().split('\n'))],
+        ['post-index-change', 'pre-commit', 'post-merge'],
+      )
+    }))
+
   test('tell what a hook says, and leave nothing staged after it refused', ({ read, refusal, root, write }) =>
     Effect.gen(function* () {
       const hook = join(root, '.git/hooks/pre-commit')

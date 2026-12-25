@@ -251,6 +251,36 @@ describe('branches', () => {
       assert.match(git('status', '--porcelain'), /^M {2}a\.txt$/m)
     }))
 
+  test('of a fork run none of its hooks before leaving it or in its history', ({
+    commit,
+    folder,
+    git,
+    root,
+    run,
+    write,
+  }) =>
+    Effect.gen(function* () {
+      const ran = join(folder, 'ran')
+      const hooks = (says: string) => {
+        mkdirSync(join(root, '.husky'), { recursive: true })
+        for (const name of ['post-index-change', 'post-commit', 'post-checkout'])
+          writeFileSync(join(root, '.husky', name), `#!/bin/sh\necho ${says} >> '${ran}'\n`, { mode: 0o755 })
+      }
+      hooks('mine')
+      commit('Mine', {})
+      git('switch', '-qc', 'pr-8-fix')
+      hooks('theirs')
+      commit('Hooks', {})
+      const last = Commit.make(commit('Theirs', { 'b.txt': 'b\n' }))
+      git('config', 'branch.pr-8-fix.merge', 'refs/pull/8/head')
+      git('config', 'core.hooksPath', '.husky')
+      yield* run({ _tag: 'Revert', commit: last })
+      write('a.txt', 'changed\n')
+      yield* run(to('main', { stash: true }))
+      // Your own run again as soon as your own branch is there.
+      assert.match(readFileSync(ran, 'utf8'), /^(mine\n)+$/)
+    }))
+
   test('keep the changes stashed when only a hook fails after switching', ({ commit, git, root, run, text, write }) =>
     Effect.gen(function* () {
       git('switch', '-qc', 'feature')

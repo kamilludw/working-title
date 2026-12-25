@@ -5,8 +5,10 @@ import type { Commit, DiffOf } from '../../shared/rpc/git.ts'
 import type { Discarded, Part } from '../../shared/rpc/parts.ts'
 import { Exec } from '../Exec.ts'
 import { Threads } from '../Threads.ts'
+import { isStrange } from '../worktrees/repo.ts'
 import { countLater, findCommit, inspectBranch, listBranches, listUnpushed, readReplaced } from './branches.ts'
 import { requireRoot } from './changes.ts'
+import { Hookless } from './git.ts'
 import { applyParts, putBack } from './parts.ts'
 import { turnOf } from './turns.ts'
 
@@ -18,7 +20,12 @@ export const branchHandlers = Effect.gen(function* () {
   const look = <A>(place: Place, work: (root: string) => Effect.Effect<A, Rejected, Exec>) =>
     Effect.flatMap(find(place), work).pipe(Effect.provideService(Exec, exec))
   const change = <A>(place: Place, work: (root: string) => Effect.Effect<A, Rejected, Exec>) =>
-    look(place, (root) => Semaphore.withPermit(turnOf(root), work(root)))
+    look(place, (root) =>
+      isStrange(root).pipe(
+        Effect.flatMap((hookless) => Effect.provideService(work(root), Hookless, hookless)),
+        Semaphore.withPermit(turnOf(root)),
+      ),
+    )
 
   return {
     ListBranches: ({ place }: { readonly place: Place }) => look(place, listBranches),

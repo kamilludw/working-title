@@ -2,10 +2,11 @@ import { Effect, Schedule, Stream } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import { Commit, type GitAction, type GitEvent } from '../../shared/rpc/git.ts'
 import { Desktop } from '../Desktop.ts'
+import { isStrange } from '../worktrees/repo.ts'
 import { findTarget, readStatus } from './changes.ts'
 import { refuseMarks, takeSide } from './conflicts.ts'
 import { fileIn } from './diff.ts'
-import { git, loudGit, onPaths, tryGit } from './git.ts'
+import { git, Hookless, loudGit, onPaths, tryGit } from './git.ts'
 import { abort, goOn, update } from './operations.ts'
 import { readBefore, readStopped } from './stopped.ts'
 
@@ -184,8 +185,7 @@ const withWayBack = (root: string, step: Emits<string>, files: boolean): Emits<G
     }),
   )
 
-/** Emits what git says, and the way back after a step that moved the branch. An update only begins once it has fetched. */
-export const runAction = (root: string, action: GitAction): Emits<GitEvent> => {
+const runAny = (root: string, action: GitAction): Emits<GitEvent> => {
   if (action._tag === 'Update')
     return Stream.unwrap(
       Effect.map(update(root, action), ({ fetched, joined }) =>
@@ -195,3 +195,9 @@ export const runAction = (root: string, action: GitAction): Emits<GitEvent> => {
   const step = run(root, action)
   return isMove(action) ? withWayBack(root, step, action._tag !== 'Commit') : saying(step)
 }
+
+/** Emits what git says, and the way back after a step that moved the branch. An update only begins once it has fetched. */
+export const runAction = (root: string, action: GitAction): Emits<GitEvent> =>
+  Stream.unwrap(
+    Effect.map(isStrange(root), (hookless) => Stream.provideService(runAny(root, action), Hookless, hookless)),
+  )
