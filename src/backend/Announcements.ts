@@ -123,6 +123,15 @@ const limitIn = (thread: Thread, items: Transcript['items']) => {
   return last?._tag === 'Notice' && last.obstacle?._tag === 'Limit' ? limitOf(thread) : null
 }
 
+/**
+ * Whether running into a known limit is news after the last message: the user wrote it, or it was to go on after that
+ * limit. A follow-up the user set counts as theirs.
+ */
+const isTry = (items: Transcript['items']) => {
+  const last = items.findLast(({ content }) => content._tag === 'UserMessage')?.content
+  return last?._tag === 'UserMessage' && (last.by === undefined || last.by === 'limit')
+}
+
 export const notification = (
   thread: Thread,
   project: string | null,
@@ -182,8 +191,8 @@ export const layer = (main: MainPort) =>
       const preferences = yield* Preferences
       /** The news of each thread that has been dealt with. */
       const told = new Map<ThreadId, string>()
-      /** By account, the limit that was announced last. */
-      const limits = new Map<AccountId, string>()
+      /** By account, the limit that was announced last, and the chats that began a turn since. */
+      const limits = new Map<AccountId, { readonly key: string; readonly tried: Set<ThreadId> }>()
       /** What is told unless it changes before. */
       const late = yield* FiberMap.make<ThreadId>()
       let busy = ''
@@ -220,11 +229,12 @@ export const layer = (main: MainPort) =>
         const first = yield* Effect.option(Stream.runHead(threads.watch(thread.id)))
         const snapshot = Option.getOrUndefined(Option.flatten(first))
         if (snapshot?._tag !== 'Snapshot') return
-        // Another chat has said so.
         const limit = limitIn(thread, snapshot.items)
-        if (limit && limits.get(thread.account) === limit.key) return
+        const known = limits.get(thread.account)
+        // Another chat has said so, unless somebody tried again in this one.
+        if (limit && known?.key === limit.key && !(known.tried.has(thread.id) && isTry(snapshot.items))) return
         main.postMessage(notification(thread, projectOf(all, thread), snapshot, sound))
-        if (limit) limits.set(thread.account, limit.key)
+        if (limit) limits.set(thread.account, { key: limit.key, tried: new Set() })
       })
 
       const announce = Effect.fnUntraced(function* (thread: Thread) {
@@ -246,12 +256,12 @@ export const layer = (main: MainPort) =>
 
       const onWorkspace = Effect.fnUntraced(function* (workspace: Workspace, index: number) {
         const { threads: chats } = workspace
-        // Somebody tries again, so running into the same limit after that is news.
-        for (const { account, id, state } of chats)
-          if (limits.has(account) && isActive(state)) {
-            const before = all.threads.find((thread) => thread.id === id)
-            if (before && !isActive(before.state)) limits.delete(account)
-          }
+        for (const { account, id, state } of chats) {
+          const limit = limits.get(account)
+          if (!limit || !isActive(state)) continue
+          const before = all.threads.find((thread) => thread.id === id)
+          if (before && !isActive(before.state)) limit.tried.add(id)
+        }
         all = workspace
         yield* tellBusy
         // What was unread when the app was closed is no news, but that it crashed is.

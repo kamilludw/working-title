@@ -349,6 +349,43 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('is a known plan limit not again for what the app sends by itself', () =>
+    Effect.gen(function* () {
+      const { news, newThread, threads, until } = yield* (yield* setup).launch
+      const told = () => news().flatMap((it) => (it._tag === 'Notify' ? [it.threadId] : []))
+      const [noon, later] = ['2100-01-01T12:00:00', '2100-01-02T12:00:00']
+      const reach = Effect.fnUntraced(function* (
+        id: ThreadId,
+        at: string,
+        by?: Parameters<typeof threads.sendTurn>[3],
+      ) {
+        yield* threads.sendTurn(id, `limit ${at}`, [], by)
+        yield* threads.workspace.pipe(
+          Stream.takeUntil((all) => all.threads.find((thread) => thread.id === id)?.state._tag === 'Failed'),
+          Stream.runDrain,
+        )
+        yield* Effect.sleep('100 millis')
+      })
+      const chats = [yield* newThread, yield* newThread, yield* newThread, yield* newThread]
+      const [first, followedUp, checked, lookedAfter] = chats as [ThreadId, ThreadId, ThreadId, ThreadId]
+      yield* reach(first, noon, 'check')
+      yield* reach(followedUp, noon, 'followUp')
+      yield* reach(checked, noon, 'check')
+      yield* reach(lookedAfter, noon, 'pullRequest')
+      assert.deepStrictEqual(told(), [first])
+      // The user tries in one of those, and hears of it once more.
+      yield* reach(checked, noon)
+      assert.deepStrictEqual(told(), [first, checked])
+      yield* reach(lookedAfter, noon, 'pullRequest')
+      assert.deepStrictEqual(told(), [first, checked])
+      // It was to go on after the limit and couldn't, which nobody else tells.
+      yield* reach(followedUp, noon, 'limit')
+      assert.deepStrictEqual(told(), [first, checked, followedUp])
+      yield* reach(lookedAfter, later, 'pullRequest')
+      yield* until(() => told().at(-1) === lookedAfter)
+    }),
+  )
+
   it.live('is a plan limit for the next chat when they looked at the first', () =>
     Effect.gen(function* () {
       const { news, newThread, threads, until } = yield* (yield* setup).launch
