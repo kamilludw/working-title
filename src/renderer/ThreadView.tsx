@@ -512,7 +512,7 @@ export const ThreadView = ({
       </Transcript>
       {isPlanAbove && steps.content._tag === 'Plan' && (
         <div className="mx-auto w-full max-w-3xl px-5 pb-2">
-          <PlanView steps={steps.content.steps} />
+          <PlanView id={steps.id} steps={steps.content.steps} />
         </div>
       )}
       {newcomer && (

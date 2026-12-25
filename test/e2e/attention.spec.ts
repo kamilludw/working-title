@@ -541,6 +541,20 @@ test('a step that a search opened is still open when you come back to the chat',
   await expect(output).toBeVisible()
 })
 
+test('a plan that you opened is still open when you come back to the chat', async ({ hearthside }) => {
+  const { page } = hearthside
+  const last = page.getByText('Run the tests')
+  await hearthside.send('work')
+  await page.getByText('2 of 3:').click()
+  await expect(last).toBeVisible()
+  await hearthside.newThread()
+  await expect(last).toHaveCount(0)
+  await hearthside.sidebar().getByRole('button', { name: /work/ }).first().click()
+  await expect(last).toBeVisible()
+  await page.getByText('2 of 3:').click()
+  await expect(last).toBeHidden()
+})
+
 test('what a search opened stays put when the chat gets another match before it', async ({ hearthside }) => {
   const { page } = hearthside
   const log = hearthside.transcript()

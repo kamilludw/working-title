@@ -1,5 +1,5 @@
 import { useAtomValue } from '@effect/atom-react'
-import { createContext, memo, type ReactNode, type RefCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, memo, type ReactNode, type RefCallback, useContext, useMemo } from 'react'
 import { flushSync } from 'react-dom'
 import {
   changeLine,
@@ -20,6 +20,7 @@ import { Icon, IconButton } from './Icon.tsx'
 import { InlineCode } from './InlineCode.tsx'
 import { MessageActions } from './MessageActions.tsx'
 import { todayAtom } from './now.ts'
+import { useOpen } from './opened.ts'
 import { partsOf, startOf } from './ownText.ts'
 import { PassOn } from './PassOn.tsx'
 import { Picture } from './Picture.tsx'
@@ -38,34 +39,6 @@ const STATUS: Record<ItemStatus, string | null> = {
 
 /** The steps that wait for the user's permission. */
 export const AskedContext = createContext<ReadonlyArray<ItemId>>([])
-
-/** Items that are open, also once they join a row, which draws them anew. */
-const opened = new Set<ItemId>()
-
-/** `revealed` opens it. The user can still close it. */
-const useOpen = (of: ReadonlyArray<ItemId>, isRevealed: boolean) => {
-  const wanted = isRevealed || of.some((id) => opened.has(id))
-  const [open, setOpen] = useState(wanted)
-  const [revealed, setRevealed] = useState(wanted)
-  // Not in an effect: what is in here has to be there before the transcript looks for the text in it.
-  if (revealed !== wanted) {
-    setRevealed(wanted)
-    if (wanted) setOpen(true)
-  }
-  const remember = () => {
-    if (of.length === 1) for (const id of of) opened.add(id)
-  }
-  // What a search opened stays open too.
-  useEffect(() => {
-    if (isRevealed) remember()
-  }, [isRevealed])
-  const toggle = (open: boolean) => {
-    setOpen(open)
-    if (open) remember()
-    else for (const id of of) opened.delete(id)
-  }
-  return [open, toggle] as const
-}
 
 /** One line that opens. What is in it only exists while it is open: a long chat has megabytes of output. */
 const Details = (props: {
@@ -317,7 +290,7 @@ const ItemView = ({
         </Details>
       )
     case 'Plan':
-      return <PlanView steps={content.steps} />
+      return <PlanView id={item.id} steps={content.steps} />
     case 'Proposal':
       return (
         <section aria-label="Proposed plan" className="rounded-lg border border-line px-4 py-3">
