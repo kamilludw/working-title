@@ -10,7 +10,7 @@ import { Watch } from '../Watch.ts'
 import { runAction } from './actions.ts'
 import { findRoot, readChanges, requireRoot } from './changes.ts'
 import { readConflict, saveConflict } from './conflicts.ts'
-import { makeDiffReader } from './diff.ts'
+import { makeDiffReader, makeVersionsReader } from './diff.ts'
 import { turnOf } from './turns.ts'
 
 /** In milliseconds. A Mac that is busy for a moment is no reason to show what is long gone. */
@@ -109,6 +109,15 @@ export const gitHandlers = Effect.gen(function* () {
         return moments.pipe(
           Stream.mapEffect(() => read),
           Stream.filter((diff) => diff !== null),
+        )
+      }).pipe(Stream.unwrap, Stream.provideContext(services)),
+    WatchVersions: ({ diffs, place }: { readonly place: Place; readonly diffs: ReadonlyArray<DiffOf> }) =>
+      Effect.gen(function* () {
+        const root = yield* rootOf(place)
+        const read = unhurried(makeVersionsReader(root, diffs))
+        return watch.changes(root).pipe(
+          Stream.mapEffect(() => read),
+          Stream.changesWith((a, b) => a.join() === b.join()),
         )
       }).pipe(Stream.unwrap, Stream.provideContext(services)),
     WatchConflict: ({ path, place }: { readonly place: Place; readonly path: string }) =>

@@ -64,6 +64,7 @@ import { isWritten, type ReviewComment, toMessage } from './review.ts'
 import { Squash, SquashButton } from './Squash.tsx'
 import { ConflictList, StoppedBar, UpdateBar } from './StoppedBar.tsx'
 import { useSecondOpinion } from './secondOpinion.ts'
+import { useSeen } from './seenFiles.ts'
 import type { Step } from './steps.ts'
 import { panelAtom } from './ui.ts'
 import { useGit, useHandToChat, useSlowAction } from './useGit.ts'
@@ -238,6 +239,7 @@ const FileRow = memo(
     prefix,
     comments,
     open,
+    seen,
     busy,
   }: {
     readonly place: Place
@@ -247,6 +249,8 @@ const FileRow = memo(
     /** How many wait. */
     readonly comments: number
     readonly open: boolean
+    /** Whether the user had these changes open before. */
+    readonly seen: boolean
     /** While git is at something else, which can take minutes. */
     readonly busy: boolean
   }) => {
@@ -282,14 +286,14 @@ const FileRow = memo(
             type="button"
             data-main
             aria-expanded={open}
-            title={`${status[0]?.toUpperCase()}${status.slice(1)}: ${from === null ? '' : `${from} → `}${path}`}
+            title={`${status[0]?.toUpperCase()}${status.slice(1)}: ${from === null ? '' : `${from} → `}${path}${seen ? ' (seen)' : ''}`}
             className="flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left"
             onClick={toggle}
           >
             <Icon name="chevron" className={`text-muted ${open ? 'rotate-90' : ''}`} />
             <span className={`w-3 shrink-0 text-center font-mono text-xs font-semibold ${color}`}>{letter}</span>
             <span className="flex min-w-0 flex-1 items-baseline gap-2">
-              <span className="max-w-full shrink-0 truncate">{path.slice(slash)}</span>
+              <span className={`max-w-full shrink-0 truncate ${seen ? 'text-muted' : ''}`}>{path.slice(slash)}</span>
               <span className="truncate text-xs text-muted">{path.slice(0, Math.max(0, slash - 1))}</span>
             </span>
             {comments > 0 && (
@@ -346,6 +350,7 @@ const FileRow = memo(
   (a, b) =>
     a.place === b.place &&
     a.open === b.open &&
+    a.seen === b.seen &&
     a.busy === b.busy &&
     a.prefix === b.prefix &&
     a.comments === b.comments &&
@@ -370,9 +375,10 @@ const Rows = ({
   readonly prefix: string
   readonly counts: Readonly<Record<string, number>>
   readonly opened: ReadonlySet<string>
+  readonly seen: ReadonlySet<string>
   readonly busy: boolean
 }) => {
-  const { busy, comparison, counts, opened, place, prefix } = of
+  const { busy, comparison, counts, opened, place, prefix, seen } = of
   const [near, setNear] = useState(first)
   const wanted = useContext(Wanted)
   if (!near && files.some(({ path }) => openKey(comparison, path) === wanted)) setNear(true)
@@ -396,6 +402,7 @@ const Rows = ({
       prefix={prefix}
       comments={countIn(counts, comparison, file.path)}
       open={opened.has(openKey(comparison, file.path))}
+      seen={seen.has(file.path)}
       busy={busy}
     />
   ))
@@ -462,6 +469,7 @@ const Files = ({
   readonly name?: string
 }) => {
   const opened = useAtomValue(openFilesAtom(place))
+  const seen = useSeen(place, group)
   const commentCounts = useAtomValue(commentCountsAtom(place.threadId))
   const counts = useMemo(() => JSON.parse(commentCounts), [commentCounts])
   const { busy } = useSlowAction(place)
@@ -488,6 +496,7 @@ const Files = ({
             prefix={prefix}
             counts={counts}
             opened={opened}
+            seen={seen}
             busy={busy}
           />
         ))}

@@ -77,6 +77,37 @@ test('review the changes, comment on them and hand that to the chat', async ({ h
   )
 })
 
+test('a file that was read is muted until its changes are others', async ({ hearthside }) => {
+  const { page } = hearthside
+  prepare(hearthside)
+  await hearthside.panel('Changes')
+  const panel = page.getByRole('complementary', { name: 'Changes' })
+  const seen = panel.getByTitle(/\(seen\)$/)
+  await expect(panel.getByRole('listitem')).toHaveCount(3)
+  await expect(seen).toHaveCount(0)
+  await file(page, 'cart.ts').click()
+  await expect(seen).toHaveCount(1)
+  await file(page, 'basket.ts').click()
+  await expect(seen).toHaveCount(2)
+  await page.getByRole('button', { name: 'basket.ts', expanded: true }).click()
+
+  hearthside.write('src/new/basket.ts', 'export class Basket {}\n')
+  await expect(seen).toHaveCount(1)
+  await expect(seen).toContainText('cart.ts')
+  // Also after a restart, and in the list of what is staged.
+  await page.reload()
+  await expect(seen).toContainText('cart.ts')
+  await panel.getByRole('button', { name: 'Stage src/cart.ts' }).click()
+  await expect(panel.getByRole('region', { name: 'Staged', exact: true }).getByTitle(/\(seen\)$/)).toBeVisible()
+  await file(page, 'basket.ts').click()
+  await expect(seen).toHaveCount(2)
+  // Each chat has its own. An unused one would be opened again.
+  await hearthside.send('hello')
+  await hearthside.newThread()
+  await expect(panel.getByRole('listitem')).toHaveCount(3)
+  await expect(seen).toHaveCount(0)
+})
+
 test('comment on a file that is open twice', async ({ hearthside }) => {
   const { page } = hearthside
   prepare(hearthside)

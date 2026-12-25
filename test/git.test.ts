@@ -20,13 +20,13 @@ import { Exec } from '../src/backend/Exec.ts'
 import { runAction } from '../src/backend/git/actions.ts'
 import { parseDiff, readChanges } from '../src/backend/git/changes.ts'
 import { saveCheckpoint } from '../src/backend/git/checkpoints.ts'
-import { fileIn, makeDiffReader } from '../src/backend/git/diff.ts'
+import { fileIn, makeDiffReader, makeVersionsReader } from '../src/backend/git/diff.ts'
 import { newestAsked } from '../src/backend/git/handlers.ts'
 import { slowGitHandlers } from '../src/backend/git/slowHandlers.ts'
 import { type Env, LoginEnv } from '../src/backend/LoginEnv.ts'
 import { Threads } from '../src/backend/Threads.ts'
 import { type Errand, type Item, ItemId, type Place, ProjectId, ThreadId } from '../src/shared/domain.ts'
-import type { ChangedFile, Comparison, GitAction, Repository } from '../src/shared/rpc/git.ts'
+import { type ChangedFile, Commit, type Comparison, type GitAction, type Repository } from '../src/shared/rpc/git.ts'
 
 const trashed: Array<string> = []
 const Tools = Layer.mergeAll(
@@ -540,6 +540,44 @@ describe('git actions', () => {
       assert.include(yield* refusal(amend), 'has changed since')
       yield* run({ ...amend, amend: (yield* read()).commit })
       assert.strictEqual(git('log', '--format=%s'), 'Better\nFirst')
+    }))
+
+  test('know the changes of a file again, wherever they are listed', ({ git, root, write }) =>
+    Effect.gen(function* () {
+      const [commit] = git('rev-parse', 'HEAD').split('\n')
+      const of = (comparison: Comparison, path: string) => ({ comparison, path, from: null, submodule: false })
+      const base = { _tag: 'SinceBase', commit: Commit.make(commit ?? '') } as const
+      const paths = ['a.txt', 'gone.txt', 'new.txt']
+      const read = makeVersionsReader(
+        root,
+        paths.map((path) => of(UNSTAGED, path)),
+      )
+      write('a.txt', 'one\n')
+      rmSync(join(root, 'gone.txt'))
+      write('new.txt', 'new\n')
+      const first = yield* read
+      assert.strictEqual(new Set(first).size, 3)
+      // Written again, but the same.
+      write('a.txt', 'two\n')
+      const [changed, ...others] = yield* read
+      write('a.txt', 'one\n')
+      assert.notStrictEqual(changed, first[0])
+      assert.deepStrictEqual(others, first.slice(1))
+      assert.deepStrictEqual(yield* read, first)
+
+      const since = makeVersionsReader(
+        root,
+        paths.map((path) => of(base, path)),
+      )
+      assert.deepStrictEqual(yield* since, first)
+      git('add', '-A')
+      const staged = yield* makeVersionsReader(
+        root,
+        paths.map((path) => of(STAGED, path)),
+      )
+      assert.deepStrictEqual(staged, first)
+      git('commit', '-qm', 'Second')
+      assert.deepStrictEqual(yield* since, first)
     }))
 
   test('stop a hook with all that it started', ({ root, run, write }) =>

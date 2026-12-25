@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
 import { Effect } from 'effect'
@@ -27,7 +28,10 @@ interface Side {
   readonly size: number
   readonly read: Effect.Effect<Buffer, Rejected, Exec>
 }
-type Read = Effect.Success<ReturnType<typeof readSides>>
+interface Read {
+  readonly before: Side | null
+  readonly after: Side | null
+}
 
 const fileSide = Effect.fnUntraced(function* (root: string, path: string) {
   const at = yield* fileIn(root, path)
@@ -69,10 +73,10 @@ const copiesFor = (
   }
 }
 
-const readSides = Effect.fnUntraced(function* (root: string, { comparison, from, path }: DiffOf) {
+const readSides = Effect.fnUntraced(function* (root: string, diffs: ReadonlyArray<DiffOf>) {
   /** Which of git's copies to compare. The first one that exists counts. */
-  const [old, now] = copiesFor(comparison, from ?? path, path)
-  const names = [...old, ...now]
+  const copies = diffs.map(({ comparison, from, path }) => copiesFor(comparison, from ?? path, path))
+  const names = copies.flat(2)
   const answers = (yield* git(['cat-file', '-Z', '--batch-check=%(objecttype) %(objectname) %(objectsize)'], {
     cwd: root,
     input: names.map((name) => `${name}\0`).join(''),
@@ -89,11 +93,14 @@ const readSides = Effect.fnUntraced(function* (root: string, { comparison, from,
         }
       })
       .find((side) => side !== null) ?? null
-  return {
-    before: copyOf(old),
-    after: endsInFiles(comparison) ? yield* fileSide(root, path) : copyOf(now),
-  }
+  return yield* Effect.forEach(diffs, ({ comparison, path }, index) => {
+    const [old, now] = copies[index] ?? [[], []]
+    const after = endsInFiles(comparison) ? fileSide(root, path) : Effect.succeed(copyOf(now))
+    return Effect.map(after, (after): Read => ({ before: copyOf(old), after }))
+  })
 })
+const readBoth = (root: string, of: DiffOf) =>
+  Effect.map(readSides(root, [of]), ([sides]) => sides ?? { before: null, after: null })
 
 const toDiff = Effect.fnUntraced(function* ({ after, before }: Read) {
   if (Math.max(before?.size ?? 0, after?.size ?? 0) > MAX_FILE_SIZE) return { _tag: 'TooLarge' } satisfies Diff
@@ -104,7 +111,7 @@ const toDiff = Effect.fnUntraced(function* ({ after, before }: Read) {
   return { _tag: 'Text', before: old?.toString() ?? null, after: now?.toString() ?? null } satisfies Diff
 })
 
-export const readDiff = (root: string, of: DiffOf) => Effect.flatMap(readSides(root, of), toDiff)
+export const readDiff = (root: string, of: DiffOf) => Effect.flatMap(readBoth(root, of), toDiff)
 
 /** Reads a diff again and again, but only what is new. Null when nothing is. */
 export const makeDiffReader = (root: string, of: DiffOf) => {
@@ -120,11 +127,39 @@ export const makeDiffReader = (root: string, of: DiffOf) => {
       last = log
       return { _tag: 'Submodule', log } satisfies Diff
     }
-    const sides = yield* readSides(root, of)
+    const sides = yield* readBoth(root, of)
     const version = `${sides.before?.version} → ${sides.after?.version}`
     if (last === version) return null
     const diff = yield* toDiff(sides)
     last = version
     return diff
+  })
+}
+
+const sha1 = (...parts: ReadonlyArray<string | Buffer>) =>
+  parts.reduce((hash, part) => hash.update(part), createHash('sha1')).digest('hex')
+
+/** Reads what stands for each of some diffs: the same for the same two sides, whatever they are a comparison of. */
+export const makeVersionsReader = (root: string, diffs: ReadonlyArray<DiffOf>) => {
+  /** Files are only read when something was written to them. */
+  const known = new Map<string, { readonly version: string; readonly id: string }>()
+  const idOf = Effect.fnUntraced(function* ({ comparison, path }: DiffOf, { read, size, version }: Side) {
+    if (!endsInFiles(comparison) || size > MAX_FILE_SIZE) return version
+    const last = known.get(path)
+    if (last?.version === version) return last.id
+    const content = yield* read
+    // As git names it, so that a file is still the same once it is staged.
+    const id = sha1(`blob ${content.length}\0`, content)
+    known.set(path, { version, id })
+    return id
+  })
+  return Effect.gen(function* () {
+    const all = yield* readSides(root, diffs)
+    return yield* Effect.forEach(diffs, (diff, index) => {
+      const { after = null, before = null } = all[index] ?? {}
+      return Effect.map(after === null ? Effect.succeed('') : idOf(diff, after), (now) =>
+        sha1(`${before?.version ?? ''} ${now}`).slice(0, 16),
+      )
+    })
   })
 }

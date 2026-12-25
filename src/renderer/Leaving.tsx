@@ -4,6 +4,7 @@ import { useCallback, useEffect } from 'react'
 import type { Thread, ThreadId } from '../shared/domain.ts'
 import { useCall } from './call.ts'
 import { leavingAtom } from './leavingChats.ts'
+import { NOTHING_SEEN, seenAtom } from './seenFiles.ts'
 
 /** So long the user can have a chat back, in milliseconds. */
 const PATIENCE = 10_000
@@ -41,16 +42,18 @@ export const useUndoDelete = () => {
 const Farewell = ({ id }: { readonly id: ThreadId }) => {
   const call = useCall()
   const setLeaving = useAtomSet(leavingAtom)
+  const setSeen = useAtomSet(seenAtom(id))
   useEffect(() => {
     const forGood = async () => {
       // Its project may have taken it along.
       await call((client) => Effect.ignore(client('DeleteThread', { threadId: id })))
+      setSeen(NOTHING_SEEN)
       setLeaving((leaving) => leaving.filter((other) => other.id !== id))
     }
     // The app was closed before it was time.
     const timer = setTimeout(forGood, recent.has(id) ? PATIENCE : 0)
     return () => clearTimeout(timer)
-  }, [id, call, setLeaving])
+  }, [id, call, setLeaving, setSeen])
   return null
 }
 export const Farewells = () => useAtomValue(leavingAtom).map(({ id }) => <Farewell key={id} id={id} />)

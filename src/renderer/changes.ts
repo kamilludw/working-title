@@ -11,6 +11,7 @@ import { countComments, type Spot } from './changedFiles.ts'
 import { OPERATIONS } from './conflicts.ts'
 import { folderAtom, type PlaceIn, placeInAtom } from './files/state.ts'
 import type { ReviewComment } from './review.ts'
+import { seenAtom, withLooked } from './seenFiles.ts'
 import type { Step } from './steps.ts'
 import { placeOf, saved } from './ui.ts'
 import { whileVisible } from './visible.ts'
@@ -61,7 +62,17 @@ export const diffAtom = Atom.family((key: string) => {
 
 const NOTHING_OPEN: ReadonlySet<string> = new Set()
 /** The files whose diff is shown. */
-export const openFilesAtom = Atom.family((_: Place) => Atom.make(NOTHING_OPEN).pipe(Atom.keepAlive))
+export const openFilesAtom = Atom.family((place: Place) => {
+  const seen = seenAtom(place.threadId ?? place.projectId)
+  const open: Atom.Writable<ReadonlySet<string>> = Atom.writable(
+    () => NOTHING_OPEN,
+    (context, now: ReadonlySet<string>) => {
+      context.set(seen, withLooked(context.get(seen), context.get(open), now))
+      context.setSelf(now)
+    },
+  ).pipe(Atom.keepAlive)
+  return open
+})
 /** Where the lists were left. */
 export const spotsAtom = Atom.family((_: Place) =>
   Atom.make<Readonly<Partial<Record<ChangesScope, Spot | null>>>>({}).pipe(Atom.keepAlive),
