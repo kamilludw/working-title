@@ -174,7 +174,7 @@ const WORKING = 'working'
 const PREPARING = 'preparing'
 /** The setting with what `setUnread` did. */
 const SET_UNREAD = 'setUnread'
-/** The setting with the threads whose last turn the user stopped. */
+/** The setting with the threads that only the user can say go on, as `isHalted` tells. */
 const HALTED = 'halted'
 
 /** Everything known about a thread that has been opened since launch. */
@@ -200,6 +200,8 @@ interface Live {
   stopped: boolean
   /** The turn began without the user while messages were queued, so those go on waiting for the user. */
   held: boolean
+  /** The agent began the turn by itself, without a message. */
+  woken: boolean
   /** The agent has begun the turn for the newest message, so that is in its conversation. */
   begun: boolean
   /** How many of the first queued messages can't wait for the end of the turn. */
@@ -325,7 +327,10 @@ export class Threads extends Context.Service<
     readonly finished: Stream.Stream<Finished>
     /** The threads that were working when the app crashed before this launch. */
     readonly cutOff: ReadonlyArray<ThreadId>
-    /** Whether the user stopped its last turn, also before a restart, and nothing was sent since. */
+    /**
+     * Whether only the user can say that it goes on: they stopped it, also before a restart, or a follow-up came after
+     * a turn that got no further, and they have sent nothing since.
+     */
     readonly isHalted: (id: ThreadId) => Effect.Effect<boolean>
     /** Adds something that no agent did to a thread, or replaces it. */
     readonly putItem: (id: ThreadId, item: Item) => Effect.Effect<void, Rejected>
@@ -460,7 +465,10 @@ export class Threads extends Context.Service<
       const settingOf = (name: string) => JSON.parse(settings.find(({ key }) => key === name)?.value ?? '[]')
       const marked: ReadonlyArray<readonly [ThreadId, number]> = settingOf(SET_UNREAD)
       for (const [id, unread] of marked) setByUser.set(id, unread)
-      /** The user stopped the last turn of these and nothing was sent since, so nobody but the user goes on with it. */
+      /**
+       * A turn of these was stopped, or a message that went by itself came after one that got no further. The user has
+       * sent nothing since, so nobody else goes on with it.
+       */
       const halted = new Set<ThreadId>(settingOf(HALTED))
       const setHalted = (id: ThreadId, is: boolean) =>
         Effect.suspend(() => {
@@ -597,6 +605,7 @@ export class Threads extends Context.Service<
           stopRequested: false,
           stopped: false,
           held: false,
+          woken: false,
           begun: false,
           steering: 0,
           handed: new Set(),
@@ -764,7 +773,7 @@ export class Threads extends Context.Service<
           yield* addItem(thread, { _tag: 'Notice', text, ...(obstacle && { obstacle }) }, 'failed')
         }
         const { id } = thread.row
-        const { startedAt, steering, stopped, workingSince } = thread
+        const { startedAt, steering, stopped, woken, workingSince } = thread
         // It was about this turn: an agent can start the next one by itself.
         thread.stopped = false
         // What it didn't read, it never gets.
@@ -788,7 +797,7 @@ export class Threads extends Context.Service<
           unread,
           state: failure === null ? { _tag: 'Idle' } : { _tag: 'Failed', ...failure },
         })
-        if (failure === null && !halted.has(id) && workingSince !== null)
+        if (failure === null && !stopped && !(woken && halted.has(id)) && workingSince !== null)
           yield* PubSub.publish(finished, { threadId: id, since: workingSince })
       })
 
@@ -858,6 +867,7 @@ export class Threads extends Context.Service<
               thread.workingSince = message?.id ?? null
               thread.startedAt = Date.now()
               thread.held = thread.row.queue.length > 0
+              thread.woken = true
               yield* noteWorking
             }
             return yield* refreshRunning(thread)
@@ -1153,8 +1163,8 @@ export class Threads extends Context.Service<
       ) {
         const { images, text } = message
         thread.held = !isAttended && thread.row.queue.length > 0
-        thread.stopRequested = thread.stopped = thread.begun = false
-        yield* setHalted(thread.row.id, false)
+        thread.stopRequested = thread.stopped = thread.begun = thread.woken = false
+        if (isAttended) yield* setHalted(thread.row.id, false)
         thread.steering = 0
         thread.startedAt = Date.now()
         const { title: before } = thread.row
@@ -1311,7 +1321,10 @@ export class Threads extends Context.Service<
         const message = { text, images }
         if (isEmpty(message)) return yield* nothingToSend
         const thread = yield* open(id)
+        const hasFailed = stateOf(id)._tag === 'Failed'
         yield* claimTurn(thread)
+        // The state is about to say otherwise.
+        if (by !== undefined && hasFailed) yield* setHalted(id, true)
         yield* orGiveUp(thread, beginTurn(thread, message, by))
       })
 

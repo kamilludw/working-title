@@ -201,10 +201,12 @@ export const makeChecks = Effect.fnUntraced(function* (store: CareStore) {
       return null
     }).pipe(Effect.raceFirst(goesOn(threadId)))
     if (outcome !== 'failed') return
-    // Its account may be in use by Settings, say.
-    const isDealtWith = yield* fix(threadId).pipe(
-      Effect.catch((error) => Effect.as(Effect.logWarning('check not handed over', error), false)),
-    )
+    const isDealtWith =
+      !(yield* threads.isHalted(threadId)) &&
+      (yield* fix(threadId).pipe(
+        // Its account may be in use by Settings, say.
+        Effect.catch((error) => Effect.as(Effect.logWarning('check not handed over', error), false)),
+      ))
     if (!isDealtWith) yield* threads.markUnread(threadId)
   })
 

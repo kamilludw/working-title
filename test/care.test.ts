@@ -1009,6 +1009,47 @@ describe('a chat that looks after its pull request', () => {
     120_000,
   )
 
+  it.live(
+    'hears nothing either after a follow-up on such a turn, whose own work is checked but not fixed',
+    () =>
+      Effect.gen(function* () {
+        const { gitHub, launch } = yield* setup
+        gitHub.set({ pullRequests: [broken('a')], failedLog: 'expected 2' })
+        const NEWS = 'Pull request #12 has news. The agent gets it once you go on.'
+        const first = yield* launch
+        yield* first.care.SetCheckCommand({ projectId: first.projectId, command: 'exit 1' })
+        const [stopped, cutOff] = [yield* first.newThread, yield* first.newThread]
+        for (const id of [stopped, cutOff]) {
+          yield* first.care.SetFixing({ threadId: id, on: true })
+          yield* first.threads.sendTurn(id, 'wait')
+          yield* first.until(first.threads.findThread(id), ({ state }) => state._tag === 'Running')
+        }
+        yield* first.threads.interrupt(stopped)
+        yield* first.idle(stopped)
+        yield* first.quit
+
+        const next = yield* launch
+        const quit = 'The app was quit while the agent was working.'
+        for (const [id, before] of [
+          [stopped, ['user']],
+          [cutOff, ['user', quit]],
+        ] as const) {
+          yield* next.threads.sendTurn(id, `write ${id}.txt`, [], 'later')
+          yield* next.lastly(id, 'check failed')
+          yield* next.care.LookAfter({ threadId: id, pullRequest: 12 })
+          assert.deepStrictEqual(yield* next.lastly(id, 'has news'), [...before, 'user', 'check failed', NEWS])
+          yield* next.care.LookAfter({ threadId: id, pullRequest: null })
+        }
+        yield* next.care.SetCheckCommand({ projectId: next.projectId, command: '' })
+        yield* next.threads.sendTurn(stopped, 'hello')
+        yield* next.idle(stopped)
+        yield* next.care.LookAfter({ threadId: stopped, pullRequest: 12 })
+        yield* next.lastly(stopped, 'pullRequest')
+        yield* next.quit
+      }),
+    120_000,
+  )
+
   it.effect(
     'hears nothing in the seconds that a sleeping Mac wakes, but once it is there to stay',
     () =>
