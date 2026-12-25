@@ -99,6 +99,15 @@ describe('Claude turns', () => {
       failure: { reason: 'A hook stopped Claude.' },
     })
   })
+  it('fail also when the hook gives no reason', () => {
+    const failure = (kind: string, rest: object = {}) =>
+      feed(running, message({ ...refused, prompt_submit_outcome: { kind, prompt_kept: false, ...rest } }), idle)
+    const refusal = { reason: 'A hook refused this message, so Claude hasn’t seen it.' }
+    expect(failure('blocked_by_hook')).toEqual([{ _tag: 'TurnStarted' }, { _tag: 'TurnEnded', failure: refusal }])
+    expect(failure('blocked_by_hook', { reason: '' }).at(-1)).toEqual({ _tag: 'TurnEnded', failure: refusal })
+    const stop = { reason: 'A hook stopped Claude.' }
+    expect(failure('stopped_by_hook')).toEqual([{ _tag: 'TurnStarted' }, { _tag: 'TurnEnded', failure: stop }])
+  })
   it('go on when a hook refuses a message in the middle, which the chat says', () => {
     const conversation = makeConversation('s', [], '/home/plans')
     const id = QueuedId.make('q')

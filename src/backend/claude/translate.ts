@@ -67,7 +67,10 @@ const otherBlock = decode(Struct({ type: Str }))
 /** What a hook made of a message. Missing from the SDK's types. */
 const hooked = decode(
   Struct({
-    prompt_submit_outcome: Struct({ kind: Schema.Literals(['blocked_by_hook', 'stopped_by_hook']), reason: Str }),
+    prompt_submit_outcome: Struct({
+      kind: Schema.Literals(['blocked_by_hook', 'stopped_by_hook']),
+      reason: optionalKey(Str),
+    }),
   }),
 )
 /** What becomes of a message with an id. Missing from the SDK's types. */
@@ -531,7 +534,7 @@ export const makeConversation = (
             outcome.kind === 'blocked_by_hook'
               ? 'A hook refused this message, so Claude hasn’t seen it'
               : 'A hook stopped Claude'
-          const reason = `${what}: ${outcome.reason}`
+          const reason = outcome.reason ? `${what}: ${outcome.reason}` : `${what}.`
           // The work that the message was added to goes on.
           if (isJoined) return [notice(reason)]
           failure = { reason }
