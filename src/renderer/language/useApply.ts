@@ -94,12 +94,11 @@ export const useApply = (place: Place, buffers: Buffers) => {
       const saving: Array<Promise<unknown>> = []
       for (const { changes, doc, file, path, wasSaved } of here) {
         if (!changes || !doc) continue
-        if (registry.get(bufferAtom(file))?.doc !== doc) {
+        if (!buffers.edit(path, doc, changes)) {
           left.push(path)
           continue
         }
         const step = { path, changes, olds: changes.map(({ from, to }) => doc.sliceString(from, to)) }
-        buffers.edit(path, [...changes])
         lines.push(...changedLines(path, applyChanges(doc.toString(), changes), changes))
         const now = registry.get(bufferAtom(file))
         const finish = (isSaved: boolean) => {

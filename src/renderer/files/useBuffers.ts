@@ -1,10 +1,11 @@
 import { isolateHistory } from '@codemirror/commands'
-import type { ChangeSpec, EditorState, TransactionSpec } from '@codemirror/state'
+import type { EditorState, Text, TransactionSpec } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { RegistryContext, useAtomSet } from '@effect/atom-react'
 import { Effect } from 'effect'
 import { useContext, useMemo } from 'react'
 import type { Place } from '../../shared/domain.ts'
+import type { Change } from '../../shared/edits.ts'
 import type { FileContent } from '../../shared/rpc/files.ts'
 import { errorAtom, useCall } from '../call.ts'
 import { baseOf, bufferOf, isUnsaved, keepMine, meet, renamed, saved, takeTheirs } from './buffer.ts'
@@ -119,9 +120,12 @@ export const useBuffers = (place: Place) => {
           if (path !== except && !closeHere(path) && !registry.get(unsavedAtom(fileOf(path)))) forgetFile(path)
         if (except !== null) registry.update(tabs(), (tabs) => show(tabs, except))
       },
-      /** Can be undone. */
-      edit: (path: string, changes: ChangeSpec) =>
-        change(fileOf(path), () => ({ changes, annotations: isolateHistory.of('full') })),
+      /** Can be undone. Does nothing, and says so, when the text isn't the one any more that `changes` are for. */
+      edit: (path: string, of: Text, changes: ReadonlyArray<Change>) => {
+        const isThat = registry.get(bufferAtom(fileOf(path)))?.doc.eq(of) === true
+        if (isThat) change(fileOf(path), () => ({ changes, annotations: isolateHistory.of('full') }))
+        return isThat
+      },
       /** The user's text stays, and replaces the other version when it is saved. */
       keepMine: (path: string) =>
         change(fileOf(path), (buffer) => {

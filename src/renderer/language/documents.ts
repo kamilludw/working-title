@@ -80,7 +80,7 @@ export interface LanguageDocument {
   readonly settled: () => Promise<DocumentState | null>
   /** There is no server for such a file. */
   readonly end: () => void
-  /** Asks about the text as it is now. */
+  /** Asks about the text as it is now. By the time of the answer there can be another one. */
   readonly ask: <A>(request: (client: Client, at: At) => Effect.Effect<A, unknown>) => Promise<Answer<A>>
   /** What the user, or the disk, did to the text on screen. */
   readonly changed: (changes: ChangeDesc) => void
@@ -152,9 +152,9 @@ export const openDocument = (
     settled: () => told.then(() => state),
     end,
     ask: async <A>(request: (client: Client, at: At) => Effect.Effect<A, unknown>): Promise<Answer<A>> => {
-      await send()
       const doc = docNow()
       if (doc === null) return { _tag: 'Failed', why: 'The file is closed.' }
+      await send()
       const exit = await run((client) => request(client, at) as Effect.Effect<A, { readonly message: string }>)
       return Exit.isSuccess(exit)
         ? { _tag: 'Answer', value: exit.value as A, doc }

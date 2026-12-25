@@ -69,12 +69,12 @@ export const useActions = (
     const folder = registry.get(folderAtom(place))
     const file = `${folder}/${path}`
     /** The answer, unless the text is another one now. Says what went wrong. */
-    const current = <A>(answer: Answer<A>, view: EditorView): { readonly value: A } | null => {
+    const current = <A>(answer: Answer<A>): Extract<Answer<A>, { _tag: 'Answer' }> | null => {
       if (answer._tag === 'Failed') {
         say(answer.why)
         return null
       }
-      if (answer.doc.eq(view.state.doc)) return answer
+      if (registry.get(bufferAtom(file))?.doc.eq(answer.doc)) return answer
       say('The text changed meanwhile. Try again.')
       return null
     }
@@ -84,7 +84,6 @@ export const useActions = (
           .get(file)
           ?.ask((client, open) => client('FindDefinition', { ...open, position: positionIn(view.state.doc, at) })) ??
           NOT_KNOWN),
-        view,
       )
       const found = answer?.value
       if (found?._tag === 'Outside') showOutside(found)
@@ -158,7 +157,7 @@ export const useActions = (
         const position = positionIn(view.state.doc, main.head)
         const word = view.state.wordAt(main.head)
         say('Looking…')
-        const answer = current(await known.ask((client, open) => client('FindReferences', { ...open, position })), view)
+        const answer = current(await known.ask((client, open) => client('FindReferences', { ...open, position })))
         if (!answer) return
         const { complete, matches } = answer.value
         if (matches.length === 0) return say('No references found.')
@@ -186,18 +185,15 @@ export const useActions = (
         const position = positionIn(doc, word.from)
         const asked = openTexts()
         say('Looking…')
-        const answer = current(
-          await known.ask((client, open) => client('RenameSymbol', { ...open, position, name })),
-          view,
-        )
+        const answer = current(await known.ask((client, open) => client('RenameSymbol', { ...open, position, name })))
         if (answer) await apply(answer.value.edits, `Renamed to ${name}`, asked, answer.value.complete)
       }),
       format: withView(async (view, known) => {
         if (view.state.readOnly) return say('This file is read-only.')
-        const answer = current(await formatting(view, known, false), view)
+        const answer = current(await formatting(view, known, false))
         if (!answer) return
         if (!answer.value?.length) return say('Nothing to format.')
-        buffers.edit(path, [...answer.value])
+        buffers.edit(path, answer.doc, answer.value)
       }, false),
       /** Saves, formatted first when the user wants that and it doesn't take long. */
       save: async () => {
@@ -208,8 +204,7 @@ export const useActions = (
             known.settled().then((state) => state && formatting(view, known, true)),
             new Promise<Answer<never>>((late) => setTimeout(late, 1_500, { _tag: 'Failed', why: 'It took too long.' })),
           ])
-          if (answer?._tag === 'Answer' && answer.value?.length && answer.doc.eq(view.state.doc))
-            buffers.edit(path, [...answer.value])
+          if (answer?._tag === 'Answer' && answer.value?.length) buffers.edit(path, answer.doc, answer.value)
           const isSaved = await buffers.save(path)
           // Once: it often says no more than that the code isn't finished.
           if (isSaved && answer?._tag === 'Failed' && !hasFailed) {
@@ -230,7 +225,7 @@ export const useActions = (
           main
         const range = rangeIn(view.state.doc, near)
         const asked = openTexts()
-        const answer = current(await known.ask((client, open) => client('QuickFixes', { ...open, range })), view)
+        const answer = current(await known.ask((client, open) => client('QuickFixes', { ...open, range })))
         if (answer?.value.length === 0) say('No quick fix here.')
         else if (answer)
           registry.set(

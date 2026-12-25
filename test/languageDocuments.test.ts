@@ -1,8 +1,15 @@
 import { setDiagnostics } from '@codemirror/lint'
 import { ChangeSet, EditorState, Text } from '@codemirror/state'
 import { describe, expect, it } from '@effect/vitest'
-import { placeProblems } from '../src/renderer/language/documents.ts'
+import { Effect, Exit } from 'effect'
+import { AtomRegistry } from 'effect/reactivity'
+import { vi } from 'vitest'
+import { bufferOf } from '../src/renderer/files/buffer.ts'
+import { bufferAtom } from '../src/renderer/files/state.ts'
+import { openDocument, placeProblems } from '../src/renderer/language/documents.ts'
 import { problemsAsText, selectionAsText } from '../src/renderer/language/useActions.ts'
+import { ProjectId } from '../src/shared/domain.ts'
+import { FileVersion } from '../src/shared/rpc/files.ts'
 import type { Problem } from '../src/shared/rpc/language.ts'
 
 const at = (line: number, from: number, to: number): Problem => ({
@@ -55,6 +62,28 @@ describe('problems of an earlier text', () => {
     // Of a text from before this window knew the file.
     expect(placeProblems(sent.slice(0, 1), [{ version: 0, items: [at(0, 0, 1)] }])).toEqual([])
   })
+})
+
+it('answers about the text that was asked about, not what was typed while it waited', async () => {
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+  const registry = AtomRegistry.make()
+  const buffer = bufferOf('a.ts', { text: 'one', version: FileVersion.make('1') })
+  registry.set(bufferAtom('/w/a.ts'), buffer)
+  const synced = Promise.withResolvers<void>()
+  let calls = 0
+  const run = async () => {
+    if (calls++ === 0) await synced.promise
+    return Exit.succeed(1)
+  }
+  const place = { projectId: ProjectId.make('p'), threadId: null }
+  const document = openDocument(registry, run as never, { place, path: 'a.ts', file: '/w/a.ts' }, () => {})
+  const asked = document.ask(() => Effect.succeed(1))
+  registry.set(bufferAtom('/w/a.ts'), buffer.update({ changes: { from: 3, insert: ' two' } }).state)
+  synced.resolve()
+  const answer = await asked
+  expect(answer._tag === 'Answer' && answer.doc.toString()).toBe('one')
+  document.close()
+  vi.unstubAllGlobals()
 })
 
 it('writes the problems of a file for an agent, without the hints', () => {

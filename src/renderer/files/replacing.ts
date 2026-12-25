@@ -173,13 +173,12 @@ export const useReplace = (place: Place, buffers: Buffers) => {
     for (const step of steps) {
       const { changes, path, source } = step
       if (source._tag === 'Disk') continue
-      if (!docOf(path)?.eq(source.doc)) {
+      // Saved meanwhile, so the new text belongs on disk too.
+      const wasSaved = !registry.get(unsavedAtom(fileOf(path)))
+      if (!buffers.edit(path, source.doc, changes)) {
         refused.push({ path, why: `${path} has changed since.` })
         continue
       }
-      // Saved meanwhile, so the new text belongs on disk too.
-      const wasSaved = !registry.get(unsavedAtom(fileOf(path)))
-      buffers.edit(path, [...changes])
       const doc = docOf(path)
       if (doc) finish(step, { _tag: 'Editor', doc })
       if (wasSaved) void buffers.save(path)
