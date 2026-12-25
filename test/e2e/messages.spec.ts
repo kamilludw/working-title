@@ -169,3 +169,25 @@ test('answer what the agent asks while it goes on, or once it has finished', asy
   await button('Skip').click()
   await expect(hearthside.transcript()).toContainText('Echo: Decide that yourself.')
 })
+
+test('keep a question open while other things come up', async ({ hearthside }) => {
+  const { page } = hearthside
+  const card = page.getByRole('form', { name: 'Questions' })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await hearthside.newThread()
+  await hearthside.send('ask aside twice')
+  // An answer now would stop the agent and take the request away with it.
+  await expect(button('Allow once')).toBeVisible()
+  await expect(page.getByText('Which database?')).toBeVisible()
+  await expect(card).toHaveCount(0)
+  await hearthside.send('later')
+  await button('Allow once').click()
+  await card.getByRole('radio', { name: 'SQLite' }).check()
+  await expect(card.getByText('Which parts first?')).toBeVisible()
+  await expect(card.getByRole('radio', { name: 'SQLite' })).toBeChecked()
+  await card.getByRole('checkbox', { name: 'API' }).check()
+  await button('Answer').click()
+  await expect(hearthside.transcript()).toContainText('Echo: Which database?')
+  await expect(card).toHaveCount(0)
+  await expect(hearthside.transcript()).toContainText('Echo: later')
+})

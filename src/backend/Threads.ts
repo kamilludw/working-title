@@ -915,7 +915,7 @@ export class Threads extends Context.Service<
       })
 
       const asksOf = (thread: Live) => {
-        const [asking] = askingIn(thread.transcript.items)
+        const asking = askingIn(thread.transcript.items).at(-1)
         return asking && { asks: asking.at ?? 0 }
       }
       const refreshRunning = (thread: Live) => {

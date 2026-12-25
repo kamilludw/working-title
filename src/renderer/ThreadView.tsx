@@ -8,9 +8,11 @@ import {
   type Approval,
   ApprovalId,
   accountLabel,
+  askedAt,
   askedBy,
   type Decision,
   type Item,
+  type ItemId,
   isActive,
   isRefusal,
   type Message,
@@ -23,7 +25,7 @@ import {
 import { GO_ON, isInTheWay, obstacleIn, takeOver, unsentIn } from '../shared/limits.ts'
 import { progressOf } from '../shared/obstacleText.ts'
 import { answersAsText, askingIn, DECIDE_YOURSELF, openQuestions } from '../shared/openQuestions.ts'
-import { toHandOver } from '../shared/transcript.ts'
+import { type Transcript as Said, toHandOver } from '../shared/transcript.ts'
 import { AgentPicker } from './AgentPicker.tsx'
 import { askForFocus } from './areas.ts'
 import { type Call, transcriptAtom } from './backend.ts'
@@ -189,6 +191,32 @@ export const ApprovalView = (props: {
 
 /** The card of what the agent asks while it goes on. */
 const ASIDE = ApprovalId.make('aside')
+/** What the agent asks while it goes on, and its card. `send` is for the answer, as it gets that as a message. */
+export const useAside = (threadId: ThreadId, transcript: Said | null, send: (message: Message) => Promise<boolean>) => {
+  /** The last question whose answer is on its way. */
+  const [answered, setAnswered] = useState<ItemId | null>(null)
+  const asking = useMemo(() => {
+    // A message would stop the agent then, and the request with it.
+    if (!transcript || transcript.approvals.length > 0) return []
+    const open = askingIn(transcript.items)
+    return open.at(-1)?.id === answered ? [] : open
+  }, [transcript, answered])
+  const answer = async (answer: Answer) => {
+    const questions = openQuestions(asking)
+    const text = typeof answer === 'string' || isRefusal(answer) ? DECIDE_YOURSELF : answersAsText(questions, answer)
+    const done = await send({ text, images: [] })
+    if (done) setAnswered(asking.at(-1)?.id ?? null)
+    return done
+  }
+  const card = asking.length > 0 && (
+    <QuestionCard
+      threadId={threadId}
+      approval={{ _tag: 'Questions', id: ASIDE, questions: openQuestions(asking) }}
+      onAnswer={answer}
+    />
+  )
+  return { asking, card }
+}
 
 /** Whether a step has yet to do anything. Until then the card that asks for it says all there is. */
 const isUntouched = ({ content, status }: Item) =>
@@ -284,12 +312,7 @@ export const ThreadView = ({
     controls.current?.follow()
     return call((client) => client('SendTurn', { threadId, message, when: now ? 'now' : 'afterTurn' }))
   }
-  /** The agent goes on meanwhile, so it gets the answer as a message. */
-  const answerAside = (answer: Answer) => {
-    const text =
-      typeof answer === 'string' || isRefusal(answer) ? DECIDE_YOURSELF : answersAsText(openQuestions(asking), answer)
-    return send({ text, images: [] }, true)
-  }
+  const { asking, card: aside } = useAside(threadId, transcript, (message) => send(message, true))
   const sendAgain = async () => {
     if (!(await saving.current)) return false
     controls.current?.follow()
@@ -316,8 +339,6 @@ export const ThreadView = ({
       ? items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
       : undefined
   const approvals = transcript?.approvals
-  // Not once an answer is on its way.
-  const asking = useMemo(() => (thread.queue.length > 0 ? [] : askingIn(items)), [transcript, thread.queue.length])
   const asked = useMemo(
     () => approvals?.flatMap((it) => (it._tag === 'Action' && it.item ? [it.item] : [])) ?? [],
     [approvals],
@@ -366,7 +387,7 @@ export const ThreadView = ({
   }
 
   /** What is new goes before where the user was. Only a reply is read from its start. */
-  const isNews = unread || thread.state._tag === 'AwaitingApproval'
+  const isNews = unread || askedAt(thread.state) !== null
   const opensAt = !isNews ? 'before' : thread.state._tag === 'Idle' ? 'reply' : 'end'
   const last = transcript?.items.findLast(({ content }) => ['UserMessage', 'Proposal'].includes(content._tag))?.content
   const proposal = thread.planning && last?._tag === 'Proposal' ? last.text : null
@@ -440,13 +461,7 @@ export const ThreadView = ({
             onAnswer={(answer) => respond(approval.id, answer)}
           />
         ))}
-        {asking.length > 0 && (
-          <QuestionCard
-            threadId={threadId}
-            approval={{ _tag: 'Questions', id: ASIDE, questions: openQuestions(asking) }}
-            onAnswer={answerAside}
-          />
-        )}
+        {aside}
         {obstacle && !unsent && (
           <div data-asks>
             <ObstacleCard

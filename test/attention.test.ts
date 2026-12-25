@@ -152,6 +152,28 @@ describe('what the user hears about', () => {
     }),
   )
 
+  it.live('is each such question once, whatever comes in between', () =>
+    Effect.gen(function* () {
+      const { launch } = yield* setup
+      const first = yield* launch
+      const id = yield* first.newThread
+      yield* first.threads.look([], true)
+      yield* first.threads.sendTurn(id, 'ask aside twice')
+      const bodies = () => first.news().flatMap((it) => (it._tag === 'Notify' ? [it.body] : []))
+      yield* first.until(() => bodies().some((body) => body.startsWith('Run this')))
+      const state = (yield* first.threadOf(id))?.state
+      assert.isTrue(state?._tag === 'AwaitingApproval')
+      if (state?._tag === 'AwaitingApproval') yield* first.threads.respond(id, state.approvalId, 'accept')
+      yield* first.until(() => bodies().some((body) => body.endsWith('Which parts first?')))
+      assert.deepStrictEqual(bodies(), [
+        'Which database?',
+        'Run this command?\nmake test',
+        'Which database?\nWhich parts first?',
+      ])
+      yield* first.quit
+    }),
+  )
+
   it.live('is a chat that finished out of sight, until it is opened', () =>
     Effect.gen(function* () {
       const { dir, launch } = yield* setup

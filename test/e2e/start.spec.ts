@@ -217,6 +217,18 @@ test('compare says why an agent can’t start, and ends when one is deleted', as
   await expect(page.getByRole('button', { name: 'Compare' })).toBeHidden()
 })
 
+test('answer what an agent asks as it goes on next to the other one', async ({ hearthside }) => {
+  const { page } = hearthside
+  await box(hearthside).fill('ask aside one')
+  await page.getByRole('button', { name: 'Ask both' }).click()
+  const codex = page.getByRole('region', { name: 'Codex', exact: true })
+  await codex.getByRole('radio', { name: 'SQLite' }).check()
+  await expect(codex.getByText('Which database?')).toHaveCount(1)
+  await codex.getByRole('button', { name: 'Answer', exact: true }).click()
+  await expect(codex).toContainText('Echo: SQLite')
+  await expect(page.getByRole('form', { name: 'Questions' })).toHaveCount(1)
+})
+
 test('ask both agents the same, and keep one', async ({ hearthside }) => {
   const { page } = hearthside
   await box(hearthside).fill('write ADPLAT-9')

@@ -194,7 +194,7 @@ export const ThreadState = Schema.Union([
   /** `checking`: a check decides whether the agent goes on, so it isn't known yet whether this is the end. */
   Schema.TaggedStruct('Idle', { checking: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.TaggedStruct('Starting', {}),
-  /** `asks`, in milliseconds, is when it asked something that it goes on without. */
+  /** `asks`, in milliseconds, is when it last asked something that it goes on without. */
   Schema.TaggedStruct('Running', { retry: Schema.optionalKey(Retry), asks: Schema.optionalKey(Schema.Number) }),
   /** `since`, in milliseconds, is when it first had a question. `approvalId` is the oldest one still open. */
   Schema.TaggedStruct('AwaitingApproval', { since: Schema.Number, approvalId: ApprovalId }),

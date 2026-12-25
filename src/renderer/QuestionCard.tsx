@@ -92,7 +92,8 @@ export const QuestionCard = (props: {
   readonly onAnswer: (answer: Answer) => Promise<boolean>
 }) => {
   const { by, id, questions } = props.approval
-  const [choices, setChoices] = useAtom(choicesAtom(JSON.stringify([props.threadId, props.approval])))
+  // More questions can join the first one, and must not empty the card.
+  const [choices, setChoices] = useAtom(choicesAtom(JSON.stringify([props.threadId, id, questions[0]])))
   const [busy, setBusy] = useState(false)
   const answers = questions.map((question) => [question.id, answersOf(choices[question.id] ?? NOTHING)] as const)
   const isReady = answers.every(([, given]) => given.length > 0)

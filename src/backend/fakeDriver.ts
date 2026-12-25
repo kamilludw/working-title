@@ -23,7 +23,7 @@ import { Drivers, type Home, type ProviderDriver, ProviderError, type ProviderEv
 
 /**
  * Stands in for a real agent in UI and thread tests. Every reply echoes the message; the first word picks extras:
- * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, `approve for a subagent` for one, `approve both` two commands at once, `approve twice` the second one after the first answer), `ask` has questions (`ask otherwise` other ones with the same ids, `ask for a subagent` those of one), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `hold` until there is a file `~/go-on`, which it removes, `crash` kills the provider, `settings` shows
+ * `approve` asks before running a command (`approve another` after it ran one, `approve outside` again after that printed something, `approve run ls` for another command, `approve for a subagent` for one, `approve both` two commands at once, `approve twice` the second one after the first answer), `ask` has questions (`ask otherwise` other ones with the same ids, `ask for a subagent` those of one, `ask aside` goes on without the answer, `ask aside one` has a single one, `ask aside twice` the second one a moment after a command is approved), `delegate` uses a subagent, `screenshot` gets one from a tool, `wait` runs until interrupted or given another message, `slow` takes a second, `hold` until there is a file `~/go-on`, which it removes, `crash` kills the provider, `settings` shows
  * what the message was sent with, `write name` writes itself to a file, `outside /path` to one anywhere, as a change, `say text` replies with only that, `wake a b` writes `a` and leaves something running, whose Stop wakes it for a turn that writes `b` if there is one (`wake a limit` runs into the plan's limit then), `serve` leaves a dev server running, `work` shows a plan and does things until interrupted, `limit 60` runs into a plan's limit that resets after so many seconds, or at a time like `2026-12-31T09:30` (`limit` alone doesn't say when), `busy` into a service that is, `offline` into one that can’t be reached, `expired` into a login that no longer works, `remind 2026-12-31T09:30 look` sets a follow-up with the app's tool and says what came back (`remind 180 look` in so many minutes), `retry` waits for one, `nearly` uses up most of the plan (`nearly 100` all of it). Asked to fix a check, it adds a line to `fixes.txt`. While planning, every message only gets a proposal. Every reply fills a fifth of the context. An added account signs in with the code `ok`. A draft says
  * which model wrote it; `crash` and `wait` anywhere in its request do what they say. What was begun elsewhere is in the
  * file `HEARTHSIDE_CONVERSATIONS`, by agent. With a file `~/no-local-models` there are none on this computer, with
@@ -326,12 +326,33 @@ const driver = (provider: Provider): ProviderDriver => ({
               }
               case 'ask':
                 if (message.startsWith('ask aside')) {
-                  const content = {
-                    _tag: 'AgentMessage',
-                    text: QUESTIONS.map(({ text }) => text).join('\n'),
-                    asks: message.endsWith(' one') ? QUESTIONS.slice(0, 1) : QUESTIONS,
-                  } as const
-                  yield* emit({ _tag: 'ItemUpdated', item: { id: id('aside'), status: 'completed', content } })
+                  const aside = (name: string, asks: ReadonlyArray<Question>) => {
+                    const content = {
+                      _tag: 'AgentMessage',
+                      text: asks.map(({ text }) => text).join('\n'),
+                      asks,
+                    } as const
+                    return emit({ _tag: 'ItemUpdated', item: { id: id(name), status: 'completed', content } })
+                  }
+                  if (message === 'ask aside twice') {
+                    isWaiting = true
+                    afterFirst = Effect.asVoid(
+                      Effect.forkIn(Effect.delay(aside('second', QUESTIONS.slice(1)), '2 seconds'), scope),
+                    )
+                    yield* aside('aside', QUESTIONS.slice(0, 1))
+                    return yield* emit({
+                      _tag: 'ApprovalRequested',
+                      approval: {
+                        _tag: 'Action',
+                        id: ApprovalId.make(`meanwhile-${turn}`),
+                        title: 'Run this command?',
+                        detail: 'make test',
+                        reason: null,
+                        options: ['accept', 'decline'],
+                      },
+                    })
+                  }
+                  yield* aside('aside', message.endsWith(' one') ? QUESTIONS.slice(0, 1) : QUESTIONS)
                   return yield* isWaiting ? Effect.void : finish('Answer when you like.')
                 }
                 return yield* emit({

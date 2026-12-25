@@ -15,7 +15,7 @@ import { PanelButtons } from './panels.tsx'
 import { inspectWorktree, removeWorktrees } from './removeWorktrees.ts'
 import { resolve } from './settings.ts'
 import { comparedAtom } from './startAtoms.ts'
-import { ApprovalView } from './ThreadView.tsx'
+import { ApprovalView, useAside } from './ThreadView.tsx'
 import { openedAtom, panelAtom, placeOf, targetAtom } from './ui.ts'
 import { useAnswering } from './useAnswering.ts'
 import { headAtom, makingAtom } from './worktrees.ts'
@@ -77,7 +77,10 @@ const Side = (props: {
     catalog && AsyncResult.isSuccess(catalog) ? resolve(catalog.value, thread.settings, provider).model?.name : null
   const items = transcript?.items ?? []
   const last = items.findLastIndex(({ content }) => content._tag === 'AgentMessage' || content._tag === 'Proposal')
-  const said = items[last]?.content
+  const { asking, card: aside } = useAside(threadId, transcript, (message) =>
+    call((client) => client('SendTurn', { threadId, message, when: 'now' })),
+  )
+  const said = asking.some((item) => item === items[last]) ? undefined : items[last]?.content
   /** Why it got no further: its turn failed, or its worktree could not be made. */
   const failure = items.findLast(({ content, status }) => content._tag === 'Notice' && status === 'failed')
   const check = isActive(state) || making ? null : checkIn(items)
@@ -113,6 +116,7 @@ const Side = (props: {
             onAnswer={(answer) => call((client) => client('Respond', { threadId, approvalId: approval.id, answer }))}
           />
         ))}
+        {aside}
         {status && (
           <p role="status" className="text-muted">
             {status}

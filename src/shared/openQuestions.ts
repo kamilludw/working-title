@@ -1,9 +1,9 @@
 import type { Answers, Item, Question } from './domain.ts'
 
-/** The messages of the agent with a question that nobody has answered: none was sent since. */
+/** The messages of the agent with a question that the user hasn't answered. What the app sends by itself is no answer. */
 export const askingIn = (items: ReadonlyArray<Item>) =>
   items
-    .slice(items.findLastIndex(({ content }) => content._tag === 'UserMessage') + 1)
+    .slice(items.findLastIndex(({ content }) => content._tag === 'UserMessage' && content.by === undefined) + 1)
     .filter(({ content }) => content._tag === 'AgentMessage' && content.asks)
 
 /** What they ask, with ids that differ between messages. */

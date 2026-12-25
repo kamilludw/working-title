@@ -202,6 +202,8 @@ export const layer = (main: MainPort) =>
       const preferences = yield* Preferences
       /** The news of each thread that has been dealt with. */
       const told = new Map<ThreadId, string>()
+      /** The question that a thread goes on without, once told. It is there again after everything that comes in between. */
+      const aside = new Map<ThreadId, string>()
       /** By account, the limit that was announced last, and the chats that began a turn since. */
       const limits = new Map<AccountId, { readonly key: string; readonly tried: Set<ThreadId> }>()
       /** What is told unless it changes before. */
@@ -257,6 +259,10 @@ export const layer = (main: MainPort) =>
         if (before !== null) main.postMessage({ _tag: 'Withdraw', threadId: thread.id })
         if (news === null) return void told.delete(thread.id)
         told.set(thread.id, news)
+        if (thread.state._tag === 'Running' && askedAt(thread.state) !== null) {
+          if (aside.get(thread.id) === news) return
+          aside.set(thread.id, news)
+        }
         if (!needsModel(thread)) return yield* tell(thread)
         const later = Effect.suspend(() => {
           const now = all.threads.find(({ id }) => id === thread.id)
