@@ -438,4 +438,21 @@ describe('the files that a check saw', () => {
       assert.isNull(yield* seeFiles(dirname(dir)))
     }).pipe(Effect.provide(layer), Effect.scoped),
   )
+
+  it.effect('are not known while git is told not to look at one', () =>
+    Effect.gen(function* () {
+      const { dir, git, write } = yield* repo
+      const seen = yield* seeFiles(dir)
+      assert(seen)
+      for (const mark of ['skip-worktree', 'assume-unchanged']) {
+        git('update-index', `--${mark}`, 'kept.txt')
+        assert.isNull(yield* seeFiles(dir), mark)
+        write('kept.txt', 'now')
+        assert.isFalse(yield* isStill(seen), mark)
+        write('kept.txt', 'one\n')
+        git('update-index', `--no-${mark}`, 'kept.txt')
+        assert.isTrue(yield* isStill(seen), mark)
+      }
+    }).pipe(Effect.provide(layer), Effect.scoped),
+  )
 })

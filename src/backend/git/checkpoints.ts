@@ -180,13 +180,17 @@ export const indexWith = Effect.fnUntraced(function* (root: string, untracked: R
 const knowsAll = (root: string, env: Record<string, string>) =>
   Effect.map(git(['ls-files', '-oz', '--exclude-standard'], { cwd: root, env }), (others) => others === '')
 
+/** Whether git is told not to look at some file: `skip-worktree` shows as S, `assume-unchanged` as a small letter. */
+const overlooks = (root: string) =>
+  Effect.map(git(['ls-files', '-vz'], { cwd: root }), (files) => paths(files).some((file) => /^[Sa-z]/.test(file)))
+
 /**
  * The files as they are now, but for what git ignores. Null when git can't tell all of them. `isUntouched`: whether none
  * was written since, not even as it was. It needs the scope to be open.
  */
 export const seeFiles = Effect.fnUntraced(function* (cwd: string) {
   const root = yield* findRoot(cwd)
-  if (root === null) return null
+  if (root === null || (yield* overlooks(root))) return null
   const began = Date.now()
   const { commit, env, leftOut } = yield* commitAll(root)
   if (leftOut.length > 0) return null
@@ -203,6 +207,7 @@ export type SeenFiles = NonNullable<Effect.Success<ReturnType<typeof seeFiles>>>
 
 /** Whether the files are what they were then. */
 export const isStill = Effect.fnUntraced(function* ({ commit, root }: Pick<SeenFiles, 'commit' | 'root'>) {
+  if (yield* overlooks(root)) return false
   const env = yield* indexSince({ commit, root, leftOut: [] })
   const args = ['diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', commit, '--']
   return (yield* tryGit([...QUIET, ...args], { cwd: root, env })).code === 0 && (yield* knowsAll(root, env))
