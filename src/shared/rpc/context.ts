@@ -28,6 +28,8 @@ export const McpServerInfo = Schema.Struct({
   name: Schema.String,
   /** The command line or address. */
   runs: Schema.String,
+  /** Agents don't get one that isn't. */
+  isValid: Schema.Boolean,
   /** Environment variables it takes from the user's shell, and whether they are set there. Never their values. */
   needs: Schema.Array(Schema.Struct({ name: Schema.String, isSet: Schema.Boolean })),
 })

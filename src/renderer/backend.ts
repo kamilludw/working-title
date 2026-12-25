@@ -98,14 +98,14 @@ export const projectContextAtom = Atom.family((projectId: ProjectId) =>
 )
 /** Look it up by the same object each time. */
 export const docAtom = Atom.family((doc: SharedDoc) => Backend.query('ReadDoc', { doc }))
-/** These two are read anew each time they are shown, as agents write them too. */
+/** These three are read anew each time they are shown, as agents and editors write them too. */
 export const memoryAtom = Atom.family((projectId: ProjectId) =>
   Backend.query('ListMemory', { projectId }).pipe(Atom.setIdleTTL(0)),
 )
 export const claudeNotesAtom = Atom.family((projectId: ProjectId) =>
   Backend.query('CountClaudeNotes', { projectId }).pipe(Atom.setIdleTTL(0)),
 )
-export const mcpServersAtom = Backend.query('ListMcpServers', undefined)
+export const mcpServersAtom = Backend.query('ListMcpServers', undefined).pipe(Atom.setIdleTTL(0))
 export const sharedSkillsAtom = Backend.query('ListSharedSkills', undefined)
 export const schedulesAtom = Backend.runtime.atom(
   Stream.unwrap(Backend.use((client) => Effect.succeed(client('WatchSchedules', undefined)))),

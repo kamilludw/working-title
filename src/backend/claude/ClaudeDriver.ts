@@ -463,7 +463,7 @@ export const make = (bridges: string) =>
         pathToClaudeCodeExecutable: binary,
         title,
       }
-      const notices = [...mcp.notices, ...skipped]
+      const notices = [...context.notices, ...mcp.notices, ...skipped]
       return yield* openSession(options, yield* makeLauncher, resume, notices).pipe(
         Effect.mapError((error) =>
           resume !== null && error.message.startsWith('No conversation found')

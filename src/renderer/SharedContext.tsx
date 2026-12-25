@@ -184,12 +184,13 @@ const McpServers = () => {
   return (
     <div data-keep>
       <ul>
-        {servers.map(({ name, needs, runs }) => (
+        {servers.map(({ isValid, name, needs, runs }) => (
           <li key={name} className="flex items-center gap-2 py-0.5">
             <span className="shrink-0">{name}</span>
             <code className="min-w-0 flex-1 truncate font-mono text-xs text-muted" title={runs}>
               {runs}
             </code>
+            {!isValid && <span className="shrink-0 text-xs text-warn">Not valid, so agents don’t get it</span>}
             {needs
               .filter(({ isSet }) => !isSet)
               .map((need) => (

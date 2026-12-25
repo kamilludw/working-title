@@ -3,12 +3,9 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Option, Schema } from 'effect'
 import { foldersUpwards } from '../claude/skills.ts'
-import { McpServer } from '../SharedContext.ts'
+import { decodeServer, McpFile, type McpServer } from '../SharedContext.ts'
 import { gitDirOf, notThere, sharedGitDir } from '../worktrees/head.ts'
 
-const ServerFile = Schema.fromJsonString(
-  Schema.Struct({ mcpServers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }),
-)
 const Denied = Schema.Union([
   Schema.Struct({ serverName: Schema.String }),
   Schema.Struct({ serverCommand: Schema.Array(Schema.String) }),
@@ -21,10 +18,9 @@ const Refusals = Schema.fromJsonString(
     deniedMcpServers: Schema.optionalKey(Schema.Unknown),
   }),
 )
-const decodeFile = Schema.decodeUnknownOption(ServerFile)
+const decodeFile = Schema.decodeUnknownOption(McpFile)
 const decodeRefusals = Schema.decodeUnknownOption(Refusals)
 const decodeDenied = Schema.decodeUnknownOption(Denied)
-const decodeServer = Schema.decodeUnknownOption(McpServer)
 
 /** A worktree lacks what git ignores, so Claude also takes the user's own settings from the root of the main checkout. */
 const ownInMain = async (top: string) => {

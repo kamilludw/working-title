@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, readlink, realpath, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { Effect, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { ProviderError } from './Driver.ts'
 import { gitDirOf, notThere, sharedGitDir } from './worktrees/head.ts'
 
@@ -16,8 +16,10 @@ export const McpServer = Schema.Union([
   Schema.Struct({ url: Schema.String, headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
 ])
 export type McpServer = typeof McpServer.Type
-const McpFile = Schema.fromJsonString(
-  Schema.Struct({ mcpServers: Schema.optionalKey(Schema.Record(Schema.String, McpServer)) }),
+export const decodeServer = Schema.decodeUnknownOption(McpServer)
+/** Each server is read by itself, so that a wrong one costs only that one. */
+export const McpFile = Schema.fromJsonString(
+  Schema.Struct({ mcpServers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }),
 )
 
 /** What every agent gets, whichever provider runs it. */
@@ -127,7 +129,10 @@ export const findMemory = Effect.fnUntraced(function* (cwd: string) {
 export const signInNotice = (server: string) =>
   `MCP server "${server}" needs a sign-in, which the app can’t do, so its tools are missing. Add it anew under Settings → Shared context, with the variable that has a token for it.`
 
-/** Reads `~/.agents` for a project, creating what is missing. Existing files are never changed. */
+/**
+ * Reads `~/.agents` for a project, creating what is missing. Existing files are never changed. With what the user should
+ * know about it.
+ */
 export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {
   const agents = join(homedir(), '.agents')
   const memoryDir = yield* findMemory(cwd)
@@ -150,11 +155,15 @@ export const load = Effect.fn('SharedContext.load')(function* (cwd: string) {
     // The parse error may quote the file, which can hold secrets.
     Effect.mapError(() => new ProviderError({ message: '~/.agents/mcp.json is not valid. Fix it, then try again.' })),
   )
-  return {
+  const servers = Object.entries(mcp.mcpServers ?? {}).map(([name, entry]) => [name, decodeServer(entry)] as const)
+  const context: SharedContext = {
     instructions: files.instructions,
     skillsDir: files.skillsDir,
     memoryDir,
     memoryIndex: files.index,
-    mcpServers: mcp.mcpServers ?? {},
-  } satisfies SharedContext
+    mcpServers: Object.fromEntries(servers.flatMap(([name, it]) => (Option.isSome(it) ? [[name, it.value]] : []))),
+  }
+  const wrong = servers.filter(([, it]) => Option.isNone(it))
+  const notices = wrong.map(([name]) => `MCP server "${name}" from ~/.agents/mcp.json skipped: its entry is not valid.`)
+  return { ...context, notices }
 })

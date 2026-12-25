@@ -686,7 +686,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
   const accountKey = (home: Home) => JSON.stringify([home ?? homedir(), home, []])
 
   const load = Effect.fnUntraced(function* (cwd: string, home: Home, isStrange: boolean) {
-    const shared = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
+    const { notices: wrong, ...shared } = yield* SharedContext.load(cwd).pipe(Effect.provideContext(services))
     const skipped = isStrange ? '' : yield* Effect.promise(() => skippedInstructions(cwd))
     const nested = isStrange ? '' : yield* nestedInstructions(cwd).pipe(Effect.provideContext(services))
     const { named, unnamed } = yield* Effect.promise(() => askedOnlyInClaude(cwd, homedir(), home === null))
@@ -697,7 +697,7 @@ export const make = Effect.fnUntraced(function* (findRuntime: Effect.Effect<Runt
     const notices = unnamed.map(
       (name) => `Codex may start the skill “${name}” on its own. Name it without spaces or signs to prevent that.`,
     )
-    return { context, notices, mcp: translateServers(context.mcpServers, yield* login) }
+    return { context, notices: [...wrong, ...notices], mcp: translateServers(context.mcpServers, yield* login) }
   })
   /** Copies a conversation, or what it had before a turn. */
   const copyOf = Effect.fnUntraced(function* (id: string, cwd: string, home: Home, beforeTurnId?: string) {

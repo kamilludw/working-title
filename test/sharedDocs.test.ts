@@ -18,7 +18,7 @@ import { Effect } from 'effect'
 import { bringNotes, claudeMemoryDir, missingClaudeNotes, moveMemory } from '../src/backend/context/claudeMemory.ts'
 import { addMcpServer, listMcpServers, removeMcpServer, words } from '../src/backend/context/mcpServers.ts'
 import { listMemory, listSharedSkills, readDoc, saveDoc } from '../src/backend/context/sharedDocs.ts'
-import { findMemory, memoryKey } from '../src/backend/SharedContext.ts'
+import { findMemory, load, memoryKey } from '../src/backend/SharedContext.ts'
 import { ProjectId } from '../src/shared/domain.ts'
 import { Rejected } from '../src/shared/rejected.ts'
 
@@ -337,6 +337,30 @@ describe('shared docs', () => {
       )
       write('.agents/mcp.json', '{ "token": "secret", ')
       assert.notInclude((yield* Effect.flip(listMcpServers({}))).message, 'secret')
+    }).pipe(Effect.scoped),
+  )
+
+  it.effect('leave out one MCP server that is not valid, by name only, and keep the others', () =>
+    Effect.gen(function* () {
+      const { dir, write } = yield* home
+      const file = (mcpServers: unknown) => write('.agents/mcp.json', JSON.stringify({ mcpServers }))
+      const good = { command: 'good' }
+      file({ good, port: { command: 'x', env: { PORT: 3000, KEY: 'secret' } }, none: null })
+      const { mcpServers, notices } = yield* load(dir)
+      assert.deepStrictEqual(mcpServers, { good })
+      const skipped = (name: string) => `MCP server "${name}" from ~/.agents/mcp.json skipped: its entry is not valid.`
+      assert.deepStrictEqual(notices, [skipped('port'), skipped('none')])
+      assert.deepStrictEqual(
+        (yield* listMcpServers({})).map(({ isValid, name }) => `${name} ${isValid}`),
+        ['good true', 'port false', 'none false'],
+      )
+      file({ good })
+      assert.deepStrictEqual((yield* load(dir)).notices, [])
+      for (const wrong of ['{ "token": "secret", ', '{ "mcpServers": "secret" }']) {
+        write('.agents/mcp.json', wrong)
+        const { message } = yield* Effect.flip(load(dir))
+        assert.strictEqual(message, '~/.agents/mcp.json is not valid. Fix it, then try again.')
+      }
     }).pipe(Effect.scoped),
   )
 

@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Effect, Semaphore } from 'effect'
+import { Effect, Option, Semaphore } from 'effect'
 import { Rejected } from '../../shared/rejected.ts'
 import type { McpServerInfo } from '../../shared/rpc/context.ts'
 import type { Env } from '../LoginEnv.ts'
+import { decodeServer } from '../SharedContext.ts'
 import { agentsDir, replaceFile } from './sharedDocs.ts'
 
 type Json = Readonly<Record<string, unknown>>
@@ -32,6 +33,7 @@ const describe = (name: string, server: unknown, env: Env): McpServerInfo => {
   return {
     name,
     runs: typeof url === 'string' ? url : line.map(quote).join(' '),
+    isValid: Option.isSome(decodeServer(server)),
     needs: [...new Set(needs)].map((name) => ({ name, isSet: Boolean(env[name]) })),
   }
 }

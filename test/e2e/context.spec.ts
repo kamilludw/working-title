@@ -69,6 +69,10 @@ test('edit what both agents know: instructions, MCP servers, skills and memory',
   await hearthside.answer(0)
   await servers.getByRole('button', { name: 'Delete github' }).click()
   await expect(servers).not.toContainText('github')
+  writeFileSync(join(agents, 'mcp.json'), '{ "mcpServers": { "port": { "command": "x", "env": { "PORT": 3000 } } } }')
+  await page.getByRole('button', { name: 'General' }).click()
+  await page.getByRole('button', { name: 'Shared context' }).click()
+  await expect(servers).toContainText('Not valid')
 
   await page.getByRole('button', { name: 'pdf' }).click()
   const skill = page.getByLabel('SKILL.md of pdf')

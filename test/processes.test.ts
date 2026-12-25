@@ -296,9 +296,9 @@ describe('~/.agents', () => {
       assert.strictEqual(second.memoryIndex, '- a memory')
 
       writeFileSync(join(agents, 'mcp.json'), '{ "mcpServers": { "x": { "secret": "hunter2" } } }')
-      const error = yield* Effect.flip(load(repo))
-      assert.include(error.message, 'mcp.json is not valid')
-      assert.notInclude(error.message, 'hunter2')
+      const { notices } = yield* load(repo)
+      assert.lengthOf(notices, 1)
+      assert.notInclude(notices[0], 'hunter2')
     }).pipe(Effect.provide(NodeServices.layer)),
   )
 })
@@ -853,6 +853,43 @@ esac; done`,
         ])
         assert.deepStrictEqual(yield* started(true), [['docs', 'mine']])
       }).pipe(Effect.scoped, Effect.provide(agents())),
+  )
+
+  it.live('says in a new session of either agent which shared MCP server has a wrong entry', () =>
+    Effect.gen(function* () {
+      script(
+        'codex',
+        `[ "$1" = --version ] && { echo 99.0.0; exit; }
+while read line; do id=$(echo "$line" | sed 's/.*"id":\\([0-9]*\\).*/\\1/'); case "$line" in
+  *'"initialize"'*) echo '{"id":0,"result":{}}';;
+  *account/read*) echo '{"id":'$id',"result":{"account":null,"requiresOpenaiAuth":false}}';;
+  *thread/start*) echo '{"id":'$id',"result":{"thread":{"id":"t"},"model":"m"}}';;
+esac; done`,
+      )
+      const claude = script('claude', '')
+      writeFileSync(
+        claude,
+        `#!${process.execPath}
+if (process.argv[2] === '--version') console.log('99.0.0')
+else require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { request_id } = JSON.parse(line)
+  const response = { account: { tokenSource: 'x' }, commands: [], models: [], settings_applied: true }
+  if (request_id) console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id, response } }))
+})`,
+      )
+      yield* load(dir)
+      writeFileSync(join(homedir(), '.agents/mcp.json'), '{"mcpServers":{"port":{"command":"x","env":{"PORT":3000}}}}')
+      const config = {
+        ...{ cwd: dir, home: null, isStrange: false, resume: null, title: 'x' },
+        ...{ permission: 'ask' as const, grants: [], tools: null },
+      }
+      for (const driver of [yield* CodexDriver.make(null), yield* ClaudeDriver.make(join(dir, 'bridges'))]) {
+        const { events } = yield* driver.start(config)
+        assert.deepStrictEqual(yield* events.pipe(Stream.take(1), Stream.runCollect), [
+          { _tag: 'Notice', text: 'MCP server "port" from ~/.agents/mcp.json skipped: its entry is not valid.' },
+        ])
+      }
+    }).pipe(Effect.scoped, Effect.provide(agents())),
   )
 
   it.live(
